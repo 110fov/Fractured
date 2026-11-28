@@ -99,14 +99,20 @@ local function CanPlace(ply, tr)
 end
 
 if CLIENT then
-    local csent = ClientsideModel(SWEP.WorldModel)
-    csent:SetNoDraw(true)
-    
+    local csent
+    local csentModel
+
     function SWEP:DrawHUD()
         if self:GetPlaced() then return end
-        if not IsValid(csent) then
+        -- the preview has to follow the weapon's own model (the base used to
+        -- build it once from the SLAM model, so beartraps previewed as a SLAM)
+        if not IsValid(csent) or csentModel ~= self.WorldModel then
+            if IsValid(csent) then csent:Remove() end
             csent = ClientsideModel(self.WorldModel)
             csent:SetNoDraw(true)
+            csentModel = self.WorldModel
+            local openSeq = csent:LookupSequence("openidle")
+            if openSeq and openSeq >= 0 then csent:ResetSequence(openSeq) end
         end
         local ply = self:GetOwner()
         local tr = ply:GetEyeTrace()
@@ -121,8 +127,8 @@ if CLIENT then
             csent:SetPos(pos)
             csent:SetAngles(ang)
             csent:SetMaterial("models/wireframe")
+            if self.WorldModel == "models/mmod/weapons/w_slam.mdl" then csent:SetBodygroup(1, 1) end
             csent:DrawModel()
-			csent:SetBodygroup(1, 1)
         cam.End3D()
     end
 end

@@ -45,24 +45,27 @@ function MODE:HUDPaint()
 		draw.SimpleText( "Next wave in ".. time.m ..":" .. time.s, "ZB_HomicideMedium", sw * 0.5, sh * (0.9 + timePos), Color(87,146,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
-    if zb.ROUND_START + 8.5 < CurTime() then return end
-	 
-	if not lply:Alive() then return end
-    local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
+    if (zb.ROUND_START or 0) + 8.5 < CurTime() then return end
+
+	if not IsValid(lply) or not lply:Alive() then return end
+    local fade = math.Clamp((zb.ROUND_START or 0) + 8 - CurTime(), 0, 1)
 	local team_ = lply:Team()
+	local teamData = teams[team_]
+	if not teamData then return end
+
     draw.SimpleText("ZBattle | HL2 Base Defense", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	
     local playerRole = lply:GetNWString("PlayerRole", "Refugee") 
-    local roleColor = teams[team_].color1
+    local roleColor = teamData.color1
     roleColor.a = 255 * fade
     draw.SimpleText("You are a " .. playerRole, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, roleColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
-    local objective = teams[team_].objective
-    local objectiveColor = teams[team_].color2
+    local objective = teamData.objective
+    local objectiveColor = teamData.color2
     objectiveColor.a = 255 * fade
     draw.SimpleText(objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, objectiveColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
-	if hg.PluvTown.Active then
+	if hg.PluvTown and hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
 		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fade / 2)
 		surface.DrawTexturedRect(sw * 0.25, sh * 0.44 - ScreenScale(15), sw / 2, ScreenScale(30))

@@ -72,7 +72,7 @@ function CLASS.On(self)
 	local clothTbl = {}
 	if SERVER then
 		if self.CurAppearance then
-			for i, v in pairs(self.CurAppearance.AClothes) do
+			for i, v in pairs(self.CurAppearance.AClothes or {}) do
 				clothTbl[i] = v
 			end
 		end
@@ -96,17 +96,29 @@ function CLASS.On(self)
 			self:SetBodygroup(1, 1)
 		end
 
-		self:SetSubMaterial(0, fallbackMat)
+		self:SetSubMaterial(0, fallbackMats["Rebel"]["main"])
 
 		if SERVER then
+			-- PreZombClass is whatever class the player had before being
+			-- infected, so it is not limited to the fallbackMats keys and can
+			-- also be nil. Fall back to the rebel sheet instead of indexing nil.
+			local fallback = fallbackMats[self.PreZombClass] or fallbackMats["Rebel"]
+
+			-- GetSubMaterialIdByName returns false when the material name is
+			-- not present on the model; SetSubMaterial(false, ...) is invalid.
+			local function setMat(name, mat)
+				local id = self:GetSubMaterialIdByName(name)
+				if id ~= nil and id ~= false then self:SetSubMaterial(id, mat or "") end
+			end
+
 			if not table.IsEmpty(clothTbl) and not fallbackMats[self.PreZombClass] then
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/players_sheet"), hg.Appearance.Clothes[1][clothTbl["main"]])
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/pants"), hg.Appearance.Clothes[1][clothTbl["pants"]])
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/cross"), hg.Appearance.Clothes[1][clothTbl["boots"]])
+				setMat("distac/gloves/players_sheet", hg.Appearance.Clothes[1][clothTbl["main"]])
+				setMat("distac/gloves/pants", hg.Appearance.Clothes[1][clothTbl["pants"]])
+				setMat("distac/gloves/cross", hg.Appearance.Clothes[1][clothTbl["boots"]])
 			else
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/players_sheet"), fallbackMats[self.PreZombClass]["main"])
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/pants"), fallbackMats[self.PreZombClass]["pants"])
-				self:SetSubMaterial(self:GetSubMaterialIdByName("distac/gloves/cross"), fallbackMats[self.PreZombClass]["boots"])
+				setMat("distac/gloves/players_sheet", fallback["main"])
+				setMat("distac/gloves/pants", fallback["pants"])
+				setMat("distac/gloves/cross", fallback["boots"])
 
 				self:SetPlayerColor(clr_darkred:ToVector())
 			end
@@ -155,12 +167,14 @@ function CLASS.On(self)
 
 		--\\ Remove armor
 		local armors = self:GetNetVar("Armor",{})
-		if armors["head"] and !hg.armor["head"][armors["head"]].nodrop then
-			hg.DropArmorForce(self, armors["head"])
+		local headArmor = armors["head"]
+		if headArmor and hg.armor["head"][headArmor] and not hg.armor["head"][headArmor].nodrop then
+			hg.DropArmorForce(self, headArmor)
 		end
 
-		if armors["face"] and !hg.armor["face"][armors["face"]].nodrop then
-			hg.DropArmorForce(self, armors["face"])
+		local faceArmor = armors["face"]
+		if faceArmor and hg.armor["face"][faceArmor] and not hg.armor["face"][faceArmor].nodrop then
+			hg.DropArmorForce(self, faceArmor)
 		end
 
 		--\\ Give hands if we don't have it
@@ -221,12 +235,14 @@ function CLASS.Think(self)
 
 	--\\ Remove armor
 	local armors = self:GetNetVar("Armor",{})
-	if armors["head"] and !hg.armor["head"][armors["head"]].nodrop then
-		hg.DropArmorForce(self, armors["head"])
+	local headArmor = armors["head"]
+	if headArmor and hg.armor["head"][headArmor] and not hg.armor["head"][headArmor].nodrop then
+		hg.DropArmorForce(self, headArmor)
 	end
 
-	if armors["face"] and !hg.armor["face"][armors["face"]].nodrop then
-		hg.DropArmorForce(self, armors["face"])
+	local faceArmor = armors["face"]
+	if faceArmor and hg.armor["face"][faceArmor] and not hg.armor["face"][faceArmor].nodrop then
+		hg.DropArmorForce(self, faceArmor)
 	end
 
 	--\\ Only hands will be active..

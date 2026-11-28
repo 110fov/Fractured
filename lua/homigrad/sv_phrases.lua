@@ -233,8 +233,23 @@ local f_laugh = {
 
 local file, math, table, CurTime, timer, string = file, math, table, CurTime, timer, string
 
+local indian_phrases = {
+	normal = {},
+	kill = {},
+	teammate_death = {},
+	reload = {},
+}
+for i = 1, 10 do
+	local path = "indianwar/phrases/indian_phrase_" .. i .. ".mp3"
+	table.insert(indian_phrases.normal, path)
+	table.insert(indian_phrases.kill, path)
+	table.insert(indian_phrases.teammate_death, path)
+	table.insert(indian_phrases.reload, path)
+end
+
 local function GetPlayerClassPhrases(ply, phraseType)
 	local playerClass = ply.PlayerClassName
+	local indianRound = CurrentRound and CurrentRound() and CurrentRound().name == "indian_war"
 
 	if playerClass == "terrorist" and terrorist_phrases[phraseType] then
 		return terrorist_phrases[phraseType]
@@ -244,6 +259,8 @@ local function GetPlayerClassPhrases(ply, phraseType)
 		return commanderforces_phrases[phraseType]
 	elseif playerClass == "swat" and swat_phrases[phraseType] then
 		return swat_phrases[phraseType]
+	elseif (playerClass == "indian" or indianRound) and indian_phrases[phraseType] then
+		return indian_phrases[phraseType]
 	end
 
 	return nil
@@ -252,7 +269,52 @@ end
 hg = hg or {}
 hg.GetPlayerClassPhrases = GetPlayerClassPhrases
 
+-- Opioid overdose slurs speech: lower pitch, smoothly fading back with the
+-- drug. Keeps the normal random pitch range otherwise.
+function hg.VoicePitch(ply)
+	local pitch = ply.VoicePitch or 100
+	local slur = (ply.organism and ply.organism.slur) or 0
+	return pitch * (1 - slur * 0.35)
+end
+
 local mClamp, mRandom = math.Clamp, math.random
+
+-- Laughing is how a fractured mind copes. Same voice takes that play on a
+-- Fury-13 high, but they can also be forced (hallucination sightings) so the
+-- player always reacts to something that isn't there.
+function hg.FracPlayerLaugh(ply, force, org)
+	if not IsValid(ply) or not ply:Alive() then return false end
+	if ply.organism and ply.organism.otrub then return false end
+
+	if force then
+		-- Forced laughs still need a little spacing so a burst of
+		-- hallucinations doesn't turn into non-stop giggling.
+		if (ply.lastFracLaugh or 0) > CurTime() then return false end
+	elseif (ply.lastBerserkLaughSoundCD or 0) > CurTime() then
+		return false
+	end
+
+	local phrase = (ThatPlyIsFemale(ply) and table.Random(f_laugh)) or table.Random(laugh)
+	local muffed = ply.armors and ply.armors["face"] == "mask2"
+
+	-- A berserk player scales the volume with their berserk strength; a
+	-- hallucinating player just laughs at full volume.
+	local vol = 1
+	if org and ply:IsBerserk() then
+		vol = 1 * math.min(2, org.berserk or 1)
+	end
+
+	ply:EmitSound(phrase, muffed and 90 or 100, hg.VoicePitch(ply), vol, CHAN_AUTO, 0, muffed and 16 or 0)
+
+	ply.lastPhr = phrase
+	ply.lastBerserkLaughSoundCD = CurTime() + math.Rand(5, 15)
+
+	if force then
+		ply.lastFracLaugh = CurTime() + math.Rand(10, 18)
+	end
+
+	return true
+end
 
 local function PlayClassPhrase(ply, phraseType)
 	if !IsValid(ply) or !ply:Alive() then return end
@@ -268,15 +330,23 @@ local function PlayClassPhrase(ply, phraseType)
 	local randomPhrase = classPhrases[mRandom(#classPhrases)]
 	local ent = hg.GetCurrentCharacter(ply)
 	local muffed = ply.armors and ply.armors["face"] == "mask2"
+	local indian = ply.PlayerClassName == "indian"
+		or (CurrentRound and CurrentRound() and CurrentRound().name == "indian_war")
 
-	ent:EmitSound(randomPhrase, muffed and 75 or 85, ply.VoicePitch or 100, 1, CHAN_AUTO, 0, muffed and 14 or 0)
-
-	if string.match(randomPhrase, ".ogg") or string.match(randomPhrase, ".mp3") then
-		ply.phrCld = CurTime() + 2
-	else
-		ply.phrCld = CurTime() + (SoundDuration(randomPhrase) or 2)
+	if indian then
+		-- Play the file explicitly on every client. Some custom models do not
+		-- accept an entity EmitSound for these mp3 paths, which made the
+		-- Indian phrase menu silently do nothing.
+		net.Start("HG_IndianPhrase")
+			net.WriteEntity(IsValid(ent) and ent or ply)
+			net.WriteString(randomPhrase)
+			net.WriteFloat(muffed and 75 or 85)
+		net.Broadcast()
+	elseif IsValid(ent) then
+		ent:EmitSound(randomPhrase, muffed and 75 or 85, hg.VoicePitch(ply), 1, CHAN_AUTO, 0, muffed and 14 or 0)
 	end
 
+	ply.phrCld = CurTime() + math.max(SoundDuration(randomPhrase) or 0, 2)
 	ply.lastPhr = randomPhrase
 end
 
@@ -287,15 +357,18 @@ hook.Add("PlayerSpawn","GiveRandomPitch",function(ply)
 end)
 
 util.AddNetworkString("hg_phrase")
+util.AddNetworkString("HG_IndianPhrase")
 net.Receive("hg_phrase", function(len, ply)
 	if (ply.phrCld or 0) > CurTime() then return end
-	local result = hook.Run("HG_CanDoPhrase", ply, cmd, args) // return here true to reject phrase 
+	local result = hook.Run("HG_CanDoPhrase", ply) // return here true to reject phrase
 	if result then return end
 
 	local playerClass = ply.PlayerClassName
 
 	if playerClass == "terrorist" or playerClass == "nationalguard" or 
-	   playerClass == "commanderforces" or playerClass == "swat" then
+	   playerClass == "commanderforces" or playerClass == "swat" or
+	   playerClass == "indian" or
+	   (CurrentRound and CurrentRound() and CurrentRound().name == "indian_war") then
 		PlayClassPhrase(ply, "normal")
 		return
 	end
@@ -363,14 +436,14 @@ net.Receive("hg_phrase", function(len, ply)
 		return
 	end
 
-	if SoundDuration(phrase) == 0 then return end
+	if SoundDuration(phrase) == 0 and not string.match(phrase, "%.mp3$") then return end
 
 	local wawer = string.match(ply:GetModel(), "scug")
 	if wawer then
-		ent:EmitSound(phrase, wawer and 65 or muffed and 65 or 75,ply.VoicePitch or 100,1,CHAN_AUTO,0, muffed and 14 or 0)
-		ent:EmitSound(phrase, wawer and 65 or muffed and 65 or 75,ply.VoicePitch or 100,1,CHAN_AUTO,0, muffed and 14 or 0)
+		ent:EmitSound(phrase, wawer and 65 or muffed and 65 or 75,hg.VoicePitch(ply),1,CHAN_AUTO,0, muffed and 14 or 0)
+		ent:EmitSound(phrase, wawer and 65 or muffed and 65 or 75,hg.VoicePitch(ply),1,CHAN_AUTO,0, muffed and 14 or 0)
 	else
-		ent:EmitSound(phrase, muffed and 65 or 75,ply.VoicePitch or 100,1,CHAN_AUTO,0, pitch and 56 or muffed and 14 or 0)
+		ent:EmitSound(phrase, muffed and 65 or 75,hg.VoicePitch(ply),1,CHAN_AUTO,0, pitch and 56 or muffed and 14 or 0)
 	end
 
 	if string.match( phrase, ".ogg" ) then // ogg doesn't return the right soundduration
@@ -422,15 +495,15 @@ hook.Add("PreHomigradDamage","BurnScream", function( ent, dmgInfo )
 end)
 
 hook.Add("Org Think", "WhatsSoFunny",function(owner, org, timeValue)
-	if (owner.lastBerserkLaughSoundCD or 0) < CurTime() and !org.otrub and owner:IsBerserk() and mRandom(1, 50) == 1 then
-		local phrase = (ThatPlyIsFemale(owner) and table.Random(f_laugh)) or table.Random(laugh)
+	if org.otrub then return end
 
-		local muffed = owner.armors["face"] == "mask2"
+	-- Fractured: a player losing their mind to hallucinations laughs too,
+	-- the same takes that play on a Fury-13 high.
+	local berserk = owner:IsBerserk()
+	local hallucinating = owner.FracHallucinating
 
-		owner:EmitSound(phrase, muffed and 90 or 100,owner.VoicePitch or 100,1 * math.min(2, org.berserk),CHAN_AUTO,0, pitch and 56 or muffed and 16 or 0)
-
-		owner.lastBerserkLaughSoundCD = CurTime() + math.Rand(5, 15)
-		owner.lastPhr = phrase
+	if (berserk or hallucinating) and mRandom(1, berserk and 50 or 35) == 1 then
+		hg.FracPlayerLaugh(owner, false, org)
 	end
 end)
 
@@ -455,12 +528,21 @@ concommand.Add("hg_phrase_context",function(ply, cmd, args)
 	result = hook.Run("HG_Phrase_Context", ply, cmd, args) // return here true to reject phrase 
 	if result then return end
 
+	-- Indian War uses its own voice set. Every phrase option (including the
+	-- right-click context menu) should play an Indian line instead of an
+	-- English citizen phrase, otherwise the "Do Phrase" menu stayed silent.
+	if ply.PlayerClassName == "indian"
+		or (CurrentRound and CurrentRound() and CurrentRound().name == "indian_war") then
+		PlayClassPhrase(ply, "normal")
+		return
+	end
+
 	local phrase = contextPhrases[ThatPlyIsFemale(ply) and 2 or 1][args[1]]
 	if !phrase then return end
 
 	phrase = args[2] and phrase[tonumber(args[2])] or table.Random(phrase)
 	if SoundDuration(phrase) == 0 then return end
-	ply:EmitSound(phrase, nil, ply.VoicePitch or 100)
+	ply:EmitSound(phrase, nil, hg.VoicePitch(ply))
 	ply.phrCld = CurTime() + (SoundDuration(phrase) or 0)
 	ply.lastPhr = phrase
 end)
@@ -502,8 +584,10 @@ hook.Add("HarmDone", "killmazafaka", function(attacker, victim, amt)
 	if amt < 0.8 then return end
 	
 	local playerClass = attacker.PlayerClassName
+	local indianRound = CurrentRound and CurrentRound() and CurrentRound().name == "indian_war"
 	if playerClass == "terrorist" or playerClass == "nationalguard" or 
-	   playerClass == "commanderforces" or playerClass == "swat" then
+	   playerClass == "commanderforces" or playerClass == "swat" or
+	   playerClass == "indian" or indianRound then
 		timer.Simple(0.5, function()
 			if IsValid(attacker) and IsValid(victim) and !victim:Alive() then
 				PlayClassPhrase(attacker, "kill")
@@ -516,8 +600,10 @@ hook.Add("HarmDone", "MateDead", function(attacker, victim, amt)
 	if !IsValid(victim) or !victim:IsPlayer() then return end
 	
 	local victimClass = victim.PlayerClassName
+	local indianRound = CurrentRound and CurrentRound() and CurrentRound().name == "indian_war"
 	if !(victimClass == "terrorist" or victimClass == "nationalguard" or 
-			victimClass == "commanderforces" or victimClass == "swat") then return end
+			victimClass == "commanderforces" or victimClass == "swat" or
+			victimClass == "indian" or indianRound) then return end
 	
 	for _, ply in player.Iterator() do
 		if IsValid(ply) and ply:Alive() and ply ~= victim and ply.PlayerClassName == victimClass then
@@ -549,7 +635,8 @@ hook.Add("HGReloading", "Perezaryad", function(wep)
 	if !IsValid(ply) then return end
 	
 	local playerClass = ply.PlayerClassName
-	if !(playerClass == "terrorist" or playerClass == "nationalguard" or playerClass == "swat") then return end
+	local indianRound = CurrentRound and CurrentRound() and CurrentRound().name == "indian_war"
+	if !(playerClass == "terrorist" or playerClass == "nationalguard" or playerClass == "swat" or playerClass == "indian" or indianRound) then return end
 	
 	ply.ClassReloadSND_CD = ply.ClassReloadSND_CD or 0
 	if ply.ClassReloadSND_CD > CurTime() then return end

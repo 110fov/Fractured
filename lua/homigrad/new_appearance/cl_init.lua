@@ -83,8 +83,21 @@ function RenderAccessories(ply, accessories, setup)
 
 	local wep = ply:IsPlayer() and ply:GetActiveWeapon()
 
-	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
-	ent = IsValid(ply.OldRagdoll) and ply.OldRagdoll:IsRagdoll() and ply.OldRagdoll or ent
+	local fake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll
+		or (ply.GetNWEntity and ply:GetNWEntity("FakeRagdoll"))
+	local old = IsValid(ply.OldRagdoll) and ply.OldRagdoll:IsRagdoll() and ply.OldRagdoll or nil
+
+	-- Prefer the body that is actually being animated. During a getup the
+	-- active fake ragdoll is the current body; a still-valid OldRagdoll is only
+	-- the transition corpse and would leave hats/clothes attached to it.
+	local ent
+	if IsValid(fake) then
+		ent = fake
+	elseif IsValid(old) then
+		ent = old
+	else
+		ent = ply
+	end
 
 	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
 	
@@ -139,9 +152,17 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	ply.modelAccess = ply.modelAccess or {}
 
 	local fem = ThatPlyIsFemale(ent)
-	if not IsValid(ply.modelAccess[accessories]) then
+	-- The cached accessory model is built for one body sex: when the player's
+	-- model changes (disguise swap / random appearance) recreate it with the
+	-- right model and scale, otherwise hats end up in incorrect places.
+	if not IsValid(ply.modelAccess[accessories]) or ply.modelAccess[accessories].hgFem ~= fem then
 		if not accessData["model"] then return end
+		if IsValid(ply.modelAccess[accessories]) then
+			ply.modelAccess[accessories]:Remove()
+			ply.modelAccess[accessories] = nil
+		end
 		ply.modelAccess[accessories] = ClientsideModel(fem and accessData["femmodel"] or accessData["model"], RENDERGROUP_BOTH)
+		ply.modelAccess[accessories].hgFem = fem
 
 		local model = ply.modelAccess[accessories]
 		model:SetNoDraw(true)
@@ -149,6 +170,8 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		model:SetSkin( isfunction(accessData["skin"]) and accessData["skin"](ent) or accessData["skin"] )
 		model:SetBodyGroups( accessData["bodygroups"] or "" )
 		model:SetParent(ent, ent:LookupBone(accessData["bone"]))
+		model.hgParentEnt = ent
+		model.hgParentBone = ent:LookupBone(accessData["bone"])
 		if accessData.bonemerge then
 			model:AddEffects(EF_BONEMERGE)
 		end
@@ -179,6 +202,14 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	end
 
 	local model = ply.modelAccess[accessories]
+	if IsValid(model) and IsValid(ent) and ent.LookupBone then
+		local parentBone = ent:LookupBone(accessData["bone"])
+		if parentBone and (model.hgParentEnt ~= ent or model.hgParentBone ~= parentBone) then
+			model:SetParent(ent, parentBone)
+			model.hgParentEnt = ent
+			model.hgParentBone = parentBone
+		end
+	end
 	--print(ent:GetModel(),ent)
 	local mdl = string.Split(string.sub(ent:GetModel(),1,-5),"/")[#string.Split(string.sub(ent:GetModel(),1,-5),"/")]
 	if mdl and model:GetFlexIDByName(mdl) then
@@ -205,12 +236,37 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		return
 	end
 
-	if not force and ((ent.NotSeen or not ent.shouldTransmit) or (ply:IsPlayer() and not ply:Alive())) then
+	-- Dead players keep their face accessories on the corpse: the old guard
+	-- returned for every dead owner, which also killed the render on the death
+	-- ragdoll itself. Only hide them when the body is the (undrawn) player
+	-- entity, not when it is the corpse ragdoll.
+	if not force and ((ent.NotSeen or not ent.shouldTransmit) or (ply:IsPlayer() and not ply:Alive() and not ent:IsRagdoll())) then
 
 		return
 	end
 
-	if ply.organism and hg.amputatedlimbs2[accessData["bone"]] and ent.organism and ent.organism[hg.amputatedlimbs2[accessData["bone"]].."amputated"] then return end
+	-- Head hats/face accessories must follow the networked beheading state;
+	-- a stale organism copy would otherwise leave a hat floating on the stump.
+	if accessData["bone"] == "ValveBiped.Bip01_Head1" then
+		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
+			or ent:GetNWBool("HG_NoHead", false)))
+			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
+				or ply:GetNWBool("HG_NoHead", false)))
+			or (ent.organism and ent.organism.headamputated)
+			or (ply.organism and ply.organism.headamputated)
+		if headGone then return end
+	end
+
+	local ampBone = hg.amputatedlimbs2 and hg.amputatedlimbs2[accessData["bone"]]
+	if ampBone then
+		local gone = (ent.GetNWBool and (ent:GetNWBool("HG_Amputated_" .. ampBone, false)
+			or ent:GetNWBool("HG_LegAmputated_" .. ampBone, false)))
+			or (ply.GetNWBool and (ply:GetNWBool("HG_Amputated_" .. ampBone, false)
+				or ply:GetNWBool("HG_LegAmputated_" .. ampBone, false)))
+			or (ent.organism and ent.organism[ampBone.."amputated"])
+			or (ply.organism and ply.organism[ampBone.."amputated"])
+		if gone then return end
+	end
 
 	if setup != false then
 		local bone = ent:LookupBone(accessData["bone"])

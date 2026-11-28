@@ -54,6 +54,28 @@ if CLIENT then
 		end
 	end)
 
+	-- Hide the chat box for the first 6 seconds of every round start.
+	local lastRoundState = -1
+
+	hook.Add("Think", "ZChat_RoundStartHide", function()
+		local state = zb and zb.ROUND_STATE or 0
+
+		if state == 1 and lastRoundState ~= 1 and IsValid(hg.chat) then
+			-- Only hide when the box is closed: an open box stays usable.
+			if not hg.chat:GetActive() then
+				hg.chat:SetVisible(false)
+			end
+
+			timer.Create("ZChat_RoundStartShow", 6, 1, function()
+				if IsValid(hg.chat) then
+					hg.chat:SetVisible(true)
+				end
+			end)
+		end
+
+		lastRoundState = state
+	end)
+
 	net.Receive("zChatMessage", function(len)
 		local speaker = net.ReadEntity()
 		local text = net.ReadString()

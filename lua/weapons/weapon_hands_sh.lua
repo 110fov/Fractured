@@ -1,17 +1,102 @@
 if SERVER then AddCSLuaFile() end
+-- override attacks for furry_fists: no charge attack, use custom anims
+function SWEP:DoPrimaryAttack()
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return end
+	
+	-- if furry_fists, use custom anim set and skip charge attack
+	if owner.PlayerClassName == "furry" then
+		local anims = self:GetFurryAnimSet()
+		self:PlayAnim(anims.attack, self.AnimTime1, false, nil, false)
+		self:SetAttackType(1)
+		self:SetLastAttack(CurTime() + self.AttackTime)
+		self:SetAttackTime(self:GetLastAttack() + self.AttackTimeLength)
+		self:SetAttackLength(self.AttackLen1)
+		self:SetAttackWait(self.WaitTime1)
+		if self.SetInAttack then self:SetInAttack(true) end
+		if CLIENT and not self:IsLocal() and owner.AnimRestartGesture then
+			owner:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
+		end
+
+		self:EndBlock()
+		return
+	end
+	
+	-- otherwise do normal primary attack (including charge)
+	self.BaseClass.DoPrimaryAttack(self)
+end
+
+function SWEP:DoSecondaryAttack()
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return end
+	
+	-- if furry_fists, use custom anim set and skip charge attack
+	if owner.PlayerClassName == "furry" then
+		local anims = self:GetFurryAnimSet()
+		self:PlayAnim(anims.attack2, self.AnimTime2, false, nil, false)
+		self:SetAttackType(2)
+		self:SetLastAttack(CurTime() + self.AttackTime)
+		self:SetAttackTime(self:GetLastAttack() + self.Attack2TimeLength)
+		self:SetAttackLength(self.AttackLen2)
+		self:SetAttackWait(self.WaitTime2)
+		if self.SetInAttack then self:SetInAttack(true) end
+		if CLIENT and not self:IsLocal() and owner.AnimRestartGesture then
+			owner:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
+		end
+
+		self:EndBlock()
+		return
+	end
+	
+	-- otherwise do normal secondary attack (including charge)
+	self.BaseClass.DoSecondaryAttack(self)
+end
+
+function SWEP:Think()
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return end
+	
+	-- reset assimilation progress when not carrying a player
+	if owner.PlayerClassName == "furry" and (not self.CarryEnt or not self.CarryEnt:IsPlayer()) then
+		owner.assimProgress = 0
+	end
+	
+	-- idle animation override for furry_fists
+	if owner.PlayerClassName == "furry" and self:GetFists() and not (self.GetInAttack and self:GetInAttack()) and not self:GetBlocking() then
+		local anims = self:GetFurryAnimSet()
+		-- only play idle if not already playing it
+		if not self.lastIdleAnim or self.lastIdleAnim ~= anims.idle then
+			self:DoBFSAnimation(anims.idle, 1)
+			self.lastIdleAnim = anims.idle
+		end
+	else
+		self.lastIdleAnim = nil
+	end
+end
+if SERVER then util.AddNetworkString("FurryAssimProgress") end
 SWEP.Base = "weapon_base"
+
+-- Global table for ragdoll impact damage cooldowns
+if not RagdollImpactCooldowns then
+	RagdollImpactCooldowns = {}
+end
+
 local function RagdollOwner(ent)
 	return hg.RagdollOwner(ent)
 end
 
 SWEP.Category = "ZCity Other"
-SWEP.Instructions = "LMB - raise fists\nRELOAD - lower fists\n\nIn the raised state:\nLMB - strike\nRMB - block\n\nIn the lowered state: RMB - raise the object, RMB+R - check the pulse (when used on someone's head or hand)\n\nWhen holding the object: RELOAD - fix the object in air, E - spin the object in the air."
+SWEP.Instructions = "LMB / Reload - raise / lower fists\n\nIn the raised state: LMB - strike, RMB - block\n\nIn the lowered state: RMB - raise the object, R - check the pulse\n\nWhen holding the object: Reload - fix the object in air, E - spin the object in the air."
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 SWEP.HoldType = "normal"
 SWEP.ViewModel = ""
-SWEP.WorldModel = "models/weapons/c_arms.mdl"
-SWEP.UseHands = true
+-- v1 fists model, copied into this addon. It carries the full v1 animation
+-- set: fists_draw/left/right/uppercut/holster/idle and the dedicated Shove
+-- sequence used by the two-handed push. The arm IK reads this model's bones
+-- every frame, so the visible animation and the TPIK target always agree.
+SWEP.WorldModel = "models/weapons/tfa_nmrih/v_me_fists.mdl"
+SWEP.UseHands = false -- fists are TPIK; do not spawn the stock gmod_hands
 SWEP.AttackSlowDown = .5
 SWEP.Primary.ClipSize = -1
 SWEP.Primary.DefaultClip = -1
@@ -26,10 +111,36 @@ SWEP.HomicideSWEP = true
 SWEP.NoDrop = true
 SWEP.ShockMultiplier = 1
 SWEP.PainMultiplier = 1
-SWEP.BreakBoneMul = 0.33
+SWEP.BreakBoneMul = 0.4
 SWEP.Penetration = 1
 SWEP.DamageMul = 1
+SWEP.ParryStaminaCost = 6  -- Stamina cost for blocking with hands (lower than melee weapons)
+
+-- Blocking configuration for hands (hand-to-hand combat blocking)
+SWEP.BlockHoldPos = Vector(-5, 5, 3)  -- Closer blocking position for hands
+SWEP.BlockHoldAng = Angle(0, 0, 10)   -- Slight angle for hand blocking
+SWEP.BlockDamageReduction = 0.3       -- 30% damage reduction (less than weapons)
+SWEP.BlockStaminaCost = 1             -- lower stamina cost per blocked damage (was 12)
+SWEP.BlockStaminaThreshold = 30       -- Minimum stamina required to block (lower for hands)
+SWEP.ParryWindow = 0.3                -- Shorter parry window for hands
+SWEP.ParryCooldown = 1.5              -- Shorter cooldown for hand blocking
+SWEP.BlockSound = "Flesh.ImpactHard"  -- Flesh impact sound for hand blocking
+
+-- Advanced Directional Hitbox Blocking System Configuration for Hands
+SWEP.BlockHitboxWidth = 60            -- Narrower blocking hitbox for hands
+SWEP.BlockHitboxHeight = 55           -- Lower height for hand blocking
+SWEP.BlockHitboxDepth = 35            -- Shorter reach for hand blocking
+SWEP.BlockHitboxOffset = Vector(20, 0, 0)  -- Closer offset for hand blocking
+SWEP.BlockArcAngle = 120              -- Smaller blocking arc for hands (60 degrees each side)
+SWEP.BlockVerticalRange = 90          -- Increased vertical range for hand blocking (matches base melee weapon)
+SWEP.BlockMinDistance = 3             -- Very close minimum distance for hand blocking
+SWEP.BlockMaxDistance = 80            -- Increased maximum distance for hand blocking (was 60, now matches typical combat range)
+SWEP.BlockPrecisionSamples = 4        -- Same precision samples as other weapons
+
 SWEP.animtime = 0
+
+-- Carrying optimization settings
+SWEP.RagdollCarryForceMultiplier = 1.5 -- Make ragdolls much easier to carry
 
 SWEP.lefthandmodel = "models/weapons/gleb/w_firematch.mdl"
 SWEP.offsetVec2 = Vector(4,-1.2,1)
@@ -38,26 +149,22 @@ SWEP.ModelScale2 = 1.5
 
 SWEP.blockinganim = 0
 
-if CLIENT then
-	function SWEP:PreDrawViewModel()
-		return true
-	end
+-- Attack timing configuration (faster charge attack)
+SWEP.AttackTime = 0.15 -- Faster than default 0.2
+SWEP.AttackTimeLength = 0.12 -- Faster than default 0.15
+SWEP.AnimTime1 = 0.6 -- Slightly faster animation
+SWEP.WaitTime1 = 0.4 -- Faster wait time
+SWEP.AttackLen1 = 45 -- Slightly shorter attack length
 
-	function SWEP:ViewModelDrawn()
-		return false
-	end
-end
-
-local clawClasses = {
-	["furry"] = 0.5,
-	["headcrabzombie"] = 1.5
-}
+SWEP.AnimTime2 = 0.5 -- Faster secondary animation  
+SWEP.WaitTime2 = 0.3 -- Faster secondary wait time
+SWEP.AttackLen2 = 40 -- Slightly shorter secondary attack length
 
 local function qerp(delta, a, b)
-	local qdelta = -(delta ^ 2) + (delta * 2)
-	qdelta = math.Clamp(qdelta, 0, 1)
+    local qdelta = -(delta ^ 2) + (delta * 2)
+    qdelta = math.Clamp(qdelta, 0, 1)
 
-	return Lerp(qdelta, a, b)
+    return Lerp(qdelta, a, b)
 end
 
 function SWEP:Initialize()
@@ -66,12 +173,15 @@ function SWEP:Initialize()
 	self:SetHoldType(self.HoldType)
 	self:SetFists(false)
 	self:SetBlocking(false)
+	self:SetIsShoving(false)
+	self:SetBlockCounter(0)
+	self:SetLastBlockTime(0)
 end
 
 function SWEP:OnRemove()
-	--[[if IsValid(self.worldModel) then
-		self.worldModel:Remove()
-	end--]]
+	if SERVER and self.GetIsChoking and self:GetIsChoking() then
+		self:StopChoke()
+	end
 end
 
 if CLIENT then
@@ -89,38 +199,76 @@ if CLIENT then
 
 	function SWEP:DrawWorldModel()
 		local owner = self:GetOwner()
-
+		if not IsValid(owner) then return end
+		
 		if not IsValid(self.worldModel) then
-			self.worldModel = ClientsideModel(self.WorldModel)
-		end
+			-- Fall back to the stock arms model, which carries the fists_*
+			-- sequences (c_arms_citizen only has "idle").
+			local mdl = file.Exists(self.WorldModel, "GAME") and self.WorldModel or "models/weapons/c_arms.mdl"
+			self.worldModel = ClientsideModel(mdl)
 
-		if clawClasses[owner.PlayerClassName] and self.worldModel != "models/weapons/salat/anims/furry_fists.mdl" then
-			self.worldModel:SetModel("models/weapons/salat/anims/furry_fists.mdl")
+			if IsValid(self.worldModel) and IsValid(owner) then
+				-- match the owner's skin tint (same pattern as the gloves system)
+				self.worldModel.GetPlayerColor = function()
+					return IsValid(owner) and owner:GetPlayerColor() or Vector(1, 1, 1)
+				end
+			end
 		end
 
 		if not self:GetFists() then return end
 
 		local WorldModel = self.worldModel
+		
+		-- furry claws model
+		-- Only call SetModel when the model really changes: SetModel resets
+		-- the sequence, so doing it every frame left the reference model in
+		-- its bind pose during draw/punch/shove animations and the fists
+		-- vanished until the idle guard restored them.
+		local wantModel
+		if owner.PlayerClassName == "furry" and file.Exists("models/weapons/salat/anims/furry_fists.mdl", "GAME") then
+			wantModel = "models/weapons/salat/anims/furry_fists.mdl"
+		else
+			wantModel = file.Exists(self.WorldModel, "GAME") and self.WorldModel or "models/weapons/c_arms.mdl"
+		end
+		if WorldModel:GetModel() ~= wantModel then
+			WorldModel:SetModel(wantModel)
+		end
+		WorldModel:SetModelScale(owner.PlayerClassName == "furry" and 1.2 or 1, 0)
 
-		WorldModel:SetCycle(1 - math.Clamp(self.animtime - CurTime(),0,1))
+		-- Keep the reference model on a valid sequence every frame. A missing
+		-- sequence is -1 and collapses the entire skeleton, which is why the
+		-- fists disappeared for the duration of any animation.
+		local active = self.animtime and self.animtime > CurTime()
+		local wantSeq = (active and self.animseq) or "fists_idle_01"
+		local seq = WorldModel:LookupSequence(wantSeq) or -1
+		if seq < 0 then seq = WorldModel:LookupSequence("fists_idle_01") or -1 end
+		if seq < 0 then seq = WorldModel:LookupSequence("Idle") or -1 end
+		if seq >= 0 and WorldModel:GetSequence() ~= seq then
+			WorldModel:SetSequence(seq)
+		end
+
+		local dur = self.animdur or 1
+		if active and dur > 0 then
+			WorldModel:SetCycle(math.Clamp(1 - (self.animtime - CurTime()) / dur, 0, 1))
+		else
+			WorldModel:SetCycle(1)
+		end
 
 		self.blockinganim = qerp(0.05 * FrameTime() / engine.TickInterval(),self.blockinganim,self:GetBlocking() and 1 or 0)
 
 		if (IsValid(owner)) then
 			local ang = owner:EyeAngles()
-			local posa, aimvec = hg.eye(owner)--hg.eyeTrace(owner)
+			local tr = hg.eyeTrace(owner)
 
-			local pos = posa + ang:Forward() * (-14) + ang:Up() * -9 * self.blockinganim
-
+			local pos = tr.StartPos + ang:Forward() * (-14) + ang:Up() * -9 * self.blockinganim
+			if owner.PlayerClassName == "sc_infiltrator" then
+				pos = tr.StartPos + ang:Forward() * (-18) + ang:Up() * -5 -- этим кулакам никакой оффсет не поможет
+			end
 			local ang = owner:EyeAngles()
-
+			
 			local _,ang = LocalToWorld(vector_origin,blocking_ang * self.blockinganim,vector_origin,ang)
 
 			local pos, ang = self:ModelAnim(WorldModel, pos, ang)
-
-			if clawClasses[owner.PlayerClassName] then
-				pos = pos + ang:Forward() * 10
-			end
 
 			WorldModel:SetRenderOrigin(pos)
 			WorldModel:SetRenderAngles(ang)
@@ -141,121 +289,126 @@ local addPos = Vector()
 //local velpunch = Vector()
 
 local vechuy = Vector(-12, 0, 0)
-local zombHandOffset = Vector(5, -2, -7)
 
 function SWEP:ModelAnim(model, pos, ang)
-	local owner = self:GetOwner()
+    local owner = self:GetOwner()
 
-	if !IsValid(owner) or !owner:IsPlayer() then return end
+    if !IsValid(owner) or !owner:IsPlayer() then return end
 
-	local ent = hg.GetCurrentCharacter(owner)
-	local pos, aimvec = hg.eye(owner, 60, ent)--hg.eyeTrace(owner, 60, ent)
-	local eyeAng = owner:EyeAngles()
+    local ent = hg.GetCurrentCharacter(owner)
+    local tr = hg.eyeTrace(owner, 60, ent)
+    local eyeAng = owner:EyeAngles()
 
-	local vel = ent:GetVelocity()
-	local vellen = vel:Length()
+    local vel = ent:GetVelocity()
+    local vellen = vel:Length()
 
-	local vellenlerp = self.velocityAdd and self.velocityAdd:Length() or vellen
+    local vellenlerp = self.velocityAdd and self.velocityAdd:Length() or vellen
 
-	if !pos then return end
+    if !tr then return end
 
-	self.walkLerped = LerpFT(0.1, self.walkLerped or 0, (owner:InVehicle()) and 0 or vellenlerp * 200)
+    self.walkLerped = LerpFT(0.1, self.walkLerped or 0, (owner:InVehicle()) and 0 or vellenlerp * 200)
 	self.walkTime = self.walkTime or 0
-
+    
 	local walk = math.Clamp(self.walkLerped / 200, 0, 1)
-
+	
 	self.walkTime = self.walkTime + walk * FrameTime() * 1 * game.GetTimeScale() * (owner:OnGround() and 1 or 0)
 
-	self.velocityAdd = self.velocityAdd or Vector()
-	self.velocityAddVel = self.velocityAddVel or Vector()
+    self.velocityAdd = self.velocityAdd or Vector()
+    self.velocityAddVel = self.velocityAddVel or Vector()
 
-	self.velocityAddVel = LerpFT(0.9, self.velocityAddVel * 0.99, -vel * 0.01)
-	self.velocityAddVel[3] = self.velocityAddVel[3]
+    self.velocityAddVel = LerpFT(0.9, self.velocityAddVel * 0.99, -vel * 0.01)
+    self.velocityAddVel[3] = self.velocityAddVel[3]
 
-	self.velocityAdd = LerpFT(0.03, self.velocityAdd, self.velocityAddVel)
+    self.velocityAdd = LerpFT(0.03, self.velocityAdd, self.velocityAddVel)
 
 	local huy = self.walkTime
-
+	
 	local x, y = math.cos(huy) * math.sin(huy) * walk + math.cos(CurTime() * 5) * walk * math.sin(CurTime() * 2) * 0.5, math.sin(huy) * walk * 1 + math.sin(CurTime() * 5) * walk * math.cos(CurTime() * 4) * 0.5
 
 	x = x * 0.5
 	y = y * 0.5
 
-	if self:IsLocal() then
+    if self:IsLocal() then
 		addPos:Zero()
 		addAng:Zero()
 
-		addPos.z = x * 2 * vellenlerp * 0.3 - vellenlerp * 1
-		addPos.y = y * 2 * vellenlerp * 0.3
+        addPos.z = x * 2 * vellenlerp * 0.3 - vellenlerp * 1
+        addPos.y = y * 2 * vellenlerp * 0.3
+    
+        addAng.z = -x * 2// * vellenlerp * 0.3
+        addAng.y = -y * 2// * vellenlerp * 0.3
 
-		addAng.z = -x * 2// * vellenlerp * 0.3
-		addAng.y = -y * 2// * vellenlerp * 0.3
+        addPos.y = addPos.y - angle_difference.y * 2
+        addAng.y = addAng.y + angle_difference.y * 4
 
-		addPos.y = addPos.y - angle_difference.y * 2
-		addAng.y = addAng.y + angle_difference.y * 4
+        addPos.z = addPos.z + angle_difference.p * 2
+        addAng.p = addAng.p + angle_difference.p * 4
 
-		addPos.z = addPos.z + angle_difference.p * 2
-		addAng.p = addAng.p + angle_difference.p * 4
+        addAng.p = addAng.p + math.cos(CurTime() * 2) * 1
 
-		addAng.p = addAng.p + math.cos(CurTime() * 2) * 1
+        //addPos.z = addPos.z + eyeAng[1] * 0.05
+        addPos.x = addPos.x + eyeAng[1] * 0.05
 
-		//addPos.z = addPos.z + eyeAng[1] * 0.05
-		addPos.x = addPos.x + eyeAng[1] * 0.05
+        local veldot = self.velocityAdd:Dot(tr.Normal:Angle():Right())
+        
+        addAng.r = addAng.r - veldot * 5 + math.cos(CurTime() * 5) * walk * 2
 
-		local veldot = self.velocityAdd:Dot(aimvec:Angle():Right())
-
-		addAng.r = addAng.r - veldot * 5 + math.cos(CurTime() * 5) * walk * 2
-
-		//addAng.p = addAng.p + math.cos(CurTime() * 2) * 1
-
-		self.lastAddPos = addPos
+        //addAng.p = addAng.p + math.cos(CurTime() * 2) * 1
+		
+        self.lastAddPos = addPos
 	end
 
 
-	//local inattack1 = self:GetAttackType() == 1 and math.max(self:GetLastAttack() - CurTime(),0) / self.AttackTime > 0 or false
-	//local inattack2 = self:GetAttackType() == 2 and math.max(self:GetLastAttack() - CurTime(),0) / self.AttackTime > 0 or false
+    //local inattack1 = self:GetAttackType() == 1 and math.max(self:GetLastAttack() - CurTime(),0) / self.AttackTime > 0 or false
+    //local inattack2 = self:GetAttackType() == 2 and math.max(self:GetLastAttack() - CurTime(),0) / self.AttackTime > 0 or false
 
-	//self.attackanim = LerpFT(0.1, self.attackanim, (inattack1 and 0.8 or 0) - (inattack2 and 0.3 or 0))
-	//self.sprintanim = LerpFT(0.05, self.sprintanim, self:IsSprinting() and 1 or 0)
+    //self.attackanim = LerpFT(0.1, self.attackanim, (inattack1 and 0.8 or 0) - (inattack2 and 0.3 or 0))
+    //self.sprintanim = LerpFT(0.05, self.sprintanim, self:IsSprinting() and 1 or 0)
 
-	local hpos = (self.HoldPos or vector_origin) + vechuy
-	local hang = (self.HoldAng or angle_zero)
+    local hpos = (self.HoldPos or vector_origin) + vechuy
+    local hang = (self.HoldAng or angle_zero)
 
-	local pos, ang = LocalToWorld(hpos + addPos, hang + addAng, pos + self.velocityAdd, eyeAng)
-	if owner.PlayerClassName == "headcrabzombie" then
-		self.HoldPos = zombHandOffset
-		ang.x = math.Clamp(ang.x, -60, 60)
-	end
+    local pos, ang = LocalToWorld(hpos + addPos, hang + addAng, tr.StartPos + self.velocityAdd, eyeAng)
 
-	return pos, ang
+    return pos, ang
+end
+
+-- furry claw animation set helper
+function SWEP:GetFurryAnimSet()
+	return {
+		idle = "fists_idle_01",
+		deploy = "fists_draw",
+		attack = "fists_right",
+		attack2 = "fists_left"
+	}
 end
 
 SWEP.supportTPIK = true
 SWEP.ismelee = true
 function SWEP:Camera(eyePos, eyeAng, view, vellen)
-	//self:SetHandPos()
+	self:SetHandPos()
 	self:DrawWorldModel()
-	local owner = self:GetOwner()
+    local owner = self:GetOwner()
 	if not IsValid(owner) then return end
-
+	
 	self.walkinglerp = Lerp(hg.lerpFrameTime2(0.1),self.walkinglerp or 0, owner.InVehicle and owner:InVehicle() and 0 or hg.GetCurrentCharacter(owner):GetVelocity():LengthSqr())
 	self.huytime = self.huytime or 0
 	local walk = math.Clamp(self.walkinglerp / 10000,0,1)
-
+	
 	self.huytime = self.huytime + walk * FrameTime() * 4 * host_timescale()
 	if owner:IsSprinting() then
 		walk = walk * 2
 	end
 
 	local huy = self.huytime
-
+	
 	local x,y = math.cos(huy) * math.sin(huy) * walk * 1,math.sin(huy) * walk * 1
 	eyePos = eyePos - eyeAng:Up() * walk
 	eyePos = eyePos - eyeAng:Up() * x * 0.5
 	eyePos = eyePos - eyeAng:Right() * y * 0.5
 
-	view.origin = (eyePos - (angle_difference_localvec * 150) - (position_difference * 0.5))
-
+    view.origin = (eyePos - (angle_difference_localvec * 150) - (position_difference * 0.5))
+    
 	return view
 end
 
@@ -273,12 +426,12 @@ if CLIENT then
 	function hg.CuffedAnim(ent, ply)
 		if ply:IsRagdoll() or ent:IsRagdoll() then return end
 		if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or not ply:GetNetVar("handcuffed",false) then return end
-
+		
 		local rh,lh = ply:LookupBone("ValveBiped.Bip01_R_Hand"),ply:LookupBone("ValveBiped.Bip01_L_Hand")
 		local rhmat,lhmat = ply:GetBoneMatrix(rh),ply:GetBoneMatrix(lh)
-
+				
 		if not rhmat then return end
-
+		
 		handcuffmodel = IsValid(handcuffmodel) and handcuffmodel or ClientsideModel( "models/weapons/spy/w_handcuffs.mdl" )
 		handcuffmodel:SetNoDraw( true )
 
@@ -340,34 +493,38 @@ SWEP.offsetAng = Angle(0, 90, 90)
 SWEP.idleVec = Vector(4.5, -2, -0.2)
 SWEP.idleAng = Angle(0, 0, -80)
 
-local blockingR = Vector()
-local blockingL = Vector()
-local vecBlockingR = Vector(-2, 3, -2)
-local vecBlockingL = Vector(-2, -3, 4)
+-- TPIK blocking vectors
+local vecBlockingR = Vector(-2, 3, 6)
+local vecBlockingL = Vector(-2, -3, 8)
 
-local vecIdleR = Vector(0, -1, 2)
-local vecIdleL = Vector(0, 1, 0.5)
+-- TPIK shove animation vectors - arms pushed back
+local vecShoveR = Vector(-4, 0, -1)  -- Right hand pushed back
+local vecShoveL = Vector(-4, 0, -1)  -- Left hand pushed back
 
-local ang180, ang1, ang2 = Angle(0,180,0), Angle(-110,-90,0), Angle(-70,-90,0)
+-- Custom idle positioning vectors and angles for higher hand positions
+local customIdleVecR = Vector(0,0,2)  -- Right hand higher position
+local customIdleAngR = Angle(0,0,0)
+local customIdleVecL = Vector(0,0,2) -- Left hand higher position  
+local customIdleAngL = Angle(0,0,0)
+
 function SWEP:SetHandPos(noset)
 	local ply = self:GetOwner()
-	if CLIENT and self.IsLocal and not self:IsLocal() and IsValid(ply) and ply.PlayerClassName == "headcrabzombie" and not IsValid(ply:GetNetVar("carryent")) then return end
-
-	if not IsValid(ply) or not IsValid(self.worldModel) then return end
+	
+    if not IsValid(ply) or not IsValid(self.worldModel) then return end
 	if IsValid(ply) and (not ply.shouldTransmit or ply.NotSeen) then return end
-	-- ply:SetupBones()
+	ply:SetupBones()
 
-	local ent = self:GetNWEntity("carryent")
+	local ent = ply:GetNWEntity("carryent")
+	local twohands = (ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15
 	self.rhandik = (self:GetFists()) or (IsValid(ent) and twohands)
 	self.lhandik = (self:GetFists() and hg.CanUseLeftHand(ply)) or IsValid(ent)
 
 	local bones2 = hg.TPIKBonesOther
-
-	local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
-	if !ply_spine_index then return end
-	local ply_spine_matrix = ply:GetBoneMatrix(ply_spine_index)
-	if !ply_spine_matrix then return end
-	local wmpos = ply_spine_matrix:GetTranslation()
+	
+    local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
+    if !ply_spine_index then return end
+    local ply_spine_matrix = ply:GetBoneMatrix(ply_spine_index)
+    local wmpos = ply_spine_matrix:GetTranslation()
 
 	local wm = self:GetWM()
 	if !IsValid(wm) then return end
@@ -395,16 +552,24 @@ function SWEP:SetHandPos(noset)
 		local ang = victim:EyeAngles()
 
 		ang[2] = ang[2] - break_data.Progress / 5
-
+		
 		hg.DragHandsToPos(ply, ply:GetActiveWeapon(), head, true, 2, ang:Forward(), ang4, ang5)
 	end
 
+	local chokeTarget = self.GetIsChoking and self:GetIsChoking() and self.GetChokeTarget and self:GetChokeTarget()
+	if IsValid(chokeTarget) then
+		local headIndex = chokeTarget:LookupBone("ValveBiped.Bip01_Head1")
+		if headIndex then
+			local head, anga = chokeTarget:GetBonePosition(headIndex)
+			if head and anga then
+				head = head + anga:Right() * 0 + anga:Forward() * -2 - anga:Up() * 0
+				local ang = ply:EyeAngles()
+				hg.DragHandsToPos(ply, ply:GetActiveWeapon(), head, true, 2, ang:Forward(), ang4, ang5)
+			end
+		end
+	end
+
 	local ang = ply:EyeAngles()
-
-	local rhmat, lhmat = ply:GetBoneMatrix(ply:LookupBone("ValveBiped.Bip01_R_Hand")), ply:GetBoneMatrix(ply:LookupBone("ValveBiped.Bip01_L_Hand"))
-
-	ply.rhold = rhmat
-	ply.lhold = lhmat
 
 	if self:GetFists() then
 		local bones = hg.TPIKBonesRH
@@ -413,22 +578,35 @@ function SWEP:SetHandPos(noset)
 		local posadd, _ = LocalToWorld(lastaddpos, angle_zero, vector_origin, ply:EyeAngles())
 		//local posadd = self:IsLocal() and self.lastAddPos and -(-self.lastAddPos) or -(-vector_origin)
 
-		local vecR = vector_origin
-		if ply.PlayerClassName == "headcrabzombie" then
-			vecR = vecIdleR
-		end
-
-		self.blockingR = LerpFT(0.1, self.blockingR or vecR, (self:GetBlocking() and vecBlockingR or vecR))
+		-- TPIK blocking for right hand
+		self.blockingR = LerpFT(0.1, self.blockingR or vector_origin, (self:GetBlocking() and vecBlockingR or vector_origin))
 		local blocking = -(-self.blockingR)
 		blocking:Rotate(ang)
+		
+		-- TPIK shove animation for right hand (v1 vectors and lerp speed)
+		self.shovingR = LerpFT(0.08, self.shovingR or vector_origin, (self:GetIsShoving() and vecShoveR or vector_origin))
+		local shoving = -(-self.shovingR)
+		shoving:Rotate(ang)
+		
+		-- Custom idle positioning for right hand
+		local targetIdleR = self:GetIsSwinging() and vector_origin or customIdleVecR
+		self.customIdleR = LerpFT(0.15, self.customIdleR or vector_origin, targetIdleR)
+		local customIdle = -(-self.customIdleR)
+		customIdle:Rotate(ang)
+		
+		-- Fist raising effect for right hand
+		local targetRaiseR = (self.fistRaising and Vector(0, 0, 3)) or vector_origin
+		self.fistRaiseR = LerpFT(0.2, self.fistRaiseR or vector_origin, targetRaiseR)
+		local fistRaise = -(-self.fistRaiseR)
+		fistRaise:Rotate(ang)
 
 		if self.rhandik then
 			for _, bone in ipairs(bones) do
-				local wm_boneindex = wm:LookupBone(bone)
+				local wm_boneindex = wm:LookupBone(self.fuckyoubones and self.fuckyoubones[bone] or bone)
 				if !wm_boneindex then continue end
 				local wm_bonematrix = wm:GetBoneMatrix(wm_boneindex)
 				if !wm_bonematrix then continue end
-
+				
 				local ply_boneindex = ply:LookupBone(bone)
 				if !ply_boneindex then continue end
 				local ply_bonematrix = ply:GetBoneMatrix(ply_boneindex)
@@ -441,7 +619,7 @@ function SWEP:SetHandPos(noset)
 				bonepos.y = clamp(bonepos.y, wmpos.y - 38, wmpos.y + 38)
 				bonepos.z = clamp(bonepos.z, wmpos.z - 38, wmpos.z + 38)
 
-				ply_bonematrix:SetTranslation(bonepos + posadd * -0.2 - ang:Right() * 2 + blocking)
+				ply_bonematrix:SetTranslation(bonepos + posadd * -0.2 - ang:Right() * 2 + blocking + shoving + customIdle + fistRaise)
 				ply_bonematrix:SetAngles(boneang)
 
 				ply:SetBoneMatrix(ply_boneindex, ply_bonematrix)
@@ -453,23 +631,35 @@ function SWEP:SetHandPos(noset)
 
 		posadd:Rotate(Angle(0,0,0))
 
-		local vecL = vector_origin
-		if ply.PlayerClassName == "headcrabzombie" then
-			vecL = vecIdleL
-		end
-
-		self.blockingL = LerpFT(0.1, self.blockingL or vecL, (self:GetBlocking() and vecBlockingL or vecL))
+		-- TPIK blocking for left hand
+		self.blockingL = LerpFT(0.1, self.blockingL or vector_origin, (self:GetBlocking() and vecBlockingL or vector_origin))
 		local blocking = -(-self.blockingL)
-
 		blocking:Rotate(ang)
+		
+		-- TPIK shove animation for left hand (v1)
+		self.shovingL = LerpFT(0.08, self.shovingL or vector_origin, (self:GetIsShoving() and vecShoveL or vector_origin))
+		local shovingL = -(-self.shovingL)
+		shovingL:Rotate(ang)
+		
+		-- Custom idle positioning for left hand
+		local targetIdleL = self:GetIsSwinging() and vector_origin or customIdleVecL
+		self.customIdleL = LerpFT(0.15, self.customIdleL or vector_origin, targetIdleL)
+		local customIdleL = -(-self.customIdleL)
+		customIdleL:Rotate(ang)
+		
+		-- Fist raising effect for left hand
+		local targetRaiseL = (self.fistRaising and Vector(0, 0, 3)) or vector_origin
+		self.fistRaiseL = LerpFT(0.2, self.fistRaiseL or vector_origin, targetRaiseL)
+		local fistRaiseL = -(-self.fistRaiseL)
+		fistRaiseL:Rotate(ang)
 
 		if self.lhandik then
 			for _, bone in ipairs(bones) do
-				local wm_boneindex = wm:LookupBone(bone)
+				local wm_boneindex = wm:LookupBone(self.fuckyoubones and self.fuckyoubones[bone] or bone)
 				if !wm_boneindex then continue end
 				local wm_bonematrix = wm:GetBoneMatrix(wm_boneindex)
 				if !wm_bonematrix then continue end
-
+				
 				local ply_boneindex = ply:LookupBone(bone)
 				if !ply_boneindex then continue end
 				local ply_bonematrix = ply:GetBoneMatrix(ply_boneindex)
@@ -482,16 +672,17 @@ function SWEP:SetHandPos(noset)
 				bonepos.y = clamp(bonepos.y, wmpos.y - 38, wmpos.y + 38)
 				bonepos.z = clamp(bonepos.z, wmpos.z - 38, wmpos.z + 38)
 
-				ply_bonematrix:SetTranslation(bonepos + posadd * -0.7 + ang:Right() * 2 + blocking)
+				ply_bonematrix:SetTranslation(bonepos + posadd * -0.7 + ang:Right() * 2 + blocking + shovingL + customIdleL + fistRaiseL)
 				ply_bonematrix:SetAngles(boneang)
-
+				
 				ply:SetBoneMatrix(ply_boneindex, ply_bonematrix)
 				--ply:SetBonePosition(ply_boneindex, bonepos, boneang)
 			end
 		end
+
 	end
 
-	if IsValid(ply) and havekastet and not IsValid(ply:GetNetVar("carryent")) then
+	if IsValid(ply) and havekastet then
 		local offsetVec = self:GetFists() and self.offsetVec or self.idleVec
 		local offsetAng = self:GetFists() and self.offsetAng or self.idleAng
 		local boneid = ply:LookupBone("ValveBiped.Bip01_R_Hand")
@@ -500,8 +691,6 @@ function SWEP:SetHandPos(noset)
 		if not matrix then return end
 		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
 		local kastet = self.model
-		kastet:SetRenderOrigin(newPos)
-		kastet:SetRenderAngles(newAng)
 		kastet:SetPos(newPos)
 		kastet:SetAngles(newAng)
 		kastet:SetupBones()
@@ -509,39 +698,12 @@ function SWEP:SetHandPos(noset)
 		kastet:SetModelScale(0.9) -- с новыми руками можно будет 1 оставить
 	end
 
-	hg.DragHands(self:GetOwner(), self)
-
-	if true then return end
-	if self:GetFists() or self:GetBlocking() or IsValid(ply:GetNetVar("carryent")) then return end
-
-	local wmpos2 = ply_spine_matrix:GetTranslation() - ply:EyeAngles():Right() * -5
-	local tr2 = {}
-	tr2.start = wmpos2
-	tr2.endpos = wmpos2 + ply:GetAimVector() * 30
-	tr2.filter = ply
-	local trace2 = util.TraceLine(tr2)
-	if IsValid(ply:GetNetVar("carryent2")) and trace2.Entity == ply:GetNetVar("carryent2") then return end
-
-	if trace2.Hit and not (trace2.Entity:IsPlayer() or trace2.Entity:IsNPC()) then -- freaky
-		-- hg.DragRightHand(ply, self, trace2.HitPos - ply:GetAimVector() * 5, ply:GetAimVector(), (trace2.Entity:IsWorld() and Lerp(1, trace2.HitNormal:Angle(), ply:EyeAngles() + ang180) or ply:EyeAngles() + ang180) + ang2 - ply:EyeAngles())
-	end
-
-	local wmpos1 = ply_spine_matrix:GetTranslation() - ply:EyeAngles():Right() * 5
-	local tr1 = {}
-	tr1.start = wmpos1
-	tr1.endpos = wmpos1 + ply:GetAimVector() * 30
-	tr1.filter = ply
-	local trace = util.TraceLine(tr1)
-	if trace.Entity:IsPlayer() or trace.Entity:IsNPC() then return end -- freaky
-
-	if trace.Hit and not trace2.Hit and not IsValid(ply:GetNetVar("carryent2")) then
-		-- hg.DragLeftHand(ply, self, trace.HitPos - ply:GetAimVector() * 5, ply:GetAimVector(), (trace.Entity:IsWorld() and Lerp(1, trace.HitNormal:Angle(), ply:EyeAngles() + ang180) or ply:EyeAngles() + ang180) + ang1 - ply:EyeAngles())
-	end
+	hg.DragHands(self:GetOwner(),self)
 end
 
 function SWEP:IsLocal()
 	if SERVER then return end
-	return not game.SinglePlayer() and CLIENT and self:GetOwner() == LocalPlayer() and LocalPlayer() == GetViewEntity()
+	return self:GetOwner() == LocalPlayer()
 end
 
 if SERVER then
@@ -562,27 +724,37 @@ else
 	local colGray = Color(200, 200, 200, 200)
 	local lerpthing = 1
 	local lerpalpha = 0
-	local lerpalpha2 = 0
 	local colwhite = Color(0, 0, 0, 0)
 	local colred = Color(122, 0, 0, 0)
-
 	function SWEP:DrawHUD()
 		local owner = LocalPlayer()
-
 		if GetViewEntity() ~= owner then return end
 		if owner:InVehicle() then return end
-		local Tr = hg.eyeTrace(owner, self.ReachDistance)
+		local Tr = hg.eyeTrace(owner,self.ReachDistance)
 		if not Tr then return end
 		local Size = math.max(math.min(1 - (Tr and Tr.Fraction or 0), 1), 0.1)
 		local x, y = Tr.HitPos:ToScreen().x, Tr.HitPos:ToScreen().y
 
-		lerpthing = Lerp(0.1, lerpthing, Tr.Hit and not self:GetFists() and self:CanPickup(Tr.Entity) and 1 or 0)
-		colWhite.a = 255 * Size * lerpthing
-		surface.SetDrawColor(colWhite)
-		surface.DrawRect(x - 25 * lerpthing * 0.1, y - 2.5, 50 * lerpthing * 0.1, 5)
-		surface.DrawRect(x - 2.5, y - 25 * lerpthing * 0.1, 5, 50 * lerpthing * 0.1)
+		if Tr.Hit and not self:GetFists() then
+			if self:CanPickup(Tr.Entity) then
+				lerpthing = Lerp(0.1, lerpthing, 0.1)
+				colWhite.a = 255 * Size
+				surface.SetDrawColor(colWhite)
+				surface.DrawRect(x - 25 * lerpthing, y - 2.5, 50 * lerpthing, 5)
+				surface.DrawRect(x - 2.5, y - 25 * lerpthing, 5, 50 * lerpthing)
+			else
+				lerpthing = Lerp(0.1, lerpthing, 1)
+				colWhite.a = 255 * Size
+				surface.SetDrawColor(colGray)
+				draw.NoTexture()
+				surface.SetDrawColor(colWhite)
+				draw.NoTexture()
+				surface.DrawRect(x - 25 * lerpthing, y - 2.5, 50 * lerpthing, 5)
+				surface.DrawRect(x - 2.5, y - 25 * lerpthing, 5, 50 * lerpthing)
+			end
+		end
 
-		do return end // mannytko stupid UwU
+		do return end
 
 		local ent = IsValid(Tr.Entity) and Tr.Entity.organism and Tr.Entity or owner
 		if ent.organism then
@@ -628,13 +800,13 @@ else
 
 			if org.rleg and org.rleg > 0 then
 				hg.DrawAffliction(posx + add_x, posy - h, w, h, org.rleg, org.rleg > 0.999 and hg.afflictions.lfracture or hg.afflictions.lblunt, lerpalpha, org.rleg > 0.999 and "Right leg fracture" or "Right leg blunt trauma")
-
+				
 				add_x = add_x + w + add
 			end
 
 			if org.lleg and org.lleg > 0 then
 				hg.DrawAffliction(posx + add_x, posy - h, w, h, org.lleg, org.lleg > 0.999 and hg.afflictions.lfracture or hg.afflictions.lblunt, lerpalpha, org.lleg > 0.999 and "Left leg fracture" or "Left leg blunt trauma")
-
+				
 				add_x = add_x + w + add
 			end
 
@@ -662,7 +834,7 @@ else
 				add_x = add_x + w + add
 			end
 
-			--hg.DrawAffliction(scrw * 0.05 + add_x, scrh * 0.95 - h, w, h, 1, 3, 255)
+			//hg.DrawAffliction(scrw * 0.05 + add_x, scrh * 0.95 - h, w, h, 1, 3, 255)
 
 			if add_x == 0 then
 				surface.SetFont("HomigradFontLarge")
@@ -675,9 +847,9 @@ else
 end
 
 local function WhomILookinAt(ply, cone, dist)
-	local CreatureTr, ObjTr, OtherTr
+	local CreatureTr, ObjTr, OtherTr = nil, nil, nil
 	for i = 1, 150 * cone do
-		local Tr = hg.eyeTrace(ply, dist)
+		local Tr = hg.eyeTrace(ply,dist)
 		if Tr.Hit and not Tr.HitSky and Tr.Entity then
 			local Ent, Class = Tr.Entity, Tr.Entity:GetClass()
 			if Ent:IsPlayer() or Ent:IsNPC() then
@@ -690,11 +862,10 @@ local function WhomILookinAt(ply, cone, dist)
 		end
 	end
 
-	if CreatureTr then return CreatureTr.Entity, CreatureTr.HitPos, CreatureTr.HitNormal, CreatureTr.PhysicsBone, CreatureTr end
-	if ObjTr then return ObjTr.Entity, ObjTr.HitPos, ObjTr.HitNormal, ObjTr.PhysicsBone, ObjTr end
-	if OtherTr then return OtherTr.Entity, OtherTr.HitPos, OtherTr.HitNormal, OtherTr.PhysicsBone, OtherTr end
-
-	return
+	if CreatureTr then return CreatureTr.Entity, CreatureTr.HitPos, CreatureTr.HitNormal, CreatureTr.PhysicsBone end
+	if ObjTr then return ObjTr.Entity, ObjTr.HitPos, ObjTr.HitNormal, ObjTr.PhysicsBone end
+	if OtherTr then return OtherTr.Entity, OtherTr.HitPos, OtherTr.HitNormal, OtherTr.PhysicsBone end
+	return nil, nil, nil, nil
 end
 
 
@@ -704,27 +875,57 @@ function SWEP:SetupDataTables()
 	self:NetworkVar("Float", 1, "NextDown")
 	self:NetworkVar("Bool", 3, "Blocking")
 	self:NetworkVar("Bool", 4, "IsCarrying")
-	self:NetworkVar("Bool", 5, "Blocking")
-	self:NetworkVar("Float", 6, "LastBlocked")
-	self:NetworkVar("Float", 7, "StartedBlocking")
+	self:NetworkVar("Bool", 5, "IsSwinging")
+	self:NetworkVar("Float", 3, "NextShove")
+	self:NetworkVar("Bool", 6, "IsShoving")  -- Track shove animation state
+	self:NetworkVar("Int", 0, "BlockCounter")  -- Track consecutive blocks
+	self:NetworkVar("Float", 4, "LastBlockTime")  -- Track when last block occurred
+	self:NetworkVar("Bool", 7, "IsChoking")
+	self:NetworkVar("Entity", 0, "ChokeTarget")
 end
 
 function SWEP:Deploy()
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return true end
+
 	if not IsFirstTimePredicted() then
-		self:DoBFSAnimation("fists_draw",1)
-		local owner = self:GetOwner()
-		if not IsValid(owner:GetViewModel()) then
-			owner:GetViewModel():SetPlaybackRate(.1)
+		if owner.PlayerClassName == "furry" then
+			local anims = self:GetFurryAnimSet()
+			self:DoBFSAnimation(anims.deploy,1)
+		else
+			self:DoBFSAnimation("Draw",1)
+		end
+		local vm = owner:GetViewModel()
+		if IsValid(vm) then
+			vm:SetPlaybackRate(.1)
 		end
 		return true
 	end
 
 	self:SetNextPrimaryFire(CurTime() + .5)
 	self:SetFists(false)
+	self:SetIsShoving(false)
+	self:SetBlockCounter(0)
+	self:SetLastBlockTime(0)
 	self:SetNextDown(CurTime())
-	self:DoBFSAnimation("fists_draw",1)
+	self:SetNextShove(CurTime())
+	if owner.PlayerClassName == "furry" then
+		local anims = self:GetFurryAnimSet()
+		self:DoBFSAnimation(anims.deploy,1)
+	else
+		self:DoBFSAnimation("Draw",1)
+	end
+	if owner.PlayerClassName == "sc_infiltrator" then
+		self.PrintName = "CQC"
+		self.WepSelectIcon = Material("vgui/inventory/perk_quick_reload")
+	end
 	return true
 end
+
+-- function SWEP:Holster()
+	-- self:OnRemove()
+	-- return true
+-- end
 
 function SWEP:CanPrimaryAttack()
 	return true
@@ -741,9 +942,9 @@ local pickupWhiteList = {
 }
 
 function SWEP:CanPickup(ent)
-	if ent:IsNPC() or ent:IsNextBot() then return false end
+	if ent:IsNPC() then return false end
 	if ent:IsPlayer() then return false end
-	if ent:IsWorld() then return false end
+	if ent:IsWorld() then return true end
 	local class = ent:GetClass()
 	if pickupWhiteList[class] then return true end
 	if CLIENT then return true end
@@ -751,73 +952,54 @@ function SWEP:CanPickup(ent)
 	return false
 end
 
-local trMins, trMaxs = Vector(-5, -5, -5), Vector(5, 5, 5)
-local trMinsClaws, trMaxsClaws = Vector(-8, -8, -8), Vector(8, 8, 8)
 function SWEP:SecondaryAttack()
 	local owner = self:GetOwner()
 	if owner:InVehicle() then return end
+	-- While faked and holding Ctrl the hands cannot shove: the mouse buttons
+	-- are the ragdoll leg kicks then (same as the melee weapons).
+	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if not IsFirstTimePredicted() then return end
-	if self:GetFists() and owner.PlayerClassName == "sc_infiltrator" then
+	if self:GetFists() and self:GetOwner().PlayerClassName == "sc_infiltrator" then
 		self:PrimaryAttack(true)
 	end
-
-	if self:GetFists() --[[and owner.PlayerClassName ~= "headcrabzombie"]] then return end
-	--[[if self:GetFists() and owner.PlayerClassName == "headcrabzombie" then
-		self:SetFists(false)
-	end--]]
-	if owner:GetNetVar("handcuffed",false) then return end
-
+	if self:GetFists() then return end
+	if self:GetOwner():GetNetVar("handcuffed",false) then return end
 	if SERVER then
 		self:SetCarrying()
-		local ply = owner
-		local pos = hg.eye(ply)
-		local tr = util.QuickTrace(pos, owner:GetAimVector() * self.ReachDistance, {owner})
-
-		if clawClasses[ply.PlayerClassName] then
-			tr = util.TraceHull({
-				start = pos,
-				endpos = pos + owner:GetAimVector() * self.ReachDistance,
-				filter = {ply, hg.GetCurrentCharacter(ply)},
-				mins = trMinsClaws,
-				maxs = trMaxsClaws,
-			})
-		else
-			tr = util.TraceLine({
-				start = pos,
-				endpos = pos + owner:GetAimVector() * self.ReachDistance,
-				filter = {ply, hg.GetCurrentCharacter(ply)},
-				mins = trMins,
-				maxs = trMaxs,
-			})
-
-			if !tr.Hit or tr.Entity:IsWorld() then
-				tr = util.TraceHull({
-					start = pos,
-					endpos = pos + owner:GetAimVector() * self.ReachDistance,
-					filter = {ply, hg.GetCurrentCharacter(ply)},
-					mins = trMins,
-					maxs = trMaxs,
-				})
-			end
-		end
-
+		local ply = self:GetOwner()
+		local tr = util.QuickTrace(select(1, hg.eye(self:GetOwner())), self:GetOwner():GetAimVector() * self.ReachDistance, {self:GetOwner()})
 		--if (IsValid(tr.Entity) or game.GetWorld() == tr.Entity) and self:CanPickup(tr.Entity) and not tr.Entity:IsPlayer() then
 		if (IsValid(tr.Entity)) and self:CanPickup(tr.Entity) and not tr.Entity:IsPlayer() then
-			local Dist = (select(1, hg.eye(owner)) - tr.HitPos):Length()
+			local Dist = (select(1, hg.eye(self:GetOwner())) - tr.HitPos):Length()
 			--if Dist < self.ReachDistance then
-				sound.Play("Flesh.ImpactSoft", owner:GetShootPos(), 65, math.random(90, 110))
+				sound.Play("physics/body/body_medium_impact_soft" .. math.random(1, 7) .. ".wav", self:GetOwner():GetShootPos(), 65, math.random(90, 110))
 				self:SetCarrying(tr.Entity, tr.PhysicsBone, tr.HitPos, Dist)
 				tr.Entity.Touched = true
 				self:ApplyForce()
 			--end
 		elseif IsValid(tr.Entity) and tr.Entity:IsPlayer() then
-			local Dist = (select(1, hg.eye(owner)) - tr.HitPos):Length()
+			local Dist = (select(1, hg.eye(self:GetOwner())) - tr.HitPos):Length()
 			if Dist < self.ReachDistance then
-				sound.Play("Flesh.ImpactSoft", owner:GetShootPos(), 65, math.random(90, 110))
-				owner:SetVelocity(owner:GetAimVector() * 20)
-				tr.Entity:SetVelocity((owner:KeyDown(IN_SPEED) and 1 or -1) * owner:GetAimVector() * 50)
+				sound.Play("physics/body/body_medium_impact_soft" .. math.random(1, 7) .. ".wav", self:GetOwner():GetShootPos(), 65, math.random(90, 110))
+				self:GetOwner():SetVelocity(self:GetOwner():GetAimVector() * 20)
+				tr.Entity:SetVelocity(-self:GetOwner():GetAimVector() * 50)
 				self:SetNextSecondaryFire(CurTime() + .25)
-				if owner.organism.superfighter or owner.PlayerClassName == "sc_infiltrator" or (clawClasses[owner.PlayerClassName] and !(tr.Entity.PlayerClassName == "furry" or (tr.Entity.IsBerserk and tr.Entity:IsBerserk()))) or owner:IsBerserk() then
+				
+				-- Check if target can be grabbed (superfighter OR Fury-13 OR target has low stamina/blood)
+				local grabOwner = self:GetOwner()
+				local canGrab = grabOwner.organism and grabOwner.organism.superfighter
+				local isFury13 = self:GetOwner():GetNetVar("Fury13_Active", false)
+				
+				-- Fury-13 allows grabbing anyone regardless of stamina
+				if isFury13 then
+					canGrab = true
+				elseif not canGrab and tr.Entity.organism then
+					local targetStamina = tr.Entity.organism.stamina and tr.Entity.organism.stamina[1] or 0
+					local targetBlood = tr.Entity.organism.blood or 5000
+					canGrab = (targetStamina < 75) or (targetBlood < 3200)
+				end
+				
+				if canGrab then
 					hg.LightStunPlayer(tr.Entity, 3)
 					timer.Simple(0,function()
 						local rag = hg.GetCurrentCharacter(tr.Entity)
@@ -833,41 +1015,13 @@ end
 
 SWEP.Checking = 0
 
--- function SWEP:AdjustMouseSensitivity()
--- 	local owner = self:GetOwner()
--- 	local ent = owner:GetNetVar("carryent", nil)
--- 	if IsValid(ent) and ent:IsRagdoll() and owner.PlayerClassName ~= "sc_infiltrator" and owner.PlayerClassName ~= "superfighter" then
--- 		local entPos = ent:GetPos()
--- 		local vecPos = owner:GetAimVector()
-
--- 		local diff = entPos - owner:GetShootPos()
-
--- 		local dot = vecPos:Dot( diff )/ diff:Length()
--- 		return math.max(dot-0.5,0.01)
--- 	end
--- end -- nope
-
 function SWEP:ApplyForce()
 	local ply = self:GetOwner()
 	local target = self:GetOwner():GetAimVector() * self.CarryDist + select(1, hg.eye(ply))
 	if not IsValid(self.CarryEnt) then return end
 	local phys = self.CarryEnt:GetPhysicsObjectNum(self.CarryBone)
-
-	if ply.organism and ply.organism.rarmamputated and ply:IsTyping() then
-		self:SetCarrying()
-
-		return
-	end
-	
 	if IsValid(phys) then
 		local TargetPos = phys:GetPos()
-
-		if self.CarryEnt.poisoned then
-			if ply.organism then
-				ply.organism.poison2 = CurTime()
-				self.CarryEnt.poisoned = nil
-			end
-		end
 
 		if self.CarryEnt.organism and ((ply.sendTimeOrg or 0) < CurTime()) then
 			ply.sendTimeOrg = CurTime() + 0.5
@@ -885,36 +1039,43 @@ function SWEP:ApplyForce()
 
 		local vec = target - TargetPos
 		local len, mul = vec:Length(), phys:GetMass()
-
+		
 		vec:Normalize()
+
+		-- Make ragdolls easier to carry
+		if self.CarryEnt:GetClass() == "prop_ragdoll" then
+			mul = mul * self.RagdollCarryForceMultiplier
+		end
 
 		if (ply.organism and ply.organism.superfighter) then
 			mul = mul * 5
 		end
-
-		if (ply.organism and ply:IsBerserk()) then
-			mul = mul * (1 + ply.organism.berserk / 5)
+		
+		-- Fury-13 provides enhanced carrying force (3x multiplier)
+		local isFury13 = ply:GetNetVar("Fury13_Active", false)
+		if isFury13 then
+			mul = mul * 3
 		end
-
-		if (ply.organism and ply.organism.noradrenaline >= 0.5) then
-			mul = mul * (1 + ply.organism.noradrenaline / 5)
-		end
-
-		local avec = vec * len * 8 - phys:GetVelocity()
-
+		
+		local avec = vec * len * 3 - phys:GetVelocity()
+		
 		local Force = avec * mul
-		local ForceMagnitude = math.min(Force:Length(), 3000) * (1 / math.max(phys:GetVelocity():Dot(vec) / 25, 1))
-
+		-- Increase force limit for ragdolls to make them more responsive
+		local forceLimit = 2000
+		if self.CarryEnt:GetClass() == "prop_ragdoll" then
+			forceLimit = forceLimit * 1.8
+		end
+		local ForceMagnitude = math.min(Force:Length(), forceLimit)
+		
 		Force = Force:GetNormalized() * ForceMagnitude
-
-		local maxlen = self.ReachDistance * 2.5 * (ply.organism.superfighter and 2 or 1) * (1 + ply.organism.berserk) * (1 + ply.organism.noradrenaline)
-		if len > maxlen then
+		
+		if len > 15000 then
 			self:SetCarrying()
 			return
 		end
 
 		phys:Wake()
-		self.CarryEnt:SetPhysicsAttacker(ply, 15)
+		self.CarryEnt:SetPhysicsAttacker(ply, 5)
 
 		if SERVER then
 			if self.CarryEnt.welds then
@@ -936,12 +1097,12 @@ function SWEP:ApplyForce()
 		if self.CarryEnt:GetClass() == "prop_ragdoll" then
 			local ply2 = RagdollOwner(self.CarryEnt) or self.CarryEnt
 			local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
-
+			
 			if ply:KeyPressed(IN_RELOAD) then
 				if not ply2.noHead and ply2.organism then
-
+					
 					if ply2.organism.CantCheckPulse then
-						--ply:ChatPrint("The armor is too thick to feel the pulse.")
+						ply:ChatPrint("The armor is too thick to feel the pulse.")
 					elseif ((bone == "ValveBiped.Bip01_L_Hand") or (bone == "ValveBiped.Bip01_R_Hand") or (bone == "ValveBiped.Bip01_Head1")) then
 						local org = ply2.organism
 
@@ -956,19 +1117,19 @@ function SWEP:ApplyForce()
 						else
 							ply:ChatPrint((org.last_heartbeat + 180) < CurTime() and "The body has been here for awhile." or "The body is slightly warm")
 						end
-
+						
 						if org.blood < 3500 then
-							//if org.blood < 1000 then
-								//ply:ChatPrint("The skin looks almost white.")
-							//else
-								ply:ChatPrint("The skin is pale.")
-							//end
+							if org.blood < 1000 then
+								ply:ChatPrint("Blood is barely present in this body.")
+							else
+								ply:ChatPrint("Pale skin.")
+							end
 						end
 
 						if org.bleed > 0 then
 							ply:ChatPrint("The body is bleeding "..((org.bleed > 10 and "profusely.") or (org.bleed > 5 and "moderately.") or "slightly."))
 						end
-
+						
 						//org.bulletwounds = 0
 						//org.stabwounds = 0
 						//org.slashwounds = 0
@@ -1001,23 +1162,23 @@ function SWEP:ApplyForce()
 						end
 
 						if (bone == "ValveBiped.Bip01_Head1") then
-							if (org.o2.curregen == 0 or not org.alive or org.holdingbreath) then
-								--ply:ChatPrint("Not breathing.")
+							if (org.o2[1] < 10 or not org.alive) then
+								ply:ChatPrint("Not breathing.")
 							else
-								--ply:ChatPrint("Breathing.")
+								ply:ChatPrint("Breathing.")
 							end
 
-							--ply:ChatPrint(org.otrub and "No reaction." or "Reaction present.")
+							ply:ChatPrint(org.otrub and "No reaction." or "Reaction present.")
 
 							if org.isPly and not org.otrub then
-								--org.owner:ChatPrint("You were checked for reaction.")
+								org.owner:ChatPrint("You were checked for reaction.")
 							end
 						end
 					end
-
+					
 					self.Checking = math.min(self.Checking + FrameTime() * 2, 10)
 				else
-					ply:Notify("I dont think I need to check their vitals.", 10)
+					ply:ChatPrint("I dont think I need to check their vitals.")
 				end
 			end
 		end
@@ -1025,18 +1186,69 @@ function SWEP:ApplyForce()
 		if SERVER then
 			local ply2 = self.CarryEnt
 			local org = ply2.organism
-			if ply:KeyDown(IN_ATTACK) and !ply.organism.superfighter and !(org and ply.PlayerClassName == "furry" and org.owner.PlayerClassName != "furry") and !ply:IsBerserk() then
+			if ply:KeyDown(IN_ATTACK) and not (ply.organism and ply.organism.superfighter) then
+				-- furry assimilation while carrying
+				if ply.PlayerClassName == "furry" and self.CarryEnt:IsPlayer() then
+					local victim = self.CarryEnt
+					ply.assimProgress = (ply.assimProgress or 0) + FrameTime()
+					net.Start("FurryAssimProgress")
+						net.WriteFloat(ply.assimProgress)
+					net.Send(ply)
+					if ply.assimProgress >= 5 then
+						victim.PlayerClassName = "furry"
+						victim:SetModel("models/eradium/protogen_player.mdl")
+						victim:EmitSound("furry/assimilation"..math.random(1,3)..".wav", 75)
+						victim:SetNetVar("assimilated", true)
+						victim:ViewPunch(Angle(math.random(-10,10),math.random(-10,10),0))
+						ply.assimProgress = 0
+					end
+					return -- skip throw while assimilating
+				end
+				
 				local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
 
 				local tr = {}
 				tr.start = TargetPos
-				tr.endpos = TargetPos - vector_up * 32
-				tr.mask = MASK_SOLID
-				tr.filter = {self.CarryEnt, self, ply}
+				tr.endpos = TargetPos - vector_up * 16
+				tr.mask = MASK_SOLID_BRUSHONLY
 				local trace = util.TraceLine(tr)
-				
-				if bone != "ValveBiped.Bip01_Spine2" or !trace.Hit then
-					phys:ApplyForceCenter(ply:GetAimVector() * math.min(5000, phys:GetMass() * 800))
+
+				if bone != "ValveBiped.Bip01_Spine2" or not trace.Hit then
+					-- Adrenaline-based throwing force system
+					local baseForce = 10000
+					local maxForce = 16500
+					local adrenalineLevel = ply.organism and ply.organism.adrenaline or 0
+					local adrenalineMultiplier = math.min(adrenalineLevel / 3, 1) -- Cap at adrenaline level 3
+					local throwForce = baseForce + (maxForce - baseForce) * adrenalineMultiplier
+					
+					-- Fury-13 provides 3x throw power
+					local isFury13 = ply:GetNetVar("Fury13_Active", false)
+					if isFury13 then
+						throwForce = throwForce * 3
+					end
+					-- Bryant Moreland throws 1.5x harder.
+					if ply.Profession == "cupcake" then
+						throwForce = throwForce * 1.5
+					end
+					phys:ApplyForceCenter(ply:GetAimVector() * throwForce)
+					-- Removed body impact sound for throwing
+					
+					-- Set up ragdoll impact damage system
+					if SERVER and self.CarryEnt:IsValid() and self.CarryEnt:GetClass() == "prop_ragdoll" then
+						local ragdoll = self.CarryEnt
+						local ragdollOwner = RagdollOwner(ragdoll)
+						
+						if ragdollOwner and ragdollOwner:IsValid() and ragdollOwner:IsPlayer() then
+						-- Set up collision detection for thrown ragdoll
+						timer.Simple(0.05, function()
+							if IsValid(ragdoll) then
+								ragdoll.IsThrownRagdoll = true
+								ragdoll.ThrownTime = CurTime()
+							end
+						end)
+						end
+					end
+					
 					self:SetCarrying()
 				end
 
@@ -1045,7 +1257,7 @@ function SWEP:ApplyForce()
 						if not ply2.noHead then
 							ply:ChatPrint("You are beginning to perform CPR.")
 						else
-							ply:Notify("I dont think CPR would help here...", 10)
+							ply:ChatPrint("I dont think CPR would help here...")
 						end
 					end
 
@@ -1057,7 +1269,7 @@ function SWEP:ApplyForce()
 							org.pulse = math.min(org.pulse + 5 * (ply.Profession == "doctor" and 2 or 1),70)
 							org.CO = math.Approach(org.CO, 0, (ply.Profession == "doctor" and 2 or 1))
 							org.COregen = math.Approach(org.COregen, 0, (ply.Profession == "doctor" and 2 or 1))
-
+							
 							if math.random(3) == 1 then
 								org.lungsfunction = true
 							end
@@ -1082,37 +1294,59 @@ function SWEP:ApplyForce()
 				self.firstTimePrint2 = true
 			end
 
-			if ply:KeyDown(IN_ATTACK) and ply.PlayerClassName == "furry" and org ~= nil and org.alive and org.owner.PlayerClassName != "furry" and !(org.owner.IsBerserk and org.owner:IsBerserk()) then
-				org.assimilated = math.Approach(org.assimilated, 1, FrameTime() / 6)
-				ply:SetLocalVar("assimilation", org.assimilated)
-
-				hg.LightStunPlayer(org.owner, 1)
-
-				//phys:ApplyForceCenter(ply:GetAimVector() * 40000 * self.Penetration)
-				//self:SetCarrying()
-			end
-
-			if ply:KeyDown(IN_ATTACK) and (ply.organism.superfighter or ply:IsBerserk()) then
-				phys:ApplyForceCenter(ply:GetAimVector() * 40000 * self.Penetration * (1 + ply.organism.berserk / 10))
+			if ply:KeyDown(IN_ATTACK) and (ply.organism and ply.organism.superfighter) then
+				-- Adrenaline-based superfighter throwing force - extremely powerful
+				local baseForce = 15000
+				local maxForce = 20000
+				local adrenalineLevel = ply.organism and ply.organism.adrenaline or 0
+				local adrenalineMultiplier = math.min(adrenalineLevel / 3, 1) -- Cap at adrenaline level 3
+				local adrenalineThrowForce = baseForce + (maxForce - baseForce) * adrenalineMultiplier
+				local superThrowForce = adrenalineThrowForce * self.Penetration * 2 -- Superfighter multiplier
+				
+				-- Fury-13 provides additional 3x throw power even for superfighters
+				local isFury13 = ply:GetNetVar("Fury13_Active", false)
+				if isFury13 then
+					superThrowForce = superThrowForce * 3
+				end
+				if ply.Profession == "cupcake" then
+					superThrowForce = superThrowForce * 1.5
+				end
+				phys:ApplyForceCenter(ply:GetAimVector() * superThrowForce)
+				-- Removed body impact sound for throwing
+				
+				-- Set up ragdoll impact damage system for superfighter throws
+				if SERVER and self.CarryEnt:IsValid() and self.CarryEnt:GetClass() == "prop_ragdoll" then
+					local ragdoll = self.CarryEnt
+					local ragdollOwner = RagdollOwner(ragdoll)
+					
+					if ragdollOwner and ragdollOwner:IsValid() and ragdollOwner:IsPlayer() then
+						-- Set up collision detection for thrown ragdoll
+						timer.Simple(0.05, function()
+							if IsValid(ragdoll) then
+								ragdoll.IsThrownRagdoll = true
+								ragdoll.ThrownTime = CurTime()
+							end
+						end)
+					end
+				end
+				
 				self:SetCarrying()
 			end
 		end
-
+		
 		if self.CarryPos then
 			phys:ApplyForceOffset(Force, TargetPos)
 		else
 			phys:ApplyForceCenter(Force)
 		end
 
-		--[[if IsValid(self.CarryEnt) and self.CarryBone then
-			hg.ShadowControl(self.CarryEnt, self.CarryBone, 0.1, angle_zero, 0, 0, target, 60, 40)
-		end]]
+		//hg.ShadowControl(self.CarryEnt, self.CarryBone, 0.1, angle_zero, 0, 0, target, 60, 40)
 
 		if ply:KeyDown(IN_USE) then
 			SetAng = SetAng or ply:EyeAngles()
 			local commands = ply:GetCurrentCommand()
 			local x, y = commands:GetMouseX(), commands:GetMouseY()
-			if IsValid(self.CarryEnt) and self.CarryEnt:IsRagdoll() then
+			if self.CarryEnt:IsRagdoll() then
 				rotate = Vector(0, -x, -y) / 6
 			else
 				rotate = Vector(0, -x, -y) / 4
@@ -1130,6 +1364,64 @@ function SWEP:GetCarrying()
 	return self.CarryEnt
 end
 
+function SWEP:StartChoke(rag)
+	if CLIENT then return end
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return end
+	-- A faked attacker may still choke: the fake arms are driven by the choke
+	-- overlay instead of the standing TPIK. Only a dead/unconscious attacker
+	-- is refused.
+	if owner.organism and (owner.organism.otrub or owner.organism.incapacitated) then return end
+	if not IsValid(rag) or not rag:IsRagdoll() then return end
+	if owner.organism and owner.organism.stamina and owner.organism.stamina[1] and owner.organism.stamina[1] < 90 then return end
+	local ragOwner = RagdollOwner(rag)
+	if not ragOwner or not ragOwner:IsPlayer() then return end
+	if not ragOwner:Alive() then return end
+	if ragOwner.FakeRagdoll ~= rag
+		and (not ragOwner.GetNWEntity or ragOwner:GetNWEntity("FakeRagdoll") ~= rag) then
+		return
+	end
+	self.ChokeRagdoll = rag
+	if self.SetChokeTarget then
+		self:SetChokeTarget(rag)
+	end
+	if self.SetIsChoking then
+		self:SetIsChoking(true)
+	end
+	self:SetFists(false)
+	rag.Strangler = owner
+	rag.StrangleLocked = true
+	rag.chokeReleased = nil
+	if not rag._oldCollisionGroup then
+		rag._oldCollisionGroup = rag:GetCollisionGroup()
+	end
+	rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+end
+
+function SWEP:StopChoke()
+	if CLIENT then return end
+	if not self.GetIsChoking or not self:GetIsChoking() then return end
+	local rag = self.ChokeRagdoll or (self.GetChokeTarget and self:GetChokeTarget()) or nil
+	if IsValid(rag) then
+		rag.Strangler = nil
+		rag.StrangleLocked = nil
+		if rag._oldCollisionGroup then
+			rag:SetCollisionGroup(rag._oldCollisionGroup)
+			rag._oldCollisionGroup = nil
+		end
+		-- The head/spine were driven toward the attacker's hands. Clear those
+		-- persistent shadow targets or the neck stays stretched after release.
+		if hg.ReleaseChokeShadow then hg.ReleaseChokeShadow(rag) end
+	end
+	self.ChokeRagdoll = nil
+	if self.SetChokeTarget then
+		self:SetChokeTarget(NULL)
+	end
+	if self.SetIsChoking then
+		self:SetIsChoking(false)
+	end
+end
+
 function SWEP:SetCarrying(ent, bone, pos, dist)
 	local owner = self:GetOwner()
 	if not IsValid(owner) then return end
@@ -1137,8 +1429,8 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 	if IsValid(ent) or game.GetWorld() == ent then
 		self.CarryEnt = ent
 		self.CarryBone = bone
-		self.CarryDist = dist
-
+		self.CarryDist = dist * 0.7
+		
 		local phys = self.CarryEnt:GetPhysicsObjectNum(self.CarryBone)
 
 		if ent:GetClass() ~= "prop_ragdoll" then
@@ -1146,7 +1438,7 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 		else
 			self.CarryPos = WorldToLocal(pos, angle_zero, phys:GetPos(), phys:GetAngles())
 		end
-
+		
 		if not IsValid(owner:GetNetVar("carryent")) then
 			owner:SetNetVar("carryent", self.CarryEnt)
 			owner:SetNetVar("carrybone", self.CarryBone)
@@ -1171,6 +1463,9 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 			owner:SetNetVar("carrymass",self.CarryEnt:GetPhysicsObjectNum(self.CarryBone):GetMass())
 		end
 	else
+		if SERVER and self.GetIsChoking and self:GetIsChoking() then
+			self:StopChoke()
+		end
 		if IsValid(self.CarryEnt) and self.CarryEnt:GetCustomCollisionCheck() then
 			self.CarryEnt:CollisionRulesChanged()
 			owner:CollisionRulesChanged()
@@ -1191,433 +1486,436 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 	end
 end
 
-SWEP.DamagePrimary = 10
+-- Removed ACT_HL2MP_FIST_BLOCK animation hook - using TPIK blocking only
 
-function SWEP:BlockingLogic(ent, mul, attacktype, trace)
-	local ent = hg.RagdollOwner(ent) or ent
-
-	if ent:IsPlayer() then
-		local wep = ent:GetActiveWeapon()
-
-		local owner = self:GetOwner()
-
-		local pos, aimvec = hg.eye(ent)
-		local pos2, aimvec2 = hg.eye(owner)
-
-		local dist, posHit, distLine = util.DistanceToLine(pos + aimvec * 100, pos, trace.HitPos)
-
-		//print(dist, distLine)
-
-		local dmg = wep.DamagePrimary
-		local selfdmg = self.DamagePrimary * 0.2
-
-		if wep.GetBlocking and wep:GetBlocking() and wep.SetStartedBlocking and dist < 10 then
-			ent.organism.stamina.subadd = ent.organism.stamina.subadd + mul * math.Clamp(selfdmg / dmg, 0.1, 1) * selfdmg * (1 - math.Clamp((self:GetStartedBlocking() - CurTime() + 0.1), 0, 0.1) / 0.1)
-
-			wep:SetLastBlocked(CurTime())
-
-			//viewpunch the attacker maybe?
-			//self:PunchPlayer(owner, attacktype, -owner:GetAimVector(), selfdmg / 2)
-			//self:PunchPlayer(ent, attacktype, owner:GetAimVector(), selfdmg / 2)
-
-			//ent:EmitSound("physics/metal/metal_computer_impact_bullet3.wav") -- parry sound
-
-			if wep.SetLastBlocked then
-				wep:SetLastBlocked(CurTime())
-			end
-
-			return math.Clamp(selfdmg / dmg / math.Clamp(ent.organism.stamina[1] / (ent.organism.stamina.max * 0.66), 0.1, 1), 0.1, 1)
-		end
-	end
-
-	return 1
-end
-
---[[hook.Add("UpdateAnimation", "blockingfists", function(ply , vel, seq)//salat balbes
-	if IsValid(ply:GetActiveWeapon()) and ply:GetActiveWeapon().GetBlocking and ply:GetActiveWeapon():GetBlocking() then
-		//ply:DoAnimationEvent(ACT_HL2MP_FIST_BLOCK)
-	end
-end)]]
-
-SWEP.blockSound = nil
-function SWEP:IsClient()
-	return CLIENT and self:GetOwner() == LocalPlayer()
-end
-
-local customClassInfo = {
-	["sc_infiltrator"] = {
-		PrintName = "CQC",
-		WepSelectIcon = Material("vgui/inventory/perk_quick_reload"),
-		handsDesc = "infiltrator",
-		Instructions = "beta test test beta"
-	},
-	["furry"] = {
-		PrintName = "Paws",
-		WepSelectIcon = Material("zbattle/paw_hmcd.png"),
-		handsDesc = "furry",
-		Instructions = "LMB - raise paws\nRELOAD - lower paws\n\nIn the raised state:\nLMB - strike\nRMB - block\n\n<color=91,121,229>As a bearer of a pathowogen infection, you have new abilities.\n\nIn lowered state, hold RMB to grab uninfected prey, then hold LMB to assimilate them.\n\nYou can press LMB to lick your fellow mates, doing so helps them alleviate their pain.\n\n:3<color=180,180,180>"
-	},
-	["headcrabzombie"] = {
-		PrintName = "Claws",
-		WepSelectIcon = Material("vgui/wep_jack_hmcd_zombhands"),
-		handsDesc = "zombie",
-		Instructions = "LMB - strike\nRMB - block/grab player\n\n<color=150,0,0>These are your zombified hands. They're no energy sword, but they still pack a wallop."
-	}
-}
-
-local blockvp = Angle(-1,-1,0.5)
 function SWEP:Think()
 	local owner = self:GetOwner()
-
-	self.handsDesc = "default"
-	local classInfo = customClassInfo[owner.PlayerClassName]
-	if classInfo and self.handsDesc != classInfo.handsDesc then
-		self.PrintName = classInfo.PrintName
-		self.WepSelectIcon = classInfo.WepSelectIcon
-		self.handsDesc = classInfo.handsDesc
-		if classInfo.Instructions and classInfo.Instructions ~= nil then
-			self.Instructions = classInfo.Instructions
-		end
-		self.InfoMarkup = nil
-	elseif self.handsDesc != "default" then
-		self.PrintName = "Hands"
-		self.handsDesc = "default"
-		self.InfoMarkup = nil
-	end
 
 	self.Checking = math.max(self.Checking - FrameTime(), 0)
 
 	if self:GetOwner():GetNWBool("TauntHolsterWeapons", false) then
 		self:SetFists(false)
 		self:SetBlocking(false)
+		self:SetIsShoving(false)
+		self:SetBlockCounter(0)
 		self:SetCarrying()
 		self:Reload()
 		return
 	end
 
-	if owner.PlayerClassName == "headcrabzombie" and not self:GetCarrying() then
-		self:SetFists(true)
-	end
-
-	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and (not self:GetFists() or owner.PlayerClassName == "headcrabzombie") then
-		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
-	elseif self.CarryEnt then
-		if IsValid(self.CarryEnt) and self.CarryEnt.organism and self.CarryEnt.organism.alive then
-			if zb and zb.hostage and self.CarryEnt == zb.hostage then
-				zb.hostageLastTouched = owner
+	if SERVER and IsValid(owner) then
+		local altUseNow = owner:KeyDown(IN_USE) and owner:KeyDown(IN_WALK)
+		if altUseNow and not self._altUseHeld then
+			if self.HandleAltUse then
+				self:HandleAltUse(owner)
 			end
 		end
+		self._altUseHeld = altUseNow
+
+		if self.GetIsChoking and self:GetIsChoking() then
+			local rag = self.GetChokeTarget and self:GetChokeTarget() or nil
+			if not IsValid(rag) or not rag:IsRagdoll() then
+				self:StopChoke()
+			else
+				if owner:IsSprinting() then
+					self:StopChoke()
+					return
+				end
+				local ragPly = RagdollOwner(rag)
+				if not ragPly or not ragPly:IsPlayer() or not ragPly.organism then
+					self:StopChoke()
+				else
+					local org = ragPly.organism
+					local dt = FrameTime()
+					-- Oxygen loss is owned by ChokeStruggleDrive so hands and
+					-- fiberwire cannot double-drain the victim.
+					if org.stamina and org.stamina[1] then
+						org.stamina[1] = math.max(org.stamina[1] - 2 * dt, 0)
+					end
+					if org.stamina and org.stamina.subadd ~= nil then
+						org.stamina.subadd = org.stamina.subadd + 4 * dt
+					end
+					if org.adrenalineAdd ~= nil then
+						org.adrenalineAdd = math.min(org.adrenalineAdd + 0.04 * dt, 4)
+					end
+
+					if owner.organism and owner.organism.stamina and owner.organism.stamina[1] then
+						owner.organism.stamina[1] = math.max(owner.organism.stamina[1] - 18 * dt, 0)
+						if owner.organism.stamina[1] < 90 then
+							self:StopChoke()
+							return
+						end
+					end
+
+					local lb = owner:LookupBone("ValveBiped.Bip01_L_Hand")
+					local rb = owner:LookupBone("ValveBiped.Bip01_R_Hand")
+					if lb and rb then
+						local lm = owner:GetBoneMatrix(lb)
+						local rm = owner:GetBoneMatrix(rb)
+						if lm and rm then
+							local mid = (lm:GetTranslation() + rm:GetTranslation()) * 0.5
+							local fwd = owner:GetAimVector()
+							local up = owner:GetAngles():Up()
+							local left = owner:GetAngles():Right() * -1
+
+							local targetPos = mid + up * 6 + fwd * 12 + left * 3
+							local neckAng = owner:EyeAngles()
+							neckAng:RotateAroundAxis(neckAng:Forward(), 90)
+							neckAng:RotateAroundAxis(neckAng:Up(), 90)
+
+							-- Never pull the head farther than a neck's length from
+							-- the spine. Without this clamp the shadow control
+							-- stretches the neck skin when the body is on the floor
+							-- and the attacker's hands are above it.
+							local spineNum = hg.realPhysNum and hg.realPhysNum(rag, 1) or 1
+							local spinePhys = rag:GetPhysicsObjectNum(spineNum)
+							if IsValid(spinePhys) then
+								local anchor = spinePhys:GetPos()
+								local diff = targetPos - anchor
+								if diff:Length() > 10 then
+									targetPos = anchor + diff:GetNormalized() * 10
+								end
+							end
+
+							hg.ShadowControl(rag, 10, 0.2, nil, nil, nil, targetPos, 800, 200)
+
+							local spinePos = targetPos - fwd * 8
+							hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, spinePos, 500, 120)
+							hg.ShadowControl(rag, 2, 0.2, nil, nil, nil, spinePos, 500, 120)
+
+							-- The victim's hands are driven by the choke-struggle
+							-- overlay (pedalling + frantic neck prying), so the choke
+							-- weapon must not pin them back onto the head here.
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- Ctrl while ragdolled is the kick modifier, not a block: RMB must not
+	-- raise the guard then (the fake punch system reads the raw keys).
+	local ducked = IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK)
+
+	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and not self:GetFists() then
+		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
+	elseif self.CarryEnt then
 		self:SetCarrying()
 	end
 
-	if self:GetFists() and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" and owner.PlayerClassName ~= "headcrabzombie" then
+	if (self.GetIsChoking and self:GetIsChoking()) then
+		self:SetFists(false)
+	elseif self:GetFists() and not ducked and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
 		self:SetNextPrimaryFire(CurTime() + .5)
 		self:SetBlocking(true)
 	else
 		self:SetBlocking(false)
+		if SERVER then
+			self:SetBlockCounter(0)
+		end
 	end
 
 	local HoldType = "normal"
 	if self:GetFists() then
-		if CLIENT and self:GetHoldType() != "revolver" then
-			self:DoBFSAnimation("fists_draw",1)
+		if CLIENT and self:GetHoldType() != "camera" then
+			self:DoBFSAnimation("Draw",1)
 		end
-		HoldType = "revolver"
+		HoldType = "camera"
 		local Time = CurTime()
 		if self:GetNextIdle() < Time then
-			//self:DoBFSAnimation("fists_idle_0" .. math.random(1, 2),2)
 			self:UpdateNextIdle()
 		end
 
 		if self:GetBlocking() then
 			self:SetNextDown(Time + 1)
-
-			if CLIENT then
-				if not self.blockSound then
-					sound.Play("pwb2/weapons/matebahomeprotection/mateba_cloth.wav", self:GetPos(), 65)
-					self.blockSound = true
-					if self:IsClient() then
-						ViewPunch2(blockvp)
-					end
-				end
-			end
-			//owner:DoAnimationEvent(ACT_HL2MP_FIST_BLOCK)
-			--HoldType = "camera"
-		else
-			if self.blockSound then
-				sound.Play("pwb2/weapons/mac11/draw.wav", self:GetPos(), 55)
-				if self:IsClient() then
-					ViewPunch2(-blockvp)
-				end
-			end
-			self.blockSound = nil
-		end
-
-		//if (self:GetNextDown() < Time) or owner:KeyDown(IN_SPEED) then
-		if owner:KeyDown(IN_SPEED) and (owner.PlayerClassName != "furry" or owner:KeyDown(IN_WALK)) and owner.PlayerClassName ~= "headcrabzombie" then
-			self:SetNextDown(Time + 1)
-			self:SetFists(false)
-			self:SetBlocking(false)
 		end
 	else
-		HoldType = --[[owner:EyeAngles().p > 70 and "slam" or]] "normal"
+		HoldType = "normal"
 	end
 
-	if IsValid(self.CarryEnt) or self.CarryEnt then
-		HoldType = "normal"
-	end
-	if owner:KeyDown(IN_SPEED) and ((owner.PlayerClassName != "furry" or !owner:IsBerserk()) or owner:KeyDown(IN_WALK)) then
-		HoldType = "normal"
-	end
+	if IsValid(self.CarryEnt) or self.CarryEnt then HoldType = "normal" end
 	if SERVER then self:SetHoldType(HoldType) end
+end
+
+function SWEP:HandleAltUse(owner)
+	if not IsValid(owner) then return end
+
+	if self.GetIsChoking and self:GetIsChoking() then
+		self:StopChoke()
+		return
+	end
+
+	local start = select(1, hg.eye(owner))
+	local dir = owner:GetAimVector()
+	local tr = util.QuickTrace(start, dir * self.ReachDistance, {owner})
+	local ent = tr.Entity
+	if not IsValid(ent) or ent == owner then return end
+
+	-- Alt+E only works on an already downed/faked player. A standing player
+	-- must not be force-ragdolled into a choke; they have to be knocked down
+	-- or otherwise faked first.
+	if ent:IsPlayer() then
+		local rag = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or nil
+		if IsValid(rag) then
+			self:StartChoke(rag)
+		end
+		return
+	end
+
+	if not ent:IsRagdoll() then return end
+	local rag = ent
+
+	local ply2 = RagdollOwner(rag)
+	if not ply2 or not ply2:IsPlayer() or not ply2.organism then return end
+
+	self:StartChoke(rag)
 end
 
 function SWEP:PrimaryAttack(forcespecial)
 	local owner = self:GetOwner()
-	if not IsValid(owner) or owner:InVehicle() then return end
+	if owner:InVehicle() then return end
+	-- While faked and holding Ctrl the fists stay up but cannot punch: the
+	-- mouse buttons drive the ragdoll leg kicks instead (same as melee weapons).
+	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if (self.attacked or 0) > CurTime() then return end
 	local side = "fists_left"
-	local rand = math.Round(util.SharedRandom( "fist_Punching", 1, 2 ), 0) == 1
-	local twohands = (owner:GetNetVar("carrymass",0) ~= 0 and owner:GetNetVar("carrymass",0) or owner:GetNetVar("carrymass2",0)) > 15
+	local rand = math.Round(util.SharedRandom( "fist_Punching", 1, 2 ),0) == 1
+	local ply = self:GetOwner()
+	local twohands = (ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15
 
-	local inv = owner:GetNetVar("Inventory",{})
-	if not inv then return end
+	local inv = ply:GetNetVar("Inventory",{})
 	local havekastet = inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]
 
-	if rand or (CLIENT and ((owner:GetTable().ChatGestureWeight >= 0.1) or twohands)) or havekastet then
+	if rand or (CLIENT and ((self:GetOwner():GetTable().ChatGestureWeight >= 0.1) or twohands)) or havekastet then
 		side = "fists_right"
 	end
-
-	if owner.organism and owner.organism.rarmamputated and owner.organism.larmamputated then return end
-
-	if owner.organism and owner.organism.larmamputated then
-		rand = 1
-		side = "fists_right"
-	end
-
-	if owner.organism and owner.organism.rarmamputated then
-		rand = 2
-		side = "fists_left"
-	end
-
-	if owner:KeyDown(IN_ATTACK2) and owner.PlayerClassName ~= "sc_infiltrator" and owner.PlayerClassName ~= "headcrabzombie" then return end
-	if owner:GetNetVar("handcuffed",false) then return end
+	if self:GetOwner():KeyDown(IN_ATTACK2) and self:GetOwner().PlayerClassName ~= "sc_infiltrator" then return end
+	if self:GetOwner():GetNetVar("handcuffed",false) then return end
 	local olddown = self:GetNextDown()
 	self:SetNextDown(CurTime() + 7)
 	if not self:GetFists() then
 		self:SetFists(true)
-		self:DoBFSAnimation("fists_draw",1)
+		self:DoBFSAnimation("Draw",1)
 		self:SetNextPrimaryFire(CurTime() + .35)
 		return
 	end
-
+	
 	if self:GetBlocking() then return end
-	--if owner:KeyDown(IN_SPEED) then return end
-
+	-- Commented out to allow punching while running
+	--if self:GetOwner():KeyDown(IN_SPEED) then return end
+	
+	-- Check for shove input: E key held while fists are raised
+	if self:GetOwner():KeyDown(IN_USE) and self:GetFists() then
+		if (self:GetNextShove() or 0) <= CurTime() then
+			self:ShoveAttack()
+			return
+		else
+			return -- Still on cooldown
+		end
+	end
+	
 	if not IsFirstTimePredicted() then
-		self:DoBFSAnimation(side,1)
+		self:DoBFSAnimation(side,0.5)
 		return
 	end
-	self.attacked = CurTime() + 0.2
-
+	local attackDelay = 0.5
+	if ply.PlayerClassName ~= "furry" then
+		attackDelay = 0.45
+	end
+	self.attacked = CurTime() + attackDelay
+	
 	local special_attack = (olddown - 5) < CurTime()
 	if forcespecial then
 		special_attack = true
 	end
-
-	if owner.organism and owner.organism.rarmamputated then
-		special_attack = false
+	
+	-- Set swinging state for custom idle positioning
+	self:SetIsSwinging(true)
+	local swingTime = special_attack and 1.1 or 0.8
+	if ply.PlayerClassName ~= "furry" then
+		swingTime = special_attack and 1.0 or 0.7
 	end
-
-	if self.IsLocal and self:IsLocal() then
-		ViewPunch(special_attack and Angle(0, 0, 0) or Angle((-1), -(rand and 2 or -2), (rand and 8 or -8)))
-		//ViewPunch2(special_attack and Angle(5, -2, 2) or Angle((-1), -(rand and 2 or -2), (rand and 6 or -6)))
+	timer.Simple(swingTime, function()
+		if IsValid(self) then
+			self:SetIsSwinging(false)
+		end
+	end)
+	
+	if CLIENT and self.IsLocal and self:IsLocal() then
 		if special_attack then
-			timer.Simple(0.06, function()
-				ViewPunch(Angle(-15, 2, 2))
+			-- Right hook motion: start with slight right movement, then heavy left swing
+			ViewPunch(Angle(0, -2, 0)) -- Initial right position
+			timer.Simple(0.5, function() -- Timing matches Attack_Charge_End
+				ViewPunch(Angle(0, 10, 0)) -- Right hook sideways motion (increased range and wideness)
+			end)
+		else
+			ViewPunch(Angle((-1), -(rand and 2 or -2), (rand and 6 or -6)))
+		end
+	end
+	
+	if special_attack then
+		-- Right hook sequence: start with charge begin, then quickly to charge end
+		local owner = self:GetOwner()
+		if owner.PlayerClassName == "furry" then
+			-- Use furry-specific charge animations
+			local anims = self:GetFurryAnimSet()
+			self:DoBFSAnimation(anims.attack, 0.85) -- Use right punch for charge begin
+			timer.Simple(0.5, function()
+				if IsValid(self) then
+					self:DoBFSAnimation(anims.attack, 1) -- Use right punch for charge end
+					-- Trigger fist raising effect during charge end
+					self.fistRaising = true
+					-- Attack happens during charge end for special attacks
+					if SERVER then
+						-- Higher pitch version of shove sound for swing
+						sound.Play("weapons/nmrih/items/shove_0" .. math.random(1,5) .. ".wav", self:GetPos(), 65, math.random(130, 150))
+						self:AttackFront(special_attack,rand)
+					end
+					-- Lerp fists back down after charge end completes
+					timer.Simple(0.8, function()
+						if IsValid(self) then
+							self.fistRaising = false
+						end
+					end)
+				end
+			end)
+		else
+			-- Use default charge animations
+			self:DoBFSAnimation("Attack_Charge_Begin",0.85)
+			timer.Simple(0.5, function()
+				if IsValid(self) then
+					self:DoBFSAnimation("Attack_Charge_End",1)
+					-- Trigger fist raising effect during Attack_Charge_End
+					self.fistRaising = true
+					-- Attack happens during Attack_Charge_End for special attacks
+					if SERVER then
+						-- Higher pitch version of shove sound for swing
+						sound.Play("weapons/nmrih/items/shove_0" .. math.random(1,5) .. ".wav", self:GetPos(), 65, math.random(130, 150))
+						self:AttackFront(special_attack,rand)
+					end
+					-- Lerp fists back down after Attack_Charge_End completes
+					timer.Simple(0.8, function()
+						if IsValid(self) then
+							self.fistRaising = false
+						end
+					end)
+				end
 			end)
 		end
-	end
-
-	if CLIENT and self.IsLocal and not self:IsLocal() or owner.PlayerClassName == "headcrabzombie" then
-		if CLIENT and self.IsLocal and not self:IsLocal() and owner.PlayerClassName == "headcrabzombie" then
-			owner:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_GMOD_GESTURE_RANGE_ZOMBIE, true)
+	else
+		-- Regular punches use the new animation mappings
+		local owner = self:GetOwner()
+		if owner.PlayerClassName == "furry" then
+			-- Use furry-specific animations
+			local anims = self:GetFurryAnimSet()
+			if rand then
+				self:DoBFSAnimation(anims.attack, 0.8) -- right punch
+			else
+				self:DoBFSAnimation(anims.attack2, 0.8) -- left punch
+			end
 		else
-			owner:AddVCDSequenceToGestureSlot(GESTURE_SLOT_ATTACK_AND_RELOAD,owner:LookupSequence((special_attack or rand) and "range_fists_r" or "range_fists_l"),0,true)
+			-- Regular punches use the default animations
+			if rand then
+				self:DoBFSAnimation("Attack_Quick",0.8) -- right punch
+			else
+				self:DoBFSAnimation("Attack_Quick2",0.8) -- left punch
+			end
 		end
+		-- Regular attacks happen immediately
+		if SERVER then
+			-- Higher pitch version of shove sound for swing
+			sound.Play("weapons/nmrih/items/shove_0" .. math.random(1,5) .. ".wav", self:GetPos(), 65, math.random(130, 150))
+			self:AttackFront(special_attack,rand)
+		end
+	end
+	
+	if CLIENT and self.IsLocal and not self:IsLocal() then
+		self:GetOwner():AddVCDSequenceToGestureSlot(GESTURE_SLOT_ATTACK_AND_RELOAD,self:GetOwner():LookupSequence((special_attack or rand) and "range_fists_r" or "range_fists_l"),0,true)
 	end
 
 	self:UpdateNextIdle()
 
-	self:SetNextPrimaryFire(CurTime() + .35 * math.Clamp((180 - owner.organism.stamina[1]) / 90,1,2) + (math.max(special_attack and 0.5 or 0, clawClasses[owner.PlayerClassName] or 0)))
-	self:SetNextSecondaryFire(CurTime() + .35 + (math.max(special_attack and 0.5 or 0, clawClasses[owner.PlayerClassName] or 0)))
+	local primaryBase = 0.6
+	local secondaryBase = 0.6
+	local specialExtra = special_attack and 0.5 or 0
+	if ply.PlayerClassName ~= "furry" then
+		primaryBase = 0.5
+		secondaryBase = 0.5
+		specialExtra = special_attack and 0.4 or 0
+	end
+
+	-- the owner can be an NPC / dead / have no organism; reading stamina
+	-- directly on it crashed the attack when the organism was gone
+	local stamina = type(ply.organism) == "table" and ply.organism.stamina
+		and tonumber(ply.organism.stamina[1]) or 180
+	self:SetNextPrimaryFire(CurTime() + primaryBase * math.Clamp((180 - stamina) / 90,1,2) + specialExtra)
+	self:SetNextSecondaryFire(CurTime() + secondaryBase + specialExtra)
 	self:SetLastShootTime(CurTime())
-
-	local snd, pitch = "weapons/slam/throw.wav", math.random(110, 120)
-	if owner.PlayerClassName == "headcrabzombie" then
-		snd, pitch = "npc/zombie/claw_miss"..math.random(2)..".wav", math.random(95, 110)
-	end
-	if owner.PlayerClassName == "furry" then
-		local Ent = WhomILookinAt(owner, .3, 45)
-		if IsValid(Ent) then
-			local ent_org = Ent.organism -- ServerLog: Mr. Point: я люблю плывиски mrrrph~~
-			if ent_org and ent_org.owner.PlayerClassName == "furry" then
-				if (owner.cooldownlick or 0) < CurTime() and SERVER then
-					owner.cooldownlick = CurTime() + 1
-
-					ent_org.avgpain = math.Approach(ent_org.avgpain, 0, 15)
-					ent_org.painadd = math.Approach(ent_org.painadd, 0, 15)
-
-					owner:EmitSound("zbattle/furry/lick"..math.random(3)..".wav")
-					self:SetNextPrimaryFire(CurTime() + .5)
-				end
-
-				//self:SetFists(false)
-				return
-			else
-				if SERVER then sound.Play(snd, self:GetPos(), 65, pitch) end
-			end
-		else
-			if SERVER then sound.Play(snd, self:GetPos(), 65, pitch) end
-		end
-	else
-		if SERVER then sound.Play(snd, self:GetPos(), 65, pitch) end
-	end
-
-	if SERVER then
-		self:AttackFront(special_attack, rand) -- this OwO
-	end
-
-	if special_attack then
-		self:DoBFSAnimation("fists_uppercut",1)
-	else
-		self:DoBFSAnimation(side, clawClasses[owner.PlayerClassName] and 1 or 0.5)
-	end
 end
 
-local concrete = {
-	"physics/concrete/boulder_impact_hard1.wav",
-	"physics/concrete/boulder_impact_hard2.wav",
-	"physics/concrete/boulder_impact_hard3.wav",
-	"physics/concrete/boulder_impact_hard4.wav"
-}
-
-local vent = {
-	"doors/vent_open1.wav",
-	"doors/vent_open2.wav",
-	"doors/vent_open3.wav"
-}
-
-function SWEP:AttackFront(special_attack, rand)
+function SWEP:AttackFront(special_attack,rand)
 	if CLIENT then return end
 	local owner = self:GetOwner()
 	--self.PenetrationCopy = -(-self.Penetration) -- это как
 	owner:LagCompensation(true)
-	local Ent, HitPos, _, physbone, trace = WhomILookinAt(owner, .3, special_attack and 35 or 45)
-	if clawClasses[owner.PlayerClassName] then
-		local pos = hg.eye(owner)
-		trace = util.TraceHull({
-			start = pos,
-			endpos = pos + owner:GetAimVector() * self.ReachDistance,
-			filter = {owner, hg.GetCurrentCharacter(owner)},
-			mins = trMinsClaws,
-			maxs = trMaxsClaws,
-		})
-		Ent = trace.Entity
-		HitPos = trace.HitPos
-	else
-		local pos = hg.eye(owner)
-		trace = util.TraceHull({
-			start = pos,
-			endpos = pos + owner:GetAimVector() * self.ReachDistance,
-			filter = {owner, hg.GetCurrentCharacter(owner)},
-			mins = trMins,
-			maxs = trMaxs,
-		})
-		Ent = trace.Entity
-		HitPos = trace.HitPos
-	end
-
-	local isZomb = owner.PlayerClassName == "headcrabzombie"
+	-- Increased right hook range for better reach
+	local Ent, HitPos, _, physbone = WhomILookinAt(owner, .3, special_attack and 60 or 45)
 	local AimVec = owner:GetAimVector()
 	if IsValid(Ent) or (Ent and Ent.IsWorld and Ent:IsWorld()) then
+		if string.find(Ent:GetClass(),"break") and Ent:GetBrushSurfaces()[1] and string.find(Ent:GetBrushSurfaces()[1]:GetMaterial():GetName(),"glass") then
+			Ent:EmitSound("physics/glass/glass_sheet_impact_hard"..math.random(3)..".wav")
+			if math.random(1,8) == 8 then
+				hg.organism.AddWoundManual(owner, math.Rand(15,25), vector_origin, AngleRand(), owner:LookupBone("ValveBiped.Bip01_"..(rand and "R" or "L").."_Hand"), CurTime())
+				Ent:Fire("Break")
+			end
+
+			owner:LagCompensation(false) // idiot
+
+			return
+		end
+
 		local inv = owner:GetNetVar("Inventory",{})
 		local havekastet = inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]
 		local SelfForce, Mul = 150, 1 * (havekastet and 1.7 or 1)
-
-		if clawClasses[owner.PlayerClassName] and hgIsDoor(Ent) then
-			if (Ent.Clawed or 0) > (isZomb and math.random(6, 12) or math.random(15, 30)) then
-				hgBlastThatDoor(Ent,self:GetOwner():GetAimVector() * 50 + self:GetOwner():GetVelocity())
-			else
-				sound.Play(vent[math.random(#vent)], HitPos, 90, math.random(90, 110), 1)
-				sound.Play("physics/wood/wood_crate_impact_hard" .. math.random(4) .. ".wav", HitPos, 90, math.random(90, 110), 1)
-			end
-			Ent.Clawed = (Ent.Clawed or 0) + 1
-		elseif self:IsEntSoft(Ent) then
+		if self:IsEntSoft(Ent) then
 			SelfForce = 25
 			if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() and not RagdollOwner(Ent) then
-				local snd = "Flesh.ImpactSoft"
-				if isZomb then
-					snd = "npc/zombie/claw_strike"..math.random(3)..".wav"
-				elseif owner.PlayerClassName == "furry" then
-					snd = "pwb/weapons/knife/hit"..math.random(4)..".wav"
-				end
-				sound.Play(snd, HitPos, 65, math.random(90, 110))
-				if owner:IsBerserk() then
-					sound.Play("zbattle/berserk/unarmed" .. math.random(1, 9) .. ".wav", HitPos, 90, math.random(90, 110), 0.1 + owner.organism.berserk / 2)
-				end
+				sound.Play("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 65, math.random(90, 110))
 			else
-				local snd = "Flesh.ImpactHard"
-				if isZomb then
-					snd = "npc/zombie/claw_strike"..math.random(3)..".wav"
-				elseif owner.PlayerClassName == "furry" then
-					snd = "pwb/weapons/knife/hit"..math.random(4)..".wav"
-				end
-				sound.Play(snd, HitPos, 65, math.random(90, 110))
-				if owner:IsBerserk() then
-					sound.Play("zbattle/berserk/unarmed" .. math.random(1, 9) .. ".wav", HitPos, 90, math.random(90, 110), 0.1 + owner.organism.berserk / 2)
-				end
-			end
-			if clawClasses[owner.PlayerClassName] then
-				util.Decal("Blood",HitPos + owner:EyeAngles():Forward() * -1,HitPos - owner:EyeAngles():Forward() * -1)
-				timer.Simple(0,function()
-					local effectdata2 = EffectData()
-					effectdata2:SetNormal(owner:EyeAngles():Forward() * -1)
-					effectdata2:SetStart(HitPos + owner:EyeAngles():Forward() * -1)
-					effectdata2:SetMagnitude(1)
-					util.Effect("zippy_impact_flesh",effectdata2)
-					Mul = Mul + 7.5
-				end)
+				sound.Play("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 65, math.random(90, 110))
 			end
 		else
-			local snd = "Flesh.ImpactSoft"
-			if isZomb then
-				snd = "npc/zombie/claw_strike"..math.random(3)..".wav"
-			elseif owner.PlayerClassName == "furry" then
-				snd = "pwb/weapons/knife/hitwall.wav"
-			end
-			sound.Play(snd, HitPos, 65, math.random(90, 110))
-			if owner:IsBerserk() then
-				sound.Play(concrete[math.random(#concrete)], HitPos, 90, math.random(90, 110), 0.1 + owner.organism.berserk / 2)
-				util.Decal("Rollermine.Crater",HitPos + owner:EyeAngles():Forward() * -1,HitPos - owner:EyeAngles():Forward() * -1, Ent)
+			sound.Play("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 65, math.random(90, 110))
+			-- 50/50 chance of bleeding when punching hard surfaces (walls)
+			if not self:IsEntSoft(Ent) then
+				if math.random(1, 2) == 1 then -- 50% chance
+					-- Cause bleeding instead of just pain
+					local bleedAmount = special_attack and math.Rand(12, 20) or math.Rand(5, 12)
+					hg.organism.AddWoundManual(owner, bleedAmount, vector_origin, AngleRand(), owner:LookupBone("ValveBiped.Bip01_"..(rand and "R" or "L").."_Hand"), CurTime())
+				else
+					-- Regular pain damage
+					local painAmount = special_attack and math.Rand(8, 15) or math.Rand(3, 8)
+					hg.organism.AddWoundManual(owner, painAmount, vector_origin, AngleRand(), owner:LookupBone("ValveBiped.Bip01_"..(rand and "R" or "L").."_Hand"), CurTime())
+				end
 			end
 		end
 
-		if isZomb then
-			self.DamageMul = special_attack and 1.6 or 3
+		-- Speed-based damage multiplier: faster movement = more damage
+		local ownerVelocity = owner:GetVelocity():Length()
+		local speedMultiplier = 1 + math.Clamp(ownerVelocity / 300, 0, 1.5) -- Max 2.5x damage at high speeds
+		
+		-- Increased damage: heavier punches pack more punch
+		local DamageAmt = (math.random(6, 9) * (special_attack and 4 or 1)) * (self.DamageMul or 1) * speedMultiplier
+		if owner.PlayerClassName ~= "furry" then
+			DamageAmt = DamageAmt * 0.9
 		end
-
-		local DamageAmt = (math.random(3, 5) * (special_attack and 3 or 1)) * (self.DamageMul or 1)
 		local ent = Ent
 		local vec = AimVec
-
-		Ent:PrecacheGibs()
-
 		if string.find(ent:GetClass(),"prop_") and not ent:IsRagdoll() then
 			ent:CallOnRemove("gibbreak",function()
-				ent:GibBreakClient( vec * 100 )
+				ent:PrecacheGibs()
+				ent:GibBreakServer( vec * 100 )
 			end)
-
 			timer.Simple(1,function()
 				if IsValid(ent) then ent:RemoveCallOnRemove("gibbreak") end
 			end)
@@ -1625,63 +1923,418 @@ function SWEP:AttackFront(special_attack, rand)
 
 		Mul = Mul * (owner.MeleeDamageMul or 1)
 
-		if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking then
-			Mul = Mul * (self:GetBlocking() and 0.5 or 1)
-		end
-
-		if owner.organism.superfighter then
+		if owner.organism and owner.organism.superfighter then
 			Mul = Mul * 5 * self.Penetration
 			if Ent.organism then
 				Ent.organism.immobilization = 10
 			end
 		end
 
-		if owner:IsBerserk() then
-			Mul = Mul * (1 + owner.organism.berserk * 5) * self.Penetration
-			if Ent.organism then
-				Ent.organism.immobilization = 1
-			end
-		end
-
-		Mul = Mul * self:BlockingLogic(Ent, Mul, 0, trace)
-		
-		local glass = false
-		if string.find(Ent:GetClass(), "break") and Ent:GetBrushSurfaces()[1] and string.find(Ent:GetBrushSurfaces()[1]:GetMaterial():GetName(), "glass") then
-			glass = true
-		end
-
 		local Dam = DamageInfo()
 		Dam:SetAttacker(owner)
-		Dam:SetInflictor(self)
-		Dam:SetDamage(DamageAmt * Mul * 0.75 * (clawClasses[owner.PlayerClassName] and 5 or 1))
+		Dam:SetInflictor(self.Weapon)
+		Dam:SetDamage(DamageAmt * Mul * 0.75)
 		Dam:SetDamageForce(AimVec * Mul ^ 2)
-		Dam:SetDamageType((clawClasses[owner.PlayerClassName] or (Ent:GetClass() == "func_breakable_surf")) and DMG_SLASH or DMG_CLUB)
+		Dam:SetDamageType(DMG_CLUB)
 		Dam:SetDamagePosition(HitPos)
+		
+		-- furry claws
+		if owner.PlayerClassName == "furry" then
+			Dam:SetDamageType(DMG_SLASH)
+			Mul = Mul * 1.5
+			-- furry slash sounds
+			owner:EmitSound("furry/claw_miss"..math.random(1,4)..".wav", 65, math.random(95,105))
+			if Ent:IsPlayer() and Ent.PlayerClassName == "furry" and (owner.nextLick or 0) < CurTime() then
+				-- lick-heal fellow furry
+				owner:EmitSound("furry/lick"..math.random(1,3)..".wav", 60)
+				if owner.organism then
+					owner.organism.avgpain = math.max(owner.organism.avgpain - 8, 0)
+				end
+				owner.nextLick = CurTime() + 4
+			end
+			-- override flesh-hit sound to use knife stab table
+			if Ent:IsPlayer() or Ent:IsRagdoll() then
+				local stabSounds = {
+					"physics/body/body_medium_impact_hard1.wav",
+					"physics/body/body_medium_impact_hard2.wav",
+					"physics/body/body_medium_impact_hard3.wav",
+					"physics/body/body_medium_impact_hard4.wav",
+					"physics/body/body_medium_impact_hard5.wav",
+					"physics/body/body_medium_impact_hard6.wav"
+				}
+				sound.Play(stabSounds[math.random(#stabSounds)], HitPos, 75, math.random(90,110), 1)
+			end
+		end
+		
 		Ent:TakeDamageInfo(Dam)
 
-		if glass and Ent:Health() <= 0 then
-			hg.organism.AddWoundManual(owner, math.Rand(50,75) * 0.5, vector_origin, AngleRand(), owner:LookupBone("ValveBiped.Bip01_"..(rand and "R" or "L").."_Hand"), CurTime())
+		-- melee impact feedback: blood, crunch sounds, stagger, knockdown
+		if hg.MeleeImpactFeedback and IsValid(Ent) then
+			hg.MeleeImpactFeedback(owner, Ent, HitPos, tr and tr.HitNormal or AimVec, Dam:GetDamage(), Dam:GetDamageType(), special_attack and 1.2 or 0.5, tr)
 		end
 
+		-- furry claw decals
+		if owner.PlayerClassName == "furry" and Ent:IsPlayer() then
+			local decal = "FadingScorch"
+			util.Decal(decal, HitPos + tr.HitNormal * 5, HitPos - tr.HitNormal * 5)
+		end
+		
 		local Phys = Ent:IsPlayer() and Ent:GetPhysicsObject() or Ent:GetPhysicsObjectNum(physbone or 0)
 
 		if Ent:IsPlayer() then
-			Ent:ViewPunch(Angle(special_attack and -45 or -5,0,0))
+			if special_attack then
+				-- Right hook victim impact: victim looks left from the punch (increased impact)
+				Ent:ViewPunch(Angle(-30, -20, 8))
+			else
+				Ent:ViewPunch(Angle(-5,0,0))
+			end
 		end
 
 		if IsValid(Phys) then
-			if Ent:IsPlayer() then
-				Ent:SetVelocity(AimVec * SelfForce * 1.5 * (owner.organism.superfighter and 2 or 1) * (isZomb and 4 or 1) * (1 + owner.organism.berserk * 5))
-			end
-			Phys:ApplyForceOffset(AimVec * 5000 * Mul * (isZomb and 3 or 1), HitPos)
-			owner:SetVelocity(AimVec * SelfForce * .8 * (owner.organism.superfighter and 2 or 1) * (isZomb and 2 or 1) * (1 + owner.organism.berserk / 10))
+			local superfighter = owner.organism and owner.organism.superfighter
+			if Ent:IsPlayer() then Ent:SetVelocity(AimVec * SelfForce * 1.5 * (superfighter and 5 or 1)) end
+			Phys:ApplyForceOffset(AimVec * 5000 * Mul, HitPos)
+			owner:SetVelocity(AimVec * SelfForce * .8 * (superfighter and 2 or 1))
 		end
+
+		
+
+		--add bleeding when punching glass -- plz dont
 	end
 
 	if SERVER then
-		owner.organism.stamina.subadd = owner.organism.stamina.subadd + 4
+		local staminaCost = 1
+		local stamina = owner.organism and owner.organism.stamina
+		if stamina then
+			stamina.subadd = (stamina.subadd or 0) + staminaCost
+		end
 	end
+	owner:LagCompensation(false)
+end
 
+function SWEP:ShoveAttack()
+	local owner = self:GetOwner()
+	if not IsValid(owner) then return end
+	
+	self.shoveStart = CurTime()
+	-- Play shove animation
+	if owner.PlayerClassName == "furry" then
+		-- Use furry-specific shove animation (right punch)
+		local anims = self:GetFurryAnimSet()
+		self:DoBFSAnimation(anims.attack, 0.9)
+	else
+		-- Use the v1 dedicated shove animation
+		self:DoBFSAnimation("Shove", 0.9)
+	end
+	
+	-- Set shove animation state for TPIK (same duration as the sequence)
+	self:SetIsShoving(true)
+	timer.Simple(0.9, function()
+		if IsValid(self) then
+			self:SetIsShoving(false)
+		end
+	end)
+	
+	if CLIENT then return end
+	
+	-- Set cooldown for shove attacks
+	self:SetNextShove(CurTime() + 1.5)
+	self:SetNextPrimaryFire(CurTime() + 0.8)
+	self:SetNextSecondaryFire(CurTime() + 0.8)
+	
+	if SERVER then
+		-- Random nmrih shove sound
+		sound.Play("weapons/nmrih/items/shove_0" .. math.random(1,5) .. ".wav", self:GetPos(), 70, math.random(80, 100))
+	end
+	
+	owner:LagCompensation(true)
+	local Ent, HitPos, _, physbone = WhomILookinAt(owner, .6, 70) -- Increased cone (.4 to .6) and range (50 to 70)
+	local AimVec = owner:GetAimVector()
+	
+	-- Calculate horizontal push vector to prevent vertical flinging
+	local pushAng = owner:EyeAngles()
+	pushAng.p = 0
+	pushAng.r = 0
+	local PushVec = pushAng:Forward()
+	
+	-- Calculate speed-based intensity multiplier (significantly reduced for balanced gameplay)
+	local ownerVelocity = owner:GetVelocity():Length()
+	local speedMultiplier = 1 + math.Clamp(ownerVelocity / 400, 0, 0.3) -- Up to 1.3x intensity when running fast
+	local isRunning = ownerVelocity > 200 -- Consider running if moving faster than 200 units/sec
+	
+	if IsValid(Ent) or (Ent and Ent.IsWorld and Ent:IsWorld()) then
+		-- Handle glass breaking with shoves
+		if string.find(Ent:GetClass(),"break") and Ent:GetBrushSurfaces()[1] and string.find(Ent:GetBrushSurfaces()[1]:GetMaterial():GetName(),"glass") then
+			Ent:EmitSound("physics/glass/glass_sheet_break" .. math.random(1,3) .. ".wav")
+			Ent:Fire("Break")
+			owner:LagCompensation(false)
+			return
+		end
+		
+		-- Speed-based force calculation (significantly reduced base force for balanced gameplay)
+		local SelfForce = 140 * speedMultiplier -- Base force multiplied by speed
+		local isPlayerTarget = Ent:IsPlayer()
+		local isRagdollTarget = Ent:IsRagdoll() or hg.RagdollOwner(Ent)
+		
+		-- Check if pushing from behind for extra intensity
+		local isBehindPush = false
+		if isPlayerTarget then
+			local targetForward = Ent:GetAngles():Forward()
+			local pushDirection = (Ent:GetPos() - owner:GetPos()):GetNormalized()
+			local dot = targetForward:Dot(pushDirection)
+			isBehindPush = dot > 0.3 -- Behind if dot product > 0.3
+		end
+		
+		if self:IsEntSoft(Ent) then
+			sound.Play("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 70, math.random(85, 105))
+		else
+			sound.Play("physics/concrete/concrete_impact_hard" .. math.random(1,3) .. ".wav", HitPos, 70, math.random(90, 110))
+		end
+		
+		-- Check if target is blocking and break their block
+		if isPlayerTarget and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() then
+			-- Break the block
+			if Ent:GetActiveWeapon().SetBlocking then
+				Ent:GetActiveWeapon():SetBlocking(false)
+			end
+			if Ent:GetActiveWeapon().SetIsShoving then
+				Ent:GetActiveWeapon():SetIsShoving(false)
+			end
+			-- Reset block counter when block is broken
+			if Ent:GetActiveWeapon().SetBlockCounter then
+				Ent:GetActiveWeapon():SetBlockCounter(0)
+			end
+			-- Extra force when breaking blocks
+			SelfForce = SelfForce * 1
+		end
+		
+		-- Enhanced damage based on speed and behind push
+		local baseDamage = math.random(1, 3)
+		if isBehindPush then
+			baseDamage = baseDamage * 2 -- Double damage from behind
+		end
+		local DamageAmt = baseDamage * math.min(speedMultiplier, 2) -- Cap damage multiplier at 2x
+		
+		local Dam = DamageInfo()
+		Dam:SetAttacker(owner)
+		Dam:SetInflictor(self.Weapon)
+		Dam:SetDamage(DamageAmt)
+		Dam:SetDamageForce(AimVec * SelfForce * 2)
+		Dam:SetDamageType(DMG_CLUB)
+		Dam:SetDamagePosition(HitPos)
+		Ent:TakeDamageInfo(Dam)
+		
+        -- Enhanced ragdoll chance calculation
+        local ragdollChance = 0.1 -- Base 10% chance
+        local shouldRagdoll = false
+        local lowStaminaRagdoll = false
+        local attackerIsBart = (owner.PlayerClassName == "bart")
+		
+		if isPlayerTarget and Ent.organism then
+			local stamina = Ent.organism.stamina[1] or 100
+			local blood = Ent.organism.blood or 100
+			
+			-- Low stamina ragdoll (collapse in place, no knockback)
+			if stamina < 30 then
+				lowStaminaRagdoll = true
+				shouldRagdoll = true
+			else
+				-- Speed-based ragdoll chance when running (significantly reduced)
+				if isRunning then
+					ragdollChance = ragdollChance + 0.15 -- +15% chance when running
+				end
+				
+				-- Behind push gets very high ragdoll chance
+                if isBehindPush and not attackerIsBart then
+                    ragdollChance = ragdollChance + 0.7 -- +70% chance from behind (total 80-90%)
+                end
+				
+				-- Original weak condition
+				if stamina < 95 or blood < 3500 then
+					ragdollChance = ragdollChance + 0.3 -- +30% for weak targets
+				end
+				
+				-- Roll for ragdoll
+                if attackerIsBart then
+                    lowStaminaRagdoll = false
+                    shouldRagdoll = false
+                    ragdollChance = 0
+                else
+                    shouldRagdoll = math.random() < ragdollChance
+                end
+            end
+        end
+		
+		local Phys = Ent:IsPlayer() and Ent:GetPhysicsObject() or Ent:GetPhysicsObjectNum(physbone or 0)
+		
+		if IsValid(Phys) then
+			-- Apply push force (modified for low stamina targets)
+			if Ent:IsPlayer() then 
+				local pushVel
+				if lowStaminaRagdoll then
+					-- low stamina: tiny shove, then ragdoll
+					pushVel = PushVec * 50
+					Ent:SetVelocity(pushVel)
+					-- preserve momentum on ragdoll
+					timer.Simple(0.1, function()
+						if IsValid(Ent) and Ent:IsPlayer() and Ent:Alive() then
+							local ragdoll = hg.Fake(Ent)
+							if IsValid(ragdoll) then
+								for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+									local phys = ragdoll:GetPhysicsObjectNum(i)
+									if IsValid(phys) then phys:SetVelocity(pushVel) end
+								end
+							end
+							sound.Play("physics/body/body_medium_impact_hard" .. math.random(1,6) .. ".wav", 
+									  Ent:GetPos(), 75, math.random(90, 110))
+						end
+					end)
+				else
+					-- normal push: ensure at least ragdoll threshold speed
+                    local pushForce = SelfForce * 2.5
+                    if isBehindPush and not attackerIsBart then
+                        pushForce = pushForce * 1.5 -- bonus from behind
+                    end
+                    if attackerIsBart then
+                        pushForce = math.min(pushForce, 300) -- keep shove low; Bart can't knock down by push
+                    end
+                    if pushForce < 500 then pushForce = 500 end -- match ragdoll trigger speed
+                    pushVel = PushVec * pushForce
+                    Ent:SetVelocity(pushVel)
+                    Ent.PreRagdollVelocity = pushVel -- for any delayed ragdoll
+                end
+				
+				-- view punch scales with shove
+				local viewPunchIntensity = 15
+				if isBehindPush then viewPunchIntensity = viewPunchIntensity * 1.8 end
+				if isRunning then viewPunchIntensity = viewPunchIntensity * speedMultiplier end
+				Ent:ViewPunch(Angle(-viewPunchIntensity, math.random(-viewPunchIntensity/2, viewPunchIntensity/2), math.random(-5, 5)))
+				
+				-- Enhanced collision detection for ragdolling (skip for low stamina targets as they're already ragdolled)
+                if not attackerIsBart and not lowStaminaRagdoll and not IsValid(Ent.FakeRagdoll) and not RagdollOwner(Ent) and Ent:IsPlayer() and Ent:Alive() then
+					-- Enhanced collision detection with higher chance for intense pushes
+					local timerName = "ShoveCollision_" .. Ent:SteamID64()
+					local checkCount = 0
+					local maxChecks = math.ceil(10 * speedMultiplier) -- Longer check time for faster pushes
+					
+					timer.Create(timerName, 0.1, maxChecks, function()
+						if not IsValid(Ent) or not Ent:Alive() or IsValid(Ent.FakeRagdoll) or RagdollOwner(Ent) then
+							timer.Remove(timerName)
+							return
+						end
+						
+						checkCount = checkCount + 1
+						
+						-- Check for props around the player
+						local playerPos = Ent:GetPos() + Vector(0, 0, 36) -- Center mass
+						local directions = {
+							Vector(1, 0, 0),   -- Forward
+							Vector(-1, 0, 0),  -- Backward
+							Vector(0, 1, 0),   -- Right
+							Vector(0, -1, 0),  -- Left
+						}
+						
+						local hitProp = false
+						for _, dir in ipairs(directions) do
+							local trace = util.TraceLine({
+								start = playerPos,
+								endpos = playerPos + (dir * 30), -- Check 30 units around player
+								filter = Ent,
+								mask = MASK_SOLID
+							})
+							
+							if trace.Hit and IsValid(trace.Entity) then
+								local hitClass = trace.Entity:GetClass()
+								if hitClass == "prop_physics" or 
+								   hitClass == "prop_physics_multiplayer" or 
+								   hitClass == "prop_dynamic" or
+								   hitClass == "func_breakable" or
+								   trace.Entity:IsWorld() then
+									hitProp = true
+									break
+								end
+							end
+						end
+						
+						-- Enhanced ragdoll chance when hitting props
+						if hitProp then
+							-- Higher chance to ragdoll based on push intensity (reduced running bonus)
+							local propRagdollChance = 0.6 -- Base 60% chance
+							if isRunning then
+								propRagdollChance = propRagdollChance + 0.15 -- +15% when running (reduced from 30%)
+							end
+							if isBehindPush then
+								propRagdollChance = propRagdollChance + 0.3 -- +30% from behind
+							end
+							
+                        if (not attackerIsBart) and (math.random() < propRagdollChance or shouldRagdoll) then
+							-- delayed ragdoll on prop hit; carry shove momentum
+							timer.Simple(0.1, function()
+								if IsValid(Ent) and Ent:IsPlayer() and Ent:Alive() then
+									local ragdoll = hg.Fake(Ent)
+									local vel = Ent.PreRagdollVelocity or (PushVec * 500)
+									if IsValid(ragdoll) then
+										for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+											local phys = ragdoll:GetPhysicsObjectNum(i)
+											if IsValid(phys) then phys:SetVelocity(vel) end
+										end
+									end
+									sound.Play("physics/body/body_medium_impact_hard" .. math.random(1,6) .. ".wav", 
+											  Ent:GetPos(), 75, math.random(90, 110))
+								end
+							end)
+						end
+							timer.Remove(timerName)
+							return
+						end
+						
+						-- Stop checking after max time
+						if checkCount >= maxChecks then
+							timer.Remove(timerName)
+						end
+					end)
+				end
+				
+				-- Enhanced ragdoll system for weak/intense pushes (skip low stamina as already handled)
+                if (not attackerIsBart) and shouldRagdoll and not lowStaminaRagdoll and not RagdollOwner(Ent) then
+					-- no guaranteed ragdoll from behind; only by intensity
+					if ragdollChance > 0.8 then
+						timer.Simple(0.1, function()
+							if IsValid(Ent) and Ent:IsPlayer() and Ent:Alive() then
+								local ragdoll = hg.Fake(Ent)
+								local vel = Ent.PreRagdollVelocity or (PushVec * 500)
+								if IsValid(ragdoll) then
+									for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+										local phys = ragdoll:GetPhysicsObjectNum(i)
+										if IsValid(phys) then phys:SetVelocity(vel) end
+									end
+								end
+								sound.Play("physics/body/body_medium_impact_hard" .. math.random(1,6) .. ".wav", 
+										  Ent:GetPos(), 75, math.random(90, 110))
+							end
+						end)
+					else
+						hg.LightStunPlayer(Ent, 2) -- 2 second stun for less intense pushes
+					end
+				end
+			end
+			
+			-- Double-check physics object validity before applying force
+			if IsValid(Phys) and Phys:IsMotionEnabled() then
+				Phys:ApplyForceOffset(AimVec * 8000, HitPos) -- Much stronger than regular punches
+			end
+			owner:SetVelocity(AimVec * SelfForce * 0.3) -- Less recoil for attacker
+		end
+	end
+	
+	-- Stamina cost for shoving
+	if SERVER then
+		local stamina = owner.organism and owner.organism.stamina
+		if stamina then
+			stamina.subadd = (stamina.subadd or 0) + 6 -- Higher stamina cost than regular punches
+		end
+	end
+	
 	owner:LagCompensation(false)
 end
 
@@ -1711,60 +2364,57 @@ function hg.SetCarryEnt2(ply, ent, bone, mass, carrypos, targetpos, targetang, d
 		if IsValid(ent2) then
 			hg.RemoveCarryEnt2(ent2)
 		end
-
+		
 		ply:SetNetVar("carryent2",nil)
 		ply:SetNetVar("carrybone2",nil)
 		ply:SetNetVar("carrymass2",nil)
 		ply:SetNetVar("carrypos2",nil)
 	else
-		if not heldents[ent:EntIndex()] then
-			local physnum = ent:TranslateBoneToPhysBone(bone)
-			local phys = bone ~= -1 and ent:GetPhysicsObjectNum(physnum) or ent:GetPhysicsObject()
+		local physnum = ent:TranslateBoneToPhysBone(bone)
+		local phys = bone ~= -1 and ent:GetPhysicsObjectNum(physnum) or ent:GetPhysicsObject()
+		
+		ent:CallOnRemove("removenasral",function()
+			ply:SetNetVar("carryent2",nil)
+			ply:SetNetVar("carrybone2",nil)
+			ply:SetNetVar("carrymass2",nil)
+			ply:SetNetVar("carrypos2",nil)
+		end)
+		
+		ent.rememberedang = nil
+		ent.oldaddang = nil
+		ent.addang = nil
 
-			ent:CallOnRemove("removenasral",function()
-				ply:SetNetVar("carryent2",nil)
-				ply:SetNetVar("carrybone2",nil)
-				ply:SetNetVar("carrymass2",nil)
-				ply:SetNetVar("carrypos2",nil)
-			end)
-
-			ent.rememberedang = nil
-			ent.oldaddang = nil
-			ent.addang = nil
-
-			ply:SetNetVar("carryent2", ent)
-			ply:SetNetVar("carrybone2", physnum)
-			ply:SetNetVar("carrymass2", mass)
-			ply:SetNetVar("carrypos2", carrypos)
-
-			if not ent:GetCustomCollisionCheck() then
-				ent:SetCustomCollisionCheck(true)
-				ent:CollisionRulesChanged()
-			end
-
-			local dist = dist or phys:GetPos():Distance(ply:EyePos())
-
-			local targetpos, _ = WorldToLocal(targetpos or (ply:GetAimVector() * dist + ply:EyeAngles():Up() * 10 + ply:GetShootPos()), angle_zero, ply:EyePos(), ply:EyeAngles())
-
-			local ang = ply:EyeAngles()
-			ang[3] = 0
-			local _, targetang = WorldToLocal(vector_origin, targetang or phys:GetAngles(), vector_origin, ang)
-
-			heldents[ent:EntIndex()] = {ent, ply, dist, targetpos, bone ~= -1 and physnum or 0, carrypos, targetang}
+		ply:SetNetVar("carryent2", ent)
+		ply:SetNetVar("carrybone2", physnum)
+		ply:SetNetVar("carrymass2", mass)
+		ply:SetNetVar("carrypos2", carrypos)
+		
+		if not ent:GetCustomCollisionCheck() then
+			ent:SetCustomCollisionCheck(true)
+			ent:CollisionRulesChanged()
 		end
+
+		local dist = dist or phys:GetPos():Distance(ply:EyePos())
+		
+		local targetpos, _ = WorldToLocal(targetpos or (ply:GetAimVector() * dist + ply:EyeAngles():Up() * 10 + ply:GetShootPos()), angle_zero, ply:EyePos(), ply:EyeAngles())
+
+		local ang = ply:EyeAngles()
+		ang[3] = 0
+		local _, targetang = WorldToLocal(vector_origin, targetang or phys:GetAngles(), vector_origin, ang)
+
+		heldents[ent:EntIndex()] = {ent, ply, dist, targetpos, bone ~= -1 and physnum or 0, carrypos, targetang}
 	end
 end
 
 function SWEP:Reload()
 	if not IsFirstTimePredicted() then return end
-
-	if self:GetOwner().PlayerClassName ~= "headcrabzombie" then
-		self:SetFists(false)
-		self:SetBlocking(false)
-	end
+	self:SetFists(false)
+	self:SetBlocking(false)
+	self:SetIsShoving(false)
+	self:SetBlockCounter(0)
 
 	local ent = self:GetCarrying()
-
+	
 	if SERVER then
 		local target,_ = WorldToLocal(self:GetOwner():GetAimVector() * (self.CarryDist or 50) + self:GetOwner():GetShootPos(),angle_zero,self:GetOwner():EyePos(),self:GetOwner():EyeAngles())
 
@@ -1797,22 +2447,19 @@ if SERVER then
 					hg.SetCarryEnt2(tbl[2])
 				end
 				heldents[i] = nil
-
 				continue
 			end
 
 			local ent, ply, dist, target, bone, pos, lang = tbl[1], tbl[2], tbl[3], tbl[4], tbl[5], tbl[6], tbl[7]
 			local phys = ent:GetPhysicsObjectNum(bone)
-
+			
 			if not IsValid(phys) or not IsValid(ply) or not IsValid(ent) or not ply:Alive() or (ply:GetGroundEntity() == ent) or (ply:GetEntityInUse() == ent) or IsValid(ply.FakeRagdoll) or ply:KeyPressed(IN_RELOAD) then
 				hg.SetCarryEnt2(ply)
 				heldents[i] = nil
-
 				continue
 			end
-
-			local wep = ply:GetActiveWeapon()
-			if wep.GetCarrying and wep:GetCarrying() == ent then continue end
+			
+			if ply:GetActiveWeapon().GetCarrying and ply:GetActiveWeapon():GetCarrying() == ent then continue end
 
 			if ply:KeyDown(IN_USE) then
 				if not ent.rememberedang or not ent.oldaddang then
@@ -1834,6 +2481,7 @@ if SERVER then
 			end
 
 			local TargetPos = phys:GetPos()
+			
 			if ent:IsRagdoll() then
 				TargetPos = LocalToWorld(pos, angle_zero, phys:GetPos(), phys:GetAngles())
 			else
@@ -1843,49 +2491,39 @@ if SERVER then
 			local target,_ = LocalToWorld(target,angle_zero,ply:EyePos(),(ent.rememberedang or ply:EyeAngles()) - (not ply:KeyDown(IN_USE) and ent.addang or ent.oldaddang or angle_zero))
 			local vec = target - TargetPos
 			local len, mul = vec:Length(), phys:GetMass()
-
+			
 			vec:Normalize()
-
+	
 			if (ply.organism and ply.organism.superfighter) then
 				mul = mul * 5
 			end
-
-			if (ply.organism and ply:IsBerserk()) then
-				mul = mul * (1 + ply.organism.berserk / 5)
-			end
-
-			local avec = vec * len * 8 - phys:GetVelocity()
-
+			
+			local avec = vec * len * 3 - phys:GetVelocity()
+			
 			local Force = avec * mul
-			local ForceMagnitude = math.min(Force:Length(), 3000) * (1 / math.max(phys:GetVelocity():Dot(vec) / 25, 1))
-
-			Force = Force:GetNormalized() * ForceMagnitude
+			local ForceMagnitude = math.min(Force:Length(), 2000)
+			
 			phys:Wake()
 
-			local maxlen = 100 * (ply.organism.superfighter and 2 or 1) * (1 + ply.organism.berserk) * (1 + ply.organism.noradrenaline)
-			if len > maxlen then
+			if len > 12000 then
 				hg.SetCarryEnt2(ply)
 				heldents[i] = nil
-
-				continue
 			end
-	
-			ent:SetPhysicsAttacker(ply, 15)
 
 			Force = Force:GetNormalized() * ForceMagnitude
-
+			
 			--ply:SetLocalVelocity(ply:GetVelocity() - (avec - velo / 2))
 
 			local ang = (ent.rememberedang or ply:EyeAngles()) - (ent.oldaddang or angle_zero)
 			ang[3] = 0
 			local _,huy = WorldToLocal(vector_origin,phys:GetAngles(),vector_origin,ang)
 			local _,needed_ang = WorldToLocal(vector_origin,lang,vector_origin,huy)
-
+			
 			local vec = Vector(0,0,0)
 			vec[3] = needed_ang[2]
 			vec[1] = needed_ang[3]
 			vec[2] = needed_ang[1]
-
+			
 			if tbl[6] then
 				phys:ApplyForceOffset(Force, TargetPos)
 			else
@@ -1895,15 +2533,10 @@ if SERVER then
 			phys:ApplyForceCenter(Vector(0, 0, mul))
 			local m2 = 1 / phys:GetMass() * math.min(phys:GetMass(), 5)
 			phys:AddAngleVelocity(-phys:GetAngleVelocity() * m2 + vec / 1 * (ent:IsRagdoll() and 1 or 1) * m2)
-
-			if wep.GetCarrying and ply:KeyDown(IN_ATTACK) then
-				phys:ApplyForceCenter(ply:GetAimVector() * math.min(5000, phys:GetMass() * 800))
-				
-				hg.SetCarryEnt2(ply)
-				heldents[i] = nil
-			end
 		end
 	end)
+	
+
 end
 
 if SERVER then
@@ -1914,25 +2547,97 @@ if SERVER then
 				local ent = ply:GetNetVar("carryent2")
 				local target = heldents[ent:EntIndex()][4]
 				local targetLen = target:LengthSqr()
-
+				
 				if (targetLen > 40*40 and whl > 0) or (targetLen < 10 * 10 and whl < 0) then return end
-				heldents[ent:EntIndex()][4] = target + target:Angle():Forward() * whl * 2
+				heldents[ent:EntIndex()][4] = target + target:Angle():Forward() * whl
 			end
 		end
 	end )
 end
 
 function SWEP:DoBFSAnimation(anim,time)
-	if CLIENT and IsValid(self:GetWM()) then
-		self:GetWM():SetSequence(anim)
-		self.animtime = CurTime() + time
+	if CLIENT then
+		local wm = self:GetWM()
+		local map = {
+			Draw = "fists_draw",
+			Holster = "fists_holster",
+			Idle = "fists_idle_01",
+			fists_draw = "Idle",
+			fists_holster = "Idle",
+			fists_idle_01 = "Idle",
+			fists_idle_02 = "Idle",
+			fists_right = "Attack_Quick",
+			fists_left = "Attack_Quick2",
+			fists_uppercut = "Attack_Charge_End",
+			Attack_Quick = "fists_right",
+			Attack_Quick2 = "fists_left",
+			Attack_Charge_Begin = "fists_right",
+			Attack_Charge_End = "fists_right",
+			Shove = "Shove",
+		}
+
+		local seq
+		if IsValid(wm) then
+			seq = wm:LookupSequence(anim)
+			if not seq or seq < 0 then
+				local alt = map[anim]
+				seq = alt and wm:LookupSequence(alt)
+				if seq and seq >= 0 then
+					anim = alt
+				else
+					seq = wm:LookupSequence("fists_idle_01")
+					if seq and seq >= 0 then
+						anim = "fists_idle_01"
+						time = 0
+					else
+						-- v1 tfa model uses `Idle` rather than `fists_idle_01`.
+						seq = wm:LookupSequence("Idle")
+						if seq and seq >= 0 then
+							anim = "Idle"
+							time = 0
+						else
+							seq = nil
+						end
+					end
+				end
+			end
+			if seq and seq >= 0 then wm:SetSequence(seq) end
+		else
+			anim = map[anim] or anim
+		end
+
+		-- DrawWorldModel re-applies this every frame; SetModel can reset the
+		-- sequence and the model must never sit on an invalid (-1) sequence.
+		self.animseq = anim
+		self.animdur = time or 1
+		self.animtime = CurTime() + (time or 1)
 	end
-	if SERVER and IsValid(self:GetOwner()) then
+	if SERVER then
+		-- the owner can be gone by the time a delayed Deploy/PlayAnim fires;
+		-- bailing here also leaves no dangling net.Start (which made the next
+		-- net message warn "already started!")
+		local owner = self:GetOwner()
+		if not IsValid(owner) then return end
 		net.Start("play_anim")
 		net.WriteEntity(self)
 		net.WriteString(anim)
 		net.WriteFloat(time)
-		net.SendPVS(self:GetOwner():GetPos())
+		net.SendPVS(owner:GetPos())
+	end
+end
+
+-- PlayAnim method for compatibility with furry animations
+function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient)
+	-- Use DoBFSAnimation for actual animation playback
+	self:DoBFSAnimation(anim, time or 1)
+	
+	-- Handle callback if provided
+	if callback then
+		timer.Simple(time or 1, function()
+			if IsValid(self) then
+				callback(self)
+			end
+		end)
 	end
 end
 
@@ -1943,15 +2648,12 @@ if CLIENT then
 		if not IsValid(self) then return end
 		if self.IsLocal and not self:IsLocal() then
 			if not self.DoBFSAnimation then return end
-			self:DoBFSAnimation(anim,net.ReadFloat())
-			if anim == "fists_left" or anim == "fists_right" or anim == "fists_uppercut" then
-				local owner = self:GetOwner()
-				if CLIENT and self.IsLocal and not self:IsLocal() and owner.PlayerClassName == "headcrabzombie" then
-					owner:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_GMOD_GESTURE_RANGE_ZOMBIE, true)
-				else
-					owner:AddVCDSequenceToGestureSlot(GESTURE_SLOT_ATTACK_AND_RELOAD,owner:LookupSequence((special_attack or rand) and "range_fists_r" or "range_fists_l"),0,true)
-				end
-			end
+		self:DoBFSAnimation(anim,net.ReadFloat())
+		local owner = self:GetOwner()
+		if anim == "Attack_Quick2" or anim == "Attack_Quick" or anim == "Attack_Charge_Begin" or anim == "Attack_Charge_End" or anim == "Shove" or (owner.PlayerClassName == "furry" and (anim:find("attack"))) then
+			local isRight = (anim == "Attack_Quick" or anim == "Attack_Charge_Begin" or anim == "Attack_Charge_End" or anim == "Shove" or (owner.PlayerClassName == "furry" and anim == "anims.attack"))
+			owner:AddVCDSequenceToGestureSlot(GESTURE_SLOT_ATTACK_AND_RELOAD,owner:LookupSequence(isRight and "range_fists_r" or "range_fists_l"),0,true)
+		end
 		end
 	end)
 else
@@ -1967,14 +2669,51 @@ function SWEP:IsEntSoft(ent)
 end
 
 hook.Add("ShouldCollide","CustomCollisions",function(ent1,ent2)
-	if !IsValid(ent1) or !IsValid(ent2) then return end
-
 	if ent2:IsPlayer() and ent1:IsRagdoll() then
 		if (IsValid(ent2:GetNetVar("carryent")) and ent2:GetNetVar("carryent") == ent1) or (IsValid(ent2:GetNetVar("carryent2")) and ent2:GetNetVar("carryent2") == ent1) then
 			return false
 		end
-	end
+    end
 end)
+
+-- Progressive stamina system for blocking
+function SWEP:HandleBlockStamina(attacker, damage)
+	if not SERVER then return end
+	local owner = self:GetOwner()
+	if not IsValid(owner) or not owner.organism then return end
+	
+	local currentTime = CurTime()
+	local lastBlockTime = self:GetLastBlockTime()
+	local blockCounter = self:GetBlockCounter()
+	
+	-- Reset counter if more than 3 seconds since last block
+	if currentTime - lastBlockTime > 3 then
+		blockCounter = 0
+	end
+	
+	-- Increment block counter
+	blockCounter = blockCounter + 1
+	self:SetBlockCounter(blockCounter)
+	self:SetLastBlockTime(currentTime)
+	
+	-- Calculate progressive stamina cost
+	local baseStaminaCost = self.ParryStaminaCost or 6
+	local progressiveMultiplier = 1 + (blockCounter - 1) * 0.4  -- 40% increase per consecutive block
+	local finalStaminaCost = baseStaminaCost * progressiveMultiplier
+	
+	-- Apply stamina cost
+	local stamina = owner.organism and owner.organism.stamina
+	if stamina then
+		stamina.subadd = (stamina.subadd or 0) + finalStaminaCost
+	end
+	
+	-- Optional: Add feedback for high block counts
+	if blockCounter >= 3 and IsValid(owner) and owner:Alive()
+		and not (owner.organism and (owner.organism.otrub or owner.organism.incapacitated)) then
+		-- Heavy breathing effect or screen shake could be added here
+		owner:EmitSound("player/pl_pain" .. math.random(5,7) .. ".wav", 50, math.random(90, 110))
+	end
+end
 
 function SWEP:Animation()
 	local owner = self:GetOwner()
@@ -1998,41 +2737,236 @@ function SWEP:Holster( wep )
 	if not IsFirstTimePredicted() then return true end
 	local owner = self:GetOwner()
 
-	if owner:GetNetVar("handcuffed",false) then return false end
-
-	if owner.PlayerClassName == "headcrabzombie" then
-		return false
+	if SERVER and self.GetIsChoking and self:GetIsChoking() then
+		self:StopChoke()
 	end
 
+	if owner:GetNetVar("handcuffed",false) then return false end
 	return true
 end
 
--- hook.Add("IKPoleRightArm", "HandsPoles", function(ply, ent)
--- 	local wep = ply.GetActiveWeapon and ply:GetActiveWeapon() or false
--- 	if wep and IsValid(wep) then
--- 		local mdl = wep.GetWM and IsValid(wep:GetWM()) and wep:GetWM() or false
--- 		if mdl then
--- 			local rh = mdl:LookupBone("ValveBiped.Bip01_R_Forearm")
--- 			if not rh then return end
--- 			local rhmat = mdl:GetBoneMatrix(rh)
--- 			if rhmat then
--- 				return rhmat:GetTranslation()
--- 			end
--- 		end
--- 	end
--- end)
+-- Advanced Directional Hitbox Blocking System Functions for Hands
+function SWEP:CalculateBlockingHitbox(player)
+    if not IsValid(player) then return nil end
+    
+    local eyePos = player:EyePos()
+    local eyeAngles = player:EyeAngles()
+    local forward = eyeAngles:Forward()
+    local right = eyeAngles:Right()
+    local up = eyeAngles:Up()
+    
+    -- Calculate hitbox center position with weapon-specific offset
+    local hitboxCenter = eyePos + forward * self.BlockHitboxOffset.x + right * self.BlockHitboxOffset.y + up * self.BlockHitboxOffset.z
+    
+    -- Account for blocking stance - adjust position based on weapon blocking position
+    if self:GetBlocking() and self.lerpedBlockPos then
+        local blockProgress = math.Clamp(1 - (self.lerpedBlockPos:Length() / ((self.BlockHoldPos or Vector()) - self.HoldPos):Length()), 0, 1)
+        local stanceOffset = forward * (5 * blockProgress) + up * (-3 * blockProgress)
+        hitboxCenter = hitboxCenter + stanceOffset
+    end
+    
+    return {
+        center = hitboxCenter,
+        forward = forward,
+        right = right,
+        up = up,
+        angles = eyeAngles
+    }
+end
 
--- hook.Add("IKPoleLeftArm", "HandsPoles", function(ply, ent)
--- 	local wep = ply.GetActiveWeapon and ply:GetActiveWeapon() or false
--- 	if wep and IsValid(wep) then
--- 		local mdl = wep.GetWM and IsValid(wep:GetWM()) and wep:GetWM() or false
--- 		if mdl then
--- 			local lh = mdl:LookupBone("ValveBiped.Bip01_L_Forearm")
--- 			if not lh then return end
--- 			local lhmat = mdl:GetBoneMatrix(lh)
--- 			if lhmat then
--- 				return lhmat:GetTranslation()
--- 			end
--- 		end
--- 	end
--- end)
+function SWEP:IsAttackWithinBlockingHitbox(attackerPos, targetPlayer, weapon)
+    if not IsValid(targetPlayer) or not IsValid(weapon) then return false end
+    
+    local hitbox = weapon:CalculateBlockingHitbox(targetPlayer)
+    if not hitbox then return false end
+    
+    local attackVector = attackerPos - hitbox.center
+    local attackDistance = attackVector:Length()
+    
+    -- Check distance bounds
+    if attackDistance < weapon.BlockMinDistance or attackDistance > weapon.BlockMaxDistance then
+        return false, "distance_out_of_range", attackDistance
+    end
+    
+    attackVector:Normalize()
+    
+    -- Calculate horizontal angle (yaw) from forward direction
+    local attackDirection2D = Vector(attackVector.x, attackVector.y, 0):GetNormalized()
+    local forward2D = Vector(hitbox.forward.x, hitbox.forward.y, 0):GetNormalized()
+    local horizontalDot = forward2D:Dot(attackDirection2D)
+    local horizontalAngle = math.deg(math.acos(math.Clamp(horizontalDot, -1, 1)))
+    
+    -- Check if attack is within horizontal blocking arc
+    local maxHorizontalAngle = weapon.BlockArcAngle / 2
+    if horizontalAngle > maxHorizontalAngle then
+        return false, "outside_horizontal_arc", horizontalAngle
+    end
+    
+    -- Calculate vertical angle from eye level
+    local verticalAngle = math.deg(math.asin(math.Clamp(attackVector.z, -1, 1)))
+    local absVerticalAngle = math.abs(verticalAngle)
+    
+    -- Check if attack is within vertical blocking range
+    if absVerticalAngle > weapon.BlockVerticalRange then
+        return false, "outside_vertical_range", absVerticalAngle
+    end
+    
+    -- Simplified precision check using multiple sample points (more forgiving)
+    local precisionSamples = weapon.BlockPrecisionSamples or 8
+    local validSamples = 0
+    
+    for i = 1, precisionSamples do
+        local angle = (i - 1) * (360 / precisionSamples)
+        local sampleOffset = Vector(
+            math.cos(math.rad(angle)) * weapon.BlockHitboxWidth * 0.3,
+            math.sin(math.rad(angle)) * weapon.BlockHitboxHeight * 0.3,
+            math.sin(math.rad(angle * 2)) * weapon.BlockHitboxHeight * 0.2
+        )
+        
+        local samplePos = hitbox.center + hitbox.right * sampleOffset.x + hitbox.up * sampleOffset.y + hitbox.forward * sampleOffset.z
+        local sampleVector = (attackerPos - samplePos):GetNormalized()
+        local sampleDot = hitbox.forward:Dot(sampleVector)
+        
+        if sampleDot > -0.1 then -- Much more forgiving sample point validation (was 0.2)
+            validSamples = validSamples + 1
+        end
+    end
+    
+    local precisionRatio = validSamples / precisionSamples
+    
+    -- Require only 20% of sample points to be valid for blocking (was 40% - much more forgiving)
+    if precisionRatio < 0.2 then
+        return false, "insufficient_precision_coverage", precisionRatio
+    end
+    
+    -- Calculate blocking effectiveness based on angle and distance (more forgiving)
+    local horizontalEffectiveness = math.max(0.3, 1 - (horizontalAngle / maxHorizontalAngle)) -- Minimum 30% effectiveness
+    local verticalEffectiveness = math.max(0.3, 1 - (absVerticalAngle / weapon.BlockVerticalRange)) -- Minimum 30% effectiveness
+    local distanceEffectiveness = math.max(0.4, 1 - math.abs(attackDistance - weapon.BlockMinDistance) / (weapon.BlockMaxDistance - weapon.BlockMinDistance))
+    local precisionEffectiveness = math.max(0.3, precisionRatio)
+    
+    local overallEffectiveness = (horizontalEffectiveness + verticalEffectiveness + distanceEffectiveness + precisionEffectiveness) / 4
+    
+    return true, "success", {
+        horizontalAngle = horizontalAngle,
+        verticalAngle = absVerticalAngle,
+        distance = attackDistance,
+        effectiveness = overallEffectiveness,
+        precisionRatio = precisionRatio
+    }
+end
+
+function SWEP:GetBlockingDebugInfo(attackerPos, targetPlayer)
+    if not IsValid(targetPlayer) then return "Invalid target player" end
+    
+    local hitbox = self:CalculateBlockingHitbox(targetPlayer)
+    if not hitbox then return "Failed to calculate hitbox" end
+    
+    local success, reason, data = self:IsAttackWithinBlockingHitbox(attackerPos, targetPlayer, self)
+    
+    local debugInfo = string.format(
+        "Hitbox Center: %s | Attack Distance: %.1f | Reason: %s",
+        tostring(hitbox.center),
+        (attackerPos - hitbox.center):Length(),
+        reason
+    )
+    
+    if type(data) == "table" then
+        debugInfo = debugInfo .. string.format(
+            " | H-Angle: %.1f° | V-Angle: %.1f° | Effectiveness: %.2f | Precision: %.2f",
+            data.horizontalAngle or 0,
+            data.verticalAngle or 0,
+            data.effectiveness or 0,
+            data.precisionRatio or 0
+        )
+    elseif type(data) == "number" then
+        debugInfo = debugInfo .. string.format(" | Value: %.2f", data)
+    end
+    
+    return debugInfo
+end
+
+-- Hook for progressive stamina loss during blocking
+if SERVER then
+    -- removed progressive block stamina hook: it double-charged stamina on hit
+	-- Ragdoll impact damage system
+	hook.Add("PhysicsCollide", "RagdollImpactDamage", function(data, phys)
+		local ent = data.HitEntity
+		
+		-- Check if this is a thrown ragdoll
+		if not IsValid(ent) or ent:GetClass() ~= "prop_ragdoll" or not ent.IsThrownRagdoll then return end
+		
+		-- Check if enough time has passed since throwing (prevent immediate damage)
+		if not ent.ThrownTime or CurTime() - ent.ThrownTime < 0.2 then return end
+		
+		-- Get the ragdoll owner
+		local ragdollOwner = RagdollOwner(ent)
+		if not ragdollOwner or not ragdollOwner:IsValid() or not ragdollOwner:IsPlayer() then return end
+		
+		-- Check cooldown to prevent spam damage
+		local ragdollID = ent:EntIndex()
+		if RagdollImpactCooldowns[ragdollID] and CurTime() - RagdollImpactCooldowns[ragdollID] < 1.0 then return end
+		
+		-- Check what we hit
+		local hitEnt = data.HitObject:GetEntity()
+		local isValidTarget = false
+		
+		-- Check if we hit a prop or world geometry
+		if IsValid(hitEnt) then
+			local hitClass = hitEnt:GetClass()
+			if hitClass == "prop_physics" or hitClass == "prop_physics_multiplayer" or hitClass == "worldspawn" then
+				isValidTarget = true
+			end
+		else
+			-- Hit world geometry
+			isValidTarget = true
+		end
+		
+		if not isValidTarget then return end
+		
+		-- Calculate damage based on impact speed
+		local speed = data.OurOldVelocity:Length()
+		if speed < 100 then return end -- Minimum speed threshold
+		
+		local damage = math.min(speed * 0.08, 45) -- Max 45 damage, scales with speed
+		
+		-- Apply damage to the ragdoll owner
+		if ragdollOwner.organism then
+			local dmginfo = DamageInfo()
+			dmginfo:SetDamageType(DMG_CLUB)
+			dmginfo:SetDamage(damage)
+			dmginfo:SetInflictor(ent)
+			dmginfo:SetAttacker(ent) -- The ragdoll itself is the attacker
+			
+			-- Apply damage to random body part (simulating impact trauma)
+			local bodyParts = {"head", "chest", "stomach", "larm", "rarm", "lleg", "rleg"}
+			local randomPart = bodyParts[math.random(#bodyParts)]
+			
+			if hg.organism.input_list[randomPart] then
+				hg.organism.input_list[randomPart](ragdollOwner.organism, 1, damage, dmginfo)
+			end
+			
+			-- Play impact sound based on damage
+			local soundFiles = {
+				"physics/body/body_medium_impact_hard1.wav",
+				"physics/body/body_medium_impact_hard2.wav",
+				"physics/body/body_medium_impact_hard3.wav",
+				"physics/body/body_medium_impact_hard4.wav",
+				"physics/body/body_medium_impact_hard5.wav",
+				"physics/body/body_medium_impact_hard6.wav"
+			}
+			local randomSound = soundFiles[math.random(1, #soundFiles)]
+			local volume = math.Clamp(damage / 45, 0.3, 1.0) -- Scale volume based on damage
+			sound.Play(randomSound, ent:GetPos(), 75, math.random(90, 110), volume)
+			
+			-- Set cooldown
+			RagdollImpactCooldowns[ragdollID] = CurTime()
+			
+			-- Clear the thrown flag to prevent further damage from this throw
+			ent.IsThrownRagdoll = false
+			
+			-- Optional: Print damage for debugging (remove in production)
+			-- print(string.format("Ragdoll impact: %s took %.1f damage from hitting at %.1f speed", ragdollOwner:Name(), damage, speed))
+		end
+	end)
+end

@@ -1,4 +1,5 @@
 local MODE = MODE
+resource.AddSingleFile("sound/fragile.mp3")
 MODE.start_time = 1
 MODE.end_time = 7
  
@@ -51,7 +52,6 @@ MODE.LootTable = {
 	}},
 	{20,{
 		{12,"weapon_hammer"},
-		{10,"ent_ammo_nails"},
 		{6,"weapon_brick"},
 		{10,"weapon_pocketknife"},
 
@@ -89,13 +89,6 @@ MODE.LootTable = {
 		{3.5,"weapon_m1911"},
 		{3,"weapon_m9beretta"},
 		{2,"weapon_fn45"},
-
-		{16,"ent_ammo_.45rubber"},
-		{9,"ent_ammo_9x18mm"},
-		{8,"ent_ammo_.22longrifle"},
-		{5,"ent_ammo_9x19mmparabellum"},
-		{5,"ent_ammo_.38special"},
-		{4,"ent_ammo_.45acp"},
 	}},
 	{6, {
 		{9,"weapon_hk_usp"},
@@ -109,10 +102,6 @@ MODE.LootTable = {
 		{5,"weapon_doublebarrel_short"},
 		{5,"weapon_doublebarrel"},
 		{4, "weapon_flintlock"},
-
-		{10,"ent_ammo_9x19mmparabellum"},
-		{7,"ent_ammo_.50actionexpress"},
-		{6,"ent_ammo_12/70gauge"},
 	}},
 	{4,{
 		{5,"ent_armor_vest3"},
@@ -142,14 +131,6 @@ MODE.LootTable = {
 		{1,"weapon_musket"},
 		{1,"weapon_vpo136"},
 		{1,"weapon_sr25"},
-
-		{5,"ent_ammo_12/70gauge"},
-		{4,"ent_ammo_5.56x45mm"},
-		{4,"ent_ammo_7.62x39mm"},
-		{4,"ent_ammo_7.62x51mm"},
-		{4,"ent_ammo_9x19mmparabellum"},
-		{3,"ent_ammo_4.6x30mm"},
-		{1.5,"ent_ammo_5.45x39mm"},
 	}},
 }
 
@@ -167,7 +148,6 @@ MODE.LootTableStandard = {
 	}},
 	{35, {
 		{1,"weapon_hammer"},
-		{0.85,"ent_ammo_nails"},
 		{1,"weapon_brick"},
 		{1,"weapon_pocketknife"},
 		{0.32,"weapon_bat"},
@@ -272,6 +252,32 @@ util.AddNetworkString("HMCD(EndPlayersRoleSelection)")
 util.AddNetworkString("HMCD(SetSubRole)")
 util.AddNetworkString("hmcd_announce_traitor_lose")
 
+--\\Loadout sync
+--; userinfo convars are truncated by the engine (~256 bytes), so the client also sends the full loadout string over the net
+util.AddNetworkString("HG_LoadoutSync")
+
+local LoadoutSyncCache = {}
+
+MODE.GetSyncedLoadout = function(ply, roleId)
+	local plyCache = LoadoutSyncCache[ply]
+	if not plyCache then return end
+	return plyCache[roleId]
+end
+
+net.Receive("HG_LoadoutSync", function(_len, ply)
+	if not IsValid(ply) then return end
+	local roleId = net.ReadString()
+	local data = net.ReadString()
+	if roleId == "" or #data > 8192 then return end
+	LoadoutSyncCache[ply] = LoadoutSyncCache[ply] or {}
+	LoadoutSyncCache[ply][roleId] = data
+end)
+
+hook.Add("PlayerDisconnected", "HG_LoadoutSyncClear", function(ply)
+	LoadoutSyncCache[ply] = nil
+end)
+--//
+
 MODE.Type = MODE.Type or "standard"
 MODE.Types = MODE.Types or {}
 MODE.Types.standard = {
@@ -354,6 +360,26 @@ MODE.Types.standard = {
 		zb.GiveRole(ply, "Police Officer", Color(15,15,255))
 	end
 }
+-- Fragile uses standard homicide roles/loadouts, but unconscious victims die
+-- from a snapped neck.
+MODE.Types.fragile = table.Copy(MODE.Types.standard)
+MODE.Types.fragile.Chance = 0.03
+MODE.Types.fragile.ChanceFunction = function()
+	return (zb.GetWorldSize() < ZBATTLE_BIGMAP)
+		and (zb.ModesChances["fragile"] or MODE.Types.fragile.Chance) or 0
+end
+
+local function IsFragileHomicideActive()
+	if MODE.Type ~= "fragile" or not zb then return false end
+	local active = zb.CROUND_MAIN or zb.CROUND
+	return active == "hmcd" or active == "fragile"
+end
+
+-- Fragile unconscious handling (otrub -> neck snap -> death) lives in
+-- lua/homigrad/sh_fragile.lua ("HG_FragileOtrubWatch"). This hook here only
+-- fired on the needotrub path and missed head-hit knockouts, which set otrub
+-- directly, so it was replaced by the watcher there.
+
 MODE.Types.wildwest = {
 	Chance = 0.05,
 	ChanceFunction = function() return (zb.GetWorldSize() < ZBATTLE_BIGMAP) and (zb.ModesChances["wildwest"] or zb.modes["hmcd"].Types.wildwest.Chance) or 0 end,
@@ -654,12 +680,161 @@ MODE.Types.soe = {
 	PoliceSound = "snd_jack_hmcd_heli2.mp3"
 }
 
+MODE.Types.deception = {
+	Chance = 0.02,
+	ChanceFunction = function() return zb.ModesChances["deception"] or 0.02 end,
+	LootTable = MODE.LootTableStandard,
+	Messages = {
+		[3] = "Everyone died.",
+		[1] = "The murderer has killed everyone.",
+		[0] = "The murderer was",
+	},
+	Message = "There was no traitor among us.",
+	TraitorLoot = function(ply)
+		-- No traitor equipment in deception mode
+	end,
+	GunManLoot = function(ply)
+		-- No special gunman equipment in deception mode
+	end,
+	PoliceTime = 220,
+	PoliceAllowed = true,
+	SkillIssue = 4,
+	PoliceEquipment = function(ply)
+		ply:SetPlayerClass("police")
+		local glock = ply:Give("weapon_glock17")
+		ply:GiveAmmo(glock:GetMaxClip1() * 3,glock:GetPrimaryAmmoType(),true)
+		if math.random(0,1) then
+			hg.AddAttachmentForce(ply,glock,"holo16")
+		end
+
+		if math.random(0,1) then
+			hg.AddAttachmentForce(ply,glock,"laser3")
+		end
+
+		ply:Give("weapon_medkit_sh")
+		ply:Give("weapon_walkie_talkie")
+		ply:Give("weapon_naloxone")
+		ply:Give("weapon_painkillers")
+		ply:Give("weapon_handcuffs")
+		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_tonfa")
+
+		local gun = ply:Give("weapon_taser")
+		ply:GiveAmmo(gun:GetMaxClip1() * 3,gun:GetPrimaryAmmoType(),true)
+
+		hg.AddArmor(ply, {"vest2"})
+
+		local hands = ply:Give("weapon_hands_sh")
+		ply:SetActiveWeapon( hands )
+
+		local inv = ply:GetNetVar("Inventory")
+		inv["Weapons"]["hg_flashlight"] = true
+		ply:SetNetVar("Inventory",inv)
+		ply.organism.recoilmul = 0.8
+
+		ply:SetNetVar("CurPluv", "pluvberet")
+
+		zb.GiveRole(ply, "Police Officer", Color(15,15,255))
+	end
+}
+
+MODE.Types.suicidelunatic = {
+	Chance = 0.03,
+	ChanceFunction = function() return (zb.GetWorldSize() < ZBATTLE_BIGMAP) and (zb.ModesChances["suicidelunatic"] or 0.03) or 0 end,
+	LootTable = MODE.LootTableStandard,
+	Messages = {
+		[3] = "The lunatic has accomplished his task.",
+		[1] = "The lunatic has eliminated everyone.",
+		[0] = "The lunatic was",
+	},
+	Message = "The lunatic was ",
+	TraitorLoot = function(ply)
+		ply:Give("weapon_bombvest")
+		ply:Give("weapon_sogknife")
+		ply:Give("weapon_hammer")
+		ply:Give("weapon_ducttape")
+		ply:Give("weapon_hg_type59_tpik")
+		ply:Give("weapon_hg_pipebomb_tpik")
+		ply:Give("weapon_hg_molotov_tpik")
+		ply:Give("weapon_hg_throwingknife")
+		ply:Give("weapon_adrenaline")
+
+		ply.organism.stamina.range = 250
+		ply.organism.recoilmul = 0.9
+
+		local inv = ply:GetNetVar("Inventory")
+		inv["Weapons"]["hg_flashlight"] = true
+		ply:SetNetVar("Inventory",inv)
+	end,
+	GunManLoot = function(ply)
+		ply:Give("weapon_px4beretta")
+		ply.organism.recoilmul = 1
+	end,
+	PoliceTime = 180,
+	PoliceAllowed = true,
+	SkillIssue = 5,
+	PoliceEquipment = function(ply)
+		ply:SetPlayerClass("police")
+		local glock = ply:Give("weapon_glock17")
+		ply:GiveAmmo(glock:GetMaxClip1() * 3,glock:GetPrimaryAmmoType(),true)
+		if math.random(0,1) then
+			hg.AddAttachmentForce(ply,glock,"holo16")
+		end
+
+		if math.random(0,1) then
+			hg.AddAttachmentForce(ply,glock,"laser3")
+		end
+
+		ply:Give("weapon_medkit_sh")
+		ply:Give("weapon_walkie_talkie")
+		ply:Give("weapon_naloxone")
+		ply:Give("weapon_painkillers")
+		ply:Give("weapon_handcuffs")
+		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_tonfa")
+
+		local gun = ply:Give("weapon_taser")
+		ply:GiveAmmo(gun:GetMaxClip1() * 3,gun:GetPrimaryAmmoType(),true)
+
+		hg.AddArmor(ply, {"vest3"})
+
+		local hands = ply:Give("weapon_hands_sh")
+		ply:SetActiveWeapon( hands )
+
+		local inv = ply:GetNetVar("Inventory")
+		inv["Weapons"]["hg_flashlight"] = true
+		ply:SetNetVar("Inventory",inv)
+		ply.organism.recoilmul = 0.8
+
+		ply:SetNetVar("CurPluv", "pluvberet")
+
+		zb.GiveRole(ply, "Police Officer", Color(15,15,255))
+	end
+}
+
 local modes = {
 	"soe",
 	"standard",
+	"fragile",
 	"wildwest",
 	"gunfreezone",
+	"deception",
+	"suicidelunatic",
 }
+
+-- Deception has no actual traitor, so don't punish players for killing "innocents"
+function MODE.GuiltCheck(Attacker, Victim, add, harm, amt)
+	if MODE.Type == "deception" then
+		return 0, false
+	end
+
+	if MODE.Type == "confusion" then
+		-- Confusion: karma loss is halved
+		return 0.5, false
+	end
+
+	return 1, false
+end
 
 util.AddNetworkString("HMCD_RoundStart")
 
@@ -682,6 +857,13 @@ function MODE:Intermission()
 	end
 
 	self.Type = CROUND
+
+	-- Keep the shared MODE table's Type in sync with the running round. Type
+	-- gates in this file read the base MODE table, and for inherited mode
+	-- variations (fear, disguised, confusion, ...) self is a different table,
+	-- so without this sync those gates and the round-start net message would
+	-- still report the last base type ("standard").
+	MODE.Type = CROUND
 	local player_count = 0
 
 	for k, ply in player.Iterator() do
@@ -706,7 +888,13 @@ function MODE:Intermission()
 	MODE.TraitorWordSecond = MODE.TraitorWords[math.random(1, #MODE.TraitorWords)]
 
 	local traitors_needed = math.min(player_count - 1, homicide_traitoramount:GetInt())
-	
+
+	-- Homicide Tension deliberately starts with a completely innocent lobby;
+	-- the traitor(s) are rolled by the mode one minute into the round.
+	if self.DelayedTraitorSelection or self.Type == "tension" then
+		traitors_needed = 0
+	end
+
 	if(MODE.ShouldStartRoleRound())then
 		traitors_needed = math.ceil(player_count / 9)
 		
@@ -714,6 +902,15 @@ function MODE:Intermission()
 			traitors_needed = traitors_needed + 1
 		end
 	end
+
+	if self.Type == "deception" then
+		-- Deception assigns no real traitor: everyone is told they are
+		-- the traitor and the "traitor" is pure paranoia.
+		traitors_needed = 0
+	end
+	-- Confusion DOES assign real traitors: everyone gets the identical
+	-- round-start text, and only the round-end reveal says who actually
+	-- was the traitor.
 
 	MODE.TraitorExpectedAmt = traitors_needed
 	local main_traitor = nil
@@ -779,6 +976,12 @@ function MODE:Intermission()
 	self.saved.PoliceTime = CurTime() + math.min(self.Types[self.Type].PoliceTime * (#player.GetAll() / 4),self.Types[self.Type].PoliceTime * 2.2)
 	self.PoliceSpawned = false
 	self.PoliceAllowed = self.Types[self.Type].PoliceAllowed
+
+	-- RoundStart() uses this to tell whether the mode was actually prepared.
+	-- The old check was `self.Type == nil`, but MODE.Type is initialized to
+	-- "standard" when the file loads, so the first round after a map load
+	-- skipped Intermission and had no traitor at all.
+	MODE.roundPrepared = true
 
 	for k, ply in player.Iterator() do
 		if(MODE.ShouldStartRoleRound())then
@@ -912,6 +1115,10 @@ function MODE:CheckAlivePlayers()
 	
 	for _, ply in player.Iterator() do
 		if(not ply:Alive())then
+			continue
+		end
+
+		if(ply:Team() == TEAM_SPECTATOR)then
 			continue
 		end
 		
@@ -1254,6 +1461,84 @@ function MODE:ShouldRoundEnd()
 			MODE.SpawnPlayers(true)
 		end
 	else
+		-- Never judge a round while its spawns are still settling. Without
+		-- this, a delayed/failed spawn makes CheckWinner see one (or zero)
+		-- teams and end the round immediately, over and over.
+		local spawnTime = tonumber(MODE.StartRoundTime)
+		local grace = 5
+		if self.DelayedTraitorSelection then
+			grace = 65
+			-- Tension has no traitor until its countdown ends, so the normal
+			-- winner check would see a single team and end the round early
+			-- (65s in) long before the 3-minute role roll.
+			local tensionMode = zb.modes and zb.modes.tension
+			local tensionEnd = tonumber(self.TensionEnd) or tonumber(tensionMode and tensionMode.TensionEnd) or 0
+			if spawnTime and tensionEnd > CurTime() then
+				grace = math.max(grace, tensionEnd - spawnTime + 5)
+			end
+		end
+		if spawnTime and CurTime() < spawnTime + grace then
+			return false
+		end
+
+		-- Deception: there is no traitor team, so normal winner logic would end the
+		-- round instantly. Only end it once too few players remain to continue.
+		if self.roundStartType == "deception" then
+			local roundStartTime = MODE.StartRoundTime or CurTime()
+			local gracePeriod = 10
+
+			if CurTime() - roundStartTime < gracePeriod then
+				return false
+			end
+
+			local alivePlayers = self:CheckAlivePlayers()
+			local totalAlive = #alivePlayers[0] + #alivePlayers[1]
+
+			if totalAlive < 2 then
+				MODE.ChoosingPlayersList = {}
+				return true
+			end
+
+			-- nil, not false: zb:ShouldRoundEnd() only applies the round-time
+			-- ("too boring") limit when this does not return false. Returning
+			-- false made deception rounds run forever while 2+ players lived.
+			return nil
+		elseif self.roundStartType == "confusion" then
+			-- Confusion DOES assign real traitors (see SpawnPlayers), so it
+			-- must fall through to the normal CheckWinner path below. Keep only
+			-- a short start grace so the check cannot fire mid-spawn. Before
+			-- this, confusion shared the deception branch and could only end
+			-- when all but one player were dead.
+			local roundStartTime = MODE.StartRoundTime or CurTime()
+
+			if CurTime() - roundStartTime < 10 then
+				return false
+			end
+		elseif self.roundStartType == "suicidelunatic" then
+			local roundStartTime = MODE.StartRoundTime or CurTime()
+			local gracePeriod = 15
+
+			if CurTime() - roundStartTime < gracePeriod then
+				return false
+			end
+
+			local alivePlayers = self:CheckAlivePlayers()
+			local aliveTraitors = #alivePlayers[1]
+			local aliveInnocents = #alivePlayers[0]
+
+			if aliveTraitors == 0 then
+				MODE.ChoosingPlayersList = {}
+				return true
+			end
+
+			if aliveInnocents == 0 then
+				MODE.ChoosingPlayersList = {}
+				return true
+			end
+
+			return false
+		end
+
 		local endround, winner = zb:CheckWinner(self:CheckAlivePlayers())
 
 		if(endround)then
@@ -1265,6 +1550,22 @@ function MODE:ShouldRoundEnd()
 end
 
 function MODE:RoundStart()
+	-- The first round after a map load reaches RoundStart without
+	-- Intermission() having run (it normally runs when the previous round
+	-- ends). Without Intermission no traitors are assigned, so CheckWinner
+	-- sees only one team and ends the round instantly. Run it once here.
+	-- MODE.Type is initialized to "standard" at load, which is why the old
+	-- `self.Type == nil` test never ran on the first round.
+	if not MODE.roundPrepared then
+		MODE.saved = MODE.saved or {}
+		self.saved = self.saved or MODE.saved
+		local ok, err = pcall(self.Intermission, self)
+		if not ok then
+			ErrorNoHalt("[zcity] Intermission failed at first RoundStart: " .. tostring(err) .. "\n")
+		end
+		if self.GiveEquipment then self:GiveEquipment() end
+	end
+
 	local roles_choose = MODE.ShouldStartRoleRound()
 	MODE.StartRoundTime = CurTime()
 	MODE.RoleChooseRound = false
@@ -1288,6 +1589,10 @@ function MODE:RoundStart()
 
 		MODE.SpawnPlayers(true)
 	end
+
+	-- One RoundStart per prepared round; if a future round begins without
+	-- EndRoundThink having run Intermission, prepare it then.
+	MODE.roundPrepared = nil
 end
 
 function MODE:GiveEquipment()
@@ -1412,7 +1717,20 @@ function MODE:EndRound()
 				
 				hook.Run("ZB_TraitorWinOrNot", traitor, winner)
 			else
-				PrintMessage(HUD_PRINTTALK, self.Types[self.Type].Messages[winner]..(winner == 0 and (" killed.") or ""))
+				if self.Type == "confusion" then
+					-- Confusion: the round-end reveal - who actually was the traitor.
+					if #traitors > 0 then
+						for _, hidden_traitor in ipairs(traitors) do
+							PrintMessage(HUD_PRINTTALK, hidden_traitor:Name() .. " was the real traitor.")
+						end
+					else
+						PrintMessage(HUD_PRINTTALK, "There was no traitor among us.")
+					end
+				elseif self.Type == "deception" then
+					PrintMessage(HUD_PRINTTALK, "There was no traitor among us.")
+				else
+					PrintMessage(HUD_PRINTTALK, self.Types[self.Type].Messages[winner]..(winner == 0 and (" killed.") or ""))
+				end
 				for _, traitor in ipairs(traitors) do
 					net.Start("hmcd_announce_traitor_lose")
 						net.WriteEntity(traitor)
@@ -1528,26 +1846,63 @@ end)
 
 util.AddNetworkString("HMCD_UpdateTraitorAssistants")
 
+-- If the round somehow starts without an assigned traitor (the first-round
+-- preparation used to be skipped, and an all-failed random roll could do the
+-- same), the normal CheckWinner sees only the innocent team and immediately
+-- ends the round. Tension and deception intentionally have no traitor at
+-- spawn, so they are left alone.
+local function EnsureTraitorForRound()
+	if MODE.DelayedTraitorSelection or MODE.Type == "tension" or MODE.Type == "deception" then
+		return
+	end
+	if not MODE.Type or not MODE.Types or not MODE.Types[MODE.Type] then return end
+
+	local candidates = {}
+	for _, ply in ipairs(player.GetAll()) do
+		if ply:Team() == TEAM_SPECTATOR then continue end
+		if ply.isTraitor then return end
+		if not ply.isGunner then candidates[#candidates + 1] = ply end
+	end
+	if #candidates == 0 then return end
+
+	local ply = candidates[math.random(#candidates)]
+	ply.isTraitor = true
+	ply.MainTraitor = true
+
+	MODE.TraitorExpectedAmt = math.max(tonumber(MODE.TraitorExpectedAmt) or 0, 1)
+	MODE.TraitorWord = MODE.TraitorWord
+		or (MODE.TraitorWords and MODE.TraitorWords[math.random(#MODE.TraitorWords)])
+		or "traitor"
+	MODE.TraitorWordSecond = MODE.TraitorWordSecond
+		or (MODE.TraitorWords and MODE.TraitorWords[math.random(#MODE.TraitorWords)])
+		or MODE.TraitorWord
+end
+
 function MODE.SpawnPlayers(spawn_with_subroles)
     local gunner_found = false
 
-    for i, ply in RandomPairs(player.GetAll()) do
-        if ply.isTraitor or ply.isGunner or ply:Team() == TEAM_SPECTATOR then continue end
-        if math.random(100) > (ply.Karma or 100) then continue end
-
-        ply.isGunner = true
-        gunner_found = true
-        break
-    end
-
-    if(not gunner_found)then
-        for i,ply in RandomPairs(player.GetAll()) do
+    -- Confusion, meleecity and tension have no hero/gunman
+    if MODE.Type ~= "confusion" and MODE.Type ~= "meleecity" and MODE.Type ~= "tension" then
+        for i, ply in RandomPairs(player.GetAll()) do
             if ply.isTraitor or ply.isGunner or ply:Team() == TEAM_SPECTATOR then continue end
+            if math.random(100) > (ply.Karma or 100) then continue end
 
             ply.isGunner = true
+            gunner_found = true
             break
         end
+
+        if(not gunner_found)then
+            for i,ply in RandomPairs(player.GetAll()) do
+                if ply.isTraitor or ply.isGunner or ply:Team() == TEAM_SPECTATOR then continue end
+
+                ply.isGunner = true
+                break
+            end
+        end
     end
+
+    EnsureTraitorForRound()
 
     local player_count = 0
     for i, ply in player.Iterator() do
@@ -1558,8 +1913,9 @@ function MODE.SpawnPlayers(spawn_with_subroles)
 
     --= Профессии
     local professions = {}
-    if(spawn_with_subroles and MODE.RoleChooseRoundTypes[MODE.Type])then
-        local professions_possible_pre = MODE.RoleChooseRoundTypes[MODE.Type].Professions
+    local roundTypeRoles = MODE.RoleChooseRoundTypes and MODE.RoleChooseRoundTypes[MODE.Type]
+    if(spawn_with_subroles and roundTypeRoles)then
+        local professions_possible_pre = roundTypeRoles.Professions
 
         if(professions_possible_pre)then
             local professions_possible = {}
@@ -1603,14 +1959,39 @@ function MODE.SpawnPlayers(spawn_with_subroles)
     end
 
 
+    -- Admin tab menu: apply "next round" traitor / assistant / occupation.
+    if hg.ApplyAdminPendingSpawns then hg.ApplyAdminPendingSpawns() end
+
     local all_players = player.GetAll()
     for idx, current_ply in player.Iterator() do
         if(current_ply:Team() != TEAM_SPECTATOR)then
             current_ply.SubRole = nil
 
-            ApplyAppearance(current_ply,nil,nil,nil,true)
-            current_ply:Spawn()
-            current_ply:GetRandomSpawn()
+            -- Appearance is cosmetic. A broken model/appearance entry must not
+            -- abort the whole spawn loop and leave every player unspawned.
+            if ApplyAppearance then
+                local appOk, appErr = pcall(ApplyAppearance, current_ply, nil, nil, nil, true)
+                if not appOk then
+                    ErrorNoHalt("[zcity] ApplyAppearance failed for " .. tostring(current_ply) .. ": " .. tostring(appErr) .. "\n")
+                end
+            end
+
+            if MODE.Type == "disguised" then
+                -- Disguised: everyone gets a completely random appearance this
+                -- round. The model MUST be applied too (no noModelChange flag):
+                -- otherwise the body keeps the old model while the new random
+                -- name can be any sex - men with women names and vice versa.
+                local app = hg.Appearance.GetRandomAppearance()
+                current_ply.CurAppearance = app
+                current_ply.CachedAppearance = app
+                hg.Appearance.ForceApplyAppearance(current_ply, app)
+            end
+
+            local spawnOk, spawnErr = pcall(current_ply.Spawn, current_ply)
+            if not spawnOk then
+                ErrorNoHalt("[zcity] Player Spawn failed for " .. tostring(current_ply) .. ": " .. tostring(spawnErr) .. "\n")
+            end
+            if current_ply.GetRandomSpawn then current_ply:GetRandomSpawn() end
 
             if(!current_ply:Alive())then
                 continue
@@ -1624,12 +2005,9 @@ function MODE.SpawnPlayers(spawn_with_subroles)
             end
 
             local sub_role = nil
-            if(spawn_with_subroles and MODE.RoleChooseRoundTypes[MODE.Type])then
+            if(spawn_with_subroles and roundTypeRoles)then
                 if(current_ply.isTraitor)then
-                    local sub_role_id = (current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor_SOE) or "traitor_custom")
-                    if MODE.Type ~= "soe" then
-                        sub_role_id = current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor) or "traitor_custom"
-                    end
+                    local sub_role_id = MODE.Type == "soe" and (current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor_SOE) or "traitor_custom") or (current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor) or "traitor_custom")
 					sub_role = sub_role_id
                 end
 
@@ -1659,12 +2037,15 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                     end
                 end
             else
-                if(current_ply.isTraitor)then
-                    MODE.Types[MODE.Type].TraitorLoot(current_ply)
-                end
+                local typeTbl = MODE.Types and MODE.Types[MODE.Type]
+                if typeTbl then
+                    if(current_ply.isTraitor and typeTbl.TraitorLoot)then
+                        typeTbl.TraitorLoot(current_ply)
+                    end
 
-                if(current_ply.isGunner)then
-                    MODE.Types[MODE.Type].GunManLoot(current_ply)
+                    if(current_ply.isGunner and typeTbl.GunManLoot)then
+                        typeTbl.GunManLoot(current_ply)
+                    end
                 end
             end
             
@@ -1689,6 +2070,11 @@ function MODE.SpawnPlayers(spawn_with_subroles)
             local hands = current_ply:Give("weapon_hands_sh")
             current_ply:SetActiveWeapon(hands)
             current_ply:SetNetVar("flashlight", false)
+
+            if MODE.Type == "deception" then
+                -- Everyone is effectively innocent; stop karma penalties applying
+                current_ply.LostInnocence = true
+            end
 
             local this_player = current_ply
             
@@ -1729,17 +2115,17 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 
 
                 net.Start("HMCD_RoundStart")
-                    net.WriteBool(this_player.isTraitor)
+                    net.WriteBool(this_player.isTraitor or MODE.Type == "confusion")
                     net.WriteBool(this_player.isGunner)
                     net.WriteString(MODE.Type)
                     net.WriteBool(true)
                     net.WriteString(this_player.SubRole or "")
                     net.WriteBool(this_player.MainTraitor == true)
                     
-                    if (this_player.isTraitor) then
+                    if (this_player.isTraitor or MODE.Type == "confusion") then
                         net.WriteString(MODE.TraitorWord)
                         net.WriteString(MODE.TraitorWordSecond)
-                        net.WriteUInt(traitor_amt, MODE.TraitorExpectedAmtBits)
+                        net.WriteUInt(MODE.Type == "confusion" and 1 or traitor_amt, MODE.TraitorExpectedAmtBits)
                     else
                         net.WriteString("")
                         net.WriteString("")
@@ -1754,7 +2140,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                         end
 
                         timer.Simple(0.5, function()
-                            if IsValid(this_player) and this_player.isTraitor and this_player.MainTraitor then
+                            if IsValid(this_player) and this_player.isTraitor and this_player.MainTraitor and MODE.Type ~= "confusion" then
+                                -- Confusion: no assistant reveal at round start.
                                 net.Start("HMCD_UpdateTraitorAssistants")
                                     net.WriteUInt(#traitor_assistants, 8)
                                     
@@ -1771,7 +2158,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                     net.WriteString(this_player.Profession or "")
                 net.Send(this_player)
                 
-                local role = MODE.Roles[MODE.Type][(this_player.isTraitor and "traitor") or (this_player.isGunner and "gunner") or "innocent"]
+                local roleSet = MODE.Roles and MODE.Roles[MODE.Type]
+                local role = roleSet and roleSet[(this_player.isTraitor and "traitor") or (this_player.isGunner and "gunner") or "innocent"]
                 if role then
                     zb.GiveRole(this_player, role.name, role.color)
                 end
@@ -1781,7 +2169,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
 end
 
 hook.Add("PlayerSpawn", "HMCD_UpdateTraitorsList", function(ply)
-	if not ply.isTraitor then return end
+	-- Confusion: the traitor stays hidden, so no assistant list is sent.
+	if not ply.isTraitor or MODE.Type == "confusion" then return end
 	
 	timer.Simple(0.5, function()
 		for _, main_traitor in player.Iterator() do
@@ -1821,7 +2210,8 @@ hook.Add("PlayerSpawn", "HMCD_UpdateTraitorsList", function(ply)
 end)
 
 hook.Add("PlayerDeath", "HMCD_UpdateTraitorsList", function(ply)
-	if not ply.isTraitor then return end
+	-- Confusion: the traitor stays hidden, so no assistant list is sent.
+	if not ply.isTraitor or MODE.Type == "confusion" then return end
 	
 	timer.Simple(0.1, function()
 		if IsValid(ply) and ply.CurAppearance then

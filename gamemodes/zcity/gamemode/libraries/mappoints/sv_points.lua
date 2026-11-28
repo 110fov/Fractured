@@ -14,7 +14,7 @@ end
 
 function zb.GetMapPoints( pointGroup, forceupdatepoints ) -- Загрузить точки в память игры... На клиенте будет примерно такая же функция.
     if not zb.CreateMapDir() then PrintMessage( HUD_PRINTTALK, "sv_points.lua: map folder dosen't exist?" ) return false end
-    if not zb.Points[pointGroup] then PrintMessage( HUD_PRINTTALK, "sv_points.lua: point group " .. "\"" .. pointGroup .. "\"" .. " doesn't exist." ) return false end
+    if not zb.Points[pointGroup] then print( "sv_points.lua: point group " .. "\"" .. pointGroup .. "\"" .. " doesn't exist." ) return false end
 
     forceupdatepoints = forceupdatepoints or false
     if (not forceupdatepoints) and zb.Points[pointGroup].Points then
@@ -38,7 +38,7 @@ end--undebiled this function no need to thank me
 -- pointsData = zb.Points[pointGroup].Points  // Таблица пойнтов
 function zb.SaveMapPoints( pointGroup, pointsData ) -- Сохранаяет все точки в группе
     if not zb.CreateMapDir() then PrintMessage( HUD_PRINTTALK, "sv_points.lua: map folder dosen't exists?" ) return false end
-    if not zb.Points[pointGroup] then PrintMessage( HUD_PRINTTALK, "sv_points.lua: point group " .. "\"" .. pointGroup .. "\"" .. " doesn't exist." ) return false end
+    if not zb.Points[pointGroup] then print( "sv_points.lua: point group " .. "\"" .. pointGroup .. "\"" .. " doesn't exist." ) return false end
 
     local map = game.GetMap()
 
@@ -233,6 +233,14 @@ net.Receive("zb_getallpoints",function(len,ply)
 end)
 
 function zb.tdm_checkpoints()
+    -- Mode files register their point groups (sh_riot.lua etc.); if the
+    -- gamemode load aborts early some groups stay unregistered, which made
+    -- the #length checks below error on a boolean and spam chat. Create any
+    -- missing groups here so this always runs clean.
+    for _, pointGroup in ipairs({ "HMCD_TDM_T", "RIOT_TDM_RIOTERS", "HMCD_CRI_T", "HMCD_TDM_CT", "HMCD_CRI_CT", "RIOT_TDM_LAW", "HOSTAGE_DELIVERY_ZONE" }) do
+        zb.Points[pointGroup] = zb.Points[pointGroup] or {}
+    end
+
     local vecs = {}
     local points = zb.GetMapPoints( "HMCD_TDM_T" )
     for i,ent in pairs(ents.FindByClass("info_player_terrorist")) do

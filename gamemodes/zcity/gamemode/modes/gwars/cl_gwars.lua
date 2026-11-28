@@ -68,19 +68,25 @@ function MODE:HUDPaint()
 	//if !lply.organism or !lply.organism.fear then return end
 
 	local timeBeforeSWAT = (zb.ROUND_START - CurTime() + 120)
-	if timeBeforeSWAT > 0 and zb.ROUND_START + 10.5 < CurTime() then
-		local time = string.FormattedTime(timeBeforeSWAT, "%02i:%02i:%02i")
-		local text = "00:00:00"
+	-- Always show the SWAT timer unless the player is unconscious
+	local isUnconscious = lply.organism and (lply.organism.otrub or lply.organism.shock and lply.organism.shock >= 1)
+	if zb.ROUND_START + 10.5 < CurTime() and not isUnconscious then
 		surface.SetFont("timer_Font2")
 		surface.SetDrawColor(255, 255, 255, 255)
-		local w, h = surface.GetTextSize(text)
 		local w2, h2 = surface.GetTextSize("11:11:11 time left before SWAT arrives!")
-		surface.SetTextPos(sw * 0.5 - w2 / 2, sh * 0.05)
-		surface.DrawText(time)
-		surface.SetTextPos(sw * 0.5 - w2 / 2 + w, sh * 0.05)
-		surface.DrawText("time left before SWAT arrives!")
-		//draw.SimpleText(" left before SWAT arrives!", "timer_Font2", sw * 0.432, sh * 0.05, Color(255, 255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		//draw.SimpleText(time, "timer_Font2", sw * 0.36, sh * 0.05, Color(255, 255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		if timeBeforeSWAT > 0 then
+			local time = string.FormattedTime(timeBeforeSWAT, "%02i:%02i:%02i")
+			local text = "00:00:00"
+			local w, h = surface.GetTextSize(text)
+			surface.SetTextPos(sw * 0.5 - w2 / 2, sh * 0.05)
+			surface.DrawText(time)
+			surface.SetTextPos(sw * 0.5 - w2 / 2 + w, sh * 0.05)
+			surface.DrawText("time left before SWAT arrives!")
+		else
+			local w, h = surface.GetTextSize("SWAT has arrived!")
+			surface.SetTextPos(sw * 0.5 - w / 2, sh * 0.05)
+			surface.DrawText("SWAT has arrived!")
+		end
 	end
 
 	if zb.ROUND_START + 8 < CurTime() then

@@ -38,7 +38,7 @@ SWEP.WorkWithFake = true
 SWEP.offsetVec = Vector(4, -3.5, 0)
 SWEP.offsetAng = Angle(90, 90, 0)
 
-local hg_healanims = CreateConVar("hg_healanims", 0, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
+local hg_healanims = CreateConVar("hg_healanims", 1, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
 
 modelshuy = modelshuy or {}
 
@@ -186,7 +186,48 @@ function SWEP:Think()
 	end--]]
 end
 SWEP.net_cooldown2 = 0
+-- Returns true if the organism actually needs bandaging.
+-- The wound table is NOT part of the organism_send payload, so on the client
+-- it only exists on the entity via the "wounds" NetVar (the OnNetVarSet hook
+-- in organism/tier_1/cl_main.lua writes ent.wounds / rag.wounds). Check both
+-- sources so the client guard matches what the server will actually bandage.
+function SWEP:NeedsBandage(org, ent)
+	local function Check(o)
+		if not o then return false end
+		if (o.wounds and #o.wounds > 0) then return true end
+		if o.lleg == 1 or o.rleg == 1 or o.rarm == 1 or o.larm == 1 then return true end
+		if (o.skull or 0) >= 0.6 then return true end
+		if o.chest == 1 then return true end
+		return false
+	end
+	if Check(org) then return true end
+	if IsValid(ent) then
+		if (ent.wounds and #ent.wounds > 0) then return true end
+		-- client-side organism updates land in new_organism (the organism
+		-- table itself is only replaced on force sends, so it can be stale)
+		if Check(ent.new_organism) then return true end
+	end
+	return false
+end
+
 function SWEP:PrimaryAttack()
+	if self.UseMinigame then
+		local owner = self:GetOwner()
+		local org = owner and owner.organism
+		if not self:NeedsBandage(org, owner) then
+			-- Nothing to bandage; show a hint instead of a silent no-op
+			if CLIENT and IsFirstTimePredicted() then
+				self.NoBandageHint = CurTime() + 1.5
+				self.NoBandageText = "Nothing to bandage"
+			end
+			return
+		end
+		if CLIENT and IsFirstTimePredicted() then
+			self:StartMinigame(1)
+		end
+		return
+	end
+
 	if SERVER then--and not self.modeValuesdef[self.mode][2] then
 
 		self.healbuddy = self:GetOwner()
@@ -213,6 +254,17 @@ if CLIENT then
 	SWEP.ofsA = Angle(-90,-40,270)
 	local vector_one = Vector(1,1,1)
 	function SWEP:DrawHUD()
+		if self.UseMinigame then
+			self:MinigameThink()
+			if self.MinigameActive then
+				self:DrawMinigame()
+			elseif self.NoBandageHint and CurTime() < self.NoBandageHint then
+				-- brief feedback when an attack landed with nothing to bandage
+				local alpha = math.Clamp((self.NoBandageHint - CurTime()) / 0.4, 0, 1)
+				draw.SimpleTextOutlined(self.NoBandageText or "Nothing to bandage", "ZCity_Small", ScrW() / 2, ScrH() / 2 + ScreenScale(30), Color(255, 255, 255, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 200 * alpha))
+			end
+		end
+
 		local owner = self:GetOwner()
 		if !owner:IsPlayer() then return end
 		if GetViewEntity() ~= owner then return end
@@ -301,6 +353,10 @@ if CLIENT then
 end
 
 function SWEP:Initialize()
+	if self:GetClass() == "weapon_bandage_sh" then
+		self.UseMinigame = true
+	end
+
 	self:SetHold(self.HoldType)
 
 	self.modeValues = {
@@ -346,6 +402,22 @@ function SWEP:SetInfo(info)
 end
 
 function SWEP:SecondaryAttack()
+	if self.UseMinigame then
+		if CLIENT and IsFirstTimePredicted() then
+			local owner = self:GetOwner()
+			local Tr = hg.eyeTrace(owner)
+			local ent = Tr and Tr.Entity
+			local org = IsValid(ent) and ent.organism or nil
+			if not self:NeedsBandage(org, ent) then
+				self.NoBandageHint = CurTime() + 1.5
+				self.NoBandageText = "They don't need a bandage"
+				return
+			end
+			self:StartMinigame(2)
+		end
+		return
+	end
+
 	--self:SetHolding(math.min(self:GetHolding() + 9, 100))
 	if SERVER then
 		if IsValid(self:GetNWEntity("fakeGun")) then return end
@@ -465,6 +537,28 @@ end
 -- WoundTBL = {dmgBlood / 2, localPos, localAng, bone, time}
 SWEP.ShouldDeleteOnFullUse = true
 if SERVER then
+	-- Apply part of the current bandage roll to the largest wound. Used by
+	-- the wrapping minigame so the roll count visibly drops while the player
+	-- is still dragging, not only when the circle is completed.
+	function SWEP:BandageTick(ent, amount, bone)
+		if self.modeValues[1] <= 0 or not IsValid(ent) or not ent.organism then return false end
+		if not isstring(bone) or bone == "" then bone = nil end
+		local remaining = self.modeValues[1]
+		local spend = math.min(amount, remaining)
+		if spend <= 0 then return false end
+
+		-- Give Bandage() only the chunk being applied. If the aimed bone has
+		-- no wound, it leaves the chunk unused; previously the code still
+		-- consumed the roll, so the counter drained while nothing was wrapped.
+		self.modeValues[1] = spend
+		local done = self:Bandage(ent, bone)
+		local leftover = math.max(self.modeValues[1] or 0, 0)
+		local used = math.max(spend - leftover, 0)
+		self.modeValues[1] = math.max(remaining - used, 0)
+		self:SetNetVar("modeValues", self.modeValues)
+		return done, used
+	end
+
 	function SWEP:Bandage(ent, bone)
 		local org = ent.organism
 		local owner = self:GetOwner()
@@ -524,7 +618,7 @@ if SERVER then
 						org.wounds[bonewounds[1]][1] = healedWound
 						self.modeValues[1] = woundHeal
 
-						org.pain = math.max(org.pain - (biggestWound - healedWound) / 4, 0)
+						org.avgpain = math.max(org.avgpain - (biggestWound - healedWound) / 4, 0)
 
 						if (biggestWound - healedWound) > 0.1 then
 							bandaged = true
@@ -559,7 +653,7 @@ if SERVER then
 			org.skull = 0.59
 			self.modeValues[1] = self.modeValues[1] - amt
 			org.bandagedskull = true
-			org.pain = math.max(org.pain - 7, 0)
+			org.avgpain = math.max(org.avgpain - 7, 0)
 			done = true
 		end
 
@@ -768,6 +862,9 @@ if SERVER then
 		["ValveBiped.Bip01_L_Calf"] = {
 			["ValveBiped.Bip01_L_Foot"] = true
 		},
+		["ValveBiped.Bip01_L_Foot"] = {
+			["ValveBiped.Bip01_L_Calf"] = true
+		},
 
 		["ValveBiped.Bip01_R_Thigh"] = {
 			["ValveBiped.Bip01_R_Calf"] = true,
@@ -776,7 +873,23 @@ if SERVER then
 		["ValveBiped.Bip01_R_Calf"] = {
 			["ValveBiped.Bip01_R_Foot"] = true
 		},
+		["ValveBiped.Bip01_R_Foot"] = {
+			["ValveBiped.Bip01_R_Calf"] = true
+		},
 	}
+	-- arterial wounds store either a bone name (string) or a bone index
+	-- (number), and a bone missing from the target's model makes LookupBone
+	-- return nil, which crashed GetBoneName
+	local function woundBoneName(ent, bone)
+		if isstring(bone) then
+			local idx = ent:LookupBone(bone)
+			return idx and ent:GetBoneName(idx) or nil
+		end
+		if isnumber(bone) then
+			return ent:GetBoneName(bone)
+		end
+		return nil
+	end
 	function SWEP:Tourniquet(ent, bone)
 		local org = ent.organism
 		if not org then return end
@@ -791,9 +904,9 @@ if SERVER then
 					if wound[7] != "arteria" then 
 						pw = i 
 						for i1,tbl in pairs(org.wounds) do
-							if !tbl or !tbl[4] or !ent:LookupBone(tbl[4]) then continue end
-							local bonename = ent:GetBoneName(ent:LookupBone(tbl[4]))
-							local sec_bonename = ent:GetBoneName(ent:LookupBone(wound[4]))
+							local bonename = woundBoneName(ent, tbl[4])
+							if not bonename then continue end
+							local sec_bonename = woundBoneName(ent, wound[4])
 							--print(1,bonename,sec_bonename)
 							if bonename == sec_bonename or (tourniqet_bones[sec_bonename] and tourniqet_bones[sec_bonename][bonename]) then
 								--print(2,bonename,sec_bonename)
@@ -806,21 +919,54 @@ if SERVER then
 				
 			else
 				for i,wound in pairs(org.arterialwounds) do
-					if ent:GetBoneName(ent:LookupBone(wound[4])) == bone then pw = i break end
+					if woundBoneName(ent, wound[4]) == bone then pw = i break end
 				end
 				for i,tbl in pairs(org.wounds) do
-					local bonename = ent:GetBoneName(ent:LookupBone(tbl[4]))
+					local bonename = woundBoneName(ent, tbl[4])
+					if not bonename then continue end
 					if bonename == bone or (tourniqet_bones[bone] and tourniqet_bones[bone][bonename]) then
 						table.insert(bonewounds,i)
 					end
 				end
 			end		
+			if not pw and bone then
+				-- The wound may be stored on a neighbouring bone (a wrist
+				-- wound is on the Forearm while the bandage was aimed at the
+				-- Hand). Prefer the related same-side bone before falling
+				-- back to a random wound.
+				for i, wound in pairs(org.arterialwounds) do
+					local b = woundBoneName(ent, wound[4])
+					if b and ((tourniqet_bones[b] and tourniqet_bones[b][bone])
+						or (tourniqet_bones[bone] and tourniqet_bones[bone][b])) then
+						pw = i
+						break
+					end
+				end
+			end
+			if not pw and bone then
+				-- Last resort: nearest arterial wound to the aimed bone,
+				-- instead of picking a random arm.
+				local targetId = ent:LookupBone(bone)
+				local targetPos = targetId and ent:GetBonePosition(targetId)
+				if targetPos then
+					local best
+					for i, wound in pairs(org.arterialwounds) do
+						local b = woundBoneName(ent, wound[4])
+						local bid = b and ent:LookupBone(b)
+						local p = bid and ent:GetBonePosition(bid)
+						if p then
+							local d = p:DistToSqr(targetPos)
+							if not best or d < best then best, pw = d, i end
+						end
+					end
+				end
+			end
 			pw = pw or math.random(#org.arterialwounds)
 
 			local wound = org.arterialwounds[pw]
 			if not wound then return false end
 			
-			ent.tourniquets[#ent.tourniquets + 1] = {wound[2], wound[3], wound[4]}
+			ent.tourniquets[#ent.tourniquets + 1] = {wound[2], wound[3], wound[4], wound[7]}
 			org[wound[7]] = 0
 
 			if wound[7] == "arteria" then org.o2.regen = 0 end
@@ -999,7 +1145,15 @@ else
 
 			if not boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))] then continue end
 
-			local offset = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][1] + tourniquetOffset
+			-- Wrist arteries sit at the distal forearm: move the tourniquet a
+			-- little toward the hand. Other arm arteries keep the old spot.
+			local wristAdd = (wound[4] == "lwristartery" or wound[4] == "rwristartery")
+				and Vector(6, 0, 0) or vector_origin
+			-- Fibular/ankle arteries sit at the distal calf: put the strap on
+			-- the lower lower leg, just above the ankle.
+			local fibularAdd = (wound[4] == "lfibularartery" or wound[4] == "rfibularartery")
+				and Vector(3, 0, 0) or vector_origin
+			local offset = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][1] + tourniquetOffset + wristAdd + fibularAdd
 			local offset2 = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][2]
 			local pos, ang = LocalToWorld(offset, offset2, bonePos, boneAng)
 			model:SetRenderOrigin(pos)
@@ -1097,25 +1251,31 @@ else
 		local dontmakehands = false
 		if !hg.Appearance.FuckYouModels[1][ent:GetModel()] and !hg.Appearance.FuckYouModels[2][ent:GetModel()] then dontmakehands = true end
 		
-		if not model.BodygroupsApplied then 
-			for k, v in pairs(ent.bandaged_limbs) do
-				if dontmakehands and (k == "ValveBiped.Bip01_L_Hand" or k == "ValveBiped.Bip01_R_Hand") then continue end -- ez
-				model:SetBodygroup(model:FindBodygroupByName( ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k] or ""), 1)
-			end
+		-- Re-apply every view, not only the first one. A player who gets a
+		-- second limb wrapped after the model was created used to keep the
+		-- first bodygroup set forever: the wrap appeared on the wrong limb (or
+		-- not at all) even though the wound itself was bandaged.
+		for k, v in pairs(ent.bandaged_limbs) do
+			if dontmakehands and (k == "ValveBiped.Bip01_L_Hand" or k == "ValveBiped.Bip01_R_Hand") then continue end -- ez
+			local group = ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k]
+			local id = group and model:FindBodygroupByName(group)
+			if id and id >= 0 then model:SetBodygroup(id, 1) end
+		end
 
-			for k, v in pairs(hg.amputatedlimbs2) do
-				local children = hg.get_children(ent, k)
-				table.insert(children, k)
-				
-				for k2, v2 in ipairs(children) do
-					if ent.bandaged_limbs[v2] and ent.organism and ent.organism[hg.amputatedlimbs2[v2].."amputated"] then
-						model:SetBodygroup(model:FindBodygroupByName( ThatPlyIsFemale(ent) and BodyGroupsFemale[v2] or BodyGroupsMale[v2] or ""), 0)
-					end
+		for k, v in pairs(hg.amputatedlimbs2) do
+			local children = hg.get_children(ent, k)
+			table.insert(children, k)
+
+			for k2, v2 in ipairs(children) do
+				if ent.bandaged_limbs[v2] and ent.organism and ent.organism[hg.amputatedlimbs2[v2].."amputated"] then
+					local group = ThatPlyIsFemale(ent) and BodyGroupsFemale[v2] or BodyGroupsMale[v2]
+					local id = group and model:FindBodygroupByName(group)
+					if id and id >= 0 then model:SetBodygroup(id, 0) end
 				end
 			end
-
-			model.BodygroupsApplied = true
 		end
+
+		model.BodygroupsApplied = true
 		model:DrawModel()
 	end
 	--end)
@@ -1177,4 +1337,355 @@ end
 
 function SWEP:GetNPCRestTimes()
 	return 0.1, 0.1
+end
+
+-- Minigame Implementation
+if CLIENT then
+	local matCircleInner = Material("vgui/bandagecircleinner.png")
+	local matOuter = Material("vgui/bandageouter.png")
+	local matRoll = Material("vgui/bandageroll.png")
+	local matStick = Material("vgui/bandagestick.png")
+
+	local function WoundWorldPos(ent, wound)
+		local bone = wound[4]
+		local id = isstring(bone) and ent:LookupBone(bone) or bone
+		if not id or id < 0 then return end
+		local mat = ent:GetBoneMatrix(id)
+		if not mat or not wound[2] then return end
+		return LocalToWorld(wound[2], wound[3] or angle_zero, mat:GetTranslation(), mat:GetAngles())
+	end
+
+	-- Pick the wound the player is actually aiming at. The old minigame sent
+	-- no bone at all, so the server healed the biggest wound and drew the wrap
+	-- on a different limb than the one under the cursor.
+	local function PickBandageBone(ent, org, hitPos)
+		if not IsValid(ent) or not org then return end
+		local best, bestD, tallest
+		for _, wound in ipairs(org.wounds or {}) do
+			local bone = wound[4]
+			if isstring(bone) and not ent:LookupBone(bone) then continue end
+			local pos = WoundWorldPos(ent, wound)
+			if not tallest and pos then tallest = bone end
+			if pos and hitPos then
+				local d = pos:DistToSqr(hitPos)
+				if not bestD or d < bestD then
+					bestD, best = d, bone
+				end
+			end
+		end
+		return best or tallest
+	end
+
+	function SWEP:StartMinigame(attackType)
+		if self.MinigameActive then
+			return
+		end
+
+		local lp = LocalPlayer()
+		local trace = hg.eyeTrace(lp)
+		local target = attackType == 1 and hg.GetCurrentCharacter(lp) or (trace and trace.Entity)
+		if not IsValid(target) then return end
+		local org = target.organism or nil
+		if not org then return end
+		self.MinigameBone = PickBandageBone(target, org, trace and trace.HitPos)
+		local woundLoad = 0
+		if org then
+			for _, w in ipairs(org.wounds or {}) do woundLoad = woundLoad + math.max(tonumber(w[1]) or 0, 0) end
+			for _, w in ipairs(org.arterialwounds or {}) do woundLoad = woundLoad + (tonumber(w[1]) or 0) * 0.7 end
+		end
+
+		local totalBandage = self.modeValues and self.modeValues[1] or 40
+		self.MinigameTarget = target
+		self.MinigameRequired = math.Clamp(360 + woundLoad * 26, 360, 1440)
+		self.MinigameDrain = math.Clamp(woundLoad * 0.9, 3, totalBandage)
+		self.MinigameTotalBandage = totalBandage
+		self.MinigameDisplayLeft = totalBandage
+		self.MinigameSentDrain = 0
+
+		self.MinigameActive = true
+		self.MinigameAttackType = attackType
+		self.MinigameAngle = -90
+		self.MinigameProgress = 0
+		self.MinigameRollRot = 0
+		self.MinigameLastMouseAngle = nil
+		self.MinigameDragging = false
+
+		gui.EnableScreenClicker(true)
+
+		local hookName = "BandageMinigameSafety_" .. self:EntIndex()
+		hook.Add("Think", hookName, function()
+			if not IsValid(self) or not self.MinigameActive or self:GetOwner() ~= LocalPlayer() or LocalPlayer():GetActiveWeapon() ~= self then
+				if IsValid(self) and self.StopMinigame then
+					self:StopMinigame()
+				else
+					gui.EnableScreenClicker(false)
+					hook.Remove("Think", hookName)
+				end
+			end
+		end)
+	end
+
+	function SWEP:StopMinigame()
+		self.MinigameActive = false
+		self.MinigameDragging = false
+		gui.EnableScreenClicker(false)
+		hook.Remove("Think", "BandageMinigameSafety_" .. self:EntIndex())
+	end
+
+	function SWEP:MinigameThink()
+		if not self.MinigameActive then return end
+
+		if not IsValid(self) or self:GetOwner() ~= LocalPlayer() then
+			self:StopMinigame()
+			return
+		end
+
+		local cx, cy = ScrW() / 2, ScrH() / 2
+		local size = ScreenScale(64)
+		local rad = math.rad(self.MinigameAngle)
+		local rollDist = size * 1.05 -- matches the drawn roll position
+		local rx = cx + math.cos(rad) * rollDist
+		local ry = cy + math.sin(rad) * rollDist
+
+		local mx, my = input.GetCursorPos()
+		local dist = math.sqrt((mx - rx)^2 + (my - ry)^2)
+		local interactRadius = size * 0.45
+
+		if input.IsMouseDown(MOUSE_LEFT) then
+			if not self.MinigameDragging then
+				if dist <= interactRadius then
+					self.MinigameDragging = true
+					self.MinigameLastMouseAngle = math.deg(math.atan2(my - cy, mx - cx))
+				end
+			end
+		else
+			self.MinigameDragging = false
+			self.MinigameLastMouseAngle = nil
+		end
+
+		if self.MinigameDragging then
+			local angle = math.deg(math.atan2(my - cy, mx - cx))
+
+			if self.MinigameLastMouseAngle then
+				local delta = angle - self.MinigameLastMouseAngle
+				if delta > 180 then delta = delta - 360 end
+				if delta < -180 then delta = delta + 360 end
+
+				if delta > 0 then
+					-- A steady wrap is slower than the old free-spin. Bigger
+					-- wounds also need more turns (see MinigameRequired).
+					delta = math.min(delta, 4.5)
+					self.MinigameProgress = math.min(self.MinigameProgress + delta, self.MinigameRequired or 360)
+					self.MinigameAngle = self.MinigameAngle + delta
+
+					-- the roll visibly rolls along the track as it is dragged
+					-- (rolling without slipping: spin = travel angle * radius ratio)
+					local rollRadius = size * 0.45 / 2
+					self.MinigameRollRot = ((self.MinigameRollRot or 0) + delta * (rollDist / rollRadius)) % 360
+
+					-- visible bandage count drops while wrapping
+					local frac = self.MinigameProgress / math.max(self.MinigameRequired or 360, 1)
+					self.MinigameDisplayLeft = math.max((self.MinigameTotalBandage or 40) - (self.MinigameDrain or 0) * frac, 0)
+
+					-- Send the consumed amount in small chunks so the server
+					-- roll count and the wound healing are authoritative.
+					local want = (self.MinigameDrain or 0) * frac
+					if want - (self.MinigameSentDrain or 0) >= 0.5 then
+						local amount = want - (self.MinigameSentDrain or 0)
+						self.MinigameSentDrain = want
+						net.Start("BandageMinigameTick")
+							net.WriteEntity(self)
+							net.WriteEntity(self.MinigameTarget or NULL)
+							net.WriteFloat(amount)
+							net.WriteString(self.MinigameBone or "")
+						net.SendToServer()
+					end
+
+					-- rolling cloth sound while dragging
+					if (self.MinigameNextRollSnd or 0) < CurTime() then
+						self.MinigameNextRollSnd = CurTime() + 0.38
+						LocalPlayer():EmitSound("snd_jack_hmcd_bandage.wav", 60, math.random(85, 115), 0.6, CHAN_ITEM)
+					end
+				end
+			end
+			self.MinigameLastMouseAngle = angle
+		end
+
+		if self.MinigameProgress >= (self.MinigameRequired or 360) then
+			self:FinishMinigame()
+		end
+	end
+
+	function SWEP:FinishMinigame()
+		net.Start("BandageMinigameComplete")
+		net.WriteEntity(self)
+		net.WriteInt(self.MinigameAttackType, 3)
+		net.WriteEntity(self.MinigameTarget or NULL)
+		net.WriteString(self.MinigameBone or "")
+		net.SendToServer()
+		self:StopMinigame()
+	end
+
+	function SWEP:DrawArc(cx, cy, radius, thickness, startAng, endAng, segs)
+		local vertices = {}
+
+		table.insert(vertices, { x = cx, y = cy })
+
+		local range = endAng - startAng
+		local numSegs = math.max(math.ceil(math.abs(range) / 10), 10)
+
+		for i = 0, numSegs do
+			local ang = math.rad(startAng + (i / numSegs) * range)
+			table.insert(vertices, {
+				x = cx + math.cos(ang) * radius,
+				y = cy + math.sin(ang) * radius
+			})
+		end
+
+		surface.DrawPoly(vertices)
+	end
+
+	function SWEP:DrawMinigame()
+		local cx, cy = ScrW() / 2, ScrH() / 2
+		local size = ScreenScale(64)
+
+		-- slightly darken the screen behind the minigame
+		surface.SetDrawColor(0, 0, 0, 110)
+		surface.DrawRect(0, 0, ScrW(), ScrH())
+
+		surface.SetDrawColor(255, 255, 255, 255)
+
+		surface.SetMaterial(matCircleInner)
+		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, 0)
+
+		render.SetStencilWriteMask( 0xFF )
+		render.SetStencilTestMask( 0xFF )
+		render.SetStencilReferenceValue( 1 )
+		render.SetStencilCompareFunction( STENCIL_ALWAYS )
+		render.SetStencilPassOperation( STENCIL_REPLACE )
+		render.SetStencilFailOperation( STENCIL_KEEP )
+		render.SetStencilZFailOperation( STENCIL_KEEP )
+		render.ClearStencil()
+		render.SetStencilEnable( true )
+
+		draw.NoTexture()
+		surface.SetDrawColor( 255, 255, 255, 255 )
+
+		local startAng = self.MinigameAngle - self.MinigameProgress
+		local endAng = self.MinigameAngle
+
+		surface.SetDrawColor(255, 255, 255, 1)
+		self:DrawArc(cx, cy, size * 1.5, size * 0, startAng, endAng, 36)
+
+		render.SetStencilCompareFunction( STENCIL_EQUAL )
+		render.SetStencilPassOperation( STENCIL_KEEP )
+
+		surface.SetMaterial(matOuter)
+
+		local alpha = (self.MinigameProgress / math.max(self.MinigameRequired or 360, 1)) * 255
+		surface.SetDrawColor(255, 255, 255, alpha)
+
+		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, 0)
+
+		render.SetStencilEnable( false )
+
+		surface.SetDrawColor(255, 255, 255, 255)
+
+		surface.SetMaterial(matStick)
+		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, -self.MinigameAngle)
+
+		local rad = math.rad(self.MinigameAngle)
+		local rollDist = size * 1.05 -- the roll rides the outside edge of the circle
+		local rx = cx + math.cos(rad) * rollDist
+		local ry = cy + math.sin(rad) * rollDist
+
+		surface.SetMaterial(matRoll)
+		surface.DrawTexturedRectRotated(rx, ry, size * 0.45, size * 0.45, self.MinigameRollRot or 0)
+
+		-- title + bandage percentage, based on how much of the TOTAL bandage is left
+		-- (starts at 100%, drains as the roll is used up across all interactions)
+		local total = self.modeValuesdef and self.modeValuesdef[1] and self.modeValuesdef[1][1] or 40
+		local left = self.MinigameDisplayLeft or (self.modeValues and self.modeValues[1]) or total
+		local ratio = math.Clamp(left / total, 0, 1)
+		local percent = math.floor(ratio * 100)
+
+		draw.SimpleTextOutlined("Click and drag the dressing around the limb to bandage.", "ZCity_Small", cx, ScreenScale(14), color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, color_black)
+
+		local colPercent = HSVToColor(120 * ratio, 1, 1)
+
+		local labelX, labelY = ScreenScale(10), ScreenScale(40)
+		local iconSize = ScreenScale(15)
+
+		surface.SetDrawColor(255, 255, 255, 255)
+		surface.SetMaterial(matRoll)
+		surface.DrawTexturedRect(labelX, labelY, iconSize, iconSize)
+
+		local name = self.PrintName or "Bandage"
+		local txtX = labelX + iconSize + ScreenScale(4)
+		draw.SimpleTextOutlined(name .. " (", "ZCity_Small", txtX, labelY, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
+
+		surface.SetFont("ZCity_Small")
+		local nameW = select(1, surface.GetTextSize(name .. " ("))
+		draw.SimpleTextOutlined(percent .. "%", "ZCity_Small", txtX + nameW, labelY, colPercent, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
+
+		surface.SetFont("ZCity_Small")
+		local pctW = select(1, surface.GetTextSize(percent .. "%"))
+		draw.SimpleTextOutlined(")", "ZCity_Small", txtX + nameW + pctW, labelY, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
+	end
+end
+
+if SERVER then
+	util.AddNetworkString("BandageMinigameComplete")
+	util.AddNetworkString("BandageMinigameTick")
+
+	net.Receive("BandageMinigameTick", function(len, ply)
+		local wep = net.ReadEntity()
+		local target = net.ReadEntity()
+		local amount = net.ReadFloat()
+		local bone = net.ReadString()
+
+		if not IsValid(wep) or not IsValid(ply) or wep:GetOwner() ~= ply then return end
+		if not wep.UseMinigame or not wep.BandageTick then return end
+		if not IsValid(target) or target.organism == nil then return end
+		if not isnumber(amount) or amount <= 0 or amount > 10 then return end
+
+		local character = hg.GetCurrentCharacter(target) or target
+		if IsValid(character) then
+			wep:BandageTick(character, amount, bone ~= "" and bone or nil)
+		end
+	end)
+
+	net.Receive("BandageMinigameComplete", function(len, ply)
+		local wep = net.ReadEntity()
+		local mode = net.ReadInt(3)
+		local sentTarget = net.ReadEntity()
+		local bone = net.ReadString()
+		bone = bone ~= "" and bone or nil
+
+		if not IsValid(wep) or not IsValid(ply) or wep:GetOwner() ~= ply then return end
+		if not wep.UseMinigame then return end
+
+		-- the minigame replaces the hold-to-heal animation; without this the
+		-- heal-anim gate in SWEP:Heal early-returns and the bandage never drains
+		if wep.SetHolding then wep:SetHolding(100) end
+
+		if mode == 1 then
+			wep.healbuddy = ply
+			local done = wep:Heal(wep.healbuddy, wep.mode, bone)
+			if(done and wep.PostHeal)then
+				wep:PostHeal(wep.healbuddy, wep.mode)
+			end
+			wep:SetNetVar("modeValues",wep.modeValues)
+		elseif mode == 2 then
+			if IsValid(wep:GetNWEntity("fakeGun")) then return end
+			local ent = IsValid(sentTarget) and sentTarget or hg.eyeTrace(ply).Entity
+			if not IsValid(ent) then return end
+			wep.healbuddy = ent
+			local done = wep:Heal(wep.healbuddy, wep.mode, bone)
+			if(done and wep.PostHeal)then
+				wep:PostHeal(wep.healbuddy, wep.mode)
+			end
+			wep:SetNetVar("modeValues",wep.modeValues)
+		end
+	end)
 end

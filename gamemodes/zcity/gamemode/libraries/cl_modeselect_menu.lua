@@ -7,6 +7,31 @@ if CLIENT then
     zb.forcemode = zb.forcemode or "random"
     local queueManagerInstance = nil
 
+    -- The server sends variants both through a base mode's Types table and
+    -- through their own mode registration. Keep each stable mode key once so
+    -- the F6 lists never show the same mode twice.
+    local function DedupeModeInfos(list)
+        local seen, out = {}, {}
+        for _, mode in ipairs(list or {}) do
+            if mode.key and not seen[mode.key] then
+                seen[mode.key] = true
+                out[#out + 1] = mode
+            end
+        end
+        return out
+    end
+
+    local function DedupeRoundList(list)
+        local seen, out = {}, {}
+        for _, key in ipairs(list or {}) do
+            if isstring(key) and key ~= "" and not seen[key] then
+                seen[key] = true
+                out[#out + 1] = key
+            end
+        end
+        return out
+    end
+
     --;; The worst part of the job is taking the shit you wrote and making it readable
     local COL_BG        = Color(28, 28, 28, 240)
     local COL_BORDER    = Color(75, 75, 75, 255)
@@ -39,15 +64,18 @@ if CLIENT then
 
 
     net.Receive("ZB_SendModesInfo", function()
-        zb.availableModes = net.ReadTable()
+        zb.availableModes = DedupeModeInfos(net.ReadTable())
         if IsValid(queueManagerInstance) then queueManagerInstance:RebuildModes() end
     end)
 
     net.Receive("ZB_SendRoundList", function()
-        zb.RoundList = net.ReadTable()
+        local incoming = net.ReadTable()
         zb.nextround = net.ReadString()
         zb.forcemode = net.ReadString()
-        table.insert(zb.RoundList, 1, zb.nextround)
+        if zb.nextround and zb.nextround ~= "" then
+            table.insert(incoming, 1, zb.nextround)
+        end
+        zb.RoundList = DedupeRoundList(incoming)
         zb.nextround = nil
         if IsValid(queueManagerInstance) then queueManagerInstance:QueueUpdate() end
     end)
@@ -237,6 +265,12 @@ if CLIENT then
         addBtn:SetText("+ Queue")
         ZcityBUTT(addBtn, COL_GREEN, COL_GREEN_H)
         addBtn.DoClick = function()
+            if table.HasValue(zb.RoundList, mode.key) then
+                surface.PlaySound(SND_RELEASE)
+                chat.AddText(COL_ORANGE, "That mode is already in the round queue.")
+                return
+            end
+
             table.insert(zb.RoundList, mode.key)
             surface.PlaySound(SND_CLICK)
             manager:QueueUpdate()
@@ -495,6 +529,23 @@ if CLIENT then
             ["tdm"] = true, ["cstrike"] = true, ["hmcd"] = true,
             ["hl2dm"] = true, ["riot"] = true, ["gwars"] = true,
             ["criresp"] = true,
+            ["deception"] = true,
+            ["strange"] = true,
+            ["fear"] = true,
+            ["standard2"] = true,
+            ["soe2"] = true,
+            ["gwars_melee"] = true,
+            ["dm_melee"] = true,
+            ["hidden"] = true,
+            ["slasher"] = true,
+            ["shooter"] = true,
+            ["standard"] = true, ["soe"] = true, ["wildwest"] = true,
+            ["disguised"] = true, ["confusion"] = true, ["meleecity"] = true, ["fractured"] = true,
+            ["gunfreezone"] = true, ["supermario"] = true, ["suicidelunatic"] = true,
+            ["brawl"] = true, ["dm"] = true, ["coop"] = true,
+            ["defense"] = true, ["sc"] = true, ["pathowogen"] = true,
+            ["midnight_horrors"] = true, ["insurgency_conflict"] = true,
+            ["hl2dm"] = true, ["tdm"] = true,
         }
 
         function frame:RebuildModes()
@@ -508,6 +559,7 @@ if CLIENT then
         end
 
         function frame:QueueUpdate()
+            zb.RoundList = DedupeRoundList(zb.RoundList)
             for _, r in ipairs(queueList.rows) do
                 if IsValid(r) then r:Remove() end
             end
@@ -546,7 +598,7 @@ if CLIENT then
         if IsValid(isMenuOpen) then return end
         local frame = vgui.Create("ZFrame")
         isMenuOpen = frame
-        frame:SetSize(400, 264)
+        frame:SetSize(400, 200)
         frame:Center()
         frame:SetTitle("")
         frame:SetDraggable(true)
@@ -591,13 +643,13 @@ if CLIENT then
             OpenQueueManager()
         end
 
-        local statsBtn = BigButton("Player Database", COL_ROW, COL_ROW_HOV)
+        local statsBtn = BigButton("Player Criminal Records", COL_ROW, COL_ROW_HOV)
         statsBtn.DoClick = function()
             surface.PlaySound(SND_CLICK)
             if CRIMXP and CRIMXP.OpenAdminStats then
                 CRIMXP.OpenAdminStats()
             else
-                chat.AddText(Color(255, 80, 80), "Database menu is not available.")
+                chat.AddText(Color(255, 80, 80), "Criminal records menu is not available.")
             end
         end
 

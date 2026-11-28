@@ -50,6 +50,12 @@ hg.AddOptionPanel( "hg_weaponshotblur_enable", "switcher", {desc = "Enables blur
 hg.AddOptionPanel( "hg_weaponshotblur_mul", "slider", {desc = "Multiplicates the blur that happens when you are shooting the weapon",min = 0,max = 1,decimals = 3}, "other" )
 hg.AddOptionPanel( "hg_maxsmoketrails", "slider", {desc = "Max amount of smoke trail effects (lags after 10)",min = 0,max = 30,decimals = 0}, "optimization" )
 hg.AddOptionPanel( "hg_optimise_scopes", "slider", {desc = "Enable this if scoping makes your fps cry (1 - lowers quality of props around you, 2 - \"disables\" main render)",min = 0,max = 2,decimals = 0}, "optimization" )
+hg.AddOptionPanel( "zmeyka_face", "switcher", {desc = "Enables the happy face on the zmeyka (emote menu snake)"}, "ui" )
+
+-- Shown only to players who have unlocked the achievement.
+hg.AddOptionPanel( "hg_vgolovu_effect", "switcher", {desc = "Enable the v golovu headshot icon/sound"}, "vgolovu" )
+hg.AddOptionPanel( "hg_vgolovu_clientside", "switcher", {desc = "Only show/hear v golovu for yourself"}, "vgolovu" )
+hg.AddOptionPanel( "hg_vgolovu_icon_only", "switcher", {desc = "Show the v golovu icon but play no sound"}, "vgolovu" )
 
 local red = Color(75,25,25)
 local redselected = Color(150,0,0)
@@ -97,11 +103,31 @@ local function CreateOptionsMenu()
     local DLabel = vgui.Create( "DLabel", DScrollPanel )
     DLabel:Dock(TOP)
     DLabel:DockMargin(20,15,5,2.5)
+    DLabel:SetText( "UI" )
+
+    for k,v in pairs(options["ui"] or {}) do
+        modes[v[1]](v[2],DScrollPanel)
+    end
+
+    local DLabel = vgui.Create( "DLabel", DScrollPanel )
+    DLabel:Dock(TOP)
+    DLabel:DockMargin(20,15,5,2.5)
     DLabel:SetText( "Other" )
 
     for k,v in pairs(options["other"]) do
-       
+        
         modes[v[1]](v[2],DScrollPanel)
+    end
+
+    if hg.HasVGolovu and hg.HasVGolovu() then
+        local DLabel = vgui.Create( "DLabel", DScrollPanel )
+        DLabel:Dock(TOP)
+        DLabel:DockMargin(20,15,5,2.5)
+        DLabel:SetText( "v golovu" )
+
+        for k,v in pairs(options["vgolovu"] or {}) do
+            modes[v[1]](v[2],DScrollPanel)
+        end
     end
 end
 

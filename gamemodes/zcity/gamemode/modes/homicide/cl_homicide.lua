@@ -13,9 +13,65 @@ MODE.TypeSounds = {
 	["gunfreezone"] = "snd_jack_hmcd_panic.mp3" ,
 	["suicidelunatic"] = "zbattle/jihadmode.mp3",
 	["wildwest"] = "snd_jack_hmcd_wildwest.mp3",
-	["supermario"] = "snd_jack_hmcd_psycho.mp3"
+	["supermario"] = "snd_jack_hmcd_psycho.mp3",
+	["deception"] = {"snd_jack_hmcd_psycho.mp3","snd_jack_hmcd_shining.mp3"},
+	["disguised"] = "disguised.mp3",
+	["confusion"] = "confusion.mp3",
+	["meleecity"] = {"snd_jack_hmcd_psycho.mp3","snd_jack_hmcd_shining.mp3"},
+	["fragile"] = "fragile.mp3",
+	["fractured"] = "fractured.mp3",
 }
+
+-- Round types whose intro track streams through sound.PlayFile instead of
+-- surface.PlaySound: surface.PlaySound silently fails on 48 kHz tracks, which
+-- is why the disguised intro never played.
+MODE.IntroStreamTypes = {
+	["fragile"] = true,
+	["fractured"] = true,
+	["disguised"] = true,
+	["confusion"] = true,
+}
+
 local fade = 0
+
+--\\ Round-start intro: every new homicide mode's track plays the same way and
+-- fades out starting 5 seconds in, fully silent at 12 seconds.
+local introStation
+
+local function StopRoundIntro()
+	if MODE.StopTensionIntroAudio then MODE.StopTensionIntroAudio() end
+	if IsValid(introStation) then
+		introStation:Stop()
+		introStation = nil
+	end
+end
+
+local function PlayRoundIntro(fileName)
+	StopRoundIntro()
+	sound.PlayFile("sound/" .. fileName, "noblock noplay", function(station)
+		if not IsValid(station) then return end
+		introStation = station
+		station:EnableLooping(false)
+		station:SetVolume(1)
+		station:Play()
+	end)
+end
+
+hook.Add("Think", "HMCD_RoundIntroFade", function()
+	local station = introStation
+	if not IsValid(station) then return end
+	local elapsed = station:GetTime() or 0
+	if elapsed >= 12 then
+		StopRoundIntro()
+		return
+	end
+	-- Volume holds for the first 5 seconds, then ramps down over the next 7.
+	if elapsed > 5 then
+		station:SetVolume(math.Clamp(1 - (elapsed - 5) / 7, 0, 1))
+	end
+end)
+--//
+
 net.Receive("HMCD_RoundStart",function()
 	for i, ply in player.Iterator() do
 		ply.isTraitor = false
@@ -35,7 +91,15 @@ net.Receive("HMCD_RoundStart",function()
 	StartTime = CurTime()
 	MODE.TraitorsLocal = {}
 
-	if(lply.isTraitor and screen_time_is_default)then
+	if MODE.Type == "confusion" then
+		-- Confusion: everyone - the real traitor(s) included - is told the
+		-- exact same thing at round start. Identities are revealed only at
+		-- the end of the round.
+		if screen_time_is_default then
+			chat.AddText("You are the traitor. Or so you were told...")
+			chat.AddText("You are alone on your mission.")
+		end
+	elseif(lply.isTraitor and screen_time_is_default)then
 		if(MODE.TraitorExpectedAmt == 1)then
 			chat.AddText("You are alone on your mission.")
 		else
@@ -76,11 +140,30 @@ net.Receive("HMCD_RoundStart",function()
 
 	MODE.RoleEndedChosingState = screen_time_is_default
 
-	if(screen_time_is_default)then
-		if istable(MODE.TypeSounds[MODE.Type]) then
-			surface.PlaySound(table.Random(MODE.TypeSounds[MODE.Type]))
+	StopRoundIntro()
+	if screen_time_is_default then
+		local isTensionRound = MODE.Type == "tension"
+			or (CurrentRound and CurrentRound() and CurrentRound().name == "tension")
+		if isTensionRound and MODE.StartTensionIntroAudio then
+			-- Tension has its own long intro cue: skip the first 30 seconds,
+			-- fade in, duck after the intro screen, then fade out when the
+			-- traitors are selected.
+			MODE.StartTensionIntroAudio()
 		else
-			surface.PlaySound(MODE.TypeSounds[MODE.Type])
+			local introSound = MODE.TypeSounds[MODE.Type]
+
+			if istable(introSound) then
+				introSound = table.Random(introSound)
+			end
+
+			if introSound and MODE.IntroStreamTypes[MODE.Type] then
+				-- Streamed intro with the 5-to-12-second fade (fragile / fractured /
+				-- disguised / confusion). sound.PlayFile also handles 48 kHz tracks,
+				-- which surface.PlaySound cannot play.
+				PlayRoundIntro(introSound)
+			elseif introSound then
+				surface.PlaySound(introSound)
+			end
 		end
 	end
 
@@ -89,11 +172,18 @@ end)
 
 MODE.TypeNames = {
 	["standard"] = "Standard",
+	["fragile"] = "Fragile",
 	["soe"] = "State of Emergency",
 	["gunfreezone"] = "Gun Free Zone",
 	["suicidelunatic"] = "Suicide Lunatic",
 	["wildwest"] = "Wild west",
-	["supermario"] = "Super Mario"
+	["supermario"] = "Super Mario",
+	["deception"] = "Deception",
+	["disguised"] = "Disguised",
+	["confusion"] = "Confusion",
+	["meleecity"] = "Melee City",
+	["tension"] = "Tension",
+	["fractured"] = "Fractured"
 }
 
 --local hg_coolvetica = ConVarExists("hg_coolvetica") and GetConVar("hg_coolvetica") or CreateClientConVar("hg_coolvetica", "0", true, false, "changes every text to coolvetica because its good", 0, 1)
@@ -188,6 +278,58 @@ MODE.TypeObjectives.standard = {
 	},
 }
 
+MODE.TypeObjectives.fragile = table.Copy(MODE.TypeObjectives.standard)
+MODE.TypeObjectives.fragile.traitor.objective = "You are fragile, so is everyone else. Kill them all."
+MODE.TypeObjectives.fragile.gunner.objective = "You have a fragile body but a strong heart. Protect everyone."
+MODE.TypeObjectives.fragile.innocent.objective = "You are fragile. Even a simple trip can be fatal."
+
+MODE.TypeObjectives.disguised = table.Copy(MODE.TypeObjectives.standard)
+MODE.TypeObjectives.disguised.traitor.objective = "Everyone looks like someone else this round. Pick a face, any face, and murder them all."
+MODE.TypeObjectives.disguised.gunner.objective = "Everyone is wearing a stranger's face. Trust nobody, but protect the ones you're sure of."
+MODE.TypeObjectives.disguised.innocent.objective = "Nobody is who they appear to be. Watch how people move, not how they look."
+
+MODE.TypeObjectives.confusion = {
+	traitor = {
+		objective = "You were told you are the traitor. Everyone else was told the same. Only one of you is telling the truth.",
+		name = "a Suspected Traitor",
+		color1 = Color(190,90,0),
+		color2 = Color(190,90,0)
+	},
+
+	gunner = {
+		objective = "You were told you are the traitor. Everyone else was told the same. Only one of you is telling the truth.",
+		name = "a Suspected Traitor",
+		color1 = Color(190,90,0),
+		color2 = Color(190,90,0)
+	},
+
+	innocent = {
+		objective = "You were told you are the traitor. Everyone else was told the same. Only one of you is telling the truth.",
+		name = "a Suspected Traitor",
+		color1 = Color(190,90,0)
+	},
+}
+
+MODE.TypeObjectives.meleecity = table.Copy(MODE.TypeObjectives.standard)
+MODE.TypeObjectives.meleecity.traitor.objective = "No guns, no poisons, just steel in your hand. Butcher everyone here."
+MODE.TypeObjectives.meleecity.gunner.objective = "You are a bystander in a city of blades. Keep your distance and stay alive."
+MODE.TypeObjectives.meleecity.innocent.objective = "You are a bystander of a murder scene in a city where fists and blades rule."
+
+-- Tension has no traitor at spawn; roles are rolled after the countdown. The
+-- intro screen still needs an entry here or HUDPaint returns before drawing it.
+MODE.TypeObjectives.tension = table.Copy(MODE.TypeObjectives.standard)
+MODE.TypeObjectives.tension.traitor.objective = "The wait is over. Everyone trusted you, and that was their mistake. Kill them all."
+MODE.TypeObjectives.tension.traitor.name = "a Murderer"
+MODE.TypeObjectives.tension.gunner.objective = "The traitor is among you now. Stay sharp and watch who moves first."
+MODE.TypeObjectives.tension.gunner.name = "a Bystander"
+MODE.TypeObjectives.tension.innocent.objective = "Nobody knew who the traitor was until now. Survive the panic."
+MODE.TypeObjectives.tension.innocent.name = "a Bystander"
+
+MODE.TypeObjectives.fractured = table.Copy(MODE.TypeObjectives.standard)
+MODE.TypeObjectives.fractured.traitor.objective = "Reality is cracked open and everything spills out. Murder everyone while the world falls apart."
+MODE.TypeObjectives.fractured.gunner.objective = "The world is falling apart around you. Protect whoever is still sane."
+MODE.TypeObjectives.fractured.innocent.objective = "The world is broken and wrong things happen. Survive it."
+
 MODE.TypeObjectives.wildwest = {
 	traitor = {
 		objective = "This town ain't that big for all of us.",
@@ -232,22 +374,42 @@ MODE.TypeObjectives.gunfreezone = {
 	},
 }
 
-MODE.TypeObjectives.suicidelunatic = {
+MODE.TypeObjectives.deception = {
 	traitor = {
-		objective = "My brother insha'Allah, don't let him down.",
-		name = "a Shahid",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
+		objective = "You are an innocent, rely only on yourself, but stick around with crowds to make traitor's job harder.",
+		name = "an Innocent",
+		color1 = Color(0,120,190)
 	},
 
 	gunner = {
-		objective = "Sheep fucker's gone crazy, now you need to survive.",
+		objective = "You are an innocent, rely only on yourself, but stick around with crowds to make traitor's job harder.",
 		name = "an Innocent",
 		color1 = Color(0,120,190)
 	},
 
 	innocent = {
-		objective = "Sheep fucker's gone crazy, now you need to survive.",
+		objective = "You are an innocent, rely only on yourself, but stick around with crowds to make traitor's job harder.",
+		name = "an Innocent",
+		color1 = Color(0,120,190)
+	},
+}
+
+MODE.TypeObjectives.suicidelunatic = {
+	traitor = {
+		objective = "THEY KILLED MY FUCKING GOAT... MY WIFE!",
+		name = "Muhammed Insaf Rafiq",
+		color1 = Color(190,0,0),
+		color2 = Color(190,0,0)
+	},
+
+	gunner = {
+		objective = "Poopjeet has gone crazy.. He needs to die",
+		name = "an Innocent",
+		color1 = Color(0,120,190)
+	},
+
+	innocent = {
+		objective = "We can hear a guy screaming about his... goat?",
 		name = "an Innocent",
 		color1 = Color(0,120,190)
 	},
@@ -305,7 +467,9 @@ function MODE:HUDPaint()
 	
 	fade = Lerp(FrameTime()*1, fade, math.Clamp(StartTime + 5 - CurTime(),-2,2))
 
-	draw.SimpleText("Homicide | " .. (MODE.TypeNames[MODE.Type] or "Unknown"), "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	local typeName = MODE.TypeNames[MODE.Type] or "Unknown"
+	local title = (MODE.Type == "deception") and "Homicide" or ("Homicide | " .. typeName)
+	draw.SimpleText(title, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
 	local Rolename = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.name ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.name ) or MODE.TypeObjectives[MODE.Type].innocent.name
 	local ColorRole = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color1 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color1 ) or MODE.TypeObjectives[MODE.Type].innocent.color1
@@ -414,6 +578,14 @@ local CreateEndMenu
 net.Receive("hmcd_roundend", function()
 	local traitors, gunners = {}, {}
 
+	-- In confusion every player was marked isTraitor at round start (the
+	-- "you are the traitor" illusion), so clear the stale flags before the
+	-- real traitors are marked - otherwise the end menu would blame everyone.
+	for i, ply in player.Iterator() do
+		ply.isTraitor = false
+		ply.isGunner = false
+	end
+
 	for key = 1, net.ReadUInt(MODE.TraitorExpectedAmtBits) do
 		local traitor = net.ReadEntity()
 		traitors[key] = traitor
@@ -504,6 +676,7 @@ CreateEndMenu = function(traitor)
 			alive = ply:Alive(),
 			col = ply:GetPlayerColor():ToColor(),
 			frags = ply:Frags(),
+			karma = ply.Karma,
 			steamid = ply:IsBot() and "BOT" or ply:SteamID64(),
 		}
 	end
@@ -596,6 +769,11 @@ CreateEndMenu = function(traitor)
 			local lengthX, lengthY = surface.GetTextSize(info.frags)
 			surface.SetTextPos(w - lengthX -15,h/2 - lengthY/2)
 			surface.DrawText(info.frags)
+
+			local karmaText = math.Round(info.karma or 0) .. " karma"
+			local karmaX, karmaY = surface.GetTextSize(karmaText)
+			surface.SetTextPos(w - lengthX - 25 - karmaX, h / 2 - karmaY / 2)
+			surface.DrawText(karmaText)
 		end
 
 		function but:DoClick()

@@ -193,10 +193,21 @@ local function MarkHeadExploded(rag)
 	if not IsValid(rag) then return end
 
 	rag.headexploded = true
+	rag:SetNWBool("HG_HeadAmputated", true)
+	rag:SetNWBool("HG_NoHead", true)
+	rag:SetNWBool("HG_Amputated_head", true)
+	local owner = rag.ply
+	if IsValid(owner) and owner:IsPlayer() then
+		owner:SetNWBool("HG_HeadAmputated", true)
+		owner:SetNWBool("HG_NoHead", true)
+		owner:SetNWBool("HG_Amputated_head", true)
+	end
 
 	local org = rag.organism
 	if org then
 		org.headamputated = true
+
+		hook.Run("hg_head_amputated", rag, org)
 
 		if IsValid(org.owner) then
 			org.owner.fullsend = true

@@ -35,43 +35,8 @@ hook.Add("DrawDeathNotice", "homigrad", function()
 	return false
 end)
 
-hook.Add("HUDWeaponPickedUp", "HidePickedStuff", function(wep)
-	--if not IsValid(lply) or not lply:Alive() then return end
-	if IsValid(lply) and lply.PlayerClassName and lply.PlayerClassName == "Gordon" then
-		return
-	end
-
-	--[[if not IsValid(wep) then return end
-	if not wep.GetPrintName then return end
-	
-	lply:Notify("+ " .. wep:GetPrintName(), 0)]]
-
-	return false
-end)
-
-hook.Add("HUDAmmoPickedUp", "HidePickedStuff", function(ammoname, amt)
-	if IsValid(lply) and lply.PlayerClassName and lply.PlayerClassName == "Gordon" then
-		return
-	end
-
-	return false
-end)
-
-hook.Add("HUDItemPickedUp", "HidePickedStuff", function(itemname)
-	if IsValid(lply) and lply.PlayerClassName and lply.PlayerClassName == "Gordon" then
-		return
-	end
-
-	return false
-end)
-
-hook.Add("HUDDrawPickupHistory", "HidePickedStuff", function()
-	if IsValid(lply) and lply.PlayerClassName and lply.PlayerClassName == "Gordon" then
-		return
-	end
-
-	return false
-end)
+-- the weapon pickup/drop history (cl_pickup_hud.lua, ported from meleecity v1)
+-- replaces the old HidePickedStuff suppression
 
 --local hg_coolvetica = ConVarExists("hg_coolvetica") and GetConVar("hg_coolvetica") or CreateClientConVar("hg_coolvetica", "0", true, false, "changes every text to coolvetica because its good", 0, 1)
 local hg_font = ConVarExists("hg_font") and GetConVar("hg_font") or CreateClientConVar("hg_font", "Bahnschrift", true, false, "Change UI text font")
@@ -370,12 +335,7 @@ local function CreateRadialMenu(options_arg, bAutoClose)
 					txt = hg.get_status_message(ply)
 					math.randomseed(os.time())
 				end
-				local org = IsValid(lply) and lply.organism
-				if paining and hg.FontCorruption and hg.FontCorruption.ShouldCorrupt(org) then
-					hg.FontCorruption.DrawText(txt, "HomigradFont", scrW / 2 + math.sin(a) * r * 0.75, scrH / 2 + math.cos(a) * r * 0.75, colWhite, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, org, ScreenScale(10), color_black, 1.5)
-				else
-					draw.DrawText(txt, "HomigradFont", scrW / 2 + math.sin(a) * r * 0.75, scrH / 2 + math.cos(a) * r * 0.75, colWhite, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				end
+				draw.DrawText(txt, "HomigradFont", scrW / 2 + math.sin(a) * r * 0.75, scrH / 2 + math.cos(a) * r * 0.75, colWhite, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			end
 		end
 		if !paining then

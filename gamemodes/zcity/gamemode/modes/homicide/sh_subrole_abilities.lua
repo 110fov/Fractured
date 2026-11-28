@@ -54,94 +54,20 @@ end
 --//
 
 --\\Neck Break
+-- DISABLED: the whole neck-snap ability was removed on request. Keeping the
+-- entry points as no-ops so old input/net code cannot start a break.
 function MODE.CanPlayerBreakOtherNeck(ply, aim_ent)
-	if(aim_ent:IsRagdoll())then
-		local bone_id = aim_ent:LookupBone("ValveBiped.Bip01_Head1")
-		
-		if(bone_id)then
-			local bone_matrix = aim_ent:GetBoneMatrix(bone_id)
-			
-			if(bone_matrix)then
-				local pos, ang = bone_matrix:GetTranslation(), bone_matrix:GetAngles()
-				local other_normal = -ang:Right()
-				local ply_normal = pos - ply:GetShootPos()
-				local dist_z = math.abs(pos.z - ply:GetShootPos().z)
-				
-				if(dist_z < 50) then
-					ply_normal:Normalize()
-					
-					local ang_diff = -(math.deg(math.acos(ply_normal:DotProduct(other_normal))) - 180)
-					
-					if(ang_diff < 100)then
-						return true
-					end
-				end
-			end
-		end
-	elseif(aim_ent:IsPlayer())then
-		local other_angle = aim_ent:EyeAngles()[2]
-		local ply_angle = (aim_ent:GetPos() - ply:GetPos()):Angle()[2] --ply:EyeAngles()[2]
-		local ang_diff = math.abs(math.AngleDifference(other_angle, ply_angle))
-		
-		if(ang_diff < 100)then
-			return true
-		end
-	end
-	
-	return false
+    -- Neck snapping is disabled. Keep the entry point as a no-op; code after
+    -- a Lua return must not remain in the same block.
+    return false
 end
 
 function MODE.BreakOtherNeck(ply, other_ply, aim_ent)
-	if(other_ply:Alive())then
-		other_ply:Kill()
-		other_ply:ViewPunch(Angle(0, 0, -10))
-		
-		aim_ent.organism.spine3 = 1
-		
-		aim_ent:EmitSound("neck_snap_01.wav", 60, 100, 1, CHAN_AUTO)
-
-		timer.Simple(0.1, function()
-			local ent = other_ply:GetNWEntity("RagdollDeath")
-
-			if IsValid(ent) then
-				ent:RemoveInternalConstraint(ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Head1")))
-
-				local spine = ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Spine2"))
-				local head = ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Head1"))
-
-				local pspine = ent:GetPhysicsObjectNum(spine)
-				local phead = ent:GetPhysicsObjectNum(head)
-
-				local lpos, lang = WorldToLocal(phead:GetPos() + phead:GetAngles():Forward() * -2 + phead:GetAngles():Up() * -1.5, angle_zero, pspine:GetPos(), pspine:GetAngles())
-                
-				phead:SetPos(pspine:GetPos() + pspine:GetAngles():Forward() * 12.9 + pspine:GetAngles():Right() * -1)
-
-				local cons = constraint.AdvBallsocket(ent, ent, spine, head, lpos, nil, 0, 0, -55, -90, -50, 55, 35, 50, 0, 0, 0, 0, 0)
-			end
-		end)
-	end
+	-- neck snap removed on request
 end
 
 function MODE.StartBreakingOtherNeck(ply, other_ply)
-	ply.Ability_NeckBreak = {
-		Victim = other_ply,
-		Progress = 0,
-	}
-	other_ply.BeingVictimOfNeckBreak = true
-	
-	if(SERVER)then
-		other_ply:ViewPunch(Angle(0, -10, -10))
-		
-		net.Start("HMCD_BeingVictimOfNeckBreak")
-			net.WriteBool(true)
-		net.Send(other_ply)
-		
-		net.Start("HMCD_BreakingOtherNeck")
-			net.WriteBool(true)
-			net.WriteEntity(ply)
-			net.WriteEntity(other_ply)
-		net.SendPVS(ply:GetShootPos())
-	end
+	-- neck snap removed on request
 end
 
 function MODE.StopBreakingOtherNeck(ply)
@@ -165,6 +91,7 @@ end
 
 function MODE.ContinueBreakingOtherNeck(ply)
 	local break_data = ply.Ability_NeckBreak
+	if not break_data then return end
 	local victim = break_data.Victim
 	local aim_ent, other_ply, trace = MODE.GetPlayerTraceToOtherVictim(ply, victim)
 	
@@ -262,12 +189,21 @@ function MODE.DisarmOther(ply, other_ply, aim_ent)
 		timer.Simple(0,function()
 			local rag = hg.GetCurrentCharacter(other_ply)
 			if IsValid(rag) and rag ~= other_ply then
-				local bon = rag:LookupBone("ValveBiped.Bip01_Head1")
+				-- Carry the victim by their weapon arm, upright: carrying by the
+				-- head with the old -90 pitch rotation flipped them upside down,
+				-- which looked like being grabbed by the legs.
+				local bon = rag:LookupBone("ValveBiped.Bip01_R_Forearm")
+					or rag:LookupBone("ValveBiped.Bip01_R_Hand")
+					or rag:LookupBone("ValveBiped.Bip01_Head1")
+				if not bon then return end
+
 				local physnum = rag:TranslateBoneToPhysBone(bon)
+				if not physnum or physnum < 0 then return end
+
 				local phys = rag:GetPhysicsObjectNum(physnum)
-				local dist = 25--phys:GetPos():Distance(ply:EyePos())
-				
-				hg.SetCarryEnt2(ply, rag, bon, phys:GetMass(), Vector(-2,0,0), ply:GetAimVector() * dist + ply:EyeAngles():Up() * 5 + ply:EyeAngles():Right() * -5 + ply:GetShootPos(), ply:EyeAngles() + Angle(-90, 90, 0))
+				local dist = 25
+
+				hg.SetCarryEnt2(ply, rag, bon, phys:GetMass(), Vector(-2,0,0), ply:GetAimVector() * dist + ply:EyeAngles():Up() * 5 + ply:GetShootPos(), ply:EyeAngles())
 			end
 		end)
 	end

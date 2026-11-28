@@ -42,23 +42,29 @@ end
 net.Receive("dm_start",function()
 	roundend = false
 
-	hg.DynaMusic:Start( "mirrors_edge" )
+	local indianWar = (CurrentRound and CurrentRound() and CurrentRound().name == "indian_war")
+		or zb.CROUND == "indian_war"
+	if not indianWar then
+		hg.DynaMusic:Start( "mirrors_edge" )
+	end
 
 	zb.RemoveFade()
 	
 	ZonePos = net.ReadVector()
 	zonedistance = net.ReadFloat()
 
-    surface.PlaySound("snd_jack_hmcd_deathmatch.mp3")
-	sound.PlayFile( "sound/ambient/energy/force_field_loop1.wav", "noblock", function( station, errCode, errStr )
-		if ( IsValid( station ) ) then
-			zb.SoundStation = station
-			
-			station:Play()
-			station:EnableLooping( true )
-			station:SetVolume(0)
-		end
-	end )
+	if not indianWar then
+		surface.PlaySound("snd_jack_hmcd_deathmatch.mp3")
+		sound.PlayFile( "sound/ambient/energy/force_field_loop1.wav", "noblock", function( station, errCode, errStr )
+			if ( IsValid( station ) ) then
+				zb.SoundStation = station
+				
+				station:Play()
+				station:EnableLooping( true )
+				station:SetVolume(0)
+			end
+		end )
+	end
 end)
 
 hook.Add("Think", "ZoneSoundThink", function()
@@ -136,7 +142,7 @@ function MODE:HUDPaint()
 	zb.RemoveFade()
     local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(),0,1)
     
-    draw.SimpleText("Homicide | DeathMatch", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    draw.SimpleText("Deathmatch", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     local Rolename = fighter.name
 	local ColorRole = fighter.color1
     ColorRole.a = 255 * fade

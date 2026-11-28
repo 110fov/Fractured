@@ -112,6 +112,9 @@ hook.Add("PreDrawEffects","bulletholes-test",function()
         local tbl = holes[i]
         local ent = tbl[6]
         if !(IsValid(ent) or (ent and ent:IsWorld())) then continue end
+        -- Never draw wall-style bullet holes on a player or ragdoll; those
+        -- show up as black decals over the skin. Flesh hits use blood FX.
+        if IsValid(ent) and (ent:IsPlayer() or ent:IsRagdoll() or ent.organism) then continue end
         local pos, dir, pen, hitnormal, pen2 = tbl[1], tbl[2], tbl[3], tbl[4], tbl[5]
 
         if (!ent:IsWorld() and ((!tbl.lastpos or !tbl.lastpos:IsEqualTol(ent:GetPos(), 0.1)) or (!tbl.lastang or !tbl.lastang:IsEqualTol(ent:GetAngles(), 0.1)))) or !tbl.pos1 then
@@ -178,7 +181,9 @@ hook.Add("PreDrawEffects","bulletholes-test",function()
 
     for i = 1, #holes do
         local tbl = holes[i]
+        local ent = tbl[6]
 
+        if IsValid(ent) and (ent:IsPlayer() or ent:IsRagdoll() or ent.organism) then continue end
         if !tbl.dot then continue end
         local normf = tbl.hitnormal:Forward()
         local dot = tbl.dot

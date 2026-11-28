@@ -229,8 +229,26 @@ function hg.GenerateLoot(ply,ent,func)
 	//ply.Profession == "huntsman"
 	//ply.Profession == "cook"
 	
-	local tab = curRound.GetLootTable and curRound:GetLootTable()
-	
+	local tab
+
+	-- Fractured owns a randomised per-round pool. Resolve it straight from
+	-- the running mode instead of going through the generic Type/Types
+	-- lookup: that lookup can fall through to zb.modes["hmcd"].LootTable
+	-- (the default homicide pool) depending on how the round type was
+	-- started, which made map-placed containers and freshly spawned ones
+	-- roll different tables. Every loot container now uses the same pool.
+	if curRound.name == "fractured" then
+		local fractured = curRound.Types and curRound.Types.fractured
+		local chances = fractured and fractured.LootTable
+
+		if chances then
+			local _, tier = hg.WeightedRandomSelect(chances, mul)
+			tab = tier
+		end
+	end
+
+	tab = tab or (curRound.GetLootTable and curRound:GetLootTable())
+
 	if not tab then
 		local cur = curRound.Type and curRound.Types[rtype] or curRound
 		local chances = cur.LootTable or curRound.LootTable or zb.modes["hmcd"].LootTable
@@ -246,6 +264,15 @@ function hg.GenerateLoot(ply,ent,func)
 	--print(tab)
 
 	local _, entName = hg.WeightedRandomSelect(tab)
+
+	-- Defensive: some custom GetLootTable implementations may return a tier
+	-- ({weight, {items}}) instead of the inner item list. Unwrap one level
+	-- rather than crashing on string.find(table, ...).
+	if istable(entName) then
+		local _, inner = hg.WeightedRandomSelect(entName)
+		entName = inner
+	end
+	if not isstring(entName) then return end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then
 		entName = "weapon_pluviska"
@@ -275,9 +302,7 @@ function hg.GenerateLoot(ply,ent,func)
 		if (entName == "*ammo*") or string.find(entName, "ent_ammo") then
 			Tab = "Ammo"
 			
-			if entName == "ent_ammo_nails" then
-				AmmoCount = math.random(1, 4)
-			elseif !string.find(entName, "ent_ammo") then
+			if !string.find(entName, "ent_ammo") then
 				local ammo
 				if IsValid(ply) and math.random(3) == 1 then
 					for i, wep in RandomPairs(ply:GetWeapons()) do
@@ -298,9 +323,8 @@ function hg.GenerateLoot(ply,ent,func)
 					AmmoCount = math.random(hg.ammoents[ammo].Count or 30)
 				end
 			else
-				local ammoID = string.Replace(entName, "ent_ammo_", "")
-				local ammoent = hg.ammoents[ammoID]
-				AmmoCount = math.random(ammoent and ammoent.Count or 30)
+				local tbl = hg.ammotypeshuy[string.Replace(entName, "ent_ammo_", "")]
+				AmmoCount = math.random(tbl and hg.ammoents[tbl.name] and hg.ammoents[tbl.name].Count or 30)
 			end
 		elseif entName == "*attachments*" then
 			local tbl = table.GetKeys(table.Random(hg.validattachments))
@@ -431,16 +455,34 @@ hook.Add("ZB_InventoryChecked", "LootSpawn", function(ply, ent)
 		end
 	end
 
-	if ent.inventory.Weapons and ent.inventory.Weapons["weapon_hammer"] then
-		local nailsID = game.GetAmmoID("Nails")
-		ent.inventory.Ammo = ent.inventory.Ammo or {}
-		if nailsID and nailsID != -1 and not ent.inventory.Ammo[nailsID] then
-			functions["Ammo"](ent, "nails", math.random(1, 4))
-		end
-	end
-
 	ent:SetNetVar("Armor", ent.armors)
 	ent:SetNetVar("Inventory", ent.inventory)
+end)
+
+-- Loot containers placed by the map are map entities, so they survive
+-- game.CleanUpMap() between rounds. Their was_opened flag and leftover
+-- inventory therefore stuck around forever: a fridge/locker opened once kept
+-- showing the pool it was first rolled with (very often the base homicide
+-- table from an earlier round) while newly spawned props rolled the current
+-- mode's table. Wipe that state at the start of every round so map props
+-- re-roll their loot with the pool of the round that is actually running.
+function hg.ResetLootProps()
+	for _, ent in ipairs(ents.GetAll()) do
+		if not IsValid(ent) or ent:IsPlayer() then continue end
+		if not string.find(ent:GetClass(), "prop_") then continue end
+		if not hg.loot_boxes[string.lower(ent:GetModel())] then continue end
+
+		ent.was_opened = nil
+		ent.inventory = nil
+		ent.armors = nil
+
+		-- Clear the cached copy the client may still hold from last round.
+		ent:SetNetVar("Inventory", {})
+	end
+end
+
+hook.Add("ZB_StartRound", "LootSpawnResetMapProps", function()
+	hg.ResetLootProps()
 end)
 
 hg.loot_amount = {
@@ -617,8 +659,66 @@ timer.Create("SpawnTheBoxes", 8, 0, function() hook_Run("Boxes Think") end)
 
 local vec = Vector(0, 0, 64)
 local vec_dist = Vector(500,500,500)
+
+-- fractured filler pools: any default HL2 / GMod prop mounted under models/
+-- can spawn in place of a loot box, and glide vehicles can drop in too. The
+-- mounted content is enumerated once and cached; util.IsValidProp filters out
+-- static models that prop_physics can not spawn.
+local defaultProps = nil
+local glideVehicles = nil
+
+local function BuildFillerPools()
+	if defaultProps then return end
+
+	defaultProps = {}
+
+	-- top-level prop folders (models/props_junk etc.) and the map-specific
+	-- ones one level deeper (models/props/cs_office etc.)
+	local _, topFolders = file.Find("models/props_*", "GAME")
+	local _, subFolders = file.Find("models/props/*", "GAME")
+	local folders = {}
+
+	table.Add(folders, topFolders or {})
+	table.Add(folders, subFolders or {})
+
+	for _, folder in ipairs(folders) do
+		local path = "models/" .. folder
+		local files = file.Find(path .. "/*.mdl", "GAME") or {}
+
+		for _, mdl in ipairs(files) do
+			local model = path .. "/" .. mdl
+
+			if util.IsValidProp(model) then
+				defaultProps[#defaultProps + 1] = model
+			end
+		end
+	end
+
+	-- glide vehicles: every registered vehicle (they carry GlideCategory),
+	-- the missile / turret / wheel helpers have none and are skipped
+	glideVehicles = {}
+
+	for class, data in pairs(scripted_ents.GetList()) do
+		local t = data and data.t
+
+		if isstring(class) and istable(t) and isstring(t.GlideCategory) and not t.AdminOnly then
+			local chassis = t.ChassisModel
+
+			-- Vehicle classes can be listed without their content mounted.
+			if not isstring(chassis) or file.Exists(chassis, "GAME") then
+				glideVehicles[#glideVehicles + 1] = class
+			end
+		end
+	end
+end
+
+hook.Add("InitPostEntity", "HG_BuildFillerPools", function()
+	BuildFillerPools()
+end)
+
 hook.Add("Boxes Think", "SpawnBoxes", function()
 	if zb.ROUND_STATE ~= 1 or not CurrentRound().LootSpawn then return end
+	local _, CROUND = CurrentRound()
 	//local spawnPos = table.Random(spawns) + vec
 
 	//local spawnPos = zb:FurthestFromEveryone(spawns) + vec
@@ -652,7 +752,33 @@ hook.Add("Boxes Think", "SpawnBoxes", function()
 	end
 
 	local spawnPos = trace.HitPos + vector_up * 32 - trace.Normal * 10
-	
+
+	-- fractured: items fall from above. The spawn point goes as high as the
+	-- room allows - just under the skybox outside, or just under the ceiling
+	-- indoors. Other modes keep spawning on the ground like before.
+	local dropPos = spawnPos
+	if CROUND == "fractured" then
+		local trUp = util.TraceLine({
+			start = spawnPos,
+			endpos = spawnPos + vector_up * 16384,
+			mask = MASK_SOLID_BRUSHONLY
+		})
+
+		-- headroom above the spot, minus a margin so items never start
+		-- inside the skybox / ceiling brush
+		local room = (trUp.Fraction * 16384) - 96
+
+		if trUp.HitSky and room >= 250 then
+			-- open sky outside
+			dropPos = spawnPos + vector_up * room
+		elseif trUp.Hit and not trUp.HitSky and room >= 96 then
+			-- indoors: the ceiling
+			dropPos = spawnPos + vector_up * room
+		end
+	end
+
+	-- the visibility check below still uses the ground position
+
 	if not CurrentRound().noBoxes then
 		for k, ply in ipairs(ents.FindInBox(spawnPos - vec_dist,spawnPos + vec_dist)) do
 			if not ply:IsPlayer() then continue end
@@ -681,17 +807,66 @@ hook.Add("Boxes Think", "SpawnBoxes", function()
 			return
 		end*/
 
-		local huy = ents.Create("prop_physics")
-		huy:SetPos(spawnPos)
 		local randprop
-		for model, tbl in RandomPairs(math.random(6) == 1 and hg.props or hg.loot_boxes) do
-			if !istable(tbl) or !tbl[3] then randprop = model break end
+
+		-- fractured: the filler can be any default HL2 / GMod prop, or a whole
+		-- glide vehicle dropping in with the loot. Other modes keep the curated
+		-- hg.props pool as before.
+		if CROUND == "fractured" then
+			BuildFillerPools()
+
+			if math.random(6) == 1 then
+				-- 1-in-4 of these rolls: a whole Glide vehicle falls in
+				-- instead of another random prop.
+				if glideVehicles and #glideVehicles > 0 and math.random(4) == 1 then
+					local vehClass = glideVehicles[math.random(#glideVehicles)]
+					local veh = ents.Create(vehClass)
+
+					if IsValid(veh) then
+						veh:SetPos(dropPos)
+
+						local trVeh = {}
+						trVeh.start = dropPos
+						trVeh.endpos = dropPos
+						trVeh.collisiongroup = COLLISION_GROUP_WORLD
+						local trVehHit = util.TraceEntity(trVeh, veh)
+
+						if !trVehHit.Hit then
+							veh:Spawn()
+							veh:Activate()
+							veh.init = true
+						else
+							veh:Remove()
+						end
+					end
+
+					return
+				elseif defaultProps and #defaultProps > 0 then
+					randprop = defaultProps[math.random(#defaultProps)]
+				else
+					-- enumeration came up empty: fall back to the curated list
+					for model, tbl in RandomPairs(hg.props) do
+						if !istable(tbl) or !tbl[3] then randprop = model break end
+					end
+				end
+			else
+				for model, tbl in RandomPairs(hg.loot_boxes) do
+					if !istable(tbl) or !tbl[3] then randprop = model break end
+				end
+			end
+		else
+			for model, tbl in RandomPairs(math.random(6) == 1 and hg.props or hg.loot_boxes) do
+				if !istable(tbl) or !tbl[3] then randprop = model break end
+			end
 		end
+
+		local huy = ents.Create("prop_physics")
+		huy:SetPos(dropPos)
 		if not util.IsValidProp(randprop) then huy:Remove() return end
 		huy:SetModel(randprop)
 		local tr = {}
-		tr.start = spawnPos
-		tr.endpos = spawnPos
+		tr.start = dropPos
+		tr.endpos = dropPos
 		tr.collisiongroup = COLLISION_GROUP_WORLD
 		local trace = util.TraceEntity(tr, huy)
 		
@@ -712,7 +887,7 @@ hook.Add("Boxes Think", "SpawnBoxes", function()
 	local huy = ents.Create(entName)
 	if not IsValid(huy) then return end
 	huy.IsSpawned = true
-	huy:SetPos(spawnPos)
+	huy:SetPos(dropPos)
 	huy:Spawn()
 	huy.init = true
 

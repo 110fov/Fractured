@@ -170,8 +170,12 @@ hg.ConVars = hg.ConVars or {}
 	local strstatus = ""
 	hook.Add("Move", "fakestatus", function(ply, mv)
 		if !CurrentRound then return end
-		local rnd = CurrentRound()
-		if rnd.name != "fear" then return end
+		-- CurrentRound() returns nil while a round is transitioning (and the
+		-- returned table can be missing .name for a type-only round). Indexing
+		-- it directly spammed "attempt to index local 'rnd'" every frame.
+		local rnd, roundType = CurrentRound()
+		if !rnd then return end
+		if rnd.name != "fear" and roundType != "fear" then return end
 		local alive = zb:CheckAlive()
 		if (#alive != 1) or (alive[1] != ply) then return end
 		for v, val in pairs(status) do
@@ -933,6 +937,76 @@ players : 1 humans, 0 bots (20 max)
 			local bool = net.ReadBool()
 			AddTinnitus(time,bool)
 		end)
+
+		-- MeleeCity head-trauma / custom sound helpers
+		net.Receive("send_custom_tinnitus", function()
+			local snd = net.ReadString()
+			local ply = LocalPlayer()
+			if not IsValid(ply) then return end
+
+			-- Stop the previous tinnitus channel first. The long-tinnitus
+			-- manager replays the file every 8 seconds, and the old receiver
+			-- overwrote the handle without stopping it, so every replay stacked
+			-- another full-volume channel (a very loud, horrible noise).
+			if ply._customTinnitus then
+				pcall(function() ply._customTinnitus:Stop() end)
+				ply._customTinnitus = nil
+			end
+
+			-- Do not ring in the head of a knocked-out/faked body. The server
+			-- long-tinnitus loop keeps retrying, so the player was forced to
+			-- listen to it while unable to stand.
+			local fakeBody = not ply:Alive()
+				or IsValid(ply.FakeRagdoll)
+				or IsValid(ply:GetNWEntity("FakeRagdoll"))
+			if fakeBody then return end
+
+			local station = CreateSound(ply, snd)
+			if station and station.SetVolume then
+				station:SetVolume(1)
+				station:Play()
+				ply._customTinnitus = station
+			else
+				-- Fallback if CreateSound failed (e.g. missing sound file)
+				surface.PlaySound(snd)
+			end
+		end)
+
+		net.Receive("stop_custom_tinnitus", function()
+			local ply = LocalPlayer()
+			if IsValid(ply) and ply._customTinnitus then
+				pcall(function() ply._customTinnitus:Stop() end)
+				ply._customTinnitus = nil
+			end
+		end)
+
+		-- Stop a tinnitus channel as soon as the local player enters fake/death.
+		-- The long-tinnitus server loop only fires every 8 seconds, so waiting
+		-- for the next message left the loud ringing playing for the whole time
+		-- the player was stuck on the floor.
+		hook.Add("Think", "HG_StopTinnitusWhenDowned", function()
+			local ply = LocalPlayer()
+			if not IsValid(ply) or not ply._customTinnitus then return end
+			if ply:Alive() and not IsValid(ply.FakeRagdoll)
+				and not IsValid(ply:GetNWEntity("FakeRagdoll")) then return end
+			pcall(function() ply._customTinnitus:Stop() end)
+			ply._customTinnitus = nil
+		end)
+
+		net.Receive("hg_play_client_sound", function()
+			local snd = net.ReadString()
+			surface.PlaySound(snd)
+		end)
+
+		net.Receive("hg_play_client_sound_file", function()
+			local snd = net.ReadString()
+			sound.PlayFile("sound/" .. snd, "noblock", function(station, err)
+				if IsValid(station) then
+					station:SetVolume(1)
+					station:Play()
+				end
+			end)
+		end)
 	end
 --//
 
@@ -976,6 +1050,21 @@ players : 1 humans, 0 bots (20 max)
 
 		table.insert(hg.flashes,{x = scr.x, y = scr.y, time = CurTime() + time - taint, lentime = time, size = size})
 	end
+
+	-- MeleeCity directional head-trauma flash
+	net.Receive("headtrauma_flash", function()
+		local pos = net.ReadVector()
+		local time = net.ReadFloat()
+		local size = net.ReadInt(20)
+		local ply = LocalPlayer()
+
+		if not IsValid(ply) then return end
+
+		hg.AddFlash(ply:EyePos(), 1, pos, time, size)
+		-- trigger dazed blinking
+		hg = hg or {}
+		hg.dazedUntil = CurTime() + math.max(time * 4, 4)
+	end)
 
 	local flash
 	local mat = Material("sprites/orangeflare1_gmod")

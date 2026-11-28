@@ -202,6 +202,7 @@ module[2] = function(owner, org, timeValue)
 	local success = owner:IsBerserk() or (not org.heartstop and org.alive and not (org.brain >= 0.4 and math.random(10 - (org.brain * 10)) < 4) and org.lungsfunction)
 	if success and owner:IsPlayer() and inwater then success = false end
 	if success and org.choking then org.needfake = true success = false end
+	if success and org.hgChoked then success = false end
 	if success and org.vomitInThroat then success = false end
 	org.choking = false
 	local pneumothorax = (org.lungsR[2] == 1 or org.lungsL[2] == 1) and org.needle == 0
@@ -380,7 +381,7 @@ module[2] = function(owner, org, timeValue)
 	end
 
 	local death_from_braindamage = false
-	if org.brain >= 0.7 and org.alive then
+	if org.brain >= 0.7 and org.alive and not org.headArteryPopped and not org.otrub then
 		death_from_braindamage = true
 		org.alive = false
 	end
@@ -395,7 +396,26 @@ module[2] = function(owner, org, timeValue)
 		end
 	end
 
-	org.brain = max(org.brain - timeValue / 400 * ((org.mannitol > 0 and org.brain < 0.6) and 1 or (org.brain > 0.1 and 0.1 or 0)), 0)
+	-- MeleeCity low-oxygen brain damage system
+	local currentTime = CurTime()
+	if o2[1] < 5 then
+		if not org.lowO2StartTime then
+			org.lowO2StartTime = currentTime
+			org.brainDamageActive = false
+		elseif not org.brainDamageActive and (currentTime - org.lowO2StartTime) >= 35 then
+			org.brainDamageActive = true
+			org.nextBrainDamage = currentTime + 4
+		elseif org.brainDamageActive and org.nextBrainDamage and currentTime >= org.nextBrainDamage then
+			org.brain = min(org.brain + 0.02, 1)
+			org.nextBrainDamage = currentTime + 2
+		end
+	else
+		org.lowO2StartTime = nil
+		org.brainDamageActive = false
+		org.nextBrainDamage = nil
+	end
+
+	org.brain = max(org.brain - timeValue / 400 * ((org.mannitol > 0 and org.brain < 0.6) and 1 or 0), 0)
 	org.mannitol = math.Approach(org.mannitol, 0, timeValue / 200)
 	
 	if k < 0.25 then
@@ -406,6 +426,6 @@ module[2] = function(owner, org, timeValue)
 			end
 		end
 		
-		org.brain = min(org.brain + timeValue / (org.brain < 0.3 and 300 or 120) * math.min(((org.o2[1] < 0.25 and 1 or 0) + org.skull), 1), 1)
+		org.brain = min(org.brain + timeValue / (org.brain < 0.3 and 500 or 300) * math.min(((org.o2[1] == 0 and 1 or 0) + org.skull), 1), 1)
 	end --~120 seconds to fully die (0.3 of 300 and 0.4 of 60 seconds after)
 end

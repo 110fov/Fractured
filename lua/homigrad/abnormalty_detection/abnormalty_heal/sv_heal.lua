@@ -97,7 +97,7 @@ hook.Add("Think", "Abnormalties_Heal", function()
 			if(IsValid(owner) and owner:Alive())then
 				owner:SetHealth(math.min(owner:Health() + 50, owner:GetMaxHealth() * 2))
 				
-				owner.organism.pain = 0
+				owner.organism.avgpain = 0
 				owner.organism.disorientation = 0
 				owner.organism.blood = owner.organism.blood + 2500
 				owner.organism.wounds = {}
@@ -110,6 +110,7 @@ hook.Add("Think", "Abnormalties_Heal", function()
 				owner.organism.spine1 = 0
 				owner.organism.spine2 = 0
 				owner.organism.spine3 = 0
+				owner.organism.neckBroken = false
 				owner.organism.lleg = 0
 				owner.organism.rleg = 0
 				owner.organism.trachea = 0

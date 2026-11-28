@@ -178,7 +178,11 @@ if SERVER then
             end
         end
 
-        self.TotalLen = self.TotalLen + (self.Path[1] - self.Path[math.Clamp(2, 1, #self.Path)]):Length()
+        local firstPoint = self.Path[1]
+        local nextPoint = self.Path[math.Clamp(2, 1, #self.Path)]
+        if firstPoint and nextPoint then
+            self.TotalLen = (self.TotalLen or 0) + (firstPoint - nextPoint):Length()
+        end
         self.HidingSpot = self.Path[#self.Path]
         self.IsHidingSpotCovered = found
     end

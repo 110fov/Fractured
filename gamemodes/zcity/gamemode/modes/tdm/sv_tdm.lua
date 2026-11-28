@@ -8,17 +8,15 @@ MODE.buymenu = true
 
 MODE.ROUND_TIME = 240
 
-MODE.Chance = 0.04
+MODE.Chance = 0 -- excluded from the automatic mode queue
 
 function MODE.GuiltCheck(Attacker, Victim, add, harm, amt)
 	return 1, true--returning true so guilt bans
 end
 
 function MODE:CanLaunch()
-	return true
-	--[[local points = zb.GetMapPoints( "HMCD_TDM_T" )
-	local points2 = zb.GetMapPoints( "HMCD_TDM_CT" )
-    return (#points > 0) and (#points2 > 0)]] -- can work without them
+	-- Excluded from the automatic mode queue (admin can still force it).
+	return false
 end
 
 MODE.ForBigMaps = true

@@ -121,6 +121,12 @@ hg.settings:AddOpt("View","hg_gun_cam", "Gun camera (WIP Admin only)")
 hg.settings:AddOpt("Sound","hg_dmusic", "Dynamic Music")
 hg.settings:AddOpt("Sound","hg_quietshots", "Enable/Disable Quietshoot Sounds")
 
+-- Shown in the settings tab only to players who unlocked the achievement; the
+-- draw pass hides this category until hg.HasVGolovu() is true.
+hg.settings:AddOpt("v golovu","hg_vgolovu_effect", "v golovu headshot icon/sound")
+hg.settings:AddOpt("v golovu","hg_vgolovu_clientside", "v golovu for yourself only")
+hg.settings:AddOpt("v golovu","hg_vgolovu_icon_only", "v golovu icon without the sound")
+
 
 function hg.CreateCategory(ctgName, ParentPanel, yPos)
     local pppanel = vgui.Create('DPanel', ParentPanel)
@@ -357,6 +363,9 @@ function hg.DrawSettings(ParentPanel)
     local yOffset = pppanel3:GetTall()/100
 
     for categoryName, categoryTable in pairs(hg.settings.tbl) do
+        if categoryName == "v golovu" and not (hg.HasVGolovu and hg.HasVGolovu()) then
+            continue
+        end
         local category = hg.CreateCategory(categoryName, pppanel3, yOffset)
         yOffset = yOffset + category:GetTall() + 12
         for convarName, settingData in pairs(categoryTable) do

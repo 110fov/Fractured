@@ -289,7 +289,7 @@ end
 
 SCPCBCreateThought = function(ply, category, dmgType, isLethal)
     if not CreateThought or not IsValid(ply) or not ply:IsPlayer() then return end
-    if ply:GetInfoNum("hg_newthoughts", 0) <= 0 then return end
+    if ply:GetInfoNum("hg_newthoughts", 1) <= 0 then return end
     if isLethal then return end
 
     local curTime = CurTime()
@@ -346,7 +346,7 @@ local function CreateNotification(ply, msg, delay, msgKey, showTime, func, clr)
     if not msg or not isstring(msg) then error("no message or message is invalid!") return false end
     msgKey = msgKey or msg
 
-    if ply:GetInfoNum("hg_newthoughts", 0) > 0 and thoughtMessages[msgKey] and CreateThought then
+    if ply:GetInfoNum("hg_newthoughts", 1) > 0 and thoughtMessages[msgKey] and CreateThought then
         return CreateThought(ply, thoughtMessages[msgKey], delay, "thought_" .. msgKey, showTime, clr)
     end
 
@@ -479,7 +479,7 @@ CreateThought = function(ply, msg, delay, msgKey, showTime, clr)
     if msg == "" then return end
     if not IsValid(ply) or not ply:IsPlayer() then error("player is not valid!") return false end
     if not msg or not isstring(msg) then error("no message or message is invalid!") return false end
-    if ply:GetInfoNum("hg_newthoughts", 0) <= 0 then return false end
+    if ply:GetInfoNum("hg_newthoughts", 1) <= 0 then return false end
 
     msgKey = msgKey or msg
     ply.thoughtmsgs = ply.thoughtmsgs or {}

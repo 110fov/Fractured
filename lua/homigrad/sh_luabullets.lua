@@ -500,6 +500,81 @@ local armsbones = {
 	["ValveBiped.Bip01_R_Hand"] = true,
 }
 
+hg.bonetohitgroup = hg.bonetohitgroup or {
+    ["ValveBiped.Bip01_Head1"] = HITGROUP_HEAD,
+    ["ValveBiped.Bip01_L_UpperArm"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_L_Forearm"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_L_Hand"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_R_UpperArm"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_R_Forearm"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_R_Hand"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_Pelvis"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine2"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine1"] = HITGROUP_STOMACH,
+    ["ValveBiped.Bip01_Spine4"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine"] = HITGROUP_STOMACH,
+    ["ValveBiped.Bip01_L_Thigh"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_L_Calf"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_L_Foot"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_R_Thigh"] = HITGROUP_RIGHTLEG,
+    ["ValveBiped.Bip01_R_Calf"] = HITGROUP_RIGHTLEG,
+    ["ValveBiped.Bip01_R_Foot"] = HITGROUP_RIGHTLEG,
+}
+
+hg.amputeetable = hg.amputeetable or {
+    ["ValveBiped.Bip01_L_UpperArm"] = "larm",
+    ["ValveBiped.Bip01_L_Forearm"] = "larm",
+    ["ValveBiped.Bip01_L_Hand"] = "larm",
+    ["ValveBiped.Bip01_R_UpperArm"] = "rarm",
+    ["ValveBiped.Bip01_R_Forearm"] = "rarm",
+    ["ValveBiped.Bip01_R_Hand"] = "rarm",
+    ["ValveBiped.Bip01_L_Thigh"] = "lleg",
+    ["ValveBiped.Bip01_L_Calf"] = "lleg",
+    ["ValveBiped.Bip01_L_Foot"] = "lleg",
+    ["ValveBiped.Bip01_R_Thigh"] = "rleg",
+    ["ValveBiped.Bip01_R_Calf"] = "rleg",
+    ["ValveBiped.Bip01_R_Foot"] = "rleg",
+}
+
+hg.bonetohitgroup = hg.bonetohitgroup or {
+    ["ValveBiped.Bip01_Head1"] = HITGROUP_HEAD,
+    ["ValveBiped.Bip01_Neck1"] = HITGROUP_HEAD,
+    ["ValveBiped.Bip01_Spine"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine1"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine2"] = HITGROUP_CHEST,
+    ["ValveBiped.Bip01_Spine4"] = HITGROUP_STOMACH,
+    ["ValveBiped.Bip01_Pelvis"] = HITGROUP_STOMACH,
+    ["ValveBiped.Bip01_L_Clavicle"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_L_UpperArm"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_L_Forearm"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_L_Hand"] = HITGROUP_LEFTARM,
+    ["ValveBiped.Bip01_R_Clavicle"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_R_UpperArm"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_R_Forearm"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_R_Hand"] = HITGROUP_RIGHTARM,
+    ["ValveBiped.Bip01_L_Thigh"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_L_Calf"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_L_Foot"] = HITGROUP_LEFTLEG,
+    ["ValveBiped.Bip01_R_Thigh"] = HITGROUP_RIGHTLEG,
+    ["ValveBiped.Bip01_R_Calf"] = HITGROUP_RIGHTLEG,
+    ["ValveBiped.Bip01_R_Foot"] = HITGROUP_RIGHTLEG,
+}
+
+hg.amputeetable = hg.amputeetable or {
+    ["ValveBiped.Bip01_L_UpperArm"] = "larm",
+    ["ValveBiped.Bip01_L_Forearm"] = "larm",
+    ["ValveBiped.Bip01_L_Hand"] = "larm",
+    ["ValveBiped.Bip01_R_UpperArm"] = "rarm",
+    ["ValveBiped.Bip01_R_Forearm"] = "rarm",
+    ["ValveBiped.Bip01_R_Hand"] = "rarm",
+    ["ValveBiped.Bip01_L_Thigh"] = "lleg",
+    ["ValveBiped.Bip01_L_Calf"] = "lleg",
+    ["ValveBiped.Bip01_L_Foot"] = "lleg",
+    ["ValveBiped.Bip01_R_Thigh"] = "rleg",
+    ["ValveBiped.Bip01_R_Calf"] = "rleg",
+    ["ValveBiped.Bip01_R_Foot"] = "rleg",
+}
+
 function ENTITY:FireLuaBullets(tInfo)
     if (hook.Run("EntityFireBullets", self, tInfo) == false) then
 		return
@@ -724,7 +799,8 @@ function ENTITY:FireLuaBullets(tInfo)
 				--table.insert(Filter, ent)
 
 				local bonename = ent:GetBoneName(ent:TranslatePhysBoneToBone(tr.PhysicsBone))
-				local hitgroup = hg.bonetohitgroup[bonename]--( ent:IsPlayer() and tr.HitGroup or hg.bonetohitgroup[bonename])
+                local hitgroup = (hg.bonetohitgroup and hg.bonetohitgroup[bonename]) or (tr.HitGroup or 0)
+                if hitgroup and hitgroup > 0 then tr.HitGroup = hitgroup end
 				
 				if !(armsbones[bonename] and hg.RagdollOwner(tr.Entity) == pInflictor:GetOwner()) and !IsValid(tr.Entity.OldRagdoll) and (tr.PhysicsBone != 0 or !tr.StartSolid) and (!hg.amputeetable[bonename] or !ent.organism[hg.amputeetable[bonename].."amputated"]) then break end
 
@@ -1138,7 +1214,7 @@ function PLAYER:FireCSSBullets(tInfo)
 			flCurrentNPCDamage = flCurrentNPCDamage * flDecay
 			
 			Damage(bDoDebugHit, bStartedWater, bEndNotWater, iFlags, flCurrentDamage, flCurrentPlayerDamage, flCurrentNPCDamage, bIsPlayer and iAmmoPlayerDamage or iAmmoNPCDamage, pAttacker,
-				pInflictor, iAmmoDamageType, tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect)
+				pInflictor, iAmmoDamageType, tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect, tInfo)
 			
 			// check if we reach penetration distance, no more penetrations after that
 			if (flCurrentDistance > flPenetrationDistance and iPenetration > 0) then

@@ -1157,7 +1157,9 @@ hg.Accessories = {
             model.mfdoom = ((accessories1 and accessories1[2] == "mfdoom mask") and true or false)
             --print(model.mfdoom)
             model.flex = model.flex or model:GetFlexIDByName("M")
-            model:SetFlexWeight(model.flex, model.mfdoom and 1 or 0)
+            if model.flex and model.flex >= 0 then
+                pcall(model.SetFlexWeight, model, model.flex, model.mfdoom and 1 or 0)
+            end
         end,
     },
 
@@ -1543,7 +1545,7 @@ hg.Accessories = {
         vpos = Vector(0,0,50),
         name = "Vest Opened",
         modelPreRenderCallback = function(ply,ent,model,accessories)
-            model:SetFlexWeight(0, 1)
+            if model:GetFlexNum() > 0 then model:SetFlexWeight(0, 1) end
         end,
     },
     ["vest_neck_open"] = {
@@ -1562,7 +1564,7 @@ hg.Accessories = {
         vpos = Vector(0,0,50),
         name = "Vest Neck Open",
         modelPreRenderCallback = function(ply,ent,model,accessories)
-            model:SetFlexWeight(1, 1)
+            if model:GetFlexNum() > 1 then model:SetFlexWeight(1, 1) end
         end,
     },
 }

@@ -128,7 +128,22 @@ end
 
 local function isAchievementCompleted(ply, key, val)
     local ach = hg.achievements.achievements_data.created_achevements[key]
-    return val >= ach.needed_value and (hg.achievements.achievements_data.player_achievements[ply:SteamID64()][key].value or 0) < val
+    if not ach then return false end
+
+    local steamID = ply:SteamID64()
+    local pdata = hg.achievements.achievements_data.player_achievements[steamID]
+    if not pdata then
+        pdata = {}
+        hg.achievements.achievements_data.player_achievements[steamID] = pdata
+    end
+
+    local pach = pdata[key]
+    if not pach then
+        pach = {}
+        pdata[key] = pach
+    end
+
+    return val >= ach.needed_value and (pach.value or 0) < val
 end
 
 util.AddNetworkString("hg_NewAchievement")
@@ -186,6 +201,8 @@ end)
     hg.achievements.CreateAchievementType("hotpotato",1,0,"Kill the traitor using his own grenade","Hot Potato", nil, false)
     -- please calm down
     hg.achievements.CreateAchievementType("bking", 1, 0, "Something terrible happened on that plane...", "Sir please calm down", nil, false)
+    -- brawl winner
+    hg.achievements.CreateAchievementType("brawler", 1, 0, "Win a brawl round.","Brawler", nil, false)
 
     //hg.init_ach = true
 //end

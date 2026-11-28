@@ -458,6 +458,15 @@ end
 		end)
 
 		if SERVER then
+			-- The fake system leaves the player entity on MOVETYPE_NONE (with a
+			-- tiny hull and zero view offsets) while it is ragdolled. On death
+			-- the fake Think stops managing it, and a normal respawn (e.g. the
+			-- sandbox `kill` command) never restored walk mode - leaving the
+			-- player frozen after respawning. Reset it on every spawn; the fake
+			-- Think re-applies MOVETYPE_NONE next tick for players that are
+			-- still ragdolled.
+			ply:SetMoveType(MOVETYPE_WALK)
+
 			ply:SetNetVar("carryent", nil)
 			ply:SetNetVar("carrybone", nil)
 			ply:SetNetVar("carrymass", nil)
@@ -672,12 +681,7 @@ local IsValid = IsValid
 		else
 			DrawConversion(ent, self)
 		end
-		if IsValid(self.OldRagdoll) then
-			DrawAppearance(ent, self)
-		else
-			DrawAppearance(ent, self)
-		end
-
+		DrawAppearance(ent, self)
 		hook_Run("PostDrawAppearance", ent, self)
 	end
 --//
@@ -1726,6 +1730,7 @@ CreateConVar("hg_allow_gopro_pos", 0, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLIC
 --\\ Custom table.IsEmpty
 	hg.isempty = hg.isempty or table.IsEmpty
 	function table.IsEmpty( tab )
+		if tab == nil then return true end
 		return next( tab ) == nil
 	end
 --//

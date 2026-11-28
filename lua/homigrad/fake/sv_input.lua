@@ -1,6 +1,7 @@
 local cooldown = 0.5
 
-concommand.Add("fake", function(ply)
+local function ToggleFake(ply)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if not ply:Alive() then return end
 	if ply.fakecd and ply.fakecd > CurTime() then return end
 	if ply:IsFlagSet( FL_FROZEN ) then return end
@@ -8,9 +9,40 @@ concommand.Add("fake", function(ply)
 	if not IsValid(ply.FakeRagdoll) then
 		hg.Fake(ply)
 	else
-		hg.FakeUp(ply)
+		if hg.PlayGetupAnim then
+			local ok, result = pcall(hg.PlayGetupAnim, ply)
+			if not ok then
+				if GetConVar("developer"):GetInt() >= 1 then
+					print("[GetupAnim] " .. tostring(result))
+				end
+			elseif result then
+				return
+			end
+		end
+
+		local stood = hg.FakeUp(ply)
+		if not stood and IsValid(ply) then
+			local org = ply.organism
+			if org and org.otrub then
+				ply:ChatPrint("[Fake] You are unconscious.")
+			elseif org and org.fake then
+				ply:ChatPrint("[Fake] You are too injured to stand. Treat your wounds first.")
+			elseif ply:InVehicle() then
+				ply:ChatPrint("[Fake] Exit the vehicle first.")
+			else
+				ply:ChatPrint("[Fake] You cannot stand right now.")
+			end
+		end
 	end
+end
+
+concommand.Add("fake", ToggleFake)
+
+util.AddNetworkString("HG_FakeToggle")
+net.Receive("HG_FakeToggle", function(_, ply)
+	ToggleFake(ply)
 end)
+
 
 hook.Add("PlayerInitialSpawn", "PlayerColideCallback", function(ply) ply:AddCallback("PhysicsCollide", function(phys, data) hook.Run("PlayerCollide", ply, data.HitEntity, data) end) end)
 hook.Add("PlayerCollide", "Fake", function(ply, ent, data)

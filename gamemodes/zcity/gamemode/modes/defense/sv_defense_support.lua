@@ -447,7 +447,21 @@ local function RespawnDeadPlayers(requester)
             
 
             ply:Spawn()
-            
+
+            -- Death resets PlayerClassName to "none"; reapply the defense
+            -- class so respawned players keep the Refugee model/relations.
+            -- The appearance spawn hook applies its model on the next tick,
+            -- so wait for it before restoring a commander's model.
+            timer.Simple(0.05, function()
+                if IsValid(ply) and ply:Alive() then
+                    local wantedClass = "Refugee"
+                    if ply.PlayerClassName ~= wantedClass then
+                        ply:SetPlayerClass(wantedClass)
+                    else
+                        ply:PlayerClassEvent("On")
+                    end
+                end
+            end)
 
             ply:SetPos(spawnPos)
             ply:SetLocalVelocity(vector_origin)

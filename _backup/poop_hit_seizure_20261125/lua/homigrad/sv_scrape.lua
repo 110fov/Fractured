@@ -1,0 +1,258 @@
+local CurTime = CurTime
+local mRandom = math.random
+local mRand = math.Rand
+local mClamp = math.Clamp
+local mRound = math.Round
+local mAbs = math.abs
+local WorldToLocal = WorldToLocal
+local VectorRand = VectorRand
+local vector_up = vector_up
+
+local hg_body_scrape = CreateConVar("hg_body_scrape", "1", bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY), "Ragdolls scraping on the ground get cuts, slashes and blood", 0, 1)
+
+local minScrapeSpeed = 200
+
+local activeLoops = {}
+
+local tr = {}
+
+-- A getup animation drags the body across the floor on purpose. That is not a
+-- real scrape: counting it added pain (which could cancel the getup) and
+-- started the loud scrape loop on every stand-up.
+local function IsGetupAnimating(rag)
+	if not IsValid(rag) then return false end
+	if rag.hgGetupNoScrape then return true end
+	if IsValid(rag.AnimModule) then return true end
+	local owner = hg and hg.RagdollOwner and hg.RagdollOwner(rag)
+	if IsValid(owner) then
+		return IsValid(owner.GetupAnim)
+			or (owner.GetupRaising and true)
+			or (owner.GetNWFloat and owner:GetNWFloat("InGetup", 0) > CurTime())
+	end
+	return false
+end
+
+local function doScrape(rag, boneIndex, hitPos, hitNormal, vel)
+	if not hg_body_scrape:GetBool() then return end
+	if IsGetupAnimating(rag) then return end
+	if not IsValid(rag) or rag.welds then return end
+	if not vel then return end
+
+	local normal = hitNormal or vector_up
+	local normalVel = vel:Dot(normal)
+	local tangential = vel - normal * normalVel
+	local speed = tangential:Length()
+
+	if speed < minScrapeSpeed or speed * 0.7 < mAbs(normalVel) then return end
+
+	local time = CurTime()
+	if (rag.nextscrape or 0) > time then return end
+	rag.nextscrape = time + 0.55 - mClamp(speed / 2000, 0, 1) * 0.15 + mRand(0, 0.15)
+
+	rag.scrapeuntil = time + 0.4
+	rag.scrapespeed = speed
+	activeLoops[rag] = true
+
+	if boneIndex < 0 or boneIndex == nil then boneIndex = 0 end
+
+	local boneName = rag:GetBoneName(boneIndex) or ""
+	if boneName == "" or not boneName:find("Bip01") then return end
+
+	local org = rag.organism
+	if not org then
+		local ply = hg.RagdollOwner(rag)
+		if IsValid(ply) and ply.organism then
+			org = ply.organism
+			rag.organism = org
+		end
+	end
+
+	local cuts = 0
+
+	if org and org.wounds and not org.superfighter and not (hg.amputeetable[boneName] and org[hg.amputeetable[boneName] .. "amputated"]) then
+		local bonePos, boneAng = rag:GetBonePosition(boneIndex)
+
+		if bonePos then
+			local roll = mRandom()
+
+			if roll < 0.45 then
+				cuts = mRandom(1, mClamp(mRound(speed / 250), 1, 3))
+				local bleed = speed * mRand(0.025, 0.055)
+				local _, localAng = WorldToLocal(bonePos, (-normal):Angle(), bonePos, boneAng)
+
+				for _ = 1, cuts do
+					local cut = {bleed * mRand(0.7, 1.3) / 2, VectorRand(-3, 3), localAng, boneName, CurTime()}
+					cut.scrape = true
+
+					if #org.wounds < 30 then
+						table.insert(org.wounds, cut)
+					else
+						if org.wounds[1] then org.wounds[1][1] = org.wounds[1][1] + bleed / 2 end
+					end
+				end
+
+				table.sort(org.wounds, function(a, b) return a[1] > b[1] end)
+
+				local owner = org.owner
+				if IsValid(owner) then
+					timer.Create("WoundsSend" .. owner:EntIndex(), 0.1, 1, function()
+						if IsValid(owner) then
+							owner:SetNetVar("wounds", org.wounds)
+							if IsValid(owner.RagdollDeath) then owner.RagdollDeath:SetNetVar("wounds", org.wounds) end
+						end
+					end)
+				end
+
+				org.slashwounds = org.slashwounds + cuts
+			else
+				org.bruises = (org.bruises or 0) + 1
+			end
+
+			org.painadd = (org.painadd or 0) + mClamp(speed * 0.01, 0, 8)
+			org.fearadd = (org.fearadd or 0) + 0.1
+		else
+			cuts = 0
+		end
+
+		if cuts > 0 then
+			local decalpos = math.Round(hitPos[1]) .. ":" .. math.Round(hitPos[2]) .. ":" .. math.Round(hitPos[3])
+			if rag.lastscrapedecal ~= decalpos then
+				rag.lastscrapedecal = decalpos
+				util.Decal("Normal.Blood2" .. mRandom(1, 5), hitPos + normal * 2, hitPos - normal * 2)
+			end
+		end
+	end
+
+	hook.Run("Ragdoll Scrape", rag, boneIndex, hitPos, normal, speed, cuts)
+end
+
+local function onCollide(rag, data)
+	if not data.HitEntity:IsWorld() then return end
+
+	local phys = data.PhysObj1
+	if not (IsValid(phys) and phys:GetEntity() == rag) then
+		phys = data.PhysObj2
+		if not (IsValid(phys) and phys:GetEntity() == rag) then phys = nil end
+	end
+
+	local boneIndex = phys and rag:TranslatePhysBoneToBone(phys:GetID()) or mRandom(0, math.max(rag:GetPhysicsObjectCount() - 1, 0))
+
+	doScrape(rag, boneIndex, data.HitPos, data.HitNormal, data.OurOldVelocity or rag:GetVelocity())
+end
+
+hook.Add("OnEntityCreated", "BodyScrapeInit", function(ent)
+	if ent:GetClass() ~= "prop_ragdoll" then return end
+
+	timer.Simple(0, function()
+		if not IsValid(ent) then return end
+		ent:AddCallback("PhysicsCollide", onCollide)
+	end)
+end)
+
+local nextscrapethink = 0
+
+hook.Add("Think", "BodyScrapeThink", function()
+	if not hg_body_scrape:GetBool() then return end
+
+	local time = CurTime()
+	if nextscrapethink > time then return end
+	nextscrapethink = time + 0.1
+
+	local checked = {}
+
+	local function checkRag(rag)
+		if not IsValid(rag) or checked[rag] then return end
+		checked[rag] = true
+		if IsGetupAnimating(rag) then return end
+
+		local vellen = rag:GetVelocity():Length()
+		if vellen < minScrapeSpeed then return end
+
+		local mins, maxs = rag:OBBMins(), rag:OBBMaxs()
+		local obbheight = maxs[3] - mins[3]
+		local pelvis = rag:GetPhysicsObjectNum(0)
+		local pelvisUp = IsValid(pelvis) and pelvis:GetAngles():Up() or vector_up
+		if math.abs(pelvisUp:Dot(vector_up)) > 0.75 and obbheight > 45 then return end
+
+		local physCount = rag:GetPhysicsObjectCount()
+		if physCount < 1 then return end
+
+		local idx = (rag.scrapeidx or 0) + 1
+		if idx >= physCount then idx = 0 end
+		rag.scrapeidx = idx
+
+		local phys = rag:GetPhysicsObjectNum(idx)
+		if not IsValid(phys) then return end
+
+		local pos = phys:GetPos()
+
+		tr.start = pos + vector_up * 2
+		tr.endpos = pos - vector_up * 12
+		tr.filter = rag
+		local result = util.TraceLine(tr)
+
+		if not result.HitWorld or 14 * result.Fraction > 9 then return end
+
+		local hitNormal = result.HitNormal
+		if hitNormal:IsZero() then hitNormal = vector_up end
+
+		local vel = phys:GetVelocity()
+		local normalVel = vel:Dot(hitNormal)
+		local tangential = vel - hitNormal * normalVel
+
+		if tangential:Length() < minScrapeSpeed or tangential:Length() * 0.7 < mAbs(normalVel) then return end
+
+		doScrape(rag, rag:TranslatePhysBoneToBone(idx), result.HitPos, hitNormal, vel)
+	end
+
+	for _, ply in ipairs(player.GetAll()) do
+		local rag = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("RagdollDeath")
+		if IsValid(rag) then checkRag(rag) end
+	end
+
+	for ent in pairs(hg.organism.list) do
+		if ent:IsRagdoll() then checkRag(ent) end
+	end
+end)
+
+timer.Create("hg_scrapeloopmanager", 0.05, 0, function()
+	local time = CurTime()
+
+	for rag in pairs(activeLoops) do
+		if not IsValid(rag) then
+			activeLoops[rag] = nil
+			continue
+		end
+
+		local snd = rag.scrapeloop
+
+		if (rag.scrapeuntil or 0) > time then
+			if not snd then
+				snd = CreateSound(rag, "rem_scrapeloop.mp3")
+				snd:SetSoundLevel(65)
+				snd:Play()
+				rag.scrapeloop = snd
+				rag.scrapevol = 0
+			end
+
+			local target = mClamp(0.12 + (rag.scrapespeed or 0) / 4000, 0.12, 0.35)
+			rag.scrapevol = math.Approach(rag.scrapevol or 0, target, 0.125)
+			snd:ChangeVolume(rag.scrapevol, 0)
+			snd:ChangePitch(mClamp(50 + (rag.scrapespeed or 0) / 6, 60, 150), 0.1)
+		else
+			if snd then
+				rag.scrapevol = (rag.scrapevol or 0) - 0.1
+
+				if rag.scrapevol <= 0 then
+					snd:Stop()
+					rag.scrapeloop = nil
+					activeLoops[rag] = nil
+				else
+					snd:ChangeVolume(rag.scrapevol, 0)
+				end
+			else
+				activeLoops[rag] = nil
+			end
+		end
+	end
+end)

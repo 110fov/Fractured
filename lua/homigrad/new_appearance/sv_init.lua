@@ -47,7 +47,7 @@ end
 local function ForceApplyAppearance(ply, tbl, noModelChange)
     local tMdl = APmodule.PlayerModels[1][tbl.AModel] or APmodule.PlayerModels[2][tbl.AModel] or tbl.AModel
     local mdl = istable(tMdl) and tMdl.mdl or tMdl
-    if mdl ~= ply:GetModel() and !noModelChange then
+    if not noModelChange and mdl and mdl ~= ply:GetModel() then
         ply:SetModel(mdl)
     end
 
@@ -122,7 +122,9 @@ local tWaitResponse = {}
 
 function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
     if not IsValid(Client) then return end
-    if bRandom or (Client.IsBot and Client:IsBot()) or (Client.IsRagdoll and Client:IsRagdoll()) then
+    -- Bart and Homer have fixed class models; don't let appearances override them
+    if Client.PlayerClassName == "homer" or Client.PlayerClassName == "bart" then return end
+    if bRandom or (Client.IsBot and Client:IsBot() and (not Client.CurAppearance or table.IsEmpty(Client.CurAppearance))) or (Client.IsRagdoll and Client:IsRagdoll()) then
         tAppearance = APmodule.GetRandomAppearance()
         WearAppearance(Client,tAppearance)
         return
@@ -143,8 +145,12 @@ function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
         net.Start("Get_Appearance")
         net.Send(Client)
     return end
-    if !tWaitResponse[Client] then return end
-    if tWaitResponse[Client] > CurTime() then
+    local deadline = tWaitResponse[Client]
+    tWaitResponse[Client] = nil
+    -- The response is only useful while the request is still pending. The
+    -- old check was inverted: it treated a prompt (valid) response as a
+    -- timeout and replaced the player's chosen appearance with a random one.
+    if deadline and deadline < CurTime() then
         ApplyAppearance(Client,nil,true)
     return end
 
@@ -165,8 +171,31 @@ end)
 net.Receive("OnlyGet_Appearance",function(len,client)
     local tAppearance = net.ReadTable()
     local bRandom = !tAppearance or table.IsEmpty(tAppearance)
+    local bValid = not bRandom and APmodule.AppearanceValidater(tAppearance)
     --client:ChatPrint(bRandom)
-    client.CachedAppearance = bRandom and APmodule.GetRandomAppearance() or tAppearance
+    -- Cache only. Modes may deliberately force a random/disguise appearance
+    -- for a classless player (homicide disguised, slasher killer), so applying
+    -- the client's normal appearance here would overwrite that disguise.
+    client.CachedAppearance = bValid and tAppearance or APmodule.GetRandomAppearance()
+end)
+
+-- Ask joining players for their saved appearance while they are still loading
+-- in spectator. This means their first real spawn can use the selected
+-- appearance instead of a random one. Retry once if the client was not ready
+-- for the first request. This only fills CachedAppearance; it never applies
+-- an appearance, so forced/disguised appearances are unaffected.
+local function RequestCachedAppearance(ply)
+    if not IsValid(ply) or (ply.IsBot and ply:IsBot()) then return end
+    net.Start("OnlyGet_Appearance")
+    net.Send(ply)
+end
+hook.Add("PlayerInitialSpawn", "Appearance_Precache", function(ply)
+    timer.Simple(2, function()
+        if IsValid(ply) and not ply.CachedAppearance then RequestCachedAppearance(ply) end
+    end)
+    timer.Simple(6, function()
+        if IsValid(ply) and not ply.CachedAppearance then RequestCachedAppearance(ply) end
+    end)
 end)
 
 APmodule.ApplyAppearance = ApplyAppearance
@@ -186,13 +215,28 @@ function ApplyAppearanceRagdoll(ent, ply)
     end
 end
 
--- Sandbox applyApperance 
-if engine.ActiveGamemode() == "sandbox" then
-    hook.Add("PlayerSpawn","SetAppearance",function(ply)
-        if OverrideSpawn then return end
-        timer.Simple(0,function()
-            ApplyAppearance(ply,nil,nil,nil,true)
-            --ply.OldAppearance = false
-        end)
-    end)
+-- Apply appearance on every gamemode (let zcity decide). For modes in the
+-- shared default-appearance list, apply even during OverrideSpawn so a default
+-- zcity appearance is always present; fake-exit sets hg_fake_exiting to skip.
+-- hg.ShouldApplyDefaultAppearance (lua/homigrad/sh_default_appearance.lua) is
+-- the single source of truth so this list cannot drift out of sync again.
+local function IsDefaultAppearanceMode()
+    return hg.ShouldApplyDefaultAppearance and hg.ShouldApplyDefaultAppearance() or false
 end
+hook.Add("PlayerSpawn","SetAppearance",function(ply)
+    local round = CurrentRound and CurrentRound()
+    local modeOverride = round and round.OverrideSpawn
+    local override = OverrideSpawn or modeOverride
+    if override and not (IsDefaultAppearanceMode() and not ply.hg_fake_exiting) then return end
+    timer.Simple(0,function()
+        if not IsValid(ply) then return end
+        -- A mode may assign a class immediately after calling ply:Spawn().
+        -- Class On() already applies its own appearance/model; letting this
+        -- default pass run afterwards would replace e.g. SWAT/Combine/Gordon
+        -- models with a random civilian model.
+        local className = ply.PlayerClassName
+        if className and className ~= "" and className ~= "none" then return end
+        ApplyAppearance(ply,nil,nil,nil,true)
+        --ply.OldAppearance = false
+    end)
+end)

@@ -164,7 +164,6 @@ properties.Add( "reset_org", {
         ent = hg.RagdollOwner( ent ) or ent
         
 		hg.organism.Clear( ent.organism )
-		print(tostring(ply:Nick() or ply) .." reset the health of ".. tostring(ent:Nick() or ent))
 	end 
 } )
 
@@ -409,11 +408,7 @@ properties.Add( "break_limb", {
 
 		local submenu = option:AddSubMenu()
 
-		local neck = submenu:AddOption("Neck")
-		neck:SetRadio(true)
-		neck:SetChecked(ent.organism.larm > 0)
-		neck:SetIsCheckable(true)
-		neck.OnChecked = function(s, checked) self:BreakLimb(ent, 0) end
+		-- "Neck" option removed: neck snapping was removed on request
 
 		local larm = submenu:AddOption("Left Arm")
 		larm:SetRadio(true)
@@ -798,6 +793,41 @@ properties.Add( "respawn_ragply_in_rag", {
         
 		Respawn(sPly,ent)
 	end 
+} )
+
+
+properties.Add( "knock_unconscious", {
+	MenuLabel = "Knock unconscious",
+	Order = 9,
+	MenuIcon = "icon16/clock.png",
+
+	Filter = check,
+	Action = function( self, ent )
+		Derma_StringRequest(
+			"Knock unconscious",
+			"Seconds unconscious:",
+			"10",
+			function(text)
+				local seconds = math.Clamp(tonumber(text) or 10, 1, 300)
+				self:MsgStart()
+					net.WriteEntity(ent)
+					net.WriteFloat(seconds)
+				self:MsgEnd()
+			end
+		)
+	end,
+	Receive = function( self, length, ply )
+		local ent = net.ReadEntity()
+		local seconds = net.ReadFloat()
+
+		if ( !self:Filter( ent, ply ) ) then return end
+		ent = hg.RagdollOwner( ent ) or ent
+		if not IsValid(ent) or not ent.organism then return end
+
+		-- Purely a timed unconscious state: no health or organ damage.
+		ent.organism.unconUntil = math.max(ent.organism.unconUntil or 0, CurTime() + math.Clamp(seconds, 1, 300))
+		ent.organism.needotrub = true
+	end
 } )
 
 

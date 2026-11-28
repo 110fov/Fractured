@@ -60,31 +60,50 @@ local sharp_pain = {
 
 hg.sharp_pain = sharp_pain
 
+-- True only during the "fractured" homicide submode. CurrentRound is
+-- supplied by the zcity gamemode (server round system / client cl_init), so
+-- outside that gamemode this is always false.
+function hg.IsFracturedRound()
+	if not CurrentRound then return false end
+
+	local ok, mode, roundType = pcall(CurrentRound)
+	if not ok then return false end
+	if roundType == "fractured" then return true end
+
+	return istable(mode) and mode.name == "fractured"
+end
+
+-- Ordinary idle chatter. Safe in every mode/round.
 local random_phrase = {
 	"It's kinda chilly in here...",
-	"Everything seems too quiet...",
 	"Breathing feels oddly satisfying right now.",
 	"What if this quiet lasts forever?",
 	"Why isn't anything happening?",
 	"I can hear my own heartbeat...",
-	"The silence is almost deafening.",
 	"Time feels... different somehow.",
-	"Is anyone even out there?",
 	"How long have I been standing here?",
 	"The air tastes stale.",
-	"I don't remember how I got here.",
 	"Nothing ever changes, does it?",
+	"Everything's exactly where it was before.",
+	"What was I thinking about?",
+	"Time moves so strangely here.",
+	"I can't remember the last time anything changed.",
+}
+
+-- The paranoid "something is out there / watching me" thoughts. Fractured
+-- homicide mode only - every other round stays free of them.
+local fractured_phrase = {
+	"Everything seems too quiet...",
+	"The silence is almost deafening.",
+	"Is anyone even out there?",
+	"I don't remember how I got here.",
 	"Am I awake right now?",
 	"The shadows seem deeper than usual.",
 	"My thoughts are so loud in this silence.",
 	"When did it get so dark?",
 	"I feel like I'm being watched.",
-	"Everything's exactly where it was before.",
 	"Does anyone know I'm here?",
 	"The walls feel closer somehow.",
-	"What was I thinking about?",
-	"Time moves so strangely here.",
-	"I can't remember the last time anything changed.",
 	"The quiet is starting to feel alive.",
 }
 
@@ -125,27 +144,6 @@ local fear_phrases = {
 	"I should've listened to my instincts.",
 	"Breathe. Just breathe.",
 	"Cold hands. Steady hands.",
-}
-
-local panicattack_phrases = {
-	"I CAN'T... I CAN BARELY BREATHE!",
-	"My chest is... convulsing...?",
-	"I'm gonna make it... I am gonna make it..",
-	"What the fuck..?",
-	"Shit.. What is happening?",
-	"Something is very wrong with me.",
-	"Relax..!",
-	"I need a second.. Just one second.",
-	"I cant form a single thought in my head!",
-	"I can't think straight..!",
-	"My hands won't stop shaking.",
-	"I need space..",
-	"I am losing control of myself..",
-	"Focus now.",
-	"Not now.. Not now..",
-	"I can't settle down!",
-	"This is way too much..!",
-    "I don't want to die.",
 }
 
 local is_aimed_at_phrases = {
@@ -352,13 +350,11 @@ function hg.likely_to_phrase(ply)
 	local brain = org.brain
 	local blood = org.blood
 	local fear = org.fear
-	local panicattack = org.panicattack or 0
 	local temperature = org.temperature
 	local broken_dislocated = org.just_damaged_bone and ((org.just_damaged_bone - CurTime()) < -3)
 
 	return (broken_dislocated) and 5
 		or (pain > 65) and 5
-		or (panicattack > 0.55 and 1.2)
 		or (temperature < 31 and 0.5)
 		or (temperature > 38 and 0.5)
 		or (blood < 3000 and 0.3)
@@ -395,7 +391,6 @@ local function get_status_message(ply)
 	local temperature = org.temperature
 	local blood = org.blood
 	local hungry = org.hungry
-	local panicattack = org.panicattack or 0
 	local broken_dislocated = org.just_damaged_bone and ((org.just_damaged_bone + 3 - CurTime()) < -3)
 	local fear = org.fear
 	local adrenaline = org.adrenaline
@@ -452,10 +447,8 @@ local function get_status_message(ply)
 		end
 	elseif after_unconscious_notify then
 		most_wanted_phraselist = after_unconscious
-	elseif panicattack > 0.55 then
-		most_wanted_phraselist = panicattack_phrases
 	elseif hg.nothing_happening(ply) then
-		most_wanted_phraselist = random_phrase
+		most_wanted_phraselist = hg.IsFracturedRound() and fractured_phrase or random_phrase
 
 		if hungry and hungry > 25 and math.random(5) == 1 then
 			most_wanted_phraselist = hungry > 45 and very_hungry or hungry_a_bit

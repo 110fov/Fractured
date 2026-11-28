@@ -87,7 +87,17 @@ end
 
 if CLIENT then
 	local hg_old_notificate = ConVarExists("hg_old_notificate") and GetConVar("hg_old_notificate") or CreateConVar("hg_old_notificate",0,{FCVAR_USERINFO,FCVAR_ARCHIVE},"Toggle old notifications (chatprints)",0,1)
-	local hg_newthoughts = ConVarExists("hg_newthoughts") and GetConVar("hg_newthoughts") or CreateClientConVar("hg_newthoughts", "0", true, true, "Toggle new stacked injury thoughts", 0, 1)
+	local hg_newthoughts = ConVarExists("hg_newthoughts") and GetConVar("hg_newthoughts") or CreateClientConVar("hg_newthoughts", "1", true, true, "Toggle contextual thought notifications", 0, 1)
+
+	-- Existing installs may have the old default (0) archived in their config.
+	-- Enable the feature once on those installs; after that the player can
+	-- still turn it off and the choice is respected.
+	if CLIENT and not file.Exists("hg_thoughts_enabled_v1.txt", "DATA") then
+		if hg_newthoughts and hg_newthoughts:GetInt() == 0 then
+			RunConsoleCommand("hg_newthoughts", "1")
+		end
+		file.Write("hg_thoughts_enabled_v1.txt", "1")
+	end
 
 	surface.CreateFont("BerserkFont", {
 		font = "Who asks Satan",
@@ -137,7 +147,6 @@ if CLIENT then
 	})
 
 	hg.notifications = hg.notifications or {}
-	hg.thoughts = hg.thoughts or {}
 	hg.notificationFont = "HuyFont"
 
 	hook.Add("Player_Death","removeNotifications",function(ply)
@@ -145,7 +154,6 @@ if CLIENT then
 
 		//hg.currentNotification = nil
 		hg.notifications = {}
-		hg.thoughts = {}
 	end)
 
 	hook.Add("Player Spawn","removeNotificationsa",function(ply)
@@ -153,7 +161,6 @@ if CLIENT then
 
 		hg.currentNotification = nil
 		hg.notifications = {}
-		hg.thoughts = {}
 	end)
 
 	hook.Add("HG_OnOtrub","removeNotificationsb",function(ply)
@@ -161,7 +168,6 @@ if CLIENT then
 
 		//hg.currentNotification = nil
 		hg.notifications = {}
-		hg.thoughts = {}
 	end)
 
 	local defaultShowTimer = 3
@@ -187,7 +193,8 @@ if CLIENT then
 
 		local clr = tbl and tbl[4] and IsColor(tbl[4]) and tbl[4] or Color(255, 255, 255, 255)
 		if tbl and clr and tbl[1] then
-			chat.AddText(Color(clr.r, clr.g, clr.b, 255), (last_message or tbl[1]).."\n")
+			-- keep berserk notifications off the chat log as well
+			-- chat.AddText(Color(clr.r, clr.g, clr.b, 255), (last_message or tbl[1]).."\n")
 		end
 
 		hg.currentNotification = nil
@@ -198,16 +205,13 @@ if CLIENT then
 
 	local function CreateThought(msg, clr)
 		if not hg_newthoughts:GetBool() then return end
-		if lply:IsBerserk() then return end
+		if not IsValid(lply) or lply:IsBerserk() then return end
 
-		table.insert(hg.thoughts, {msg, CurTime(), clr or Color(255, 255, 255, 255)})
-
-		while #hg.thoughts > 3 do
-			local tbl = hg.thoughts[1]
-			local oldClr = tbl[3]
-			chat.AddText(Color(oldClr.r, oldClr.g, oldClr.b, 255), tbl[1] .. "\n")
-			table.remove(hg.thoughts, 1)
-		end
+		-- Contextual thoughts are ordinary Z-City notifications. They use the
+		-- same queue, typewriter reveal, pain tint and one-at-a-time display
+		-- as injury messages; the old separate stacked HUD made several lines
+		-- appear at once and read as thought spam.
+		CreateNotification(msg, 4, clr)
 	end
 
 	local PLAYER = FindMetaTable("Player")
@@ -305,15 +309,60 @@ if CLIENT then
 
 	local bluewhite = Color(187, 187, 255)
 
+	-- Death thoughts still use the base notification renderer: same font,
+	-- position, outline and typewriter reveal as every other contextual
+	-- thought. They bypass the death-screen queue clear by being placed in the
+	-- current slot directly instead of using a separate DrawOverlay.
+	function hg.CreateDeathThought(msg, clr)
+		if not msg or msg == "" then return end
+		if hg_newthoughts and not hg_newthoughts:GetBool() then return end
+		if not IsValid(LocalPlayer()) then return end
+
+		last_message = nil
+		last_time = nil
+		hg.notifications = {}
+		hg.currentNotification = {
+			msg,
+			CurTime(),
+			4,
+			clr or Color(255, 255, 255, 255),
+			true,
+		}
+	end
+
+	print("[thoughts] death thoughts use the base notification renderer v2")
+
 	local function NotificationsDraw()
 		time_spent = CurTime()
 		lply = LocalPlayer()
-		local org = lply.organism
-		if not org or not org.pain or not org.brain then return end
+		local org = lply.new_organism or lply.organism
+		local tbl = hg.currentNotification
+		local isDeath = istable(tbl) and tbl[5] == true
+
+		if not org then
+			if lply:Alive() or not isDeath then return end
+			-- The player's organism is cleared on death. Use neutral values so
+			-- the normal notification renderer can still type the line out in
+			-- exactly the same font and position as every other thought.
+			org = {
+				pain = 0,
+				brain = 1,
+				pulse = 120,
+				fear = 0,
+				berserk = 0,
+				otrub = false,
+			}
+		elseif not org.pain or not org.brain then
+			if lply:Alive() or not isDeath then return end
+			org.pain = org.pain or 0
+			org.brain = org.brain or 1
+			org.pulse = org.pulse or 120
+			org.fear = org.fear or 0
+			org.berserk = org.berserk or 0
+		end
 		//if org.otrub and !last_message then return end
 
 		//if hg_old_notificate:GetBool() then return end
-		local tbl = hg.currentNotification
 
 		if tbl and istable(tbl) and not table.IsEmpty(tbl) then
 			local msg, time, timeshow, clr = tbl[1], tbl[2], tbl[3], tbl[4]
@@ -345,7 +394,7 @@ if CLIENT then
 				coloruse.g = math.min(math.Clamp(((90 - org.pain) / 90) * 255, 0, 255), clr.g)
 				coloruse.b = math.min(math.Clamp(((90 - org.pain) / 90) * 255, 0, 255), clr.g)
 
-				if (org.otrub or !lply:Alive()) then
+				if (org.otrub or !lply:Alive()) and not isDeath then
 					if not last_message then
 						txt = utf8.sub(txt, utf8.len(txt), utf8.len(txt)) == utf8.force(" ") and utf8.sub(txt, 1, utf8.len(txt) - 1) or txt
 						last_message = txt..(click != utf8.len(msg) and "-" or "")
@@ -358,7 +407,7 @@ if CLIENT then
 				end
 
 				local font = hg.notificationFont
-				local corrupt = hg.FontCorruption and hg.FontCorruption.ShouldCorrupt(org)
+				local corrupt = (not isDeath) and hg.FontCorruption and hg.FontCorruption.ShouldCorrupt(org)
 
 				surface.SetFont(font)
 				local txtw, txth = surface.GetTextSize(last_message or txt)
@@ -408,7 +457,7 @@ if CLIENT then
 					local jitterY = math.Rand(0, org.pain > 10 and org.pain / 10 or 0) + math.Rand(0, (255 - clr.g) / 255 * 2)
 
 					if corrupt then
-						hg.FontCorruption.DrawText(last_message or txt, "ZB_ProotOSMedium", ScrW() / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY, ColorAlpha(bluewhite, col.a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, org, ScreenScale(9), color_black, 2)
+						hg.FontCorruption.DrawText(last_message or txt, "ZB_ProotOSMedium", ScrW() / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY, ColorAlpha(bluewhite, col.a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, org, ScreenScale(9), color_black, 2, tbl, msg)
 					else
 						local x, y = ScrW() / 2 - txtw / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY
 
@@ -420,7 +469,7 @@ if CLIENT then
 					local jitterY = math.Rand(0, org.pain > 10 and org.pain / 10 or 0) + math.Rand(0, (255 - clr.g) / 255 * 2)
 
 					if corrupt then
-						hg.FontCorruption.DrawText(last_message or txt, font, ScrW() / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, org, ScreenScale(9), colBrown, 1.5)
+						hg.FontCorruption.DrawText(last_message or txt, font, ScrW() / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, org, ScreenScale(9), colBrown, 1.5, tbl, msg)
 					else
 						local x, y = ScrW() / 2 - txtw / 2 + jitterX, ScrH() - ScrH() / 6 + jitterY
 
@@ -433,7 +482,9 @@ if CLIENT then
 				local clr = tbl and tbl[4] and IsColor(tbl[4]) and tbl[4] or Color(255, 255, 255, 255)
 				if tbl and clr and tbl[1] then
 					//MsgC(Color(clr.r, clr.g, clr.b, 255), (last_message or tbl[1]).."\n")
-					chat.AddText(Color(clr.r, clr.g, clr.b, 255), (last_message or tbl[1]).."\n")
+					-- Notifications are HUD-only now: do not dump the expired
+					-- message into chat after the event ended.
+					-- chat.AddText(Color(clr.r, clr.g, clr.b, 255), (last_message or tbl[1]).."\n")
 				end
 
 				last_message = nil
@@ -444,45 +495,7 @@ if CLIENT then
 		end
 	end
 
-	local thoughtBrown = Color(35, 23, 16, 255)
-	local function ThoughtsDraw()
-		time_spent = CurTime()
-		lply = LocalPlayer()
-		if not hg_newthoughts:GetBool() then return end
-		if not IsValid(lply) then hg.thoughts = {} return end
-		if not lply:Alive() or lply:IsBerserk() then hg.thoughts = {} return end
-		if #hg.thoughts == 0 then return end
-
-		local org = lply.organism
-		local corrupt = hg.FontCorruption and hg.FontCorruption.ShouldCorrupt and hg.FontCorruption.ShouldCorrupt(org)
-
-		for i = #hg.thoughts, 1, -1 do
-			local tbl = hg.thoughts[i]
-			if time_spent - tbl[2] >= 4.5 then
-				table.remove(hg.thoughts, i)
-			end
-		end
-
-		local count = 0
-		for _, tbl in ipairs(hg.thoughts) do
-			local msg, time, clr = tbl[1], tbl[2], tbl[3]
-			local fade = math.Clamp((4.5 - (time_spent - time)) / 0.6, 0, 1)
-			local drawClr = Color(clr.r, clr.g, clr.b, clr.a * fade)
-			local outlineClr = Color(thoughtBrown.r, thoughtBrown.g, thoughtBrown.b, thoughtBrown.a * fade)
-			local y = -count * ScreenScale(22)
-
-			if corrupt then
-				hg.FontCorruption.DrawText(msg, "ThoughtFont", ScrW() * 0.5, ScrH() * 0.71 + y, drawClr, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, org, ScreenScale(9), outlineClr, 1)
-			else
-				draw.SimpleTextOutlined(msg, "ThoughtFont", ScrW() * 0.5, ScrH() * 0.71 + y, drawClr, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, outlineClr)
-			end
-
-			count = count + 1
-		end
-	end
-
 	hook.Add("DrawOverlay", "HGNotificationsThink", NotificationsDraw)
-	hook.Add("DrawOverlay", "HGThoughtsDraw", ThoughtsDraw)
 	hook.Add("Think", "HGNotificationsThink", NotificationsThink)
 else
 	concommand.Add("hg_notify", function(ply, cmd, args)

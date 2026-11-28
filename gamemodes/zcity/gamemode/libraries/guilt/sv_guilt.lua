@@ -120,7 +120,7 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     end--]]
 
     if not IsValid(Attacker) or not Attacker:IsPlayer() then return end
-    if not IsValid(Victim) or not (Victim:IsPlayer() or (Victim.organism.fakePlayer and Victim.organism.alive)) then return end
+    if not IsValid(Victim) or not (Victim:IsPlayer() or (istable(Victim.organism) and Victim.organism.fakePlayer and Victim.organism.alive)) then return end
 	if Victim:IsNPC() or Victim:IsNextBot() then return end
 
     local id = Victim:IsPlayer() and Victim:SteamID() or Victim:EntIndex()
@@ -150,7 +150,8 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
         zb.hostageLastTouched = Attacker
     end
 
-    local attackerTeam = dmgInfo:GetInflictor().team or (Attacker:IsPlayer() and Attacker:Team()) or Attacker.team
+    local inflictor = dmgInfo:GetInflictor()
+    local attackerTeam = (IsValid(inflictor) and inflictor.team) or (Attacker:IsPlayer() and Attacker:Team()) or Attacker.team
     zb.HarmDoneDetailed[id][id2] = {
         harm = newharm,
         amt = newharm / maxharm,
@@ -195,6 +196,7 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     if rnd.name != "hmcd" and (Attacker.Team and Victim.Team and attackerTeam ~= Victim:Team()) then return end
     if zb.ROUND_STATE != 1 and (rnd.name != "cstrike" or !zb.RoundsLeft) then return end
     if Victim.Guilt and Victim.Guilt > 1 and !zb.IsForce(Attacker) then return end
+    if Victim.hgNoKarma then return end
     if Attacker:IsBerserk() then return end
 
     local victimWep = Victim:IsPlayer() and IsValid(Victim:GetActiveWeapon()) and Victim:GetActiveWeapon()
@@ -222,9 +224,14 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     
     local guiltadd = amt * 60
     Attacker.Guilt = (Attacker.Guilt or 0) + guiltadd
-    Attacker.Karma = math.Clamp((Attacker.Karma or 100) - add * math.max(((1 - (zb.GuiltTable[Victim][Attacker] or 0)) / 1),0), -60, zb.MaxKarma)
 
-    zb.HarmDoneKarma[Victim][Attacker] = zb.HarmDoneKarma[Victim][Attacker] + add
+    -- Tension doubles karma loss during its pre-role countdown. Store the
+    -- doubled amount too so forgiving the attacker restores what was actually
+    -- lost.
+    local karmaLoss = add * (tonumber(zb.KarmaLossMultiplier) or 1)
+    Attacker.Karma = math.Clamp((Attacker.Karma or 100) - karmaLoss * math.max(((1 - (zb.GuiltTable[Victim][Attacker] or 0)) / 1),0), -60, zb.MaxKarma)
+
+    zb.HarmDoneKarma[Victim][Attacker] = zb.HarmDoneKarma[Victim][Attacker] + karmaLoss
 
     if shouldBanGuilt and Attacker.Guilt >= 100 then
 		-- if ULib then
@@ -268,7 +275,10 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
 end)
 
 function zb.IsForce(Attacker)
-    return Attacker.PlayerClassName == "police" and Attacker.PlayerClassName == "nationalguard" and Attacker.PlayerClassName == "swat"
+    -- one field can only ever hold one value, so the old chain of `and`s was
+    -- always false and force members never got their RDM-karma exemption
+    local class = IsValid(Attacker) and Attacker.PlayerClassName
+    return class == "police" or class == "nationalguard" or class == "swat"
 end
 
 local function IsLookingAt(ply, targetVec)
@@ -342,7 +352,9 @@ hook.Add("Org Think", "Its_Karma_Bro",function(owner, org, timeValue)
                 ply:ChatPrint("You are experiencing an epileptic seizure.")
             end)
 
+            local wasShaking = org.start_shaking
             org.start_shaking = org.start_shaking or (CurTime() + time)
+            if not wasShaking then hook.Run("HG_SeizureStart", ply) end
             local ent = hg.GetCurrentCharacter(owner)
             local mul = ((org.start_shaking) - CurTime()) / time
             
@@ -456,7 +468,7 @@ hook.Add("ZC_SomeoneGetFallBy","IdiotsMustBeKilled",function(Attacker,Victim)
     if Attacker.isTraitor and !Victim.isTraitor and rnd.name == "hmcd" then return end
     if rnd.name != "hmcd" and (Attacker.Team and Victim.Team and Attacker:Team() ~= Victim:Team()) then return end
     if zb.ROUND_STATE != 1 and (rnd.name != "cstrike" or !zb.RoundsLeft) then return end
-    if Victim.Guilt and Victim.Guilt > 1 then return end
+    if Victim.hgNoKarma or (Victim.Guilt and Victim.Guilt > 1) then return end
 
     Attacker.Guilt = Attacker.Guilt or 0
     Attacker.Guilt = Attacker.Guilt < 4 and 5 or Attacker.Guilt 

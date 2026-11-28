@@ -1,93 +1,155 @@
 
 if SERVER then
     util.AddNetworkString("bloody_decal_1")
+    util.AddNetworkString("hg_body_blood")
 
     return
 end
 
+-- Blood decals painted onto weapon / arm models.
+--
+-- The old implementation replaced a sub-material with a dynamic material that
+-- used a render target as its $detail texture. Two things made the whole
+-- model render flat white after a hit:
+--   * GetRenderTargetEx was called with CREATERENDERTARGETFLAGS_HDR and
+--     MATERIAL_RT_DEPTH_SHARED on an ARGB8888 target. On setups where that
+--     combination fails, the returned target is white, and a white $detail
+--     (blend mode 2) paints the entire model white.
+--   * the material names and render-target names were reused / grown on every
+--     hit, eventually colliding with a stale or failed material.
+-- The rewrite uses a plain LDR target with no depth, stable names per
+-- entity/material, validates every texture and skips the hands/sleeves that
+-- are baked into the TFA melee models.
 
 function ClearDecalToEnt(ent)
+	if not IsValid(ent) then return end
 	if ent.decalshuy then
-		ent:SetSubMaterial()
-		
+		-- restore only the submaterials we painted, SetSubMaterial() with no
+		-- index would also wipe skin/skin-group submaterials
+		for id, old in pairs(ent.decalshuy) do
+			ent:SetSubMaterial(id - 1, old or "")
+		end
+
 		ent.decalshuy = nil
 	end
 end
 
-local matRepl = Material("decals/decalsplash")
-local curmat
-local curmat2
-function AddDecalToEnt(ent, id, --[[optional]] entIndex, tex, clear, x, y, rot, size, alpha)
-	local subm = ent:GetSubMaterial(id - 1) != "" and ent:GetSubMaterial(id - 1) or ent:GetMaterials()[id]
-	if !subm then
-		print("Invalid submaterial entered for weapon "..tostring(Entity(entIndex)).."; change SWEP.bloodID to something else or remove it completely if you don't wanna bother.")
-			
-		return
+-- Materials that belong to the hands/arms baked into the weapon model. They
+-- are meant to be invisible; painting blood on them only makes them visible.
+local HIDDEN_SUBMATS = {
+	["studio"] = true,
+	["sleeves"] = true,
+	["hands_color"] = true,
+	["arms"] = true,
+	["hands"] = true,
+	-- flashlight attachments on the dropped w_ models (missing w_ textures)
+	["w_item_maglite_d"] = true,
+	["w_item_maglite_on_d"] = true,
+}
+
+local function IsHiddenHandMaterial(name)
+	if not name then return false end
+	local file = string.lower(name)
+	file = string.match(file, "([^/\\]+)$") or file
+	file = string.gsub(file, "%.vmt$", "")
+	return HIDDEN_SUBMATS[file] == true
+end
+
+-- Real blood textures. `decals/decalsplash` is a WHITE water splash (it uses
+-- decals/extinguish1) - using it painted the weapon white. `decals/blood1`
+-- only exists as a .vtf with no .vmt. effects/blooddrop is stock HL2 blood.
+local BLOOD_TEXTURES = {
+	"effects/blooddrop",
+	"effects/bloodstream",
+	"zbattle/blood",
+	"effects/blood_core",
+}
+
+local function GetValidBloodTexture()
+	for _, name in ipairs(BLOOD_TEXTURES) do
+		local m = Material(name)
+		if m and not m:IsError() then return m end
 	end
+end
 
-	local mata = Material(subm)
-	if !IsValid(ent) then return end
-	if !mata then return end
-	
+local matRepl = GetValidBloodTexture()
+
+-- Paints a blood splash into the target's sub-material `id`.
+-- `entIndex` is the weapon's entity index for clientside models (they are -1).
+function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
+	if not IsValid(ent) then return end
+
+	local materials = ent:GetMaterials()
+	if not materials or not materials[id] then return end
+
+	local submaterial = ent:GetSubMaterial(id - 1)
+	if submaterial == "" then submaterial = materials[id] end
+	if not submaterial then return end
+
+	-- never paint the hidden hands/arms/sleeves
+	if IsHiddenHandMaterial(submaterial) or IsHiddenHandMaterial(materials[id]) then return end
+
+	local source = Material(submaterial)
+	if not source or source:IsError() then return end
+
+	local basetexture = source:GetTexture("$basetexture")
+	if not basetexture then return end
+
+	local blood = tex or matRepl
+	if not blood or blood:IsError() then return end
+
 	ent.decalshuy = ent.decalshuy or {}
-	local firstime = !ent.decalshuy[id]
+	local firstTime = not ent.decalshuy[id]
 
-	local tabla = mata:GetKeyValues()
-	
-	-- you should set up entIndex for CSModels since their entIndex is -1
-	local mat = CreateMaterial(mata:GetName()..(entIndex or ent:EntIndex()).."228", mata:GetShader(), {})
-	
-	--[[for i, val in pairs(tabla) do
-		if type(val) == "ITexture" then
-			mat:SetTexture(i, val)
-		end
-	end--]]
-	
-	local basetexture = mata:GetTexture("$basetexture")
-	if !basetexture then return end
+	local splashSize = size or 512
+	local key = "hg_blood_" .. tostring(entIndex or ent:EntIndex()) .. "_" .. tostring(id)
 
-	local oldbasetex = basetexture:GetName()
-	
+	-- stable material and render target names: the old code appended the
+	-- previous dynamic material's name on every hit and eventually collided
+	local mat = CreateMaterial(key, source:GetShader(), {})
 	mat:SetTexture("$basetexture", basetexture)
+	-- Keep the model's own lighting/vertex-colour behaviour. Without
+	-- $model/$vertexcolor a player/weapon material can render as a black
+	-- silhouette even though the base texture is supplied.
+	local srcModel = source:GetInt("$model")
+	if srcModel and srcModel ~= 0 then mat:SetInt("$model", srcModel) end
+	local srcVC = source:GetInt("$vertexcolor")
+	if srcVC and srcVC ~= 0 then mat:SetInt("$vertexcolor", srcVC) end
+	local srcVA = source:GetInt("$vertexalpha")
+	if srcVA and srcVA ~= 0 then mat:SetInt("$vertexalpha", srcVA) end
+	local bump = source:GetTexture("$bumpmap")
+	if bump then mat:SetTexture("$bumpmap", bump) end
 
-	local name = mat:GetName()
-	local olddetail = mata:GetTexture("$detail")
-	local sizew = basetexture:Width()
-	local sizeh = basetexture:Height()
-	local size = size or 512
-	local scale = 1
+	local rt = GetRenderTargetEx(
+		"hg_blood_rt_" .. key,
+		splashSize, splashSize,
+		RT_SIZE_OFFSCREEN,
+		MATERIAL_RT_DEPTH_NONE,
+		0, 0,
+		IMAGE_FORMAT_ARGB8888
+	)
 
-	local tex = tex or matRepl
-	
-	local rt = GetRenderTargetEx("vms_rt_"..util.CRC(name), size, size, RT_SIZE_OFFSCREEN, MATERIAL_RT_DEPTH_SHARED, 0, CREATERENDERTARGETFLAGS_HDR, IMAGE_FORMAT_ARGB8888)
+	-- a failed target is exactly what turned the model white; skip the decal
+	if not rt or (rt.IsError and rt:IsError()) then return end
 
 	render.PushRenderTarget(rt)
 
-	--if olddetail and olddetail != rt and olddetail:GetName() != rt:GetName() then
-	if clear or firstime then
-		render.Clear(0, 0, 0, 0, true)
+	if clear or firstTime then
+		-- White, not transparent black: the detail pass multiplies, so a
+		-- black background multiplied the whole model to black. White keeps
+		-- the original texture and only the blood pixels darken it.
+		render.Clear(255, 255, 255, 255, true)
 	end
-	--end
 
-	local x, y = x or math.random(0, size), y or math.random(0, size)
-	local rot = rot or math.Rand(-180, 180)
-	
+	local px = x or math.random(0, splashSize)
+	local py = y or math.random(0, splashSize)
+	local r = rot or math.Rand(-180, 180)
+	local scale = math.Clamp(math.random(), 0.5, 1)
+
 	cam.Start2D()
-		--if (clear or firstime) and olddetail:GetName() != "error" then
-			--[[render.SuppressEngineLighting(true)
-			render.ResetModelLighting( 1, 1, 1 )
-			surface.SetDrawColor( 255, 255, 255, 1 )
-			surface.SetMaterial( mata )
-			--surface.SetTexture(surface.GetTextureID(mata:GetTexture("$basetexture"):GetName()))
-			surface.DrawTexturedRect( 0, 0, sizew, sizeh)
-			render.SuppressEngineLighting(false)--]]
-		--end
-
-		surface.SetDrawColor( 255, 255, 255, alpha or math.random(100, 255) )
-		surface.SetMaterial( tex )
-		--surface.SetTexture(surface.GetTextureID("zbattle/blood"))
-		local rand = math.Clamp(math.random(), 0.5, 1)
-		surface.DrawTexturedRectRotated(x, y, size * rand, size * rand, rot)
+		surface.SetDrawColor(255, 255, 255, alpha or math.random(100, 255))
+		surface.SetMaterial(blood)
+		surface.DrawTexturedRectRotated(px, py, splashSize * scale, splashSize * scale, r)
 	cam.End2D()
 
 	render.PopRenderTarget()
@@ -95,74 +157,55 @@ function AddDecalToEnt(ent, id, --[[optional]] entIndex, tex, clear, x, y, rot, 
 	mat:SetTexture("$detail", rt)
 	mat:SetFloat("$detailscale", 1)
 	mat:SetFloat("$detailblendfactor", 1)
-	mat:SetInt("$detailblendmode", 2)
+	mat:SetInt("$detailblendmode", 0) -- multiply; white background leaves the base texture untouched
 
-	curmat = mat
-	curmat2 = mata
+	-- remember the real original only once; later hits would otherwise save
+	-- our own dynamic material and restore it instead of the model material
+	if not ent.decalshuy[id] then
+		ent.decalshuy[id] = ent:GetSubMaterial(id - 1)
+	end
 
-	ent.decalshuy[id] = ent:GetSubMaterial(id - 1)
-	ent:SetSubMaterial(id - 1, "!"..mat:GetName())
-	--print(ent:GetSubMaterial(id - 1), 1, "!"..mat:GetName(), 2)
+	ent:SetSubMaterial(id - 1, "!" .. mat:GetName())
 end
 
 function AddDecalToEnt2(ent, entIndex, tex, clear, x, y, rot, size, alpha) -- adds to all submats
-	for id, val in ipairs(ent:GetMaterials()) do
+	if not IsValid(ent) then return end
+	for id in ipairs(ent:GetMaterials() or {}) do
 		AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
 	end
 end
 
-local matBlood = Material("zbattle/blood")
 net.Receive("bloody_decal_1", function()
-	local self = net.ReadEntity()
+	-- Model-material weapon decals are disabled: they turned melee weapons
+	-- into black silhouettes. Consume the old message without painting.
+	net.ReadEntity()
+end)
 
-	if IsValid(self) then
-		local mdl = self.worldModel2
-		mdl = IsValid(mdl) and mdl or self.worldModel
-		mdl = IsValid(mdl) and mdl or self.NPCworldModel
-		mdl = IsValid(mdl) and mdl or self
-		
-		if self.bloodID then
-			AddDecalToEnt(mdl, self.bloodID, self:EntIndex(), matBlood, false, nil, nil, nil, nil, self.DamageType != DMG_SLASH and 100)
-		else
-			AddDecalToEnt2(mdl, self:EntIndex(), matBlood, false, nil, nil, nil, nil, self.DamageType != DMG_SLASH and 100)
+-- Body-material blood decals were removed: the render-target detail material
+-- was turning player/ragdoll materials black on death. Wounds still bleed and
+-- spawn blood particles, and weapons keep their own decal path.
+
+-- A painted player keeps the same entity across respawns; clear the body
+-- blood when they spawn again.
+hook.Add("Player Spawn", "hg_body_blood_clear", function(ply)
+	if IsValid(ply) then ClearDecalToEnt(ply) end
+end)
+
+hook.Add("PlayerDeath", "hg_body_blood_clear", function(ply)
+	if IsValid(ply) then ClearDecalToEnt(ply) end
+end)
+
+-- Model-material weapon decals are disabled, but weapons painted earlier in
+-- this session can still be black. Restore their original materials.
+timer.Create("hg_clear_weapon_blood", 1, 0, function()
+	for _, ply in ipairs(player.GetAll()) do
+		for _, wep in ipairs(ply:GetWeapons()) do
+			for _, key in ipairs({ "worldModel", "worldModel2", "NPCworldModel" }) do
+				local mdl = wep[key]
+				if IsValid(mdl) and mdl.decalshuy then
+					ClearDecalToEnt(mdl)
+				end
+			end
 		end
 	end
 end)
-
---[[
-local wep = Entity(1):GetActiveWeapon()
-local wm = wep.worldModel2--wep:GetWM()
---"effects/droplets/drop3_1"
-AddDecalToEnt2(wm, wep:EntIndex(), Material("zbattle/blood"), false)--"decals/blood1", true)
---]]
---AddDecalToEnt2(Entity(1), Entity(1):EntIndex(), Material("zbattle/blood"), false)
-
--- local matat = Material("models/weapons/m4a1/weapon_m4a1_dm")
--- local white = Material("vgui/white")
--- hook.Add("HUDPaint", "testBlood", function()
--- 	do return end
--- 	if !curmat then return end
--- 	--render.SuppressEngineLighting(true)
--- 	--render.SetLightingMode(2)
--- 	--render.SetAmbientLight( 255, 255, 255 )
--- 	--render.ResetModelLighting( 1, 0, 0 )
--- 	print(surface.GetTextureID(curmat:GetTexture("$detail"):GetName()))
--- 	render.SetLightmapTexture(white:GetTexture("$basetexture"))
--- 	surface.SetTexture(surface.GetTextureID(curmat2:GetName()))
--- 	surface.SetDrawColor(255,255,255,255)
--- 	surface.DrawTexturedRect(0,0,255,255)
--- 	surface.SetMaterial(curmat)
--- 	surface.SetDrawColor(255,255,255,255)
--- 	surface.DrawTexturedRect(255,0,255,255)
--- 	surface.SetTexture(surface.GetTextureID(matat:GetName()))
--- 	surface.SetDrawColor(255,255,255,255)
--- 	surface.DrawTexturedRect(255+255,0,255,255)
--- 	surface.SetMaterial(matat)
--- 	surface.SetDrawColor(255,255,255,255)
--- 	surface.DrawTexturedRect(255+255+255,0,255,255)
--- 	--[[surface.SetTexture(surface.GetTextureID(curmat:GetTexture("$detail"):GetName()))
--- 	surface.SetDrawColor(255,255,255,255)
--- 	surface.DrawTexturedRect(255+255+255+255,0,255,255)--]]
--- 	--render.SetLightingMode(0)
--- 	--render.SuppressEngineLighting(false)
--- end)

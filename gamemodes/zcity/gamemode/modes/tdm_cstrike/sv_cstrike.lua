@@ -13,17 +13,7 @@ MODE.ForBigMaps = false -- if it can launch, then it doesn't really matter
 MODE.CooldownRounds = 5 -- 5 rounds of cs, 5 rounds without cs (at least 5)
 
 function MODE:ChanceFunction(info)
-    if info.rounds then
-        for i = #info.rounds, #info.rounds - self.CooldownRounds + 1, -1 do
-            if info.rounds[i] == self.name then
-                return 0
-            else
-                continue
-            end
-        end
-    end
-
-    return zb.ModesChances["cstrike"] or self.Chance
+    return 0 -- excluded from the automatic mode queue
 end
 
 util.AddNetworkString("CS_Intermission")
@@ -35,14 +25,8 @@ function MODE:DontKillPlayer(ply)
 end
 
 function MODE:CanLaunch()
-	local points = zb.GetMapPoints( "HMCD_TDM_T" )
-	local points2 = zb.GetMapPoints( "HMCD_TDM_CT" )
-	local points3 = zb.GetMapPoints( "BOMB_ZONE_A" )
-	local points4 = zb.GetMapPoints( "BOMB_ZONE_B" )
-
-    local points5 = zb.GetMapPoints( "HOSTAGE_DELIVERY_ZONE" )
-
-    return (#points > 0) and (#points2 > 0) and (((#points3 > 1) or (#points4 > 1)) or (#points5 > 1))
+	-- Excluded from the automatic mode queue (admin can still force it).
+	return false
 end
 
 function MODE:OverrideBalance()--return true to keep alive players
@@ -173,7 +157,7 @@ COMMANDS.nextcsround = {
 }
 
 function MODE:CanLaunch()
-    return true
+    return false
 end
 
 function MODE:EndRound()

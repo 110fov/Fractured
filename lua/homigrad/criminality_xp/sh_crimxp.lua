@@ -61,7 +61,7 @@ CRIMXP.Loadouts = {
 		},
 		items = {
 			["weapon_mp-80"] = Unlock(2, true),
-			["weapon_tranquilizer"] = Unlock(5),
+			["weapon_tranquilizer"] = {points = 5, price = 4000, level = 5},
 			["weapon_p22"] = Unlock(6),
 			["weapon_taser"] = Unlock(6),
 			["weapon_buck200knife"] = Unlock(2, true),
@@ -70,6 +70,13 @@ CRIMXP.Loadouts = {
 			["weapon_adrenaline"] = Unlock(3),
 			["weapon_hg_shuriken"] = Unlock(1),
 			["weapon_hg_smokenade_tpik"] = Unlock(2),
+			["weapon_hg_beartrap"] = {points = 5, price = 5000, level = 5},
+			["weapon_hg_grenade_impact"] = {points = 7, price = 7000, level = 10},
+			["weapon_hg_throwingknife"] = {points = 2, price = 350},
+			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},
+			["weapon_medkit_sh"] = {points = 5, price = 5000, level = 5},
+			["weapon_hg_razor"] = Unlock(2, true),
+			["weapon_osapb"] = Unlock(3, true),
 			["weapon_traitor_ied"] = Unlock(5),
 			["weapon_traitor_ied_shitty"] = Unlock(2),
 			["weapon_traitor_poison1"] = Unlock(2),
@@ -109,6 +116,7 @@ CRIMXP.Loadouts = {
 			["weapon_vpo136"] = Unlock(12),
 			["weapon_mosin"] = Unlock(8),
 			["weapon_walkie_talkie"] = Unlock(1),
+			["weapon_radio"] = {points = 0, price = 0, free = true, level = 5},
 		},
 		addons = {
 			["hero_px4_silencer"] = Unlock(2),
@@ -241,9 +249,11 @@ do
 				if group == "skillsets" then
 					entry.requiredLevel = skillsetLevels[id] or 1
 				elseif entry.free then
-					entry.requiredLevel = 1
+					-- Free items normally unlock at level 1, but a free item can
+					-- still declare its own level gate (e.g. the hero radio).
+					entry.requiredLevel = entry.level or 1
 				else
-					entry.requiredLevel = levelByPoints[tonumber(entry.points)] or 1
+					entry.requiredLevel = entry.level or levelByPoints[tonumber(entry.points)] or 1
 				end
 			end
 		end
@@ -371,8 +381,11 @@ function CRIMXP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
 
 	local function allowed(id, entry)
 		if not entry then return false end
-		if entry.free then return true end
-		return isUnlocked ~= nil and isUnlocked(id) == true
+		-- A caller-supplied check may also level-gate free items (the hero
+		-- radio is free but requires level 5). Without a callback, free items
+		-- are always allowed, matching the old behavior.
+		if isUnlocked ~= nil then return isUnlocked(id) == true end
+		return entry.free == true
 	end
 
 	if config.skillsets and type(rawLoadout.skillset) == "string" then

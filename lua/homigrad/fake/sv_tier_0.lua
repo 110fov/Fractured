@@ -96,16 +96,65 @@ function hg.Ragdoll_Create(ply)
 	local ragdoll = ents.Create("prop_ragdoll")
 	duplicator.DoGeneric( ragdoll, Data )
 
+	-- Timestamp for systems that need to know how long this body has been a
+	-- ragdoll (mid-air dropkicks must not fire on the first collision after
+	-- entering ragdoll).
+	ragdoll.hgFakeStartTime = CurTime()
+
 	ragdoll:SetPos(ply:GetPos())
 	ragdoll:SetAngles(ply:GetAngles())
 	--ragdoll:SetVelocity(ply:GetVelocity())
 	ragdoll:SetModel(ply:GetModel())
-	ragdoll.CurAppearance = table.Copy(ply.CurAppearance)
+	ragdoll.CurAppearance = ply.CurAppearance and table.Copy(ply.CurAppearance) or nil
+
+	-- Duplicator copies the model but not the player's facemap/clothes
+	-- submaterials or bodygroups. Copy them so the face survives fake/death.
+	local mats = ply:GetMaterials() or {}
+	for i = 0, #mats - 1 do
+		local mat = ply:GetSubMaterial(i)
+		if mat and mat ~= "" then
+			ragdoll:SetSubMaterial(i, mat)
+		end
+	end
+
+	for k, v in ipairs(ply:GetBodyGroups() or {}) do
+		if v.name and v.submodels and #v.submodels > 0 then
+			ragdoll:SetBodygroup(k - 1, ply:GetBodygroup(k - 1))
+		end
+	end
 
 	local bodygroups = ply:GetBodyGroups()
 	ragdoll:SetCollisionGroup(COLLISION_GROUP_WEAPON)
 	ragdoll:Spawn()
 	ragdoll:Activate()
+
+	-- Carry existing amputation flags onto a newly spawned fake/death body;
+	-- these are what the client gore pass uses to keep missing limbs hidden.
+	for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
+		if ply:GetNWBool("HG_Amputated_" .. limb, false) then
+			ragdoll:SetNWBool("HG_Amputated_" .. limb, true)
+		end
+	end
+	if ply:GetNWBool("HG_HeadAmputated", false) then
+		ragdoll:SetNWBool("HG_HeadAmputated", true)
+		ragdoll:SetNWBool("HG_NoHead", true)
+	end
+	for _, limb in ipairs({ "lleg", "rleg" }) do
+		if ply:GetNWBool("HG_LegAmputated_" .. limb, false) then
+			ragdoll:SetNWBool("HG_LegAmputated_" .. limb, true)
+		end
+	end
+
+	-- Player appearance models often have no $surfaceprop (or inherit a
+	-- concrete/plastic one), so their ragdoll physics emits stock concrete
+	-- scrape/impact sounds when a fake body is dragged across the floor.
+	-- Silence the stock physics surface; the custom body impact/slide sounds
+	-- in sv_ragdoll_fall_sounds provide the actual player-body audio.
+	for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+		local phys = ragdoll:GetPhysicsObjectNum(i)
+		if IsValid(phys) then phys:SetMaterial("gmod_silent") end
+	end
+
 	ragdoll:AddEFlags(EFL_NO_DAMAGE_FORCES + EFL_DONTBLOCKLOS)
 	--ragdoll:AddFlags(FL_NOTARGET)
 	--ply:AddFlags(FL_NOTARGET)
@@ -118,9 +167,18 @@ function hg.Ragdoll_Create(ply)
 	bull.ply = ply
 	bull.rag = ragdoll
 	local eyeatt = ragdoll:GetAttachment(ragdoll:LookupAttachment("eyes"))
-	local bodyphy = ragdoll:GetPhysicsObjectNum(10)
-	if !bodyphy then return end
-	bull:SetPos(bodyphy:GetPos()+bodyphy:GetAngles():Right()*7)
+	-- Resolve the head physics object by bone name. Hardcoded index 10 breaks
+	-- on custom models with fewer/different physics objects, and returning here
+	-- after the ragdoll was spawned left hg.Fake hiding the player with no body.
+	local headBone = ragdoll:LookupBone("ValveBiped.Bip01_Head1")
+	local headPhysNum = headBone and ragdoll:TranslateBoneToPhysBone(headBone) or -1
+	local bodyphy = (headPhysNum and headPhysNum >= 0) and ragdoll:GetPhysicsObjectNum(headPhysNum) or nil
+	if not IsValid(bodyphy) then bodyphy = ragdoll:GetPhysicsObject() end
+	if IsValid(bodyphy) then
+		bull:SetPos(bodyphy:GetPos()+bodyphy:GetAngles():Right()*7)
+	else
+		bull:SetPos(ragdoll:GetPos())
+	end
 	--bull:SetPos( eyeatt.Pos + eyeatt.Ang:Up() * 3.5 )
 	bull:SetAngles( ragdoll:GetAngles() )
 	bull:SetMoveType(MOVETYPE_OBSERVER)
@@ -400,6 +458,21 @@ local function NET_Up(ply, send)
 	end
 end
 
+hook.Add("PlayerSpawn", "HG_ClearAmputationNW", function(ply)
+	-- FakeUp also calls Spawn(). Those spawns are flagged with OverrideSpawn
+	-- and must keep the current life's amputations. A real respawn starts a
+	-- fresh organism, so clear the visual flags as well.
+	if OverrideSpawn then return end
+	for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
+		ply:SetNWBool("HG_Amputated_" .. limb, false)
+	end
+	ply:SetNWBool("HG_HeadAmputated", false)
+	ply:SetNWBool("HG_NoHead", false)
+	for _, limb in ipairs({ "lleg", "rleg" }) do
+		ply:SetNWBool("HG_LegAmputated_" .. limb, false)
+	end
+end)
+
 hook.Add("PlayerSpawn", "Fake", function(ply)
 	ply:RemoveFlags(FL_NOTARGET)
 	ply:SetCollisionGroup(COLLISION_GROUP_PLAYER)
@@ -435,12 +508,20 @@ end)
 hg.ragdollFake = hg.ragdollFake or {}
 --local ragdollFake = hg.ragdollFake
 hook.Add("DoPlayerDeath", "Fake", function(ply)
+	-- Joining players/bots are killed on initial spawn to become spectators.
+	-- Do not drop a death ragdoll for that (bots would spawn as a corpse).
+	if ply.zc_joinkill then
+		ply.zc_joinkill = nil
+		return
+	end
+
 	local ragdoll = ply.FakeRagdoll
-	--if not IsValid(ragdoll) then return end
-	if (not ply.Removed) and not IsValid(ragdoll) then
+	-- Always leave a body, even if RemoveRag cleared a moment earlier. There
+	-- is no valid case where a player should die and vanish.
+	if not IsValid(ragdoll) then
 		ragdoll = Ragdoll_Create(ply)
 		ply.FakeRagdoll = ragdoll
-		NET_Fake(ragdoll, ply)
+		if IsValid(ragdoll) then NET_Fake(ragdoll, ply) end
 	end
 
 	if not IsValid(ragdoll) then return end
@@ -454,9 +535,19 @@ end)
 
 hook.Add("PostPlayerDeath", "Garbage", function(ply)
 	local ragdoll = HookGetRagdollEntity(ply)
-	if IsValid(ragdoll) then ragdoll:Remove() end
+	-- Never remove the body currently acting as this player's death ragdoll.
+	-- When the player was already faked, DoPlayerDeath reuses that ragdoll;
+	-- removing it here made the corpse disappear.
+	local deathRagdoll = ply:GetNWEntity("RagdollDeath", NULL)
+	if IsValid(ragdoll) and ragdoll ~= deathRagdoll then ragdoll:Remove() end
 
-	ply:SetNWEntity("FakeRagdoll", NULL)
+	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ply.FakeRagdoll) end
+
+	-- Keep the client link when the corpse is the old fake ragdoll; clearing
+	-- it stopped clients rendering the just-dead body.
+	if not (IsValid(deathRagdoll) and ply.FakeRagdoll == deathRagdoll) then
+		ply:SetNWEntity("FakeRagdoll", NULL)
+	end
 	--ply:SetNWEntity("RagdollDeath", ragdoll)
 
 	ply.FakeRagdoll = nil
@@ -472,7 +563,11 @@ local function RemoveRag(self, ply)
 	ply.FakeRagdoll = nil
 	ply.Removed = true
 	if ply:Alive() then ply:Kill() end
-	NET_Fake2(-1, ply)
+	-- DoPlayerDeath should have produced a corpse. Do not clear the client
+	-- link to it or the just-spawned body stops rendering.
+	if not IsValid(ply:GetNWEntity("RagdollDeath", NULL)) then
+		NET_Fake2(-1, ply)
+	end
 	ply.Removed = false
 end
 
@@ -536,12 +631,20 @@ function hg.ApplyPoses(ply)
 end
 
 function hg.Fake(ply, huyragdoll, no_freemove, force)
-	if not IsValid(ply) then return end
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
 	ply.switchingseat = nil
-	if ply:GetMoveType() == 0 then return end
+	if ply:GetMoveType() == 0 and not ply:IsBot() then return end
 	if ply.InVehicle and ply:InVehicle() and not force then return end
 	if not IsValid(huyragdoll) and (not IsValid(ply) or IsValid(ply.FakeRagdoll) or not (ply:IsPlayer() and ply:Alive())) then return end
 	local ragdoll = IsValid(huyragdoll) and huyragdoll or Ragdoll_Create(ply, true)
+
+	-- A fake body must damage the owner's organism, not a separate copy.
+	-- Without this, a faked player/bot becomes invulnerable while down and
+	-- their blood/pain never update (headshots look "unfazed").
+	if IsValid(ragdoll) and type(ply.organism) == "table" then
+		ragdoll.organism = ply.organism
+		ply.organism.owner = ply
+	end
 	
 	if IsValid(huyragdoll) then
 		ply:SetNWEntity("FakeRagdoll", ragdoll)
@@ -667,7 +770,8 @@ local tr = {
 
 hook.Add("Should Fake Up","speedhuy",function(ply)
 	if IsValid(ply.FakeRagdoll) then
-		if ply.FakeRagdoll:GetVelocity():Length() > 200 then return false end
+		-- A moving body may still be able to start the getup; the animation's
+		-- own void/stuck checks will cancel it if it slides somewhere unsafe.
 		if (ply.organism.stun - CurTime()) > 0 then return false end
 		if (ply.organism.lightstun - CurTime()) > 0 then return false end
 		if bit.band(ply.FakeRagdoll:GetFlags(),FL_DISSOLVING) == FL_DISSOLVING then return false end
@@ -690,10 +794,26 @@ hook.Add("CanControlFake","stunnednocontrol",function(ply,rag)
 end)
 
 local util_TraceLine = util.TraceLine
-function hg.FakeUp(ply, forced, instant)
+function hg.FakeUp(ply, forced, instant, noDuck)
 	local ragdoll = ply.FakeRagdoll
 	
 	if !IsValid(ragdoll) then return end
+
+	-- A hit during the getup animation puts the player back down. Do not allow
+	-- the toggle/instant fallback path to bypass that knockdown window.
+	if not forced and (ply.GetupKnockdownUntil or 0) > CurTime() then return false end
+
+	-- Bots never press the fake toggle key, so they used to skip the animated
+	-- getup entirely and pop straight to standing. Route their normal fake-up
+	-- through the same animator as players. The finish callback calls us again
+	-- with forced=true, which deliberately skips this branch.
+	if not forced and ply.IsBot and ply:IsBot() and hg.PlayGetupAnim
+		and not IsValid(ply.GetupAnim) and not ply.GetupRaising then
+		local ok, result = pcall(hg.PlayGetupAnim, ply, true)
+		if ok and result then return true end
+	end
+
+	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
 
 	if ragdoll.welds then
 		if ply:InVehicle() then
@@ -716,8 +836,17 @@ function hg.FakeUp(ply, forced, instant)
 
 	if ply:InVehicle() then forced = true end
 	//if ply:InVehicle() and ply:GetVehicle():WaterLevel() >= 3 then return end
+	if IsValid(ply.GetupAnim) then
+		if not forced then return false end
+		if hg.CancelGetup then hg.CancelGetup(ply) end
+	end
 	if not forced and (not IsValid(ply.FakeRagdoll) or not ply:Alive() or hook_Run("Should Fake Up", ply) ~= nil) then return false end
 	ply.fakecd = CurTime() + 2
+
+	-- Give the client a reliable window for blending the final ragdoll pose
+	-- into the standing player. Relying only on ragdoll-index changes missed
+	-- some fake exits and produced a one-frame pop.
+	if ply.SetNWFloat then ply:SetNWFloat("GetupBlend", CurTime() + 0.5) end
 
 	if ply:InVehicle() then
 		return
@@ -737,12 +866,14 @@ function hg.FakeUp(ply, forced, instant)
 	ply:SetNWEntity("FakeRagdollOld", ragdoll)
 	ply.FakeRagdoll = nil
 	
-	ply:ConCommand("+duck")
-	timer.Simple(0.5,function()
-		if IsValid(ply) then
-			ply:ConCommand("-duck")
-		end
-	end)
+	if not noDuck then
+		ply:ConCommand("+duck")
+		timer.Simple(0.5,function()
+			if IsValid(ply) then
+				ply:ConCommand("-duck")
+			end
+		end)
+	end
 
 	if IsValid(ragdoll) and ragdoll:IsOnFire() then
 		timer.Simple(0.1,function()
@@ -765,7 +896,21 @@ function hg.FakeUp(ply, forced, instant)
 		ragdoll.welds = nil
 	end
 
+	ply.hg_fake_exiting = true
 	OverrideSpawn = true
+	-- A Lua error anywhere in the spawn block below must not leave the global
+	-- spawn override set forever: every later PlayerSpawn hook checks it, so
+	-- players would stop spawning in every mode. The token makes the watchdog
+	-- harmless if a newer getup starts and replaces the override.
+	local spawnOverrideToken = {}
+	OverrideSpawnToken = spawnOverrideToken
+	timer.Simple(2, function()
+		if OverrideSpawn and OverrideSpawnToken == spawnOverrideToken then
+			OverrideSpawn = nil
+			OverrideSpawnToken = nil
+		end
+	end)
+
 	local hp, armor = ply:Health(), ply:Armor()
 	local ang, wep = ply:EyeAngles(), ply:GetActiveWeapon()
 	hg.OverrideSpawn(ply)
@@ -778,6 +923,26 @@ function hg.FakeUp(ply, forced, instant)
 	ply:SetHealth(hp)
 	ply:SetArmor(armor)
 	ply:SetEyeAngles(ang)
+	if IsValid(ragdoll) then
+		-- Match the body yaw to the final animation frame instead of letting
+		-- Spawn reset it and snapping the model around during the handoff.
+		-- The ragdoll's entity angles stay at the pose it was created in, so
+		-- use the pelvis bone (which SnapToGhost just refreshed) for the
+		-- getup handoff. Otherwise the player snaps back to the old lying yaw.
+		local pelvisBone = ragdoll.LookupBone and ragdoll:LookupBone("ValveBiped.Bip01_Pelvis")
+		local pelvisMatrix = pelvisBone and pelvisBone >= 0 and ragdoll:GetBoneMatrix(pelvisBone)
+		local yaw = ragdoll:GetAngles().yaw
+		-- Only trust the pelvis yaw once the body is actually upright. A
+		-- lying ragdoll's pelvis matrix points sideways and would rotate a
+		-- normal instant fake-up the wrong way.
+		if pelvisMatrix then
+			local pelvisPos = pelvisMatrix:GetTranslation()
+			if pelvisPos.z > ragdoll:GetPos().z + 20 then
+				yaw = pelvisMatrix:GetAngles().yaw
+			end
+		end
+		ply:SetAngles(Angle(0, yaw, 0))
+	end
 	if IsValid(wep) then ply:SelectWeapon(wep:GetClass()) else ply:SelectWeapon("weapon_hands_sh") end
 	
 	if IsValid(ragdoll) and ragdoll.rope_attach then
@@ -786,6 +951,10 @@ function hg.FakeUp(ply, forced, instant)
 	end
 
 	OverrideSpawn = nil
+	OverrideSpawnToken = nil
+	timer.Simple(1, function()
+		if IsValid(ply) then ply.hg_fake_exiting = nil end
+	end)
 
 	if IsValid(ragdoll) then
 		local phys = ragdoll:GetPhysicsObject()
@@ -1184,22 +1353,27 @@ hook.Add("Move","PushAwayRagdolls",function(ply, mv)
 end)]]
 
 local mRandom = math.random
-hook.Add("Ragdoll Collide", "FallSounds", function(rag, data)
-	if not IsValid(rag) then return end
-	if not data.HitEntity:IsWorld() then return end
-	if data.OurOldVelocity:LengthSqr() < 165000 or (rag.NextSND or 0) > data.DeltaTime then return end
-	rag:EmitSound("player/falling_foley/fall_foley"..mRandom(13)..".wav", 60, mRandom(95, 115), 1, CHAN_AUTO)
-	if mRandom(3) == 2 then
-		rag:EmitSound("physics/flesh/flesh_impact_hard"..mRandom(6)..".wav", 55, mRandom(85, 105), 1, CHAN_AUTO)
+
+-- Resolve optional stock sounds once at load instead of checking inside a
+-- collision hook. The lovely_ragdoll_sounds pack supplies flesh hard1-2.
+local function CollectSounds(prefix, first, last)
+	local out = {}
+	for i = first, last do
+		local path = prefix .. i .. ".wav"
+		if file.Exists("sound/" .. path, "GAME") then out[#out + 1] = path end
 	end
+	return out
+end
 
-	--[[local ply = rag:GetNWEntity("ply")
-	if IsValid(ply) and ply:Alive() and not ply.organism.otrub then
-		local mul = math.Clamp(data.OurOldVelocity:LengthSqr() / 240000, 0.25, 1.2)
-		ply:ViewPunch(AngleRand(-20 * mul, 20 * mul))
-	end]]
+local FALL_FOLEY = CollectSounds("player/falling_foley/fall_foley", 1, 13)
+local FLESH_HARD = CollectSounds("physics/flesh/flesh_impact_hard", 1, 2)
 
-	rag.NextSND = data.DeltaTime + 1
+hook.Add("Ragdoll Collide", "FallSounds", function(rag, data)
+	-- Obsolete duplicate of sv_ragdoll_fall_sounds.lua. This old hook played
+	-- fall_foley/flesh_impact at volume 1 on EVERY player ragdoll collision,
+	-- doubling the new body audio and producing the loud thud/rustle. The
+	-- dedicated fall-sound module now owns all body impacts.
+	return
 end)
 
 local hg_shitty_fake = CreateConVar("hg_shitty_fake", "1", FCVAR_ARCHIVE + FCVAR_NOTIFY, "enable shitty fake", 0, 1)
@@ -1207,3 +1381,5 @@ SetGlobalBool("hg_shitty_fake", hg_shitty_fake:GetBool())
 cvars.AddChangeCallback("hg_shitty_fake", function(convar_name, value_old, value_new)
 	SetGlobalBool("hg_shitty_fake", hg_shitty_fake:GetBool())
 end)
+
+print("[fake] sv_tier_0 v2 loaded (fake/getup functions available)")

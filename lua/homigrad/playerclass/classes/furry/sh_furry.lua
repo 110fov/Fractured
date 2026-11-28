@@ -82,6 +82,7 @@ CLASS.NoGloves = true
 local col1 = Color(121, 97, 217)
 
 function CLASS.On(self, data)
+	data = data or {}
 	if SERVER then
 		if eightbit and eightbit.EnableEffect and self.UserID then
             eightbit.EnableEffect(self:UserID(), eightbit.EFF_PROOT)
@@ -116,7 +117,7 @@ function CLASS.On(self, data)
 			self.armors["head"] = "protovisor"
 			self:SyncArmor()
 
-			zb.GiveRole(self, "Specimen", col1)
+			if zb and zb.GiveRole then zb.GiveRole(self, "Specimen", col1) end
 		else
 			hg.furcrack = {}
 		end
