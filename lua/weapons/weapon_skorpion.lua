@@ -8,7 +8,7 @@ SWEP.Category = "Weapons - Machine-Pistols"
 SWEP.Slot = 2
 SWEP.SlotPos = 10
 SWEP.ViewModel = ""
-SWEP.WorldModel = "models/weapons/w_smg_mac10.mdl"
+SWEP.WorldModel = "models/weapons/w_smg1.mdl"
 SWEP.WorldModelFake = "models/weapons/tfa_cod/mwr/c_vz61.mdl"
 
 SWEP.FakePos = Vector(-19.5, 2.969, 9.2)
