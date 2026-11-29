@@ -62,17 +62,32 @@ local function ParseLoadoutString(dataStr)
 	return loadout
 end
 
-local DefaultTraitorLoadout = {
+local function LoadoutStringFor(ply, roleId, convarName)
+	if MODE.GetSyncedLoadout then
+		local synced = MODE.GetSyncedLoadout(ply, roleId)
+		if synced and synced ~= "" then
+			return synced
+		end
+	end
+
+	return ply:GetInfo(convarName)
+end
+
+local LegacyTraitorLoadout = {
 	skillset = "none",
 	weapons = {
-		"weapon_mp-80",
-		"weapon_buck200knife"
-	}
-}
-
-local DefaultHeroLoadout = {
-	weapons = {
-		"weapon_px4beretta"
+		"weapon_p22",
+		"weapon_p22_silencer",
+		"weapon_buck200knife",
+		"weapon_hg_rgd_tpik",
+		"weapon_adrenaline",
+		"weapon_hg_shuriken",
+		"weapon_hg_smokenade_tpik",
+		"weapon_traitor_ied",
+		"weapon_traitor_poison1",
+		"weapon_traitor_suit",
+		"weapon_hg_jam",
+		"weapon_walkie_talkie"
 	}
 }
 
@@ -82,20 +97,14 @@ local TraitorSkillsetSubRoles = {
 	["chemist"] = "traitor_chemist",
 }
 
-local function SanitizePlayerLoadout(ply, roleId, loadout)
-	if CRIMXP and CRIMXP.SanitizeForPlayer then return CRIMXP.SanitizeForPlayer(ply, roleId, loadout) end
-	if CRIMXP and CRIMXP.SanitizeLoadout then return CRIMXP.SanitizeLoadout(roleId, loadout) end
-	return {weapons = {}}
-end
-
 local function ApplyTraitorLoadout(ply)
-	local loadout = SanitizePlayerLoadout(ply, "traitor", ParseLoadoutString(ply:GetInfo("hmcd_traitor_loadout")))
-	if loadout.skillset == "none" and #loadout.weapons == 0 then
-		loadout = SanitizePlayerLoadout(ply, "traitor", DefaultTraitorLoadout)
-	end
+	local loadout = ParseLoadoutString(LoadoutStringFor(ply, "traitor", "hmcd_traitor_loadout"))
+	local weaponsEmpty = not istable(loadout.weapons) or #loadout.weapons == 0
+	if (not loadout.skillset and weaponsEmpty) or (loadout.skillset == "none" and weaponsEmpty) then loadout = LegacyTraitorLoadout end
 
 	local skillset = loadout.skillset or "none"
 	local weaponsList = loadout.weapons or {}
+	ply.HG_DamnedSkillset = (skillset == "damned")
 	ply.SubRole = TraitorSkillsetSubRoles[skillset] or ply.SubRole
 
 	ply.organism.stamina.max = 220
@@ -149,7 +158,7 @@ local function ApplyTraitorLoadout(ply)
 end
 
 local function ApplyHeroLoadout(ply)
-	local loadout = SanitizePlayerLoadout(ply, "hero", ParseLoadoutString(ply:GetInfo("hmcd_hero_loadout")))
+	local loadout = ParseLoadoutString(LoadoutStringFor(ply, "hero", "hmcd_hero_loadout"))
 	local weaponsList = istable(loadout.weapons) and loadout.weapons or {}
 	local selectedWeapon = "weapon_px4beretta"
 
@@ -158,12 +167,6 @@ local function ApplyHeroLoadout(ply)
 			selectedWeapon = weaponId
 			break
 		end
-	end
-
-	if not HeroWeaponData[selectedWeapon] then
-		loadout = SanitizePlayerLoadout(ply, "hero", DefaultHeroLoadout)
-		weaponsList = loadout.weapons or {}
-		selectedWeapon = "weapon_px4beretta"
 	end
 
 	ply.organism.recoilmul = 1
@@ -192,6 +195,18 @@ local function ApplyHeroLoadout(ply)
 	local attachments = {}
 
 	for _, weaponId in ipairs(weaponsList) do
+		if weaponId == "weapon_radio" then
+			local requiredLevel = 5
+			if CRIMXP and CRIMXP.GetRequiredLevel then
+				requiredLevel = math.max(tonumber(CRIMXP.GetRequiredLevel("weapon_radio", "hero")) or 0, 5)
+			end
+			local level = ply.GetCrimeLevel and ply:GetCrimeLevel() or 1
+			if level >= requiredLevel then
+				ply:Give("weapon_radio")
+			end
+			continue
+		end
+
 		if weaponId == "weapon_walkie_talkie" then
 			ply:Give("weapon_walkie_talkie")
 			continue
@@ -250,7 +265,7 @@ MODE.SubRoles = {
 	["traitor_custom"] = {
 		Name = "Loadout",
 		Description = [[You are the custom traitor.
-Your abilities and loadout are based on your unlocked items and selected skillset.]],
+Your abilities and loadout are based on your selected preset or loadout.]],
 		Objective = "Use your loadout to murder everyone here.",
 		SpawnFunction = function(ply)
 			ApplyTraitorLoadout(ply)
@@ -529,6 +544,18 @@ MODE.Professions = {
 			--; It's a bad practice to give professions any weapons or tools
 		end,
 	},
+	["cupcake"] = {
+		Name = "Cupcake Connoisseur",
+		SpawnFunction = function(ply)
+			--; Body/name/effects are applied after the normal spawn pass.
+		end,
+	},
+	["niko"] = {
+		Name = "Niko",
+		SpawnFunction = function(ply)
+			--; Name / karma immunity / brain damage come from homigrad/special_spawns.
+		end,
+	},
 }
 --//
 
@@ -544,6 +571,12 @@ MODE.RoleChooseRoundTypes = {
 		TraitorDefaultRole = "traitor_custom",
 		Traitor = {
 			["traitor_custom"] = true,
+			["traitor_default"] = true,
+			["traitor_infiltrator"] = true,
+			["traitor_chemist"] = true,
+			["traitor_assasin"] = true,
+			--; ОБЪЕДЕНИТЬ ХИМИКА И ДИВЕРСАНТА!!! наверное
+			-- ["traitor_demoman"] = true,
 		},
 		Professions = {
 			["doctor"] = {
@@ -567,6 +600,11 @@ MODE.RoleChooseRoundTypes = {
 		TraitorDefaultRole = "traitor_custom",
 		Traitor = {
 			["traitor_custom"] = true,
+			["traitor_default_soe"] = true,
+			["traitor_infiltrator_soe"] = true,
+			-- ["traitor_chemist_soe"] = true,
+			["traitor_assasin_soe"] = true,
+			-- ["traitor_demoman_soe"] = true,
 		},
 		Professions = {
 			["doctor"] = {
@@ -622,6 +660,11 @@ MODE.Roles.standard = {
 	},
 }
 
+MODE.Roles.fragile = table.Copy(MODE.Roles.standard)
+MODE.Roles.fragile.traitor.objective = "You are fragile, so is everyone else. Kill them all."
+MODE.Roles.fragile.gunner.objective = "You have a fragile body but a strong heart. Protect everyone."
+MODE.Roles.fragile.innocent.objective = "You are fragile. Even a simple trip can be fatal."
+
 MODE.Roles.wildwest = {
 	traitor = {
 		objective = "You've been preparing for this for a long time. Kill everyone.",
@@ -657,6 +700,40 @@ MODE.Roles.gunfreezone = {
 	},
 }
 
+MODE.Roles.deception = {
+	traitor = {
+		name = "Innocent",
+		color = Color(0,120,190)
+	},
+
+	gunner = {
+		name = "Innocent",
+		color = Color(0,120,190)
+	},
+
+	innocent = {
+		name = "Innocent",
+		color = Color(0,120,190)
+	},
+}
+
+MODE.Roles.suicidelunatic = {
+	traitor = {
+		objective = "You've been preparing for this for a long time. Kill everyone.",
+		name = "Murderer",
+		color = Color(190,0,0)
+	},
+
+	gunner = {
+		name = "Bystander",
+		color = Color(158,0,190)
+	},
+
+	innocent = {
+		name = "Bystander",
+		color = Color(0,120,190)
+	},
+}
 MODE.Roles.supermario = {
 	traitor = {
 		objective = "You're the evil Mario! Jump around and take down everyone.",

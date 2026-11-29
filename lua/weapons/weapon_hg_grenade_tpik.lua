@@ -617,6 +617,7 @@ function SWEP:PlaceTrap()
 		ent:SetOwner(self.lastOwner)
 		
 		ent.cons2 = constraint.Weld(ent,tr.Entity,0,tr.PhysicsBone or 0, 200, true, false)
+		ent.isTrap = true
 		
 		self.Trap = ent
 		

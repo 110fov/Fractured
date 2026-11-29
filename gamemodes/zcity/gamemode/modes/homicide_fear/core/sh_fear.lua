@@ -26,16 +26,30 @@ function MODE:AddEvent(tEvent)
 end
 
 function MODE:StartEvent(name, ply)
-	local userID = ply:UserID()
+	if not IsValid(ply) then return false end
 
-	if MODE.StartedEvents[userID] != nil and MODE.StartedEvents[userID].IsActive and MODE.StartedEvents[userID]:IsActive(ply) then return end
+	local userID = ply:UserID()
+	local event = MODE.Events[name]
+	if not event then return false end
+
+	if MODE.StartedEvents[userID] != nil and MODE.StartedEvents[userID].IsActive and MODE.StartedEvents[userID]:IsActive(ply) then return false end
 	
-	MODE.StartedEvents[userID] = table.Copy(MODE.Events[name])
-	MODE.StartedEvents[userID]:StartScare(ply)
+	MODE.StartedEvents[userID] = table.Copy(event)
+
+	if not MODE.StartedEvents[userID]:StartScare(ply) then
+		MODE.StartedEvents[userID] = nil
+		return false
+	end
+
 	hook.Add("Think","ScareThatGuy"..userID,function()
 		if not IsValid(ply) or not ply:Alive() then MODE:StopEvent(userID) return end
 		MODE:DoEventThink(ply)
 	end)
+
+	-- The fractured event timer uses this return value to know the sighting
+	-- really started (and only then burns the player's cooldown). Returning
+	-- nothing made every successful event look like a failure.
+	return true
 end
 
 function MODE:DoEventThink(ply)

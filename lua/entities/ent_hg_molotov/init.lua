@@ -51,12 +51,46 @@ function ENT:OnTakeDamage(dmginfo)
 	end
 end
 
+function ENT:Arm(time, vel)
+	if self.Exploded then return end
+
+	self.Armed = true
+	self.timer = time or CurTime()
+	self.Velocity = (isvector(vel) and vel)
+		or (IsValid(self:GetPhysicsObject()) and self:GetPhysicsObject():GetVelocity())
+		or vector_origin
+
+	if IsValid(self.cons2) then self.cons2:Remove() end
+	if IsValid(self.cons) then self.cons:Remove() end
+	if IsValid(self.ent2) then self.ent2:Remove() end
+	self.cons2 = nil
+	self.cons = nil
+	self.ent2 = nil
+end
+
 function ENT:Think()
-	if self:GetPhysicsObject():GetVelocity():Length() < 50 or self:WaterLevel() > 0 and not self.Exploded then
+	if self.Exploded then return end
+
+	-- A welded, unarmed molotov is a placed trap. Do not turn it back into a
+	-- weapon while the player is running the tripwire out to its anchor.
+	if self.isTrap and not self.Armed then return end
+	if IsValid(self.cons2) then return end
+
+	if self.Armed then
+		if self.timer and CurTime() - self.timer > (self.timeToBoom or 4) then
+			self:Detonate()
+		end
+		return
+	end
+
+	local phys = self:GetPhysicsObject()
+	if not IsValid(phys) then return end
+
+	if phys:GetVelocity():Length() < 50 or self:WaterLevel() > 0 and not self.Exploded then
 		local ent = ents.Create("weapon_hg_molotov_tpik")
 		ent:SetPos(self:GetPos())
 		ent:SetAngles(self:GetAngles())
-		ent:SetVelocity(self:GetPhysicsObject():GetVelocity())
+		ent:SetVelocity(phys:GetVelocity())
 		ent.init = true
 		ent:Spawn()
 		
@@ -74,6 +108,7 @@ end
 function ENT:Detonate()
 	if self.Exploded then return end
 	self.Exploded = true
+	self.Velocity = self.Velocity or vector_origin
 	local SelfPos, Owner = self:LocalToWorld(self:OBBCenter()), self:GetOwner() or self
 	--local Boom = ents.Create("env_explosion")
 	--Boom:SetPos(SelfPos)

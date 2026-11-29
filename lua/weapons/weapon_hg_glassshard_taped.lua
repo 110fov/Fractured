@@ -98,19 +98,10 @@ function SWEP:CustomAttack2()
     ent.DamageType = self.DamageType
     ent.AttackHitFlesh = "snd_jack_hmcd_knifestab.wav"
 	ent.AttackHit = "snd_jack_hmcd_knifehit.wav"
-    ent.shouldntlodge = true
     ent.modelscale = self.modelscale
-    ent:PrecacheGibs()
 
-    ent.func = function(data)
-        if ent.removed then return end
-        ent.removed = true
-        timer.Simple(0, function()
-            ent:GibBreakServer(vector_origin)
-            ent:EmitSound("physics/glass/glass_pottery_break"..math.random(1,4)..".wav")
-            ent:Remove()
-        end)
-    end
+    -- thrown shards lodge in bodies like arrows now (stock ent_throwable
+    -- lodging + the nil-safe PhysicsCollide in sv_glass_shards.lua)
 
     local phys = ent:GetPhysicsObject()
 

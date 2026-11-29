@@ -113,7 +113,7 @@ hook.Add("Think", "Abnormalties_Ressurection", function()
 				hg.RespawnIntoBody(owner,body)
 				owner:SetHealth(20)
 				
-				owner.organism.pain = 40
+				owner.organism.avgpain = 40
 				owner.organism.disorientation = 50
 				owner.organism.blood = 3500
 				

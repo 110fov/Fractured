@@ -217,6 +217,9 @@ function CLASS.On(self, data)
     if CLIENT then return end
     
     
+    -- Keep this per-call. As a global it leaked between players: one player
+    -- spawned with bNoEquipment=true would disable equipment for later spawns.
+    local bNoEquipment
     if type(data) == "table" then
         bNoEquipment = data.bNoEquipment
     elseif type(data) == "boolean" then
@@ -235,7 +238,9 @@ function CLASS.On(self, data)
             local appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
             appearance.AAttachments = ""
             appearance.AColthes = ""
-            local currentModel = string.lower(appearance.AModel)
+            -- commander_models keys are "Male 07"/"Female 03", so do not
+            -- lowercase the key or the lookup never matches.
+            local currentModel = appearance.AModel
             
             local commanderModel = commander_models[currentModel]
             if not commanderModel then
@@ -270,7 +275,7 @@ function CLASS.On(self, data)
     end
 
     if !(isDefenseMode and isCommander) then
-        local Appearance = self.CurAppearance or GetRandomAppearance(self)
+        local Appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
 
         self:SetPlayerColor(Color(0, 60, 10):ToVector())
         self:SetNetVar("Accessories", "")

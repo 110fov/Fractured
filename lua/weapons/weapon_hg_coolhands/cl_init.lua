@@ -357,8 +357,16 @@ function SWEP:SetHandPos(noset)
 	-- ply:SetupBones()
 
 	local ent = self:GetNWEntity("carryent")
+	-- Same left-hand idle gate as weapon_hands_sh: at rest the c_arms idle left
+	-- hand sits forward at the crotch, which bent the left arm at the elbow.
+	-- Combat states still copy it. Carrying (ent) already forces lhandik on.
+	local lhandBusy = (self.GetInAttack and self:GetInAttack()) or self:GetBlocking()
+		or (self.GetIsShoving and self:GetIsShoving()) or self.fistRaising
+		or (self.GetIsChoking and self:GetIsChoking()) or (self.GetIsSwinging and self:GetIsSwinging())
+		or ((ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15)
+		or (ply.Ability_NeckBreak and IsValid(ply.Ability_NeckBreak.Victim))
 	self.rhandik = (self:GetFists()) or (IsValid(ent) and twohands)
-	self.lhandik = (self:GetFists() and hg.CanUseLeftHand(ply)) or IsValid(ent)
+	self.lhandik = (self:GetFists() and lhandBusy and hg.CanUseLeftHand(ply)) or IsValid(ent)
 
 	local bones2 = hg.TPIKBonesOther
 
@@ -604,6 +612,9 @@ local specang1, specang2, specangfur = Angle(-1, -3, 3), Angle(4, 12, 3), Angle(
 function SWEP:PrimaryAttack(forcespecial)
 	local owner = self:GetOwner()
 	if not IsValid(owner) or owner:InVehicle() then return end
+	-- While faked and holding Ctrl the fists stay up but cannot punch: the
+	-- mouse buttons drive the ragdoll leg kicks instead (same as melee weapons).
+	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if (self.attacked or 0) > CurTime() then return end
 	local isfur = owner.PlayerClassName == "furry"
 	local side = isfur and "fists_left" or "attack_quick_2"

@@ -209,7 +209,9 @@ SWEP.AnimShootMul = 1
 SWEP.AnimShootHandMul = 1
 function SWEP:GetAnimPos_Shoot(time, timeSpan)
 	local timeSpan = timeSpan or 0.2
-	return timeSpan - math_Clamp(CurTime() - time, 0, timeSpan)
+	-- Hitstop: hold the recoil pose still during the impact freeze.
+	local now = (CLIENT and hg.HitstopVisualTime) and hg.HitstopVisualTime(self) or CurTime()
+	return timeSpan - math_Clamp(now - time, 0, timeSpan)
 end
 
 local angShoot = Angle()

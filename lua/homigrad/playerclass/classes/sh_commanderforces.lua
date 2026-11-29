@@ -15,7 +15,7 @@ function CLASS.On(self)
     ApplyAppearance(self,nil,nil,nil,true)
     local Appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
     Appearance.AAttachments = ""
-    Appearance.AClothes = ""
+    Appearance.AColthes = ""
     self:SetPlayerColor(Color(100,37,54):ToVector())
     self:SetModel(models[math.random(#models)])
     self:SetBodyGroups("000000000")

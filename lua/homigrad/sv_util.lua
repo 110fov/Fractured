@@ -1354,15 +1354,26 @@ end
 	hook.Add("PostEntityTakeDamage", "GlassShards", function(ent, dmginfo)
 		if IsValid(ent) and math.random(4) == 2 then
 			if ent:GetClass() == "func_breakable_surf" or (ent:GetClass() == "func_breakable" and ent:GetMaterialType() == MAT_GLASS) then
+				-- The shard has to come off the glass, not off the attacker:
+				-- spawning it at the attacker left it stuck inside their body.
+				local pos = dmginfo:GetDamagePosition()
+				if not isvector(pos) or pos:LengthSqr() <= 0 then
+					pos = ent:WorldSpaceCenter()
+				end
+
+				-- nudge it out of the pane so the physics object does not spawn
+				-- inside the brush
+				local force = dmginfo:GetDamageForce()
+				if isvector(force) and force:LengthSqr() > 0 then
+					pos = pos - force:GetNormalized() * 6
+				end
+
 				local glass = ents.Create("weapon_hg_glassshard")
-				local inf = dmginfo:GetInflictor()
-				glass:SetPos(IsValid(inf) and inf:GetPos() or dmginfo:GetAttacker():GetPos())
+				glass:SetPos(pos)
 				glass:SetAngles(AngleRand(-180, 180))
 				glass:Spawn()
 				glass.IsSpawned = true
 				glass.init = true
-				--Player(2):SetPos(IsValid(inf) and inf:GetPos() or dmginfo:GetAttacker():GetPos())
-				--print(ent, glass) -- bro im spawned and etc.
 			end
 		end
 	end)
@@ -1663,16 +1674,16 @@ hook.Add("Org Think", "BodyTemperature", function(owner, org, timeValue) -- пе
 	end
 
 	if temp > 25 then
-		changeRate = changeRate * math.Clamp(((org.heatbuff - 30) / 60), 1, 2)
+		changeRate = changeRate * math.Clamp((((org.heatbuff or 30) - 30) / 60), 1, 2)
 	end
 
 	org.tempchanging = changeRate
 
-	if org.heatbuff > 0 then
+	if (org.heatbuff or 0) > 0 then
 		temp = math.max(20, temp)
 	end
 
-	if org.heatbuff < 30 and org.temperature < 30 then -- bro is NOT warming up
+	if (org.heatbuff or 30) < 30 and org.temperature < 30 then -- bro is NOT warming up
 		temp = math.min(-20, temp)
 	end
 
@@ -1715,9 +1726,9 @@ hook.Add("Org Think", "BodyTemperature", function(owner, org, timeValue) -- пе
 		org.HeatDMGCd = CurTime() + 0.5
 	end
 
-	org.heatbuff = math.Approach(org.heatbuff, isFreezing and -30 or 30 * MaxWarmMul, (timeValue * 1) * warmLoseMul)
+	org.heatbuff = math.Approach(org.heatbuff or 30, isFreezing and -30 or 30 * MaxWarmMul, (timeValue * 1) * warmLoseMul)
 
-	org.heatbuff = math.Approach(org.heatbuff, 120 * MaxWarmMul, timeValue * math.Clamp(warming * 1, 0, 4))
+	org.heatbuff = math.Approach(org.heatbuff or 30, 120 * MaxWarmMul, timeValue * math.Clamp(warming * 1, 0, 4))
 
 	//PrintTable(ents.FindInSphere(org.owner:GetPos(), 128))
 	--мб сделать тепло от env_sprite?
@@ -1834,6 +1845,28 @@ function plymeta:AddTinnitus(time,needSound)
 	net.Start("send_tinnitus")
 		net.WriteFloat(time)
 		net.WriteBool(needSound)
+	net.Send(self)
+end
+
+-- MeleeCity head-trauma / custom sound helpers
+util.AddNetworkString("send_custom_tinnitus")
+util.AddNetworkString("stop_custom_tinnitus")
+util.AddNetworkString("hg_play_client_sound")
+util.AddNetworkString("hg_play_client_sound_file")
+util.AddNetworkString("headtrauma_flash")
+
+function plymeta:PlayCustomTinnitus(soundFile)
+	if not IsValid(self) then return end
+
+	net.Start("send_custom_tinnitus")
+		net.WriteString(soundFile or "headhit.mp3")
+	net.Send(self)
+end
+
+function plymeta:StopCustomTinnitus()
+	if not IsValid(self) then return end
+
+	net.Start("stop_custom_tinnitus")
 	net.Send(self)
 end
 

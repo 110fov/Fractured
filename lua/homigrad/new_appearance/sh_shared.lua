@@ -29,9 +29,10 @@ end
 hg.Appearance.IsInvalidName = IsInvalidName
 -- Random name generator
 -- in misc/sh_names.lua
-local function GenerateRandomName(iSex)
+	local function GenerateRandomName(iSex)
 	local sex = iSex or math.random(1, 2)
 	local randomName = hg.Appearance.RandomNames[sex][math.random(1, #hg.Appearance.RandomNames[sex])]
+	-- first names only: no surname appended
 	return randomName
 end
 

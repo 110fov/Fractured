@@ -7,7 +7,10 @@ AddCSLuaFile("cl_init.lua")
 AddCSLuaFile("shared.lua")
 include("shared.lua")
 AddCSLuaFile("loader.lua")
-include("loader.lua")
+local loaderOk, loaderErr = pcall(include, "loader.lua")
+if not loaderOk then
+	ErrorNoHalt("[zcity] Gamemode loader failed: " .. tostring(loaderErr) .. "\n")
+end
 
 local PLAYER = FindMetaTable("Player")
 function PLAYER:CanSpawn()
@@ -74,7 +77,12 @@ end)
 function zb:GetTeamSpawn(ply)
 	local team_ = ply:Team()
 
-	local team0spawns, team1spawns = CurrentRound():GetTeamSpawn()
+	local round = CurrentRound()
+	if not round or not round.GetTeamSpawn then
+		return zb:GetRandomSpawn()
+	end
+
+	local team0spawns, team1spawns = round:GetTeamSpawn()
 	
 	if !team0spawns or !next(team0spawns) then
 		team0spawns = {zb:GetRandomSpawn()}
@@ -177,7 +185,8 @@ function GM:PlayerSelectSpawn(ply, transition)
 end
 
 local function PlayerSelectSpawn(ply, transition)
-	if CurrentRound().randomSpawns then
+	local round = CurrentRound()
+	if round and round.randomSpawns then
 		local randSpawn = zb:GetRandomSpawn()
 		ply:SetPos(randSpawn)
 
@@ -207,23 +216,35 @@ function GM:PlayerSpawn(ply)
     ply:SuppressHint("Annoy1")
     ply:SuppressHint("Annoy2")
 
-    if OverrideSpawn then return end
+    if OverrideSpawn and not ply.initialspawn then return end
 
     ply.viewmode = 3
     ply:UnSpectate()
     ply:SetMoveType(MOVETYPE_WALK)
 
     if ply.initialspawn then
+        -- The joining player is being sent to spectator, not actually dying
+        -- in gameplay: flag it so DoPlayerDeath skips creating the death
+        -- ragdoll (otherwise bots/players spawn as a ragdoll corpse).
+        ply.zc_joinkill = true
         ply:KillSilent()
         ply:SetTeam(1001)
         ply.initialspawn = nil
         return
     end
 
-    if CurrentRound() and not CurrentRound().OverrideSpawn then
+    local round = CurrentRound()
+    if round and not round.OverrideSpawn then
         ply:SetTeam(1001)
-        ApplyAppearance(ply,nil,nil,nil,true)
-        ply:SetTeam(zb:BalancedChoice(0, 1))
+        if hg.ShouldApplyDefaultAppearance and hg.ShouldApplyDefaultAppearance() then
+            local className = ply.PlayerClassName
+            if (not className or className == "" or className == "none") and ApplyAppearance then
+                pcall(ApplyAppearance, ply, nil, nil, nil, true)
+            end
+        end
+        if zb.BalancedChoice then
+            ply:SetTeam(zb:BalancedChoice(0, 1))
+        end
     end
 
 end
@@ -382,7 +403,7 @@ function GM:PlayerInitialSpawn(ply)
 	if #player.GetAll() == 1 then
 		RunConsoleCommand("bot")
 		hg.addbot = true
-		zb:EndRound()
+		if zb.EndRound then zb:EndRound() end
 	end
 
 	if #player.GetHumans() > 1 and hg.addbot then

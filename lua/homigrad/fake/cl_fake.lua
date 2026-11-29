@@ -200,7 +200,7 @@ fakeTimer = fakeTimer or nil
 local hg_cshs_fake = CreateConVar("hg_cshs_fake", "0", FCVAR_ARCHIVE, "Toggle C'SHS-like ragdoll camera view", 0, 1)
 local hg_firstperson_death = CreateClientConVar("hg_firstperson_death", "0", true, false, "Toggle first-person death camera view", 0, 1)
 local hg_firstperson_ragdoll = CreateConVar("hg_firstperson_ragdoll", "0", FCVAR_ARCHIVE, "Toggle first-person ragdoll camera view", 0, 1)
-local hg_fov = CreateClientConVar("hg_fov", "70", true, false, "Change first-person field of view", 75, 100)
+local hg_fov = CreateClientConVar("hg_fov", "70", true, false, "Change first-person field of view", 75, 120)
 local hg_gopro = CreateClientConVar("hg_gopro", "0", true, false, "Toggle GoPro-like camera view", 0, 1)
 local hg_thirdperson = CreateConVar("hg_thirdperson", "0", FCVAR_REPLICATED, "Toggle third-person camera view", 0, 1)
 
@@ -324,19 +324,23 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	hg.cam_things(ply, view, angleZero)
 	
 	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (fakeTimer and fakeTimer > CurTime()) then
+		local ownFakeRag = IsValid(lply.FakeRagdoll) and lply.FakeRagdoll or lply:GetNWEntity("FakeRagdoll")
+		local ownFake = IsValid(ownFakeRag) and follow == ownFakeRag
 		if hg_firstperson_death:GetBool() then
 			deathlerp = LerpFT(0.05,deathlerp,1)
 			local angdeath = LerpAngle(deathlerp,deathLocalAng,att_Ang)
 
 			if not follow:GetManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1")):IsEqualTol(vecZero,0.001) then
-				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"), firstPerson and vecPochtiZero or vecFull )
+				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"), (ownFake or firstPerson) and vecPochtiZero or vecFull )
+				if ownFake then follow.HG_HeadHidden = true end
 			end
 
 			view.origin = pos
 			view.angles = att_Ang
 		else
 			if not follow:GetManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1")):IsEqualTol(vecZero,0.001) then
-				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"),lerpasad > 0.9 and vecFull or vecPochtiZero)
+				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"), ownFake and vecPochtiZero or (lerpasad > 0.9 and vecFull or vecPochtiZero))
+				if ownFake then follow.HG_HeadHidden = true end
 			end
 
 			lerpasad = Lerp(0.1, lerpasad, (IsAimingNoScope(ply) and 0 or 1))
@@ -368,7 +372,10 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	view.angles[3] = view.angles[3] + GetViewPunchAngles4()[3]
 	view.angles:RotateAroundAxis(view.angles:Up(),-LookX)
 	view.angles:RotateAroundAxis(view.angles:Right(),-LookY)
-	view.fov = math.Clamp(hg_fov:GetFloat(),75,100) + lerpfovadd + lerpfovadd2
+	-- Keep the FOV the player picked in the settings (same 75-120 range as the
+	-- normal camera in cl_camera.lua). The old 75-100 clamp dropped anyone who
+	-- chose a wider FOV back to 100 the moment they entered fake.
+	view.fov = math.Clamp(hg_fov:GetFloat(),75,120) + lerpfovadd + lerpfovadd2
 	view.znear = 1
 
 	if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 then
@@ -761,3 +768,27 @@ hook.Add("Move","PushAwayRagdolls",function(ply) --// lagging
 		ent.pushCooldown = CurTime() + 0.1
     end
 end)]]
+-- The local player's own fake ragdoll must never show its head, in first or
+-- third person. CalcView only covers first person and early-returns while the
+-- ragdoll is being created, so close the gap every frame.
+hook.Add("Think", "HG_FakeHeadHide", function()
+	local ply = lply
+	if not IsValid(ply) or not ply:Alive() then return end
+	local rag = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
+	if not IsValid(rag) then return end
+	local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+	if not bone then return end
+	if not rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001) then
+		rag:ManipulateBoneScale(bone, vecPochtiZero)
+		rag.HG_HeadHidden = true
+		for _, child in ipairs(rag:GetChildren()) do
+			if IsValid(child) then
+				local mdl = child:GetModel()
+				if mdl and string.find(mdl, "headboom", 1, true) then
+					child:SetNoDraw(true)
+				end
+			end
+		end
+	end
+end)
+

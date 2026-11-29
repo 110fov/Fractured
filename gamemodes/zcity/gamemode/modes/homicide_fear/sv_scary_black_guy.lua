@@ -28,6 +28,7 @@ function EVENT:StartScare( ply )
     local pos = GetNearBehindPos(ply:GetPos(),ply,ply:EyeAngles())
     if not pos then return false, "failed" end
     self.Ent = ents.Create("ent_zc_anim")
+    if not IsValid(self.Ent) then return false, "ent_zc_anim missing" end
     self.Ent:SetPos(pos)--
     self.Ent:SetModel("models/Humans/Group01/male_06.mdl")
     self.Ent:SetMaterial("models/debug/debugwhite")
@@ -39,22 +40,33 @@ function EVENT:StartScare( ply )
     self.Ent:Spawn()
     self.Ent:SetWhiteListToSee(true)
     self.Ent:SetNetVar("CanSeeUserID",{[ply:UserID()] = true})
+
+    -- Only the target ever receives this entity, so nobody else sees him.
+    for _, other in player.Iterator() do
+        self.Ent:SetPreventTransmit(other, other ~= ply)
+    end
+
     self.Ent:ResetSequence(126)
     local EndIndex = self.Ent:EntIndex()
     timer.Simple(1,function()
-        if IsValid(ply) and ply:Alive() then return end
+        -- The old condition returned for living players (so only a
+        -- disconnected/dead player got the cue) and could still call
+        -- SendLua on an invalid entity. Play it for the living target.
+        if not IsValid(ply) or not ply:Alive() then return end
         ply:SendLua("Entity("..EndIndex.."):EmitSound(\"cry1.wav\")") -- 
     end)
     self.Started = CurTime()
+
+    return true
 end
 --126 idle
 --13 attack
 --EVENT:StartScare( Player(13) )--
 
 function EVENT:Think( ply )
-    if !ply:Alive() then self:StopScare() return end
-    if !IsValid(self.Ent) then self:StopScare() return end
-    if self.Started + 60 < CurTime() then self:StopScare() return end
+    if !ply:Alive() then MODE:StopEvent(ply:UserID()) self:StopScare() return end
+    if !IsValid(self.Ent) then MODE:StopEvent(ply:UserID()) return end
+    if self.Started + 60 < CurTime() then MODE:StopEvent(ply:UserID()) self:StopScare() return end
     --self.Ent:SetAngles((ply:EyePos() - self.Ent:GetPos()):Angle())
     local pos = self.Ent:GetPos() + vector_up * 32
     if IsLookingAt(ply, pos, 0.75) and hg.isVisible(pos,ply:EyePos(),{self.Ent, ply},MASK_VISIBLE) then

@@ -1,13 +1,12 @@
 zb = zb or {}
 include("shared.lua")
-include("loader.lua")
+local loaderOk, loaderErr = pcall(include, "loader.lua")
+if not loaderOk then
+	ErrorNoHalt("[zcity] Client gamemode loader failed: " .. tostring(loaderErr) .. "\n")
+end
 
 if not ConVarExists("hg_newspectate") then
     CreateClientConVar("hg_newspectate", "1", true, false, "Enables smooth spectator camera transitions", 0, 1)
-end
-
-if not ConVarExists("hg_vanilla_death_hud") then
-    CreateClientConVar("hg_vanilla_death_hud", "0", true, false, "Show the vanilla Z-City spectating overlay while dead", 0, 1)
 end
 
 function CurrentRound()
@@ -108,8 +107,6 @@ local keydownreload
 
 hook.Add("HUDPaint","FUCKINGSAMENAMEUSEDINHOOKFUCKME",function()
     if LocalPlayer():Alive() then return end
-    local vanillaDeath = GetConVar("hg_vanilla_death_hud")
-    if not vanillaDeath or not vanillaDeath:GetBool() then return end
 	local spect = LocalPlayer():GetNWEntity("spect")
 	if not IsValid(spect) then return end
 	if viewmode == 3 then return end
@@ -510,6 +507,24 @@ hook.Add("Player_Death", "fixSpectatorVoiceEffect", function(ply)
 	end
 end)
 
+local function OpenScoreboardPlayerMenu(ply)
+	local menu = DermaMenu()
+
+	menu:AddOption("Account", function()
+		zb.Experience.AccountMenu(ply)
+	end)
+	menu:AddOption("Copy SteamID", function()
+		SetClipboardText(ply:SteamID())
+	end)
+
+	if hg.AdminPlayerMenu and hg.AdminPlayerMenu.CanUse() then
+		menu:AddSpacer()
+		hg.AdminPlayerMenu.Populate(menu, ply)
+	end
+
+	menu:Open()
+end
+
 function GM:ScoreboardShow()
 	if IsValid(scoreBoardMenu) then
 		scoreBoardMenu:Remove()
@@ -747,16 +762,7 @@ function GM:ScoreboardShow()
 		end
 
 		function but:DoRightClick()
-			--if ply:IsBot() then chat.AddText(Color(255,0,0), "no, you can't") return end
-			local Menu = DermaMenu()
-			Menu:AddOption( "Account", function(self)
-				zb.Experience.AccountMenu( ply )
-			end)
-			Menu:AddOption( "Copy SteamID", function(self)
-				SetClipboardText(ply:SteamID())
-			end)
-
-			Menu:Open()
+			OpenScoreboardPlayerMenu(ply)
 		end
 	
 		DScrollPanel:AddItem(but)
@@ -823,22 +829,7 @@ function GM:ScoreboardShow()
 		end
 
 		function but:DoRightClick()
-			--if ply:IsBot() then chat.AddText(Color(255,0,0), "no, you can't") return end
-			local Menu = DermaMenu()
-			Menu:AddOption( "Account", function(self)
-				zb.Experience.AccountMenu( ply )
-			end)
-			Menu:AddOption( "Copy SteamID", function(self)
-				SetClipboardText(ply:SteamID())
-			end)
-			--Menu:AddOption( "Medal", function(self) 
-			--	zb.Experience.OpenMenu(ply)
-			--	timer.Simple( .1, function()
-			--		zb.Experience.Menu(ply)
-			--	end)
-			--end) 
-
-			Menu:Open()
+			OpenScoreboardPlayerMenu(ply)
 		end
 
 		DScrollPanel:AddItem(but)

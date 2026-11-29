@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.PrintName = "Combat Knife"
 SWEP.Instructions = "A military grade combat knife designed to neutralize the enemy during combat operations and special operations."
 SWEP.Category = "Weapons - Melee"
@@ -25,6 +25,11 @@ SWEP.WorldModelExchange = false
 SWEP.ViewModel = ""
 SWEP.HoldType = "knife"
 SWEP.weight = 0.4
+-- Every melee weapon now plays the same stop-on-hit swing animation the police
+-- tonfa has: the swing snaps to the impact pose, holds for a moment, then
+-- bounces back. The tonfa used to be one of the few weapons doing it because it
+-- set this flag and a weight above 0.4; make it the default for the whole base.
+SWEP.AnimAlwaysBack = true
 
 function SWEP:CanPrimaryAttack()
 	return true
@@ -100,7 +105,7 @@ if CLIENT then
 	end
 end
 
-SWEP.AttackSwing = "weapons/slam/throw.wav" --!! заменить звуки
+SWEP.AttackSwing = "weapons/knife/knife_slash1.wav" --!! заменить звуки
 SWEP.AttackHit = "snd_jack_hmcd_knifehit.wav"
 SWEP.Attack2Hit = "snd_jack_hmcd_knifehit.wav"
 SWEP.AttackHitFlesh = "snd_jack_hmcd_knifestab.wav"
@@ -153,6 +158,51 @@ end
 
 SWEP.modelscale = 1
 SWEP.modelscale2 = 1
+-- Some melee weapons point their WorldModel at a w_ model that was never
+-- packed, while their WorldModelReal (the v_/c_ model) exists. A missing
+-- model renders as a solid white prop, which is what made dropped, fake and
+-- holstered weapons turn white. Always fall back to a model that is actually
+-- mounted. Shared so server-side fake/dropped props use it too.
+function SWEP:ResolveWorldModel(preferReal)
+	local primary = preferReal and self.WorldModelReal or self.WorldModel
+	if primary and file.Exists(primary, "GAME") then return primary end
+	if self.WorldModelReal and file.Exists(self.WorldModelReal, "GAME") then return self.WorldModelReal end
+	if self.WorldModelExchange and file.Exists(self.WorldModelExchange, "GAME") then return self.WorldModelExchange end
+	if self.WorldModel and file.Exists(self.WorldModel, "GAME") then return self.WorldModel end
+	return "models/weapons/w_physics.mdl"
+end
+
+-- TFA melee viewmodels ship their own hands/arms and expect the game to hide
+-- them with $no_draw in materials/models/hands/*.vmt. GMod ignores that flag
+-- for these models and draws the untextured parts as solid white geometry
+-- over the player's real arms. Hide the known hand sub-materials explicitly
+-- with GMod's stock invisible material.
+local HIDDEN_SUBMATS = {
+	["studio"] = true,
+	["sleeves"] = true,
+	["hands_color"] = true,
+	["arms"] = true,
+	["hands"] = true,
+	-- flashlight attachments on the dropped w_ models: the content pack has
+	-- only the v_ textures for these, so the w_ variants render white
+	["w_item_maglite_d"] = true,
+	["w_item_maglite_on_d"] = true,
+}
+
+function SWEP:HideEmbeddedHands(model)
+	if not IsValid(model) then return end
+	local mats = model:GetMaterials()
+	if not mats then return end
+
+	for i = 1, #mats do
+		local name = string.lower(mats[i] or "")
+		local file = string.match(name, "([^/\\]+)$") or name
+		if HIDDEN_SUBMATS[file] then
+			model:SetSubMaterial(i - 1, "NULL")
+		end
+	end
+end
+
 if CLIENT then
     function PrintBones( entity )
         for i = 0, entity:GetBoneCount() - 1 do
@@ -168,8 +218,9 @@ if CLIENT then
         if IsValid(self.worldModel) then
             return self.worldModel
         else
-            self.worldModel = ClientsideModel(self.WorldModel)
+            self.worldModel = ClientsideModel(self:ResolveWorldModel(false))
             self.worldModel:SetNoDraw(true)
+            self:HideEmbeddedHands(self.worldModel)
             self.worldModel:SetupBones()
             self:CallOnRemove("remove_worldmodel1",function()
                 if IsValid(model) then
@@ -203,7 +254,8 @@ if CLIENT then
 			matrixR:Rotate(npcang)
 
 			if not IsValid(self.NPCworldModel) then
-				self.NPCworldModel = ClientsideModel(self.WorldModelExchange and self.WorldModelExchange or self.WorldModel)
+				self.NPCworldModel = ClientsideModel(self.WorldModelExchange and file.Exists(self.WorldModelExchange, "GAME") and self.WorldModelExchange or self:ResolveWorldModel(true))
+				self:HideEmbeddedHands(self.NPCworldModel)
 				self:CallOnRemove("remove_npcworldmodel1",function()
 					if IsValid(self.NPCworldModel) then
 						self.NPCworldModel:Remove()
@@ -273,7 +325,11 @@ if CLIENT then
                 WorldModel:SetCycle(timing)
             end
 
-            if WorldModel:GetModel() ~= self.WorldModelReal then WorldModel:SetModel(self.WorldModelReal) end
+            local heldModel = self:ResolveWorldModel(true)
+            if WorldModel:GetModel() ~= heldModel then
+                WorldModel:SetModel(heldModel)
+                self:HideEmbeddedHands(WorldModel)
+            end
             
             local pos, ang = self:ModelAnim(WorldModel)
 
@@ -282,7 +338,11 @@ if CLIENT then
             WorldModel:SetPos(pos)
             WorldModel:SetAngles(ang)
 		else
-            if WorldModel:GetModel() ~= self.WorldModel then WorldModel:SetModel(self.WorldModel) end
+            local dropModel = self:ResolveWorldModel(false)
+            if WorldModel:GetModel() ~= dropModel then
+                WorldModel:SetModel(dropModel)
+                self:HideEmbeddedHands(WorldModel)
+            end
 			
             WorldModel:SetRenderOrigin(self:GetPos())
 			WorldModel:SetRenderAngles(self:GetAngles())
@@ -334,6 +394,7 @@ if CLIENT then
             if not IsValid(self.worldModel2) then
                 self.worldModel2 = ClientsideModel(self.WorldModelExchange)
                 self.worldModel2:SetNoDraw(true)
+                self:HideEmbeddedHands(self.worldModel2)
                 self.worldModel2:SetupBones()
                 local model = self.worldModel2
 
@@ -804,7 +865,7 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
             self.Penetration = attacktype and self.PenetrationSecondary or self.PenetrationPrimary
             self.PenetrationSize = attacktype and self.PenetrationSizeSecondary or self.PenetrationSizePrimary
             
-            owner:EmitSound(self.AttackSwing or "weapons/slam/throw.wav",50,math.random(95,105))
+            owner:EmitSound(self.AttackSwing or "weapons/knife/knife_slash1.wav",50,math.random(95,105))
             
             if owner.organism then
                 owner.organism.stamina.subadd = owner.organism.stamina.subadd + (attacktype and self.StaminaSecondary or self.StaminaPrimary) * 0.5 * math.Clamp(vellen / 200, 1, 1.25)
@@ -894,11 +955,18 @@ function SWEP:PlayEffects(trace, attacktype)
     local owner = self:GetOwner()
     
     if self:IsEntSoft(trace.Entity) then
-        owner:EmitSound(attacktype and self.Attack2HitFlesh or self.AttackHitFlesh, 50)
-
-        if self.DamageType == DMG_SLASH then
-            util.Decal( "Blood", trace.HitPos + trace.HitNormal * 15, trace.HitPos - trace.HitNormal * 15, owner )
-            util.Decal( "Blood", trace.HitPos + trace.HitNormal * 2, owner:GetPos(), trace.Entity )
+        local hitSnd = attacktype and self.Attack2HitFlesh or self.AttackHitFlesh
+        if hitSnd then
+            -- Emit from the victim so the sound is not lost when the impact
+            -- point is inside the body or occluded by the hitbox. The shared
+            -- helper also debounces the same hit against sv_meleefeedback.
+            if hg.PlayFleshHitSound then
+                hg.PlayFleshHitSound(trace.Entity, hitSnd, trace.HitPos)
+            elseif IsValid(trace.Entity) then
+                trace.Entity:EmitSound(hitSnd, 70, math.random(95, 105), 1)
+            else
+                sound.Play(hitSnd, trace.HitPos, 70, math.random(95, 105), 1)
+            end
         end
     elseif not self.AttackHitPlayed then
         self.AttackHitPlayed = true
@@ -994,9 +1062,24 @@ function SWEP:BlockingLogic(ent, mul, attacktype, trace)
         local selfdmg = self.DamagePrimary * 0.2
 
         if wep.GetBlocking and wep:GetBlocking() and wep.SetStartedBlocking and dist < 10 then
-            local perfectblock = CurTime() - wep:GetStartedBlocking() < 0.5
+            local parryWindow = wep.ParryWindow or 0.5
+            local perfectblock = CurTime() - wep:GetStartedBlocking() < parryWindow
             
             ent.organism.stamina.subadd = ent.organism.stamina.subadd + mul * math.Clamp(selfdmg / dmg, 0.1, 1) * selfdmg * (perfectblock and 0 or 1)
+
+            -- MeleeCity block impact sound (audible to everyone nearby)
+            local blockSnd = wep.BlockImpactSound or "Flesh.ImpactHard"
+            ent:EmitSound(blockSnd, 60, math.random(95, 105))
+
+            -- Blocking effect (sparks/clash) for every block, not just perfect parry
+            do
+                local origin = (trace and trace.HitPos and (trace.HitPos ~= vector_origin)) and trace.HitPos or ent:EyePos()
+                local normal = IsValid(owner) and (ent:GetPos() - owner:GetPos()):GetNormalized() or ent:GetForward()
+                local ed = EffectData()
+                ed:SetOrigin(origin)
+                ed:SetNormal(normal)
+                util.Effect("ManhackSparks", ed, true, true)
+            end
 
             //viewpunch the attacker maybe?
 			if not owner:IsNPC() then
@@ -1005,10 +1088,29 @@ function SWEP:BlockingLogic(ent, mul, attacktype, trace)
             self:PunchPlayer(ent, attacktype, owner:GetAimVector(), selfdmg / 2)
             
             if perfectblock then
-                ent:EmitSound("tasty/empty.wav")
+                -- MeleeCity perfect parry: distinct high-pitch cue + deflection effect
+                ent:EmitSound("parry.mp3", 50, 130)
+                do
+                    local origin = (trace and trace.HitPos and (trace.HitPos ~= vector_origin)) and trace.HitPos or ent:EyePos()
+                    local normal = IsValid(owner) and (ent:GetPos() - owner:GetPos()):GetNormalized() or ent:GetForward()
+                    local ed = EffectData()
+                    ed:SetOrigin(origin)
+                    ed:SetNormal(normal)
+                    util.Effect("stundeflection", ed, true, true)
+                end
+
+                -- Parry rewards: small stamina recovery + adrenaline boost
+                if ent.organism.stamina then
+                    ent.organism.stamina[1] = math.min(ent.organism.stamina[1] + 8, ent.organism.stamina.max or 180)
+                end
+                ent.organism.adrenalineAdd = math.min((ent.organism.adrenalineAdd or 0) + 0.15, 4)
+
+                -- Stop the attacker's swing
+                if IsValid(owner) and owner:IsPlayer() and self.SetInAttack then
+                    self:SetInAttack(false)
+                    self.HitEnts = nil
+                end
             end
-            
-            //ent:EmitSound("physics/metal/metal_computer_impact_bullet3.wav") -- parry sound
 
             if wep.SetLastBlocked then
                 wep:SetLastBlocked(CurTime())
@@ -1030,9 +1132,10 @@ function SWEP:IsClient()
 end
 
 function SWEP:AddDecal()
-    net.Start("bloody_decal_1")
-    net.WriteEntity(self)
-    net.SendPVS(self:GetPos())
+    -- Weapon-material blood decals were the source of melee weapons turning
+    -- into black silhouettes after a hit. Keep the weapon's original texture;
+    -- blood still gets on the world/floor through the blood-particle decals.
+    return
 end
 
 local hg_nomeleestop
@@ -1115,7 +1218,7 @@ function SWEP:CustomThink()
 
     //if SERVER then
         local oldblocking = self:GetBlocking()
-        local blocking = ((CurTime() - self:GetStartedBlocking()) > 1 or oldblocking) and owner.organism and owner.organism.stamina[1] > 90 and !self:GetInAttack() and (self:GetAttackTime() - CurTime() - 0) < 0 and ((self:GetLastBlocked() + 3) < CurTime()) and self:CanBlock() and hg.KeyDown(owner, IN_ATTACK2)
+        local blocking = ((CurTime() - self:GetStartedBlocking()) > 1 or oldblocking) and owner.organism and owner.organism.stamina[1] > 90 and !self:GetInAttack() and (self:GetAttackTime() - CurTime() - 0) < 0 and ((self:GetLastBlocked() + 3) < CurTime()) and self:CanBlock() and hg.KeyDown(owner, IN_ATTACK2) and not (IsValid(owner.FakeRagdoll) and hg.KeyDown(owner, IN_DUCK))
         --if self:CutDuct() then return end
         self:SetBlocking(blocking)
         
@@ -1180,7 +1283,9 @@ function SWEP:CustomThink()
                 self:AddDecal()
             end
 
-			if CLIENT and IsFirstTimePredicted() and self.weight > 0.4 and (!self.stopanim or (!soft and !self.HitWorld)) and !hg_nomeleestop:GetBool() then
+			-- The weight check used to be here, but the base default is exactly 0.4
+			-- and the test was > 0.4, so the default knife never got a stop animation.
+			if CLIENT and IsFirstTimePredicted() and (!self.stopanim or (!soft and !self.HitWorld)) and !hg_nomeleestop:GetBool() then
 				if !soft or self.AnimAlwaysBack or self.HitWorld then   
                     local mul = 5
                     self.animspeed = self.animspeed * mul
@@ -1272,6 +1377,11 @@ function SWEP:CustomThink()
 
                 self:PunchPlayer(ent, false, trace.Normal, dmg)
 
+                -- melee impact feedback: blood, crunch sounds, stagger, knockdown
+                if hg.MeleeImpactFeedback then
+                    hg.MeleeImpactFeedback(owner, ent, trace.HitPos, trace.Normal, dmg, self.DamageType, self.weight, trace)
+                end
+
                 local phys = ent:GetPhysicsObjectNum(trace.PhysicsBone or 0)
 
                 if IsValid(phys) then
@@ -1279,10 +1389,6 @@ function SWEP:CustomThink()
                 end
 
                 self:PrimaryAttackAdd(ent, trace)
-
-                if hg.Hitstop and dmg > 0 then
-                    hg.Hitstop(owner, ent, self.HitstopPrimary or 0.5, trace.HitPos)
-                end
             end
 
             ::meleeskip1::
@@ -1376,15 +1482,16 @@ function SWEP:CustomThink()
 
                 self:PunchPlayer(ent, true, trace.Normal, dmg)
 
+                -- melee impact feedback: blood, crunch sounds, stagger, knockdown
+                if hg.MeleeImpactFeedback then
+                    hg.MeleeImpactFeedback(owner, ent, trace.HitPos, trace.Normal, dmg, self.DamageType, self.weight, trace)
+                end
+
                 if IsValid(phys) then
                     phys:ApplyForceOffset(trace.Normal * math.min(dmg, 25) * 400, trace.HitPos)
                 end
 
                 self:SecondaryAttackAdd(ent, trace)
-
-                if hg.Hitstop and dmg > 0 then
-                    hg.Hitstop(owner, ent, self.HitstopSecondary or 0.5, trace.HitPos)
-                end
             end
 
             ::meleeskip2::
@@ -1417,9 +1524,6 @@ end
 SWEP.AttackTimeLength = 0.15
 SWEP.Attack2TimeLength = 0.1
 
-SWEP.HitstopPrimary = 0.5
-SWEP.HitstopSecondary = 0.5
-
 SWEP.AttackRads = 45
 SWEP.AttackRads2 = 65
 
@@ -1429,6 +1533,9 @@ SWEP.SwingAng2 = 0
 function SWEP:PrimaryAttack()
     if not game.SinglePlayer() and not IsFirstTimePredicted() then return end
     local ply = self:GetOwner()
+
+    -- While faked and holding Ctrl the weapon must stay in hand, but cannot swing.
+    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) then return end
 
     if self.cutthroat and self.cutthroat + 1 > CurTime() then return end
     if self.CanSuicide and ply.suiciding then return end
@@ -1535,6 +1642,9 @@ function SWEP:SecondaryAttack(override)
     local ply = self:GetOwner()
     if ply.organism and ply.organism.larmamputated and self.TwoHanded then return end
 
+    -- While faked and holding Ctrl the weapon must stay in hand, but cannot block.
+    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) then return end
+
     if self:CutDuct() then
         return
     end
@@ -1593,6 +1703,13 @@ end
 
 local util = util
 function SWEP:Initialize()
+    -- If the authored w_ model was never packed, point WorldModel at a model
+    -- that exists. Dropped weapon entities render WorldModel directly, so a
+    -- missing path here is what made them appear solid white.
+    if self.WorldModel and not file.Exists(self.WorldModel, "GAME") then
+        self.WorldModel = self:ResolveWorldModel(true)
+    end
+
     self.attackanim = 0
     self.sprintanim = 0
     self.animtime = 0
@@ -1724,7 +1841,8 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient)
 	end
     self.tries = 10
 
-    if self:GetWM():GetModel() ~= self.WorldModelReal then self:GetWM():SetModel(self.WorldModelReal) end
+    local heldModel = self:ResolveWorldModel(true)
+    if self:GetWM():GetModel() ~= heldModel then self:GetWM():SetModel(heldModel) end
     
     self:GetWM():SetSequence(self.AnimList[anim] or anim)
     self.animtime = CurTime() + time
@@ -1761,7 +1879,7 @@ function SWEP:CreateFake(ragdoll)
 	local rh = ragdoll:GetPhysicsObjectNum(physbonerh)
 
 	ent:SetPos(rh:GetPos())
-	ent:SetModel(self.WorldModel)
+	ent:SetModel(self:ResolveWorldModel(true))
 	ent:Spawn()
 	ent:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
 	ent:SetMoveType(MOVETYPE_NONE)
@@ -2070,7 +2188,7 @@ end
         phys:AddAngleVelocity(VectorRand() * 500)
     end
 
-    //ply:EmitSound("weapons/slam/throw.wav",50,math.random(95,105))
+    //ply:EmitSound("weapons/knife/knife_slash1.wav",50,math.random(95,105))
     ply:ViewPunch(self.ViewPunch1 * 0.6)
     ply:SelectWeapon("weapon_hands_sh")
 

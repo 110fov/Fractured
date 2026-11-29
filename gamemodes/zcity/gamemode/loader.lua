@@ -25,7 +25,13 @@ local function LoadFromDir(directory)
 	end
 
 	for _, v in ipairs(files) do
-		IncluderFunc(directory .. "/" .. v)
+		-- A single broken file must not abort the rest of the gamemode. The
+		-- round system and every spawn hook live in other files; aborting the
+		-- whole loader here used to leave players permanently unspawned.
+		local ok, err = pcall(IncluderFunc, directory .. "/" .. v)
+		if not ok then
+			ErrorNoHalt("[zcity] Failed to load " .. directory .. "/" .. v .. ": " .. tostring(err) .. "\n")
+		end
 	end
 end
 
@@ -40,11 +46,23 @@ local function addModeHook( MODE, hookName, func )
 
 	hook.Add( hookName, "zb_modehook_" .. hookName, function( ... )
 		local Current = zb.CROUND_MAIN or zb.CROUND or "tdm"
+		local ModeTable = zb.modes[Current]
 
-		local modeHooks = zb.modesHooks[Current]
-		if modeHooks and modeHooks[hookName] then
-			local ModeTable = zb.modes[Current]
-			local a, b, c, d, e, f = modeHooks[hookName]( ModeTable, ... )
+		-- Variant modes (homicide disguised / confusion / fractured /
+		-- meleecity / fear, cstrike, ...) inherit everything from their base
+		-- mode through table.Inherit (MODE.base), so the function is only
+		-- stored on the base mode's table. Without this lookup the inherited
+		-- hooks never ran: variant rounds had no HUDPaint (round intro text
+		-- was missing on the black screen) and no RenderScreenspaceEffects.
+		local func = ModeTable and ModeTable[hookName]
+
+		if not isfunction(func) then
+			local modeHooks = zb.modesHooks[Current]
+			func = modeHooks and modeHooks[hookName]
+		end
+
+		if func then
+			local a, b, c, d, e, f = func( ModeTable or zb.modes[Current], ... )
 
 			if a ~= nil then
 				return a, b, c, d, e, f
@@ -142,15 +160,24 @@ local function LoadModes()
 
 	for _, v in ipairs(files) do
 		MODE = {}
-		IncluderFunc(directory .. "/" .. v)
-		InitMode()
+		local ok, err = pcall(IncluderFunc, directory .. "/" .. v)
+		if not ok then
+			ErrorNoHalt("[zcity] Failed to load mode " .. v .. ": " .. tostring(err) .. "\n")
+		end
+		local initOk, initErr = pcall(InitMode)
+		if not initOk then
+			ErrorNoHalt("[zcity] Failed to initialise mode " .. v .. ": " .. tostring(initErr) .. "\n")
+		end
 		MODE = nil
 	end
 
 	for _, v in ipairs(folders) do
 		MODE = {}
 		LoadFromDir(directory .. "/" .. v)
-		InitMode()
+		local ok, err = pcall(InitMode)
+		if not ok then
+			ErrorNoHalt("[zcity] Failed to initialise mode folder " .. v .. ": " .. tostring(err) .. "\n")
+		end
 		MODE = nil
 	end
 

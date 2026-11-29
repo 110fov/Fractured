@@ -630,6 +630,8 @@ function hg.MainTPIKFunction(ent, ply, wpn)
     if not IsValid(ply) then return end
     if not ply:IsPlayer() then return end
     if not ply.InVehicle then return end
+    if ply:GetNWFloat("InGetup", 0) > CurTime() then return end
+    if ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime() then return end
     
     //local systime = SysTime()
     local should = hg.ShouldTPIK(ply)
@@ -643,6 +645,16 @@ function hg.MainTPIKFunction(ent, ply, wpn)
         //local systime = SysTime()
         if wpn.SetHandPos then
             wpn:SetHandPos()
+        end
+
+        -- While faked and holding Ctrl the legs own the input. The fake-fist
+        -- target sits at the eye and stretches the arms, so leave those to
+        -- physics; a real weapon must still get its hand IK or the first-person
+        -- arms disappear when Ctrl is held.
+        if IsValid(wpn) and IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_DUCK)
+            and (wpn.GetFists and wpn:GetFists()) then
+            wpn.rhandik = false
+            wpn.lhandik = false
         end
 
         //print("sethandpos: ", SysTime() - systime)
@@ -1115,10 +1127,23 @@ function hg.DoTPIK(ply, ent)
         hg.bone_apply_matrix(ent, ply_r_forearm_index, ply_r_forearm_matrix, ply_r_hand_index)
         hg.bone_apply_matrix(ent, ply_r_hand_index, ply_r_hand_matrix)
 
-        if IsValid(ply.OldRagdoll) then
-            hg.bone_apply_matrix(ply, ply_r_upperarm_index, ply_r_upperarm_matrix, ply_r_forearm_index)
-            hg.bone_apply_matrix(ply, ply_r_forearm_index, ply_r_forearm_matrix, ply_r_hand_index)
-            hg.bone_apply_matrix(ply, ply_r_hand_index, ply_r_hand_matrix)
+        -- the getup sync only makes sense while the getup blend is running, and
+        -- the bones must be resolved on ply: ent (the fake or old ragdoll) can
+        -- have a different bone layout (model changed while the old ragdoll
+        -- still exists), and ent indices applied to ply landed on the wrong
+        -- bones, shifting the head/neck chains
+        if ent == ply.OldRagdoll and IsValid(ply.OldRagdoll) and ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 then
+            local p_up = ply:LookupBone("ValveBiped.Bip01_R_UpperArm")
+            local p_fore = ply:LookupBone("ValveBiped.Bip01_R_Forearm")
+            local p_hand = ply:LookupBone("ValveBiped.Bip01_R_Hand")
+            if p_up and p_fore and p_hand then
+                local m_up = ent:GetBoneMatrix(p_up)
+                local m_fore = ent:GetBoneMatrix(p_fore)
+                local m_hand = ent:GetBoneMatrix(p_hand)
+                if m_up then hg.bone_apply_matrix(ply, p_up, m_up, p_fore) end
+                if m_fore then hg.bone_apply_matrix(ply, p_fore, m_fore, p_hand) end
+                if m_hand then hg.bone_apply_matrix(ply, p_hand, m_hand) end
+            end
         end
 
         local angrotate = math.NormalizeAngle(-eyeang.r + ply_r_hand_matrix:GetAngles().r + math.NormalizeAngle((eyeang.y - ply_r_hand_matrix:GetAngles().y)) * (math.NormalizeAngle(ply_r_hand_matrix:GetAngles().p)) / 90 + -90)
@@ -1250,10 +1275,21 @@ function hg.DoTPIK(ply, ent)
         hg.bone_apply_matrix(ent, ply_l_forearm_index, ply_l_forearm_matrix, ply_l_hand_index)
         hg.bone_apply_matrix(ent, ply_l_hand_index, ply_l_hand_matrix)
 
-        if IsValid(ply.OldRagdoll) then
-            hg.bone_apply_matrix(ply, ply_l_upperarm_index, ply_l_upperarm_matrix, ply_l_forearm_index)
-            hg.bone_apply_matrix(ply, ply_l_forearm_index, ply_l_forearm_matrix, ply_l_hand_index)
-            hg.bone_apply_matrix(ply, ply_l_hand_index, ply_l_hand_matrix)
+        -- same as the right arm: resolve on ply and only sync during the getup
+        -- blend, so a stale or differently-laid-out ragdoll can never shift the
+        -- player's head/neck chains through arm indices
+        if ent == ply.OldRagdoll and IsValid(ply.OldRagdoll) and ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 then
+            local p_up = ply:LookupBone("ValveBiped.Bip01_L_UpperArm")
+            local p_fore = ply:LookupBone("ValveBiped.Bip01_L_Forearm")
+            local p_hand = ply:LookupBone("ValveBiped.Bip01_L_Hand")
+            if p_up and p_fore and p_hand then
+                local m_up = ent:GetBoneMatrix(p_up)
+                local m_fore = ent:GetBoneMatrix(p_fore)
+                local m_hand = ent:GetBoneMatrix(p_hand)
+                if m_up then hg.bone_apply_matrix(ply, p_up, m_up, p_fore) end
+                if m_fore then hg.bone_apply_matrix(ply, p_fore, m_fore, p_hand) end
+                if m_hand then hg.bone_apply_matrix(ply, p_hand, m_hand) end
+            end
         end
 
         local angrotate = math.NormalizeAngle(-eyeang.r + ply_l_hand_matrix:GetAngles().r + math.NormalizeAngle((eyeang.y - ply_l_hand_matrix:GetAngles().y)) * (math.NormalizeAngle(ply_l_hand_matrix:GetAngles().p)) / 90 - 45)

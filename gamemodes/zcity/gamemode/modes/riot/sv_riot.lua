@@ -209,8 +209,8 @@ function MODE:CanLaunch()
             activePlayers = activePlayers + 1
         end
     end
-    
-    if activePlayers < 5 then
+
+    if activePlayers < 2 then
         return false
     end
 

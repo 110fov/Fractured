@@ -42,6 +42,7 @@ if CLIENT then
 	local snakes = {}
 	local snakes_poses = {}
 	local old_snakesposes = {}
+local mouths = {}
 
 	local function clearSnakes()
 		snakes = {}
@@ -90,6 +91,7 @@ if CLIENT then
 	local cursor
 
 	local zmeyka_legs = ConVarExists("zmeyka_legs") and GetConVar("zmeyka_legs") or CreateClientConVar("zmeyka_legs",0,true,true,"Toggle UI snake/worm legs",0,1)
+local zmeyka_face = ConVarExists("zmeyka_face") and GetConVar("zmeyka_face") or CreateClientConVar("zmeyka_face",1,true,true,"Toggle the happy face on the zmeyka (emote menu snake)",0,1)
 
 	local zmeyka_lmao = function()
 		cursor = Vector(input.GetCursorPos())
@@ -201,16 +203,18 @@ if CLIENT then
 				local r,g,b,a = LerpColor(i / #poses_right,color,color2)
 				surface.SetDrawColor(r,g,b,a)
 				hg.drawPart(segments[i],r,g,b,a)
-				if poses_right[i] then
+				if poses_right[i] and poses_right[i+1] and poses_left[i] and poses_left[i+1] then
 					local poly = {
-						{ x = i+1, y = i },
-						{ x = i, y = i+1 },
-						{ x = i+2, y = i+2 }
+						poses_left[i+1],
+						poses_right[i],
+						poses_left[i],
+						poses_right[i+1],
 					}
 					local poly2 = {
-						{ x = i+1, y = i },
-						{ x = i, y = i+1 },
-						{ x = i+2, y = i+2 }
+						poses_right[i+1],
+						poses_left[i],
+						poses_right[i],
+						poses_left[i+1],
 					}
 				
 					surface.DrawPoly( poly )
@@ -221,6 +225,72 @@ if CLIENT then
 				surface.SetDrawColor(r,g,b,a)
 				draw.Circle(segments[i][1][1],segments[i][1][2],segments[i][2],16)
 			end
+
+		-- happy face on the head: a plain smiley - two round eyes and a smooth
+		-- curved smile. The leading segment tapers to almost nothing (the body
+		-- is thickest a few segments back), so anchoring the face to it drew
+		-- two tiny slashes on the very tip; use the thickest segment near the
+		-- head instead.
+		if zmeyka_face and zmeyka_face:GetBool() then
+			local faceSeg = segments[leading_part]
+			local faceRadius = (faceSeg and faceSeg[2]) or 0
+			for i = leading_part, math.min(leading_part + 4, #segments) do
+				local seg = segments[i]
+				if seg and seg[1] and (seg[2] or 0) > faceRadius then
+					faceSeg, faceRadius = seg, seg[2]
+				end
+			end
+
+			if faceSeg and faceSeg[1] then
+				local hx = faceSeg[1][1]
+				local hy = faceSeg[1][2]
+				local hr = math.max(faceRadius or 8, 8)
+
+				-- the face is drawn upright in screen space (a normal smiley),
+				-- not rotated with the body, so it always reads as a face
+				local fwdX, fwdY = 0, 1 -- "down" on screen
+				local perpX, perpY = 1, 0 -- "across" on screen
+
+				-- Big friendly cartoon eyes: white sclera with a solid black
+				-- pupil, plus a wide curved smile. This is the face from the
+				-- cyan snake image: the whites are large and close together,
+				-- the pupils sit centred, and the smile dips in the middle.
+				draw.NoTexture()
+				local eyeR = math.max(2.8, hr * 0.225)
+				local eyeSep = hr * 0.30
+				local eyeDown = -hr * 0.16 -- slightly above the face centre
+				local rim = math.max(0.6, hr * 0.012)
+				for s = -1, 1, 2 do
+					local ex = hx + fwdX * eyeDown + perpX * s * eyeSep
+					local ey = hy + fwdY * eyeDown + perpY * s * eyeSep
+
+					-- Thin soft rim keeps the whites readable on bright snakes.
+					surface.SetDrawColor(15, 15, 15, 90)
+					draw.Circle(ex, ey, eyeR + rim, 18)
+
+					surface.SetDrawColor(255, 255, 255, 255)
+					draw.Circle(ex, ey, eyeR, 18)
+
+					-- Solid black pupil, centred like the image.
+					surface.SetDrawColor(10, 10, 10, 255)
+					draw.Circle(ex, ey, eyeR * 0.46, 14)
+				end
+
+				-- Wide U-shaped smile: the middle dips lowest and the corners
+				-- curl up toward the eyes.
+				local dotR = math.max(1.4, hr * 0.040)
+				surface.SetDrawColor(10, 10, 10, 255)
+				local n = 17
+				for i = 0, n - 1 do
+					local t = (i / (n - 1)) * 2 - 1 -- -1..1 across
+					local across = t * hr * 0.32
+					local down = hr * 0.27 + (1 - t * t) * hr * 0.14
+					local lx = hx + fwdX * down + perpX * across
+					local ly = hy + fwdY * down + perpY * across
+					draw.Circle(lx, ly, dotR, 10)
+				end
+			end
+		end
 
 			if snakes_poses[k] and lply:UserID() ~= k then
 				--local lerp = 1 - ((snakes_poses[k][4] or CurTime()) - CurTime()) * 10
@@ -263,37 +333,65 @@ if CLIENT then
 	local zmeyka_func = ConVarExists("zmeyka_func") and GetConVar("zmeyka_func") or CreateClientConVar("zmeyka_func",3,true,true,"Change UI snake/worm appearance",1,5)
 
 	local function startZmeyka(i)
-		local color1 = Color(math.random(255),math.random(255),math.random(255))
-		local color2 = Color(math.random(255),math.random(255),math.random(255))
-		
+		local color1, color2
+		if IsValid(lply) and i == lply:UserID() then
+			-- Reference cyan worm: bright turquoise head fading toward a
+			-- slightly deeper teal tail.
+			color1 = Color(96, 255, 232, 255)
+			color2 = Color(132, 255, 244, 255)
+		else
+			color1 = Color(math.random(255),math.random(255),math.random(255))
+			color2 = Color(math.random(255),math.random(255),math.random(255))
+		end
+
 		local len = zmeyka_size:GetFloat()
-		
-		local func = funcs[zmeyka_func:GetInt()]
 
-		--clearSnakes()
+		-- Keep the body short and thick like the reference image instead of a
+		-- long random-colored tube. A constant radius makes the head, body and
+		-- curled tail read as one smooth worm.
+		local num = 5
+		local detail = 5
+		local func = funcs[5]
 
-		local num = (math.random(8) + 8)
-		local detail = 4
+		addSnake(i,function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,num,detail,zmeyka_gravity:GetBool() and zmeyka_gravity:GetFloat(),function() return i ~= lply:UserID() and old_snakesposes[i] and old_snakesposes[i][1] or cursor end,color1,color2,1)
 
-		addSnake(i,function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,num,detail,zmeyka_gravity:GetBool() and zmeyka_gravity:GetFloat(),function() return i ~= lply:UserID() and old_snakesposes[i] and old_snakesposes[i][1] or cursor end,color1,color2,1)--math.floor(num * detail))
-		--addSnake(0,function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,num,detail,zmeyka_gravity:GetBool() and zmeyka_gravity:GetFloat(),function() return old_snakesposes[i] and old_snakesposes[i][1] or cursor end,color1,color2,1)--math.floor(num * detail))
-		
-		--[[if math.random(5) == 1 then
-			local func = funcs[math.random(#funcs)]
-			local len = math.Rand(30,40)
-			local vec = Vector(0,0)
-			addSnake(function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,8,4,false,function() vec[1] = ((math.cos(CurTime()) / 6 + math.sin(CurTime() * 2) / 6 + math.cos(CurTime() / 3) / 6) + 1) / 2 * ScrW() vec[2] = ((math.sin(CurTime()) / 6 + math.cos(CurTime() * 4) / 6 + math.cos(CurTime() / 4) / 6) + 1) / 2 * ScrH() return vec end,nil,nil)
-			
-			local func = funcs[math.random(#funcs)]
-			local len = math.Rand(30,40)
-			local vec = Vector(0,0)
-			addSnake(function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,8,4,false,function() vec[1] = ((math.cos(CurTime() / 2) / 6 + math.sin(CurTime() * 4) / 6 + math.cos(CurTime() / 6) / 6) + 1) / 2 * ScrW() vec[2] = ((math.sin(CurTime() * 3) / 6 + math.cos(CurTime() / 2) / 6 + math.cos(CurTime() / 3) / 6) + 1) / 2 * ScrH() return vec end,nil,nil)
-			
-			local func = funcs[math.random(#funcs)]
-			local len = math.Rand(30,40)
-			local vec = Vector(0,0)
-			addSnake(function(i,max) return {Vector(0,0),len * func(i / max),0,Vector(0,0)} end,8,4,false,function() vec[1] = ((math.cos(CurTime() * 2) / 6 + math.sin(CurTime() * 1) / 6 + math.cos(CurTime() / 4) / 6) + 1) / 2 * ScrW() vec[2] = ((math.sin(CurTime() / 2) / 6 + math.cos(CurTime() * 1) / 6 + math.cos(CurTime() / 1) / 6) + 1) / 2 * ScrH() return vec end,nil,nil)
-		end--]]
+		-- Give the trailing body a curved rest pose. Without this every
+		-- segment starts at the same point and the worm settles into a straight
+		-- line; the reference has an arched neck and a tail that curls back
+		-- toward the body.
+		local snake = snakes[i]
+		if snake and snake[1] then
+			local origin = cursor
+			if not origin then
+				local mx, my = input.GetCursorPos()
+				origin = Vector(mx or 0, my or 0)
+			end
+			local segs = snake[1]
+			local count = #segs
+			local length = len * 9
+			local arch = len * 1.45
+
+			for idx = 1, count do
+				local t = (idx - 1) / math.max(count - 1, 1)
+				local x = -t * length
+				local y = math.sin(t * math.pi * 1.35) * arch
+				segs[idx][1] = origin + Vector(x, y)
+
+				local nt = math.min(t + 0.02, 1)
+				local nx = -nt * length
+				local ny = math.sin(nt * math.pi * 1.35) * arch
+				local ang = math.deg(math.atan2(ny - y, nx - x))
+				if idx == count then
+					local prev = segs[idx - 1]
+					if prev and prev[1] then
+						local d = segs[idx][1] - prev[1]
+						ang = math.deg(math.atan2(d.y, d.x))
+					end
+				end
+				segs[idx][3] = ang
+				segs[idx][4] = vector_origin
+			end
+		end
 
 		hook.Add("HUDPaint","debildebilich",zmeyka_lmao)
 
@@ -318,6 +416,7 @@ if CLIENT then
 
 	hook.Add("RadialMenuPressed","zmeyka_test",function()
 		snakes = {}
+		mouths = {}
 		hook.Remove("HUDPaint","debildebilich",zmeyka_lmao)
 	end)
 
@@ -365,6 +464,7 @@ if CLIENT then
 	AddOptionPanel( "zmeyka_gravity", "slider", {desc = "gravity",min = 0, max = 30}, "general" )
 	AddOptionPanel( "zmeyka_func", "slider", {desc = "func",min = 1, max = 5}, "general" )
 	AddOptionPanel( "zmeyka_legs", "switcher", {desc = "func"}, "general" )
+	AddOptionPanel( "zmeyka_face", "switcher", {desc = "face"}, "general" )
 	
 	local red = Color(75,25,25)
 	local redselected = Color(150,0,0)

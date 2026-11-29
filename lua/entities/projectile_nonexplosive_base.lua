@@ -19,22 +19,23 @@ function hg.BestArrowToTake(ent)
 	local org = ent.organism
 	
 	if !IsValid(ent) or !org or !org.LodgedEntities or #org.LodgedEntities == 0 then return end
-	
-	local i = #org.LodgedEntities
-	
-	if org.LodgedEntities[i].CrossbowBolt then
-		while i > 0 do
-			i = i - 1
 
-			if i == 0 or !org.LodgedEntities[i].CrossbowBolt then
-				break
-			end
-		end
-
-		if i == 0 then return end
+	-- glass shards have their own "Remove glass shard" radial action and
+	-- removal command; don't also offer them as a "take arrow" option
+	local function IsGlassShard(settings)
+		if settings.GlassShard then return true end
+		if settings.takeent == "weapon_hg_glassshard" or settings.takeent == "weapon_hg_glassshard_taped" then return true end
+		return isstring(settings.model) and string.find(settings.model, "glass", 1, true) != nil
 	end
-	
-	return i
+
+	-- last entry that is neither a crossbow bolt nor a glass shard
+	for i = #org.LodgedEntities, 1, -1 do
+		local settings = org.LodgedEntities[i]
+
+		if istable(settings) and !settings.CrossbowBolt and !IsGlassShard(settings) then
+			return i
+		end
+	end
 end
 
 if SERVER then
@@ -321,11 +322,18 @@ elseif CLIENT then
 					arrow = hg.lodgedmodels[settings.model]
 				end
 
+				if !IsValid(arrow) then continue end
+
 				local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(settings.PhysBoneID))
+				if !mat then continue end -- bone not set up yet (or invalid phys bone)
 				local pos, ang = LocalToWorld(settings.OffsetPos, settings.OffsetAng, mat:GetTranslation(), mat:GetAngles())
 	
 				arrow:SetPos(pos)
 				arrow:SetAngles(ang)
+
+				-- glass shards stick at a smaller size (settings.scale)
+				local scale = settings.scale or 1
+				if arrow:GetModelScale() != scale then arrow:SetModelScale(scale, 0) end
 
 				arrow:SetupBones()
 				arrow:DrawModel()

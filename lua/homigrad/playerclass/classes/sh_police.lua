@@ -29,7 +29,7 @@ local clr = Color(10, 10, 100):ToVector()
 function CLASS.On(self)
     if CLIENT then return end
     ApplyAppearance(self,nil,nil,nil,true)
-    local Appearance = self.CurAppearance
+    local Appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
     Appearance.AAttachments = ""
     Appearance.AColthes = ""
 
@@ -50,7 +50,7 @@ function CLASS.On(self)
     self:SetModel(models[string.lower(Appearance.AModel)] or table.Random(models))
     self:SetBodyGroups("000000000000000000")
     self:SetSubMaterial()
-    self:SetNetVar("Accessories", Appearance.AAttachmets or "none")
+    self:SetNetVar("Accessories", Appearance.AAttachments or "none")
     self.CurAppearance = Appearance
 end
 

@@ -5,17 +5,61 @@ MODE.GuiltDisabled = true
 MODE.PoliceTime = 9999
 
 function MODE:AfterBaseInheritance()
-	self.Types.standard2 = self.Types.standard
-	self.Types.soe2 = self.Types.soe
+	-- Create dedicated "fear" variants of the homicide types instead of aliasing
+	-- the base tables directly. This lets the queue give fear its own chance and
+	-- keeps the inherited ChanceFunction (which reads the "standard"/"soe" keys)
+	-- from leaking homicide's weighting into fear.
+	local function MakeFearType(src, key, chance)
+		if not src then return nil end
 
-	self.Types.wildwest = nil
-	self.Types.gunfreezone = nil
-	self.Types.standard = nil
-	self.Types.soe = nil
+		local t = {}
+		for k, v in pairs(src) do t[k] = v end
+
+		t.Chance = chance
+		t.ChanceFunction = function() return zb.ModesChances[key] or chance end
+
+		return t
+	end
+
+	-- self.Types resolves through the inheritance metatable (table.Inherit)
+	-- to the BASE homicide's Types table: the nil assignments below deleted
+	-- homicide's own standard/soe/wildwest/... types, so every homicide round
+	-- then failed with "attempt to index a nil value" in SpawnPlayers.
+	-- Detach instead: build fear's own Types/Roles tables from copies.
+	local standard = self.Types.standard
+	local soe = self.Types.soe
+	local rolesStandard = self.Roles and self.Roles.standard
+	local rolesSoe = self.Roles and self.Roles.soe
+
+	self.Types = {
+		standard2 = MakeFearType(standard, "standard2", 0.04),
+		soe2 = MakeFearType(soe, "soe2", 0.04),
+	}
+
+	if self.Roles then
+		self.Roles = {
+			standard2 = rolesStandard,
+			soe2 = rolesSoe,
+		}
+	end
+
+	-- The base homicide spawn flow (SpawnPlayers) reads
+	-- MODE.Types/MODE.Roles[MODE.Type] from the base mode's own table, so
+	-- the base needs these keys too or the loadout calls error.
+	if self.BaseClass then
+		self.BaseClass.Types = self.BaseClass.Types or {}
+		self.BaseClass.Types.standard2 = self.Types.standard2
+		self.BaseClass.Types.soe2 = self.Types.soe2
+
+		if self.BaseClass.Roles then
+			self.BaseClass.Roles.standard2 = rolesStandard
+			self.BaseClass.Roles.soe2 = rolesSoe
+		end
+	end
 end
 
 function MODE:CanLaunch()
-	return false
+	return true
 end
 
 function MODE:IsDoor(ent)
@@ -52,8 +96,10 @@ function MODE:RandomStuff()
 	if math.random(1, 25) == 1 and !IsValid(crysound) then
 		local snd = math.random(2) == 1 and "cry2.wav" or "cry1.wav"
 		if crysound then return end
-		local tbl = ents.FindByClass("func_door_rotating")
-		table.Add(ents.FindByClass("prop_door_rotating"))
+		local tbl = {}
+		table.Add(tbl, ents.FindByClass("func_door_rotating"))
+		table.Add(tbl, ents.FindByClass("prop_door_rotating"))
+		table.Add(tbl, ents.FindByClass("prop_door"))
 		
 		local door
 		for i, ent in RandomPairs(tbl) do
@@ -63,6 +109,8 @@ function MODE:RandomStuff()
 				break
 			end
 		end
+
+		if not IsValid(door) then return end
 
 		local pos = door:GetPos() + door:GetAngles():Right() * 1
 		crysound = CreateSound(door, snd)
@@ -106,7 +154,7 @@ function MODE:Intermission()
 
 	local _,CROUND = CurrentRound()
 
-	if not CROUND or CROUND == "hmcd" then
+	if not CROUND or CROUND == "hmcd" or CROUND == "fear" or not self.Types[CROUND] then
 		CROUND = table.Random(self:SubModes())
 	end
 
@@ -366,17 +414,17 @@ function MODE:SelectTheBestVictim()
 		self.saved.KillTime = CurTime() + 5
 	end
 
-	local victim = table.Random(alive)
+	local best
 	local max_interest = -5
 	for i, tbl in ipairs(victims_stats) do
 		if max_interest < tbl.calculated_interest then
 			max_interest = tbl.calculated_interest
-			vicitm = tbl.ply
+			best = tbl.ply
 		end
 		-- print(tbl.calculated_interest, tbl.ply)
 	end
 
-	return vicitm
+	return best
 end
 
 function MODE:ReturnToRealmOfLiving(ply)
@@ -545,8 +593,10 @@ function MODE:RoundThink()
 				ply:KillSilent()
 			elseif math.random(2) == 1 then
 				local bot = ents.Create("bot_fear")
-				bot.Victim = ply
-				bot:Spawn()
+				if IsValid(bot) then
+					bot.Victim = ply
+					bot:Spawn()
+				end
 			elseif math.random(2) == 1 then
 				for k, v in player.Iterator() do
 					v:ScreenFade(SCREENFADE.IN, Color(0, 0, 0), 0.7, 0.4)

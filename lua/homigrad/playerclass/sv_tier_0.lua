@@ -37,8 +37,9 @@ hook.Add("PlayerInitializeSpawn", "PlayerClass", function(plySend)
 		if not ply:GetPlayerClass() then continue end
 		net.Start("setupclass")
 		net.WriteEntity(ply)
-		net.WriteString(ply:GetNWString("Class"))
-		net.WriteString(ply:GetNWString("ClassOld"))
+		net.WriteString(ply.PlayerClassName or "")
+		net.WriteString(ply.PlayerClassNameOld or "")
+		net.WriteTable({})
 		net.Send(plySend)
 	end
 end)

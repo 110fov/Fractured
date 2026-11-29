@@ -134,10 +134,20 @@ local math_random, math_Rand = math.random, math.Rand
 	hook.Add("PlayerUse", "extractbugbait", function(ply, ent)
 		if IsValid(ent) and ent:GetClass() == "prop_ragdoll" and ent:GetModel() == "models/antlion_guard.mdl" then
 			if not ent.bugbait then
+				-- Poop is an Indian-class power; do not let other classes pull
+				-- a bugbait they cannot keep.
+				if not IsValid(ply) or ply.PlayerClassName ~= "indian" then
+					if IsValid(ply) and (ply.HG_PoopBaitMsg or 0) < CurTime() then
+						ply.HG_PoopBaitMsg = CurTime() + 2
+						ply:ChatPrint("[poop] Only Indian players can handle antlion bugbait.")
+					end
+					return
+				end
+
 				ent.bugbait = true
 
 				local bugbait = ply:Give("weapon_hg_bugbait")
-				ply:SelectWeapon(bugbait)
+				if IsValid(bugbait) then ply:SelectWeapon(bugbait:GetClass()) end
 				ent:EmitSound("npc/barnacle/barnacle_pull2.wav", 80, math_random(90, 110))
 			end
 		end

@@ -35,7 +35,7 @@ local sideMul = 5
 local eyeAngL = Angle(0, 0, 0)
 local IsValid = IsValid
 
-local hg_fov = ConVarExists("hg_fov") and GetConVar("hg_fov") or CreateClientConVar("hg_fov", "70", true, false, "Change first-person field of view", 75, 100)
+local hg_fov = ConVarExists("hg_fov") and GetConVar("hg_fov") or CreateClientConVar("hg_fov", "70", true, false, "Change first-person field of view", 75, 120)
 local hg_realismcam = ConVarExists("hg_realismcam") and GetConVar("hg_realismcam") or CreateClientConVar("hg_realismcam", "0", true, false, "Toggle realism first-person camera view", 0, 1)
 local hg_gopro = ConVarExists("hg_gopro") and GetConVar("hg_gopro") or CreateClientConVar("hg_gopro", "0", true, false, "Toggle GoPro-like first-person camera view", 0, 1)
 local hg_gopro_x = CreateClientConVar("hg_gopro_x", "0", true, false, "GoPro camera X setting", -10, 10)
@@ -125,20 +125,29 @@ function HGAddView(ply, origin, angles, velLen)
 
 		origin:Add(camera_position_addition)
 
-		local ang = AngleRand(-0.1, 0.1) * math.Rand(0, math.min(adrenaline, 1)) / 1
-		ang[1] = ang[1] + breathing_amount
+		-- View sway toned down a little from the 1:1 meleecity v1 port
+		-- (0.6 = 40% less eye shake / breathing sway, punch inherits the scale).
+		local sway = 0.6
+		local ang = AngleRand(-0.1, 0.1) * math.Rand(0, math.min(adrenaline, 1)) * sway
+		ang[1] = ang[1] + breathing_amount * sway
 		ang[3] = 0
 
 		lerped_ang = LerpFT(0.2, lerped_ang, ang * (inSight and 1 or 1) * math.max(org.recoilmul or 1, 0.1))
-		--local tmpmul = math.max(36.6 - temp, 0)
-		--ang[1] = math.Rand(-tmpmul, tmpmul) / 155
-		--ang[2] = math.Rand(-tmpmul, tmpmul) / 155
-		--ang[3] = math.Rand(-adrenaline, adrenaline) / 15
-		--angles:Add(ang)
-		//ViewPunch2(ang * -0.05)
-		--ply:SetEyeAngles(ply:EyeAngles() + lerped_ang * 0.1)
-		//angles:Add(ang)
-		//ViewPunch2(lerped_ang * 0.1)
+
+		-- view sway ported from meleecity v1: temperature / adrenaline
+		-- shaking, the breathing eye sway and the recoil view punch
+		local tmpmul = math.max(36.6 - temp, 0)
+		ang[1] = ang[1] + math.Rand(-tmpmul, tmpmul) / 155 * sway
+		ang[2] = ang[2] + math.Rand(-tmpmul, tmpmul) / 155 * sway
+		ang[3] = ang[3] + math.Rand(-adrenaline, adrenaline) / 15 * sway
+
+		-- Do NOT add the sway to the real eye angles. Every frame used to do
+		-- ply:SetEyeAngles(ply:EyeAngles() + lerped_ang / 2), which integrated
+		-- the breathing/adrenaline sway into the player's actual view and made
+		-- the camera drift (downwards) forever. The sway is applied to the
+		-- rendered view only.
+		angles:Add(ang)
+		ViewPunch2(lerped_ang * 2)
 
 		--[[if hg_realismcam:GetBool() then
 			origin = origin + angle_difference_localvec2 * 100
@@ -226,7 +235,7 @@ local CalcView
 local oldVechicleAng = Angle(0,0,0)
 local viewOverride
 
-local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson") or CreateConVar("hg_thirdperson", 0, FCVAR_REPLICATED, "Toggle third-person camera view", 0, 1)
+local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson") or CreateClientConVar("hg_thirdperson", "0", true, false, "Toggle third-person camera view", 0, 1)
 local hg_legacycam = ConVarExists("hg_legacycam") and GetConVar("hg_legacycam") or CreateConVar("hg_legacycam", 0, FCVAR_REPLICATED, "Toggle legacy first-person camera view if hg_thirdperson is enabled", 0, 1)
 local lerpasad = 0
 
@@ -239,16 +248,29 @@ local hg_leancam_mul = ConVarExists("hg_leancam_mul") and GetConVar("hg_leancam_
 zooming = false
 lerpfovadd2 = 0
 
+local lastZoomEyes = nil
+local function SyncZoomEyes()
+	if lastZoomEyes == zooming then return end
+	lastZoomEyes = zooming
+	if not net then return end
+	net.Start("HG_ZoomEyes")
+		net.WriteBool(zooming)
+	net.SendToServer()
+end
+
 concommand.Add("+hg_zoom",function()
 	zooming = true
+	SyncZoomEyes()
 end)
 
 concommand.Add("-hg_zoom",function()
 	zooming = false
+	SyncZoomEyes()
 end)
 
 concommand.Add("hg_zoom",function()
 	zooming = not zooming
+	SyncZoomEyes()
 end)
 
 surface.CreateFont(
@@ -503,7 +525,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 	view.znear = 1
 	view.zfar = zfar
-	view.fov = math.Clamp(hg_fov:GetFloat(),75,100) + fova[1] + lerpfovadd + lerpfovadd2
+	view.fov = math.Clamp(hg_fov:GetFloat(),75,120) + fova[1] + lerpfovadd + lerpfovadd2
 	view.drawviewer = true--not hullcheck.Hit
 	view.origin = origin
 	view.angles = angles
@@ -638,7 +660,7 @@ function hg.cam_things(ply, view, angles)
 
 	eyeAnglesOld = eyeAngs
 	local position_differencedot = position_difference:Dot(angles:Right()) * 2
-	angles[3] = angles[3] - angle_difference[2] * 0.5
+	angles[3] = angles[3] - angle_difference[2] * 2.5
 	--angles[3] = angles[3] - position_differencedot
 	angles[3] = angles[3] - (lean_lerp or 0) * hg_leancam_mul:GetInt()
 end

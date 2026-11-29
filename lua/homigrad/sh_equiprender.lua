@@ -137,6 +137,20 @@ if CLIENT then
 
 			if armorData["model"] == "" then continue end
 
+			-- A helmet/face mask must not render on a beheaded body.
+			if placement == "head" or placement == "face"
+				or armorData["bone"] == "ValveBiped.Bip01_Head1" then
+				local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
+					or ent:GetNWBool("HG_NoHead", false)
+					or ent:GetNWBool("HG_Amputated_head", false)))
+					or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
+						or ply:GetNWBool("HG_NoHead", false)
+						or ply:GetNWBool("HG_Amputated_head", false)))
+					or (ent.organism and ent.organism.headamputated)
+					or (ply.organism and ply.organism.headamputated)
+				if headGone then continue end
+			end
+
 			ply.modelArmor = ply.modelArmor or {}
 			local fem = ThatPlyIsFemale(ent)
 

@@ -157,6 +157,8 @@ local VirtualItems = {
         ply:SetNetVar("Inventory", inv)
     end)
 
+    util.AddNetworkString("HG_WeaponDrop")
+
     hook.Add("PlayerDroppedWeapon", "homigrad-inventory", function(ply, wep)
         if ply:IsNPC() then return end
 
@@ -165,6 +167,10 @@ local VirtualItems = {
 
         inv.Weapons[wep:GetClass()] = nil
         ply:SetNetVar("Inventory", inv)
+
+        net.Start("HG_WeaponDrop")
+        net.WriteEntity(wep)
+        net.Send(ply)
     end)
 
     hook.Add("PlayerAmmoChanged", "homigrad-inventory", function(ply, ammoID, oldCount, newCount)
@@ -500,6 +506,14 @@ local VirtualItems = {
 
         local ent = trace.Entity
         ent = IsValid(hg.RagdollOwner(ent)) and hg.RagdollOwner(ent) or ent
+
+        -- Only unconscious people can be searched. Conscious players get a
+        -- private denial message for the person trying to search them.
+        if IsValid(ent) and ent:IsPlayer() and ent:Alive() and ent.organism and not ent.organism.otrub then
+            ply:ChatPrint("Can't search while they're conscious.")
+            ply.keypressed = true
+            return
+        end
 
         local _, _, canloot = hook.Run("ZB_CanLootInventory", ply, ent)
         if canloot == false then

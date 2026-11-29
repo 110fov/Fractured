@@ -150,6 +150,7 @@ local RoleConfigs = {
         maxPoints = 30,
         convar = "hmcd_traitor_loadout",
         saveFile = "zcity_traitor_loadout.txt",
+        presetFile = "zcity_traitor_presets.txt",
         defaultLoadout = {
             skillset = "none",
             weapons = {"weapon_mp-80", "weapon_buck200knife"}
@@ -163,7 +164,7 @@ local RoleConfigs = {
         },
         items = {
             ["weapon_mp-80"] = {cost = 2, name = "MP-80-13T", desc = "Non-lethal .45 Rubber pistol. Free starter weapon."},
-            ["weapon_tranquilizer"] = {cost = 5, name = "Tranquilizer Gun", desc = "Non-lethal dart gun that puts targets to sleep."},
+            ["weapon_tranquilizer"] = {cost = 5, price = 4000, requiredLevel = 5, name = "Tranquilizer Gun", desc = "Non-lethal dart gun that puts targets to sleep."},
             ["weapon_p22"] = {cost = 6, name = "Walther P22"},
             ["weapon_taser"] = {cost = 6, name = "Taser"},
             ["weapon_buck200knife"] = {cost = 2, name = "Buck 200 Knife"},
@@ -172,6 +173,13 @@ local RoleConfigs = {
             ["weapon_adrenaline"] = {cost = 3, name = "Epipen"},
             ["weapon_hg_shuriken"] = {cost = 1, name = "Shuriken"},
             ["weapon_hg_smokenade_tpik"] = {cost = 2, name = "Smoke Grenade"},
+            ["weapon_hg_beartrap"] = {cost = 5, name = "Beartrap", desc = "Deployable steel trap that clamps down on anyone who steps on it, immobilizing them."},
+            ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, requiredLevel = 10, name = "Impact Grenade", desc = "Explodes on contact."},
+            ["weapon_hg_throwingknife"] = {cost = 2, price = 350, name = "Throwing Knife", desc = "Silent throwable blade."},
+            ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
+            ["weapon_medkit_sh"] = {cost = 5, price = 5000, requiredLevel = 5, name = "Medkit", desc = "Field medical kit."},
+            ["weapon_hg_razor"] = {cost = 2, free = true, price = 0, name = "Razor", desc = "Concealable straight razor."},
+            ["weapon_osapb"] = {cost = 3, free = true, price = 0, name = "PB-4 Osa", desc = "Compact Soviet pistol."},
             ["weapon_traitor_ied"] = {cost = 5, name = "IED"},
             ["weapon_traitor_ied_shitty"] = {cost = 2, name = "Shitty IED"},
             ["weapon_traitor_poison1"] = {cost = 2, name = "Tetrodotoxin Syringe"},
@@ -219,7 +227,8 @@ local RoleConfigs = {
             ["ent_armor_mask3"] = {cost = 2, name = "Welding Mask", icon = "entities/ent_jack_gmod_ezarmor_weldingkill.png", desc = "Face mask that soaks some hits."},
             ["weapon_vpo209"] = {cost = 12, name = "VPO-209", desc = "Semi-auto carbine chambered in .366 TKM."},
             ["weapon_vpo136"] = {cost = 12, name = "VPO-136", desc = "Semi-auto carbine chambered in 7.62x39mm."},
-            ["weapon_mosin"] = {cost = 8, name = "Mosin-Nagant M38", desc = "Bolt-action rifle chambered in 7.62x54mm."}
+            ["weapon_mosin"] = {cost = 8, name = "Mosin-Nagant M38", desc = "Bolt-action rifle chambered in 7.62x54mm."},
+            ["weapon_radio"] = {cost = 0, free = true, price = 0, requiredLevel = 5, name = "Radio", desc = "Call in support and coordinate with the team."}
         },
         addons = {
             ["hero_px4_silencer"] = {cost = 2, name = "PX4 Suppressor", parent = "weapon_px4beretta", attachment = "supressor4", desc = "Keep the PX4 quieter."},
@@ -332,6 +341,10 @@ do
     end
 end
 
+-- Money purchase: the CRIMXP catalog (Fracture$ + levels) overrides the
+-- points-only config when the experience library is loaded. Points costs map
+-- from the catalog, every entry gets its Fracture$ price / free flag /
+-- required level, and max points + exclusions come from the catalog too.
 if CRIMXP and CRIMXP.Loadouts then
     for roleId, roleConfig in pairs(RoleConfigs) do
         local catalog = CRIMXP.Loadouts[roleId]
@@ -423,7 +436,15 @@ local function ReadSavedLoadout(config)
 end
 
 local function IsUnlockedItem(id, info)
-    if info and info.free then return true end
+    if info and info.free then
+        -- Free items are not purchased, but they can still be level-gated
+        -- (for example the hero radio at level 5).
+        local requiredLevel = tonumber(info.requiredLevel) or 1
+        if requiredLevel <= 1 then return true end
+        local ply = LocalPlayer()
+        local level = IsValid(ply) and ply:GetCrimeLevel() or 1
+        return level >= requiredLevel
+    end
     return CRIMXP and CRIMXP.IsUnlocked and CRIMXP.IsUnlocked(id) or false
 end
 
@@ -565,6 +586,12 @@ local function SaveLoadout(roleId)
     if cv then
         cv:SetString(dataStr)
     end
+
+    --; userinfo convars get truncated by the engine, so push the full string to the server as well
+    net.Start("HG_LoadoutSync")
+        net.WriteString(roleId)
+        net.WriteString(dataStr)
+    net.SendToServer()
 end
 
 for roleId in pairs(RoleConfigs) do
@@ -1218,6 +1245,12 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local level = IsValid(ply) and ply:GetCrimeLevel() or 1
         local requiredLevel = tonumber(info.requiredLevel) or 1
         if level < requiredLevel then
+            if info.free then
+                -- Free level-gated items cannot be bought early; just block
+                -- selection until the player reaches the required level.
+                surface.PlaySound("buttons/button10.wav")
+                return true
+            end
             OpenEarlyUnlock(id, info)
             surface.PlaySound(SOUND_SETTINGS_CLICK)
             return true
@@ -1432,6 +1465,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             return
         end
 
+        -- after a purchase the owned set changed: re-sanitize with ownership
+        -- enforced so anything no longer affordable is dropped and saved
         state.loadout = SanitizeLoadout(config, state.loadout, true)
         SaveLoadout(roleId)
         if UpdateUI then UpdateUI() end

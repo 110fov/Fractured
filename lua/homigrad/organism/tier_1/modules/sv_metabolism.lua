@@ -37,7 +37,8 @@ module[2] = function(owner, org, timeValue)
     end
     org.hungry = Round(org.hungry or 0,3)
 
-    if (org.intestines > 0.5 or org.stomach > 0.5) and not org.otrub and owner:IsPlayer() and org.satiety > 1 then
+    if (org.intestines > 0.5 or org.stomach > 0.5) and not org.otrub
+        and org.alive and owner:IsPlayer() and owner:Alive() and org.satiety > 1 then
         if not org.randomPainSound or org.randomPainSound < CurTime() then
             org.randomPainSound = CurTime() + math.random(20,45)
             owner:EmitSound("zcitysnd/"..(ThatPlyIsFemale(owner) and "female" or "male").."/pain_"..math.random(1,8)..".mp3")
@@ -50,6 +51,20 @@ module[2] = function(owner, org, timeValue)
 
     org.satiety = min(max(org.satiety - timeValue * 0.5, 0), 100)
     org.blood = min(org.blood + timeValue * (org.satiety/10) , 5000)
-    org.regeneratehp = (!((org.regeneratehp or 0) >= 1) and min( (org.regeneratehp or 0) + timeValue * (org.satiety/100), 1)) or 0
-    owner:SetHealth(min(owner:Health() + org.regeneratehp,100))
+
+    -- Food regeneration. The old code added the whole accumulator to health
+    -- on every tick (and then reset it), so eating turned into roughly
+    -- quadratic healing - tens of HP per second - which looked like infinite
+    -- health. Accumulate until one point is ready, heal exactly that point,
+    -- and stop while the player is still hurting from recent damage.
+    local hurt = org.hurt or 0
+    if hurt < 1.5 then
+        org.regeneratehp = (org.regeneratehp or 0) + timeValue * (org.satiety / 100)
+
+        if org.regeneratehp >= 1 then
+            local heal = math.floor(org.regeneratehp)
+            org.regeneratehp = org.regeneratehp - heal
+            owner:SetHealth(min(owner:Health() + heal, owner:GetMaxHealth()))
+        end
+    end
 end

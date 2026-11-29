@@ -36,7 +36,7 @@ net.Receive("organism_send", function()
 		ply.organism = org
 	end
 
-	if ply:IsPlayer() and ply:Alive() then
+	if ply:IsPlayer() or ply:IsNPC() then
 		org.health = ply:Health()
 	end
 	
@@ -87,6 +87,8 @@ local list = {
 	{"arteria", 1, true}, 
 	{"rarmartery", 1, true}, 
 	{"larmartery", 1, true}, 
+	{"rwristartery", 1, true}, 
+	{"lwristartery", 1, true}, 
 	{"rlegartery", 1, true}, 
 	{"llegartery", 1, true}, 
 	{"spineartery", 1, true}, 
@@ -271,10 +273,25 @@ local trahalgmod = Color(0, 0, 0, 75)
 local weight = 200
 local developer = GetConVar("developer")
 local hg_stats = GetConVar("hg_stats") or CreateClientConVar("hg_stats", 1, true, false, "show stats", 0, 1)
+-- The first organism snapshot an entity receives stays in .organism and is
+-- not refreshed; .new_organism carries the live values. Merge both so the dev
+-- panel shows current pain/shock/health for every organism owner, bots too.
+local function LatestOrganism(ent, fallback)
+	local base = IsValid(ent) and (ent.organism or ent.new_organism) or fallback
+	local latest = IsValid(ent) and ent.new_organism
+
+	if not base then return latest or {} end
+	if not latest or latest == base or table.IsEmpty(latest) then return base end
+
+	local org = table.Copy(base)
+	table.Merge(org, latest, true)
+	return org
+end
+
 hook.Add("HUDPaint", "homigrad-organism-debug", function()
 	
 	local spect = IsValid(lply:GetNWEntity("spect")) and lply:GetNWEntity("spect")
-	local organism = lply:Alive() and lply.organism or (viewmode == 1 and IsValid(spect) and spect.organism) or {}
+	local organism = lply:Alive() and LatestOrganism(lply) or (viewmode == 1 and IsValid(spect) and LatestOrganism(spect)) or {}
 	local new_organism = lply:Alive() and lply.new_organism or (viewmode == 1 and IsValid(spect) and spect.new_organism) or {}
 	
 	--LerpVariables(FrameTime(),organism,new_organism)
@@ -313,12 +330,9 @@ hook.Add("HUDPaint", "homigrad-organism-debug", function()
 	if not hg.eyeTrace or not IsValid(LocalPlayer()) or !tr then return end
 
 	local trent = tr.Entity
-	local organism_otherply = trent.organism or {}
-	local new_organism_otherply = trent.new_organism or {}
-	
-	--LerpVariables(FrameTime(),organism_otherply,new_organism_otherply)
+	local organism_otherply = LatestOrganism(trent)
 
-	if not organism_otherply or table.IsEmpty(organism_otherply) then return end
+	if table.IsEmpty(organism_otherply) then return end
 	trent = organism_otherply.owner
 	local textList = getTextTable(organism_otherply)
 	local w = ScrW()

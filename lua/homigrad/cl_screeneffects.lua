@@ -352,7 +352,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		render.DrawScreenQuad()
 	end
 
-	if (org.consciousness < 0.7) then
+	if ((org.consciousness or 1) < 0.7) then
 		lerpblood = LerpFT(0.01, lerpblood or 0, math.Clamp((0.7 - org.consciousness) * 5, 0, 1) * 255)
 		local lowblood = (3600 - (org.blood or 5000)) / 600
 
@@ -374,7 +374,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	end
 
 	if !IsValid(PainStation) or PainStation:GetState() != GMOD_CHANNEL_PLAYING then
-		sound.PlayFile("sound/zbattle/pain_beat.ogg", "noblock noplay", function(station)
+		sound.PlayFile("sound/scav/despair.ogg", "noblock noplay", function(station)
 			if IsValid(station) then
 				station:SetVolume(0)
 				station:Play()
@@ -394,7 +394,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	local brain = org.brain or 0
 	O2Lerp = LerpFT(0.01, O2Lerp, (30 - o2) * (org.otrub and 2 or 10) + (brain * 100) * (org.otrub and 1 or 5))
 
-	tempLerp = LerpFT(0.01, tempLerp, org.temperature)
+	tempLerp = LerpFT(0.01, tempLerp, org.temperature or 36.7)
 
 	if tempLerp > 38 then
 		local heat = tempLerp - 38
@@ -411,9 +411,9 @@ hook.Add("Post Post Processing", "ItHurts", function()
 
 	local pain = org.pain or 0
 	pain = math.max(pain - 15, 0)
-	local shock = (org.shock or 0) * 1 + (1 - org.consciousness) * 40
-	shockLerp = LerpFT(0.01, shockLerp or 0, shock + (lply.suiciding and math.max(0, org.heartbeat - 90) or 0))
-	consciousnessLerp = LerpFT(org.consciousness < (consciousnessLerp or 1) and 1 or 0.01, consciousnessLerp or 1, org.consciousness)
+	local shock = (org.shock or 0) * 1 + (1 - (org.consciousness or 1)) * 40
+	shockLerp = LerpFT(0.01, shockLerp or 0, shock + (lply.suiciding and math.max(0, (org.heartbeat or 0) - 90) or 0))
+	consciousnessLerp = LerpFT((org.consciousness or 1) < (consciousnessLerp or 1) and 1 or 0.01, consciousnessLerp or 1, org.consciousness or 1)
 	-- local immobilization = org.immobilization
 	PainLerp = LerpFT(0.05, PainLerp, math.max(pain * (org.otrub and 0.2 or 1), 0))
 	assimilatedLerp = LerpFT(0.01, assimilatedLerp, (org.assimilated or 0))
@@ -472,7 +472,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		render.DrawScreenQuad()
 	end
 
-	local tempo = math.Clamp((5 - (tempLerp - 29)) * 0.5 - 5 * (org.heartbeat < 1 and 1 or 0), 0, 5)
+	local tempo = math.Clamp((5 - (tempLerp - 29)) * 0.5 - 5 * ((org.heartbeat or 0) < 1 and 1 or 0), 0, 5)
 	tempolerp = LerpFT(0.01, tempolerp, tempo)
 	
 	if (tempolerp > 0) then
@@ -657,7 +657,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		
 		if o2 > 20 and org.otrub then
 			if !IsValid(NoiseStation) or NoiseStation:GetState() != GMOD_CHANNEL_PLAYING then
-				sound.PlayFile("sound/zbattle/unconscious_type_beat.ogg", "noblock noplay", function(station)
+				sound.PlayFile("sound/criticalloop-unconscious.ogg", "noblock noplay", function(station)
 					if IsValid(station) then
 						station:SetVolume(0)
 						station:Play()
@@ -734,4 +734,58 @@ hook.Add("PreDrawOpaqueRenderables", "renderblindnessflash", function()
 	lply.blindflash:SetPos(view.origin)
 	lply.blindflash:SetAngles(Ang)
 	lply.blindflash:Update()
+end)
+-- MeleeCity eye-loss overlays (eye cut damage)
+local LEFT_EYE_GONE_OVERLAY = Material("overlays/lefteyegone.png")
+local RIGHT_EYE_GONE_OVERLAY = Material("overlays/righteyegone.png")
+local eyeLastViewAngles = Angle(0, 0, 0)
+local eyeOffsetX, eyeOffsetY = 0, 0
+local eyeLastUpdate = 0
+local eyeSwayInterval = 0.016
+
+hook.Add("Post Post Processing", "HG_DrawEyeLossOverlay", function()
+    local ply = LocalPlayer()
+    if not IsValid(ply) or not ply:Alive() then return end
+    local org = ply.new_organism or ply.organism
+    if not org or org.otrub then return end
+
+    local leftGone = (org.eyeL or 0) >= 1
+    local rightGone = (org.eyeR or 0) >= 1
+    if not leftGone and not rightGone then return end
+
+    local ct = CurTime()
+    if ct - eyeLastUpdate > eyeSwayInterval then
+        eyeLastUpdate = ct
+        local ang = ply:EyeAngles()
+        local diffP = math.NormalizeAngle(ang.p - eyeLastViewAngles.p)
+        local diffY = math.NormalizeAngle(ang.y - eyeLastViewAngles.y)
+        local sway = 15
+        local targetX = math.Clamp(diffY * sway, -30, 30)
+        local targetY = math.Clamp(-diffP * sway, -20, 20)
+        eyeOffsetX = Lerp(FrameTime() * 8, eyeOffsetX, targetX) * 0.95
+        eyeOffsetY = Lerp(FrameTime() * 8, eyeOffsetY, targetY) * 0.95
+        eyeLastViewAngles = ang
+    end
+
+    local shakeX = math.random(-4, 4)
+    local shakeY = math.random(-3, 3)
+    local w, h = ScrW() * 1.15, ScrH() * 1.15
+    local left = -(w - ScrW()) / 2 + eyeOffsetX + shakeX
+    local top = -(h - ScrH()) / 2 + eyeOffsetY + shakeY
+
+    if leftGone and rightGone then
+        surface.SetDrawColor(0, 0, 0, 255)
+        surface.DrawRect(0, 0, ScrW(), ScrH())
+        return
+    end
+
+    surface.SetDrawColor(255, 255, 255, 255)
+    if leftGone then
+        surface.SetMaterial(LEFT_EYE_GONE_OVERLAY)
+        surface.DrawTexturedRect(left, top, w, h)
+    end
+    if rightGone then
+        surface.SetMaterial(RIGHT_EYE_GONE_OVERLAY)
+        surface.DrawTexturedRect(left, top, w, h)
+    end
 end)

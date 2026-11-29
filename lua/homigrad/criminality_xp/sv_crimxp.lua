@@ -140,6 +140,12 @@ end
 
 function CRIMXP.SanitizeForPlayer(ply, roleId, rawLoadout)
 	return CRIMXP.SanitizeLoadout(roleId, rawLoadout, function(id)
+		local entry = CRIMXP.GetUnlockEntry(id, roleId)
+		if entry and entry.free then
+			-- Free items can still carry a level gate (e.g. the hero radio).
+			local requiredLevel = tonumber(entry.requiredLevel) or 1
+			return requiredLevel <= 1 or (ply:GetCrimeLevel() >= requiredLevel)
+		end
 		return CRIMXP.PlayerOwns(ply, id)
 	end)
 end
@@ -264,10 +270,6 @@ function CRIMXP.GiveXP(ply, amount, silent, noRewards)
 			net.WriteColor(rankColor)
 			net.WriteUInt(math.max(levelUpFracture, 0), 32)
 		net.Send(ply)
-
-		ply:ChatPrint("[XP] Level up! You are now level " .. newLevel .. " (" .. rankName .. ")")
-	elseif newLevel < oldLevel then
-		ply:ChatPrint("[XP] You are now level " .. newLevel)
 	end
 
 	hook.Run("HG_CrimXPGained", ply, amount, data.xp)
@@ -586,8 +588,6 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 					net.WriteString(victimName)
 					net.WriteUInt(Config.AssistXP, 16)
 				net.Send(atk)
-
-				atk:ChatPrint("[XP] Assist on " .. victimName .. " (+" .. Config.AssistXP .. " XP)")
 			end
 		end
 	end
@@ -640,9 +640,6 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 
 	killer:AddFrags(1)
 	victim:AddDeaths(1)
-
-	killer:ChatPrint("[XP] You killed " .. victimName .. " (+" .. xp .. " XP)")
-	victim:ChatPrint("[XP] You were killed by " .. killerName .. " (Level " .. kLevel .. " " .. rankName .. ")")
 
 	hook.Run("HG_CrimXPKill", killer, victim, xp)
 end)

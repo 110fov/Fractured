@@ -20,16 +20,16 @@ hg.bonetohitgroup = {
 }
 
 hg.amputeetable = {
-	--["ValveBiped.Bip01_L_UpperArm"] = "larm",
+    ["ValveBiped.Bip01_L_UpperArm"] = "larm",
 	["ValveBiped.Bip01_L_Forearm"] = "larm",
 	["ValveBiped.Bip01_L_Hand"] = "larm",
-	--["ValveBiped.Bip01_R_UpperArm"] = "rarm",
+    ["ValveBiped.Bip01_R_UpperArm"] = "rarm",
 	["ValveBiped.Bip01_R_Forearm"] = "rarm",
 	["ValveBiped.Bip01_R_Hand"] = "rarm",
-	--["ValveBiped.Bip01_L_Thigh"] = "lleg",
+    ["ValveBiped.Bip01_L_Thigh"] = "lleg",
 	["ValveBiped.Bip01_L_Calf"] = "lleg",
 	["ValveBiped.Bip01_L_Foot"] = "lleg",
-	--["ValveBiped.Bip01_R_Thigh"] = "rleg",
+    ["ValveBiped.Bip01_R_Thigh"] = "rleg",
 	["ValveBiped.Bip01_R_Calf"] = "rleg",
 	["ValveBiped.Bip01_R_Foot"] = "rleg"
 }
@@ -190,7 +190,11 @@ hook.Add("radialOptions", "DislocatedJoint", function()
         local tbl = {
             function()
 				lply.tried_fixing_limb = CurTime() + 0.5
-				RunConsoleCommand("hg_fixdislocation", 1, 0)
+				if hg.StartDislocationMinigame then
+					hg.StartDislocationMinigame(1)
+				else
+					RunConsoleCommand("hg_fixdislocation", 1, 0)
+				end
             end,
             "Fix dislocation (leg)"
         }
@@ -202,7 +206,11 @@ hook.Add("radialOptions", "DislocatedJoint", function()
 			local tbl = {
 				function()
 					lply.tried_fixing_limb = CurTime() + 0.5
-					RunConsoleCommand("hg_fixdislocation", 1, 1)
+					if hg.StartDislocationMinigame then
+						hg.StartDislocationMinigame(1, ent:IsPlayer() and ent or (ent.organism and ent.organism.owner))
+					else
+						RunConsoleCommand("hg_fixdislocation", 1, 1)
+					end
 				end,
 				"Fix "..ent:GetPlayerName().."'s dislocation (leg)"
 			}
@@ -221,7 +229,11 @@ hook.Add("radialOptions", "DislocatedJoint2", function()
         local tbl = {
             function()
 				lply.tried_fixing_limb = CurTime() + 0.5
-				RunConsoleCommand("hg_fixdislocation", 2, 0)
+				if hg.StartDislocationMinigame then
+					hg.StartDislocationMinigame(2)
+				else
+					RunConsoleCommand("hg_fixdislocation", 2, 0)
+				end
             end,
             "Fix dislocation (arm)"
         }
@@ -233,7 +245,11 @@ hook.Add("radialOptions", "DislocatedJoint2", function()
 			local tbl = {
 				function()
 					lply.tried_fixing_limb = CurTime() + 0.5
-					RunConsoleCommand("hg_fixdislocation", 2, 1)
+					if hg.StartDislocationMinigame then
+						hg.StartDislocationMinigame(2, ent:IsPlayer() and ent or (ent.organism and ent.organism.owner))
+					else
+						RunConsoleCommand("hg_fixdislocation", 2, 1)
+					end
 				end,
 				"Fix "..ent:GetPlayerName().."'s dislocation (arm)"
 			}
@@ -252,7 +268,11 @@ hook.Add("radialOptions", "DislocatedJaw", function()
         local tbl = {
             function()
 				lply.tried_fixing_limb = CurTime() + 0.5
-				RunConsoleCommand("hg_fixdislocation", 3, 0)
+				if hg.StartDislocationMinigame then
+					hg.StartDislocationMinigame(3)
+				else
+					RunConsoleCommand("hg_fixdislocation", 3, 0)
+				end
             end,
             "Fix dislocation (jaw)"
         }
@@ -264,7 +284,11 @@ hook.Add("radialOptions", "DislocatedJaw", function()
 			local tbl = {
 				function()
 					lply.tried_fixing_limb = CurTime() + 0.5
-					RunConsoleCommand("hg_fixdislocation", 3, 1)
+					if hg.StartDislocationMinigame then
+						hg.StartDislocationMinigame(3, ent:IsPlayer() and ent or (ent.organism and ent.organism.owner))
+					else
+						RunConsoleCommand("hg_fixdislocation", 3, 1)
+					end
 				end,
 				"Fix "..ent:GetPlayerName().."'s dislocation (jaw)"
 			}
@@ -391,6 +415,12 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	local brain = org.brain or 0
 	local otrub = lply:Alive() and org.otrub or false
 	local analgesia = organism.analgesia or 0
+	-- Fentanyl loses awareness progressively: muffle the world once the dose
+	-- is high enough (the visual stages live in cl_opioid.lua).
+	local fentanylFog = 0
+	if org.opioidType == "fentanyl" then
+		fentanylFog = math.Clamp((analgesia - 1.2) / 2 + (org.opioidOverdose or 0) * 0.5, 0, 1)
+	end
 	local health = health
 	local disorientation = org.disorientation or 0
 	local immobilization = org.immobilization or 0
@@ -427,7 +457,7 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	else
 		plyCommand(lply,"soundfade "..tinnitusSoundFactor2.." 25")
 
-		if ((disorientation and disorientation > 3) or (brain and brain > 0.2) or lply.PlayerClassName == "headcrabzombie" or lply:GetNetVar("headcrab")) and lply:Alive() then
+		if ((disorientation and disorientation > 3) or (brain and brain > 0.2) or lply.PlayerClassName == "headcrabzombie" or lply:GetNetVar("headcrab") or fentanylFog > 0.35) and lply:Alive() then
 			lply:SetDSP(130)
 		else
 			lply:SetDSP((lply.suiciding and lply:Alive()) and 130 or normaldsp)
@@ -695,14 +725,38 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	local wounds = ply.wounds
 	local arterialwounds = ply.arterialwounds
 
+	-- An open carotid already owns one dense stream. Do not also spray the
+	-- normal head/neck wound entries in that case; an intact head should show
+	-- exactly one stream. Amputated heads keep their two stump fountains.
+	local headArteryBleed = false
+	for _, w in ipairs(arterialwounds or {}) do
+		if w[7] == "arteria" then headArteryBleed = true break end
+	end
+
 	local org = ent.organism
 
 	if !org then return end
 
-	if org and org.pulse and org.o2 and org.o2[1] then
-		local pulse = org.heartbeat
+	-- The same owner organism is shared by the standing player and the fake
+	-- ragdoll. The think hook runs for both characters, and both used to read
+	-- the same wound table and emit an arterial stream, which produced two
+	-- identical spray columns after a headshot. Only the currently visible
+	-- character is allowed to emit blood.
+	local currentCharacter = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+	if IsValid(currentCharacter) and ent ~= currentCharacter then return end
+
+	-- seenents can contain the same entity more than once (ragdolls are also
+	-- walked from other lists). Running the wound loop twice in one frame
+	-- doubled every arterial stream. Process each visible character once.
+	if time then
+		if ent.hgBloodThinkTime == time then return end
+		ent.hgBloodThinkTime = time
+	end
+
+	if org and org.pulse and org.o2 and org.o2[1] and org.heartbeat then
+		local pulse = org.heartbeat or 70
 		org.pulsethink = org.pulsethink or 0
-		local speed = math.Clamp(org.heartbeat / 60, 1, 3.3) * 0.5 * (org.o2[1] < 8 and 0 or 1)
+		local speed = math.Clamp((org.heartbeat or 70) / 60, 1, 3.3) * 0.5 * (org.o2[1] < 8 and 0 or 1)
 		org.pulsethink = org.pulsethink + (org.heartbeat > 1 and 1 or 0) * (org.holdingbreath and 0 or 1) * FrameTime() * 5.6 * (speed) * (org.lungsfunction and 1 or 0) * ((org.alive and !ent.headexploded) and 1 or 0)
 		
 		local torso = ent:LookupBone("ValveBiped.Bip01_Spine2")
@@ -787,7 +841,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	
 	local beatsPerSecond = math.max(min(30 / math.max(org.pulse or 70,2), 4), 0.1) * (!hg_old_blood:GetBool() and 0.3 or 1)
 	
-	if org.pulse and org.heartbeat > 30 and (org.lastpulse or 0) + (1 / math.Clamp(org.heartbeat, 1, 600)) * 60 < CurTime() then
+	if org.pulse and (org.heartbeat or 0) > 30 and (org.lastpulse or 0) + (1 / math.Clamp(org.heartbeat or 70, 1, 600)) * 60 < CurTime() then
 		org.lastpulse = CurTime()
 		local pulse = org.heartbeat or 0
 		local pain = org.pain or 0
@@ -839,24 +893,30 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 
 	local fountains = GetNetVar("fountains")
 	if fountains and fountains[ent] then
-		local tbl = fountains[ent]
-		if (tbl.time or 0) < CurTime() and org.pulse then
-			local mul = 1 / math.max(org.pulse / 40 * 25, 2) * 0.75
-			local mul2 = math.max(org.pulse, 1) / 15
-			local forward = mul2 * 150
-			tbl.time = CurTime() + mul * 0.5
-			
-			if seen then
-				local mat = ent:GetBoneMatrix(tbl.bone)
+		-- a head stump pours several arterial streams; the entry is a list of
+		-- fountains (older single-table entries are still supported)
+		local list = fountains[ent]
+		if list.bone then list = { list } end
 
-				if mat then
-					local pos, ang = LocalToWorld(tbl.lpos, tbl.lang, mat:GetTranslation(), mat:GetAngles())
-					
+		for _, tbl in ipairs(list) do
+			if (tbl.time or 0) < CurTime() and org.pulse then
+				local mul = 1 / math.max(org.pulse / 40 * 25, 2) * 0.75
+				local mul2 = math.max(org.pulse, 1) / 15
+				local forward = mul2 * 150
+				tbl.time = CurTime() + mul * 0.5
+
+				if seen then
+					local mat = ent:GetBoneMatrix(tbl.bone)
+
+					if mat then
+						local pos, ang = LocalToWorld(tbl.lpos, tbl.lang, mat:GetTranslation(), mat:GetAngles())
+
+						hg.applyFountain(pos, ang, mul, mul2, forward, ent)
+					end
+				else
+					local pos, ang = ent:GetPos(), angle_zero
 					hg.applyFountain(pos, ang, mul, mul2, forward, ent)
 				end
-			else
-				local pos, ang = ent:GetPos(), angle_zero
-				hg.applyFountain(pos, ang, mul, mul2, forward, ent)
 			end
 		end
 	end
@@ -864,14 +924,24 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	if org and org.blood and org.blood > 10 and wounds and #wounds > 0 then
 		if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
 			for i, wound in pairs(wounds) do
-				local size = math.random(0, 1) * math.max(math.min(wound[1], 1), 0.5)
-				
 				if wound[5] + beatsPerSecond < time then
+					local size = math.random(0, 1) * math.max(math.min(wound[1], 1), 0.5)
 					if seen and ent:LookupBone(wound[4]) then
 						local bone = wound[4]
 						local should = !(hg.amputatedlimbs2[bone] and org[hg.amputatedlimbs2[bone].."amputated"])
 
 						if !should then continue end
+
+						-- The carotid stream is the single stream while the head
+						-- is intact; suppress the extra normal head/neck drips.
+						-- An amputated head uses only its two stump fountains.
+						local headBoneWound = (bone == "ValveBiped.Bip01_Head1"
+							or bone == "ValveBiped.Bip01_Neck1")
+						if headBoneWound and (headArteryBleed or org.headamputated
+							or ent.headexploded or ent.noHead) then
+							wound[5] = time + 0.5
+							continue
+						end
 
 						local mat = ent:GetBoneMatrix(ent:LookupBone(bone))
 						if not mat then return end
@@ -919,6 +989,14 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 						local should = !(hg.amputatedlimbs2[bone] and org[hg.amputatedlimbs2[bone].."amputated"])
 
 						if !should then continue end
+
+						-- An amputated head already pours two streams from the
+						-- stump fountains. Do not add the carotid wound's own
+						-- stream on top (it would become a third column).
+						if (bone == "ValveBiped.Bip01_Neck1" or bone == "ValveBiped.Bip01_Head1")
+							and (org.headamputated or ent.headexploded or ent.noHead) then
+							continue
+						end
 						
 						local mat = ent:GetBoneMatrix(ent:LookupBone(bone))
 						if not mat then return end
@@ -926,6 +1004,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 						if not wound[2] or not wound[3] or not bonePos or not boneAng then return end
 						local pos = LocalToWorld(wound[2], wound[3], bonePos, boneAng)
 
+						local wrist = wound[7] == "lwristartery" or wound[7] == "rwristartery"
 						local dir = wound[6]
 						local len = dir:Length() * (org.pulse or 70) / 70
 						local _, dir = LocalToWorld(vector_origin, dir:Angle(), vector_origin, ang)
@@ -935,11 +1014,26 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 						local water = bit.band(util.PointContents(pos), CONTENTS_WATER) == CONTENTS_WATER
 						if water then
 							hg.addBloodPart2(pos, VectorRand(-5, 5), nil, nil, nil, nil, true, nil, ent)
+						elseif wrist then
+							-- Wrist arteries drip instead of spraying: one drop
+							-- per heartbeat, mostly straight down, with only a
+							-- tiny outward push from the wound.
+							local down = Vector(0, 0, -1) * math.Rand(18, 32)
+							local outward = -dir:GetNormalized() * math.Rand(0.5, 2.5)
+							local side = ang:Right() * math.Rand(-1.5, 1.5)
+							local carry = ent:GetVelocity() * 0.1
+							hg.addBloodPart(pos, outward + down + side + carry + VectorRand(-0.5, 0.5),
+								nil, size, size, true, nil, ent)
+							-- Occasional weak spray between beats.
+							if math.random(1, 7) == 1 then
+								hg.addBloodPart(pos, -dir:GetNormalized() * math.Rand(18, 32)
+									+ VectorRand(-4, 4), nil, size, size, true, nil, ent)
+							end
 						else
 							hg.addBloodPart(pos, VectorRand(-1, 1) * (org.pulse or 70) / 70 + dir * 5 * (math.abs(math.sin(CurTime() * 2) + math.cos(CurTime() * (5 + i * 2)) + math.sin(CurTime() * (1 + i))) * 0.6 + math.sin(CurTime() * 2) + 4) * 0.1 + dir:Angle():Right() * 25 * math.sin(CurTime() * 2) * math.cos(CurTime() * 4) + ang:Up() * 25 * math.sin(CurTime() * 3) * math.cos(CurTime() * 1) + VectorRand(-1, 1) * (org.pulse or 70) / 70, nil, size, size, true, nil, ent)
 						end
 
-						wound[5] = time + (water and 2 or (0.5 * 1 / hg_blood_fps:GetInt()))
+						wound[5] = time + (water and 2 or (wrist and (60 / math.max(org.pulse or 70, 20)) or (0.5 * 1 / hg_blood_fps:GetInt())))
 					else
 						local pos = ent:GetPos()
 						
@@ -958,8 +1052,39 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	end
 end)
 
-local grub = Model("models/grub_nugget_small.mdl")
+-- Amputation-stump "flesh nugget". This build is missing
+-- models/grub_nugget_small.mdl, and a ClientsideModel of a missing model
+-- renders as a solid black box -- the "black hole" that appeared on a
+-- severed neck/chest. Prefer the original when present, otherwise fall back
+-- to an existing flesh prop so the stump reads as meat instead of a void.
+local grubPath = "models/grub_nugget_small.mdl"
+if not file.Exists(grubPath, "GAME") then grubPath = "models/mosi/fnv/props/gore/meatbit01.mdl" end
+local grub = Model(grubPath)
+local grubValid = file.Exists(grubPath, "GAME")
 local vecalmostzero = Vector(0.01, 0.01, 0.01)
+local headboom_mdl
+
+-- stable per-entity random bend angles so broken knees don't jitter frame to frame
+local legBreakCache = setmetatable({}, { __mode = "k" })
+local function legBreakAngles(ent, bone)
+	local cache = legBreakCache[ent]
+	if not cache then
+		cache = {}
+		legBreakCache[ent] = cache
+	end
+
+	local a = cache[bone]
+	if not a then
+		a = {
+			math.Rand(20, 55) * (math.random(2) == 1 and 1 or -1),
+			math.Rand(-18, 18),
+			math.Rand(-14, 14),
+		}
+		cache[bone] = a
+	end
+
+	return a
+end
 
 local modelPlacements = {
 	[1] = {
@@ -1000,31 +1125,137 @@ for k, v in pairs(limbs) do
 end
 
 local vecFull = Vector(1, 1, 1)
+local vecAlmostZero = Vector(0.01, 0.01, 0.01)
 
 function hg.GoreCalc(ent, ply)
 	local org = ent.new_organism or ent.organism
-	if !org then return end
+
+	-- Bone indices are constant for a model. Looking all five up on every
+	-- rendered frame of every character was pure repeated work.
+	local goreBones = ent.hgGoreBones
+	local goreModel = ent:GetModel()
+	if not goreBones or ent.hgGoreBoneModel ~= goreModel then
+		goreBones = {}
+		for bone, nam in pairs(limbs) do
+			goreBones[bone] = ent:LookupBone(nam)
+		end
+		ent.hgGoreBones = goreBones
+		ent.hgGoreBoneModel = goreModel
+	end
+
+	if !org then
+		-- corpses: the break/amputation state is copied onto the ragdoll as
+		-- NW flags when it spawns, since it has no organism data
+		local flagged = false
+		if ent.GetNWBool then
+			for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
+				if ent:GetNWBool("HG_Amputated_" .. limb, false)
+					or ent:GetNWBool("HG_LegAmputated_" .. limb, false) then
+					flagged = true
+					break
+				end
+			end
+			if ent:GetNWBool("HG_HeadAmputated", false) or ent:GetNWBool("HG_NoHead", false)
+				or ent:GetNWBool("HG_LegBroken_lleg", false) or ent:GetNWBool("HG_LegBroken_rleg", false) then
+				flagged = true
+			end
+		end
+		if flagged then
+			org = {}
+		else
+			return
+		end
+	end
 
 	for bone, nam in pairs(limbs) do
-		if !org[bone.."amputated"] then
-			local bon = ent:LookupBone(nam)
+		local amputated = org[bone.."amputated"]
+		local broken = org[bone] == 1
+
+		-- Generic networked amputation flag, used by every limb. Player
+		-- organism copies can be stale on a corpse/fake body, which made the
+		-- missing limb scale back to full size for a frame.
+		if not amputated and ent.GetNWBool and ent:GetNWBool("HG_Amputated_" .. bone, false) then
+			amputated = true
+		end
+		if not amputated and IsValid(ply) and ply.GetNWBool
+			and ply:GetNWBool("HG_Amputated_" .. bone, false) then
+			amputated = true
+		end
+
+		if bone == "lleg" or bone == "rleg" then
+			if ent.GetNWBool then
+				-- corpse / ragdoll fallback when the organism table is missing
+				if not amputated then amputated = ent:GetNWBool("HG_LegAmputated_" .. bone, false) end
+				if not broken then broken = ent:GetNWBool("HG_LegBroken_" .. bone, false) end
+			end
+
+			-- A fake ragdoll/player can hold a stale copy of the organism.
+			-- Trust the networked amputation flag and the visible owner too,
+			-- otherwise GoreCalc restores the missing leg to full scale.
+			if not amputated and IsValid(ply) then
+				if ply.GetNWBool and ply:GetNWBool("HG_LegAmputated_" .. bone, false) then
+					amputated = true
+				elseif ply.organism and ply.organism[bone.."amputated"] then
+					amputated = true
+				end
+			end
+		elseif bone == "head" then
+			-- Head amputation used to rely only on the organism table. If the
+			-- client had a stale copy, the head (and its hat) popped back on.
+			if ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
+				or ent:GetNWBool("HG_NoHead", false)) then
+				amputated = true
+			end
+			if not amputated and IsValid(ply) then
+				if ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
+					or ply:GetNWBool("HG_NoHead", false)) then
+					amputated = true
+				elseif ply.organism and ply.organism.headamputated then
+					amputated = true
+				end
+			end
+		end
+
+		if !amputated then
+			local bon = goreBones[bone]
+			if !bon then continue end
+
+			-- the fake system hides the head bone in first person so the camera
+			-- never sits inside the skull; do not force it back to full size
+			if bone == "head" and ent.HG_HeadHidden then
+				ent:ManipulateBoneScale(bon, vecAlmostZero)
+				continue
+			end
 
 			if !ent:GetManipulateBoneScale(bon):IsEqualTol(vecFull, 0.01) then
 				ent:ManipulateBoneScale(bon, vecFull)
 			end
 
+			-- Broken legs are gameplay state only now. The old visual knee
+			-- bend applied a ragdoll bone matrix to the player entity and
+			-- corrupted unrelated bones (neck/legs snapping, cross-player
+			-- breakage). Default Z-City has no visual bend - keep it that way.
+
 			continue
 		end
 		
-		local bon = ent:LookupBone(nam)
+		local bon = goreBones[bone]
+		if !bon then continue end
+
 		local mat = ent:GetBoneMatrix(bon)
 		local mat2 = ent:GetBoneMatrix(bon - 1)
+		if !mat or !mat2 then continue end
+
 		mat:SetScale(vecalmostzero)
 		
 		hg.bone_apply_matrix(ent, bon, mat)
 		
 		if IsValid(ply.OldFakeRagdoll) then
-			hg.bone_apply_matrix(ply, bon, mat)
+			-- resolve on ply: ent (the fake or old ragdoll) can have a
+			-- different bone layout, and ent indices applied to ply landed
+			-- on the wrong bones (head/neck corruption)
+			local pbon = ply:LookupBone(nam)
+			if pbon then hg.bone_apply_matrix(ply, pbon, mat) end
 		end
 
 		local fem = ThatPlyIsFemale(ent) and 1 or 0
@@ -1032,18 +1263,23 @@ function hg.GoreCalc(ent, ply)
 		if !modelPlacements[fem][nam] then continue end
 
 		local pos, ang = LocalToWorld(modelPlacements[fem][nam][1], modelPlacements[fem][nam][2], mat2:GetTranslation(), mat2:GetAngles())
-		
-		if !IsValid(headboom_mdl) then
-			headboom_mdl = ClientsideModel(grub)
-			headboom_mdl:SetNoDraw(true)
-			headboom_mdl:SetSubMaterial(0, "models/flesh")
-			headboom_mdl:SetModelScale(0.8)
+
+		-- default zcity stump: the flesh grub blob at the severed bone. Skip it
+		-- entirely when the model is missing -- drawing a missing model produces
+		-- a solid black box (the "black hole" on a severed limb/neck).
+		if grubValid then
+			if !IsValid(headboom_mdl) then
+				headboom_mdl = ClientsideModel(grub)
+				headboom_mdl:SetNoDraw(true)
+				headboom_mdl:SetSubMaterial(0, "models/flesh")
+				headboom_mdl:SetModelScale(0.8)
+			end
+
+			headboom_mdl:SetRenderOrigin(pos)
+			headboom_mdl:SetRenderAngles(ang)
+			headboom_mdl:SetupBones()
+			headboom_mdl:DrawModel()
 		end
-		
-		headboom_mdl:SetRenderOrigin(pos)
-		headboom_mdl:SetRenderAngles(ang)
-		headboom_mdl:SetupBones()
-		headboom_mdl:DrawModel()
 	end
 end
 

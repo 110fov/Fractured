@@ -64,7 +64,7 @@ SWEP.StaminaPrimary = 30
 SWEP.StaminaSecondary = 20
 SWEP.PainMultiplier = 1.2
 
-SWEP.AttackSwing = "weapons/slam/throw.wav"
+SWEP.AttackSwing = "weapons/knife/knife_slash1.wav"
 SWEP.AttackHit = "physics/metal/metal_barrel_impact_hard7.wav"
 SWEP.Attack2Hit = "physics/metal/metal_barrel_impact_hard7.wav"
 SWEP.AttackHitFlesh = "physics/body/body_medium_break3.wav"

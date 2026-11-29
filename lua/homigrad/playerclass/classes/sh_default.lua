@@ -7,7 +7,7 @@ end
 function CLASS.On(self)
     if CLIENT then return end
 
-    ApplyAppearance(self)
+    -- Keep original player model (no random appearance)
 end
 
 CLASS.CanUseDefaultPhrase = true

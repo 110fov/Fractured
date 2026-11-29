@@ -145,6 +145,21 @@ hook.Add("HUDPaint", "HMCD_SubRoles_Abilities", function()
 			end
 		end
 		
+		-- Disguised mode: everyone can swap appearances (WALK + R on a ragdoll,
+		-- sv_disguised.lua), so everyone gets the infiltrator's exchange prompt -
+		-- the exact same one subrole infiltrators see above.
+		if(MODE.Type == "disguised" and not (ply.isTraitor and (ply.SubRole == "traitor_infiltrator" or ply.SubRole == "traitor_infiltrator_soe")))then
+			if(IsValid(aim_ent) and aim_ent:IsRagdoll())then
+				local text = "[ALT + R] Exchange Appearances"
+				local tw, th = surface.GetTextSize(text)
+				local cx, cy = trace.HitPos:ToScreen().x, trace.HitPos:ToScreen().y
+				
+				draw_shadow_text(text, cx, cy + y_offset)
+				
+				y_offset = y_offset + th + after_text_offset
+			end
+		end
+		
 		--\\Professions
 		
 		--//
@@ -278,6 +293,19 @@ end)
 
 hook.Add("HUDPaint", "DrawTraitorPanel", function()
     local ply = LocalPlayer()
+    if MODE.Type == "confusion" then
+        -- Confusion: no traitor panel - the traitor stays hidden until the
+        -- round-end reveal.
+        traitor_panel.visible = false
+
+        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
+            if IsValid(avatar) then
+                avatar:SetVisible(false)
+            end
+        end
+
+        return
+    end
     if not ply.isTraitor or not ply:Alive() then 
         traitor_panel.visible = false 
         

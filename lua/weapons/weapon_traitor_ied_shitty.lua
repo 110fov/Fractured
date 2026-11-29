@@ -29,16 +29,45 @@ if CLIENT then
 		local entry = { endTime = CurTime() + delay, activator = activator }
 		countdowns[bomb] = entry
 
-		sound.PlayFile("sound/shitiedtrigger.mp3", "3d mono", function(channel, err)
-			if not IsValid(channel) then return end
+		sound.PlayFile("sound/shitiedtriggerhighq.mp3", "3d mono noblock", function(channel, errCode, errStr)
+			-- Never fail silently: PlayFile returns a nil channel plus an error
+			-- code when the file cannot be decoded/opened (still downloading,
+			-- bad codec, channel limit). Retry with the low quality copy.
+			if not IsValid(channel) then
+				print("[shitied] could not open sound/shitiedtriggerhighq.mp3 (" .. tostring(errCode) .. ": " .. tostring(errStr) .. "), trying low quality file")
+
+				sound.PlayFile("sound/shitiedtrigger.mp3", "3d mono noblock", function(channel2, errCode2, errStr2)
+					if not IsValid(channel2) then
+						print("[shitied] could not open sound/shitiedtrigger.mp3 (" .. tostring(errCode2) .. ": " .. tostring(errStr2) .. ")")
+						return
+					end
+					if not IsValid(bomb) or CurTime() > entry.endTime then
+						channel2:Stop()
+						return
+					end
+					if channel2:Is3D() then
+						channel2:SetPos(bomb:GetPos())
+						channel2:Set3DFadeDistance(150, 2500)
+					end
+					channel2:SetVolume(0.6)
+					channel2:Play()
+
+					entry.channel = channel2
+				end)
+
+				return
+			end
+
 			if not IsValid(bomb) or CurTime() > entry.endTime then
 				channel:Stop()
 				return
 			end
 
-			channel:SetPos(bomb:GetPos())
-			channel:Set3DFadeDistance(60, 900)
-			channel:SetVolume(0.2)
+			if channel:Is3D() then
+				channel:SetPos(bomb:GetPos())
+				channel:Set3DFadeDistance(150, 2500)
+			end
+			channel:SetVolume(0.6)
 			channel:Play()
 
 			entry.channel = channel
@@ -52,7 +81,7 @@ if CLIENT then
 			if not IsValid(bomb) or now > entry.endTime + 0.1 then
 				if entry.channel then entry.channel:Stop() end
 				countdowns[bomb] = nil
-			elseif entry.channel then
+			elseif entry.channel and entry.channel:Is3D() then
 				entry.channel:SetPos(bomb:GetPos())
 			end
 		end
