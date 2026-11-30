@@ -35,19 +35,25 @@ end
 function ENT:DoParticle()
 	if not IsValid(self) then return end
 
-	local pos = self:GetPos()
-	self.Burn = (self.Burn or 0) + 1
-	if self.Burn == 24 then self:StopLoopingSound(self.snd or 0) end
-	ParticleEffect("pcf_jack_smokebomb3", pos, -vector_up:Angle())
+	local effectData = EffectData()
+	effectData:SetOrigin(self:GetPos() + Vector(0, 0, 6))
+	effectData:SetEntity(self)
+
+	-- Custom effect (lua/effects/eff_jack_smokebomb.lua) so the smoke collides
+	-- with the world and can't clip through walls.
+	util.Effect("eff_jack_smokebomb", effectData, true, true)
 end
 
 function ENT:Explode()
 	self.Exploded = true
 	self.snd = self:StartLoopingSound("Weapon_FlareGun.Burn")
-	--self:DoParticle()
-	timer.Create("smokenade" .. self:EntIndex(), 1, 25, function()
+
+	self:DoParticle()
+
+	-- The effect handles the smoke for ~22 seconds; stop the loop with it.
+	timer.Simple(22, function()
 		if IsValid(self) then
-			self:DoParticle()
+			self:StopLoopingSound(self.snd or 0)
 		end
 	end)
 end
