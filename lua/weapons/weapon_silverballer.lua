@@ -203,6 +203,8 @@ SWEP.ViewPunchDiv = 50
 SWEP.FakeMagDropBone = "vm_mag"
 SWEP.MagModel = "models/weapons/arccw/c_ur_m1911.mdl"
 
+SWEP.StartAtt = {"supressor4"}
+
 SWEP.lmagpos = Vector(0,0,0)
 SWEP.lmagang = Angle(0,0,0)
 SWEP.lmagpos2 = Vector(-12.7,0,-2.4)
