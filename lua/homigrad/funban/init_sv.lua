@@ -6,7 +6,7 @@ if not SERVER then return end
 
 local funbantest = CreateConVar("hg_funbantest", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Decapitate banned/kicked players with the Waco Siege sniper shot instead of the normal head explosion.", 0, 1)
 
-local BAN_SOUND = "homicideisagamemode.mp3"
+local BAN_SOUND = "beepbeep.mp3"
 local SNIPER_SOUND = "mosin/mosin_dist.wav"
 local FALLBACK_SOUND_LENGTH = 5.05 -- used only if the sound duration cannot be read
 local AUDIO_END_BUFFER = 0.25 -- wait past the sound length so clients have finished it too

@@ -450,6 +450,12 @@ if SERVER then
 
         if trace.Hit and not trace.HitSky then
             local ent, dir = trace.Entity, (endPos - startPos):GetNormalized()
+
+            -- the target caught the kick (MOUSE_5, melee_combat): no damage, no knockdown
+            if hg.MeleeCombat and hg.MeleeCombat.TryCatchKick and hg.MeleeCombat.TryCatchKick(ply, ent, trace) then
+                ply:LagCompensation(false)
+                return
+            end
             local entclass = ent:GetClass()
             local phys = IsValid(ent:GetPhysicsObjectNum(trace.PhysicsBone)) and ent:GetPhysicsObjectNum(trace.PhysicsBone) or IsValid(ent:GetPhysicsObject()) and ent:GetPhysicsObject()
             local isliving = (ent:IsPlayer() or ent:IsNextBot() or ent:IsNPC())

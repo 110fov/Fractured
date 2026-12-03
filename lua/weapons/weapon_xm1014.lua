@@ -215,17 +215,28 @@ SWEP.GunCamAng = Angle(190,-5,-95)
 
 local vector_full = Vector(1,1,1)
 
+-- GetWM() returns false when the world model is not available (not created
+-- yet on the server, or removed while a reload timer is still running). The
+-- reload animation callbacks then did GetWM():ManipulateBoneScale on a
+-- boolean and errored. Guard every bone-scale call.
+local function SetReloadBone(self, scale)
+	local wm = self.GetWM and self:GetWM()
+	if IsValid(wm) then
+		wm:ManipulateBoneScale(47, scale)
+	end
+end
+
 local function reloadFunc(self)
 	if not SERVER then return end
 	
 	self:SetNetVar("shootgunReload",CurTime() + 1.1)
 
-	self:GetWM():ManipulateBoneScale(47, vector_full)
+	SetReloadBone(self, vector_full)
 	--self:GetOwner():PullLHTowards("ValveBiped.Bip01_Spine2", 0.58)
 
 	self:PlayAnim(self.AnimList["insert"] or "sgreload_insert", 1, false, function() 
 		self:InsertAmmo(1) 
-		self:GetWM():ManipulateBoneScale(47, vector_origin)
+		SetReloadBone(self, vector_origin)
 		
 		local key = hg.KeyDown(self:GetOwner(), IN_RELOAD)
 		--print("reload",key)
@@ -257,7 +268,7 @@ function SWEP:Reload(time)
 	end
 
 	if not self:CanReload() then return end
-	--self:GetWM():ManipulateBoneScale(47, vector_full)
+	--SetReloadBone(self, vector_full)
 	if SERVER then
 		self:SetNetVar("shootgunReload",CurTime() + (self:Clip1() == 0 and 2.1 or 1.1))
 		
@@ -283,23 +294,23 @@ SWEP.AnimsEvents = {
 	["sgreload_start_empty"] = {
 		[0.2] = function(self)
 			self:EmitSound("weapons/arccw_ud/m1014/breechload.ogg")
-			self:GetWM():ManipulateBoneScale(47, vector_full)
+			SetReloadBone(self, vector_full)
 		end,
 		[0.8] = function(self)
 			self:EmitSound("weapons/arccw_ud/m1014/breechclose.ogg")
 		end,
 		[0.9] = function(self)
-			self:GetWM():ManipulateBoneScale(47, vector_origin)
+			SetReloadBone(self, vector_origin)
 		end,
 	},
 	["sgreload_insert"] = {
 		[0.0] = function(self)
 			self:EmitSound("weapons/arccw_ud/m1014/shell-insert-0"..math.random(1,3)..".ogg")
 			--
-			self:GetWM():ManipulateBoneScale(47, vector_full)
+			SetReloadBone(self, vector_full)
 		end,
 		[0.8] = function(self)
-			self:GetWM():ManipulateBoneScale(47, vector_origin)
+			SetReloadBone(self, vector_origin)
 		end,
 	}
 }

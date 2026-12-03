@@ -1,4 +1,4 @@
 <div align="center">
 
-# Fractured 😜
+# Fractured
 work in progress https://discord.gg/eyTEX6NbuH

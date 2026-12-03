@@ -1,8 +1,8 @@
 local MODE = MODE
-local vgui_color_main = Color(235, 235, 235, 255)
-local vgui_color_bg = Color(30, 30, 30, 255)
-local vgui_color_ready = Color(235, 235, 235, 255)
-local vgui_color_notready = Color(35, 35, 35, 255)
+local vgui_color_main = Color(155, 0, 0, 255)
+local vgui_color_bg = Color(50, 50, 50, 255)
+local vgui_color_ready = Color(0, 150, 50, 255)
+local vgui_color_notready = Color(0, 50, 0, 255)
 
 -- surface.CreateFont("RoleSelection_Main", {
 	-- font = "Roboto",
@@ -35,12 +35,6 @@ end
 
 --\\SubRole View Panel
 local PANEL = {}
-
-function PANEL:Paint(w, h)
-	draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 215))
-	surface.SetDrawColor(255, 255, 255, 55)
-	surface.DrawOutlinedRect(0, 0, w, h, 1)
-end
 
 function PANEL:Construct()
 	self:SetSkin(hg.GetMainSkin())
@@ -208,14 +202,17 @@ function PANEL:Construct()
 		//net.SendToServer()
 	end
 	button_ready.Paint = function(sel, w, h)
-		local ready = sel.Clicked
-		surface.SetDrawColor(ready and vgui_color_ready or vgui_color_notready)
+		if(sel.Clicked)then
+			surface.SetDrawColor(vgui_color_ready)
+		else
+			surface.SetDrawColor(vgui_color_notready)
+		end
+		
 		surface.DrawRect(0, 0, w, h)
 		surface.SetDrawColor(255, 255, 255, 10)
 		surface.DrawRect(0, 0, w, h * 0.45)
-		surface.SetDrawColor(255, 255, 255, 55)
+		surface.SetDrawColor(color_black)
 		surface.DrawOutlinedRect(0, 0, w, h)
-		draw.SimpleText("APPLY", "ZB_InterfaceMedium", w / 2, h / 2, ready and Color(0, 0, 0) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end
 

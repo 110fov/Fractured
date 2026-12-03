@@ -1,16 +1,13 @@
 if not SERVER then return end
 
 -- ============================================================================
--- Ragdoll audio policy:
---   * engine scrape loops are blocked (they stick and repeat at the contact
---     point forever),
---   * one-shot impacts are allowed, clamped to a sane volume,
---   * the custom scrape loop lives in sv_scrape.lua / cl_ragdoll_scrape.lua.
+-- Ragdoll impact audio: REMOVED.
+--
+-- No custom fall thuds, no body-impact layers, no fall-pain sounds and no
+-- engine surface impacts on ragdolls. The only ragdoll floor audio left is the
+-- scrape loop: sv_scrape.lua (death bodies) and cl_ragdoll_scrape.lua (fake
+-- players). Do not add impact sounds back here.
 -- ============================================================================
-
-local cvImpact = ConVarExists("hg_ragdoll_impact_sounds") and GetConVar("hg_ragdoll_impact_sounds")
-	or CreateConVar("hg_ragdoll_impact_sounds", "1", FCVAR_ARCHIVE,
-		"Allow one-shot impact sounds on ragdolls. Scrape loops stay blocked", 0, 1)
 
 local function IsRagdoll(ent)
 	return IsValid(ent) and (ent:IsRagdoll() or ent:GetClass() == "prop_ragdoll")
@@ -31,9 +28,9 @@ local function IsFakePlayerRagdoll(rag)
 end
 
 local function SilenceRagdollSurfaces(rag)
-	-- Only silence the surfaces when impact audio is turned off. Otherwise the
-	-- engine needs the real material to produce the impact thud.
-	if cvImpact:GetBool() then return end
+	-- Player bodies and organism NPCs both emit stock surface scrape loops.
+	-- There is no reason to keep their physics surface audio: the custom scrape
+	-- loop is played separately. Silence every ragdoll body.
 	if not IsRagdoll(rag) then return end
 	-- The both-legs slide intentionally swaps the leg bones to "ice"; the
 	-- periodic silence pass must not stomp that temporary friction.
@@ -80,7 +77,8 @@ hook.Add("EntityEmitSound", "hg_block_ragdoll_impact_sounds", function(data)
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
 
 	-- Engine physics audio can arrive with the world as the emitter when a body
-	-- wedges on the floor. Treat those as ragdoll audio when they start on one.
+	-- wedges on the floor. Treat those as ragdoll audio when they start next to
+	-- a body, so they are blocked like the body's own.
 	local nearWorldPhysics = not IsRagdoll(ent)
 		and snd:find("physics/", 1, true)
 		and (not IsValid(ent) or ent:IsWorld())
@@ -88,22 +86,19 @@ hook.Add("EntityEmitSound", "hg_block_ragdoll_impact_sounds", function(data)
 
 	if not IsRagdoll(ent) and not nearWorldPhysics then return end
 
-	-- Scrape loops are the ones that stick and repeat at the contact point.
-	if snd:find("scrape", 1, true) or snd:find("loop", 1, true) then
-		if cvSoundDebug:GetBool() then
-			local now = CurTime()
-			if now - (lastBlockedPrint[snd] or 0) > 30 then
-				lastBlockedPrint[snd] = now
-				print("[ragdoll] blocked loop: " .. snd)
-			end
-		end
+	-- All engine physics audio on ragdolls is blocked, including the surface
+	-- scrape loops. They can get stuck looping forever when a body wedges on
+	-- the floor. The custom scrape loop in sv_scrape / cl_ragdoll_scrape is a
+	-- separate sound and is not affected by this hook.
+	if snd:find("physics/", 1, true) then return false end
+	if snd:find("scrape", 1, true) then return false end
+	if snd:find("impact", 1, true) then return false end
+	if snd:find("body_medium", 1, true)
+		or snd:find("flesh_impact", 1, true)
+		or snd:find("concrete_impact", 1, true)
+		or snd:find("plastic_impact", 1, true)
+		or snd:find("boulder_impact", 1, true) then
 		return false
-	end
-
-	-- One-shot impacts stay, but never at deafening volume.
-	local volume = tonumber(data.Volume)
-	if volume and volume > 0.6 then
-		data.Volume = 0.6
 	end
 end)
 
@@ -175,4 +170,4 @@ timer.Create("RagdollScrapeState", 0.2, 0, function()
 	end
 end)
 
-print("[ragdoll] impact sounds enabled (clamped); scrape loops blocked v5")
+print("[ragdoll] impact sounds disabled; scrape state preserved v4")

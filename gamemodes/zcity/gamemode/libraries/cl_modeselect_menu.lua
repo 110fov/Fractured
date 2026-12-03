@@ -678,7 +678,15 @@ if CLIENT then
 
     hook.Add("PlayerButtonDown", "OpenAdminMenuF6", function(ply, key)
         if key == f6Key and LocalPlayer():IsAdmin() and not IsValid(isMenuOpen) then
+            -- superadmins get the skeet abuse panel on F6 instead (lua/autorun/client/cl_zc_abusepanel.lua);
+            -- plain admins, who can't use that panel, keep this menu
+            if ZC_AbuseHasAccess and ZC_AbuseHasAccess(LocalPlayer()) then return end
             OpenAdminMenu()
         end
+    end)
+
+    -- the old mode queue menu stays reachable from the console
+    concommand.Add("zb_modemenu", function()
+        if LocalPlayer():IsAdmin() and not IsValid(isMenuOpen) then OpenAdminMenu() end
     end)
 end

@@ -57,7 +57,12 @@ function SWEP:DrawWorldModel()
 end
 
 function SWEP:DrawWorldModel2()
-	self.model = IsValid(self.model) and self.model or ClientsideModel(self.WorldModel)
+	if not IsValid(self.model) then
+		self.model = ClientsideModel(self.WorldModel or "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl")
+		-- ClientsideModel returns nil when the clientside model limit is hit
+		-- or the model fails to load; retry next frame instead of erroring.
+		if not IsValid(self.model) then return end
+	end
 	local WorldModel = self.model
 	local owner = self:GetOwner()
 	WorldModel:SetNoDraw(true)
@@ -401,16 +406,40 @@ function SWEP:Initialize()
 end
 
 if CLIENT then
+	local IED_PHONE_MODEL = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
+	local IED_BOX_MODEL = "models/props_junk/cardboard_jox004a.mdl"
+
+	-- ClientsideModel can return nil (clientside model limit reached, or the
+	-- model failed to load). Fall back to the cardboard body so the IED still
+	-- renders instead of throwing "attempt to index field 'model'".
+	local function MakeIEDModel(wep)
+		local path = wep.WorldModel or IED_PHONE_MODEL
+		local mdl = ClientsideModel(path)
+		if IsValid(mdl) then return mdl, path == IED_PHONE_MODEL end
+
+		mdl = ClientsideModel(IED_BOX_MODEL)
+		if IsValid(mdl) then
+			wep.WorldModel = IED_BOX_MODEL
+			return mdl, false
+		end
+	end
+
 	net.Receive("ied_have_the_bomb",function(len)
 		local self = net.ReadEntity()
+		if not IsValid(self) then return end
 
-		self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
 		if IsValid(self.model) then
 			self.model:Remove()
-			self.model = nil
 		end
-		self.model = ClientsideModel(self.WorldModel or "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl")
-		self.model:SetSkin(1)
+		self.model = nil
+
+		self.WorldModel = IED_PHONE_MODEL
+
+		local mdl, isPhone = MakeIEDModel(self)
+		if not IsValid(mdl) then return end
+		if isPhone then mdl:SetSkin(1) end
+		self.model = mdl
+
 		self.offsetVec = Vector(5, 0.5, -15)
 		self.offsetAng = Angle(0, 70, 180)
 		self.ModelScale = 1

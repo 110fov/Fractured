@@ -9,48 +9,47 @@ SWEP.Slot = 2
 SWEP.SlotPos = 10
 SWEP.ViewModel = ""
 SWEP.WorldModel = "models/weapons/w_pist_usp.mdl"
-SWEP.WorldModelFake = "models/weapons/tfa_ins2/c_usp_match.mdl"
+-- TFA INS2 USP .45 (hkusp addon): bones Slide = 56, Magazine = 62, Bullet_1 = 63, Bullet_2 = 64
+SWEP.WorldModelFake = "models/weapons/tfa_ins2/v_pyro_usp45.mdl"
 
-SWEP.FakePos = Vector(-17, 2., 3.22)
+-- The old c_usp_match was ~1.35x bigger; this keeps the new gun's Weapon bone where the old one sat
+-- (old: Vector(-17, 2, 3.22))
+SWEP.FakePos = Vector(-12.86, 1.54, 2.8)
 SWEP.FakeAng = Angle(0, 0, 0)
 SWEP.AttachmentPos = Vector(0,0,-0.2)
 SWEP.AttachmentAng = Angle(0,0,90)
-SWEP.MagIndex = 53
-
 
 SWEP.FakeVPShouldUseHand = true
+-- the gun bone moves smoothly; the hand snapped at the start of reloads and shook the camera
+SWEP.FakeViewBobBone = "Weapon"
+SWEP.ViewPunchDiv = 70
 SWEP.AnimList = {
 	["idle"] = "base_idle",
 	["reload"] = "base_reload",
 	["reload_empty"] = "base_reload_empty",
 }
 
+-- keys = reload progress (anim progress + ~0.16), timed to the model's animations:
+-- base_reload:       mag out ~0.07-0.11, new mag seated ~0.60, old mag stowed ~0.70-0.90
+-- base_reload_empty: mag ejected ~0.12-0.21, new mag seated ~0.53-0.64, slide release ~0.83
 SWEP.FakeReloadSounds = {
-	[0.3] = "weapons/universal/uni_pistol_draw_01.wav",
-	[0.5] = "zcitysnd/sound/weapons/m9/handling/m9_magout.wav",
-	--[0.45] = "weapons/tfa_ins2/usp_tactical/magout.wav",
-	--[0.37] = "weapons/m4a1/m4a1_magrelease.wav",
-	[0.6] = "zcitysnd/sound/weapons/m9/handling/m9_magin.wav",
-	[0.7] = "zcitysnd/sound/weapons/m9/handling/m9_maghit.wav",
-	[0.85] = "weapons/universal/uni_pistol_holster.wav",
-	[1.02] = "weapons/universal/uni_crawl_l_02.wav"
-	--[1] = "weapons/tfa_ins2/usp_match/usp_match_boltrelease.wav",
-	--[0.77] = "weapons/tfa_ins2/usp_match/usp_match_maghit.wav",
-	--[0.95] = "weapons/tfa_ins2/usp_match/usp_match_boltrelease.wav",
+	[0.23] = "weapons/tfa_ins2/pyro_uspt/magrelease.wav",
+	[0.27] = "weapons/tfa_ins2/pyro_uspt/magout.wav",
+	[0.76] = "weapons/tfa_ins2/pyro_uspt/magin.wav",
+	[0.80] = "weapons/tfa_ins2/pyro_uspt/maghit.wav",
+	[0.95] = "weapons/universal/uni_crawl_l_02.wav",
 }
 
 SWEP.FakeEmptyReloadSounds = {
-	[0.15] = "weapons/universal/uni_crawl_l_03.wav",
-	[0.22] = "weapons/tfa_ins2/usp_tactical/magrelease.wav",
-	[0.3] = "weapons/tfa_ins2/usp_tactical/magout.wav",
-	--[0.37] = "weapons/m4a1/m4a1_magrelease.wav",
-	[0.37] = "weapons/universal/uni_pistol_draw_01.wav",
-	[0.41] = "weapons/universal/uni_crawl_l_05.wav",
-	[0.6] = "zcitysnd/sound/weapons/m9/handling/m9_magin.wav",
-	[0.8] = "zcitysnd/sound/weapons/m9/handling/m9_maghit.wav",
-	[1] = "weapons/tfa_ins2/usp_match/usp_match_boltrelease.wav",
+	[0.28] = "weapons/tfa_ins2/pyro_uspt/magrelease.wav",
+	[0.32] = "weapons/tfa_ins2/pyro_uspt/magout.wav",
+	[0.42] = "weapons/universal/uni_crawl_l_05.wav",
+	[0.69] = "weapons/tfa_ins2/pyro_uspt/magin.wav",
+	[0.80] = "weapons/tfa_ins2/pyro_uspt/maghit.wav",
+	[1.00] = "weapons/tfa_ins2/pyro_uspt/boltrelease.wav",
 }
-SWEP.MagModel = "models/weapons/upgrades/w_magazine_m45_8.mdl" 
+SWEP.MagModel = "models/weapons/upgrades/w_magazine_m45_8.mdl"
+SWEP.FakeMagDropBone = 62
 
 SWEP.lmagpos = Vector(2.,0,0)
 SWEP.lmagang = Angle(-10,0,0)
@@ -59,59 +58,27 @@ SWEP.lmagang2 = Angle(0,0,0)
 
 if CLIENT then
 	local vector_full = Vector(1, 1, 1)
+	local MAG_BONES = {62, 63, 64} -- Magazine, Bullet_1, Bullet_2
 
+	local function setMagVisible(self, visible)
+		local wm = self:GetWM()
+		if not wm then return end
+		local scale = visible and vector_full or vector_origin
+		for _, bone in ipairs(MAG_BONES) do
+			wm:ManipulateBoneScale(bone, scale)
+		end
+	end
+
+	-- empty reload: the ejected mag is dropped as a prop, then the fresh one shows up once the left hand has it
 	SWEP.FakeReloadEvents = {
-		[0.35] = function( self ) 
+		[0.36] = function( self )
 			if self:Clip1() < 1 then
 				hg.CreateMag( self, Vector(0,0,-50) )
-				self:GetWM():ManipulateBoneScale(49, vector_origin)
-				self:GetWM():ManipulateBoneScale(50, vector_origin)
-				self:GetWM():ManipulateBoneScale(51, vector_origin)
+				setMagVisible(self, false)
 			end
 		end,
-		[0.15] = function( self, timeMul )
-			if self:Clip1() >= 1 then
-				self:GetWM():ManipulateBoneScale(49, vector_origin)
-				self:GetWM():ManipulateBoneScale(50, vector_origin)
-				self:GetWM():ManipulateBoneScale(51, vector_origin)
-
-				self:GetWM():ManipulateBoneScale(53, vector_full)
-				self:GetOwner():PullLHTowards("ValveBiped.Bip01_L_Thigh", 0.5 * timeMul)
-			end
-		end,
-		[0.2] = function( self, timeMul )
-			if self:Clip1() < 1 then
-				self:GetOwner():PullLHTowards("ValveBiped.Bip01_L_Thigh", 1.5 * timeMul)//, self.MagModel, {Vector(0,0,0), Angle(0,0,0), 49, Vector(0,4.8,-1.8), Angle(-15,-90,180)})
-			end
-		end,
-		[0.36] = function( self )
-			if self:Clip1() >= 1 then
-				self:GetWM():ManipulateBoneScale(49, vector_full)
-				self:GetWM():ManipulateBoneScale(50, vector_full)
-				self:GetWM():ManipulateBoneScale(51, vector_full)
-			end
-		end,
-		[0.5] = function( self )
-			if self:Clip1() < 1 then
-				self:GetWM():ManipulateBoneScale(49, vector_full)
-				self:GetWM():ManipulateBoneScale(50, vector_full)
-				self:GetWM():ManipulateBoneScale(51, vector_full)
-			end
-		end,
-
-		[0.8] = function( self, timeMul )
-			if self:Clip1() >= 1 then
-				self:GetOwner():PullLHTowards("ValveBiped.Bip01_L_Thigh", 1*timeMul)
-			end
-		end,
-		[0.9] = function( self ) 
-			self:GetWM():ManipulateBoneScale(53, vector_origin)
-		end,
-
-		[1.2] = function( self ) 
-			if self:Clip1() >= 1 then
-				//self:PlayAnim("idle",1,false)
-			end
+		[0.44] = function( self )
+			setMagVisible(self, true)
 		end,
 	}
 end
@@ -131,7 +98,7 @@ SWEP.punchspeed = 3
 
 SWEP.ScrappersSlot = "Secondary"
 
-SWEP.LocalMuzzlePos = Vector(5.759,0,2.18)
+SWEP.LocalMuzzlePos = Vector(3.5,0,1.95) -- new muzzle sits at (4.84, 0, 1.95) in this frame (old: 5.759, 0, 2.18)
 SWEP.LocalMuzzleAng = Angle(-0.1,0,0)
 SWEP.WeaponEyeAngles = Angle(0,0,0)
 
@@ -143,9 +110,9 @@ SWEP.Primary.Automatic = false
 SWEP.Primary.Ammo = "9x19 mm Parabellum"
 SWEP.Primary.Cone = 0
 SWEP.Primary.Damage = 25
-SWEP.Primary.Sound = {"zcitysnd/sound/weapons/m45/m45_fp.wav", 75, 90, 100}
-SWEP.SupressedSound = {"zcitysnd/sound/weapons/m45/m45_suppressed_fp.wav", 65, 90, 100}
-SWEP.Primary.SoundEmpty = {"zcitysnd/sound/weapons/makarov/handling/makarov_empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
+SWEP.Primary.Sound = {"weapons/tfa_ins2/pyro_uspt/fp.wav", 75, 90, 100}
+SWEP.SupressedSound = {"weapons/tfa_ins2/pyro_uspt/fp_suppressed.wav", 65, 90, 100}
+SWEP.Primary.SoundEmpty = {"weapons/tfa_ins2/pyro_uspt/empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
 --models/weapons/tfa_ins2/upgrades/laser_pistol.mdl
 SWEP.availableAttachments = {
 	barrel = {
@@ -182,14 +149,16 @@ SWEP.ReloadSoundes = {
 SWEP.DeploySnd = {"homigrad/weapons/draw_pistol.mp3", 55, 100, 110}
 SWEP.HolsterSnd = {"homigrad/weapons/holster_pistol.mp3", 55, 100, 110}
 SWEP.HoldType = "revolver"
-SWEP.ZoomPos = Vector(-9, -0.0138, 2.8327)
+-- sight line = FakePos + top of the slide in the idle pose (y -1.537, z -0.18), minus the same 0.075
+-- the old hand-tuned value sat below its slide top (old: Vector(-9, -0.0138, 2.8327))
+SWEP.ZoomPos = Vector(-9, 0, 2.54)
 
 SWEP.RHandPos = Vector(0, -0.5, -1)
 SWEP.LHandPos = false
 SWEP.SprayRand = {Angle(-0.03, -0.03, 0), Angle(-0.05, 0.03, 0)}
 SWEP.Ergonomics = 1.2
 SWEP.Penetration = 7
-SWEP.WorldPos = Vector(2.9, -1.2, -2.2)
+SWEP.WorldPos = Vector(-1, -1.3, -2.3)
 SWEP.WorldAng = Angle(0, 0, 0)
 SWEP.UseCustomWorldModel = true
 SWEP.attPos = Vector(-0.7, -0.1, 0)
@@ -227,11 +196,21 @@ end
 SWEP.ShootAnimMul = 5
 SWEP.SightSlideOffset = 1.2
 
+-- Insurgency arm rig: turn its hand bones into the ValveBiped ones TPIK expects (homigrad/cl_ins2_hands.lua)
+function SWEP:ModelCreated(model)
+	if CLIENT and hg.FixIns2Hands then
+		hg.FixIns2Hands(model)
+	end
+end
+
+-- Slide (bone 56) locks back 1.58 units along its local +Y when empty (matches the model's empty_idle)
+local slideOffset = Vector(0, 0, 0)
 function SWEP:DrawPost()
 	local wep = self:GetWeaponEntity()
 	if CLIENT and IsValid(wep) then
 		self.shooanim = LerpFT(0.4,self.shooanim or 0,(self:Clip1() > 0 or self.reload) and 0 or 2.2)
-		wep:ManipulateBonePosition(43,Vector(0 ,0.8*self.shooanim ,0 ),false)
+		slideOffset[2] = 0.717 * self.shooanim
+		wep:ManipulateBonePosition(56, slideOffset, false)
 	end
 end
 

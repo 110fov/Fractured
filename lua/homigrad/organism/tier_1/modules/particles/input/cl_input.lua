@@ -9,11 +9,24 @@ for i = 1, 6 do
 end
 
 --local mat_huy = Material("sprites/mat_jack_irregularcircle")
-local texture = Material("decals/z_blood1"):GetTexture("$basetexture")
+-- decals/z_blood1 ships with the zcity content and is missing on a lot of
+-- installs; falling back to the base game blood decals keeps the spray (and
+-- the decapitation blood cloud) actually visible.
+local function getBloodTexture(name)
+	local m = Material(name)
+	if m and not m:IsError() then return m:GetTexture("$basetexture") end
+end
+
+local texture = getBloodTexture("decals/z_blood1")
+	or getBloodTexture("decals/blood1")
+	or getBloodTexture("decals/blood2")
+	or getBloodTexture("effects/blood_core")
+
 local mat_huy = Material("effects/blood_core")
-mat_huy:SetTexture("$basetexture",texture)
+if texture then mat_huy:SetTexture("$basetexture", texture) end
 
 local cloudmat = Material("effects/smoke_b")
+if cloudmat:IsError() then cloudmat = mat_huy end
 
 --оставь это лучше выглядит
 --[[for i = 4, 6 do
@@ -96,7 +109,8 @@ end)
 
 local function explode(pos, size, force)
 	size = size or 1
-	local xx, yy = 12, 12
+	force = force or Vector(0, 0, 0)
+	local xx, yy = 8, 8
 	local w, h = 360 / xx, 360 / yy
 	for x = 1, xx * size do
 		for y = 1, yy * size do
@@ -182,10 +196,12 @@ net.Receive("bloodsquirt", function()
 	local localPos, localDir = WorldToLocal(pos, dir:Angle(), mat:GetTranslation(), mat:GetAngles())
 
 	local name = "squirtblood"..ent:EntIndex()..dir[1]
-	local i = 250
+	-- Same ~2.4s stream, but at half the tick rate/particle count. A headshot
+	-- could leave several of these 100 Hz timers running at once.
+	local i = 120
 	local maxI = i
 	local vechuy = Vector(0,0,0)
-	timer.Create(name, 0.01 * game.GetTimeScale(), i + 10, function()
+	timer.Create(name, 0.02 * game.GetTimeScale(), i + 10, function()
 		if not IsValid(ent) then timer.Remove(name) return end
 		local ent = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent
 		local amt = i / maxI
@@ -200,7 +216,7 @@ net.Receive("bloodsquirt", function()
 	timer.Adjust(name, 0)
 end)
 
---net.Receive("blood particle explode", function() explode(net.ReadVector()) end)
+net.Receive("blood particle explode", function() explode(net.ReadVector()) end)
 
 --[[concommand.Add("testpart", function()
 	if not LocalPlayer():IsAdmin() then return end
@@ -242,7 +258,7 @@ net.Receive("bloodsquirt2", function()
 		local mat = ent:GetBoneMatrix(bone)
 		if not mat then timer.Remove(name) return end
 
-		if ply == lply and (i == 50 or i == 25) then
+    if ply == lply and (i == 50 or i == 25) and not ply:GetNWBool("NoVomitView", false) then
 			ViewPunch(Angle(15,0,0))
 		end
 

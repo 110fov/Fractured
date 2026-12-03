@@ -70,6 +70,9 @@ local trMinsClaws, trMaxsClaws = Vector(-8, -8, -8), Vector(8, 8, 8)
 function SWEP:SecondaryAttack()
 	local owner = self:GetOwner()
 	if owner:InVehicle() then return end
+	-- While faked and holding Ctrl the hands keep the object but cannot shove:
+	-- the mouse buttons are the ragdoll leg kicks then (same as the melee weapons).
+	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if not IsFirstTimePredicted() then return end
 	if self:GetFists() and owner.PlayerClassName == "sc_infiltrator" then
 		self:PrimaryAttack(true)
@@ -561,13 +564,17 @@ function SWEP:Think()
 		return
 	end
 
+	-- Ctrl while ragdolled is the kick modifier, not a block: RMB must not
+	-- raise the guard then (the fake punch system reads the raw keys).
+	local ducked = IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK)
+
 	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and not self:GetFists() then
 		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
 	elseif self.CarryEnt then
 		self:SetCarrying()
 	end
 
-	if self:GetFists() and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
+	if self:GetFists() and not ducked and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
 		self:SetNextPrimaryFire(CurTime() + .5)
 		self:SetBlocking(true)
 	else
@@ -630,6 +637,9 @@ local depang = Angle(0.5, 0, 0)
 function SWEP:PrimaryAttack(forcespecial)
 	local owner = self:GetOwner()
 	if not IsValid(owner) or owner:InVehicle() then return end
+	-- While faked and holding Ctrl the fists stay up but cannot punch: the
+	-- mouse buttons drive the ragdoll leg kicks instead (same as melee weapons).
+	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if (self.attacked or 0) > CurTime() then return end
 	if owner.organism and owner.organism.rarmamputated and owner.organism.larmamputated then return end
 
@@ -810,7 +820,6 @@ function SWEP:AttackFront(special_attack, rand)
 				end
 			end
 			if owner.PlayerClassName == "furry" then
-				util.Decal("Blood",HitPos + owner:EyeAngles():Forward() * -1,HitPos - owner:EyeAngles():Forward() * -1)
 				timer.Simple(0,function()
 					local effectdata2 = EffectData()
 					effectdata2:SetNormal(owner:EyeAngles():Forward() * -1)

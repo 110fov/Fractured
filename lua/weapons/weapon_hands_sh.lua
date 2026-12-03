@@ -96,6 +96,11 @@ SWEP.ViewModel = ""
 -- sequence used by the two-handed push. The arm IK reads this model's bones
 -- every frame, so the visible animation and the TPIK target always agree.
 SWEP.WorldModel = "models/weapons/tfa_nmrih/v_me_fists.mdl"
+-- Draw, holster, idle, punches and uppercut come from the stock arms model, whose fists_* sequences
+-- are provided by models/weapons/c_arms_animations.mdl (the added fists animations).
+-- The shove keeps its original animation: the Shove sequence on the v1 model above.
+SWEP.FistsAnimModel = "models/weapons/c_arms.mdl"
+SWEP.ShoveAnimModel = "models/weapons/tfa_nmrih/v_me_fists.mdl"
 SWEP.UseHands = false -- fists are TPIK; do not spawn the stock gmod_hands
 SWEP.AttackSlowDown = .5
 SWEP.Primary.ClipSize = -1
@@ -195,6 +200,17 @@ if CLIENT then
 		return self.worldModel
 	end
 
+	-- which model plays a given animation (furry claws are handled separately)
+	function SWEP:GetAnimModelFor(anim)
+		if anim == "Shove" and file.Exists(self.ShoveAnimModel, "GAME") then
+			return self.ShoveAnimModel
+		end
+		if file.Exists(self.FistsAnimModel, "GAME") then
+			return self.FistsAnimModel
+		end
+		return file.Exists(self.WorldModel, "GAME") and self.WorldModel or "models/weapons/c_arms.mdl"
+	end
+
 	-- Settings...
 
 	function SWEP:DrawWorldModel()
@@ -204,7 +220,7 @@ if CLIENT then
 		if not IsValid(self.worldModel) then
 			-- Fall back to the stock arms model, which carries the fists_*
 			-- sequences (c_arms_citizen only has "idle").
-			local mdl = file.Exists(self.WorldModel, "GAME") and self.WorldModel or "models/weapons/c_arms.mdl"
+			local mdl = self:GetAnimModelFor("Idle")
 			self.worldModel = ClientsideModel(mdl)
 
 			if IsValid(self.worldModel) and IsValid(owner) then
@@ -224,11 +240,12 @@ if CLIENT then
 		-- the sequence, so doing it every frame left the reference model in
 		-- its bind pose during draw/punch/shove animations and the fists
 		-- vanished until the idle guard restored them.
+		local active = self.animtime and self.animtime > CurTime()
 		local wantModel
 		if owner.PlayerClassName == "furry" and file.Exists("models/weapons/salat/anims/furry_fists.mdl", "GAME") then
 			wantModel = "models/weapons/salat/anims/furry_fists.mdl"
 		else
-			wantModel = file.Exists(self.WorldModel, "GAME") and self.WorldModel or "models/weapons/c_arms.mdl"
+			wantModel = self:GetAnimModelFor(active and self.animseq or "Idle")
 		end
 		if WorldModel:GetModel() ~= wantModel then
 			WorldModel:SetModel(wantModel)
@@ -238,7 +255,6 @@ if CLIENT then
 		-- Keep the reference model on a valid sequence every frame. A missing
 		-- sequence is -1 and collapses the entire skeleton, which is why the
 		-- fists disappeared for the duration of any animation.
-		local active = self.animtime and self.animtime > CurTime()
 		local wantSeq = (active and self.animseq) or "fists_idle_01"
 		local seq = WorldModel:LookupSequence(wantSeq) or -1
 		if seq < 0 then seq = WorldModel:LookupSequence("fists_idle_01") or -1 end
@@ -288,7 +304,8 @@ local addAng = Angle()
 local addPos = Vector()
 //local velpunch = Vector()
 
-local vechuy = Vector(-12, 0, 0)
+-- base fists offset from the eyes (x forward, z up): a bit closer and lower than before (was -12, 0, 0)
+local vechuy = Vector(-15, 0, -1.5)
 
 function SWEP:ModelAnim(model, pos, ang)
     local owner = self:GetOwner()
@@ -494,8 +511,9 @@ SWEP.idleVec = Vector(4.5, -2, -0.2)
 SWEP.idleAng = Angle(0, 0, -80)
 
 -- TPIK blocking vectors
-local vecBlockingR = Vector(-2, 3, 6)
-local vecBlockingL = Vector(-2, -3, 8)
+-- (eye space: x forward, y left, z up) - closer and lower than before (was -2,3,6 / -2,-3,8)
+local vecBlockingR = Vector(-2.5, 3, 2)
+local vecBlockingL = Vector(-2.5, -3, 4)
 
 -- TPIK shove animation vectors - arms pushed back
 local vecShoveR = Vector(-4, 0, -1)  -- Right hand pushed back
@@ -882,6 +900,7 @@ function SWEP:SetupDataTables()
 	self:NetworkVar("Float", 4, "LastBlockTime")  -- Track when last block occurred
 	self:NetworkVar("Bool", 7, "IsChoking")
 	self:NetworkVar("Entity", 0, "ChokeTarget")
+	self:NetworkVar("Float", 5, "StartedBlocking")  -- when the guard went up (timed blocks, melee_combat)
 end
 
 function SWEP:Deploy()
@@ -1619,10 +1638,23 @@ function SWEP:Think()
 		self:SetCarrying()
 	end
 
+	local MC = hg.MeleeCombat
+	local blockPressTime = MC and MC.TrackBlockPress and MC.TrackBlockPress(self, owner:KeyDown(IN_ATTACK2))
+
 	if (self.GetIsChoking and self:GetIsChoking()) then
 		self:SetFists(false)
 	elseif self:GetFists() and not ducked and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
 		self:SetNextPrimaryFire(CurTime() + .5)
+		if not self:GetBlocking() then
+			-- remember when the guard went up: a freshly timed guard blocks strongly, a held one weakly
+			-- SetStartedBlocking can be missing on fists that existed before a Lua refresh
+			-- (their data table predates it); it is there again once they are re-created
+			if MC and MC.MarkGuardRaised then
+				MC.MarkGuardRaised(self, blockPressTime)
+			elseif self.SetStartedBlocking then
+				self:SetStartedBlocking(CurTime())
+			end
+		end
 		self:SetBlocking(true)
 	else
 		self:SetBlocking(false)
@@ -1940,6 +1972,17 @@ function SWEP:AttackFront(special_attack,rand)
 		end
 
 		Mul = Mul * (owner.MeleeDamageMul or 1)
+
+		-- punching into a raised guard: parry / strong / weak block (melee_combat)
+		if hg.MeleeCombat and hg.MeleeCombat.BlockFromFront and Ent:IsPlayer() and not RagdollOwner(Ent) then
+			Mul = Mul * hg.MeleeCombat.BlockFromFront(owner, self, Ent, HitPos)
+
+			-- parried: the punch never landed
+			if Mul <= 0 then
+				owner:LagCompensation(false)
+				return
+			end
+		end
 
 		if owner.organism and owner.organism.superfighter then
 			Mul = Mul * 5 * self.Penetration
@@ -2592,12 +2635,19 @@ function SWEP:DoBFSAnimation(anim,time)
 			Attack_Quick = "fists_right",
 			Attack_Quick2 = "fists_left",
 			Attack_Charge_Begin = "fists_right",
-			Attack_Charge_End = "fists_right",
-			Shove = "Shove",
+			Attack_Charge_End = "fists_uppercut",
+			Shove = "fists_right", -- only used if the shove model is missing
 		}
 
 		local seq
 		if IsValid(wm) then
+			-- put the right model on before looking the sequence up (the shove lives on its own model)
+			local owner = self:GetOwner()
+			if self.GetAnimModelFor and not (IsValid(owner) and owner.PlayerClassName == "furry") then
+				local want = self:GetAnimModelFor(anim)
+				if wm:GetModel() ~= want then wm:SetModel(want) end
+			end
+
 			seq = wm:LookupSequence(anim)
 			if not seq or seq < 0 then
 				local alt = map[anim]

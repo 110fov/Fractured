@@ -1,4 +1,4 @@
-SWEP.Base = "weapon_m4super"
+SWEP.Base = "homigrad_base"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 SWEP.PrintName = "SKS"
@@ -8,17 +8,97 @@ SWEP.Category = "Weapons - Sniper Rifles"
 SWEP.Slot = 2
 SWEP.SlotPos = 10
 SWEP.ViewModel = ""
-SWEP.WorldModel = "models/weapons/tfa_ins2/w_b2k_sks.mdl"
+-- [TFA][AT] SKS (sks addon). The old models/weapons/tfa_ins2/w_b2k_sks.mdl isn't installed.
+SWEP.WorldModel = "models/smc/weapons/sks/w_sks.mdl"
+-- Insurgency rig: Weapon = 0, Magazine = 16, Bullet = 17, Bolt = 18, muzzle attachment on A_Muzzle
+-- idle: gun centred at Y -2.3, bore Z -2.86, sight line Z -1.3, muzzle at X 31.82, R Hand (2.56, -3.98, -3.83)
+SWEP.WorldModelFake = "models/smc/weapons/sks/v_sks.mdl"
+
+-- same frame as the UMP: right hand where the UMP's sits, gun on the centreline
+SWEP.FakePos = Vector(1.17, 2.3, 3.3)
+SWEP.FakeAng = Angle(0, 0, 0)
+SWEP.FakeAttachment = "muzzle"
+SWEP.AttachmentPos = Vector(0, 0, 0)
+SWEP.AttachmentAng = Angle(0, 0, 0)
+SWEP.attPos = Vector(0, 0, 0)
+SWEP.attAng = Angle(0, 0, 0)
+
+SWEP.FakeViewBobBone = "Weapon"
+SWEP.ViewPunchDiv = 60
+
+SWEP.AnimList = {
+	["idle"] = "base_idle",
+	["reload"] = "base_reload",
+	["reload_empty"] = "base_reloadempty",
+}
+
+-- keys = reload progress (anim progress + ~0.16), timed to the model's animations:
+-- base_reload (3.3 s):      mag out 0.24-0.39, new mag in 0.58, seated 0.79
+-- base_reloadempty (4.6 s): mag out 0.20-0.32, new mag in 0.46, seated 0.63, bolt release 0.83-0.89
+SWEP.FakeReloadSounds = {
+	[0.40] = "weapons/ak74/ak74_magout.wav",
+	[0.48] = "weapons/ak74/ak74_magout_rattle.wav",
+	[0.93] = "weapons/ak74/ak74_magin.wav",
+	[0.99] = "weapons/universal/uni_crawl_l_05.wav",
+}
+
+SWEP.FakeEmptyReloadSounds = {
+	[0.36] = "weapons/ak74/ak74_magout.wav",
+	[0.44] = "weapons/ak74/ak74_magout_rattle.wav",
+	[0.78] = "weapons/ak74/ak74_magin.wav",
+	[0.86] = "weapons/universal/uni_crawl_l_05.wav",
+	[1.0] = "weapons/ak74/ak74_boltrelease.wav",
+}
+
+SWEP.FakeMagDropBone = 16
+SWEP.lmagpos = Vector(0,0,0)
+SWEP.lmagang = Angle(0,0,0)
+SWEP.lmagpos2 = Vector(0,0,0)
+SWEP.lmagang2 = Angle(0,0,0)
+
+local vector_full = Vector(1,1,1)
+local vecPochtiZero = Vector(0.01,0.01,0.01)
+local MAG_BONE = 16
+local BOLT_BONE = 18
+
+if CLIENT then
+	-- empty reload: the empty mag is dropped as a prop, the fresh one shows once it's coming back
+	SWEP.FakeReloadEvents = {
+		[0.48] = function( self, timeMul )
+			if self:Clip1() < 1 then
+				hg.CreateMag( self, Vector(0,0,-50), nil, true )
+				local wm = self:GetWM()
+				if wm then wm:ManipulateBoneScale(MAG_BONE, vecPochtiZero) end
+			end
+		end,
+		[0.62] = function( self, timeMul )
+			local wm = self:GetWM()
+			if wm then wm:ManipulateBoneScale(MAG_BONE, vector_full) end
+		end,
+	}
+end
+
+-- Insurgency arm rig: turn its hand bones into the ValveBiped ones the hands follow
+function SWEP:ModelCreated(model)
+	if not CLIENT or not IsValid(model) then return end
+	if hg.FixIns2Hands then hg.FixIns2Hands(model) end
+end
+
 SWEP.ScrappersSlot = "Primary"
-SWEP.WepSelectIcon2 = Material("vgui/hud/tfa_ins2_sks")
+SWEP.WepSelectIcon2 = Material("entities/tfa_smc_sks.png")
 SWEP.WepSelectIcon2box = false
-SWEP.IconOverride = "entities/tfa_ins2_sks.png"
+SWEP.IconOverride = "entities/tfa_smc_sks.png"
+
+if CLIENT then
+	killicon.Add("weapon_sks", "vgui/killicons/tfa_smc_sks", Color(255, 255, 255))
+end
+
 SWEP.weight = 4
 SWEP.weaponInvCategory = 1
 SWEP.CustomShell = "762x39"
+SWEP.EjectAng = Angle(0,0,0)
 
 SWEP.AutomaticDraw = true
-SWEP.UseCustomWorldModel = false
 SWEP.Primary.ClipSize = 10
 SWEP.Primary.DefaultClip = 10
 SWEP.Primary.Automatic = false
@@ -27,31 +107,16 @@ SWEP.Primary.Cone = 0
 SWEP.Primary.Spread = 0
 SWEP.Primary.Damage = 65
 SWEP.Primary.Force = 45
-SWEP.Primary.Sound = {"weapons/tfa_ins2/ak103/ak103_fp.wav", 65, 90, 100}
-SWEP.SupressedSound = {"weapons/tfa_ins2/ak103/ak103_suppressed_fp.wav", 65, 90, 100}
+SWEP.Primary.Sound = {"smc/sks/sks_1.wav", 80, 92, 102}
+SWEP.SupressedSound = {"smc/sks/sks_s1.wav", 65, 92, 102}
+SWEP.Primary.SoundEmpty = {"smc/sks/sks_empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
+
+-- suppressors screw onto the muzzle; the old sight / dovetail mounts were for the previous model
 SWEP.availableAttachments = {
 	barrel = {
 		[1] = {"supressor1", Vector(0,0,0), {}},
 		[2] = {"supressor6", Vector(0,0,0), {}},
-		["mount"] = Vector(1,0.45,0.35),
-	},
-	sight = {
-		["mountType"] = {"picatinny", "dovetail"},
-		["mount"] = {["dovetail"] = Vector(-28, 1.2, -0.15),["picatinny"] = Vector(-28.5, 2.65, -0.22)},
-	},
-	mount = {
-		["picatinny"] = {
-			"mount3",
-			Vector(-26.5, 0, -0.9),
-			{},
-			["mountType"] = "picatinny",
-		},
-		["dovetail"] = {
-			"empty",
-			Vector(0, 0, 0),
-			{},
-			["mountType"] = "dovetail",
-		},
+		["mount"] = Vector(0,0,0),
 	},
 }
 
@@ -65,78 +130,47 @@ SWEP.punchspeed = 1
 
 SWEP.ShockMultiplier = 2
 
-SWEP.handsAng = Angle(0, 0, 0)
+SWEP.handsAng = Angle(3, -0.5, 0)
 SWEP.handsAng2 = Angle(-3, -2, 0)
 
 SWEP.Primary.Wait = 0.15
 SWEP.NumBullet = 1
 SWEP.AnimShootMul = 1
 SWEP.AnimShootHandMul = 5
-SWEP.ReloadTime = 1
+SWEP.ReloadTime = 3.8 -- the model's reloads run 3.3 s / 4.6 s
+-- fallback (non-animated) reload sounds
+SWEP.ReloadSoundes = {
+	"none",
+	"none",
+	"weapons/ak74/ak74_magout.wav",
+	"none",
+	"none",
+	"weapons/ak74/ak74_magin.wav",
+	"none",
+	"none",
+	"weapons/ak74/ak74_boltrelease.wav",
+	"none",
+}
 
-SWEP.addSprayMul = 1
-
-SWEP.LocalMuzzlePos = Vector(30.901,0.278,3.398)
-SWEP.LocalMuzzleAng = Angle(0.003,0,0)
+-- the model's muzzle in the hand frame (FakePos + A_Muzzle at (31.82, -2.3, -2.86))
+SWEP.LocalMuzzlePos = Vector(32.99, 0, 0.44)
+SWEP.LocalMuzzleAng = Angle(0,0,0)
 SWEP.WeaponEyeAngles = Angle(0,0,0)
-
-SWEP.CockSound = "snd_jack_hmcd_boltcycle.wav"
-SWEP.ReloadSound = "weapons/mosin/round-insert01.wav"
--- RELOAD ANIM AKM
-SWEP.ReloadAnimLH = {
-	Vector(0,0,0),
-	Vector(-2,11,-15),
-	Vector(-2,11,-10),
-	Vector(-1,-2,-7),
-	Vector(-1,-2,-7),
-	Vector(-1,-1,-7),
-	Vector(-1,-1,-7),
-	Vector(-1,-3,-3),
-	"reloadend",
-	Vector(0,0,0),
-}
-
-SWEP.ReloadAnimRH = {
-	Vector(0,0,0)
-}
-
-SWEP.ReloadAnimLHAng = {
-	Angle(0,0,0),
-	Angle(0,-25,170),
-	Angle(0,-25,170),
-	Angle(0,-25,170),
-	Angle(0,-25,170),
-	Angle(0,0,0)
-}
-
-SWEP.ReloadAnimRHAng = {
-	Angle(0,0,0),
-}
-
-SWEP.ReloadAnimWepAng = {
-	Angle(0,0,0),
-	Angle(0,5,25),
-	Angle(0,5,25),
-	Angle(5,5,25),
-	Angle(3,5,25),
-	Angle(0,0,0)
-}
 
 SWEP.DeploySnd = {"homigrad/weapons/draw_hmg.mp3", 55, 100, 110}
 SWEP.HolsterSnd = {"homigrad/weapons/hmg_holster.mp3", 55, 100, 110}
 SWEP.HoldType = "rpg"
-SWEP.ZoomPos = Vector(-3, 0.0925, 4.7642)
-SWEP.RHandPos = Vector(-8, -2, 6)
-SWEP.LHandPos = Vector(6, -3, 1)
-SWEP.AimHands = Vector(-10, 1.8, -6.1)
+-- sight line (rear sight notch to front post) in the hand frame
+SWEP.ZoomPos = Vector(-3, 0, 2.0)
+SWEP.RHandPos = Vector(-12, -1, 4)
+SWEP.LHandPos = Vector(7, -2, -2)
 SWEP.SprayRand = {Angle(0.01, -0.01, 0), Angle(-0.01, 0.01, 0)}
 SWEP.Ergonomics = 0.7
 SWEP.Penetration = 15
 SWEP.ZoomFOV = 20
-SWEP.WorldPos = Vector(4.5, -1, -0.2)
+SWEP.WorldPos = Vector(-4, -1, -4)
 SWEP.WorldAng = Angle(0, 0, 0)
 SWEP.UseCustomWorldModel = true
-SWEP.handsAng = Angle(-6, -1, 0)
 SWEP.scopemat = Material("decals/scope.png")
 SWEP.perekrestie = Material("decals/perekrestie8.png", "smooth")
 SWEP.localScopePos = Vector(-21, 3.95, -0.2)
@@ -152,71 +186,45 @@ SWEP.DistSound = "weapons/tfa_ins2/sks/sks_dist.wav"
 
 SWEP.lengthSub = 15
 
+SWEP.holsteredBone = "ValveBiped.Bip01_Spine2"
+SWEP.holsteredPos = Vector(-2, 8, -11)
+SWEP.holsteredAng = Angle(210, 0, 180)
 
---local to head
-SWEP.RHPos = Vector(1,-5,3.5)
-SWEP.RHAng = Angle(0,-15,90)
+--local to head (same hold as the UMP / HK416)
+SWEP.RHPos = Vector(2,-7,3.5)
+SWEP.RHAng = Angle(0,0,90)
 --local to rh
-SWEP.LHPos = Vector(17,-0,-3.7)
-SWEP.LHAng = Angle(-100,-90,-90)
-
-local lfang02 = Angle(-0, -0, 0)
-local lfang0 = Angle(-10, -16, 0)
-
-function SWEP:AnimHoldPost()
-	self:BoneSet("l_finger0", vector_origin, lfang0)
-	self:BoneSet("l_finger02", vector_origin, lfang02)
-end
-
-local anims = {
-	Vector(0,0,0),
-	Vector(1,0,1),
-	Vector(2,1,2),
-	Vector(3,2,0),
-	Vector(4,3,0),
-	Vector(4,4,-1),
-}
+SWEP.LHPos = Vector(12.5,2.2,-4)
+SWEP.LHAng = Angle(-110,-180,0)
 
 function SWEP:AnimationPost()
-
-	local animpos = math.Clamp(self:GetAnimPos_Draw(CurTime()),0,1)
-	local sin = 1 - animpos
-	if sin >= 0.5 then
-		sin = 1 - sin
-	else
-		sin = sin * 1
-	end
-	if sin > 0 then
-		sin = sin * 2
-		sin = math.ease.InOutSine(sin)
-
-		local lohsin = math.floor(sin * (#anims))
-		local lerp = sin * (#anims) - lohsin
-		self.inanim = true
-
-		self.RHPosOffset = Lerp(lerp,anims[math.Clamp(lohsin,1,#anims)],anims[math.Clamp(lohsin+1,1,#anims)])
-	else
-		self.inanim = nil
-		self.RHPosOffset[1] = 0
-		self.RHPosOffset[2] = 0
-		self.RHPosOffset[3] = 0
-	end
 end
 
+-- the bolt kicks back on each shot and stays locked back on an empty magazine
+-- (Bolt bone: local +Y is backwards along the barrel)
+local boltVec = Vector(0, 0, 0)
 function SWEP:DrawPost()
-	local wep = self:GetWeaponEntity()
-	self.vec = self.vec or Vector(0,0,0)
-	local vec = self.vec
-	if CLIENT and IsValid(wep) then
-		self.shooanim = Lerp(FrameTime()*2.5,self.shooanim or 0,0)
-		self.shooanim = (!self.reload and self:Clip1() < 1 and 2) or (self.reload and 0) or self.shooanim
-		vec[1] = -1*self.shooanim
-		vec[2] = 0*self.shooanim
-		vec[3] = -0.04*self.shooanim
-		wep:ManipulateBonePosition(2,vec,false)
-		vec[2] = 0
-		wep:ManipulateBonePosition(2,vec*2,false)
+	if not CLIENT then return end
+	local wm = self:GetWM()
+	if not IsValid(wm) then return end
+
+	self.boltKick = Lerp(FrameTime() * 12, self.boltKick or 0, 0)
+	if (self.lastShootSeen or 0) ~= (self.lastShoot or 0) then
+		self.lastShootSeen = self.lastShoot
+		self.boltKick = 1
 	end
+
+	local back
+	if self.reload then
+		back = 0 -- the reload animations move the bolt themselves
+	elseif self:Clip1() < 1 then
+		back = 3.5
+	else
+		back = 3.5 * self.boltKick
+	end
+
+	boltVec[2] = back
+	wm:ManipulateBonePosition(BOLT_BONE, boltVec, false)
 end
 
 -- Inspect Assault

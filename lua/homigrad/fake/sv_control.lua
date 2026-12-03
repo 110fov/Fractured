@@ -296,6 +296,14 @@ hook.Add("Think", "Fake", function()
         -- keep corpse stiffness strong
         ragdoll.power = org.alive and power or 1
 
+        -- hg_stiffening_test: an unconscious body barely answers the control
+        -- loop, so it holds its pose like a statue. Postures still apply, just
+        -- very slowly, and this is read every tick by hg.ShadowControl.
+        if org.otrub and hg.StiffeningEnabled and hg.StiffeningEnabled() then
+            ragdoll.power = 0.15
+        end
+
+
 		local inmove = false
 		
 		if (org.lightstun < CurTime()) and (tracehuy.Hit or ply.FakeRagdoll ~= ragdoll) and org.spine1 < hg.organism.fake_spine1 and org.canmove and ((ply.lastFake and (ply.lastFake) > CurTime()) or ply.FakeRagdoll ~= ragdoll) then
