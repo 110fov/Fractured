@@ -375,14 +375,9 @@ local function DrawWorldModel(self, force)
 			end
 			
 			if self.seq then self:GetWM():SetSequence(self.seq) end
-
-			-- Hitstop: while an impact freeze is active the animation clock is
-			-- held still, so the gun cycle does not skip ahead during it.
-			local now = hg.HitstopVisualTime and hg.HitstopVisualTime(self) or CurTime()
-
 			local timing
 			if not self.cycling then
-				timing = (1 - math.Clamp((self.animtime - now) / self.animspeed, 0, 1))
+				timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
 				timing = self.reverseanim and (1 - timing) or timing
 				self.worldModel:SetCycle(timing)
 
@@ -391,7 +386,7 @@ local function DrawWorldModel(self, force)
 					self.callback = nil
 				end
 			else
-				timing = ((now - (self.animtime - self.animspeed)) % self.animspeed) / self.animspeed
+				timing = ((CurTime() - (self.animtime - self.animspeed)) % self.animspeed) / self.animspeed
 				self.worldModel:SetCycle(timing)
 			end
 		end
@@ -443,6 +438,31 @@ local function DrawWorldModel(self, force)
 		--hg.StartCaptureRender()
 		self.worldModel:SetupBones()
 		self.worldModel:DrawModel()
+
+		-- Three quick white flashes at the start of the inspect animation.
+		local flashStart = self.hgInspectFlashStart
+		local hasInspectAnim = (#(self.InspectAnimWepAng or {}) > 1)
+			or (#(self.InspectAnimLH or {}) > 1) or (#(self.InspectAnimRH or {}) > 1)
+			or (#(self.InspectAnimLHAng or {}) > 1) or (#(self.InspectAnimRHAng or {}) > 1)
+		if flashStart and hasInspectAnim then
+			local FLASH_TIME = 0.6
+			local t = CurTime() - flashStart
+			if t >= 0 and t < FLASH_TIME then
+				local pulse = math.abs(math.sin(t / FLASH_TIME * math.pi * 3))
+				if pulse > 0.02 then
+					local oldMat = self.worldModel:GetMaterial()
+					self.worldModel:SetMaterial("models/debug/debugwhite")
+					render.SuppressEngineLighting(true)
+					render.SetBlend(math.Clamp(pulse, 0, 1) * 0.9)
+					render.OverrideDepthEnable(true, false)
+					self.worldModel:DrawModel()
+					render.OverrideDepthEnable(false)
+					render.SetBlend(1)
+					render.SuppressEngineLighting(false)
+					self.worldModel:SetMaterial(oldMat or "")
+				end
+			end
+		end
 		
 		if self.GetDebug and LocalPlayer():IsSuperAdmin() and self:ShouldUseFakeModel() and IsValid(self:GetWM()) then
 			self:DrawModel()

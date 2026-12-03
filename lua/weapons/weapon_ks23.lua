@@ -79,7 +79,7 @@ SWEP.Primary.Ammo = "23x75 SH10"
 SWEP.Primary.Cone = 0
 SWEP.Primary.Spread = Vector(0.01, 0.01, 0.01)
 SWEP.Primary.Sound = {"weapons/darsu_eft/ks23/ks23_fire_outdoor_close.ogg", 80, 90, 100}
-SWEP.SupressedSound = {"silencedshotgunfire.wav", 65, 90, 100}
+SWEP.SupressedSound = {"toz_shotgun/toz_suppressed_fp.wav", 65, 90, 100}
 SWEP.availableAttachments = {}
 
 --models/weapons/tfa_ins2/upgrades/att_suppressor_12ga.mdl

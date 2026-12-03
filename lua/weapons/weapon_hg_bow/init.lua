@@ -45,7 +45,7 @@ function SWEP:PrimaryAttack()
 	elseif self.CurState == -1 and not ply:IsSprinting() then --and hg.KeyDown(ply, IN_USE)
 		self.CurState = 0.5
 		self:PlayAnim(ply:GetAmmoCount("Arrow") == 0 and "meleeattack_empty" or "meleeattack")
-		self:SoundEmit("weapons/knife/knife_slash1.wav", 50, math.random(95, 105), 1)
+		self:SoundEmit("weapons/slam/throw.wav", 50, math.random(95, 105), 1)
 
 		ply:LagCompensation(true)
 		local tr = hg.eyeTrace(ply)

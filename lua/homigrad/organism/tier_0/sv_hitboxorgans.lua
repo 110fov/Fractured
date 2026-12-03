@@ -58,11 +58,7 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 			if not organs[box[6]] then continue end
 			
 			local startpos = tracePos
-			-- the ray must go FORWARD from the current trace position along the
-			-- bullet direction. `dir * 100` alone is a point near the map origin,
-			-- which made the intersection ray point almost anywhere and register
-			-- hits on the wrong limbs (e.g. neck breaks from arm shots).
-			local endpos = tracePos + dir * 100
+			local endpos = dir * 100
 
 			local hit_, normal_, frac_ = util_IntersectRayWithOBB(startpos, endpos, box[1], box[2], box[3], box[4])
 			
@@ -130,11 +126,9 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 
 		if inBody and not iHit then
 			inBody = nil
-			-- exiting the body = EXIT wound, must go into outputHole
-			-- (it used to be appended to inputHole, corrupting entry/exit data)
-			local id = #outputHole + 1
-			outputHole[id] = Vector(tracePos[1], tracePos[2], tracePos[3])
-			outputHole[id] = outputHole[id] + oldDir * 10
+			local id = #inputHole + 1
+			inputHole[id] = Vector(tracePos[1], tracePos[2], tracePos[3])
+			inputHole[id] = inputHole[id] + oldDir * 10
 		end
 
 		if hit then

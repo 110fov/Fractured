@@ -378,6 +378,51 @@ function hg.Ragdoll_Create(ply)
 		phys:Wake()
 	end
 
+	-- Randomised collapse. Without this every body stayed perfectly balanced and
+	-- folded into the same kneel. Pick a fall direction (mostly forward or to a
+	-- side, occasionally back) and tip the whole body over its feet, so the
+	-- knees buckle into a topple instead of a kneel.
+	do
+		local forward = ply:GetAngles():Forward()
+		forward.z = 0
+		if forward:LengthSqr() < 0.01 then forward = Vector(1, 0, 0) end
+		forward:Normalize()
+
+		local dir
+
+		if velocity:Length2D() > 100 then
+			-- Momentum decides, with noise so two identical hits differ.
+			dir = Vector(velocity.x, velocity.y, 0):GetNormalized()
+			dir:Rotate(Angle(0, math.Rand(-35, 35), 0))
+		else
+			local roll = math.random()
+			local offset
+
+			if roll < 0.5 then
+				offset = math.Rand(-55, 55)
+			elseif roll < 0.82 then
+				offset = (math.random(2) == 1 and 1 or -1) * math.Rand(65, 115)
+			else
+				offset = (math.random(2) == 1 and 1 or -1) * math.Rand(130, 180)
+			end
+
+			dir = Vector(forward)
+			dir:Rotate(Angle(0, offset, 0))
+		end
+
+		dir.z = 0
+		dir:Normalize()
+
+		-- up x dir: rotating about this tips the upper body towards dir.
+		local tipAxis = Vector(-dir.y, dir.x, 0)
+		local pelvis = ragdoll:GetPhysicsObjectNum(0)
+
+		if IsValid(pelvis) then
+			pelvis:AddAngleVelocity(tipAxis * math.Rand(120, 200))
+			pelvis:AddVelocity(dir * math.Rand(30, 70))
+		end
+	end
+
 	ragdoll:SetNWString("PlayerName", ply:GetNWString("PlayerName") or ply:Name())
 	ragdoll:SetNWVector("PlayerColor", ply:GetPlayerColor())
 	--print(ply:GetNetVar("Accessories","none"))

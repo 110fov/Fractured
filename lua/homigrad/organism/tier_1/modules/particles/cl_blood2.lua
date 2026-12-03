@@ -1,8 +1,9 @@
-bloodparticles2 = bloodparticles2 or {}
+hg.bloodparticles2 = hg.bloodparticles2 or {}
 bloodparticles_hook = bloodparticles_hook or {}
 
 local tr = {
-	filter = function(ent) return not ent:IsPlayer() and not ent:IsRagdoll() end
+    mask = MASK_SOLID_BRUSHONLY,
+	--filter = function(ent) return not ent:IsPlayer() and not ent:IsRagdoll() end
 }
 
 local vecZero = Vector(0,0,0)
@@ -22,8 +23,8 @@ local color = Color(90,0,0,122)
 bloodparticles_hook[3] = function(anim_pos)
     local time = CurTime()
 
-    for i = 1,#bloodparticles2 do
-        local part = bloodparticles2[i]
+    for i = 1, #hg.bloodparticles2 do
+        local part = hg.bloodparticles2[i]
         if not part then continue end
         local animpos = math.max((part[7] - time) / part[8], 0)
         color.a = part.water and (200 * animpos) or (122 * animpos)
@@ -36,14 +37,21 @@ end
 local gravity = GetConVar("sv_gravity")
 local vecDown = Vector(0, 0, -1)
 
+local radius = 20000
+local radiusSqr = radius * radius
+
+hook.Add("InitPostEntity", "sizeget2", function()
+	radius = hg.GetWorldSize()
+    radiusSqr = radius * radius
+end)
+
 bloodparticles_hook[4] = function(mul)
     local time = CurTime()
     local grav = gravity:GetInt() / 30
 
-
-    for i = 1,#bloodparticles2 do
-        local part = bloodparticles2[i]
-        if not part then break end
+    for i = #hg.bloodparticles2, 1, -1 do
+        local part = hg.bloodparticles2[i]
+        if not part then table_remove(hg.bloodparticles2, i) continue end
 
         local pos = part[1]
         local posSet = part[2]
@@ -56,8 +64,10 @@ bloodparticles_hook[4] = function(mul)
 
         local up = hitPos[3] - pos[3]
 
+		if radiusSqr < hitPos:LengthSqr() then table_remove(hg.bloodparticles2, i) continue end
+
         if result.Hit or part[7] - time <= 0 then
-            table_remove(bloodparticles2,i)
+            table_remove(hg.bloodparticles2, i)
             
             --util.Decal("Water.Blood", pos + result.HitNormal, pos - result.HitNormal, ents.FindInSphere(pos, 1))
 
@@ -77,12 +87,12 @@ bloodparticles_hook[4] = function(mul)
         part[3] = LerpVector(0.5 * mul,part[3],vecZero)
 
         if bit.band(util.PointContents(pos + vector_up * 7), CONTENTS_WATER) != CONTENTS_WATER then
-            part[3][3] = -1
+            part[3][3] = -5
             --pos:Add(-vector_up * up)
             --posSet:Add(-vector_up * up)
             --hg.addBloodPart(part[1], part[3] * 2)
 
-			--table_remove(bloodparticles2, i)
+			--table_remove(hg.bloodparticles2, i)
 			--continue
         end
     end

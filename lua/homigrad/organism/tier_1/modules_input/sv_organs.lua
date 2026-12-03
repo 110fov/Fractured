@@ -70,7 +70,6 @@ input_list.stomach = function(org, bone, dmg, dmgInfo)
 end
 
 input_list.intestines = function(org, bone, dmg, dmgInfo)
-	if dmgInfo:IsDamageType(DMG_BURN) or dmgInfo:IsDamageType(DMG_SLOWBURN) then return 0 end
 	local oldDmg = org.intestines
 
 	local result = damageOrgan(org, dmg, dmgInfo, "intestines")
@@ -78,50 +77,6 @@ input_list.intestines = function(org, bone, dmg, dmgInfo)
 	hg.AddHarmToAttacker(dmgInfo, (org.intestines - oldDmg) * 2, "Intestines damage harm")
 
 	org.internalBleed = org.internalBleed + (org.intestines - oldDmg) * 2
-	-- quick spike check → disembowel (1:1 meleecity)
-	do
-		local victim = org.owner
-		if IsValid(victim) and not victim.IntestinesGibbed then
-			victim._hgIntDmg = victim._hgIntDmg or {}
-			local now = CurTime()
-			for i = #victim._hgIntDmg, 1, -1 do
-				if (now - victim._hgIntDmg[i][1]) > 2 then table.remove(victim._hgIntDmg, i) end
-			end
-			local raw = dmgInfo:GetDamage() or 0
-			local adj = raw
-			if dmgInfo:IsDamageType(DMG_BLAST) then adj = adj * 1.6 end
-			if dmgInfo:IsDamageType(DMG_FALL) or dmgInfo:IsDamageType(DMG_CRUSH) then adj = adj * 0.3 end
-			if adj > 0 then table.insert(victim._hgIntDmg, {now, adj}) end
-			local sum = 0
-			for i = 1, #victim._hgIntDmg do sum = sum + (victim._hgIntDmg[i][2] or 0) end
-			local bigHit = raw >= 140 or (dmgInfo:IsDamageType(DMG_BLAST) and raw >= 100)
-			local chance = math.min(0.9, sum / 220)
-			if dmgInfo:IsDamageType(DMG_BLAST) then chance = math.min(0.95, chance + 0.08) end
-			-- once the intestines organ is already fully destroyed (the first
-			-- meaningful hit saturates it, damageOrgan clamps to 1) the next
-			-- hit disembowels for sure; otherwise keep the 1:1 meleecity
-			-- probabilistic quick-spike.
-			if bigHit or oldDmg >= 1 or (sum >= 80 and math.Rand(0,1) < chance) then
-				local attachTarget = (IsValid(victim.FakeRagdoll) and victim.FakeRagdoll) or victim
-				if hg and hg.AttachStomachGore and IsValid(attachTarget) then hg.AttachStomachGore(attachTarget) end
-				if victim.organism then
-					local boneId = victim:LookupBone("ValveBiped.Bip01_Spine1") or victim:LookupBone("ValveBiped.Bip01_Spine") or victim:LookupBone("ValveBiped.Bip01_Pelvis") or 0
-					hg.organism.AddWoundManual(victim, 90, vector_origin, angle_zero, boneId, now)
-					victim.organism.painadd = (victim.organism.painadd or 0) + 30
-					victim.organism.shock = math.min((victim.organism.shock or 0) + 20, 70)
-				end
-				victim.IntestinesGibbed = true
-				victim._hgIntDmg = {}
-			end
-		end
-	end
-
-	-- Stamina loss for blunt damage to intestines
-	if isCrush(dmgInfo) or dmgInfo:IsDamageType(DMG_CLUB) then
-		local staminaLoss = dmg * 1.5
-		org.stamina[1] = math.max(org.stamina[1] - staminaLoss, 0)
-	end
-
 	return result
 end
 
@@ -133,6 +88,8 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 	hg.AddHarmToAttacker(dmgInfo, (org.brain - oldDmg) * 15, "Brain damage harm")
 
 	if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then
+		org.headOpened = true
+
 		local dmgPos = dmgInfo:GetDamagePosition()
 		local dirCool = dmgInfo:GetDamageForce():GetNormalized()
 
@@ -145,22 +102,10 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 
 		local ent = hg.GetCurrentCharacter(org.owner)
 		
-		if IsValid(ent) and ent.organism and (org.headOpened or (org.skull or 0) >= 1)
-			and !ent.organism.SpawnedBrainChunks and math.random(5) == 1 then
+		if !ent.organism.SpawnedBrainChunks and math.random(5) == 1 then
 			SpawnMeatGore(ent, dmgPos + dirCool * 5, 3, dirCool * 1000, 0.4)
 			ent.organism.SpawnedBrainChunks = true
 		end
-	end
-
-	-- MeleeCity: head-impact blood/gore cue
-	if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB) then
-		local dmgPos = dmgInfo:GetDamagePosition()
-		ParticleEffect("headshot", dmgPos, dmgInfo:GetDamageForce():GetNormalized():Angle())
-		org.owner:EmitSound("zcitysnd/player/footsteps/flesh"..math.random(1, 9)..".wav", 75, math.random(95, 120), 1, CHAN_AUTO)
-	end
-
-	if (org.brain - oldDmg) > 0.2 then
-		org.owner:EmitSound("zcitysnd/player/footsteps/flesh"..math.random(1, 9)..".wav", 75, math.random(95, 120), 1, CHAN_AUTO)
 	end
 
 	if org.brain >= 0.01 and (org.brain - oldDmg) > 0.01 and math.random(3) == 1 then
@@ -183,122 +128,7 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 	
 	org.disorientation = org.disorientation + dmg * 1
 	org.shock = org.shock + dmg * 3
-
-	-- MeleeCity enhanced pain integration
-	if hg.organism.enhancedPain and hg.organism.enhancedPain.applyPain then
-		hg.organism.enhancedPain.applyPain(org, dmg * 10, dmgInfo, "skull", false)
-	else
-		org.painadd = org.painadd + dmg * 10
-	end
-
-	-- MeleeCity: directional head-trauma flash + concussion audio
-	if org.isPly then
-		local targetPlayer = org.owner
-		if IsValid(org.owner.FakeRagdoll) then
-			local ragdoll = org.owner.FakeRagdoll
-			if IsValid(ragdoll.ply) then
-				targetPlayer = ragdoll.ply
-			end
-		end
-
-		if IsValid(targetPlayer) and targetPlayer:IsPlayer() then
-			local brainDelta = math.max(org.brain - oldDmg, 0)
-			if dmg >= 0.35 and brainDelta > 0.15 then
-				local flashTime = math.Clamp(0.25 + brainDelta * 0.8, 0.25, 1.0)
-				local eyePos = targetPlayer:EyePos()
-				local ang = targetPlayer:EyeAngles()
-				local incomingPos = dmgInfo:GetDamagePosition()
-				local incDir = (incomingPos - eyePos):GetNormalized()
-				local dotRight = ang:Right():Dot(incDir)
-				local offset = ang:Right() * (dotRight * 160)
-				local worldPos = eyePos + offset + ang:Forward() * 16
-				local flashSize = math.Clamp(1400 + brainDelta * 1600, 1200, 3000)
-
-				targetPlayer.HeadDisorientFlashCooldown = targetPlayer.HeadDisorientFlashCooldown or 0
-				if targetPlayer.HeadDisorientFlashCooldown < CurTime() then
-					net.Start("headtrauma_flash")
-						net.WriteVector(worldPos)
-						net.WriteFloat(flashTime)
-						net.WriteInt(flashSize, 20)
-					net.Send(targetPlayer)
-					targetPlayer:PlayCustomTinnitus("headhit.mp3")
-					targetPlayer.HeadDisorientFlashCooldown = CurTime() + 0.8
-				end
-
-				if brainDelta > 0.5 then
-					local idx = math.random(1, 4)
-					net.Start("hg_play_client_sound_file")
-						net.WriteString("concussion" .. idx .. ".mp3")
-					net.Send(targetPlayer)
-				end
-			end
-		end
-	end
-
-	-- MeleeCity: higher chance to injure an eye on headshots/slashes
-	if (dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT) or dmgInfo:IsDamageType(DMG_SLASH)) and math.random(100) <= 5 then
-		local which = (math.random(2) == 1) and "eyeL" or "eyeR"
-		local eyeFunc = hg.organism.input_list[which]
-		if eyeFunc then eyeFunc(org, 1, dmg, dmgInfo) end
-	end
-
-	return result
-end
-
--- MeleeCity eyes: soft-tissue damage with strong pain and disorientation
-input_list.eyeL = function(org, bone, dmg, dmgInfo)
-	local oldDmg = org.eyeL or 0
-	local result = damageOrgan(org, dmg * 1.5, dmgInfo, "eyeL")
-
-	hg.AddHarmToAttacker(dmgInfo, math.max(org.eyeL - oldDmg, 0) * 6, "Left eye damage harm")
-
-	if hg.organism.enhancedPain and hg.organism.enhancedPain.applyPain then
-		hg.organism.enhancedPain.applyPain(org, dmg * 35, dmgInfo, "eyeL", false)
-	else
-		org.painadd = org.painadd + dmg * 35
-	end
-
-	org.shock = org.shock + dmg * 10
-	org.disorientation = org.disorientation + dmg * 2
-	org.bleed = org.bleed + dmg * 0.8
-	org.pulse = math.min(org.pulse + dmg * 8, 180)
-
-	if oldDmg < 1 and org.eyeL >= 1 then
-		if IsValid(org.owner) and org.owner:IsPlayer() then
-			net.Start("hg_play_client_sound")
-				net.WriteString("cuteye.ogg")
-			net.Send(org.owner)
-		end
-	end
-
-	return result
-end
-
-input_list.eyeR = function(org, bone, dmg, dmgInfo)
-	local oldDmg = org.eyeR or 0
-	local result = damageOrgan(org, dmg * 1.5, dmgInfo, "eyeR")
-
-	hg.AddHarmToAttacker(dmgInfo, math.max(org.eyeR - oldDmg, 0) * 6, "Right eye damage harm")
-
-	if hg.organism.enhancedPain and hg.organism.enhancedPain.applyPain then
-		hg.organism.enhancedPain.applyPain(org, dmg * 35, dmgInfo, "eyeR", false)
-	else
-		org.painadd = org.painadd + dmg * 35
-	end
-
-	org.shock = org.shock + dmg * 10
-	org.disorientation = org.disorientation + dmg * 2
-	org.bleed = org.bleed + dmg * 0.8
-	org.pulse = math.min(org.pulse + dmg * 8, 180)
-
-	if oldDmg < 1 and org.eyeR >= 1 then
-		if IsValid(org.owner) and org.owner:IsPlayer() then
-			net.Start("hg_play_client_sound")
-				net.WriteString("cuteye.ogg")
-			net.Send(org.owner)
-		end
-	end
-
+	org.painadd = org.painadd + dmg * 10
 	return result
 end
 
@@ -336,8 +166,8 @@ local arteryMessages ={
 	"I'm bleeding out of my neck!"
 }
 
-local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
-	if isCrush(dmgInfo) then return 1 end
+local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
+	if isCrush(dmgInfo) and not force then return 1 end
 	if dmgInfo:IsDamageType(DMG_BLAST) then return 1 end
 
 	-- A kick is DMG_CLUB with the kicked ragdoll as inflictor. Its trace can
@@ -350,23 +180,32 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 
 	-- The carotid is a bullet-only injury. Knives, bats, pipes, fists and
 	-- kicks may bruise the neck, but they must never open the head artery.
-	if artery == "arteria" and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then
-		return 1
+	if artery == "arteria" and not force then
+		if not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then return 1 end
+
+		if IsValid(inflictor) and (inflictor:IsPlayer() or inflictor:IsRagdoll() or inflictor:IsWeapon()) then
+			return 1
+		end
+
+		local attacker = dmgInfo:GetAttacker()
+		if IsValid(attacker) and attacker:IsPlayer() then
+			local wep = attacker:GetActiveWeapon()
+			if IsValid(wep) and (wep.Base == "weapon_melee" or wep.ismelee2
+				or wep:GetClass() == "weapon_hands_sh" or wep:GetClass() == "weapon_fiberwire") then
+				return 1
+			end
+		end
 	end
 
 	-- The carotid needs a penetrating cut. Blunt weapons (bats, pipes, fists,
-	-- kicks) can bruise the neck, but must not tear the artery open. Return 1
-	-- so the hit still deals its normal organ damage, just without a bleed.
-	if artery == "arteria" and dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH) then
+	-- kicks) can bruise the neck, but must not tear the artery open.
+	if artery == "arteria" and not force and dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH) then
 		return 1
 	end
 
 	-- Limb arteries from melee are handled by the dedicated rolls
-	-- (sh_arm_artery / sh_leg_artery). The organ ray sweeps through the body
-	-- and was opening the upper-arm artery and even the opposite arm's wrist
-	-- when a single wrist was stabbed. Blunt hits (kicks are DMG_CLUB) must not
-	-- cut arteries either, so only bullets/buckshot may open limb arteries
-	-- through the trace. The carotid is bullet-only as well (checked above).
+	-- (sh_arm_artery / sh_leg_artery). Only bullets/buckshot may open limb
+	-- arteries through the trace.
 	if not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT)
 		and (artery == "larmartery" or artery == "rarmartery"
 			or artery == "lwristartery" or artery == "rwristartery"
@@ -378,9 +217,8 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 	if dmgInfo:IsDamageType(DMG_SLASH) and (math.random(5) != 1) and dmg < 2 then return end
 
 	-- The carotid is protected until the head has actually been opened by the
-	-- first headshot cloud (or a fully broken skull). Neck pokes before that
-	-- must not create a spurting artery wound.
-	if artery == "arteria" then
+	-- first headshot cloud (or a fully broken skull).
+	if artery == "arteria" and not force then
 		local opened = org.headOpened or (org.skull or 0) >= 1
 		local ownerOrg = IsValid(org.owner) and org.owner.organism
 		if not opened and ownerOrg then
@@ -391,7 +229,7 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 
 	org.painadd = org.painadd + dmg * 1
 	if org[artery] == 1 then return 0 end
-	-- wrist arteries belong to the arm, so an amputated arm cannot open one
+
 	local ampKey
 	if artery == "lwristartery" then ampKey = "larmamputated"
 	elseif artery == "rwristartery" then ampKey = "rarmamputated"
@@ -414,9 +252,6 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 
 	local owner = org.owner
 	if artery == "arteria" and IsValid(owner) and owner:IsPlayer() and owner:Alive() then
-		-- A surviving carotid hit is catastrophic but not an instant death.
-		-- Keep the brain below the 0.7 brain-death threshold while making the
-		-- player severely disoriented and unable to reliably stand.
 		org.headArteryPopped = true
 		org.brain = math.max(tonumber(org.brain) or 0, 0.62)
 		org.disorientation = math.max(tonumber(org.disorientation) or 0, 5.5)
@@ -463,7 +298,26 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 end
 
 input_list.arteria = function(org, bone, dmg, dmgInfo, boneindex, dir, hit)
+	-- Belt-and-braces on top of hitArtery's type gate: the organ ray is also
+	-- fed melee, so reject anything whose inflictor is a player, ragdoll or
+	-- weapon. Bullets arrive with a bullet entity as inflictor.
+	if dmgInfo and dmgInfo.GetInflictor then
+		local inflictor = dmgInfo:GetInflictor()
+		if IsValid(inflictor) and (inflictor:IsPlayer() or inflictor:IsRagdoll() or inflictor:IsWeapon()) then
+			return 1
+		end
+	end
+
+	if (tonumber(dmg) or 0) < 1.4 then return 1 end
+
 	return hitArtery("arteria", org, dmg, dmgInfo, "ValveBiped.Bip01_Neck1", dir, hit)
+end
+
+-- Trusted melee cut. The fiberwire neck slash is a deliberate, aimed cut, so it
+-- bypasses the bullet-only and "head already opened" carotid gates.
+function hg.organism.ForceCarotid(org, dmg, dmgInfo, dir, hit)
+	if not org then return end
+	return hitArtery("arteria", org, tonumber(dmg) or 14, dmgInfo, "ValveBiped.Bip01_Neck1", dir, hit, true)
 end
 
 input_list.rarmartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("rarmartery", org, dmg, dmgInfo, boneindex, dir, hit) end
@@ -520,6 +374,7 @@ input_list.trachea = function(org, bone, dmg, dmgInfo)
 
 	return result
 end
+
 -- Head-artery survivors need the agonal loop and heavy brain state cleared
 -- with the normal organism lifecycle, not just when the wound is first made.
 hook.Add("PlayerSpawn", "HG_HeadArteryReset", function(ply)

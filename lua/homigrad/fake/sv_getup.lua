@@ -25,12 +25,6 @@ local MAX_SLOWDOWN = 0.45
 local RAISE_TIME = 0.5
 local ARM_SLOWDOWN = 0.55
 local BRAIN_DAMAGE_DIS = 0.05
-local DISRUPT_MAX = 40
-local BLUNT_MUL = 1.5
-local BLAST_INSTANT = 30
-local IMPACT_MIN = 400
-local IMPACT_MUL = 1 / 15
-local KICK_CANCEL_CHANCE = 0.4
 local PAIN_MIN = 50
 local PAIN_MAX = 100
 local PAIN_SLOWDOWN = 0.15
@@ -119,6 +113,25 @@ function hg.CancelGetup(ply)
 	ClearGetup(ply)
 end
 
+-- Anything that hits, grabs or shoves a rising body puts it back on the floor
+-- and keeps the player from instantly restarting the getup.
+function hg.KnockdownGetup(ply, seconds)
+	if not IsValid(ply) or not ply:IsPlayer() then return false end
+	if not (IsValid(ply.GetupAnim) or ply.GetupRaising
+		or (ply.GetNWFloat and ply:GetNWFloat("InGetup", 0) > CurTime())) then
+		return false
+	end
+
+	ply.GetupKnockdownUntil = CurTime() + (seconds or 2.5)
+	hg.CancelGetup(ply)
+
+	-- The animator normally leaves the fake ragdoll in place. If it had already
+	-- handed control back, fake the player so they are on the floor, not standing.
+	if not IsValid(ply.FakeRagdoll) and hg.Fake then hg.Fake(ply) end
+
+	return true
+end
+
 -- Final handoff after the clip reaches its last frame. Forced FakeUp avoids
 -- the normal "cancel because an animation is playing" check.
 local function ForceStand(ply)
@@ -147,11 +160,6 @@ end
 local function GetupTarget(ply)
 	if IsValid(ply.GetupAnim) then return ply.GetupAnim end
 	if ply.GetupRaising then return ply end
-end
-
-local function IsKick(attacker)
-	if not IsValid(attacker) or not attacker:IsPlayer() then return false end
-	return (attacker:GetNWFloat("InDropkick", 0)) > CurTime() or (attacker:GetNWFloat("InLegKick", 0)) > CurTime()
 end
 
 local RARM_BONE = "ValveBiped.Bip01_R_UpperArm"
@@ -512,6 +520,11 @@ function hg.PlayFallAnim(ply, direction)
 end
 
 function hg.PlayGetupAnim(ply, noRaise, forced)
+	if not forced and (ply.GetupKnockdownUntil or 0) > CurTime() then
+		DebugPrint("knocked down, getup blocked")
+		return false
+	end
+
 	local rag = ply.FakeRagdoll
 	if not IsValid(rag) then DebugPrint("no ragdoll") return false end
 	if IsValid(rag.AnimModule) and not IsValid(ply.GetupAnim) then
@@ -715,70 +728,31 @@ hook.Add("HG_SeizureStart", "HG-GetupAnim", function(ply)
 	hg.CancelGetup(ply)
 end)
 
+-- Any real hit -- bullet, melee, kick, blast, shove -- interrupts the getup.
 hook.Add("HomigradDamage", "HG-GetupAnim", function(victim, dmginfo)
-	if not IsValid(victim) then return end
+	if not IsValid(victim) or not dmginfo then return end
 	local ply = victim:IsPlayer() and victim or hg.RagdollOwner(victim)
-	if not IsValid(ply) then return end
+	if not IsValid(ply) or not GetupTarget(ply) then return end
+	if dmginfo:GetDamage() <= 0 then return end
 
-	local target = GetupTarget(ply)
-	if not target then return end
-
-	local dmg = dmginfo:GetDamage()
-	if dmg <= 0 then return end
-
-	if IsKick(dmginfo:GetAttacker()) and math.random() < KICK_CANCEL_CHANCE then
-		DebugPrint("cancelled by kick/dropkick")
-		hg.CancelGetup(ply)
-		return
-	end
-
-	if dmginfo:IsDamageType(DMG_BLAST) and dmg >= BLAST_INSTANT then
-		DebugPrint("cancelled by heavy blast")
-		hg.CancelGetup(ply)
-		return
-	end
-
-	local mul = dmginfo:IsDamageType(DMG_CLUB) and BLUNT_MUL or 1
-	target.Disrupt = (target.Disrupt or 0) + dmg * mul
-	if target.Disrupt >= DISRUPT_MAX then
-		DebugPrint("cancelled by damage (" .. math.Round(target.Disrupt, 1) .. ")")
-		hg.CancelGetup(ply)
-	end
+	DebugPrint("knocked down by damage")
+	hg.KnockdownGetup(ply)
 end)
 
 hook.Add("Ragdoll Collide", "HG-GetupAnim", function(rag, data)
 	local ply = hg.RagdollOwner(rag)
 	if not IsValid(ply) then return end
 
-	local target = GetupTarget(ply)
-	if not target then return end
+	if not GetupTarget(ply) then return end
 
 	-- A getup naturally plants hands/feet on the floor and brushes its own
-	-- faked player hull. Counting those as disrupting impacts cancelled the
-	-- clip almost immediately. Only real props, bodies and players can knock a
-	-- rising body back down here.
+	-- faked player hull. Only another player physically pushing into the
+	-- rising body counts as interference.
 	local hit = data.HitEntity
-	if not IsValid(hit) or hit:IsWorld() then return end
-	if hit == ply or hit == rag then return end
-	if hit == ply.FakeRagdoll or hit == ply.OldRagdoll or hit == ply.FakeRagdollOld then return end
-	if hit:IsRagdoll() and hg.RagdollOwner(hit) == ply then return end
-	-- Only another standing player can physically interrupt a rising body.
-	-- Floor, props, doors and other loose ragdolls are animation contact, not
-	-- an attack; the damage hook already handles real hits.
-	if not hit:IsPlayer() then return end
+	if not IsValid(hit) or not hit:IsPlayer() or hit == ply then return end
 
-	local speed = data.OurOldVelocity and data.OurOldVelocity:Length() or 0
-	if data.TheirOldVelocity then
-		speed = math.max(speed, data.TheirOldVelocity:Length())
-	end
-	if speed < IMPACT_MIN then return end
-
-	target.Disrupt = (target.Disrupt or 0) + (speed - IMPACT_MIN) * IMPACT_MUL
-	if target.Disrupt >= DISRUPT_MAX then
-		print(string.format("[GetupAnim] cancelled by impact %.0f (%.1f/%.0f)",
-			speed, target.Disrupt, DISRUPT_MAX))
-		hg.CancelGetup(ply)
-	end
+	DebugPrint("knocked down by player contact")
+	hg.KnockdownGetup(ply)
 end)
 
 print("[getup] sv_getup remake base loaded")

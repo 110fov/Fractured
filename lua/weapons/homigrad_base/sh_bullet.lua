@@ -1,4 +1,4 @@
-AddCSLuaFile()
+﻿AddCSLuaFile()
 --
 local surface_hardness = {
 	[MAT_METAL] = 1,
@@ -147,14 +147,7 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 
 			if hg_bulletholes:GetBool() then
 				local ent = IsValid(tr.Entity) and tr.Entity or Entity(0)
-
-				-- R6S-style bullet holes are for walls/doors. On a player or
-				-- ragdoll they render as black holes floating over the skin;
-				-- flesh hits use the blood impact instead.
-				if ent:IsPlayer() or ent:IsRagdoll() then
-					ent = nil
-				end
-				if ent then
+								
 				local hitPos2, dir2 = WorldToLocal(hitPos, dir:Angle(), ent:GetPos(), ent:GetAngles())
 				local _, hitNormal2 = WorldToLocal(hitPos, hitNormal:Angle(), ent:GetPos(), ent:GetAngles())
 				
@@ -202,7 +195,6 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 				end
 
 				SetNetVar("BulletHoles", hg.bulletholes, nil, true)
-				end
 			end
 
 			local tr = util.TraceLine( {
@@ -341,27 +333,7 @@ bulletHit = function(ply, tr, dmgInfo, bullet, Weapon)
 	local trPos, trNormal, trStart = tr.HitPos, tr.HitNormal, tr.StartPos
 	
 	if tr.MatType == MAT_FLESH then
-		local hitEnt = tr.Entity
-		-- A decal on a player/ragdoll reads as a black bullet hole floating on
-		-- the skin and does not follow the body. Use the blood impact effect
-		-- for living targets; keep the world/flesh decal for props.
-		if IsValid(hitEnt) and (hitEnt:IsPlayer() or hitEnt:IsRagdoll() or hitEnt.organism) then
-			local fx = EffectData()
-			fx:SetOrigin(trPos)
-			fx:SetNormal(trNormal)
-			fx:SetScale(1)
-			fx:SetMagnitude(1)
-			util.Effect("BloodImpact", fx, true, true)
-
-			-- Wet flesh impact on living targets. The bullet itself is loud
-			-- enough that the body hit was getting lost; throttle it so
-			-- automatic fire does not stack a dozen sounds in one tick.
-			if hg.PlayFleshHitSound then
-				hg.PlayFleshHitSound(hitEnt, "Flesh.ImpactHard", trPos, 0.12)
-			end
-		else
-			util.Decal("Impact.Flesh", trPos + trNormal, trPos - trNormal)
-		end
+		util.Decal("Impact.Flesh", trPos + trNormal, trPos - trNormal)
 	end
 
 	local dist = trStart:DistToSqr(trPos)

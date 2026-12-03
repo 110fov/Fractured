@@ -220,7 +220,11 @@ local function OnGrabWeld(ply, target, physBone, cons)
 	local owner = hg.RagdollOwner and hg.RagdollOwner(target)
 	if not IsValid(owner) then return end
 	if IsValid(owner.GetupAnim) or (owner.GetNWFloat and owner:GetNWFloat("InGetup", 0) > CurTime()) then
-		if hg.CancelGetup then hg.CancelGetup(owner) end
+		if hg.KnockdownGetup then
+			hg.KnockdownGetup(owner)
+		elseif hg.CancelGetup then
+			hg.CancelGetup(owner)
+		end
 	end
 end
 
@@ -291,14 +295,6 @@ hook.Add("Think", "Fake", function()
         local power = org.pain and ((org.pain > 50 or org.blood < 2900 or org.o2[1] < 5) and 0.3) or ((org.pain > 20 or org.blood < 4200 or org.o2[1] < 10) and 0.5) or 1
         -- keep corpse stiffness strong
         ragdoll.power = org.alive and power or 1
-
-        -- hg_stiffening_test: an unconscious body barely answers the control
-        -- loop, so it holds its pose like a statue. Postures still apply, just
-        -- very slowly, and this is read every tick by hg.ShadowControl.
-        if org.otrub and hg.StiffeningEnabled and hg.StiffeningEnabled() then
-            ragdoll.power = 0.15
-        end
-
 
 		local inmove = false
 		

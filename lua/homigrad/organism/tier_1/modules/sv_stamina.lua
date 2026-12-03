@@ -68,7 +68,7 @@ module[2] = function(owner, org, timeValue)
 	end
 
 	stamina.sub = stamina.sub + stamina.subadd + (org.painkiller > 1.6 and (stamina[1] > 10 and 0.8 or 0) or 0) + (org.analgesia > 1.7 and (stamina[1] > 10 and 2 or 0) or 0)
-	stamina.sub = stamina.sub * (owner.StaminaExhaustMul or 1) * (owner.Profession == "cupcake" and 2.5 or 1)
+	stamina.sub = stamina.sub * (owner.StaminaExhaustMul or 1)
 	stamina.sub = stamina.sub / (1 + org.berserk)
 	
 	if org.o2[1] < 10 then
@@ -80,7 +80,7 @@ module[2] = function(owner, org, timeValue)
 	local muffed = owner.armors and owner.armors["face"] == "mask2"
 	stamina.sub = stamina.sub + stamina.sub * stamina.weight * (muffed and 2 or 1)
 	org.hungry = org.hungry or 0
-	stamina.max = (org.superfighter and 2 or 1) * ((stamina.range * (1 - (org.pneumothorax) / 2) + org.adrenaline * 20 ) * math.max(1 - org.hemotransfusionshock,0.2)) * math.max(1 - (org.hungry/100),0.65) * (org.drugStaminaMul or 1)
+	stamina.max = (org.superfighter and 2 or 1) * ((stamina.range * (1 - (org.pneumothorax) / 2) + org.adrenaline * 20 ) * math.max(1 - org.hemotransfusionshock,0.2)) * math.max(1 - (org.hungry/100),0.65)
 	stamina[1] = max(stamina[1] - stamina.sub * timeValue * 16 * (2 - (org.o2[1] / org.o2.range)), 0)
 	//org.o2[1] = org.o2[1] - min(stamina.sub * timeValue, org.o2.regen * timeValue)
 	
@@ -132,6 +132,6 @@ hook.Add("FinishMove", "!homigrad-organism", function(ply, move)
 
 	if !ply.organism then return end
 
-	if vel ~= vecZero then ply.organism.stamina[1] = max(ply.organism.stamina[1] - ply:GetJumpPower() / 10 * (ply.Profession == "cupcake" and 2.5 or 1),0) end
+	if vel ~= vecZero then ply.organism.stamina[1] = max(ply.organism.stamina[1] - ply:GetJumpPower() / 10,0) end
 	ply.organism.moveMaxSpeed = move:GetMaxSpeed()
 end)

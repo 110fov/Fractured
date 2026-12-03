@@ -2,31 +2,9 @@
 hg.organism.module = hg.organism.module or {}
 local module = hg.organism.module
 hg.organism.lastindex = hg.organism.lastindex or 1000000
-
--- Defaults for the fake/broken-bone thresholds. sv_input normally defines
--- these, but several modules compare against them on every tick; if sv_input
--- has not loaded yet (or fails) a nil comparison would crash the organism.
-hg.organism.fake_spine1 = hg.organism.fake_spine1 or 1
-hg.organism.fake_spine2 = hg.organism.fake_spine2 or 1
-hg.organism.fake_spine3 = hg.organism.fake_spine3 or 0.5
-
-local function IsWristOnlyBleed(org)
-	local found = false
-	for _, wound in ipairs((org and org.arterialwounds) or {}) do
-		local kind = wound[7]
-		if kind == "lwristartery" or kind == "rwristartery" then
-			found = true
-		elseif kind and kind ~= "" then
-			return false
-		end
-	end
-	return found
-end
-
 hook.Add("Org Clear", "Main", function(org)
 	org.alive = true
 	org.otrub = false
-	org.dying = false
 	org.entindex = IsValid(org.owner) and org.owner:EntIndex() or hg.organism.lastindex + 1
 	module.pulse[1](org)
 	module.blood[1](org)
@@ -40,17 +18,13 @@ hook.Add("Org Clear", "Main", function(org)
 	if module.emotion and module.emotion[1] then module.emotion[1](org) end
 	if module.spasms and module.spasms[1] then module.spasms[1](org) end
 	org.brain = 0
+	org.headOpened = nil
 	org.consciousness = 1
 	org.disorientation = 0
-	org.paralyzed = false
-	org.was_in_agony = false
-	org.eyeL = 0
-	org.eyeR = 0
 	org.jaw = 0
 	org.spine1 = 0
 	org.spine2 = 0
 	org.spine3 = 0
-	org.neckBroken = false
 	org.chest = 0
 	org.pelvis = 0
 	org.skull = 0
@@ -99,47 +73,11 @@ hook.Add("Org Clear", "Main", function(org)
 
 	org.fear = 0
 	org.fearadd = 0
-
-	-- MeleeCity emotion system
-	org.happiness = 0
-	org.happinessadd = 0
-	org.sorrow = 0
-	org.sorrowadd = 0
-	org.anger = 0
-	org.angeradd = 0
-	org.despair = 0
-	org.despairadd = 0
-	org.hope = 0
-	org.hopeadd = 0
-	org.rage = 0
-	org.rageadd = 0
-	org.calm = 0
-	org.calmadd = 0
-	org.anxiety = 0
-	org.anxietyadd = 0
-	org.relief = 0
-	org.reliefadd = 0
-	org.guilt = 0
-	org.guiltadd = 0
-	org.last_satiety = 0
-	org.last_food_time = 0
-	org.previous_fear = 0
-	org.last_pain_time = 0
-	org.anger_start_time = 0
-	org.fear_start_time = 0
-	org.high_pain_start_time = 0
-	org.low_blood_start_time = 0
-	org.hunger_start_time = 0
-	org.last_wound_count = 0
 	--//
 
 	org.assimilated = 0
 	org.berserk = 0
 	org.noradrenaline = 0
-	org.adrenaline = 0
-	org.adrenalineAdd = 0
-	org.caffeine = 0
-	org.cardiac_risk = 0
 
 	org.blindness = nil
 
@@ -161,22 +99,11 @@ hook.Add("Org Clear", "Main", function(org)
 	org.dmgstack = {}
 
 	org.SpawnedBrainChunks = nil
-	org.headOpened = nil
 end)
 
 hook.Add("Should Fake Up", "organism", function(ply)
 	local org = ply.organism
-	if type(org) ~= "table" then return false end
-	-- partial organisms can miss the spine/blood fields; a nil comparison
-	-- aborted the fake-up decision (and spammed the console)
-	local spine1 = tonumber(org.spine1) or 0
-	local spine2 = tonumber(org.spine2) or 0
-	local spine3 = tonumber(org.spine3) or 0
-	local blood = tonumber(org.blood) or 5000
-	if org.otrub or org.fake
-		or spine1 >= (hg.organism.fake_spine1 or 1)
-		or spine2 >= (hg.organism.fake_spine2 or 1)
-		or spine3 >= (hg.organism.fake_spine3 or 0.5) then
+	if org.otrub or org.fake or org.spine1 >= hg.organism.fake_spine1 or org.spine2 >= hg.organism.fake_spine2 or org.spine3 >= hg.organism.fake_spine3 or (org.lleg == 1 and org.rleg == 1) and org.berserk <= 0.3 or (org.blood < 2900) or org.consciousness <= 0.4 then
 		return false
 	end
 end)
@@ -185,16 +112,11 @@ local hg_unreliable_nets = ConVarExists("hg_unreliable_nets") and GetConVar("hg_
 
 util.AddNetworkString("organism_send")
 util.AddNetworkString("organism_sendply")
-util.AddNetworkString("hg_play_client_sound")
-util.AddNetworkString("hg_play_client_sound_file")
-util.AddNetworkString("hg_dislocation_minigame_pain")
-util.AddNetworkString("hg_dislocation_minigame_success")
-util.AddNetworkString("HG_ConsciousnessTimer")
-util.AddNetworkString("HG_DeathState")
 local CurTime = CurTime
 local nullTbl = {}
 local hg_developer = ConVarExists("hg_developer") and GetConVar("hg_developer") or CreateConVar("hg_developer", 0, FCVAR_SERVER_CAN_EXECUTE, "Toggle developer mode (enables damage traces)", 0, 1)
-local function build_sendtable(org)
+local function send_organism(org, ply)
+	if not IsValid(org.owner) then return end
 	local sendtable = {}
 
 	sendtable.alive = org.alive
@@ -205,9 +127,6 @@ local function build_sendtable(org)
 	sendtable.adrenaline = org.adrenaline
 	sendtable.adrenalineAdd = org.adrenalineAdd
 	sendtable.analgesia = org.analgesia
-	sendtable.opioidType = org.opioidType
-	sendtable.opioidOverdose = org.opioidOverdose
-	sendtable.slur = org.slur
 	sendtable.lleg = org.lleg
 	sendtable.rleg = org.rleg
 	sendtable.rarm = org.rarm
@@ -237,17 +156,6 @@ local function build_sendtable(org)
 	sendtable.temperature = org.temperature
 	sendtable.canmove = org.canmove
 	sendtable.fear = org.fear
-	sendtable.eyeL = org.eyeL
-	sendtable.eyeR = org.eyeR
-	sendtable.sorrow = org.sorrow
-	sendtable.despair = org.despair
-	sendtable.anxiety = org.anxiety
-	sendtable.happiness = org.happiness
-	sendtable.anger = org.anger
-	sendtable.rage = org.rage
-	sendtable.calm = org.calm
-	sendtable.guilt = org.guilt
-	sendtable.emotionalIntensity = org.emotionalIntensity
 	sendtable.llegdislocation = org.llegdislocation
 	sendtable.rlegdislocation = org.rlegdislocation
 	sendtable.rarmdislocation = org.rarmdislocation
@@ -272,13 +180,6 @@ local function build_sendtable(org)
 	sendtable.noradrenalineActive = org.noradrenalineActive
 
 	sendtable.superfighter = org.superfighter
-
-	return sendtable
-end
-
-local function send_organism(org, ply)
-	if not IsValid(org.owner) then return end
-	local sendtable = build_sendtable(org)
 
 	net.Start("organism_send", hg_unreliable_nets:GetBool())
 	net.WriteTable(not hg_developer:GetBool() and sendtable or org)
@@ -308,9 +209,6 @@ local function send_bareinfo(org)
 	sendtable.blood = org.blood
 	sendtable.heartbeat = org.heartbeat
 	sendtable.analgesia = org.analgesia
-	sendtable.opioidType = org.opioidType
-	sendtable.opioidOverdose = org.opioidOverdose
-	sendtable.slur = org.slur
 	sendtable.o2 = org.o2
 	sendtable.timeValue = org.timeValue
 	sendtable.superfighter = org.superfighter
@@ -334,12 +232,63 @@ local function send_bareinfo(org)
 	sendtable.CantCheckPulse = org.CantCheckPulse
 	sendtable.noradrenalineActive = org.noradrenalineActive
 
-	-- Organism NPCs and player bots should expose the full simulated stats in
-	-- the dev menu, not just health. Human players keep the lightweight table.
-	local owner = org.owner
-	if owner:IsNPC() or (owner.IsBot and owner:IsBot()) then
-		sendtable = build_sendtable(org)
-	end
+	-- Extra organism detail for the developer panel. These are the same values
+	-- a player receives for their own organism; without them bots/NPCs showed
+	-- an incomplete stat list.
+	sendtable.stamina = org.stamina
+	sendtable.immobilization = org.immobilization
+	sendtable.adrenaline = org.adrenaline
+	sendtable.adrenalineAdd = org.adrenalineAdd
+	sendtable.adrenalineStorage = org.adrenalineStorage
+	sendtable.pelvis = org.pelvis
+	sendtable.skull = org.skull
+	sendtable.chest = org.chest
+	sendtable.internalBleed = org.internalBleed
+	sendtable.internalBleedHeal = org.internalBleedHeal
+	sendtable.disorientation = org.disorientation
+	sendtable.brain = org.brain
+	sendtable.CO = org.CO
+	sendtable.bleed = org.bleed
+	sendtable.hurt = org.hurt
+	sendtable.pain = org.pain
+	sendtable.painadd = org.painadd
+	sendtable.avgpain = org.avgpain
+	sendtable.shock = org.shock
+	sendtable.holdingbreath = org.holdingbreath
+	sendtable.arteria = org.arteria
+	sendtable.temperature = org.temperature
+	sendtable.canmove = org.canmove
+	sendtable.fear = org.fear
+	sendtable.fearadd = org.fearadd
+	sendtable.consciousness = org.consciousness
+	sendtable.spine1 = org.spine1
+	sendtable.spine2 = org.spine2
+	sendtable.spine3 = org.spine3
+	sendtable.jaw = org.jaw
+	sendtable.stomach = org.stomach
+	sendtable.liver = org.liver
+	sendtable.intestines = org.intestines
+	sendtable.lungsL = org.lungsL
+	sendtable.lungsR = org.lungsR
+	sendtable.trachea = org.trachea
+	sendtable.pneumothorax = org.pneumothorax
+	sendtable.heart = org.heart
+	sendtable.heartstop = org.heartstop
+	sendtable.noradrenaline = org.noradrenaline
+	sendtable.hemotransfusionshock = org.hemotransfusionshock
+	sendtable.painkiller = org.painkiller
+	sendtable.naloxone = org.naloxone
+	sendtable.tranquilizer = org.tranquilizer
+	sendtable.satiety = org.satiety
+	sendtable.thiamine = org.thiamine
+	sendtable.blindness = org.blindness
+	sendtable.assimilated = org.assimilated
+	sendtable.berserk = org.berserk
+	sendtable.wantToVomit = org.wantToVomit
+	sendtable.vomitInThroat = org.vomitInThroat
+	sendtable.needle = org.needle
+	sendtable.likely_phrase = org.likely_phrase
+	sendtable.COregen = org.COregen
 
 	local rf = RecipientFilter()
 	--rf:AddAllPlayers()
@@ -450,10 +399,6 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	
 	org.needotrub = false
 	org.needfake = false
-	-- A head hit asks for a guaranteed unconscious window; the module
-	-- needotrub flags are reset here every tick, so keep the request in a
-	-- separate timestamp until it expires.
-	if (org.unconUntil or 0) > CurTime() then org.needotrub = true end
 	if isPly then
 		org.ownerFake = org.FakeRagdoll and true
 	else
@@ -480,25 +425,14 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	module.blood[2](owner, org, timeValue)
 
 	module.pain[2](owner, org, timeValue)
+	if module.teeth and module.teeth[2] then module.teeth[2](owner, org, timeValue) end
 	if isPly then
-		if module.teeth and module.teeth[2] then module.teeth[2](owner, org, timeValue) end
-
-		local current_agony = org.pain > 60 and not org.otrub
-		local just_recovered_from_agony = org.was_in_agony and not current_agony
-		if just_recovered_from_agony then
-			org.disorientation = org.disorientation + math.Rand(1.0, 1.5)
-		end
-		org.was_in_agony = current_agony
-
 		module.metabolism[2](owner, org, timeValue)
 		module.random_events[2](owner, org, timeValue)
-		if module.emotion and module.emotion[2] then module.emotion[2](owner, org, timeValue) end
-		if module.spasms and module.spasms[2] then module.spasms[2](owner, org, timeValue) end
 	end
+	if module.emotion and module.emotion[2] then module.emotion[2](owner, org, timeValue) end
+	if module.spasms and module.spasms[2] then module.spasms[2](owner, org, timeValue) end
 	module.pulse[2](owner, org, timeValue)
-
-	if org.eyeL and org.eyeL >= 1 then org.bleed = org.bleed + (timeValue * 0.6) end
-	if org.eyeR and org.eyeR >= 1 then org.bleed = org.bleed + (timeValue * 0.6) end
 
 	if org.owner.PlayerClassName == "furry" then
 		org.assimilated = 0
@@ -593,15 +527,11 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	if isPly and just_went_uncon then hook.Run("HG_OnOtrub", owner); hook.Run("PlayerDropWeapon", owner) end
 	if isPly and just_woke_up then hook.Run("HG_OnWakeOtrub", owner) end
 
-	org.canmove = ((tonumber(org.spine2) or 0) < (hg.organism.fake_spine2 or 1)
-		and (tonumber(org.spine3) or 0) < (hg.organism.fake_spine3 or 0.5)) and not org.otrub
-	org.canmovehead = ((tonumber(org.spine3) or 0) < (hg.organism.fake_spine3 or 0.5)) and not org.otrub
+	org.canmove = (org.spine2 < hg.organism.fake_spine2 and org.spine3 < hg.organism.fake_spine3) and not org.otrub
+	org.canmovehead = (org.spine3 < hg.organism.fake_spine3) and not org.otrub
 	
 	if not (org.canmove and org.canmovehead and (org.stun - CurTime()) < 0) then org.needfake = true end
-	-- A slit wrist used to force a ragdoll at 2700 blood, the same cutoff as
-	-- a major artery. Give wrist-only blood loss its own much later down point.
-	local fakeBlood = IsWristOnlyBleed(org) and 1600 or 2700
-	if (tonumber(org.blood) or 5000) < fakeBlood then org.needfake = true end
+	if (org.blood < 2700) then org.needfake = true end
 
 	local just_went_uncon = not org.otrub and org.needotrub
 
@@ -659,11 +589,8 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 
 	org.otrub = org.needotrub
 	org.fake = org.needfake
-
+	
 	if org.needfake and owner:IsNPC() then
-		-- Z-City reference behaviour: organism NPCs have no fake-ragdoll
-		-- system, so an organism-driven knock-out resolves instead of leaving
-		-- a health-only body standing around.
 		local dmgInfo = DamageInfo()
 		dmgInfo:SetDamage(10000)
 		dmgInfo:SetAttacker(owner)
@@ -806,7 +733,7 @@ hook.Add("Org Think", "regenerationnoradrenaline", function(owner, org, timeValu
 	end
 
 	org.pulse = math.Approach(org.pulse, 70, regen * 10)
-	org.heartbeat = math.Approach(org.heartbeat or 70, 220, regen * 10)
+	org.heartbeat = math.Approach(org.heartbeat, 220, regen * 10)
 	--org.stamina.regen = math.Approach(org.stamina.regen, 1.2, regen * 10)
 
 	org.lungsfunction = true
@@ -914,18 +841,13 @@ local finally_fixed = {
 }
 
 local function fixlimb(org, key, fixer)
-	if math.random(100) > (97 + (fixer != org.owner and (fixer.organism and fixer.organism.pain or 0) or 0) - (org.analgesia * 50 + org.painkiller * 15) - (fixer != org.owner and 30 or 0) - (fixer.tries or 0) * 10 - (fixer.Profession == "doctor" and 100 or 0) - (org.owner == fixer and (IsValid(org.owner.FakeRagdoll) or (org.owner.Crouching and org.owner:Crouching())) and 10 or 0)) then
+	local doctorBonus = (hg.occs and hg.occs.DoctorDislocationBonus(fixer)) or 0
+	if math.random(100) > (97 + (fixer != org.owner and (fixer.organism and fixer.organism.pain or 0) or 0) - (org.analgesia * 50 + org.painkiller * 15) - (fixer != org.owner and 30 or 0) - (fixer.tries or 0) * 10 - doctorBonus - (org.owner == fixer and (IsValid(org.owner.FakeRagdoll) or (org.owner.Crouching and org.owner:Crouching())) and 10 or 0)) then
 		org[key.."dislocation"] = false
 		org.painadd = org.painadd + 5 * math.random(1, 3)
 		org.fearadd = org.fearadd + 0.1
 
 		org.owner:EmitSound("physics/flesh/flesh_impact_hard6.wav", 65)
-
-		-- MeleeCity: restore the visual floppy limb constraints after a successful fix
-		if hg.RestoreLimbConstraints then
-			local rag = org.owner.FakeRagdoll or org.owner:GetNWEntity("RagdollDeath")
-			if IsValid(rag) then hg.RestoreLimbConstraints(rag, key) end
-		end
 
 		if fixer == org.owner and (fixer.tries or 0) > 3 and math.random(3) == 1 then
 			fixer:Notify(finally_fixed[math.random(#finally_fixed)], 1, "dislocations_unlucky", 1, nil, Color(255, 255, 255, 255))
@@ -940,7 +862,7 @@ local function fixlimb(org, key, fixer)
 
 		org.owner:EmitSound("physics/body/body_medium_impact_soft"..math.random(7)..".wav", 65)
 		
-		if fixer.Profession != "doctor" and math.random(5) == 1 then
+		if not (hg.occs and hg.occs.Active(fixer, "doctor")) and math.random(5) == 1 then
 			local dmgInfo = DamageInfo()
 			dmgInfo:SetDamage(50)
 			dmgInfo:SetDamageType(DMG_CLUB)
@@ -953,20 +875,19 @@ local function fixlimb(org, key, fixer)
 	end
 end
 
-function hg.FixDislocation(fixer, args, targetPly)
-	if not IsValid(fixer) then return end
+concommand.Add("hg_fixdislocation", function(ply, cmd, args)
+	local fixer = ply
 
-	local target = IsValid(targetPly) and targetPly or fixer
-	if not IsValid(targetPly) and args and args[2] and math.Round(tonumber(args[2])) == 1 then
-		target = hg.eyeTrace(fixer).Entity
+	if args and args[2] and math.Round(tonumber(args[2])) == 1 then
+		ply = hg.eyeTrace(fixer).Entity
 	end
 
-	if !IsValid(target) or !target.organism then return end
+	if !IsValid(ply) or !ply.organism then return end
 
-	target = target.organism.owner
+	ply = ply.organism.owner
 
-	local org = target.organism
-	if !fixer:Alive() or !org or !fixer.organism or fixer.organism.otrub then return end
+	local org = ply.organism
+	if !fixer:Alive() or !org or fixer.organism.otrub then return end
 	if (fixer.tried_fixing_limb or 0) > CurTime() then return end
 	if !fixer.organism.canmove or !fixer.organism.canmovehead or fixer.organism.pain > 60 then return end
 	fixer.tried_fixing_limb = CurTime() + fixer.organism.pain / 30
@@ -986,91 +907,6 @@ function hg.FixDislocation(fixer, args, targetPly)
 	elseif math.Round(tonumber(args[1])) == 3 then
 		if org.jawdislocation then
 			fixlimb(org, "jaw", fixer)
-		end
-	end
-end
-
-concommand.Add("hg_fixdislocation", function(ply, cmd, args)
-	hg.FixDislocation(ply, args)
-end)
-
--- MeleeCity dislocation minigame network handlers
-net.Receive("hg_dislocation_minigame_pain", function(len, ply)
-	if not IsValid(ply) or not ply:Alive() then return end
-
-	local target = net.ReadEntity()
-	if IsValid(target) and target:IsPlayer() and target != ply then
-		local org = target.organism
-		if not org then return end
-
-		org.painadd = org.painadd + 5
-		org.fearadd = org.fearadd + 0.1
-		target:EmitSound("physics/body/body_medium_impact_hard1.wav", 60, 100, 1, CHAN_AUTO)
-		return
-	end
-
-	local org = ply.organism
-	if not org then return end
-
-	org.painadd = org.painadd + 5
-	org.fearadd = org.fearadd + 0.1
-	ply:EmitSound("physics/body/body_medium_impact_hard1.wav", 60, 100, 1, CHAN_AUTO)
-end)
-
-net.Receive("hg_dislocation_minigame_success", function(len, ply)
-	if not IsValid(ply) or not ply:Alive() then return end
-
-	local target = net.ReadEntity()
-	local patient = ply
-
-	if IsValid(target) and target:IsPlayer() and target != ply then
-		patient = target
-		if ply:GetPos():Distance(patient:GetPos()) > 200 then return end
-	end
-
-	local org = patient.organism
-	if not org then return end
-
-	local limbType = net.ReadInt(4)
-	local failures = net.ReadInt(16)
-
-	local key
-	if limbType == 1 then
-		if org.llegdislocation then key = "lleg"
-		elseif org.rlegdislocation then key = "rleg" end
-	elseif limbType == 2 then
-		if org.larmdislocation then key = "larm"
-		elseif org.rarmdislocation then key = "rarm" end
-	elseif limbType == 3 then
-		if org.jawdislocation then key = "jaw" end
-	end
-
-	if key then
-		org[key.."dislocation"] = false
-
-		org.painadd = org.painadd + 5
-		org.fearadd = org.fearadd + 0.1
-
-		if failures > 0 then
-			org.painadd = org.painadd + (failures * 2)
-		end
-
-		if hg.RestoreLimbConstraints then
-			local rag = patient.FakeRagdoll
-			if not IsValid(rag) then rag = patient:GetNWEntity("RagdollDeath") end
-
-			if IsValid(rag) then
-				hg.RestoreLimbConstraints(rag, key)
-			end
-		end
-
-		patient:EmitSound("physics/body/body_medium_impact_soft1.wav", 60, 100, 1, CHAN_AUTO)
-
-		if patient == ply then
-			ply:Notify("You fixed your dislocation.", 3, "fix", 2)
-		else
-			ply:Notify("You fixed " .. patient:Name() .. "'s dislocation.", 3, "fix", 2)
-			patient:Notify(ply:Name() .. " fixed your dislocation.", 3, "fix", 2)
 		end
 	end
 end)

@@ -1911,53 +1911,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
         end
     end
 
-    --= Профессии
-    local professions = {}
+    -- Occupations are chosen and unlocked from the ESC menu now; no random assignment.
     local roundTypeRoles = MODE.RoleChooseRoundTypes and MODE.RoleChooseRoundTypes[MODE.Type]
-    if(spawn_with_subroles and roundTypeRoles)then
-        local professions_possible_pre = roundTypeRoles.Professions
-
-        if(professions_possible_pre)then
-            local professions_possible = {}
-            local professions_count_to_satisfy = math.ceil(player_count / 2)
-
-            for profession, profession_info in pairs(professions_possible_pre) do
-                professions_possible[#professions_possible + 1] = {profession_info.Chance, profession}
-            end
-
-            for _, ply in RandomPairs(player.GetAll()) do
-                if(ply:Team() != TEAM_SPECTATOR)then
-                    if((math.random(100) <= (ply.Karma or 100)) and (math.random(1, 3) == 1 or (!ply.isTraitor and !ply.isGunner)))then
-                        local profession_key, profession = hg.WeightedRandomSelect(professions_possible)
-                        professions_possible[profession_key][1] = professions_possible[profession_key][1] / 2
-                        ply.Profession = profession
-                        professions_count_to_satisfy = professions_count_to_satisfy - 1
-                        
-                        if(professions_count_to_satisfy == 0)then
-                            break
-                        end
-                    end
-                end
-            end
-            
-
-            if(professions_count_to_satisfy > 0)then
-                for _, ply in RandomPairs(player.GetAll()) do
-                    if(ply:Team() != TEAM_SPECTATOR and !ply.Profession)then
-                        local profession_key, profession = hg.WeightedRandomSelect(professions_possible)
-                        professions_possible[profession_key][1] = professions_possible[profession_key][1] / 2
-                        ply.Profession = profession
-                        professions_count_to_satisfy = professions_count_to_satisfy - 1
-                        
-                        if(professions_count_to_satisfy == 0)then
-                            break
-                        end
-                    end
-                end
-            end
-        end
-    end
-
 
     -- Admin tab menu: apply "next round" traitor / assistant / occupation.
     if hg.ApplyAdminPendingSpawns then hg.ApplyAdminPendingSpawns() end
@@ -1966,6 +1921,7 @@ function MODE.SpawnPlayers(spawn_with_subroles)
     for idx, current_ply in player.Iterator() do
         if(current_ply:Team() != TEAM_SPECTATOR)then
             current_ply.SubRole = nil
+            current_ply.Profession = nil -- occupations are handled by hg.occs
 
             -- Appearance is cosmetic. A broken model/appearance entry must not
             -- abort the whole spawn loop and leave every player unspawned.

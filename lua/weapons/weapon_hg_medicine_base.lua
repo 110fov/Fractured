@@ -363,7 +363,7 @@ if SERVER then
 						org.wounds[bonewounds[1]][1] = healedWound
 						self.modeValues[1] = woundHeal
 
-						org.avgpain = math.max(org.avgpain - (biggestWound - healedWound) / 4, 0)
+						org.pain = math.max(org.pain - (biggestWound - healedWound) / 4, 0)
 
 						if (biggestWound - healedWound) > 0.1 then
 							bandaged = true
@@ -391,14 +391,15 @@ if SERVER then
 			end
 		end)
 
-		local who = (self:GetOwner() == org.owner) and "You" or ((owner.Profession == "doctor") and "A doctor" or "Someone")
-		local mul = ((owner.Profession == "doctor") and 0.2 or 1)
+		local doctor = hg.occs and hg.occs.Active(owner, "doctor")
+		local who = (self:GetOwner() == org.owner) and "You" or (doctor and "A doctor" or "Someone")
+		local mul = hg.occs and hg.occs.DoctorMedCost(owner) or 1
 		local amt = 25 * mul
 		if org.skull >= 0.6 and self.modeValues[1] >= amt then
 			org.skull = 0.59
 			self.modeValues[1] = self.modeValues[1] - amt
 			org.bandagedskull = true
-			org.avgpain = math.max(org.avgpain - 7, 0)
+			org.pain = math.max(org.pain - 7, 0)
 			done = true
 		end
 
@@ -601,9 +602,6 @@ if SERVER then
 		["ValveBiped.Bip01_L_Calf"] = {
 			["ValveBiped.Bip01_L_Foot"] = true
 		},
-		["ValveBiped.Bip01_L_Foot"] = {
-			["ValveBiped.Bip01_L_Calf"] = true
-		},
 
 		["ValveBiped.Bip01_R_Thigh"] = {
 			["ValveBiped.Bip01_R_Calf"] = true,
@@ -611,9 +609,6 @@ if SERVER then
 		},
 		["ValveBiped.Bip01_R_Calf"] = {
 			["ValveBiped.Bip01_R_Foot"] = true
-		},
-		["ValveBiped.Bip01_R_Foot"] = {
-			["ValveBiped.Bip01_R_Calf"] = true
 		},
 	}
 	function SWEP:Tourniquet(ent, bone)
@@ -659,7 +654,7 @@ if SERVER then
 			local wound = org.arterialwounds[pw]
 			if not wound then return false end
 			
-			ent.tourniquets[#ent.tourniquets + 1] = {wound[2], wound[3], wound[4], wound[7]}
+			ent.tourniquets[#ent.tourniquets + 1] = {wound[2], wound[3], wound[4]}
 			org[wound[7]] = 0
 
 			if wound[7] == "arteria" then org.o2.regen = 0 end
@@ -838,9 +833,7 @@ else
 
 			if not boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))] then continue end
 
-			local fibularAdd = (wound[4] == "lfibularartery" or wound[4] == "rfibularartery")
-				and Vector(3, 0, 0) or vector_origin
-			local offset = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][1] + tourniquetOffset + fibularAdd
+			local offset = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][1] + tourniquetOffset
 			local offset2 = boneOffset[ent:GetBoneName(ent:LookupBone(wound[3]))][2]
 			local pos, ang = LocalToWorld(offset, offset2, bonePos, boneAng)
 			model:SetRenderOrigin(pos)

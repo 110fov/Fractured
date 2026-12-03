@@ -248,9 +248,17 @@ function SWEP:SprayDecals()
 end
 
 function SWEP:InitAdd()
+	if CLIENT then return end
+	local owner = self:GetOwner()
+	local builder = IsValid(owner) and hg.occs and hg.occs.BuilderPower(owner) > 0
+	self.AmmoGive = builder and 4 or 3
 end
 
 function SWEP:OwnerChanged()
+	if IsValid(self:GetOwner()) and SERVER then
+		self:GetOwner():GiveAmmo(self.AmmoGive, self.Ammo, true)
+		self.AmmoGive = 0
+	end
 end
 
 function SWEP:CanNail(Tr)
@@ -267,6 +275,8 @@ function SWEP:SecondaryAttack()
 	if CLIENT then return end
 	if self:GetLastAttack() + 3 > CurTime() then return end
 	local Owner = self:GetOwner()
+	local builder = (hg.occs and hg.occs.BuilderPower(Owner)) or 0
+	local builderTier = (hg.occs and hg.occs.Tier(Owner, "builder")) or 0
 	local Tr = hg.eyeTrace(Owner)
 	if self:GetNetVar("AttackMode", 1) == 2 then
 		if self:CutDuct() then return end
@@ -313,7 +323,7 @@ function SWEP:SecondaryAttack()
 				if not NewTr.HitSky then NewEnt = NewTr.Entity end
 				if NewEnt and (IsValid(NewEnt) or NewEnt:IsWorld()) and not (NewEnt:IsPlayer() or NewEnt:IsNPC() or (NewEnt == Tr.Entity)) then
 					if hgIsDoor(Tr.Entity) then
-						if Owner:GetAmmoCount(self.Ammo) > (Owner.Profession and Owner.Profession == "builder" and 1 or 2) then
+						if Owner:GetAmmoCount(self.Ammo) > (builder > 0 and 1 or 2) then
 							if not DoorIsOpen(Tr.Entity) then
 								if not Tr.Entity.LockedDoorNail then Tr.Entity.LockedDoorMap = true end
 							else
@@ -322,22 +332,23 @@ function SWEP:SecondaryAttack()
 
 							Tr.Entity:Fire("lock", "", 0)
 							Tr.Entity.LockedDoorNail = true
-							Tr.Entity.CadedByBuilder = (Owner.Profession and Owner.Profession == "builder") and true or false
-							Owner:SetAmmo(Owner:GetAmmoCount(self.Ammo) - (Owner.Profession and Owner.Profession == "builder" and 2 or 3), self.Ammo)
+							Tr.Entity.CadedByBuilder = builder > 0
+							Owner:SetAmmo(Owner:GetAmmoCount(self.Ammo) - (builder > 0 and 2 or 3), self.Ammo)
 							sound.Play("snd_jack_hmcd_hammerhit.wav", Tr.HitPos, 65, math.random(90, 110))
 							self:SprayDecals()
 							Owner:PrintMessage(HUD_PRINTCENTER, "Door Sealed")
 							Owner:ViewPunch(vpang)
 							Owner:SetAnimation(PLAYER_ATTACK1)
-							self:SetNextSecondaryFire(CurTime() + 2.5)
-							self:SetNextPrimaryFire(CurTime() + 2.5)
+							local cooldown = 2.5 - builder * (0.4 + 0.1 * builderTier)
+							self:SetNextSecondaryFire(CurTime() + cooldown)
+							self:SetNextPrimaryFire(CurTime() + cooldown)
 						else
-							Owner:PrintMessage(HUD_PRINTCENTER, "Need at least "..tostring((Owner.Profession and Owner.Profession == "builder") and 2 or 3).." nails to seal door.")
+							Owner:PrintMessage(HUD_PRINTCENTER, "Need at least "..tostring(builder > 0 and 2 or 3).." nails to seal door.")
 						end
 					else
 						if Tr.Entity:IsRagdoll() then
 							local DmgInfo = DamageInfo()
-							DmgInfo:SetDamage(15)
+							DmgInfo:SetDamage(15 * (hg.occs and hg.occs.BuilderNailMul(Owner) or 1))
 							DmgInfo:SetDamageType(DMG_SLASH)
 							DmgInfo:SetDamageForce(AimVec * 5)
 							DmgInfo:SetDamagePosition(Tr.HitPos)
@@ -350,7 +361,7 @@ function SWEP:SecondaryAttack()
 
 						if NewEnt:IsRagdoll() then
 							local DmgInfo = DamageInfo()
-							DmgInfo:SetDamage(15)
+							DmgInfo:SetDamage(15 * (hg.occs and hg.occs.BuilderNailMul(Owner) or 1))
 							DmgInfo:SetDamageType(DMG_SLASH)
 							DmgInfo:SetDamageForce(AimVec * 5)
 							DmgInfo:SetDamagePosition(NewTr.HitPos)
@@ -363,15 +374,17 @@ function SWEP:SecondaryAttack()
 
 						local Strength, Weld = BindObjects(Tr.Entity, Tr.HitPos, NewEnt, NewTr.HitPos, 3.5, Tr.PhysicsBone or 0, NewTr.PhysicsBone or 0)
 						--print(Tr.Entity,Weld)
-						if Weld or Weld == nil then Owner:SetAmmo(Owner:GetAmmoCount(self.Ammo) - 1, self.Ammo) end
+						local keepNail = hg.occs and hg.occs.Tier(Owner, "builder") >= 2 and math.random() < 0.5
+						if (Weld or Weld == nil) and not keepNail then Owner:SetAmmo(Owner:GetAmmoCount(self.Ammo) - 1, self.Ammo) end
 						sound.Play("snd_jack_hmcd_hammerhit.wav", Tr.HitPos, 65, math.random(90, 110))
 						util.Decal("hmcd_jackanail", Tr.HitPos + Tr.HitNormal, Tr.HitPos - Tr.HitNormal)
 						Owner:ChatPrint("Bond strength: " .. tostring(Strength))
 						Owner:ViewPunch(vpang)
 						self:PlayAnim("attack", 0.6, false, nil, false, true)
 						
-						self:SetNextSecondaryFire(CurTime() + 2.5)
-						self:SetNextPrimaryFire(CurTime() + 2.5)
+						local cooldown = 2.5 - builder * (0.4 + 0.1 * builderTier)
+						self:SetNextSecondaryFire(CurTime() + cooldown)
+						self:SetNextPrimaryFire(CurTime() + cooldown)
 						self:SetLastBlocked(CurTime())
 					end
 				end

@@ -25,10 +25,10 @@ end
 local function checkLevel(ply)
 	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if valueOf(ply) >= REQUIRED then return end
-	if not CRIMXP or not CRIMXP.GetData or not CRIMXP.LevelForXP then return end
+	if not XP or not XP.GetData or not XP.LevelForXP then return end
 
-	local data = CRIMXP.GetData(ply)
-	if CRIMXP.LevelForXP(data and data.xp or 0) >= 50 then
+	local data = XP.GetData(ply)
+	if XP.LevelForXP(data and data.xp or 0) >= 50 then
 		hg.achievements.SetPlayerAchievement(ply, KEY, REQUIRED)
 	end
 end
@@ -82,7 +82,7 @@ local function addHeadshot(attacker, bullet, headPos)
 	end
 end
 
-hook.Add("HG_CrimXPGained", "hg_vgolovu_level", checkLevel)
+hook.Add("HG_XPGained", "hg_vgolovu_level", checkLevel)
 hook.Add("PlayerSpawn", "hg_vgolovu_level", checkLevel)
 hook.Add("PlayerInitialSpawn", "hg_vgolovu_level", function(ply)
 	-- The achievement row comes back from SQL asynchronously; check again later.

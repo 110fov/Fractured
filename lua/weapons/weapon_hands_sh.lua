@@ -1186,7 +1186,8 @@ function SWEP:ApplyForce()
 		if SERVER then
 			local ply2 = self.CarryEnt
 			local org = ply2.organism
-			if ply:KeyDown(IN_ATTACK) and not (ply.organism and ply.organism.superfighter) then
+			if ply:KeyDown(IN_ATTACK) and not (ply.organism and ply.organism.superfighter)
+				and not (self.GetIsChoking and self:GetIsChoking()) then
 				-- furry assimilation while carrying
 				if ply.PlayerClassName == "furry" and self.CarryEnt:IsPlayer() then
 					local victim = self.CarryEnt
@@ -1230,6 +1231,8 @@ function SWEP:ApplyForce()
 					if ply.Profession == "cupcake" then
 						throwForce = throwForce * 1.5
 					end
+					local builder = hg.occs and hg.occs.BuilderThrowMul(ply) or 1
+					throwForce = throwForce * builder
 					phys:ApplyForceCenter(ply:GetAimVector() * throwForce)
 					-- Removed body impact sound for throwing
 					
@@ -1250,6 +1253,7 @@ function SWEP:ApplyForce()
 					end
 					
 					self:SetCarrying()
+					return
 				end
 
 				if org and bone == "ValveBiped.Bip01_Spine2" and trace.Hit then
@@ -1266,15 +1270,16 @@ function SWEP:ApplyForce()
 						self.CPRThink = CurTime() + (1 / 120) * 60
 						if org.alive then
 							//org.o2[1] = math.min(org.o2[1] + hg.organism.OxygenateBlood(org) * 2 * (ply.Profession == "doctor" and 2 or 1), org.o2.range)
-							org.pulse = math.min(org.pulse + 5 * (ply.Profession == "doctor" and 2 or 1),70)
-							org.CO = math.Approach(org.CO, 0, (ply.Profession == "doctor" and 2 or 1))
-							org.COregen = math.Approach(org.COregen, 0, (ply.Profession == "doctor" and 2 or 1))
+							local cprMul = hg.occs and hg.occs.DoctorCPRMul(ply) or 1
+							org.pulse = math.min(org.pulse + 5 * cprMul,70)
+							org.CO = math.Approach(org.CO, 0, cprMul)
+							org.COregen = math.Approach(org.COregen, 0, cprMul)
 							
 							if math.random(3) == 1 then
 								org.lungsfunction = true
 							end
 
-							if math.random(50) == 1 and (ply.Profession != "doctor") then
+							if math.random(50) == 1 and not (hg.occs and hg.occs.Active(ply, "doctor")) then
 								local dmginfo = DamageInfo()
 								dmginfo:SetDamageType(DMG_CRUSH)
 								dmginfo:SetInflictor(self)
@@ -1294,7 +1299,8 @@ function SWEP:ApplyForce()
 				self.firstTimePrint2 = true
 			end
 
-			if ply:KeyDown(IN_ATTACK) and (ply.organism and ply.organism.superfighter) then
+			if ply:KeyDown(IN_ATTACK) and (ply.organism and ply.organism.superfighter)
+				and not (self.GetIsChoking and self:GetIsChoking()) then
 				-- Adrenaline-based superfighter throwing force - extremely powerful
 				local baseForce = 15000
 				local maxForce = 20000
@@ -1311,6 +1317,8 @@ function SWEP:ApplyForce()
 				if ply.Profession == "cupcake" then
 					superThrowForce = superThrowForce * 1.5
 				end
+				local builder = hg.occs and hg.occs.BuilderThrowMul(ply) or 1
+				superThrowForce = superThrowForce * builder
 				phys:ApplyForceCenter(ply:GetAimVector() * superThrowForce)
 				-- Removed body impact sound for throwing
 				
@@ -1331,9 +1339,13 @@ function SWEP:ApplyForce()
 				end
 				
 				self:SetCarrying()
+				return
 			end
 		end
 		
+		-- A throw above clears CarryEnt; nothing below may touch it then.
+		if not IsValid(self.CarryEnt) and self.CarryEnt ~= game.GetWorld() then return end
+
 		if self.CarryPos then
 			phys:ApplyForceOffset(Force, TargetPos)
 		else
@@ -1342,11 +1354,11 @@ function SWEP:ApplyForce()
 
 		//hg.ShadowControl(self.CarryEnt, self.CarryBone, 0.1, angle_zero, 0, 0, target, 60, 40)
 
-		if ply:KeyDown(IN_USE) then
+		if ply:KeyDown(IN_USE) and not ply:KeyDown(IN_WALK) then
 			SetAng = SetAng or ply:EyeAngles()
 			local commands = ply:GetCurrentCommand()
 			local x, y = commands:GetMouseX(), commands:GetMouseY()
-			if self.CarryEnt:IsRagdoll() then
+			if IsValid(self.CarryEnt) and self.CarryEnt:IsRagdoll() then
 				rotate = Vector(0, -x, -y) / 6
 			else
 				rotate = Vector(0, -x, -y) / 4
@@ -1381,6 +1393,10 @@ function SWEP:StartChoke(rag)
 		and (not ragOwner.GetNWEntity or ragOwner:GetNWEntity("FakeRagdoll") ~= rag) then
 		return
 	end
+
+	-- Grabbing a rising body interrupts the getup.
+	if hg.KnockdownGetup then hg.KnockdownGetup(ragOwner) end
+
 	self.ChokeRagdoll = rag
 	if self.SetChokeTarget then
 		self:SetChokeTarget(rag)
@@ -1540,8 +1556,8 @@ function SWEP:Think()
 					end
 
 					if owner.organism and owner.organism.stamina and owner.organism.stamina[1] then
-						owner.organism.stamina[1] = math.max(owner.organism.stamina[1] - 18 * dt, 0)
-						if owner.organism.stamina[1] < 90 then
+						owner.organism.stamina[1] = math.max(owner.organism.stamina[1] - 4 * dt, 0)
+						if owner.organism.stamina[1] < 20 then
 							self:StopChoke()
 							return
 						end
@@ -1704,8 +1720,10 @@ function SWEP:PrimaryAttack(forcespecial)
 	-- Commented out to allow punching while running
 	--if self:GetOwner():KeyDown(IN_SPEED) then return end
 	
-	-- Check for shove input: E key held while fists are raised
-	if self:GetOwner():KeyDown(IN_USE) and self:GetFists() then
+	-- Check for shove input: E key held while fists are raised. Alt+E is the
+	-- choke, so it must not also shove.
+	if self:GetOwner():KeyDown(IN_USE) and self:GetFists()
+		and not self:GetOwner():KeyDown(IN_WALK) then
 		if (self:GetNextShove() or 0) <= CurTime() then
 			self:ShoveAttack()
 			return
@@ -2461,7 +2479,9 @@ if SERVER then
 			
 			if ply:GetActiveWeapon().GetCarrying and ply:GetActiveWeapon():GetCarrying() == ent then continue end
 
-			if ply:KeyDown(IN_USE) then
+			local useRotate = ply:KeyDown(IN_USE) and not ply:KeyDown(IN_WALK)
+
+			if useRotate then
 				if not ent.rememberedang or not ent.oldaddang then
 					ent.oldaddang = ent.addang or Angle(0,0,0)
 					ent.rememberedang = ply:EyeAngles()
@@ -2488,7 +2508,7 @@ if SERVER then
 				TargetPos = ent:LocalToWorld(pos)
 			end
 
-			local target,_ = LocalToWorld(target,angle_zero,ply:EyePos(),(ent.rememberedang or ply:EyeAngles()) - (not ply:KeyDown(IN_USE) and ent.addang or ent.oldaddang or angle_zero))
+			local target,_ = LocalToWorld(target,angle_zero,ply:EyePos(),(ent.rememberedang or ply:EyeAngles()) - (not useRotate and ent.addang or ent.oldaddang or angle_zero))
 			local vec = target - TargetPos
 			local len, mul = vec:Length(), phys:GetMass()
 			

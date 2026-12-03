@@ -37,14 +37,7 @@ end
 hook.Add("OnScreenSizeChanged", "ZCity_TraitorLoadout_Fonts", CreateTraitorMenuFonts)
 CreateTraitorMenuFonts()
 
-local color_whitey = Color(225, 225, 225, 255)
-local clr_verygray = Color(10, 10, 19, 235)
-local menu_gradient_right = Color(18, 18, 18, 65)
-local clr_1 = Color(100, 100, 100, 35)
-
-local tex_gradient_r = Material("vgui/gradient-r")
-local tex_gradient_l = Material("vgui/gradient-l")
-local tex_gradient_d = Material("vgui/gradient-d")
+local color_whitey = Color(245, 245, 245, 255)
 
 local SOUND_TYPEWRITER = "shitty/tap-resonant.wav"
 local SOUND_TYPEWRITER_LEVEL = 55
@@ -341,13 +334,13 @@ do
     end
 end
 
--- Money purchase: the CRIMXP catalog (Fracture$ + levels) overrides the
+-- Money purchase: the XP catalog (Fracture$ + levels) overrides the
 -- points-only config when the experience library is loaded. Points costs map
 -- from the catalog, every entry gets its Fracture$ price / free flag /
 -- required level, and max points + exclusions come from the catalog too.
-if CRIMXP and CRIMXP.Loadouts then
+if XP and XP.Loadouts then
     for roleId, roleConfig in pairs(RoleConfigs) do
-        local catalog = CRIMXP.Loadouts[roleId]
+        local catalog = XP.Loadouts[roleId]
         if catalog then
             roleConfig.maxPoints = catalog.maxPoints or roleConfig.maxPoints
             roleConfig.exclusions = catalog.exclusions or roleConfig.exclusions
@@ -442,10 +435,10 @@ local function IsUnlockedItem(id, info)
         local requiredLevel = tonumber(info.requiredLevel) or 1
         if requiredLevel <= 1 then return true end
         local ply = LocalPlayer()
-        local level = IsValid(ply) and ply:GetCrimeLevel() or 1
+        local level = IsValid(ply) and ply:GetXPLevel() or 1
         return level >= requiredLevel
     end
-    return CRIMXP and CRIMXP.IsUnlocked and CRIMXP.IsUnlocked(id) or false
+    return XP and XP.IsUnlocked and XP.IsUnlocked(id) or false
 end
 
 local function GetItemPrice(info)
@@ -651,18 +644,23 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     editorPanel:SetAlpha(0)
     editorPanel.Paint = function(self, w, h)
         if hg.DrawBlur then
-            hg.DrawBlur(self, 5)
+            hg.DrawBlur(self, 4)
         end
-        draw.RoundedBox(0, 0, 0, w, h, clr_verygray)
-        surface.SetDrawColor(menu_gradient_right)
-        surface.SetMaterial(tex_gradient_r)
-        surface.DrawTexturedRect(0, 0, w, h)
-        surface.SetDrawColor(clr_verygray)
-        surface.SetMaterial(tex_gradient_l)
-        surface.DrawTexturedRect(0, 0, w, h)
-        surface.SetDrawColor(clr_1)
-        surface.SetMaterial(tex_gradient_d)
-        surface.DrawTexturedRect(0, 0, w, h)
+
+        surface.SetDrawColor(7, 7, 7, 248)
+        surface.DrawRect(0, 0, w, h)
+
+        surface.SetDrawColor(255, 255, 255, 7)
+        for i = 1, 10 do
+            surface.DrawRect((w / 10) * i, 0, 1, h)
+        end
+        for i = 1, 7 do
+            surface.DrawRect(0, (h / 7) * i, w, 1)
+        end
+
+        local margin = ScreenScale(8)
+        surface.SetDrawColor(255, 255, 255, 55)
+        surface.DrawOutlinedRect(margin, margin, w - margin * 2, h - margin * 2, 1)
     end
     editorPanel:AlphaTo(255, 0.15, 0)
 
@@ -681,8 +679,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         end
     end
     sidebar.Paint = function(self, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(10, 10, 15, 120))
-        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 90)
+        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 185))
+        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 70)
         surface.DrawRect(w - MenuUnit(1), 0, MenuUnit(1), h)
     end
 
@@ -690,8 +688,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     sidebarHeader:Dock(TOP)
     sidebarHeader:SetTall(MenuUnit(TRAITOR_HEADER_HEIGHT))
     sidebarHeader.Paint = function(self, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(15, 15, 20, 120))
-        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 140)
+        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 210))
+        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 110)
         surface.DrawRect(0, h - MenuUnit(1), w, MenuUnit(1))
     end
 
@@ -818,21 +816,23 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             lblTitlePresets:DockMargin(0, MenuUnit(10), 0, MenuUnit(5))
 
             for _, preset in ipairs(config.defaultPresets or {}) do
+                local presetData = preset
                 local btn = vgui.Create("DButton", presetsScroll)
                 btn:Dock(TOP)
                 btn:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
                 btn:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(2))
-                btn:SetText(preset.name)
+                btn:SetText("")
                 btn:SetFont(TRAITOR_MENU_FONT)
-                btn:SetTextColor(Color(200, 255, 200))
+                btn:SetTextColor(Color(235, 235, 235))
                 btn.Paint = function(s, w, h)
-                    local bgColor = s:IsHovered() and Color(50, 80, 50, 150) or Color(30, 30, 30, 150)
+                    local bgColor = s:IsHovered() and Color(55, 55, 55, 230) or Color(0, 0, 0, 190)
                     draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                    surface.SetDrawColor(200, 200, 200, 50)
+                    surface.SetDrawColor(255, 255, 255, 60)
                     surface.DrawOutlinedRect(0, 0, w, h)
+                    draw.SimpleText(presetData.name, TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                 end
                 btn.DoClick = function()
-                    state.loadout = SanitizeLoadout(config, table.Copy(preset.loadout or {}), CRIMXP and CRIMXP.UnlocksReady)
+                    state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
                     SaveLoadout(roleId)
                     UpdateUI()
                     surface.PlaySound(SOUND_MENU_SELECT)
@@ -857,10 +857,11 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             btnCreate:SetFont(TRAITOR_MENU_FONT)
             btnCreate:SetTextColor(Color(255, 255, 255))
             btnCreate.Paint = function(s, w, h)
-                local bgColor = s:IsHovered() and Color(100, 100, 100, 150) or Color(30, 30, 30, 150)
+                local bgColor = s:IsHovered() and Color(70, 70, 70, 230) or Color(0, 0, 0, 190)
                 draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                surface.SetDrawColor(200, 200, 200, 50)
+                surface.SetDrawColor(255, 255, 255, 60)
                 surface.DrawOutlinedRect(0, 0, w, h)
+                draw.SimpleText("+ SAVE CURRENT AS PRESET", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
             end
             btnCreate.DoClick = function()
                 Derma_StringRequest("New Preset", "Enter a name for the new preset:", "Custom Preset " .. (#userPresets + 1), function(text)
@@ -872,20 +873,21 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             end
 
             for i, preset in ipairs(userPresets) do
+                local presetData, presetIndex = preset, i
                 local pnl = vgui.Create("DPanel", presetsScroll)
                 pnl:Dock(TOP)
                 pnl:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
                 pnl:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(2))
                 pnl.Paint = function(s, w, h)
-                    draw.RoundedBox(0, 0, 0, w, h, Color(30, 30, 30, 150))
-                    surface.SetDrawColor(200, 200, 200, 50)
+                    draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 190))
+                    surface.SetDrawColor(255, 255, 255, 60)
                     surface.DrawOutlinedRect(0, 0, w, h)
                 end
 
                 local lblName = vgui.Create("DLabel", pnl)
                 lblName:Dock(LEFT)
                 lblName:DockMargin(MenuUnit(5), 0, 0, 0)
-                lblName:SetText(preset.name)
+                lblName:SetText(presetData.name)
                 lblName:SetFont(TRAITOR_MENU_FONT)
                 lblName:SetTextColor(Color(255, 255, 255))
                 lblName:SizeToContentsX()
@@ -895,14 +897,15 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 btnDelete:SetWide(MenuUnit(30))
                 btnDelete:SetText("X")
                 btnDelete:SetFont(TRAITOR_MENU_FONT)
-                btnDelete:SetTextColor(Color(255, 100, 100))
+                btnDelete:SetTextColor(Color(160, 160, 160))
                 btnDelete.Paint = function(s, w, h)
                     if s:IsHovered() then
-                        draw.RoundedBox(0, 0, 0, w, h, Color(255, 0, 0, 50))
+                        draw.RoundedBox(0, 0, 0, w, h, Color(255, 255, 255, 30))
                     end
+                    draw.SimpleText("X", TRAITOR_MENU_FONT, w / 2, h / 2, s:IsHovered() and Color(255, 255, 255) or Color(160, 160, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                 end
                 btnDelete.DoClick = function()
-                    table.remove(userPresets, i)
+                    table.remove(userPresets, presetIndex)
                     SaveUserPresets(userPresets)
                     RefreshPresetsUI()
                     surface.PlaySound(SOUND_MENU_SELECT)
@@ -912,16 +915,17 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 btnLoad:Dock(RIGHT)
                 btnLoad:SetText("LOAD")
                 btnLoad:SetFont(TRAITOR_MENU_FONT)
-                btnLoad:SetTextColor(Color(200, 255, 200))
+                btnLoad:SetTextColor(Color(235, 235, 235))
                 btnLoad:SizeToContentsX()
                 btnLoad:SetWide(btnLoad:GetWide() + MenuUnit(10))
                 btnLoad.Paint = function(s, w, h)
                     if s:IsHovered() then
-                        draw.RoundedBox(0, 0, 0, w, h, Color(0, 255, 0, 50))
+                        draw.RoundedBox(0, 0, 0, w, h, Color(255, 255, 255, 30))
                     end
+                    draw.SimpleText("LOAD", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                 end
                 btnLoad.DoClick = function()
-                    state.loadout = SanitizeLoadout(config, table.Copy(preset.loadout or {}), CRIMXP and CRIMXP.UnlocksReady)
+                    state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
                     SaveLoadout(roleId)
                     UpdateUI()
                     surface.PlaySound(SOUND_MENU_SELECT)
@@ -976,8 +980,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     local previewPanel = vgui.Create("DPanel", listsContainer)
     previewPanel.Paint = function(s, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(20, 20, 20, 180))
-        surface.SetDrawColor(200, 200, 200, 50)
+        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 200))
+        surface.SetDrawColor(255, 255, 255, 55)
         surface.DrawOutlinedRect(0, 0, w, h)
     end
 
@@ -1112,18 +1116,18 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
 
     local function GetAccessState(id, info, isSelected)
-        if isSelected then return "EQUIPPED", Color(100, 255, 100) end
-        if IsUnlockedItem(id, info) then return "OWNED", Color(150, 200, 255) end
+        if isSelected then return "EQUIPPED", Color(255, 255, 255) end
+        if IsUnlockedItem(id, info) then return "OWNED", Color(190, 190, 190) end
 
         local price = GetItemPrice(info)
         local ply = LocalPlayer()
-        local level = IsValid(ply) and ply:GetCrimeLevel() or 1
+        local level = IsValid(ply) and ply:GetXPLevel() or 1
         local requiredLevel = tonumber(info.requiredLevel) or 1
-        if level < requiredLevel then return "LVL " .. requiredLevel, Color(255, 120, 120) end
+        if level < requiredLevel then return "LVL " .. requiredLevel, Color(120, 120, 120) end
 
         local balance = IsValid(ply) and ply:GetFracture() or 0
-        if balance >= price then return "BUY " .. FormatMoney(price), Color(255, 220, 100) end
-        return "NEED " .. FormatMoney(price), Color(255, 120, 120)
+        if balance >= price then return "BUY " .. FormatMoney(price), Color(235, 235, 235) end
+        return "NEED " .. FormatMoney(price), Color(110, 110, 110)
     end
 
     local function CloseEarlyUnlock()
@@ -1149,8 +1153,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         frame:MakePopup()
         frame:SetDeleteOnClose(true)
         frame.Paint = function(panel, w, h)
-            draw.RoundedBox(0, 0, 0, w, h, Color(10, 10, 19, 245))
-            surface.SetDrawColor(200, 200, 200, 80)
+            draw.RoundedBox(0, 0, 0, w, h, Color(7, 7, 7, 248))
+            surface.SetDrawColor(255, 255, 255, 80)
             surface.DrawOutlinedRect(0, 0, w, h)
         end
         frame.OnRemove = function()
@@ -1183,7 +1187,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         req:Dock(TOP)
         req:DockMargin(0, MenuUnit(12), 0, 0)
         req:SetFont(TRAITOR_MENU_FONT)
-        req:SetTextColor(Color(255, 120, 120))
+        req:SetTextColor(Color(120, 120, 120))
         req:SetContentAlignment(5)
         req:SetText("REQUIRES LEVEL " .. requiredLevel)
         req:SizeToContentsY()
@@ -1192,7 +1196,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         price:Dock(TOP)
         price:DockMargin(0, MenuUnit(8), 0, 0)
         price:SetFont(TRAITOR_POINTS_FONT)
-        price:SetTextColor(Color(255, 220, 100))
+        price:SetTextColor(Color(235, 235, 235))
         price:SetContentAlignment(5)
         price:SetText("PRICE " .. FormatMoney(earlyPrice))
         price:SizeToContentsY()
@@ -1210,8 +1214,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         no:SetTextColor(Color(255, 255, 255))
         no.Paint = function(panel, w, h)
             draw.RoundedBox(0, 0, 0, w, h, panel:IsHovered() and Color(70, 70, 70, 220) or Color(35, 35, 35, 220))
-            surface.SetDrawColor(200, 200, 200, 70)
+            surface.SetDrawColor(255, 255, 255, 70)
             surface.DrawOutlinedRect(0, 0, w, h)
+            draw.SimpleText("NO", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
         no.DoClick = function()
             surface.PlaySound(SOUND_SETTINGS_CLICK)
@@ -1224,16 +1229,18 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         yes:SetWide(MenuUnit(110))
         yes:SetText("YES")
         yes:SetFont(TRAITOR_MENU_FONT)
-        yes:SetTextColor(Color(255, 220, 100))
+        yes:SetTextColor(Color(235, 235, 235))
         yes.Paint = function(panel, w, h)
-            draw.RoundedBox(0, 0, 0, w, h, panel:IsHovered() and Color(80, 70, 35, 230) or Color(40, 35, 20, 230))
-            surface.SetDrawColor(255, 220, 100, 90)
+            local hot = panel:IsHovered()
+            draw.RoundedBox(0, 0, 0, w, h, hot and Color(235, 235, 235, 240) or Color(0, 0, 0, 200))
+            surface.SetDrawColor(255, 255, 255, 90)
             surface.DrawOutlinedRect(0, 0, w, h)
+            draw.SimpleText("YES", TRAITOR_MENU_FONT, w / 2, h / 2, hot and Color(0, 0, 0) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
         yes.DoClick = function()
             if not IsValid(LocalPlayer()) then return end
             surface.PlaySound(SOUND_SETTINGS_CLICK)
-            CRIMXP.RequestPurchase(id, true)
+            XP.RequestPurchase(id, true)
             CloseEarlyUnlock()
         end
     end
@@ -1242,7 +1249,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         if IsUnlockedItem(id, info) then return false end
 
         local ply = LocalPlayer()
-        local level = IsValid(ply) and ply:GetCrimeLevel() or 1
+        local level = IsValid(ply) and ply:GetXPLevel() or 1
         local requiredLevel = tonumber(info.requiredLevel) or 1
         if level < requiredLevel then
             if info.free then
@@ -1256,8 +1263,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             return true
         end
 
-        if CRIMXP and CRIMXP.RequestPurchase then
-            CRIMXP.RequestPurchase(id)
+        if XP and XP.RequestPurchase then
+            XP.RequestPurchase(id)
             surface.PlaySound(SOUND_SETTINGS_CLICK)
         end
         return true
@@ -1265,7 +1272,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     UpdateUI = function()
         loadoutScroll:Clear()
-        state.loadout = SanitizeLoadout(config, state.loadout, CRIMXP and CRIMXP.UnlocksReady)
+        state.loadout = SanitizeLoadout(config, state.loadout, XP and XP.UnlocksReady)
 
         local currentPoints = GetLoadoutPoints(config, state.loadout)
         local balance = IsValid(LocalPlayer()) and LocalPlayer():GetFracture() or 0
@@ -1285,39 +1292,39 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         if config.skillsets and next(config.skillsets) then
             AddCategory("SKILLSETS")
             for _, id in ipairs(config.skillsetOrder) do
-                local info = config.skillsets[id]
+                local skillId, skillInfo = id, config.skillsets[id]
                 local btn = vgui.Create("DButton", loadoutScroll)
                 btn:Dock(TOP)
                 btn:SetTall(MenuUnit(TRAITOR_LIST_BUTTON_HEIGHT))
                 btn:DockMargin(0, 0, 0, MenuUnit(TRAITOR_BUTTON_SPACING))
                 btn:SetText("")
                 btn.Paint = function(s, w, h)
-                    local isSelected = state.loadout.skillset == id
-                    local bgColor = isSelected and Color(100, 100, 100, 150) or Color(30, 30, 30, 150)
-                    if s:IsHovered() then
-                        bgColor = Color(150, 150, 150, 150)
-                    end
+                    local isSelected = state.loadout.skillset == skillId
+                    local hot = s:IsHovered()
+                    local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
+                    local fg = isSelected and Color(0, 0, 0) or Color(245, 245, 245)
                     draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                    surface.SetDrawColor(200, 200, 200, 50)
+                    surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 55))
                     surface.DrawOutlinedRect(0, 0, w, h)
-                    draw.SimpleText(info.name .. " (" .. info.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, Color(255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                    local accessText, accessColor = GetAccessState(id, info, isSelected)
+                    draw.SimpleText(skillInfo.name .. " (" .. skillInfo.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    local accessText, accessColor = GetAccessState(skillId, skillInfo, isSelected)
+                    if isSelected then accessColor = Color(45, 45, 45) end
                     draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
                 end
                 btn.OnCursorEntered = function()
-                    UpdatePreview(id, true)
+                    UpdatePreview(skillId, true)
                 end
                 btn.DoClick = function()
-                    if TryBuy(id, info) then return end
+                    if TryBuy(skillId, skillInfo) then return end
 
                     local oldSkillset = state.loadout.skillset
                     local oldCost = config.skillsets[oldSkillset] and config.skillsets[oldSkillset].cost or 0
-                    local costDiff = info.cost - oldCost
+                    local costDiff = skillInfo.cost - oldCost
                     if currentPoints + costDiff > config.maxPoints then
                         surface.PlaySound("buttons/button10.wav")
                         return
                     end
-                    state.loadout.skillset = id
+                    state.loadout.skillset = skillId
                     SaveLoadout(roleId)
                     UpdateUI()
                     surface.PlaySound(SOUND_MENU_SELECT)
@@ -1336,18 +1343,18 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 local isSelected = table.HasValue(state.loadout.weapons, id)
                 local isUnlocked = IsUnlockedItem(id, info)
                 local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
-                local bgColor = isSelected and Color(100, 100, 100, 150) or Color(30, 30, 30, 150)
-                if s:IsHovered() and not isDisabled then
-                    bgColor = Color(150, 150, 150, 150)
-                end
+                local hot = s:IsHovered() and not isDisabled
+                local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
+                local fg = isSelected and Color(0, 0, 0) or (isDisabled and Color(120, 120, 120) or Color(245, 245, 245))
                 draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                surface.SetDrawColor(200, 200, 200, 50)
+                surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 55))
                 surface.DrawOutlinedRect(0, 0, w, h)
-                draw.SimpleText(info.name .. " (" .. info.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, isDisabled and Color(160, 160, 160) or Color(255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                draw.SimpleText(info.name .. " (" .. info.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 if isDisabled then
-                    draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 190))
+                    draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 150))
                 end
                 local accessText, accessColor = GetAccessState(id, info, isSelected)
+                if isSelected then accessColor = Color(45, 45, 45) end
                 draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
             end
             btn.OnCursorEntered = function()
@@ -1384,7 +1391,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             local addonOrder = config.addonOrder[id]
             if addonOrder and table.HasValue(state.loadout.weapons, id) then
                 for _, addonId in ipairs(addonOrder) do
-                    local addonInfo = config.addons[addonId]
+                    local addonKey, addonInfo = addonId, config.addons[addonId]
                     if addonInfo then
                         local addonBtn = vgui.Create("DButton", loadoutScroll)
                         addonBtn:Dock(TOP)
@@ -1392,35 +1399,35 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                         addonBtn:DockMargin(MenuUnit(20), 0, 0, MenuUnit(TRAITOR_BUTTON_SPACING))
                         addonBtn:SetText("")
                         addonBtn.Paint = function(s, w, h)
-                            local isSelected = table.HasValue(state.loadout.weapons, addonId)
-                            local bgColor = isSelected and Color(100, 100, 100, 150) or Color(25, 25, 25, 150)
-                            if s:IsHovered() then
-                                bgColor = Color(140, 140, 140, 150)
-                            end
+                            local isSelected = table.HasValue(state.loadout.weapons, addonKey)
+                            local hot = s:IsHovered()
+                            local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
+                            local fg = isSelected and Color(0, 0, 0) or Color(235, 235, 235)
                             draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                            surface.SetDrawColor(200, 200, 200, 40)
+                            surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 45))
                             surface.DrawOutlinedRect(0, 0, w, h)
-                            draw.SimpleText("↳ " .. addonInfo.name .. " (" .. addonInfo.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, Color(235, 235, 235), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                            local accessText, accessColor = GetAccessState(addonId, addonInfo, isSelected)
+                            draw.SimpleText("↳ " .. addonInfo.name .. " (" .. addonInfo.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                            local accessText, accessColor = GetAccessState(addonKey, addonInfo, isSelected)
+                            if isSelected then accessColor = Color(45, 45, 45) end
                             draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
                         end
                         addonBtn.OnCursorEntered = function()
-                            UpdatePreview(addonId, false)
+                            UpdatePreview(addonKey, false)
                         end
                         addonBtn.DoClick = function()
                             if not table.HasValue(state.loadout.weapons, id) then
                                 surface.PlaySound("buttons/button10.wav")
                                 return
                             end
-                            if TryBuy(addonId, addonInfo) then return end
-                            if table.HasValue(state.loadout.weapons, addonId) then
-                                table.RemoveByValue(state.loadout.weapons, addonId)
+                            if TryBuy(addonKey, addonInfo) then return end
+                            if table.HasValue(state.loadout.weapons, addonKey) then
+                                table.RemoveByValue(state.loadout.weapons, addonKey)
                             else
                                 if currentPoints + addonInfo.cost > config.maxPoints then
                                     surface.PlaySound("buttons/button10.wav")
                                     return
                                 end
-                                table.insert(state.loadout.weapons, addonId)
+                                table.insert(state.loadout.weapons, addonKey)
                             end
                             SaveLoadout(roleId)
                             UpdateUI()
@@ -1459,9 +1466,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     UpdateUI()
 
     local unlockHook = "ZCity_TraitorLoadout_" .. roleId
-    hook.Add("HG_CrimXPUnlocksUpdated", unlockHook, function()
+    hook.Add("HG_XPUnlocksUpdated", unlockHook, function()
         if not IsValid(editorPanel) then
-            hook.Remove("HG_CrimXPUnlocksUpdated", unlockHook)
+            hook.Remove("HG_XPUnlocksUpdated", unlockHook)
             return
         end
 
@@ -1473,7 +1480,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end)
 
     editorPanel.OnRemove = function()
-        hook.Remove("HG_CrimXPUnlocksUpdated", unlockHook)
+        hook.Remove("HG_XPUnlocksUpdated", unlockHook)
         if IsValid(earlyUnlockFrame) then earlyUnlockFrame:Remove() end
     end
 end
@@ -1481,152 +1488,122 @@ end
 function hg.DrawLoadoutMenu(parentPanel)
     parentPanel:SetAlpha(0)
     parentPanel.Paint = function(self, w, h)
-        if hg.DrawBlur then
-            hg.DrawBlur(self, 5)
+        if hg.DrawBlur then hg.DrawBlur(self, 4) end
+
+        surface.SetDrawColor(7, 7, 7, 248)
+        surface.DrawRect(0, 0, w, h)
+
+        surface.SetDrawColor(255, 255, 255, 7)
+        for i = 1, 10 do
+            surface.DrawRect((w / 10) * i, 0, 1, h)
         end
-        draw.RoundedBox(0, 0, 0, w, h, clr_verygray)
-        surface.SetDrawColor(menu_gradient_right)
-        surface.SetMaterial(tex_gradient_r)
-        surface.DrawTexturedRect(0, 0, w, h)
-        surface.SetDrawColor(clr_verygray)
-        surface.SetMaterial(tex_gradient_l)
-        surface.DrawTexturedRect(0, 0, w, h)
-        surface.SetDrawColor(clr_1)
-        surface.SetMaterial(tex_gradient_d)
-        surface.DrawTexturedRect(0, 0, w, h)
+        for i = 1, 7 do
+            surface.DrawRect(0, (h / 7) * i, w, 1)
+        end
+
+        local margin = math.Clamp(math.floor(math.min(w, h) * 0.045), ScreenScale(14), ScreenScale(34))
+        surface.SetDrawColor(255, 255, 255, 55)
+        surface.DrawOutlinedRect(margin, margin, w - margin * 2, h - margin * 2, 1)
+
+        draw.SimpleText("LOADOUT", "ZCity_Medium", margin + ScreenScale(18), margin + ScreenScale(16), Color(245, 245, 245), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        draw.SimpleText("SELECT A ROLE TO CONFIGURE", "ZCity_Tiny", margin + ScreenScale(18), margin + ScreenScale(42), Color(155, 155, 155), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        draw.SimpleText("SAVED PER ROLE", "ZCity_Tiny", w - margin - ScreenScale(18), margin + ScreenScale(20), Color(155, 155, 155), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
     end
     parentPanel:AlphaTo(255, 0.15, 0)
 
-    local sw, sh = ScrW(), ScrH()
+    local w, h = parentPanel:GetSize()
+    local margin = math.Clamp(math.floor(math.min(w, h) * 0.045), ScreenScale(14), ScreenScale(34))
+    local headerH = ScreenScale(74)
+    local footerH = ScreenScale(50)
+    local areaY = margin + headerH
+    local areaH = h - areaY - margin - footerH
+    local areaW = w - margin * 2
+    local gap = math.Clamp(math.floor(areaW * 0.025), ScreenScale(10), ScreenScale(26))
+    local cardW = math.min((areaW - gap) / 2, ScreenScale(420))
+    local cardH = math.min(areaH, ScreenScale(350))
+    local totalW = cardW * 2 + gap
+    local startX = margin + (areaW - totalW) / 2
+    local cardY = areaY + math.max(0, (areaH - cardH) / 2)
 
-    local header = vgui.Create("DLabel", parentPanel)
-    header:SetFont("ZCity_Medium")
-    header:SetTextColor(color_whitey)
-    header:SetPos(MenuUnit(48), MenuUnit(44))
-    header:SetText("LOADOUT")
-    header:SizeToContents()
-    header.OpenTime = CurTime()
-    header.TargetText = "LOADOUT"
-    function header:Think()
-        local elapsed = CurTime() - (self.OpenTime or CurTime())
-        local charsToShow = math.floor(elapsed * 18)
-        local target = self.TargetText or ""
-        local len = #target
-        if charsToShow > len then charsToShow = len end
-        if self.TypewriterTarget ~= target then
-            self.TypewriterTarget = target
-            self.LastTypewriterChars = 0
-        end
-        if charsToShow > 0 and charsToShow > (self.LastTypewriterChars or 0) then
-            PlayTypewriterSound()
-        end
-        self.LastTypewriterChars = charsToShow
-        local ntxt = ""
-        for i = 1, len do
-            if i <= charsToShow then
-                ntxt = ntxt .. target:sub(i, i)
-            else
-                ntxt = ntxt .. "#"
-            end
-        end
-        if self:GetText() ~= ntxt then
-            self:SetText(ntxt)
-            self:SizeToContents()
-        end
-    end
-
-    local subtitle = vgui.Create("DLabel", parentPanel)
-    subtitle:SetFont(TRAITOR_MENU_FONT)
-    subtitle:SetTextColor(Color(200, 200, 200, 180))
-    subtitle:SetText("Choose which side you want to configure.")
-    subtitle:SizeToContents()
-    subtitle:SetPos(MenuUnit(48), MenuUnit(90))
-
-    local cardArea = vgui.Create("DPanel", parentPanel)
-    cardArea:SetSize(sw, sh)
-    cardArea:SetPos(0, 0)
-    cardArea.Paint = function() end
-    local cardAreaX = sw * 0.11
-    local cardAreaY = sh * 0.22
-    local cardAreaW = sw * 0.78
-    local cardAreaH = sh * 0.58
-    local cardWidth = cardAreaW * 0.47
-    local cardHeight = cardAreaH
-    local cardOffscreenOffset = MenuUnit(80)
-    local cardHoverScale = 1.035
-    local cardTitleY = 0.38
-    local cardPointsY = 0.5
-    local cardDescY = 0.62
-
-    local cardData = {
+    local cards = {
         {
             roleId = "hero",
             title = "HERO",
-            desc = "Pick the gunner weapon",
-            points = "16 POINTS",
-            align = "left"
+            index = "01",
+            desc = "Configure the hero loadout.",
+            points = tostring(RoleConfigs.hero.maxPoints) .. " POINTS",
+            features = {"WEAPONS", "ARMOR", "ATTACHMENTS"}
         },
         {
             roleId = "traitor",
             title = "TRAITOR",
-            desc = "Pick the traitor weapon",
-            points = "30 POINTS",
-            align = "right"
+            index = "02",
+            desc = "Configure the traitor loadout.",
+            points = tostring(RoleConfigs.traitor.maxPoints) .. " POINTS",
+            features = {"WEAPONS", "TOOLS", "POISONS"}
         }
     }
 
-    for _, info in ipairs(cardData) do
-        local card = vgui.Create("DButton", cardArea)
+    for i, info in ipairs(cards) do
+        local cardInfo = info
+        local card = vgui.Create("DButton", parentPanel)
+        card:SetPos(startX + (i - 1) * (cardW + gap), cardY)
+        card:SetSize(cardW, cardH)
         card:SetText("")
-        card:SetSize(cardWidth, cardHeight)
-        card.BaseW = cardWidth
-        card.BaseH = cardHeight
-        card.HoveredLerp = 0
-        card.AppearLerp = 0
-        card.StartTime = CurTime()
-        card.TargetX = info.align == "left" and cardAreaX or cardAreaX + cardAreaW - card.BaseW
-        card.TargetY = cardAreaY
-        card:SetPos(info.align == "left" and -card.BaseW - cardOffscreenOffset or sw + cardOffscreenOffset, card.TargetY)
-        card.Think = function(self)
-            self.HoveredLerp = LerpFT(0.2, self.HoveredLerp or 0, self:IsHovered() and 1 or 0)
-            self.AppearLerp = math.Clamp((CurTime() - self.StartTime) / 0.28, 0, 1)
-            local scale = 1 + (cardHoverScale - 1) * self.HoveredLerp
-            local targetW = self.BaseW * scale
-            local targetH = self.BaseH * scale
-            local targetY = self.TargetY - (targetH - self.BaseH) * 0.5
-            local targetX = self.TargetX - (targetW - self.BaseW) * 0.5
-            local curX, curY = self:GetPos()
-            local curW, curH = self:GetSize()
-            self:SetSize(Lerp(FrameTime() * 10, curW, targetW), Lerp(FrameTime() * 10, curH, targetH))
-            self:SetPos(Lerp(FrameTime() * 10, curX, targetX), Lerp(FrameTime() * 10, curY, targetY))
-        end
-        card.Paint = function(self, w, h)
-            local hover = self.HoveredLerp or 0
-            draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 235))
-            surface.SetDrawColor(255, 255, 255, 120 + hover * 135)
-            surface.DrawOutlinedRect(0, 0, w, h, 1)
-            draw.SimpleText(info.title, "ZCity_Big", w * 0.5, h * cardTitleY, color_whitey, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            draw.SimpleText(info.points, TRAITOR_MENU_FONT, w * 0.5, h * cardPointsY, Color(225, 225, 225, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            draw.SimpleText(info.desc, TRAITOR_MENU_FONT, w * 0.5, h * cardDescY, Color(225, 225, 225, 210), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        card.Paint = function(self, cw, ch)
+            local hot = self:IsHovered()
+            local bg = hot and Color(245, 245, 245, 245) or Color(0, 0, 0, 228)
+            local fg = hot and Color(0, 0, 0) or Color(245, 245, 245)
+            local sub = hot and Color(70, 70, 70) or Color(155, 155, 155)
+
+            draw.RoundedBox(0, 0, 0, cw, ch, bg)
+            surface.SetDrawColor(fg)
+            surface.DrawOutlinedRect(0, 0, cw, ch, 1)
+
+            local pad = ScreenScale(18)
+            draw.SimpleText(cardInfo.index, "ZCity_Tiny", pad, pad, sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText(cardInfo.title, "ZCity_Big", pad, pad + ScreenScale(18), fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+            surface.SetDrawColor(hot and Color(0, 0, 0, 80) or Color(255, 255, 255, 40))
+            surface.DrawRect(pad, pad + ScreenScale(70), cw - pad * 2, 1)
+
+            draw.SimpleText(cardInfo.desc, "ZCity_Small", pad, pad + ScreenScale(86), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+            draw.SimpleText("INCLUDES", "ZCity_Tiny", pad, pad + ScreenScale(122), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            for fi, feature in ipairs(cardInfo.features) do
+                draw.SimpleText("- " .. feature, "ZCity_Tiny", pad, pad + ScreenScale(140) + (fi - 1) * ScreenScale(16), fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            end
+
+            draw.SimpleText(cardInfo.points, "ZCity_Tiny", pad, ch - ScreenScale(48), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText("CONFIGURE  >", "ZCity_Small", cw - pad, ch - ScreenScale(42), fg, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+
+            surface.SetDrawColor(fg)
+            surface.DrawRect(0, 0, ScreenScale(10), 2)
+            surface.DrawRect(0, 0, 2, ScreenScale(10))
+            surface.DrawRect(cw - ScreenScale(10), ch - 2, ScreenScale(10), 2)
+            surface.DrawRect(cw - 2, ch - ScreenScale(10), 2, ScreenScale(10))
         end
         card.DoClick = function()
             surface.PlaySound(SOUND_MENU_SELECT)
-            OpenRoleEditor(parentPanel, info.roleId, parentPanel)
+            OpenRoleEditor(parentPanel, cardInfo.roleId, parentPanel)
         end
     end
 
-    local backBtn = vgui.Create("DLabel", parentPanel)
-    backBtn:SetFont("ZCity_Medium")
-    backBtn:SetTextColor(color_whitey)
-    backBtn:SetTall(MenuUnit(42))
-    backBtn:SetPos(MenuUnit(15), sh - MenuUnit(62))
-    SetupAnimatedLabel(backBtn, "<- Return", 0, 15)
-    function backBtn:DoClick()
+    local backBtn = vgui.Create("DButton", parentPanel)
+    backBtn:SetPos(margin + ScreenScale(4), h - margin - ScreenScale(30))
+    backBtn:SetSize(ScreenScale(150), ScreenScale(26))
+    backBtn:SetText("")
+    backBtn.Paint = function(self, bw, bh)
+        local hot = self:IsHovered()
+        surface.SetDrawColor(hot and Color(245, 245, 245) or Color(155, 155, 155))
+        surface.DrawOutlinedRect(0, 0, bw, bh, 1)
+        draw.SimpleText("<  RETURN", "ZCity_Tiny", bw / 2, bh / 2, hot and Color(245, 245, 245) or Color(155, 155, 155), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    end
+    backBtn.DoClick = function()
         surface.PlaySound(SOUND_SETTINGS_CLICK)
         CloseToMainMenu(parentPanel)
     end
-    backBtn.Think = ThinkAnimatedLabel
-    backBtn.Paint = PaintAnimatedLabel
 end
+
 
 hg.DrawTraitorLoadout = hg.DrawLoadoutMenu

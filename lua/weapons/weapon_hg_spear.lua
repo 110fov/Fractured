@@ -1,4 +1,4 @@
-if SERVER then AddCSLuaFile() end
+﻿if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Spear"
 SWEP.Instructions = "A spear is an effective weapon to attack at a distance.\n\nLMB to attack.\nRMB to block.\nRMB + LMB to throw."
@@ -114,44 +114,6 @@ if SERVER then
         ent.returnblood = 100
         ent.PenetrationSize = 15
         ent.penetration = 10
-
-        -- Close-range throw: the physics spear can spawn inside the target's
-        -- collision hull and stop above the visible body. Trace the aim and
-        -- resolve the hit directly so the spear lodges in the body instead.
-        local start = select(1, hg.eye(ply, 60, hg.GetCurrentCharacter(ply)))
-        local aim = ply:GetAimVector()
-        local close = util.TraceLine({
-            start = start,
-            endpos = start + aim * 90,
-            filter = { ply, hg.GetCurrentCharacter(ply) },
-            mask = MASK_SHOT,
-        })
-        local closeEnt = close.Hit and IsValid(close.Entity) and close.Entity or nil
-        if IsValid(closeEnt) then
-            local rag
-            if closeEnt:IsRagdoll() then
-                rag = closeEnt
-            elseif closeEnt:IsPlayer() and IsValid(closeEnt.FakeRagdoll) then
-                rag = closeEnt.FakeRagdoll
-            elseif closeEnt:GetClass() == "npc_bullseye" and IsValid(closeEnt.rag) then
-                rag = closeEnt.rag
-            end
-            if IsValid(rag) and rag.organism then
-                ent:SetPos(close.HitPos - aim * 6)
-                ent:PhysicsCollide({
-                    HitEntity = rag,
-                    HitPos = close.HitPos,
-                    Speed = ent.MaxSpeed,
-                    OurOldVelocity = aim * ent.MaxSpeed,
-                    HitNormal = close.Normal,
-                }, ent:GetPhysicsObject())
-                -- Never leave a second physics spear hovering above the body.
-                timer.Simple(0, function()
-                    if IsValid(ent) then ent:Remove() end
-                end)
-                return true
-            end
-        end
 
         local phys = ent:GetPhysicsObject()
 

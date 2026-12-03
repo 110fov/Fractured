@@ -124,7 +124,8 @@ if SERVER then
 		if not owner:IsPlayer() or not owner:Alive() then return end
 		if (not org.poison3) or (not org.alive) then return end
 		
-		if ((org.poison3 + 4) < CurTime()) and owner.Profession == "cook" then
+		local cookChance = (hg.occs and hg.occs.CookSmellChance(owner)) or 0
+		if ((org.poison3 + 4) < CurTime()) and cookChance > 0 and math.Rand(0, 1) <= cookChance then
 			org.owner:Notify("It smells like almonds in here... Perfume, perhaps?", true, "cyanide", 3)
 		end
 

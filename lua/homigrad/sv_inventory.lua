@@ -495,7 +495,9 @@ local VirtualItems = {
         if IsValid(ply.FakeRagdoll) then
             use = ply:KeyDown(IN_WALK) and ply:KeyDown(IN_SPEED) and !ply:KeyDown(IN_ATTACK) and !ply:KeyDown(IN_ATTACK2)
         else
-            use = ply:KeyDown(IN_ATTACK2) and ply:KeyDown(IN_USE)
+            -- Alt+E is the hands-weapon choke. Do not also open the search
+            -- menu when the same E press is carrying Alt.
+            use = ply:KeyDown(IN_ATTACK2) and ply:KeyDown(IN_USE) and not ply:KeyDown(IN_WALK)
         end
 
         if !use then ply.keypressed = false return end

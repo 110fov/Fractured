@@ -70,9 +70,6 @@ local trMinsClaws, trMaxsClaws = Vector(-8, -8, -8), Vector(8, 8, 8)
 function SWEP:SecondaryAttack()
 	local owner = self:GetOwner()
 	if owner:InVehicle() then return end
-	-- While faked and holding Ctrl the hands keep the object but cannot shove:
-	-- the mouse buttons are the ragdoll leg kicks then (same as the melee weapons).
-	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if not IsFirstTimePredicted() then return end
 	if self:GetFists() and owner.PlayerClassName == "sc_infiltrator" then
 		self:PrimaryAttack(true)
@@ -369,15 +366,16 @@ function SWEP:ApplyForce()
 						self.CPRThink = CurTime() + (1 / 120) * 60
 						if org.alive then
 							//org.o2[1] = math.min(org.o2[1] + hg.organism.OxygenateBlood(org) * 2 * (ply.Profession == "doctor" and 2 or 1), org.o2.range)
-							org.pulse = math.min(org.pulse + 5 * (ply.Profession == "doctor" and 2 or 1),70)
-							org.CO = math.Approach(org.CO, 0, (ply.Profession == "doctor" and 2 or 1))
-							org.COregen = math.Approach(org.COregen, 0, (ply.Profession == "doctor" and 2 or 1))
+							local cprMul = hg.occs and hg.occs.DoctorCPRMul(ply) or 1
+							org.pulse = math.min(org.pulse + 5 * cprMul,70)
+							org.CO = math.Approach(org.CO, 0, cprMul)
+							org.COregen = math.Approach(org.COregen, 0, cprMul)
 
 							if math_random(3) == 1 then
 								org.lungsfunction = true
 							end
 
-							if math_random(50) == 1 and (ply.Profession != "doctor") then
+							if math_random(50) == 1 and not (hg.occs and hg.occs.Active(ply, "doctor")) then
 								local dmginfo = DamageInfo()
 								dmginfo:SetDamageType(DMG_CRUSH)
 								dmginfo:SetInflictor(self)
@@ -563,17 +561,13 @@ function SWEP:Think()
 		return
 	end
 
-	-- Ctrl while ragdolled is the kick modifier, not a block: RMB must not
-	-- raise the guard then (the fake punch system reads the raw keys).
-	local ducked = IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK)
-
 	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and not self:GetFists() then
 		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
 	elseif self.CarryEnt then
 		self:SetCarrying()
 	end
 
-	if self:GetFists() and not ducked and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
+	if self:GetFists() and owner:KeyDown(IN_ATTACK2) and (self:GetNextSecondaryFire() < CurTime()) and owner.PlayerClassName ~= "sc_infiltrator" then
 		self:SetNextPrimaryFire(CurTime() + .5)
 		self:SetBlocking(true)
 	else
@@ -636,9 +630,6 @@ local depang = Angle(0.5, 0, 0)
 function SWEP:PrimaryAttack(forcespecial)
 	local owner = self:GetOwner()
 	if not IsValid(owner) or owner:InVehicle() then return end
-	-- While faked and holding Ctrl the fists stay up but cannot punch: the
-	-- mouse buttons drive the ragdoll leg kicks instead (same as melee weapons).
-	if IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK) then return end
 	if (self.attacked or 0) > CurTime() then return end
 	if owner.organism and owner.organism.rarmamputated and owner.organism.larmamputated then return end
 
@@ -819,6 +810,7 @@ function SWEP:AttackFront(special_attack, rand)
 				end
 			end
 			if owner.PlayerClassName == "furry" then
+				util.Decal("Blood",HitPos + owner:EyeAngles():Forward() * -1,HitPos - owner:EyeAngles():Forward() * -1)
 				timer.Simple(0,function()
 					local effectdata2 = EffectData()
 					effectdata2:SetNormal(owner:EyeAngles():Forward() * -1)

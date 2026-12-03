@@ -28,7 +28,6 @@ function SWEP:OwnerChanged()
 end
 
 function SWEP:Initialize()
-	self.UseMinigame = true
 	self:SetHold(self.HoldType)
 
 	self.ModelScale = 1.1
@@ -38,7 +37,7 @@ function SWEP:Initialize()
 end
 
 local math = math
-local hg_healanims = ConVarExists("hg_healanims") and GetConVar("hg_healanims") or CreateConVar("hg_healanims", 1, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
+local hg_healanims = ConVarExists("hg_healanims") and GetConVar("hg_healanims") or CreateConVar("hg_healanims", 0, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
 function SWEP:Think()
 	if not self:GetOwner():KeyDown(IN_ATTACK) and hg_healanims:GetBool() then
 		self:SetHolding(math.max(self:GetHolding() - 12, 0))
@@ -58,7 +57,7 @@ function SWEP:Deploy()
 
 	if self.isFirstDeploy then
 		local owner = self:GetOwner()
-		if IsValid(owner) and owner.Profession == "doctor" then
+		if IsValid(owner) and hg.occs and hg.occs.Active(owner, "doctor") then
 			self.modeValuesdef = {
 				[1] = {150, true},
 			}

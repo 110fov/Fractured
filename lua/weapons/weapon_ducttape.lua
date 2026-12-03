@@ -268,6 +268,8 @@ end
 
 function SWEP:PrimaryAttack()
 	local Owner = self:GetOwner()
+	local builder = (hg.occs and hg.occs.BuilderPower(Owner)) or 0
+	local builderTier = (hg.occs and hg.occs.Tier(Owner, "builder")) or 0
 	if Owner:KeyDown(IN_SPEED) then return end
 	if not hg.CanUseLeftHand(Owner) or not hg.CanUseRightHand(Owner) then return end
 	if self:GetHolding() == 25 or self:GetHolding() == 95 then
@@ -277,7 +279,7 @@ function SWEP:PrimaryAttack()
 	if SERVER then
 		if not self.TapeAmount then self.TapeAmount = 100 end
 		local Go, TrOne, TrTwo = self:FindObjects()
-		self:SetHolding(math.Clamp(self:GetHolding() + 1, 25, 100))
+		self:SetHolding(math.Clamp(self:GetHolding() + (builderTier >= 3 and 3 or (builder > 0 and 2 or 1)), 25, 100))
 		if Go then
 			if self:GetHolding() < 100 then return end
 			local DoorSealed = false
@@ -318,7 +320,8 @@ function SWEP:PrimaryAttack()
 			else
 				local Strength = BindObjects(TrOne.Entity, TrOne.HitPos, TrTwo.Entity, TrTwo.HitPos, 2, TrOne.PhysicsBone, TrTwo.PhysicsBone)
 				if not self.TapeAmount then self.TapeAmount = 100 end
-				self.TapeAmount = self.TapeAmount - 10
+				local tapeCost = math.max(3, math.Round(10 - 5 * builder - (builderTier >= 2 and 2 or 0)))
+				self.TapeAmount = self.TapeAmount - tapeCost
 				self:SetTapeAmount(self.TapeAmount)
 				sound.Play("snd_jack_hmcd_ducttape.wav", TrOne.HitPos, 65, math.random(80, 120))
 				Owner:SetAnimation(PLAYER_ATTACK1)

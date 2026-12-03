@@ -1,4 +1,4 @@
--- Ban/kick show: beep from the head -> head gib -> actual ULX ban/kick.
+-- Ban/kick show: sound from the head -> head gib -> actual ULX ban/kick.
 -- hg_funbantest 1 replaces the head explosion with the Waco Siege sniper shot.
 -- The ConVar is server-only, so only admins (server console/rcon) or the
 -- admin-gated toggle command below can change it.
@@ -6,18 +6,19 @@ if not SERVER then return end
 
 local funbantest = CreateConVar("hg_funbantest", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Decapitate banned/kicked players with the Waco Siege sniper shot instead of the normal head explosion.", 0, 1)
 
-local BEEP_SOUND = "beepbeep.mp3"
+local BAN_SOUND = "homicideisagamemode.mp3"
 local SNIPER_SOUND = "mosin/mosin_dist.wav"
-local BEEP_LENGTH = 5.05 -- beepbeep.mp3 is ~5 seconds long
+local FALLBACK_SOUND_LENGTH = 5.05 -- used only if the sound duration cannot be read
+local AUDIO_END_BUFFER = 0.25 -- wait past the sound length so clients have finished it too
 local COMPLETE_DELAY = 0.3 -- gib -> ban/kick
-local SAFETY_DELAY = 6 -- force the ban/kick if ULX still has not done it
+local SAFETY_MARGIN = 3 -- safety force happens this long after the audio ends
 
-util.PrecacheSound(BEEP_SOUND)
+util.PrecacheSound(BAN_SOUND)
 util.PrecacheSound(SNIPER_SOUND)
 
 -- the sound lives in the mounted content addon, only add it to the download list if we actually have it
-if file.Exists("sound/" .. BEEP_SOUND, "GAME") then
-	resource.AddFile("sound/" .. BEEP_SOUND)
+if file.Exists("sound/" .. BAN_SOUND, "GAME") then
+	resource.AddFile("sound/" .. BAN_SOUND)
 end
 
 local activeBySteamID = {}
@@ -33,6 +34,22 @@ end
 
 local function Debug(str)
 	print("[hg_funban] " .. tostring(str))
+end
+
+local function GetSoundLength()
+	-- hg.PrecacheSound parses the mp3 itself because SoundDuration is unreliable for mp3 on servers
+	if hg and isfunction(hg.PrecacheSound) then
+		hg.PrecacheSound(BAN_SOUND)
+
+		local length = hg.precachedsounds and hg.precachedsounds[BAN_SOUND]
+		if length and length > 0 then return length end
+	end
+
+	local length = SoundDuration(BAN_SOUND)
+	if length and length > 0 then return length end
+
+	Debug("could not read the length of " .. BAN_SOUND .. ", using fallback")
+	return FALLBACK_SOUND_LENGTH
 end
 
 local function NotifyCaller(calling, str)
@@ -113,14 +130,14 @@ local function StartHeadBeep(ply)
 		ent:SetLocalPos(WorldToLocal(headPos, angle_zero, body:GetPos(), body:GetAngles()))
 	end
 
-	ent:EmitSound(BEEP_SOUND, 100, 100, 1)
+	ent:EmitSound(BAN_SOUND, 100, 100, 1)
 
 	return ent
 end
 
 local function StopHeadBeep(data)
 	if IsValid(data.beep) then
-		data.beep:StopSound(BEEP_SOUND)
+		data.beep:StopSound(BAN_SOUND)
 		data.beep:Remove()
 	end
 
@@ -391,10 +408,12 @@ local function StartSequence(data)
 		pcall(data.target.Freeze, data.target, true)
 	end
 
+	local soundLength = GetSoundLength()
+
 	local ok, beep = pcall(StartHeadBeep, data.target)
 	data.beep = ok and beep or nil
 
-	timer.Simple(BEEP_LENGTH, function()
+	timer.Simple(soundLength + AUDIO_END_BUFFER, function()
 		if data.completed then return end
 
 		if not data.gibbed then
@@ -416,9 +435,53 @@ local function StartSequence(data)
 		end)
 	end)
 
-	timer.Simple(SAFETY_DELAY, function()
+	timer.Simple(soundLength + AUDIO_END_BUFFER + COMPLETE_DELAY + SAFETY_MARGIN, function()
 		Safety(data)
 	end)
+end
+
+-- Leaving while the show is still running skips the show and bans permanently.
+local function PlayerLeftDuringBan(ply)
+	local data = activeBySteamID[ply:SteamID()]
+	if not data or data.completed then return end
+
+	if data.kind == "ban" then
+		data.minutes = 0
+		ForceBan(data)
+	end
+
+	data.completed = true
+	ClearActive(data)
+end
+
+hook.Add("PlayerDisconnected", "hg_funban_left", PlayerLeftDuringBan)
+
+-- Public entry point for other punishment pipelines (see lua/autorun/goodjob.lua).
+hg = hg or {}
+hg.FunBan = hg.FunBan or {}
+
+function hg.FunBan.Punish(ply, reason, minutes)
+	if not IsValidPlayer(ply) then return false end
+	if ply:IsListenServerHost() or ply:IsBot() then return false end
+	if not (ULib and ULib.addBan) then return false end
+
+	local steamid = ply:SteamID()
+	if activeBySteamID[steamid] then return false end
+
+	local data = {
+		kind = "ban",
+		target = ply,
+		steamid = steamid,
+		name = ply:Name(),
+		minutes = minutes or 0,
+		reason = reason
+	}
+
+	data.doComplete = function() ForceBan(data) end
+
+	StartSequence(data)
+
+	return true
 end
 
 local function BeginBan(calling, target, minutes, reason, original, banid, steamid)

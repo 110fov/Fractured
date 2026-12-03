@@ -5,22 +5,6 @@ local max, min, Round = math.max, math.min, math.Round
 hg.organism.module.blood = {}
 local module = hg.organism.module.blood
 
--- A single wrist or ankle/fibular artery should not make someone faint as
--- early as a leg, neck or upper-arm artery. Those are much larger bleeds.
-local function IsWristOnlyBleed(org)
-	local found = false
-	for _, wound in ipairs((org and org.arterialwounds) or {}) do
-		local kind = wound[7]
-		if kind == "lwristartery" or kind == "rwristartery"
-			or kind == "lfibularartery" or kind == "rfibularartery" then
-			found = true
-		elseif kind and kind ~= "" then
-			return false
-		end
-	end
-	return found
-end
-
 hg.organism.bloodtypes = {
 	["o-"] = {["o-"] = true,["o+"] = true,["a-"] = true,["a+"] = true,["b-"] = true,["b+"] = true,["ab-"] = true,["ab+"] = true},
 	["o+"] = {["o+"] = true,["a+"] = true,["b+"] = true,["ab+"] = true},
@@ -41,12 +25,8 @@ module[1] = function(org)
 	org.arteria = 0
 	org.rarmartery = 0
 	org.larmartery = 0
-	org.rwristartery = 0
-	org.lwristartery = 0
 	org.rlegartery = 0
 	org.llegartery = 0
-	org.rfibularartery = 0
-	org.lfibularartery = 0
 	org.spineartery = 0
 	org.bleedStart = 0
 	org.wounds = {}
@@ -169,24 +149,10 @@ module[2] = function(owner, org, mulTime)
 	local next_arterypump = 1 / math.max(org.pulse, 10)
 	local ent = owner:IsPlayer() and IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
 	for i, wound in pairs(org.arterialwounds) do
-		-- The arm-artery client cap never ran on the server, so a wrist wound
-		-- stayed at its base size (6) and emptied a player like an upper-arm
-		-- artery. Apply the wrist drip cap at the actual blood-loss source.
-		local kind = wound[7]
-		if (kind == "lwristartery" or kind == "rwristartery"
-				or kind == "lfibularartery" or kind == "rfibularartery")
-			and (tonumber(wound[1]) or 0) > 2 then
-			wound[1] = 2
-		end
-		local severity = tonumber(wound[1]) or 0
-
-		bleedoutspeed2 = bleedoutspeed2 + severity * mulTime * 0.2 * math.max(org.pulse, 20) / 80
+		bleedoutspeed2 = bleedoutspeed2 + wound[1] * mulTime * 0.2 * math.max(org.pulse, 20) / 80
 
 		if wound[5] + next_arterypump * 2 < time then
-			local bone = ent:LookupBone(wound[4])
-			if not bone then continue end
-
-			local pos, ang = ent:GetBonePosition(bone)
+			local pos, ang = ent:GetBonePosition(ent:LookupBone(wound[4]))
 			wound[5] = time
 			org.blood = max(org.blood - wound[1] * mulTime * 4.5 * math.max(org.pulse, 20) / 80, 1)
 			if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
@@ -207,8 +173,7 @@ module[2] = function(owner, org, mulTime)
 	end
 	bleedoutspeed2 = bleedoutspeed2 / next_arterypump
 
-	local faintBlood = IsWristOnlyBleed(org) and 1600 or 2400
-	if org.blood < (faintBlood / (adrenaline / 3 + 1)) * ((math.cos(CurTime()/2) + 1) / 2 * 0.1 + 1) then org.needotrub = true end
+	if org.blood < (2400 / (adrenaline / 3 + 1)) * ((math.cos(CurTime()/2) + 1) / 2 * 0.1 + 1) then org.needotrub = true end
 
 	local bleed = org.internalBleed / 14 -- + org.lungsR[3] + org.lungsL[3]
 	org.internalBleed = math.Approach(org.internalBleed, 0, org.internalBleedHeal > 0 and mulTime / 2 or mulTime / 55)
@@ -217,7 +182,7 @@ module[2] = function(owner, org, mulTime)
 	
 	if bleed > 0 then org.blood = max(org.blood - bleed * mulTime * 10 * org.pulse / 70, 1) end
 
-	-- MeleeCity hypoxic brain damage from low blood or stopped heart
+	-- Hypoxic brain damage from low blood pressure or a stopped heart.
 	if org.alive and (org.blood < 2500 or org.heartstop) then
 		local severity = math.Clamp((2500 - org.blood) / 1500, 0, 1) + (org.heartstop and 0.6 or 0)
 		org.brain = math.min(org.brain + mulTime * 0.0015 * severity, 1)
@@ -313,13 +278,6 @@ function hg.organism.CoughBlood(org)
 
 	if math.random(5) == 1 then
 		org.vomitInThroat = nil
-
-		local ent = hg.GetCurrentCharacter(ply)
-		local bon = "ValveBiped.Bip01_Head1"
-		local bone = ent:LookupBone(bon)
-		local mat = bone and ent:GetBoneMatrix(bone)
-
-		if not mat then return end
 
 		net.Start("bloodsquirt2")
 		net.WriteEntity(ent)

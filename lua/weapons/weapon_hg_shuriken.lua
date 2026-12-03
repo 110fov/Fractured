@@ -1,4 +1,4 @@
-if SERVER then AddCSLuaFile() end
+﻿if SERVER then AddCSLuaFile() end
 SWEP.PrintName = "Shuriken"
 SWEP.Category = "ZCity Other"
 SWEP.Instructions = "Shuriken, also called throwing stars, or ninja stars, are a Japanese concealed weapon used by samurai or ninja or in martial arts as a hidden dagger to distract or misdirect."
@@ -118,11 +118,8 @@ end
 function SWEP:Animation()
 	self:SetHold(self.HoldType)
 
-	-- Pose every owner on both realms: the server networks the pose to everyone,
-	-- and clients apply it locally to other players (like every other weapon).
-	local owner = self:GetOwner()
-	if not IsValid(owner) or owner:GetActiveWeapon() ~= self then return end
-	if (owner.zmanipstart ~= nil and not (owner.organism and owner.organism.larmamputated)) then return end
+	if not (CLIENT and LocalPlayer() == self:GetOwner() and LocalPlayer() == GetViewEntity()) then return end
+	if (self:GetOwner().zmanipstart ~= nil and not self:GetOwner().organism.larmamputated) then return end
 
 	self:BoneSet("r_upperarm", Vector(0,0,0), Angle(-90,0,-60))
 
@@ -182,7 +179,7 @@ function SWEP:PrimaryAttack()
 		phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed)
 		phys:AddAngleVelocity(Vector(0,0, -ent.MaxSpeed) )
 	end
-	ply:EmitSound("weapons/knife/knife_slash1.wav",50,math.random(95,105))
+	ply:EmitSound("weapons/slam/throw.wav",50,math.random(95,105))
 
 	if not ply:IsNPC() then
 		ply:SelectWeapon("weapon_hands_sh")

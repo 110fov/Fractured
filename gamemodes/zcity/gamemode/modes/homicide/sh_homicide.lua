@@ -197,10 +197,10 @@ local function ApplyHeroLoadout(ply)
 	for _, weaponId in ipairs(weaponsList) do
 		if weaponId == "weapon_radio" then
 			local requiredLevel = 5
-			if CRIMXP and CRIMXP.GetRequiredLevel then
-				requiredLevel = math.max(tonumber(CRIMXP.GetRequiredLevel("weapon_radio", "hero")) or 0, 5)
+			if XP and XP.GetRequiredLevel then
+				requiredLevel = math.max(tonumber(XP.GetRequiredLevel("weapon_radio", "hero")) or 0, 5)
 			end
-			local level = ply.GetCrimeLevel and ply:GetCrimeLevel() or 1
+			local level = ply.GetXPLevel and ply:GetXPLevel() or 1
 			if level >= requiredLevel then
 				ply:Give("weapon_radio")
 			end

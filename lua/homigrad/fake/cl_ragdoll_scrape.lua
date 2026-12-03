@@ -17,23 +17,39 @@ end
 -- explode with a loud thud the instant it touches the floor. All ragdoll
 -- physics/impact audio is swallowed on the client as well as the server.
 -- Scrape loops are the only ragdoll floor audio kept.
+-- Engine scrape loops can arrive with the world as the emitter. Catch those by
+-- position so they cannot loop at the body's contact point.
+local function NearRagdoll(pos)
+	if not isvector(pos) then return false end
+
+	for _, rag in ipairs(ents.FindInSphere(pos, 90)) do
+		if IsRagdollEntity(rag) then return true end
+	end
+
+	return false
+end
+
 hook.Add("EntityEmitSound", "HG_BlockRagdollBodyImpact", function(data)
 	local ent = data.Entity
-	if not IsRagdollEntity(ent) then return end
-
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
-	-- Engine surface scrape loops can get stuck repeating forever when a body
-	-- wedges on the floor. The custom drag loop below is played with
-	-- sound.Play, so blocking these does not remove the intended scrape audio.
-	if snd:find("physics/", 1, true) then return false end
-	if snd:find("scrape", 1, true) then return false end
-	if snd:find("impact", 1, true) then return false end
-	if snd:find("body_medium", 1, true)
-		or snd:find("flesh_impact", 1, true)
-		or snd:find("concrete_impact", 1, true)
-		or snd:find("plastic_impact", 1, true)
-		or snd:find("boulder_impact", 1, true) then
+
+	local nearWorldPhysics = not IsRagdollEntity(ent)
+		and snd:find("physics/", 1, true)
+		and (not IsValid(ent) or ent:IsWorld())
+		and NearRagdoll(data.Pos)
+
+	if not IsRagdollEntity(ent) and not nearWorldPhysics then return end
+
+	-- Scrape loops are what stick and repeat at the contact point. One-shot
+	-- impacts are allowed (the custom drag loop below is played with sound.Play
+	-- and is unaffected).
+	if snd:find("scrape", 1, true) or snd:find("loop", 1, true) then
 		return false
+	end
+
+	local volume = tonumber(data.Volume)
+	if volume and volume > 0.6 then
+		data.Volume = 0.6
 	end
 end)
 

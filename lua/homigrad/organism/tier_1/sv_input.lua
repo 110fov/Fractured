@@ -152,17 +152,13 @@ local limbs = {
 	["rarm"] = "ValveBiped.Bip01_R_Forearm",
 }
 
--- limb amputation sounds; the old zombie_head_explode_01-06.wav files do not
--- exist anywhere (silent amputations), so use the bone-crack pack instead
 local sounds = {
-	Sound("bones/bone1.mp3"),
-	Sound("bones/bone2.mp3"),
-	Sound("bones/bone3.mp3"),
-	Sound("bones/bone4.mp3"),
-	Sound("bones/bone5.mp3"),
-	Sound("bones/bone6.mp3"),
-	Sound("bones/bone7.mp3"),
-	Sound("bones/bone8.mp3")
+	Sound("player/zombie_head_explode_01.wav"),
+	Sound("player/zombie_head_explode_02.wav"),
+	Sound("player/zombie_head_explode_03.wav"),
+	Sound("player/zombie_head_explode_04.wav"),
+	Sound("player/zombie_head_explode_05.wav"),
+	Sound("player/zombie_head_explode_06.wav")
 }
 
 local ents_Create = ents.Create
@@ -171,19 +167,14 @@ function hg.organism.AmputateLimb(org, limb)
 
 	local bone = limbs[limb]
 	if !IsValid(org.owner) then return end
-
-	-- custom playermodels may not have the stock valve biped skeleton
-	local boneIdx = org.owner:LookupBone(bone)
-	if not boneIdx or boneIdx < 0 then return end
-
-	local len = org.owner:BoneLength(boneIdx)
+	local len = org.owner:BoneLength(org.owner:LookupBone(bone))
 	local vec = Vector(len, 0, 0)
 	local ang = Angle()
-	local boneup = boneIdx > 0 and org.owner:GetBoneName(boneIdx - 1) or bone
+	local boneup = org.owner:GetBoneName(org.owner:LookupBone(bone) - 1)
 	
 	local wnds = {}
 
-	for i, tbl in pairs(org.arterialwounds or {}) do
+	for i, tbl in pairs(org.arterialwounds) do
 		if tbl[7] != limb.."artery" then
 			table.insert(wnds, tbl)
 		end
@@ -195,52 +186,8 @@ function hg.organism.AmputateLimb(org, limb)
 
 	org[limb.."amputated"] = true
 
-	-- Network the amputation for the visual gore pass. The client organism
-	-- table is a copy and can be stale on a corpse; the NW flag is reliable.
-	local function MarkAmputated(target)
-		if not IsValid(target) then return end
-		target:SetNWBool("HG_Amputated_" .. limb, true)
-		if limb == "lleg" or limb == "rleg" then
-			target:SetNWBool("HG_LegAmputated_" .. limb, true)
-		end
-	end
-	MarkAmputated(org.owner)
-	if hg.GetCurrentCharacter then
-		MarkAmputated(hg.GetCurrentCharacter(org.owner))
-	end
-	if IsValid(org.owner) and org.owner.GetNWEntity then
-		MarkAmputated(org.owner:GetNWEntity("RagdollDeath"))
-	end
-
-	if hg.PlayArteryCutSound then
-		local bp = org.owner:GetBonePosition(boneIdx)
-		hg.PlayArteryCutSound(org.owner, isvector(bp) and bp or org.owner:GetPos())
-	end
-
-	-- Five gory wounds at the stump. Batched into one insert + one sort +
-	-- one net timer: five AddWoundManual calls each did their own table.sort
-	-- and timer.Create, stacking avoidable work on every amputation.
-	if #org.wounds < 30 then
-		local woundTime = CurTime() + math.Rand(0, 2)
-
-		for i = 1, 5 do
-			if #org.wounds < 30 then
-				org.wounds[#org.wounds + 1] = {25, vec + VectorRand(-2, 2), ang, boneup, woundTime, nil, nil, CurTime()}
-			else
-				if org.wounds[1] then org.wounds[1][1] = org.wounds[1][1] + 25 end
-			end
-		end
-
-		table.sort(org.wounds, function(a, b) return a[1] > b[1] end)
-
-		local wounds = org.wounds
-		timer.Create("WoundsSend"..org.owner:EntIndex(), 0.1, 1, function()
-			local ent = org.owner
-			if IsValid(ent) then
-				ent:SetNetVar("wounds", wounds)
-				if IsValid(ent.RagdollDeath) then ent.RagdollDeath:SetNetVar("wounds", wounds) end
-			end
-		end)
+	for i = 1, 5 do
+		hg.organism.AddWoundManual(org.owner, 50, vec + VectorRand(-2, 2), ang, boneup, CurTime() + math.Rand(0, 2))
 	end
 
 	local dmgInfo = DamageInfo()
@@ -249,48 +196,7 @@ function hg.organism.AmputateLimb(org, limb)
 	org.owner:EmitSound(sounds[math.random(#sounds)], 70, math.random(95, 105), 2)
 	
 	local ent = hg.GetCurrentCharacter(org.owner)
-	local bonePos
-	if IsValid(ent) then
-		local idx = ent:LookupBone(bone)
-		if idx and idx >= 0 then
-			bonePos = select(1, ent:GetBonePosition(idx))
-		end
-	end
-
-	if bonePos then
-		-- Keep the stump meaty without turning every amputation into a prop
-		-- burst: the limb gib, meat chunks and five puffs all landed in one
-		-- frame, which was the most expensive gore event in the game.
-		SpawnMeatGore(ent, bonePos, math.random(6, 8))
-
-		for i = 1, 3 do
-			local fx = EffectData()
-			fx:SetOrigin(bonePos + VectorRand(-5, 5))
-			fx:SetNormal(VectorRand(-1, 1):GetNormalized())
-			fx:SetScale(math.Rand(0.8, 1.5))
-			fx:SetMagnitude(1)
-			util.Effect("BloodImpact", fx, true, true)
-		end
-
-		-- Same big blood cloud decapitation uses, so every severed limb throws
-		-- a visible mist instead of only the three small impact puffs.
-		if hg.SpawnBloodCloud then
-			local center = (IsValid(ent) and ent:WorldSpaceCenter()) or org.owner:GetPos()
-			local cloudDir = bonePos - center
-			cloudDir = Vector(cloudDir.x, cloudDir.y, math.max(cloudDir.z, 0) + 0.5)
-			if cloudDir:LengthSqr() < 0.01 then
-				cloudDir = Vector(0, 0, 1)
-			else
-				cloudDir:Normalize()
-			end
-			hg.SpawnBloodCloud(bonePos + VectorRand(-4, 4), cloudDir)
-		end
-
-		-- the severed limb itself flies off (Fallout gore pack)
-		if hg.SpawnLimbGib then
-			hg.SpawnLimbGib(ent, limb, bonePos)
-		end
-	end
+	SpawnMeatGore(ent, select(1, ent:GetBonePosition(ent:LookupBone(bone))), 4)
 
 	hook.Run("OnAmputateLimb", org, ent, limb)
 
@@ -313,13 +219,11 @@ end
 --hg.organism.AmputateLimb(Entity(2).organism, "rarm")
 
 function hg.organism.AddWound(ent, tr, bone, dmgInfo, dmgPos, dmgBlood, inputHole, outputHole)
-	local org = ent and ent.organism
-	if not org then return end
+	local org = ent.organism
 	if org.superfighter then return end
 	
-	local physBone = (bone and bone != -1) and bone or math.random(0, ent:GetPhysicsObjectCount() - 1)
+	local physBone = bone != -1 and bone or math.random(0, ent:GetPhysicsObjectCount() - 1)
 	local bone = ent:TranslatePhysBoneToBone(physBone)
-	if not bone or bone < 0 then return end
 	dmgPos = ent:GetBonePosition(bone)
 	
 	if bone and dmgBlood > 0 then
@@ -337,7 +241,7 @@ function hg.organism.AddWound(ent, tr, bone, dmgInfo, dmgPos, dmgBlood, inputHol
 
 			local localPos, localAng = WorldToLocal(dmgPos + ((i == 1 and 1 or -1) * tr.HitNormal), (i == 1 and -1 or 1) * tr.Normal:Angle(), bonePos, boneAng)
 			if #org.wounds < 30 then
-				table.insert(org.wounds,{dmgBlood / 2, localPos, localAng, ent:GetBoneName(bone), CurTime(), nil, nil, CurTime()})
+				table.insert(org.wounds,{dmgBlood / 2, localPos, localAng, ent:GetBoneName(bone), CurTime()})
 			else
 				if org.wounds[1] then org.wounds[1][1] = org.wounds[1][1] + dmgBlood / 2 end
 			end
@@ -359,14 +263,13 @@ function hg.organism.AddWound(ent, tr, bone, dmgInfo, dmgPos, dmgBlood, inputHol
 end
 
 function hg.organism.AddWoundManual(ent,dmgBlood,localPos,localAng,bone,time)
-	local org = ent and ent.organism
-	if not org then return end
+	local org = ent.organism
 	if org.superfighter then return end
 	
 	if isnumber(bone) then bone = ent:GetBoneName(bone) end
 
 	if #org.wounds < 30 then
-		table.insert(org.wounds,{dmgBlood / 2, localPos, localAng, bone, time, nil, nil, CurTime()})
+		table.insert(org.wounds,{dmgBlood / 2, localPos, localAng, bone, time})
 	else
 		if org.wounds[1] then org.wounds[1][1] = org.wounds[1][1] + dmgBlood / 2 end
 	end
@@ -413,7 +316,7 @@ end)
 --util.AddNetworkString("tracePosesSend")
 --util.AddNetworkString("wound_debug")
 util.AddNetworkString("hg_bloodimpact")
-util.AddNetworkString("blood particle explode")
+--util.AddNetworkString("blood particle explode")
 util.AddNetworkString("bloodsquirt")
 
 local hg_developer = ConVarExists("hg_developer") and GetConVar("hg_developer") or CreateConVar("hg_developer",0,FCVAR_SERVER_CAN_EXECUTE,"Toggle developer mode (enables damage traces)",0,1)
@@ -494,193 +397,33 @@ function hg.AddHarm(ply, harm, reason)
 	ply.harm = ply.harm + harm
 end
 
-function hg.ExplodeHead(ent, dir)
+function hg.ExplodeHead(ent)
 	if !IsValid(ent) then return end
 
 	local ply = ent:IsRagdoll() and hg.RagdollOwner(ent) or ent
-	ent.hgHeadClouded = true
-	local headOrg = ent.organism or (IsValid(ply) and ply.organism)
-	if headOrg then headOrg.headOpened = true end
 	if ply:IsPlayer() and ply:Alive() then ply:Kill() end
 	if ent:IsNPC() and ent.organism then ent.organism.shock = 100 end
 
-	if dir and dir:LengthSqr() > 0 then
-		dir = dir:GetNormalized() * 500
-	end
-
-	local function HeadGibPass()
+	timer.Simple(0, function()
 		local ent = ent:IsRagdoll() and ent or ent:GetNWEntity("RagdollDeath")
 		if not IsValid(ent) then return end
 		--[[if not isbool(ent) then
 			hook.Run("OnHeadExplode", ply, ent)
 		end]]
 
-		local bone = ent:LookupBone("ValveBiped.Bip01_Head1")
-
-		-- stock zcity gib pass (neck stump, head gibs, fountain, noHead)
-		Gib_Input(ent, bone, dir)
-
-		-- extra chunks / eyes / meat / blood cloud on top of it
-		if hg.SpawnExtraHeadGibs then
-			hg.SpawnExtraHeadGibs(ent, bone, dir)
-		end
-
+		Gib_Input(ent, ent:LookupBone("ValveBiped.Bip01_Head1"))
+		
+		ent.organism.headamputated = true
 		ent.headexploded = true
 
-		local org = ent.organism
-		if org then
-			org.headamputated = true
-
-			if IsValid(org.owner) then
-				org.owner.fullsend = true
-			end
-
-			if hg.send_bareinfo then
-				hg.send_bareinfo(org)
-			end
-		end
-
-		-- The body can answer a decapitation with a convulsion or a whole limb
-		-- lock-up before it finally goes limp. Fired without an organism too,
-		-- so a decapitated standing player's death ragdoll reacts as well.
-		hook.Run("hg_head_amputated", ent, org)
-	end
-
-	-- hits on a ragdoll (corpse or faked player) gib right away, on the same
-	-- tick as the hit and the blood cloud; a standing player waits one tick so
-	-- Kill() can spawn the death ragdoll the gib pass needs
-	if ent:IsRagdoll() then
-		HeadGibPass()
-	else
-		timer.Simple(0, HeadGibPass)
-	end
+		ent.organism.owner.fullsend = true
+		hg.send_bareinfo(ent.organism)
+	end)
 end
 
 local hg_bloodimpacts = ConVarExists("hg_bloodimpacts") and GetConVar("hg_bloodimpacts") or CreateConVar("hg_bloodimpacts", 0, FCVAR_ARCHIVE + FCVAR_REPLICATED, "Enable custom blood impact effects spray cool kill death", 0, 1)
 
--- ragdolls have one physics object per bone, so the limb that was actually hit
--- is the physics object nearest the impact point.  The old directional trace
--- started at the impact and often hit a completely different limb (shooting a
--- downed player's head while aiming downwards reported a leg), which amputated
--- the wrong limb and spawned its gib at the wrong place.
-local function GetClosestPhysBone(target, pos)
-	if not IsValid(target) or not pos then return end
-	local count = target:GetPhysicsObjectCount()
-	if not count or count < 2 then return end
-
-	local best, bestDist
-	for i = 0, count - 1 do
-		local ph = target:GetPhysicsObjectNum(i)
-		if IsValid(ph) then
-			local d = ph:GetPos():DistToSqr(pos)
-			if not bestDist or d < bestDist then
-				best, bestDist = i, d
-			end
-		end
-	end
-
-	return best
-end
-hg.GetClosestPhysBone = GetClosestPhysBone
-
--- The model's own hitboxes are the authoritative answer for "which part got
--- hit".  They are built from the bone matrices (so they always match the body
--- the player sees) and they carry the hitgroup the model author assigned to
--- that part, which is the same data the engine uses for normal hitgroups.
--- This matters on the fractured fake ragdoll: it is posed through physics
--- shadow control, so its per-bone physics objects can sit somewhere other than
--- the visible body, which used to resolve a headshot as a left leg hit and
--- amputate the wrong limb.
-local function GetClosestHitBoxGroup(target, pos, dir)
-	if not IsValid(target) or not pos then return end
-
-	local sets = target.GetHitboxSetCount and target:GetHitboxSetCount() or 0
-	if not sets or sets < 1 then return end
-
-	local rayDir
-	if dir and dir:LengthSqr() > 0.0001 then
-		rayDir = dir:GetNormalized()
-	end
-
-	local bestGroup, bestInside, bestDist
-
-	for set = 0, sets - 1 do
-		local count = target:GetHitBoxCount(set)
-		for i = 0, count - 1 do
-			local group = target:GetHitBoxHitGroup(i, set)
-			local bone = target:GetHitBoxBone(i, set)
-			if group and group > 0 and bone and bone >= 0 then
-				local matrix = target:GetBoneMatrix(bone)
-				if matrix then
-					local mins, maxs = target:GetHitBoxBounds(i, set)
-					if mins and maxs then
-						local ang = matrix:GetAngles()
-						local center = LocalToWorld((mins + maxs) * 0.5, angle_zero, matrix:GetTranslation(), ang)
-						local dist = center:DistToSqr(pos)
-
-						-- a box the impact point is actually inside always wins
-						-- (end point must be world-space: start behind the impact,
-						-- end ahead of it through the body)
-						local inside = false
-						if rayDir then
-							inside = util.IntersectRayWithOBB(pos - rayDir * 12, pos + rayDir * 12, center, ang, mins, maxs) ~= nil
-						end
-
-						if inside then
-							if not bestInside or dist < bestDist then
-								bestInside = true
-								bestGroup, bestDist = group, dist
-							end
-						elseif not bestInside and (not bestDist or dist < bestDist) then
-							bestGroup, bestDist = group, dist
-						end
-					end
-				end
-			end
-		end
-	end
-
-	return bestGroup
-end
-hg.GetClosestHitBoxGroup = GetClosestHitBoxGroup
-
--- Reproduce the shot that caused the damage and read the hitgroup the engine
--- itself reported for that hitbox.  The impact point sits on the surface, so
--- the ray starts in front of it (towards the shooter) and passes through the
--- body.  A result is only trusted when it lands back on the same spot, which
--- filters out non-directional damage (blasts, falls, fire).
-local function TraceEntryHitGroup(target, pos, dir)
-	if not IsValid(target) or not pos or not dir then return end
-	if dir:LengthSqr() < 0.0001 then return end
-
-	dir = dir:GetNormalized()
-
-	local tr = util.TraceLine({
-		start = pos - dir * 32,
-		endpos = pos + dir * 32,
-		mask = MASK_SHOT,
-	})
-
-	if not tr.Hit or tr.Entity ~= target then return end
-	if tr.HitPos:DistToSqr(pos) > 14 * 14 then return end
-	if not tr.HitGroup or tr.HitGroup <= 0 then return end
-
-	return tr.HitGroup
-end
-hg.TraceEntryHitGroup = TraceEntryHitGroup
-
 local net, math, hg, IsValid = net, math, hg, IsValid
-
--- A carotid wound already emits its own persistent arterial stream on the
--- client. Sending the headshot squirt on top of it produced two columns for
--- an intact head. Amputated heads use the two stump fountains instead.
-local function HasCarotidWound(org)
-	for _, wound in ipairs((org and org.arterialwounds) or {}) do
-		if wound[7] == "arteria" then return true end
-	end
-	return false
-end
-
 local takeRagdollDamage
 hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	if dmgInfo:IsDamageType(DMG_DISSOLVE) then return end
@@ -708,7 +451,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	if not org then return end
 
-	if IsValid(attacker) and attacker:GetClass() == "npc_zombie" then
+	if dmgInfo:GetAttacker():GetClass() == "npc_zombie" then
 		--if not org then return end 
 		dmgInfo:SetDamageType( org and org.immobilization > 50 and DMG_BLAST or DMG_SLASH )
 		attacker.ImmobilizationMul = 2
@@ -741,41 +484,23 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	end--]]
 	
 	--if ent:IsNPC() and npcDmg[ent:GetClass()] then hg.NPCDamage(ent,dmgInfo,npcDmg[ent:GetClass()]) return end
-	-- Only redirect to a fake body when the player is actually faked/hidden.
-	-- A stale FakeRagdoll on a visible standing bot made every headshot get
-	-- forwarded to an invisible body while the visible bot took no damage.
-	if ent:IsPlayer() and IsValid(ent.FakeRagdoll)
-		and (ent:GetRenderMode() == RENDERMODE_NONE or ent:GetMoveType() == MOVETYPE_NOCLIP) then
-		local rag = ent.FakeRagdoll
-		if type(ent.organism) == "table" then rag.organism = ent.organism end
-		rag:TakeDamageInfo(dmgInfo)
-		return true
-	end
+	if ent:IsPlayer() and IsValid(ent.FakeRagdoll) then ent.FakeRagdoll:TakeDamageInfo(dmgInfo) return true end
 	
-	if dmgInfo:IsDamageType(DMG_CRUSH) and not dmgInfo:IsDamageType(DMG_FALL) then
+	if dmgInfo:IsDamageType(DMG_CRUSH) then
 		return true
 		--if ent:GetVelocity():Length() < 500 - math.min( ((IsValid(dmgInfo:GetAttacker():GetPhysicsObject()) and dmgInfo:GetAttacker():GetClass() == "prop_physics") and dmgInfo:GetAttacker():GetPhysicsObject():GetMass() + dmgInfo:GetAttacker():GetVelocity():Length()/2) or 0, 300) then return end
 	end
 
 	local dmgtype = dmgInfo:GetDamageType()
+	-- Accumulated head damage may only decapitate on a bullet/buckshot hit.
+	-- Ordinary punches and kicks must never pop the head by stacking damage.
+	local decapType = bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
 	
 	if org.godmode then return true end
 
 	local ply = (ent:IsPlayer() and ent) or hg.RagdollOwner(ent)
-	-- Some faked bodies are not linked through ply.FakeRagdoll (admin "take
-	-- over body", compatibility ragdolls). The player organism still knows its
-	-- real owner, so fall back to that instead of silently skipping health.
-	if not IsValid(ply) and IsValid(org.owner) and org.owner:IsPlayer() then
-		ply = org.owner
-	end
 
 	org.isPly = IsValid(ply)
-
-	-- Bryant Moreland (Cupcake Connoisseur) takes 1.2x less melee and bullet damage.
-	if IsValid(ply) and ply.Profession == "cupcake"
-	and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB) then
-		dmgInfo:ScaleDamage(1 / 1.2)
-	end
 
 	if ent == ply and IsValid(ply.FakeRagdoll) and dmgInfo:IsDamageType(DMG_BURN) then
 		return true
@@ -843,7 +568,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		shockMul = 0.1
 	end
 
-	if !dmgInfo:IsDamageType(DMG_BURN) and IsValid(org.owner) then
+	if !dmgInfo:IsDamageType(DMG_BURN) then
 		timer.Create("send_info_org"..org.owner:EntIndex(),0.01,1,function()
 			if !IsValid(org.owner) then return end
 
@@ -873,7 +598,6 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	local organs = hg.organism.GetHitBoxOrgans(ent:GetModel(), ent)
 	local boxs, pos, sphere = hg.organism.ShootMatrix(ent, organs)
 	local dmgPos = dmgInfo:GetDamagePosition()
-	local dmgPosRaw = dmgPos
 	local tr = util.QuickTrace(dmgPos, dir:GetNormalized() * 100)
 	if tr.Hit and tr.Entity == ent then
 		dmgPos = tr.HitPos
@@ -997,17 +721,11 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	end
 	
-	-- Prefer the physics bone actually nearest to the impact point.  The
-	-- directional trace below is only a fallback for single-physics-object
-	-- entities (standing players, props).
-	local bone = GetClosestPhysBone(ent, dmgPosRaw)
-	if bone == nil then
-		bone = tr.Entity == ent and tr.PhysicsBone
-	end
+	local bone = tr.Entity == ent and tr.PhysicsBone
 	if not bone then
-		local dirB = -(dmgPos - (ent:GetPos() + ent:OBBCenter())):GetNormalized()
-		local trB = util.QuickTrace(dmgPos, dirB * 100)
-		bone = trB.PhysicsBone
+		local dir = -(dmgPos - (ent:GetPos() + ent:OBBCenter())):GetNormalized()
+		local tr = util.QuickTrace(dmgPos, dir * 100)
+		bone = tr.PhysicsBone
 	end
 
 	-- if tracePoses then
@@ -1042,27 +760,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	local tr = util.QuickTrace(dmgPos, dirCool * 100)
 	local len = math.abs(dmgInfo:GetDamageForce():Length())
 
-	-- The actual hit bone is the most reliable source: the re-trace / closest
-	-- hitbox probes below can clip a different body part (e.g. legs folded next
-	-- to arms on a curled ragdoll), which let arm damage pile onto leg
-	-- hitgroups and blow legs off. Only fall back to them when the bone name
-	-- does not map (custom models).
-	local bonename
-	if bone then
-		local boneIndex = ent:TranslatePhysBoneToBone(bone)
-		if boneIndex and boneIndex >= 0 then
-			bonename = ent:GetBoneName(boneIndex)
-		end
-	end
-
-	-- The model's hitboxes are the authoritative source for the body part.
-	-- Prefer them over the physics-bone guess and the directional entry
-	-- trace: on a fake/curled ragdoll those can report a leg for a headshot,
-	-- which then amputated the leg.
-	local hitgroup = GetClosestHitBoxGroup(ent, dmgPosRaw, dirCool)
-		or bonetohitgroup[bonename]
-		or TraceEntryHitGroup(ent, dmgPosRaw, dirCool)
-		or 0
+	local bonename = ent:GetBoneName(ent:TranslatePhysBoneToBone(bone))
+	local hitgroup = bonetohitgroup[bonename] or 0
 	--print(dmg_before, 1)
 	--if ent:IsRagdoll() then
 		if RagdollForceBoneMul[hitgroup] then len = len * RagdollForceBoneMul[hitgroup] end
@@ -1074,107 +773,6 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			-- все уже привыкли
 		end
 	--end
-
-	-- hard-hit head gibs: spawn instantly on the hit (they used to go through
-	-- the delayed dmgstack timer, so bits popped out a second late)
-	if hitgroup == HITGROUP_HEAD and hg.SpawnHeadShotBits then
-		local headRag = ent:IsRagdoll() and ent or nil
-		if not IsValid(headRag) and IsValid(ply) then
-			headRag = ply:GetNWEntity("RagdollDeath", ply.FakeRagdoll)
-		end
-		if IsValid(headRag) and not headRag.headexploded
-			and (bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
-				or (bit.band(dmgtype, DMG_CLUB + DMG_SLASH) > 0 and (dmg or 0) >= 15)) then
-			hg.SpawnHeadShotBits(headRag, dirCool, dmgPos)
-		end
-	end
-
-	-- Every bullet headshot throws a visible blood cloud, not just a random
-	-- 25% of them. Do it on the impact tick so rapid headshots do not depend on
-	-- the coalescing damage-stack timer. The tiny 0.05s guard only merges
-	-- pellets from the same shotgun blast.
-	if hitgroup == HITGROUP_HEAD and bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
-		and IsValid(ent)
-		and not ent.headexploded
-		and not (ent.organism and ent.organism.headamputated)
-		and (ent.hgLastBulletHeadSquirt or 0) <= CurTime() then
-		local headBone = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
-		local headMat = headBone and headBone >= 0 and ent:GetBoneMatrix(headBone)
-		if headMat then
-			local squirtDir = dirCool
-			if squirtDir:LengthSqr() < 0.0001 then squirtDir = ent:GetForward() end
-			ent.hgLastBulletHeadSquirt = CurTime() + 0.01
-
-			-- If this same hit opened the carotid, the arterial wound loop is
-			-- already the one stream; do not add a second headshot stream.
-			local hasHeadArtery = HasCarotidWound(ent.organism) or HasCarotidWound(org)
-			if not hasHeadArtery then
-				net.Start("bloodsquirt")
-					net.WriteEntity(ent)
-					net.WriteString("ValveBiped.Bip01_Head1")
-					net.WriteMatrix(headMat)
-					net.WriteVector(dmgPos + squirtDir * 2)
-					net.WriteVector(-squirtDir * 2)
-				net.Broadcast()
-			end
-
-			-- The cloud is independent of the arterial stream. Headshot clouds
-			-- were disappearing whenever the carotid happened to open on the
-			-- same bullet; always give the impact a small red burst.
-			net.Start("hg_bloodimpact")
-				net.WriteVector(dmgPos)
-				net.WriteVector(-squirtDir * 0.8 + Vector(0, 0, 0.6))
-				net.WriteFloat(1.2)
-				net.WriteInt(2, 8)
-			net.Broadcast()
-
-			-- First cloud = skull opened. Later headshots may throw meat bits;
-			-- the carotid also only becomes pierceable from this point on.
-			ent.hgHeadClouded = true
-			local headOrg = ent.organism
-			if headOrg then headOrg.headOpened = true end
-			if IsValid(ply) and ply.organism and ply.organism ~= headOrg then
-				ply.organism.headOpened = true
-			end
-
-			-- A standing victim's meat bits are spawned on the death ragdoll,
-			-- which is a different entity/organism for the first tick.
-			local cloudRag = ent:IsRagdoll() and ent or nil
-			if not IsValid(cloudRag) and IsValid(ply) then
-				cloudRag = ply:GetNWEntity("RagdollDeath", ply.FakeRagdoll)
-			end
-			if IsValid(cloudRag) then
-				cloudRag.hgHeadClouded = true
-				if cloudRag.organism then cloudRag.organism.headOpened = true end
-			end
-
-			-- One stream only for an intact head. The two-stream stump is
-			-- created by the amputation fountains in gib/init_sv.lua; sending
-			-- the exit-hole stream here too made every non-amputated head
-			-- wound spray two columns at once.
-			-- (The impact stream above is the single stream.)
-		end
-	end
-
-	-- bone-crunch + flesh impact sound on melee head hits (the skull organ
-	-- sounds only fire once the skull fully breaks, so normal hits were silent)
-	if hitgroup == HITGROUP_HEAD and bit.band(dmgtype, DMG_CLUB + DMG_SLASH) > 0 then
-		sound.Play("bones/bone" .. math.random(8) .. ".mp3", dmgPos, 75, math.random(95, 105), 1)
-		sound.Play("flesh" .. math.random(1, 10) .. ".wav", dmgPos, 70, math.random(95, 120), 1)
-
-		-- heavy melee weapons take the head clean off on a heavy hit, right on
-		-- impact: the check used to sit in the delayed dmgstack timer, so the
-		-- head only exploded about a second after the hit
-		if (dmg or 0) >= 15 and not org.headamputated then
-			local wep = IsValid(att) and att:IsPlayer() and att:GetActiveWeapon() or nil
-
-			if IsValid(wep) and (wep.Base == "weapon_melee" or wep.ismelee2)
-				and (wep.TwoHanded or (wep.weight or 0) >= 1.4)
-				and math.random(10) == 1 then
-				hg.ExplodeHead(ent, dirCool)
-			end
-		end
-	end
 
 	if inputHole and #inputHole > 0 and dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT) then
 		ent.bloodamt2 = ent.bloodamt2 or 0
@@ -1196,15 +794,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	--print(dmg_before, 2)
 	local dmgBlood, dmgHurt, instaPain, immobilization = hg.organism.DamageTypeAffliction(dmg_before / 12, dmgInfo, ent, org)
-
-	-- Arm cuts bleed, but a knife slash across the wrist should not leave the
-	-- same wound severity as a deep torso cut. The old 12x slash blood made one
-	-- forearm cut drain a player before they could bandage it.
-	if dmgInfo:IsDamageType(DMG_SLASH)
-		and (hitgroup == HITGROUP_LEFTARM or hitgroup == HITGROUP_RIGHTARM) then
-		dmgBlood = dmgBlood * 0.55
-	end
-
+	
 	local hitbody = #inputHole > 0 or not dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT)
 	
 	--if hitbody then
@@ -1215,15 +805,15 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		attacker.harm = attacker.harm + bleed_add / 50
 		local hurt_add = dmgHurt * 0.5 * hurtMul
 		org.hurtadd = org.hurtadd + hurt_add
-		local painadd = dmgHurt * painMul * 2.5
+		local painadd = dmgHurt * painMul * 1.5
 		local instantPainMul = 0.2
+		local instant_pain = (instantPainMul or 0) * painadd
+		local slow_pain = (1 - (instantPainMul or 0)) * painadd
+		
 		local instant_pain = instantPainMul * painadd
 		local slow_pain = (1 - instantPainMul) * painadd
 		org.painadd = org.painadd + slow_pain
-		-- Part of the pain is felt on impact (sharp "ouch" + hit flash); the rest
-		-- builds up over the next moments. Without this the whole pain value
-		-- ramped in at 20/s and never produced an impact spike on the client.
-		org.avgpain = math.min(org.avgpain + instant_pain, 150)
+		//org.avgpain = org.avgpain + instant_pain
 		org.shock = math.min(org.shock + instaPain * shockMul * 4.5 * math.Clamp(pen / 5,1,2), 70)
 		org.immobilization = math.min(org.immobilization + immobilization * immobilizationMul, 30)
 		org.lasthit = CurTime()
@@ -1267,13 +857,19 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			--org.stomach = math.min(org.stomach + math.Rand(0.0005,0.0008),1) 
 			//org.trachea = math.min(org.trachea + smallRand, 1)
 		end
-		-- Health is applied once near the end of the hook for every player.
-		-- The old superfighter-only branch here used to be the only health
-		-- subtraction in the whole system, so ordinary players never lost HP.
+	else
+		local sfd = org.fakePlayer and ent or ply
+		if not IsValid(sfd) then return true end
+		if sfd:Health() < 0 then
+			sfd:Kill() 
+			return true -- кодинг это просто :fumo_bounce:
+		else
+			sfd:SetHealth(sfd:Health()-dmg_before * .15)
+		end
 	end
 	--end
 	
-	if not org.otrub and org.adrenalineAdd >= 0 and IsValid(org.owner) then// and dmgInfo:IsDamageType(DMG_BULLET + DMG_BLAST + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB + DMG_BURN) then
+	if not org.otrub and org.adrenalineAdd >= 0 then// and dmgInfo:IsDamageType(DMG_BULLET + DMG_BLAST + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB + DMG_BURN) then
 		org.owner:AddNaturalAdrenaline(instaPain * 0.75 * (dmgInfo:IsDamageType(DMG_BLAST) and 4 or 1) * (dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT) and 4 or 1))
 	end
 	
@@ -1289,38 +885,12 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		hook_Run("PreHomigradDamageBulletBleedAdd", org.fakePlayer and ent or ply, org, dmgInfo, hitgroup, attacker.harm, hitBoxs, inputHole, hook_info)
 		
 		if(!hook_info.restricted)then
-			-- A weapon stab always leaves a bleeding wound. A hard head hit
-			-- with a weapon does too, even for blunt damage types that would
-			-- normally produce no bleeding at all.
-			local hardHead = hitgroup == HITGROUP_HEAD
-				and (tonumber(dmgInfo:GetDamage()) or 0) >= 12
-				and dmgInfo:IsDamageType(DMG_SLASH + DMG_CLUB + DMG_BULLET + DMG_BUCKSHOT)
-			local stabbing = dmgInfo:IsDamageType(DMG_SLASH)
-			if stabbing or hardHead then
-				hook_info.bleed = math.max(tonumber(hook_info.bleed) or 0, hardHead and 10 or 6)
-			end
-			if stabbing and (hitgroup == HITGROUP_LEFTARM or hitgroup == HITGROUP_RIGHTARM) then
-				hook_info.bleed = math.min(hook_info.bleed, 14)
-			end
-
-			local woundBone = bone
-			if hitgroup == HITGROUP_HEAD then
-				local hb = ent:LookupBone("ValveBiped.Bip01_Head1")
-				local hp = hb and ent:TranslateBoneToPhysBone(hb)
-				if hp and hp >= 0 then woundBone = hp end
-			end
-
-			hg.organism.AddWound(ent, tr, woundBone or -1, dmgInfo, dmgPos, hook_info.bleed, inputHole, outputHole)
-
-			-- Body-material blood decals are intentionally disabled here: the
-			-- detail-render-target material turned player/ragdoll materials
-			-- black on death. The wound above still bleeds and spawns blood
-			-- particles; weapons keep their own (fixed) decal path.
+			hg.organism.AddWound(ent, tr, bone, dmgInfo, dmgPos, hook_info.bleed, inputHole, outputHole)
 		end
 	end
 	
 	if ply or org.fakePlayer then
-		hook_Run("HomigradDamage", org.fakePlayer and ent or ply, dmgInfo, hitgroup, ent, attacker.harm, hitBoxs, inputHole)
+		hook_Run("HomigradDamage", org.fakePlayer and ent or ply, dmgInfo, bonetohitgroup[bonename], ent, attacker.harm, hitBoxs, inputHole)
 	end
 	
 	attacker.harm = 0
@@ -1339,29 +909,20 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				end
 			end
 			
-			if bone then
-				hg.AddForceRag(ply, bone, force * 0.5, 0.5)
+			hg.AddForceRag(ply, bone, force * 0.5, 0.5)
 
-				local forceRag = ply.AddForceRag[bone]
-				if forceRag and forceRag[2] and forceRag[2]:Length() > 4500 then //по-моему какие-то большие значения, не?
-					if forceRag[2]:Length() > 7000 then
-						hg.StunPlayer(ply, 0.5)
-						hg.LightStunPlayer(ply, 2)
-					else
-						hg.LightStunPlayer(ply, 2)
-					end
+			if ply.AddForceRag[bone][2] and ply.AddForceRag[bone][2]:Length() > 4500 then //по-моему какие-то большие значения, не?
+				if ply.AddForceRag[bone][2]:Length() > 7000 then
+					hg.StunPlayer(ply, 0.5)
+					hg.LightStunPlayer(ply, 2)
+				else
+					hg.LightStunPlayer(ply, 2)
 				end
 			end
 		end
 		
 		if ent:IsRagdoll() then
-			-- `bone` can come from a fallback trace against a different entity,
-			-- so it is not guaranteed to be a valid physics-object index for
-			-- this ragdoll. Guard it instead of indexing a nil physics object.
-			local phys = ent:GetPhysicsObjectNum(bone or 0)
-			if IsValid(phys) then
-				phys:ApplyForceCenter(force * 1)
-			end
+			ent:GetPhysicsObjectNum(bone or 0):ApplyForceCenter(force * 1)
 		end
 	end
 
@@ -1388,13 +949,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	org.dmgstack[hitgroup][2] = CurTime()
 	org.dmgstack[hitgroup][3] = (org.dmgstack[hitgroup][3] or 0) + damageStack / 500
 
-	local mat
-	if bone then
-		local boneIndex = ent:TranslatePhysBoneToBone(bone)
-		if boneIndex and boneIndex >= 0 then
-			mat = ent:GetBoneMatrix(boneIndex)
-		end
-	end
+	local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(bone))
 	local hitgroup_max = 100--hitgroup == HITGROUP_HEAD and 150 or 30
 	local instant = org.dmgstack[hitgroup][1] > hitgroup_max
 	--print(damageStack, org.dmgstack[hitgroup][1], org.dmgstack[hitgroup][3])
@@ -1434,51 +989,6 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				end
 			end
 
-			-- (the heavy-melee head gib runs instantly on the hit now, so the
-			-- old delayed decapitation check here is gone)
-
-			-- Head blood cloud. This used to live after the standing-victim
-			-- decap retry below, which returns early, so a standing player
-			-- never got the cloud on a melee head hit.
-			local squirtEnt = IsValid(rag) and rag or (IsValid(ent) and ent)
-			local bulletHead = bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
-			if IsValid(squirtEnt) and not bulletHead and not squirtEnt.bloodsquirted and not squirtEnt.headexploded
-				and hitgroup == HITGROUP_HEAD
-				and bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT + DMG_CLUB + DMG_SLASH) > 0 then
-				local meleeHead = bit.band(dmgtype, DMG_CLUB + DMG_SLASH) > 0
-				if (meleeHead or math.random(4) == 1) and (org.pulse or 0) > 30 then
-					local sqBoneName, sqMat = bonename, mat
-					if squirtEnt.LookupBone then
-						local hb = squirtEnt:LookupBone("ValveBiped.Bip01_Head1")
-						if hb then
-							sqBoneName = "ValveBiped.Bip01_Head1"
-							sqMat = squirtEnt:GetBoneMatrix(hb)
-						end
-					end
-					if sqBoneName and sqMat then
-						squirtEnt.bloodsquirted = true
-
-						-- If the carotid is already open, its arterial loop is
-						-- the one stream for an intact head; the amputation
-						-- fountains remain the two-stream case.
-						local hasHeadArtery = HasCarotidWound(squirtEnt.organism) or HasCarotidWound(org)
-						if not hasHeadArtery then
-							net.Start("bloodsquirt")
-								net.WriteEntity(squirtEnt)
-								net.WriteString(sqBoneName)
-								net.WriteMatrix(sqMat)
-								net.WriteVector(dmgPos + dirCool * 2)
-								net.WriteVector(-dirCool * 2)
-							net.Broadcast()
-						end
-
-						squirtEnt.hgHeadClouded = true
-						local sOrg = squirtEnt.organism or org
-						if sOrg then sOrg.headOpened = true end
-					end
-				end
-			end
-
 			if !IsValid(rag) then
 				org.dmgstack[hitgroup][1] = nil
 				org.dmgstack[hitgroup][2] = nil
@@ -1486,68 +996,57 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				return
 			end
 
-			if IsValid(ply) and ply:Alive() and not IsValid(ply.FakeRagdoll) then
-				-- Standing victim: this check fires 0.01s after impact, which
-				-- can be before the killing blow has processed the death. The
-				-- old code discarded the stack here, so shots hard enough to
-				-- amputate never decapitated. Give the death up to a second
-				-- instead; the stack keeps accumulating meanwhile. A faking
-				-- (downed) victim falls through: the body is already a
-				-- ragdoll, and a hard head hit should take the head off
-				-- (ExplodeHead kills the player).
-				local function decapRetry(left)
-					if not org.dmgstack or not org.dmgstack[hitgroup] or not org.dmgstack[hitgroup][1] then return end
-					if not IsValid(ply) or not ply:Alive() then
-						-- Re-resolve the current corpse: after the death a new
-						-- organism (with its own stack and timers) owns the
-						-- ragdoll, so a decap already run from that side must
-						-- not be repeated here.
-						local curRag = ent
-						if IsValid(ply) and IsValid(ply:GetNWEntity("RagdollDeath", NULL)) then
-							curRag = ply:GetNWEntity("RagdollDeath", NULL)
-						end
-						if org.dmgstack[hitgroup][1] > hitgroup_max and hitgroup == HITGROUP_HEAD and not org.headamputated
-							and not (IsValid(curRag) and curRag.headexploded) then
-							hg.ExplodeHead(ent, dirCool)
-						end
-						org.dmgstack[hitgroup][1] = nil
-						org.dmgstack[hitgroup][2] = nil
-						if IsValid(org.owner) then org.owner.fullsend = true end
-						if hg.send_bareinfo then hg.send_bareinfo(org) end
-					elseif left > 0 then
-						timer.Simple(0.25, function() decapRetry(left - 1) end)
-					else
-						org.dmgstack[hitgroup][1] = nil
-						org.dmgstack[hitgroup][2] = nil
-						if IsValid(org.owner) then org.owner.fullsend = true end
-						if hg.send_bareinfo then hg.send_bareinfo(org) end
-					end
-				end
-				decapRetry(4) -- checks at ~0, 0.25, 0.5, 0.75, 1.0s while the death settles
+			if IsValid(ply) and ply:Alive() then
+				org.dmgstack[hitgroup][1] = nil
+				org.dmgstack[hitgroup][2] = nil
+
 				return
 			end
 
 			should = org.dmgstack[hitgroup][1] > hitgroup_max
 			--print(rag, should, hitgroup == HITGROUP_HEAD, bonename, hitgroup, HITGROUP_HEAD)
-			if should and hitgroup == HITGROUP_HEAD and not org.headamputated then
-				hg.ExplodeHead(ent, dirCool)
+			if should and hitgroup == HITGROUP_HEAD and decapType then
+				hg.ExplodeHead(ent)
 
 				org.dmgstack[hitgroup][1] = nil
 				org.dmgstack[hitgroup][2] = nil
 			end
 			
-			-- The head blood cloud is handled above, before the standing-victim
-			-- early return.
+			if IsValid(rag) then
+				-- First bullet headshot opens the skull; the carotid becomes
+				-- pierceable only after this point.
+				rag.hgHeadClouded = true
+				if rag.organism then rag.organism.headOpened = true end
+				if IsValid(ply) and ply.organism then ply.organism.headOpened = true end
+
+				if !rag.bloodsquirted and !rag.headexploded and (hitgroup == HITGROUP_HEAD) and (bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0) and math.random(4) == 1 and org.pulse > 30 then
+					rag.bloodsquirted = true
+
+					net.Start("bloodsquirt")
+					net.WriteEntity(rag)
+					net.WriteString(bonename)
+					net.WriteMatrix(mat)
+					net.WriteVector(dmgPos + dirCool * 2)
+					net.WriteVector(-dirCool * 2)
+					net.Broadcast()
+
+					if outputHole and #outputHole > 0 then
+						net.Start("bloodsquirt")
+						net.WriteEntity(rag)
+						net.WriteString(bonename)
+						net.WriteMatrix(mat)
+						net.WriteVector(outputHole[1] - dirCool * 2)
+						net.WriteVector(dirCool * 2)
+						net.Broadcast()
+					end
+				end
+			end
 
 			org.dmgstack[hitgroup][1] = nil
 			org.dmgstack[hitgroup][2] = nil
 
-			if IsValid(org.owner) then
-				org.owner.fullsend = true
-			end
-			if hg.send_bareinfo then
-				hg.send_bareinfo(org)
-			end
+			org.owner.fullsend = true
+			hg.send_bareinfo(org)
 		end)
 	end)
 
@@ -1608,10 +1107,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	end
 	
 	if ply and !ply:GetNetVar("headcrab") and (ply.PlayerClassName != "Gordon" or ply.armors.head != "gordon_helmet") and ply.PlayerClassName ~= "headcrabzombie" then
-		local attackerEnt = dmgInfo:GetAttacker()
-		local class = IsValid(attackerEnt) and attackerEnt:GetClass() or ""
+		local class = dmgInfo:GetAttacker():GetClass()
 
-		if IsValid(attackerEnt) and attackerEnt:IsNPC() and headcrabs[class] then
+		if dmgInfo:GetAttacker():IsNPC() and headcrabs[class] then
 			local armors = ply:GetNetVar("Armor",{})
 			local isHelm = armors["head"] and !hg.armor["head"][armors["head"]].nodrop
 			local isMask = armors["face"] and !hg.armor["face"][armors["face"]].nodrop
@@ -1627,39 +1125,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 			ply:AddHeadcrab(headcrabsmodels[class])
 			
-			attackerEnt:Remove()
-		end
-	end
-
-	-- Unified health damage for every player, fake or standing. The old
-	-- system blocked engine damage with `return !ent:IsNPC()` and only
-	-- subtracted HP for superfighters, so a shot into a faked body had no
-	-- owner HP behind it and ordinary players looked bullet-proof. Use the
-	-- same hitgroup-scaled `dmg_before` the organ system uses, apply it once,
-	-- then block the engine copy.
-	if IsValid(ply) and ply:IsPlayer() and ply:Alive() and not org.godmode then
-		-- Scale by the hitgroup: a wrist/leg hit must not deal the same raw
-		-- damage as a headshot (this is what made a wrist shot instantly kill
-		-- bots while a headshot only faked them).
-		local healthDamage = (dmg_before or 0) * (RagdollDamageBoneMul[hitgroup] or 1)
-		if dmgInfo:IsDamageType(DMG_BURN) then
-			healthDamage = healthDamage * 0.08
-		end
-		-- A sanity cap, not a balance value: placeholder 1000-damage triggers
-		-- should still kill, but a typo cannot overflow into weirdness.
-		healthDamage = math.Clamp(healthDamage, 0, 250)
-
-		if healthDamage > 0 then
-			local newHealth = ply:Health() - healthDamage
-			ply:SetHealth(math.max(newHealth, 0))
-			if newHealth <= 0 then
-				timer.Simple(0, function()
-					if IsValid(ply) and ply:Alive() then
-						org.alive = false
-						ply:Kill()
-					end
-				end)
-			end
+			dmgInfo:GetAttacker():Remove()
 		end
 	end
 
@@ -1911,21 +1377,6 @@ local bleedSurfaces = { -- https://developer.valvesoftware.com/wiki/Material_sur
 }
 
 local function velocityDamage(ent, data)
-	if not IsValid(ent) then return end
-	if ent.hgPoopSeizure then return end
-	-- The getup animator drives the ragdoll through world collisions. Those
-	-- contacts are animation noise, not an attack; letting them run through the
-	-- crush/leg system amputated limbs during the getup.
-	if IsValid(ent.AnimModule) then return end
-	local getupOwner = hg.RagdollOwner and hg.RagdollOwner(ent) or nil
-	if IsValid(getupOwner) then
-		if IsValid(getupOwner.GetupAnim)
-			or getupOwner.GetupRaising
-			or (getupOwner.GetupKnockdownUntil or 0) > CurTime() then
-			return
-		end
-	end
-
 	local speed = (data.OurOldVelocity - data.TheirOldVelocity):Length()
 	if speed < 350 then return end
 	if data.HitEntity.Throwable then return end
@@ -2022,32 +1473,28 @@ local function velocityDamage(ent, data)
 			org.internalBleed = org.internalBleed + (dmg * 2.5) 
 		end
 
-		if IsValid(org.owner) then
-			org.owner:AddNaturalAdrenaline( math.min( dmg * 0.5, 4) )
-		end
+		org.owner:AddNaturalAdrenaline( math.min( dmg * 0.5, 4) )
 
 		if hitgroup == HITGROUP_HEAD then
-			local hadhelmet = IsValid(org.owner) and org.owner.armors and org.owner.armors["head"] != nil
+			local hadhelmet = org.owner.armors and org.owner.armors["head"] != nil
 			
 			hg.organism.input_list.skull(org, bone, dmg * 6 * (hadhelmet and 0.2 or 1), dmgInfo)
 			
 			org.consciousness = math.Approach(org.consciousness, 0, dmg * 20 * (hadhelmet and 0.2 or 1))
+			
+			local neck_not_broken = org.spine3 < 0.8
 			
 			//if dmg > 0.5 then
 				hg.organism.input_list.spine3(org, bone, dmg * (math.random(4) == 1 and 1 or 0) * 3 * (hadhelmet and 0.5 or 1), dmgInfo)
 			//end
 			if dmg * 10 > 0.5 and !hadhelmet then
 				org.otrub = true
-				org.needotrub = true
-				-- Guaranteed unconscious window: the module flags are reset
-				-- at the start of every organism tick, so a one-tick true was
-				-- immediately overwritten and the victim stood back up.
-				org.unconUntil = math.max(org.unconUntil or 0,
-					CurTime() + math.Clamp(5 + dmg, 5, 15))
 				org.shock = org.shock + 10
 			end
 
-			-- neck snapping removed: head damage no longer force-breaks the neck
+			if neck_not_broken and org.spine3 >= 0.8 then
+				hg.BreakNeck(ent)
+			end
 		end
 	else
 		local sfd = org.fakePlayer and ent or ply
@@ -2103,17 +1550,34 @@ local function velocityDamage(ent, data)
 	//end
 end
 
--- DISABLED: neck snapping removed on request (it fired on arm damage too and
--- corrupted unrelated heads/necks). This is the single entry point used by
--- natural spine breaks, the homicide neck-break ability, the look-angle
--- anticheat and the admin tools, so neutralising it here removes all of them.
---
--- NOTE: in Lua a `return` must be the last statement in a block, so the old
--- body cannot stay after it. Keeping it here made this whole chunk fail to
--- compile, which left hg.organism.fake_spine*/input_list nil and broke the
--- fake system. The body is intentionally gone.
 function hg.BreakNeck(ent)
-	return
+	if !IsValid(ent) then return end
+
+	local ply = ent:IsRagdoll() and hg.RagdollOwner(ent) or ent
+	if ply:Alive() then ply:Kill() end
+
+	ent.organism.spine3 = 1
+	ent:EmitSound("neck_snap_01.wav", 60, 100, 1, CHAN_AUTO)
+	
+	timer.Simple(0.1, function()
+		local ent = ent:IsRagdoll() and ent or ent:GetNWEntity("RagdollDeath")
+
+		if IsValid(ent) then
+			ent:RemoveInternalConstraint(ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Head1")))
+
+			local spine = ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Spine2"))
+			local head = ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Head1"))
+
+			local pspine = ent:GetPhysicsObjectNum(spine)
+			local phead = ent:GetPhysicsObjectNum(head)
+
+			local lpos, lang = WorldToLocal(phead:GetPos() + phead:GetAngles():Forward() * -2 + phead:GetAngles():Up() * -1.5, angle_zero, pspine:GetPos(), pspine:GetAngles())
+			
+			phead:SetPos(pspine:GetPos() + pspine:GetAngles():Forward() * 12.9 + pspine:GetAngles():Right() * -1)
+
+			local cons = constraint.AdvBallsocket(ent, ent, spine, head, lpos, nil, 0, 0, -55, -90, -50, 55, 35, 50, 0, 0, 0, 0, 0)
+		end
+	end)
 end
 
 hook.Add("OnAmputateLimb", "amputate_cuffs", function(org, ent, limb)
@@ -2180,7 +1644,6 @@ hook.Add("Player Spawn", "huyhuyhuy22", function(ply)
 
 	ply.wounds = {}
 	ply.arterialwounds = {}
-	ply.IntestinesGibbed = nil -- reset disembowel flag on respawn
 end)
 
 hook.Add("Player Getup", "huyhhgss", function(ply)
@@ -2222,9 +1685,6 @@ end)
 function hg.VehicleHitFunc(ent, tr, bullet, details)
 	local maxdmg = 0
 	local penetration = true
-	-- The CSS-bullet path can invoke the hit callback without the optional
-	-- bullet info table; never index it blindly.
-	if not bullet then bullet = { Penetration = 1 } end
 
 	for i, detail in pairs(details) do
 		local lpos, lang, mins, maxs = detail.lpos, detail.lang, detail.mins, detail.maxs
@@ -2237,7 +1697,7 @@ function hg.VehicleHitFunc(ent, tr, bullet, details)
 
 		local pos, ang = LocalToWorld(lpos, lang, ent:GetPos(), ent:GetAngles())
 
-		local hitpos, hitnormal, frac = util.IntersectRayWithOBB(tr.HitPos, tr.HitPos + tr.Normal * 1000, pos, ang, mins, maxs)
+		local hitpos, hitnormal, frac = util.IntersectRayWithOBB(tr.HitPos, tr.Normal * 1000, pos, ang, mins, maxs)
 		
 		debugoverlay.BoxAngles(pos, mins, maxs, ang, 1, color_white)
 		debugoverlay.Line(tr.HitPos, tr.HitPos + tr.Normal * 1000, 1, color_white, true)

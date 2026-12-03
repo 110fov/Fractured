@@ -4,9 +4,6 @@ local delta = 0
 local color_red = Color(255, 0, 0)
 
 hook.Add("HG.InputMouseApply", "ChangeZoom", function(tbl)
-	-- Round grace: the scroll wheel stays dead for the first seconds of a round.
-	if hg.RoundGrace and hg.RoundGrace() then return end
-
 	local ply = LocalPlayer()
 
 	delta = Lerp(FrameTime() * 5, delta, 0)

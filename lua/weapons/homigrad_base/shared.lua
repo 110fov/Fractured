@@ -1374,7 +1374,7 @@ function SWEP:CoreStep()
 					dmgInfo:SetDamage(15 * (owner.organism.superfighter and 5 or 1))
                     dmgInfo:SetDamageType((ent:GetClass() == "func_breakable_surf") and DMG_SLASH or DMG_CLUB)
 					dmgInfo:SetAttacker(owner)
-					dmgInfo:SetInflictor(IsValid(owner:GetWeapon("weapon_hands_sh")) and owner:GetWeapon("weapon_hands_sh") or owner)
+					dmgInfo:SetInflictor(owner:GetWeapon("weapon_hands_sh"))
 					dmgInfo:SetDamagePosition(tr.HitPos - tr.Normal * 5)
 					dmgInfo:SetDamageForce(tr.Normal * 55)
 
