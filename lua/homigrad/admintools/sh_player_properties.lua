@@ -167,6 +167,43 @@ properties.Add( "reset_org", {
 	end 
 } )
 
+properties.Add( "sniper_headshot", {
+	MenuLabel = "Sniper Shot", -- Fire the Waco Siege sniper shot at the target head
+	Order = 5.5, -- After Reset organism, before Freeze
+	MenuIcon = "icon16/bullet_go.png", -- The icon to display next to the property
+
+	Filter = check,
+	Action = function( self, ent ) -- The action to perform upon using the property ( Clientside )
+		Derma_Query(
+			"Are you sure?",
+			"Sniper shot",
+			"Fire",
+			function()
+				self:MsgStart()
+					net.WriteEntity( ent )
+				self:MsgEnd()
+			end,
+			"Cancel"
+		)
+	end,
+	Receive = function( self, length, ply ) -- The action to perform upon using the property ( Serverside )
+		local ent = net.ReadEntity()
+
+		if ( !self:Filter( ent, ply ) ) then return end
+		ent = hg.RagdollOwner( ent ) or ent
+
+		local name = IsValid(ent) and ent:IsPlayer() and ent:Nick() or "target"
+
+		if hg.FunBan and isfunction(hg.FunBan.SniperHeadshot) then
+			hg.FunBan.SniperHeadshot( ent )
+		elseif IsValid(ent) and ent:IsPlayer() then
+			ent:Kill()
+		end
+
+		print(tostring(ply:Nick() or ply) .. " sniped " .. tostring(name))
+	end
+} )
+
 properties.Add( "freeze", {
 	MenuLabel = "Freeze", -- Name to display on the context menu
 	Order = 6, -- The order to display this property relative to other properties
