@@ -119,6 +119,25 @@ function hg.CancelGetup(ply)
 	ClearGetup(ply)
 end
 
+-- Anything that hits, grabs or shoves a rising body puts it back on the floor
+-- and keeps the player from instantly restarting the getup.
+function hg.KnockdownGetup(ply, seconds)
+	if not IsValid(ply) or not ply:IsPlayer() then return false end
+	if not (IsValid(ply.GetupAnim) or ply.GetupRaising
+		or (ply.GetNWFloat and ply:GetNWFloat("InGetup", 0) > CurTime())) then
+		return false
+	end
+
+	ply.GetupKnockdownUntil = CurTime() + (seconds or 2.5)
+	hg.CancelGetup(ply)
+
+	-- The animator normally leaves the fake ragdoll in place. If it had already
+	-- handed control back, fake the player so they are on the floor, not standing.
+	if not IsValid(ply.FakeRagdoll) and hg.Fake then hg.Fake(ply) end
+
+	return true
+end
+
 -- Final handoff after the clip reaches its last frame. Forced FakeUp avoids
 -- the normal "cancel because an animation is playing" check.
 local function ForceStand(ply)
@@ -512,6 +531,11 @@ function hg.PlayFallAnim(ply, direction)
 end
 
 function hg.PlayGetupAnim(ply, noRaise, forced)
+	if not forced and (ply.GetupKnockdownUntil or 0) > CurTime() then
+		DebugPrint("knocked down, getup blocked")
+		return false
+	end
+
 	local rag = ply.FakeRagdoll
 	if not IsValid(rag) then DebugPrint("no ragdoll") return false end
 	if IsValid(rag.AnimModule) and not IsValid(ply.GetupAnim) then

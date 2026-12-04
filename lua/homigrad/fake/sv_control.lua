@@ -220,7 +220,11 @@ local function OnGrabWeld(ply, target, physBone, cons)
 	local owner = hg.RagdollOwner and hg.RagdollOwner(target)
 	if not IsValid(owner) then return end
 	if IsValid(owner.GetupAnim) or (owner.GetNWFloat and owner:GetNWFloat("InGetup", 0) > CurTime()) then
-		if hg.CancelGetup then hg.CancelGetup(owner) end
+		if hg.KnockdownGetup then
+			hg.KnockdownGetup(owner)
+		elseif hg.CancelGetup then
+			hg.CancelGetup(owner)
+		end
 	end
 end
 

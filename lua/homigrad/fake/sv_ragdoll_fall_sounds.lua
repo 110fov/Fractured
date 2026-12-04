@@ -54,11 +54,37 @@ timer.Create("hg_ragdoll_surface_silence", 1, 0, function()
 	end
 end)
 
+-- Diagnostic switch: prints every sound this hook blocks, so an unknown loud
+-- loop can be named from the console instead of guessed at.
+local cvSoundDebug = ConVarExists("hg_ragdoll_sound_debug") and GetConVar("hg_ragdoll_sound_debug")
+	or CreateConVar("hg_ragdoll_sound_debug", "0", FCVAR_ARCHIVE,
+		"Print ragdoll sound events that get blocked", 0, 1)
+
+local function NearRagdoll(pos)
+	if not isvector(pos) then return false end
+
+	for _, rag in ipairs(ents.FindInSphere(pos, 90)) do
+		if IsRagdoll(rag) then return true end
+	end
+
+	return false
+end
+
+local lastBlockedPrint = {}
+
 hook.Add("EntityEmitSound", "hg_block_ragdoll_impact_sounds", function(data)
 	local ent = data.Entity
-	if not IsRagdoll(ent) then return end
-
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
+
+	-- Engine physics audio can arrive with the world as the emitter when a body
+	-- wedges on the floor. Treat those as ragdoll audio when they start next to
+	-- a body, so they are blocked like the body's own.
+	local nearWorldPhysics = not IsRagdoll(ent)
+		and snd:find("physics/", 1, true)
+		and (not IsValid(ent) or ent:IsWorld())
+		and NearRagdoll(data.Pos)
+
+	if not IsRagdoll(ent) and not nearWorldPhysics then return end
 
 	-- All engine physics audio on ragdolls is blocked, including the surface
 	-- scrape loops. They can get stuck looping forever when a body wedges on

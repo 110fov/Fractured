@@ -69,8 +69,13 @@ local function GetFistsWeapon(ply)
 	end
 end
 
-local function FistsModel(ply)
+local function FistsModel(ply, action)
 	local wep = GetFistsWeapon(ply)
+
+	-- weapon_hands_sh plays punches from c_arms (added fists animations) and the shove from its original model
+	if IsValid(wep) and wep.GetAnimModelFor and ply.PlayerClassName ~= "furry" then
+		return wep:GetAnimModelFor(action == ACT_PUSH and "Shove" or "Idle")
+	end
 
 	if IsValid(wep) then
 		local wm = wep.GetWM and wep:GetWM()
@@ -337,7 +342,7 @@ local function ApplyFakeFists(ent, ply, st)
 	-- are using. weapon_hg_coolhands (meleecity fists) uses attack_quick_1/2;
 	-- the older v1/tfa fists use fists_left/right/uppercut. Pick whichever the
 	-- loaded model actually has.
-	local mdlpath = FistsModel(ply)
+	local mdlpath = FistsModel(ply, (st.pushUntil or 0) > CurTime() and ACT_PUSH or st.action)
 	if IsValid(st.mdl) and st.mdl:GetModel() ~= mdlpath then st.mdl:Remove() end
 
 	if not IsValid(st.mdl) then

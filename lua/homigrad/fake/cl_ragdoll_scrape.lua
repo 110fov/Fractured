@@ -17,11 +17,30 @@ end
 -- explode with a loud thud the instant it touches the floor. All ragdoll
 -- physics/impact audio is swallowed on the client as well as the server.
 -- Scrape loops are the only ragdoll floor audio kept.
+-- Engine scrape loops can arrive with the world as the emitter. Catch those by
+-- position so they cannot loop at the body's contact point.
+local function NearRagdoll(pos)
+	if not isvector(pos) then return false end
+
+	for _, rag in ipairs(ents.FindInSphere(pos, 90)) do
+		if IsRagdollEntity(rag) then return true end
+	end
+
+	return false
+end
+
 hook.Add("EntityEmitSound", "HG_BlockRagdollBodyImpact", function(data)
 	local ent = data.Entity
-	if not IsRagdollEntity(ent) then return end
-
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
+
+	-- Engine scrape loops can arrive with the world as the emitter. Catch those
+	-- by position so they cannot loop at the body's contact point.
+	local nearWorldPhysics = not IsRagdollEntity(ent)
+		and snd:find("physics/", 1, true)
+		and (not IsValid(ent) or ent:IsWorld())
+		and NearRagdoll(data.Pos)
+
+	if not IsRagdollEntity(ent) and not nearWorldPhysics then return end
 	-- Engine surface scrape loops can get stuck repeating forever when a body
 	-- wedges on the floor. The custom drag loop below is played with
 	-- sound.Play, so blocking these does not remove the intended scrape audio.

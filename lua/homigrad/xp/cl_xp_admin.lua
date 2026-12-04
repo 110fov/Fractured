@@ -1,4 +1,4 @@
-CRIMXP = CRIMXP or {}
+XP = XP or {}
 
 local statsFrame
 local adminRows = {}
@@ -34,7 +34,7 @@ local function StylePanel(panel)
 	end
 end
 
-net.Receive("HG_CrimXPAdminSend", function()
+net.Receive("HG_XPAdminSend", function()
 	local total = net.ReadUInt(16)
 	local chunks = net.ReadUInt(16)
 	local index = net.ReadUInt(16)
@@ -60,14 +60,14 @@ net.Receive("HG_CrimXPAdminSend", function()
 	end
 end)
 
-net.Receive("HG_CrimXPAdminSaveResult", function()
+net.Receive("HG_XPAdminSaveResult", function()
 	local ok = net.ReadBool()
 	local message = net.ReadString()
 
 	chat.AddText(ok and Color(80, 200, 80) or Color(255, 80, 80), "[XP] " .. (message or ""))
 end)
 
-net.Receive("HG_CrimXPAdminKarma", function()
+net.Receive("HG_XPAdminKarma", function()
 	local karma = util.JSONToTable(net.ReadString()) or {}
 
 	if IsValid(statsFrame) and statsFrame.ApplyKarma then
@@ -75,7 +75,7 @@ net.Receive("HG_CrimXPAdminKarma", function()
 	end
 end)
 
-function CRIMXP.OpenAdminStats()
+function XP.OpenAdminStats()
 	if IsValid(statsFrame) then return end
 	if not IsValid(LocalPlayer()) or not LocalPlayer():IsAdmin() then return end
 
@@ -161,7 +161,7 @@ function CRIMXP.OpenAdminStats()
 
 		if not row then return end
 
-		local level = CRIMXP.LevelForXP(tonumber(row.xp) or 0)
+		local level = XP.LevelForXP(tonumber(row.xp) or 0)
 
 		local title = vgui.Create("DLabel", rightPanel)
 		title:Dock(TOP)
@@ -203,7 +203,7 @@ function CRIMXP.OpenAdminStats()
 				if text ~= "" then data[key] = text end
 			end
 
-			net.Start("HG_CrimXPAdminSave")
+			net.Start("HG_XPAdminSave")
 				net.WriteString(selectedRow.steamid)
 				net.WriteTable(data)
 			net.SendToServer()
@@ -219,7 +219,7 @@ function CRIMXP.OpenAdminStats()
 			local steamid = tostring(row.steamid or "")
 
 			if needle == "" or name:lower():find(needle, 1, true) or steamid:find(needle, 1, true) then
-				local level = CRIMXP.LevelForXP(tonumber(row.xp) or 0)
+				local level = XP.LevelForXP(tonumber(row.xp) or 0)
 				local karma = row.karma ~= nil and tostring(math.Round(tonumber(row.karma) or 0)) or "-"
 				local line = list:AddLine(name, tostring(level), tostring(row.xp or 0), tostring(row.fracture or 0), karma, row.active and "Online" or "Offline")
 				line.RowData = row
@@ -269,10 +269,10 @@ function CRIMXP.OpenAdminStats()
 
 	refreshBtn.DoClick = function()
 		adminChunks = {}
-		net.Start("HG_CrimXPAdminRequest")
+		net.Start("HG_XPAdminRequest")
 		net.SendToServer()
 	end
 
-	net.Start("HG_CrimXPAdminRequest")
+	net.Start("HG_XPAdminRequest")
 	net.SendToServer()
 end

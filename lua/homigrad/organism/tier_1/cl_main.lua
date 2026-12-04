@@ -906,7 +906,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 				tbl.time = CurTime() + mul * 0.5
 
 				if seen then
-					local mat = ent:GetBoneMatrix(tbl.bone)
+					local mat = tbl.bone and ent:GetBoneMatrix(tbl.bone)
 
 					if mat then
 						local pos, ang = LocalToWorld(tbl.lpos, tbl.lang, mat:GetTranslation(), mat:GetAngles())

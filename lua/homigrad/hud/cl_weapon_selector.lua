@@ -9,6 +9,50 @@ function WS.GetPrintName( self )
 	return phrase ~= class and phrase or self:GetPrintName()
 end
 
+hg.InspectedWeapons = hg.InspectedWeapons or {}
+
+function WS.IsMelee(wep)
+	return wep.ismelee or wep.ismelee2 or wep.Base == "weapon_melee"
+end
+
+function WS.ShouldShowName(wep)
+	if not WS.IsMelee(wep) then return true end
+	return hg.InspectedWeapons[wep:GetClass()] and true or false
+end
+
+local function FitText(text, font, maxWidth)
+	surface.SetFont(font)
+	if surface.GetTextSize(text) <= maxWidth then return text end
+
+	local cut = text
+	while #cut > 1 and surface.GetTextSize(cut .. "...") > maxWidth do
+		cut = string.sub(cut, 1, #cut - 1)
+	end
+	return cut .. "..."
+end
+
+local function ResetInspectedWeapons()
+	hg.InspectedWeapons = {}
+end
+
+hook.Add("Think", "hg_inspected_weapon_names_round", function()
+	-- Outside an active round the inspected-name memory is wiped. It is
+	-- intentionally never written to disk or carried into the next round.
+	local state = (zb and zb.ROUND_STATE) or 0
+	if state ~= 1 and next(hg.InspectedWeapons) then
+		ResetInspectedWeapons()
+	end
+end)
+
+hook.Add("InitPostEntity", "hg_inspected_weapon_names_reset", ResetInspectedWeapons)
+
+local function ResetOnLocalDeath(ply)
+	if ply == LocalPlayer() then ResetInspectedWeapons() end
+end
+
+hook.Add("PlayerDeath", "hg_inspected_weapon_names_death", ResetOnLocalDeath)
+hook.Add("Player_Death", "hg_inspected_weapon_names_death", ResetOnLocalDeath)
+
 WS.Show = 0
 WS.Transparent = 0
 WS.LastSelectedSlot = 0
@@ -48,8 +92,28 @@ end
 
 local scrW, scrH = ScrW(), ScrH()
 
-local AcsentColor = Color(155,0,0)
 local gradient_u = Material("vgui/gradient-d")
+
+function WS.DrawWeaponIcon(wep, x, y, w, h, alpha)
+	local mat = wep.WepSelectIcon2
+	if not mat and wep.WepSelectIcon then
+		mat = isstring(wep.WepSelectIcon) and Material(wep.WepSelectIcon) or wep.WepSelectIcon
+	end
+	if not mat then return end
+
+	local mw, mh = mat:Width(), mat:Height()
+	if not mw or mw <= 0 or not mh or mh <= 0 then mw, mh = 1, 1 end
+	local scale = math.min(w / mw, h / mh)
+	local dw, dh = mw * scale, mh * scale
+
+	render.PushFilterMag(TEXFILTER.ANISOTROPIC)
+	render.PushFilterMin(TEXFILTER.ANISOTROPIC)
+	surface.SetMaterial(mat)
+	surface.SetDrawColor(255, 255, 255, alpha)
+	surface.DrawTexturedRect(x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+	render.PopFilterMin()
+	render.PopFilterMag()
+end
 
 function WS.WeaponSelectorDraw( ply )
     if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
@@ -97,15 +161,15 @@ function WS.WeaponSelectorDraw( ply )
             local wep = slotTbl[wepId]
             if not wep then continue end
             --print(wepId,wep)
-            local sizeH = SelectedWep == wep and (scrH *0.12) or (scrH *0.025)
+            local sizeH = SelectedWep == wep and (scrH *0.13) or (scrH *0.055)
             local LastSelected = 0
             if slotTbl[wepId-1] and SelectedWep == slotTbl[wepId-1] then
-                lastPos = (scrH *0.095) 
+                lastPos = (scrH *0.075)
             end
             draw.RoundedBox(
                 0,
                 position,
-                (scrH * 0.025) * (Ammout) + (scrH * 0.05) + lastPos,
+                (scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos,
                 sizeX,
                 sizeH, 
                 ColorAlpha(color_black,WS.Transparent*205) 
@@ -113,26 +177,30 @@ function WS.WeaponSelectorDraw( ply )
             draw.RoundedBox(
                 0,
                 position,
-                ((scrH * 0.025) * (Ammout) + (scrH * 0.05) + lastPos) + sizeH-2,
+                ((scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos) + sizeH-2,
                 sizeX,
                 2, 
                 ColorAlpha(color_black,WS.Transparent*205) 
             )
-            surface.SetDrawColor( 155, 0, 0, WS.Transparent*( SelectedWep == wep and 200 or 0 )  )
+            local rowY = (scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos
+            surface.SetDrawColor( 255, 255, 255, WS.Transparent*( SelectedWep == wep and 90 or 24 ) )
             surface.SetMaterial( gradient_u )
-            surface.DrawTexturedRect( position, (scrH * 0.025) * (Ammout) + (scrH * 0.05) + lastPos, sizeX, sizeH )
+            surface.DrawTexturedRect( position, rowY, sizeX, sizeH )
             if SelectedWep == wep then
-                surface.SetDrawColor( 255, 0, 0, WS.Transparent*155 )
-	            surface.DrawOutlinedRect( position, (scrH * 0.025) * (Ammout) + (scrH * 0.05) + lastPos, sizeX, sizeH, 2 )
+                surface.SetDrawColor( 255, 255, 255, WS.Transparent*210 )
+	            surface.DrawOutlinedRect( position, rowY, sizeX, sizeH, 2 )
             end
-            local sizeHi = (scrH *0.025) * (Ammout) + (scrH * 0.05) + lastPos
-            sizeHi = sizeHi + 2.5
-            WS.DrawText( WS.GetPrintName(wep), "HomigradFontSmall", position + sizeX/2, sizeHi, ColorAlpha(color_white,WS.Transparent*255) ,TEXT_ALIGN_CENTER )
-            Ammout = Ammout + 1
+            local showName = WS.ShouldShowName(wep)
+            local iconH = showName and (sizeH * 0.62) or (sizeH - 4)
+            WS.DrawWeaponIcon(wep, position + 4, rowY + 2, sizeX - 8, iconH - 2, WS.Transparent*255)
 
-            if SelectedWep == wep and wep.DrawWeaponSelection then
-                wep:DrawWeaponSelection(position + 5, (scrH * 0.025) * (Ammout) + (scrH * 0.055) + lastPos, sizeX - 10, sizeH, WS.Transparent*255)
+            if showName then
+                local font = SelectedWep == wep and "HomigradFontSmall" or "HomigradFontVSmall"
+                local text = FitText(WS.GetPrintName(wep), font, sizeX - 8)
+                WS.DrawText(text, font, position + sizeX / 2, rowY + iconH + 2,
+                    ColorAlpha(color_white, WS.Transparent*255), TEXT_ALIGN_CENTER)
             end
+            Ammout = Ammout + 1
         end
         SuperAmmout = SuperAmmout + 1
     end

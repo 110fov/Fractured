@@ -137,6 +137,42 @@ local vecZero = Vector(0, 0, 0)
 local vecadd = Vector(0,0,0)
 local hg_attachment_draw_distance = ConVarExists("hg_attachment_draw_distance") and GetConVar("hg_attachment_draw_distance") or CreateClientConVar("hg_attachment_draw_distance", 0, true, nil, "distance to draw attachments", 0, 4096)
 
+-- 50% white overlay, faded in/out only while the attachment-name phase runs.
+local WHITE_FADE = 1
+local function InspectWhiteAmount(wep)
+	if not CLIENT then return 0 end
+	local ply = LocalPlayer()
+	if not IsValid(ply) or wep ~= ply:GetActiveWeapon() then return 0 end
+	if wep.hgInspectNoAttachments then return 0 end
+
+	local now = CurTime()
+	local s, e = wep.hgInspectWhiteStart, wep.hgInspectWhiteEnd
+	if not s or not e or now <= s or now >= e then return 0 end
+	local fade = math.min((now - s) / WHITE_FADE, (e - now) / WHITE_FADE)
+	return math.Clamp(fade, 0, 1) * 0.6
+end
+
+-- Soft white bloom around the attachments while the white tint is active.
+hook.Add("PreDrawHalos", "hg_inspect_attachment_glow", function()
+	if not CLIENT then return end
+	local ply = LocalPlayer()
+	if not IsValid(ply) then return end
+	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) then return end
+
+	local white = InspectWhiteAmount(wep)
+	if white <= 0 then return end
+
+	local models = {}
+	for plc in pairs(wep.attachments or {}) do
+		local model = wep.modelAtt and wep.modelAtt[plc]
+		if IsValid(model) then models[#models + 1] = model end
+	end
+	if #models > 0 then
+		halo.Add(models, Color(255, 255, 255, 255 * math.min(white * 2, 1)), 6, 6, 1, true)
+	end
+end)
+
 function SWEP:DrawAttachments()
 	local owner = self:GetOwner()
 	self.attacments = self:GetNetVar("attachments",{})
@@ -295,9 +331,24 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 	
 	model:SetupBones()
 	local addred = string.find(att[1], "supressor") and 5 * self.dmgStack2 / 30 or 0
+	local white = InspectWhiteAmount(self)
 	render.SetColorModulation(1 + addred,1,1)
 	if (IsValid(self:GetOwner()) and attdata.norenderWhenDrop) or not attdata.norenderWhenDrop then
 		model:DrawModel()
+
+		if white > 0 then
+			local oldMat = model:GetMaterial()
+			model:SetMaterial("models/debug/debugwhite")
+			render.SetColorModulation(1,1,1)
+			render.SetBlend(white)
+			render.OverrideDepthEnable(true, false)
+			render.SuppressEngineLighting(true)
+			model:DrawModel()
+			render.SuppressEngineLighting(false)
+			render.OverrideDepthEnable(false)
+			render.SetBlend(1)
+			model:SetMaterial(oldMat or "")
+		end
 	end
 	render.SetColorModulation(1,1,1)
 
@@ -320,6 +371,19 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 		mount:SetAngles(ang)
 		mount:SetupBones()
 		mount:DrawModel()
+
+		if white > 0 then
+			local oldMountMat = mount:GetMaterial()
+			mount:SetMaterial("models/debug/debugwhite")
+			render.SetBlend(white)
+			render.OverrideDepthEnable(true, false)
+			render.SuppressEngineLighting(true)
+			mount:DrawModel()
+			render.SuppressEngineLighting(false)
+			render.OverrideDepthEnable(false)
+			render.SetBlend(1)
+			mount:SetMaterial(oldMountMat or "")
+		end
 	end
 
 	if attdata.holotex then--just create a second model with only glass for stencil (why cant i render just the glass bruuh)

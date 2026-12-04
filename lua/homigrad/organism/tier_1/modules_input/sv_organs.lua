@@ -133,6 +133,8 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 	hg.AddHarmToAttacker(dmgInfo, (org.brain - oldDmg) * 15, "Brain damage harm")
 
 	if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then
+		org.headOpened = true
+
 		local dmgPos = dmgInfo:GetDamagePosition()
 		local dirCool = dmgInfo:GetDamageForce():GetNormalized()
 
@@ -336,8 +338,8 @@ local arteryMessages ={
 	"I'm bleeding out of my neck!"
 }
 
-local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
-	if isCrush(dmgInfo) then return 1 end
+local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
+	if isCrush(dmgInfo) and not force then return 1 end
 	if dmgInfo:IsDamageType(DMG_BLAST) then return 1 end
 
 	-- A kick is DMG_CLUB with the kicked ragdoll as inflictor. Its trace can
@@ -350,14 +352,26 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 
 	-- The carotid is a bullet-only injury. Knives, bats, pipes, fists and
 	-- kicks may bruise the neck, but they must never open the head artery.
-	if artery == "arteria" and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then
+	if artery == "arteria" and not force then
+		if not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then return 1 end
+
+		if IsValid(inflictor) and (inflictor:IsPlayer() or inflictor:IsRagdoll() or inflictor:IsWeapon()) then
 		return 1
 	end
 
+		local attacker = dmgInfo:GetAttacker()
+		if IsValid(attacker) and attacker:IsPlayer() then
+			local wep = attacker:GetActiveWeapon()
+			if IsValid(wep) and (wep.Base == "weapon_melee" or wep.ismelee2
+				or wep:GetClass() == "weapon_hands_sh" or wep:GetClass() == "weapon_fiberwire") then
+				return 1
+			end
+		end
+	end
+
 	-- The carotid needs a penetrating cut. Blunt weapons (bats, pipes, fists,
-	-- kicks) can bruise the neck, but must not tear the artery open. Return 1
-	-- so the hit still deals its normal organ damage, just without a bleed.
-	if artery == "arteria" and dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH) then
+	-- kicks) can bruise the neck, but must not tear the artery open.
+	if artery == "arteria" and not force and dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH) then
 		return 1
 	end
 
@@ -378,9 +392,8 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 	if dmgInfo:IsDamageType(DMG_SLASH) and (math.random(5) != 1) and dmg < 2 then return end
 
 	-- The carotid is protected until the head has actually been opened by the
-	-- first headshot cloud (or a fully broken skull). Neck pokes before that
-	-- must not create a spurting artery wound.
-	if artery == "arteria" then
+	-- first headshot cloud (or a fully broken skull).
+	if artery == "arteria" and not force then
 		local opened = org.headOpened or (org.skull or 0) >= 1
 		local ownerOrg = IsValid(org.owner) and org.owner.organism
 		if not opened and ownerOrg then
@@ -463,7 +476,26 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit)
 end
 
 input_list.arteria = function(org, bone, dmg, dmgInfo, boneindex, dir, hit)
+	-- Belt-and-braces on top of hitArtery's type gate: the organ ray is also
+	-- fed melee, so reject anything whose inflictor is a player, ragdoll or
+	-- weapon. Bullets arrive with a bullet entity as inflictor.
+	if dmgInfo and dmgInfo.GetInflictor then
+		local inflictor = dmgInfo:GetInflictor()
+		if IsValid(inflictor) and (inflictor:IsPlayer() or inflictor:IsRagdoll() or inflictor:IsWeapon()) then
+			return 1
+		end
+	end
+
+	if (tonumber(dmg) or 0) < 1.4 then return 1 end
+
 	return hitArtery("arteria", org, dmg, dmgInfo, "ValveBiped.Bip01_Neck1", dir, hit)
+end
+
+-- Trusted melee cut. The fiberwire neck slash is a deliberate, aimed cut, so it
+-- bypasses the bullet-only and "head already opened" carotid gates.
+function hg.organism.ForceCarotid(org, dmg, dmgInfo, dir, hit)
+	if not org then return end
+	return hitArtery("arteria", org, tonumber(dmg) or 14, dmgInfo, "ValveBiped.Bip01_Neck1", dir, hit, true)
 end
 
 input_list.rarmartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("rarmartery", org, dmg, dmgInfo, boneindex, dir, hit) end

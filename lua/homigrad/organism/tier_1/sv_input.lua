@@ -758,6 +758,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	end
 
 	local dmgtype = dmgInfo:GetDamageType()
+	-- Accumulated head damage may only decapitate on a bullet/buckshot hit.
+	-- Ordinary punches and kicks must never pop the head by stacking damage.
+	local decapType = bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
 	
 	if org.godmode then return true end
 
@@ -1529,7 +1532,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 			should = org.dmgstack[hitgroup][1] > hitgroup_max
 			--print(rag, should, hitgroup == HITGROUP_HEAD, bonename, hitgroup, HITGROUP_HEAD)
-			if should and hitgroup == HITGROUP_HEAD and not org.headamputated then
+			if should and hitgroup == HITGROUP_HEAD and decapType and not org.headamputated then
 				hg.ExplodeHead(ent, dirCool)
 
 				org.dmgstack[hitgroup][1] = nil

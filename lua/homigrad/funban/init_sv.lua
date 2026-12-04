@@ -1,24 +1,19 @@
--- Ban/kick show: beep from the head -> head gib -> actual ULX ban/kick.
--- hg_funbantest 1 replaces the head explosion with the Waco Siege sniper shot.
--- The ConVar is server-only, so only admins (server console/rcon) or the
--- admin-gated toggle command below can change it.
+-- Ban/kick show: sound from the head -> head gib -> actual ULX ban/kick.
 if not SERVER then return end
 
-local funbantest = CreateConVar("hg_funbantest", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Decapitate banned/kicked players with the Waco Siege sniper shot instead of the normal head explosion.", 0, 1)
-
-local BEEP_SOUND = "beepbeep.mp3"
+local BAN_SOUND = "homicideisagamemode.mp3"
 local SNIPER_SOUND = "mosin/mosin_dist.wav"
-local BEEP_LENGTH = 5.05 -- beepbeep.mp3 is ~5 seconds long
+local FALLBACK_SOUND_LENGTH = 9.0 -- homicideisagamemode.mp3 is 9s with a long silent intro
+local AUDIO_END_BUFFER = 0.25 -- wait past the sound length so clients have finished it too
 local COMPLETE_DELAY = 0.3 -- gib -> ban/kick
-local SAFETY_DELAY = 6 -- force the ban/kick if ULX still has not done it
+local SAFETY_MARGIN = 3 -- safety force happens this long after the audio ends
 
-util.PrecacheSound(BEEP_SOUND)
+util.PrecacheSound(BAN_SOUND)
 util.PrecacheSound(SNIPER_SOUND)
+resource.AddFile("sound/" .. BAN_SOUND)
 
--- the sound lives in the mounted content addon, only add it to the download list if we actually have it
-if file.Exists("sound/" .. BEEP_SOUND, "GAME") then
-	resource.AddFile("sound/" .. BEEP_SOUND)
-end
+util.AddNetworkString("hg_funban_sound")
+util.AddNetworkString("hg_funban_sound_stop")
 
 local activeBySteamID = {}
 local activeByPlayer = {}
@@ -28,11 +23,33 @@ local function IsValidPlayer(ply)
 end
 
 local function IsSameTarget(data)
-	return IsValidPlayer(data.target) and data.target:SteamID() == data.steamid
+	if not IsValidPlayer(data.target) then return false end
+	if data.bot then return data.target:UserID() == data.userid end
+	return data.target:SteamID() == data.steamid
 end
 
 local function Debug(str)
 	print("[hg_funban] " .. tostring(str))
+end
+
+local function GetSoundLength()
+	-- The ban track has ~5s of near-silence before the audible part. A wrong
+	-- fallback would stop the sound and start the head gib before it is heard.
+	if BAN_SOUND == "homicideisagamemode.mp3" then return FALLBACK_SOUND_LENGTH end
+
+	-- hg.PrecacheSound parses the mp3 itself because SoundDuration is unreliable for mp3 on servers
+	if hg and isfunction(hg.PrecacheSound) then
+		hg.PrecacheSound(BAN_SOUND)
+
+		local length = hg.precachedsounds and hg.precachedsounds[BAN_SOUND]
+		if length and length > 0 then return length end
+	end
+
+	local length = SoundDuration(BAN_SOUND)
+	if length and length > 0 then return length end
+
+	Debug("could not read the length of " .. BAN_SOUND .. ", using fallback")
+	return FALLBACK_SOUND_LENGTH
 end
 
 local function NotifyCaller(calling, str)
@@ -90,38 +107,28 @@ local function IsHeadRemoved(body)
 	return false
 end
 
-local function StartHeadBeep(ply)
-	local body = GetBody(ply)
-	if not IsValid(body) then return end
+local function StartHeadBeep(ply, duration)
+	if not IsValidPlayer(ply) then return end
 
-	local ent = ents.Create("info_target")
-	if not IsValid(ent) then return end
+	-- Play on each client so the source follows the player locally. This avoids
+	-- the server failing to precache the mp3 from the content addon.
+	net.Start("hg_funban_sound")
+		net.WriteEntity(ply)
+		net.WriteString(BAN_SOUND)
+		net.WriteUInt(180, 16)
+		net.WriteFloat(duration or FALLBACK_SOUND_LENGTH)
+		net.WriteFloat(math.Rand(0, math.pi * 2))
+	net.Broadcast()
 
-	local headPos = GetHeadPos(body)
-	ent:SetPos(headPos)
-	ent:Spawn()
-	ent:SetNoDraw(true)
-	ent:SetSolid(SOLID_NONE)
-	ent:SetMoveType(MOVETYPE_NONE)
-
-	local attachment = body:LookupAttachment("head")
-	if attachment and attachment > 0 then
-		ent:SetParent(body, attachment)
-	else
-		-- ragdolls have no "head" attachment, keep it on the head bone manually
-		ent:SetParent(body)
-		ent:SetLocalPos(WorldToLocal(headPos, angle_zero, body:GetPos(), body:GetAngles()))
-	end
-
-	ent:EmitSound(BEEP_SOUND, 100, 100, 1)
-
-	return ent
+	return ply
 end
 
 local function StopHeadBeep(data)
 	if IsValid(data.beep) then
-		data.beep:StopSound(BEEP_SOUND)
-		data.beep:Remove()
+		net.Start("hg_funban_sound_stop")
+			net.WriteEntity(data.beep)
+			net.WriteString(BAN_SOUND)
+		net.Broadcast()
 	end
 
 	data.beep = nil
@@ -165,7 +172,7 @@ local function FallbackSniperShot(ply)
 		Spread = vector_origin,
 		Tracer = 1,
 		AmmoType = ".338 Lapua Magnum",
-		Penetration = 32.2,
+		Penetration = 0,
 		Diameter = 8.6,
 		penetrated = 0,
 		limit_ricochet = 0,
@@ -251,8 +258,8 @@ local function GibHeadNow(ply, quiet)
 	if IsValid(body) and IsHeadRemoved(body) then return end
 
 	if not quiet and hg and hg.ExplodeHead then
-		pcall(hg.ExplodeHead, ply)
-		return
+		local ok = pcall(hg.ExplodeHead, ply)
+		if ok then return end
 	end
 
 	if ply:Alive() then
@@ -280,7 +287,7 @@ local function GibHeadSniper(ply)
 	-- the bullet may already have decapitated them, only finish the job if the head is still on
 	timer.Simple(0.1, function()
 		if IsValidPlayer(ply) and ply:SteamID() == steamid then
-			GibHeadNow(ply, true)
+			GibHeadNow(ply, false)
 		end
 	end)
 end
@@ -306,14 +313,19 @@ local function ClearActive(data)
 	end
 
 	StopHeadBeep(data)
-
-	if IsSameTarget(data) then
-		pcall(data.target.Freeze, data.target, false)
-	end
 end
+
+local ForceKick
 
 local function ForceBan(data)
 	if data.forced then return end
+
+	if data.bot or (IsValidPlayer(data.target) and data.target:IsBot()) then
+		data.bot = true
+		ForceKick(data)
+		return
+	end
+
 	if not (ULib and ULib.addBan) then return end
 	if IsBanned(data.steamid) then return end
 
@@ -323,13 +335,23 @@ local function ForceBan(data)
 	if not ok then Debug("force ban failed: " .. tostring(err)) end
 end
 
-local function ForceKick(data)
+ForceKick = function(data)
 	if data.forced then return end
-	if not (ULib and ULib.kick) then return end
 	if not IsSameTarget(data) then return end
 
 	local target = data.target
 	if not target:IsConnected() then return end
+
+	if data.bot or target:IsBot() then
+		data.bot = true
+		data.forced = true
+
+		local ok, err = pcall(target.Kick, target, data.reason or "Kicked")
+		if not ok then Debug("force bot kick failed: " .. tostring(err)) end
+		return
+	end
+
+	if not (ULib and ULib.kick) then return end
 
 	data.forced = true
 
@@ -366,11 +388,7 @@ local function Safety(data)
 	if not data.gibbed and IsSameTarget(data) then
 		data.gibbed = true
 
-		if funbantest:GetBool() then
-			GibHeadSniper(data.target)
-		else
-			GibHeadNow(data.target, false)
-		end
+		pcall(GibHeadNow, data.target, false)
 	end
 
 	if data.kind == "ban" then
@@ -387,27 +405,19 @@ local function StartSequence(data)
 	activeBySteamID[data.steamid] = data
 	if IsValidPlayer(data.target) then activeByPlayer[data.target] = data end
 
-	if IsValidPlayer(data.target) and data.target:Alive() then
-		pcall(data.target.Freeze, data.target, true)
-	end
+	local soundLength = GetSoundLength()
 
-	local ok, beep = pcall(StartHeadBeep, data.target)
+	local ok, beep = pcall(StartHeadBeep, data.target, soundLength)
 	data.beep = ok and beep or nil
 
-	timer.Simple(BEEP_LENGTH, function()
+	timer.Simple(soundLength + AUDIO_END_BUFFER, function()
 		if data.completed then return end
 
 		if not data.gibbed then
 			data.gibbed = true
 
 			if IsSameTarget(data) then
-				pcall(data.target.Freeze, data.target, false)
-
-				if funbantest:GetBool() then
-					GibHeadSniper(data.target)
-				else
-					GibHeadNow(data.target, false)
-				end
+				pcall(GibHeadNow, data.target, false)
 			end
 		end
 
@@ -416,9 +426,71 @@ local function StartSequence(data)
 		end)
 	end)
 
-	timer.Simple(SAFETY_DELAY, function()
+	timer.Simple(soundLength + AUDIO_END_BUFFER + COMPLETE_DELAY + SAFETY_MARGIN, function()
 		Safety(data)
 	end)
+end
+
+-- Leaving while the show is still running skips the show and bans permanently.
+local function PlayerLeftDuringBan(ply)
+	local data = activeByPlayer[ply] or activeBySteamID[ply:SteamID()]
+	if not data or data.completed then return end
+
+	if data.kind == "ban" then
+		data.minutes = 0
+		ForceBan(data)
+	end
+
+	data.completed = true
+	ClearActive(data)
+end
+
+hook.Add("PlayerDisconnected", "hg_funban_left", PlayerLeftDuringBan)
+
+-- Public entry point for other punishment pipelines (see lua/autorun/goodjob.lua).
+hg = hg or {}
+hg.FunBan = hg.FunBan or {}
+hg.FunBan.SniperShot = SniperShot
+hg.FunBan.SniperHeadshot = GibHeadSniper
+
+function hg.FunBan.Punish(ply, reason, minutes)
+	if not IsValidPlayer(ply) then return false end
+	if ply:IsListenServerHost() then return false end
+
+	local isBot = ply:IsBot()
+	if not isBot and not (ULib and ULib.addBan) then return false end
+
+	local steamid = isBot and ("BOT_" .. ply:EntIndex()) or ply:SteamID()
+	if activeBySteamID[steamid] then return false end
+
+	local data = {
+		kind = isBot and "kick" or "ban",
+		bot = isBot,
+		userid = isBot and ply:UserID() or nil,
+		target = ply,
+		steamid = steamid,
+		name = ply:Name(),
+		minutes = minutes or 0,
+		reason = reason
+	}
+
+	if isBot then
+		data.doComplete = function()
+			if data.forced then return end
+			data.forced = true
+
+			if IsValidPlayer(ply) and ply:IsConnected() then
+				local ok, err = pcall(ply.Kick, ply, reason or "Banned")
+				if not ok then Debug("bot punish kick failed: " .. tostring(err)) end
+			end
+		end
+	else
+		data.doComplete = function() ForceBan(data) end
+	end
+
+	StartSequence(data)
+
+	return true
 end
 
 local function BeginBan(calling, target, minutes, reason, original, banid, steamid)
@@ -426,28 +498,46 @@ local function BeginBan(calling, target, minutes, reason, original, banid, steam
 		return original(calling, target, minutes, reason)
 	end
 
-	if target:IsListenServerHost() or target:IsBot() then
+	if target:IsListenServerHost() then
 		return original(calling, target, minutes, reason)
 	end
 
-	steamid = steamid or target:SteamID()
+	local isBot = target:IsBot()
+	steamid = isBot and ("BOT_" .. target:EntIndex()) or (steamid or target:SteamID())
 	if activeBySteamID[steamid] then
 		NotifyCaller(calling, "A funban is already in progress for " .. target:Nick() .. ".")
 		return
 	end
 
-	StartSequence({
-		kind = "ban",
+	local data = {
+		kind = isBot and "kick" or "ban",
+		bot = isBot,
+		userid = isBot and target:UserID() or nil,
 		target = target,
 		steamid = steamid,
 		name = target:Name(),
 		calling = calling,
 		minutes = minutes,
-		reason = reason,
-		doComplete = function()
+		reason = reason
+	}
+
+	if isBot then
+		data.doComplete = function()
+			if data.forced then return end
+			data.forced = true
+
+			if IsValidPlayer(target) and target:IsConnected() then
+				local ok, err = pcall(target.Kick, target, reason or "Banned")
+				if not ok then Debug("bot ban kick failed: " .. tostring(err)) end
+			end
+		end
+	else
+		data.doComplete = function()
 			return original(calling, banid and steamid or target, minutes, reason)
 		end
-	})
+	end
+
+	StartSequence(data)
 end
 
 local function BeginKick(calling, target, reason, original)
@@ -455,27 +545,45 @@ local function BeginKick(calling, target, reason, original)
 		return original(calling, target, reason)
 	end
 
-	if target:IsListenServerHost() or target:IsBot() then
+	if target:IsListenServerHost() then
 		return original(calling, target, reason)
 	end
 
-	local steamid = target:SteamID()
+	local isBot = target:IsBot()
+	local steamid = isBot and ("BOT_" .. target:EntIndex()) or target:SteamID()
 	if activeBySteamID[steamid] then
 		NotifyCaller(calling, "A funban is already in progress for " .. target:Nick() .. ".")
 		return
 	end
 
-	StartSequence({
+	local data = {
 		kind = "kick",
+		bot = isBot,
+		userid = isBot and target:UserID() or nil,
 		target = target,
 		steamid = steamid,
 		name = target:Name(),
 		calling = calling,
-		reason = reason,
-		doComplete = function()
+		reason = reason
+	}
+
+	if isBot then
+		data.doComplete = function()
+			if data.forced then return end
+			data.forced = true
+
+			if IsValidPlayer(target) and target:IsConnected() then
+				local ok, err = pcall(target.Kick, target, reason or "Kicked")
+				if not ok then Debug("bot kick failed: " .. tostring(err)) end
+			end
+		end
+	else
+		data.doComplete = function()
 			return original(calling, target, reason)
 		end
-	})
+	end
+
+	StartSequence(data)
 end
 
 local installed = false
@@ -548,61 +656,4 @@ if not TryInstall() then
 	end)
 end
 
--- hg_funbantest is a server ConVar (server console / rcon only). This gives
--- admins an in-game way to toggle it, and blocks everyone else.
-local function IsAdminPly(ply)
-	if not IsValidPlayer(ply) then return true end -- server console / rcon
 
-	if ply:IsAdmin() or ply:IsSuperAdmin() then return true end
-
-	if ULib and ULib.ucl and ULib.ucl.query then
-		local ok, access = pcall(ULib.ucl.query, ply, "ulx ban")
-		if ok and access then return true end
-	end
-
-	return false
-end
-
-local function PrintFunbantest(ply, str)
-	if IsValidPlayer(ply) then
-		ply:ChatPrint(str)
-	else
-		print(str)
-	end
-end
-
-local function SetFunbantest(ply, value)
-	if value ~= nil then
-		funbantest:SetBool(value)
-	end
-
-	PrintFunbantest(ply, "[hg_funban] sniper decapitation is now " .. (funbantest:GetBool() and "ON" or "OFF"))
-end
-
-local function FunbantestCommand(ply, arg)
-	if not IsAdminPly(ply) then
-		PrintFunbantest(ply, "[hg_funban] hg_funbantest is admin only.")
-		return
-	end
-
-	if arg == "0" or arg == "1" then
-		SetFunbantest(ply, arg == "1")
-	elseif arg == nil or arg == "" then
-		SetFunbantest(ply, not funbantest:GetBool())
-	else
-		PrintFunbantest(ply, "Usage: hg_funbantest_toggle [0|1]")
-	end
-end
-
-concommand.Add("hg_funbantest_toggle", function(ply, cmd, args)
-	FunbantestCommand(ply, args and args[1])
-end, nil, "Admin only: toggle hg_funbantest (sniper head gib on ban/kick)")
-
-hook.Add("PlayerSay", "hg_funbantest", function(ply, text)
-	local cmd, arg = string.match(text, "^[!/]([%w_]+)%s*(.*)$")
-	if not cmd or string.lower(cmd) ~= "funbantest" then return end
-
-	FunbantestCommand(ply, arg)
-
-	return ""
-end)

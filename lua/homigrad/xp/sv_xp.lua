@@ -1,10 +1,10 @@
-CRIMXP = CRIMXP or {}
+XP = XP or {}
 
-local Config = CRIMXP.Config
+local Config = XP.Config
 local IsValid = IsValid
 local CurTime = CurTime
 
-sql.Query([[CREATE TABLE IF NOT EXISTS hg_crimxp (
+sql.Query([[CREATE TABLE IF NOT EXISTS hg_xp (
 	steamid VARCHAR(32) NOT NULL PRIMARY KEY,
 	name TEXT DEFAULT '',
 	xp INTEGER NOT NULL DEFAULT 0,
@@ -15,7 +15,7 @@ sql.Query([[CREATE TABLE IF NOT EXISTS hg_crimxp (
 	rewardedlevel INTEGER NOT NULL DEFAULT 0
 );]])
 
-local columns = sql.Query("PRAGMA table_info(hg_crimxp);")
+local columns = sql.Query("PRAGMA table_info(hg_xp);")
 if columns then
 	local has = {}
 	for _, col in ipairs(columns) do
@@ -23,30 +23,61 @@ if columns then
 	end
 
 	if not has.fracture then
-		sql.Query("ALTER TABLE hg_crimxp ADD COLUMN fracture INTEGER NOT NULL DEFAULT 0;")
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN fracture INTEGER NOT NULL DEFAULT 0;")
 	end
 
 	if not has.name then
-		sql.Query("ALTER TABLE hg_crimxp ADD COLUMN name TEXT DEFAULT '';")
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN name TEXT DEFAULT '';")
 	end
 
 	if not has.rewardedlevel then
-		sql.Query("ALTER TABLE hg_crimxp ADD COLUMN rewardedlevel INTEGER NOT NULL DEFAULT -1;")
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN rewardedlevel INTEGER NOT NULL DEFAULT -1;")
 	end
 end
 
-sql.Query([[CREATE TABLE IF NOT EXISTS hg_crimxp_unlocks (
+sql.Query([[CREATE TABLE IF NOT EXISTS hg_xp_unlocks (
 	steamid VARCHAR(32) NOT NULL,
 	item VARCHAR(64) NOT NULL,
 	PRIMARY KEY (steamid, item)
 );]])
 
-CRIMXP.Owned = CRIMXP.Owned or {}
+-- One-time copy from the old tables, so progress survives the rename.
+do
+	local old = sql.Query("PRAGMA table_info(hg_crimxp);")
+	if old and #old > 0 then
+		local has = {}
+		for _, col in ipairs(old) do has[col.name] = true end
 
-CRIMXP.Data = CRIMXP.Data or {}
+		local cols, values = {"steamid"}, {"steamid"}
+		local fields = {
+			{"name", "''"},
+			{"xp", "0"},
+			{"kills", "0"},
+			{"deaths", "0"},
+			{"beststreak", "0"},
+			{"fracture", "0"},
+			{"rewardedlevel", "-1"},
+		}
+		for _, field in ipairs(fields) do
+			cols[#cols + 1] = field[1]
+			values[#values + 1] = has[field[1]] and field[1] or field[2]
+		end
+
+		sql.Query("INSERT OR IGNORE INTO hg_xp (" .. table.concat(cols, ", ") .. ") SELECT " .. table.concat(values, ", ") .. " FROM hg_crimxp;")
+	end
+
+	local oldUnlocks = sql.Query("PRAGMA table_info(hg_crimxp_unlocks);")
+	if oldUnlocks and #oldUnlocks > 0 then
+		sql.Query("INSERT OR IGNORE INTO hg_xp_unlocks (steamid, item) SELECT steamid, item FROM hg_crimxp_unlocks;")
+	end
+end
+
+XP.Owned = XP.Owned or {}
+
+XP.Data = XP.Data or {}
 
 local track = {}
-CRIMXP.track = track
+XP.track = track
 
 local function keyOf(ply)
 	if ply:IsBot() then return "BOT_" .. ply:EntIndex() end
@@ -75,7 +106,7 @@ local function LoadRow(ply)
 
 	if ply:IsBot() then return blankData() end
 
-	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_crimxp WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
 	if row then
 		return {
 			xp = math.max(tonumber(row.xp) or 0, 0),
@@ -88,24 +119,24 @@ local function LoadRow(ply)
 		}
 	end
 
-	sql.Query("INSERT OR IGNORE INTO hg_crimxp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(key) .. ", " .. sql.SQLStr(NameOf(ply)) .. ", 0, 0, 0, 0, 0, 0);")
+	sql.Query("INSERT OR IGNORE INTO hg_xp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(key) .. ", " .. sql.SQLStr(NameOf(ply)) .. ", 0, 0, 0, 0, 0, 0);")
 	return blankData()
 end
 
 local function SaveRow(ply)
 	if ply:IsBot() then return end
 	local key = keyOf(ply)
-	local data = CRIMXP.Data[key]
+	local data = XP.Data[key]
 	if not data then return end
 
-	sql.Query("UPDATE hg_crimxp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0) .. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0) .. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
 end
 
 local function LoadOwned(ply)
 	local owned = {}
 	if ply:IsBot() then return owned end
 
-	local rows = sql.Query("SELECT item FROM hg_crimxp_unlocks WHERE steamid = " .. sql.SQLStr(keyOf(ply)) .. ";")
+	local rows = sql.Query("SELECT item FROM hg_xp_unlocks WHERE steamid = " .. sql.SQLStr(keyOf(ply)) .. ";")
 	if rows then
 		for _, row in ipairs(rows) do
 			owned[row.item] = true
@@ -115,93 +146,93 @@ local function LoadOwned(ply)
 	return owned
 end
 
-function CRIMXP.GetOwned(ply)
+function XP.GetOwned(ply)
 	local key = keyOf(ply)
-	if not CRIMXP.Owned[key] then CRIMXP.Owned[key] = LoadOwned(ply) end
-	return CRIMXP.Owned[key]
+	if not XP.Owned[key] then XP.Owned[key] = LoadOwned(ply) end
+	return XP.Owned[key]
 end
 
-function CRIMXP.PlayerOwns(ply, id)
-	local entry = CRIMXP.GetUnlockEntry(id)
+function XP.PlayerOwns(ply, id)
+	local entry = XP.GetUnlockEntry(id)
 	if not entry then return false end
 	if entry.free then return true end
 
-	local owned = CRIMXP.GetOwned(ply)
+	local owned = XP.GetOwned(ply)
 	return owned[id] == true
 end
 
-function CRIMXP.SyncUnlocks(ply)
+function XP.SyncUnlocks(ply)
 	if not IsValid(ply) then return end
 
-	net.Start(CRIMXP.Net.UnlockSync)
-		net.WriteTable(CRIMXP.GetOwned(ply))
+	net.Start(XP.Net.UnlockSync)
+		net.WriteTable(XP.GetOwned(ply))
 	net.Send(ply)
 end
 
-function CRIMXP.SanitizeForPlayer(ply, roleId, rawLoadout)
-	return CRIMXP.SanitizeLoadout(roleId, rawLoadout, function(id)
-		local entry = CRIMXP.GetUnlockEntry(id, roleId)
+function XP.SanitizeForPlayer(ply, roleId, rawLoadout)
+	return XP.SanitizeLoadout(roleId, rawLoadout, function(id)
+		local entry = XP.GetUnlockEntry(id, roleId)
 		if entry and entry.free then
 			-- Free items can still carry a level gate (e.g. the hero radio).
 			local requiredLevel = tonumber(entry.requiredLevel) or 1
-			return requiredLevel <= 1 or (ply:GetCrimeLevel() >= requiredLevel)
+			return requiredLevel <= 1 or (ply:GetXPLevel() >= requiredLevel)
 		end
-		return CRIMXP.PlayerOwns(ply, id)
+		return XP.PlayerOwns(ply, id)
 	end)
 end
 
-function CRIMXP.GetData(ply)
+function XP.GetData(ply)
 	local key = keyOf(ply)
-	if not CRIMXP.Data[key] then
-		CRIMXP.Data[key] = LoadRow(ply)
+	if not XP.Data[key] then
+		XP.Data[key] = LoadRow(ply)
 	end
-	return CRIMXP.Data[key]
+	return XP.Data[key]
 end
 
-function CRIMXP.Sync(ply)
-	local data = CRIMXP.GetData(ply)
-	local level, into, need = CRIMXP.LevelForXP(data.xp)
+function XP.Sync(ply)
+	local data = XP.GetData(ply)
+	local level, into, need = XP.LevelForXP(data.xp)
 
-	ply:SetNWInt("hg_crime_level", level)
-	ply:SetNWInt("hg_crime_xp", data.xp)
-	ply:SetNWInt("hg_crime_xp_into", into)
-	ply:SetNWInt("hg_crime_xp_need", need)
-	ply:SetNWInt("hg_crime_kills", data.kills)
-	ply:SetNWInt("hg_crime_deaths", data.deaths)
-	ply:SetNWInt("hg_crime_streak", data.streak)
-	ply:SetNWInt("hg_crime_beststreak", data.beststreak)
-	ply:SetNWInt("hg_crime_fracture", data.fracture or 0)
+	ply:SetNWInt("hg_xp_level", level)
+	ply:SetNWInt("hg_xp_total", data.xp)
+	ply:SetNWInt("hg_xp_into", into)
+	ply:SetNWInt("hg_xp_need", need)
+	ply:SetNWInt("hg_xp_kills", data.kills)
+	ply:SetNWInt("hg_xp_deaths", data.deaths)
+	ply:SetNWInt("hg_xp_streak", data.streak)
+	ply:SetNWInt("hg_xp_beststreak", data.beststreak)
+	ply:SetNWInt("hg_xp_fracture", data.fracture or 0)
 end
 
-for _, name in pairs(CRIMXP.Net) do util.AddNetworkString(name) end
+for _, name in pairs(XP.Net) do util.AddNetworkString(name) end
 
-function CRIMXP.GiveFracture(ply, amount)
+function XP.GiveFracture(ply, amount)
 	if not IsValid(ply) or not ply:IsPlayer() then return end
 
 	amount = math.floor(amount or 0)
 	if amount == 0 then return end
 
-	local data = CRIMXP.GetData(ply)
+	local data = XP.GetData(ply)
 	data.fracture = math.max((data.fracture or 0) + amount, 0)
 	SaveRow(ply)
-	CRIMXP.Sync(ply)
+	XP.Sync(ply)
 
-	hook.Run("HG_CrimXPFractureGained", ply, amount, data.fracture)
+	hook.Run("HG_XPFractureGained", ply, amount, data.fracture)
 
 	return data.fracture
 end
 
-function CRIMXP.ClaimPendingLevelRewards(ply, silent)
+function XP.ClaimPendingLevelRewards(ply, silent)
 	if not IsValid(ply) or not ply:IsPlayer() or ply:IsBot() then return 0 end
 
-	local data = CRIMXP.GetData(ply)
-	local level = CRIMXP.LevelForXP(data.xp)
+	local data = XP.GetData(ply)
+	local level = XP.LevelForXP(data.xp)
 	local rewarded = tonumber(data.rewardedlevel) or 0
 
 	if rewarded < 0 then
 		data.rewardedlevel = level
 		SaveRow(ply)
-		CRIMXP.Sync(ply)
+		XP.Sync(ply)
 		return 0
 	end
 
@@ -209,33 +240,33 @@ function CRIMXP.ClaimPendingLevelRewards(ply, silent)
 
 	local total = 0
 	for rewardLevel = math.max(rewarded + 1, 1), level do
-		total = total + CRIMXP.GetLevelReward(rewardLevel)
+		total = total + XP.GetLevelReward(rewardLevel)
 	end
 
 	data.rewardedlevel = level
 	data.fracture = math.max((data.fracture or 0) + total, 0)
 	SaveRow(ply)
-	CRIMXP.Sync(ply)
+	XP.Sync(ply)
 
 	if total > 0 then
-		hook.Run("HG_CrimXPFractureGained", ply, total, data.fracture)
+		hook.Run("HG_XPFractureGained", ply, total, data.fracture)
 		if not silent then ply:ChatPrint("[XP] Level rewards claimed: +$" .. total) end
 	end
 
 	return total
 end
 
-function CRIMXP.GiveXP(ply, amount, silent, noRewards)
+function XP.GiveXP(ply, amount, silent, noRewards)
 	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if not amount or amount == 0 then return end
 
-	local data = CRIMXP.GetData(ply)
-	local oldLevel = CRIMXP.LevelForXP(data.xp)
+	local data = XP.GetData(ply)
+	local oldLevel = XP.LevelForXP(data.xp)
 	local rewarded = tonumber(data.rewardedlevel) or 0
 
 	data.xp = math.max(data.xp + math.floor(amount), 0)
 
-	local newLevel = CRIMXP.LevelForXP(data.xp)
+	local newLevel = XP.LevelForXP(data.xp)
 	local levelUpFracture = 0
 
 	if noRewards then
@@ -246,7 +277,7 @@ function CRIMXP.GiveXP(ply, amount, silent, noRewards)
 
 		if newLevel > fromLevel then
 			for rewardLevel = math.max(fromLevel + 1, 1), newLevel do
-				levelUpFracture = levelUpFracture + CRIMXP.GetLevelReward(rewardLevel)
+				levelUpFracture = levelUpFracture + XP.GetLevelReward(rewardLevel)
 			end
 
 			data.rewardedlevel = newLevel
@@ -255,16 +286,16 @@ function CRIMXP.GiveXP(ply, amount, silent, noRewards)
 	end
 
 	SaveRow(ply)
-	CRIMXP.Sync(ply)
+	XP.Sync(ply)
 
 	if levelUpFracture > 0 then
-		hook.Run("HG_CrimXPFractureGained", ply, levelUpFracture, data.fracture)
+		hook.Run("HG_XPFractureGained", ply, levelUpFracture, data.fracture)
 	end
 
 	if newLevel > oldLevel and not silent then
-		local rankName, rankColor = CRIMXP.GetRank(newLevel)
+		local rankName, rankColor = XP.GetRank(newLevel)
 
-		net.Start(CRIMXP.Net.LevelUp)
+		net.Start(XP.Net.LevelUp)
 			net.WriteUInt(newLevel, 16)
 			net.WriteString(rankName)
 			net.WriteColor(rankColor)
@@ -272,21 +303,21 @@ function CRIMXP.GiveXP(ply, amount, silent, noRewards)
 		net.Send(ply)
 	end
 
-	hook.Run("HG_CrimXPGained", ply, amount, data.xp)
+	hook.Run("HG_XPGained", ply, amount, data.xp)
 end
 
-function CRIMXP.PurchaseUnlock(ply, id, early)
+function XP.PurchaseUnlock(ply, id, early)
 	if not IsValid(ply) or not ply:IsPlayer() then return false, "Invalid player." end
 	if not isstring(id) or id == "" or #id > 64 then return false, "Invalid item." end
 
-	local entry = CRIMXP.GetUnlockEntry(id)
+	local entry = XP.GetUnlockEntry(id)
 	if not entry then return false, "Unknown item." end
 	if entry.free then return false, "That item is already free." end
-	if CRIMXP.PlayerOwns(ply, id) then return false, "That item is already unlocked." end
+	if XP.PlayerOwns(ply, id) then return false, "That item is already unlocked." end
 
-	local data = CRIMXP.GetData(ply)
+	local data = XP.GetData(ply)
 	local requiredLevel = tonumber(entry.requiredLevel) or 1
-	local level = CRIMXP.LevelForXP(data.xp)
+	local level = XP.LevelForXP(data.xp)
 	early = early == true and level < requiredLevel
 
 	if level < requiredLevel and not early then return false, "Requires level " .. requiredLevel .. "." end
@@ -298,82 +329,82 @@ function CRIMXP.PurchaseUnlock(ply, id, early)
 	if (data.fracture or 0) < price then return false, "Not enough Fracture$." end
 
 	local key = keyOf(ply)
-	local exists = sql.QueryRow("SELECT item FROM hg_crimxp_unlocks WHERE steamid = " .. sql.SQLStr(key) .. " AND item = " .. sql.SQLStr(id) .. ";")
+	local exists = sql.QueryRow("SELECT item FROM hg_xp_unlocks WHERE steamid = " .. sql.SQLStr(key) .. " AND item = " .. sql.SQLStr(id) .. ";")
 	if exists then
-		CRIMXP.GetOwned(ply)[id] = true
+		XP.GetOwned(ply)[id] = true
 		return false, "That item is already unlocked."
 	end
 
-	sql.Query("INSERT OR IGNORE INTO hg_crimxp_unlocks (steamid, item) VALUES (" .. sql.SQLStr(key) .. ", " .. sql.SQLStr(id) .. ");")
+	sql.Query("INSERT OR IGNORE INTO hg_xp_unlocks (steamid, item) VALUES (" .. sql.SQLStr(key) .. ", " .. sql.SQLStr(id) .. ");")
 
-	local saved = sql.QueryRow("SELECT item FROM hg_crimxp_unlocks WHERE steamid = " .. sql.SQLStr(key) .. " AND item = " .. sql.SQLStr(id) .. ";")
+	local saved = sql.QueryRow("SELECT item FROM hg_xp_unlocks WHERE steamid = " .. sql.SQLStr(key) .. " AND item = " .. sql.SQLStr(id) .. ";")
 	if not saved then return false, "Could not save that unlock." end
 
-	CRIMXP.GetOwned(ply)[id] = true
-	CRIMXP.GiveFracture(ply, -price)
+	XP.GetOwned(ply)[id] = true
+	XP.GiveFracture(ply, -price)
 
 	return true, (early and "Unlocked early for $" or "Unlocked for $") .. price .. "."
 end
 
-net.Receive(CRIMXP.Net.Purchase, function(_, ply)
+net.Receive(XP.Net.Purchase, function(_, ply)
 	if not IsValid(ply) then return end
 
 	local id = net.ReadString()
 	local early = net.ReadBool()
-	local ok, message = CRIMXP.PurchaseUnlock(ply, id, early)
-	local data = CRIMXP.GetData(ply)
+	local ok, message = XP.PurchaseUnlock(ply, id, early)
+	local data = XP.GetData(ply)
 
-	net.Start(CRIMXP.Net.PurchaseResult)
+	net.Start(XP.Net.PurchaseResult)
 		net.WriteBool(ok)
 		net.WriteString(id)
 		net.WriteString(message or "")
 		net.WriteUInt(math.Clamp(math.floor(data.fracture or 0), 0, 4294967295), 32)
 	net.Send(ply)
 
-	if ok then CRIMXP.SyncUnlocks(ply) end
+	if ok then XP.SyncUnlocks(ply) end
 end)
 
-hook.Add("PlayerInitialSpawn", "hg_crimxp_load", function(ply)
-	CRIMXP.GetData(ply)
-	CRIMXP.ClaimPendingLevelRewards(ply)
-	CRIMXP.Sync(ply)
-	CRIMXP.GetOwned(ply)
-	CRIMXP.SyncUnlocks(ply)
+hook.Add("PlayerInitialSpawn", "hg_xp_load", function(ply)
+	XP.GetData(ply)
+	XP.ClaimPendingLevelRewards(ply)
+	XP.Sync(ply)
+	XP.GetOwned(ply)
+	XP.SyncUnlocks(ply)
 
 	if not ply:IsBot() then
-		local data = CRIMXP.GetData(ply)
-		local level = CRIMXP.LevelForXP(data.xp)
-		local rankName = CRIMXP.GetRank(level)
+		local data = XP.GetData(ply)
+		local level = XP.LevelForXP(data.xp)
+		local rankName = XP.GetRank(level)
 
 		if data.xp <= 0 then
-			ply:ChatPrint("[XP] Criminal record created. Earn XP by killing players. Type !xp to view your record.")
+			ply:ChatPrint("[XP] XP profile created. Earn XP by killing players. Type !xp to view your stats.")
 		else
 			ply:ChatPrint("[XP] Welcome back, " .. rankName .. ". You are level " .. level .. " with " .. data.xp .. " XP.")
 		end
 	end
 end)
 
-hook.Add("PlayerDisconnected", "hg_crimxp_save", function(ply)
+hook.Add("PlayerDisconnected", "hg_xp_save", function(ply)
 	track[ply] = nil
 
 	local key = keyOf(ply)
-	if CRIMXP.Data[key] then
+	if XP.Data[key] then
 		SaveRow(ply)
-		CRIMXP.Data[key] = nil
+		XP.Data[key] = nil
 	end
 
-	CRIMXP.Owned[key] = nil
+	XP.Owned[key] = nil
 end)
 
-hook.Add("PlayerSpawn", "hg_crimxp_reset", function(ply)
+hook.Add("PlayerSpawn", "hg_xp_reset", function(ply)
 	track[ply] = nil
 end)
 
-hook.Add("PlayerSilentDeath", "hg_crimxp_reset", function(ply)
+hook.Add("PlayerSilentDeath", "hg_xp_reset", function(ply)
 	track[ply] = nil
 end)
 
-hook.Add("ShutDown", "hg_crimxp_shutdown", function()
+hook.Add("ShutDown", "hg_xp_shutdown", function()
 	for _, ply in player.Iterator() do
 		SaveRow(ply)
 	end
@@ -410,7 +441,7 @@ local function WriteAppearance(ply)
 	net.WriteTable(submats)
 end
 
-hook.Add("HomigradDamage", "hg_crimxp_track", function(victim, dmgInfo, hitgroup, ent, harm)
+hook.Add("HomigradDamage", "hg_xp_track", function(victim, dmgInfo, hitgroup, ent, harm)
 	if not IsValid(victim) then return end
 	if victim:IsRagdoll() then victim = hg.RagdollOwner(victim) end
 	if not IsValid(victim) or not victim:IsPlayer() then return end
@@ -456,17 +487,17 @@ hook.Add("HomigradDamage", "hg_crimxp_track", function(victim, dmgInfo, hitgroup
 	end
 end)
 
-hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
+hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 	if not IsValid(victim) or not victim:IsPlayer() then return end
 
 	local t = track[victim]
 	track[victim] = nil
 
-	local data = CRIMXP.GetData(victim)
+	local data = XP.GetData(victim)
 	data.deaths = data.deaths + 1
 	data.streak = 0
 	SaveRow(victim)
-	CRIMXP.Sync(victim)
+	XP.Sync(victim)
 
 	local killer, killerRec
 
@@ -484,7 +515,7 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 	end
 
 	if not IsValid(killer) then
-		net.Start(CRIMXP.Net.Death)
+		net.Start(XP.Net.Death)
 			net.WriteString("")
 			net.WriteUInt(0, 16)
 			net.WriteString("")
@@ -495,16 +526,16 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 		return
 	end
 
-	local kData = CRIMXP.GetData(killer)
+	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
 	kData.streak = (kData.streak or 0) + 1
 	if kData.streak > (kData.beststreak or 0) then kData.beststreak = kData.streak end
 
-	local kLevel = CRIMXP.LevelForXP(kData.xp)
-	local vLevel = CRIMXP.LevelForXP(data.xp)
+	local kLevel = XP.LevelForXP(kData.xp)
+	local vLevel = XP.LevelForXP(data.xp)
 	local victimName = NameOf(victim)
 	local killerName = NameOf(killer)
-	local vRankName, vRankColor = CRIMXP.GetRank(vLevel)
+	local vRankName, vRankColor = XP.GetRank(vLevel)
 
 	local xp = Config.BaseKillXP
 	local breakdown = {}
@@ -528,15 +559,15 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 
 	local now = CurTime()
 
-	if killer.CrimXPLastKill and now - killer.CrimXPLastKill <= Config.MultikillWindow then
-		killer.CrimXPChain = (killer.CrimXPChain or 0) + 1
+	if killer.XPLastKill and now - killer.XPLastKill <= Config.MultikillWindow then
+		killer.XPChain = (killer.XPChain or 0) + 1
 	else
-		killer.CrimXPChain = 1
+		killer.XPChain = 1
 	end
 
-	killer.CrimXPLastKill = now
+	killer.XPLastKill = now
 
-	local chain = killer.CrimXPChain
+	local chain = killer.XPChain
 
 	if chain >= 2 then
 		local bonusIdx = math.min(chain - 1, #Config.MultikillBonus)
@@ -573,18 +604,18 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 	end
 
 	SaveRow(killer)
-	CRIMXP.Sync(killer)
+	XP.Sync(killer)
 
-	CRIMXP.GiveXP(killer, xp)
-	CRIMXP.GiveFracture(killer, fracture)
+	XP.GiveXP(killer, xp)
+	XP.GiveFracture(killer, fracture)
 
 	if t and killerRec then
 		for atk, rec in pairs(t) do
 			if IsValid(atk) and atk ~= killer and atk ~= victim and rec.harm >= killerRec.harm * Config.AssistFraction then
-				CRIMXP.GiveXP(atk, Config.AssistXP)
-				CRIMXP.GiveFracture(atk, Config.FractureAssist)
+				XP.GiveXP(atk, Config.AssistXP)
+				XP.GiveFracture(atk, Config.FractureAssist)
 
-				net.Start(CRIMXP.Net.Assist)
+				net.Start(XP.Net.Assist)
 					net.WriteString(victimName)
 					net.WriteUInt(Config.AssistXP, 16)
 				net.Send(atk)
@@ -592,7 +623,7 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 		end
 	end
 
-	net.Start(CRIMXP.Net.Kill)
+	net.Start(XP.Net.Kill)
 		net.WriteString(victimName)
 		net.WriteUInt(vLevel, 16)
 		net.WriteUInt(xp, 17)
@@ -606,7 +637,7 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 		net.WriteUInt(math.max(fracture, 0), 32)
 	net.Send(killer)
 
-	local rankName, rankColor = CRIMXP.GetRank(kLevel)
+	local rankName, rankColor = XP.GetRank(kLevel)
 
 	local weaponName = (killerRec and killerRec.weaponName) or "Unknown"
 
@@ -629,7 +660,7 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 		distMeters = math.Round(killer:GetPos():Distance(victim:GetPos()) / 39.37)
 	end
 
-	net.Start(CRIMXP.Net.Death)
+	net.Start(XP.Net.Death)
 		net.WriteString(killerName)
 		net.WriteUInt(kLevel, 16)
 		net.WriteString(rankName)
@@ -641,10 +672,10 @@ hook.Add("PlayerDeath", "hg_crimxp_kill", function(victim, inflictor, attacker)
 	killer:AddFrags(1)
 	victim:AddDeaths(1)
 
-	hook.Run("HG_CrimXPKill", killer, victim, xp)
+	hook.Run("HG_XPKill", killer, victim, xp)
 end)
 
-hook.Add("HG_PlayerSay", "hg_crimxp_chat", function(ply, txtTbl, txt)
+hook.Add("HG_PlayerSay", "hg_xp_chat", function(ply, txtTbl, txt)
 	local cmd = string.Trim(string.lower(txt or ""))
 
 	if cmd == "!xp" or cmd == "!stats" or cmd == "!level" or cmd == "!rank" then
@@ -699,7 +730,7 @@ concommand.Add("hg_xp_give", function(ply, cmd, args)
 		return
 	end
 
-	CRIMXP.GiveXP(target, math.floor(amount), true, true)
+	XP.GiveXP(target, math.floor(amount), true, true)
 
 	local msg = "[XP] Gave " .. amount .. " XP to " .. NameOf(target)
 	if IsValid(ply) then ply:ChatPrint(msg) end
@@ -716,12 +747,12 @@ concommand.Add("hg_xp_setxp", function(ply, cmd, args)
 		return
 	end
 
-	local data = CRIMXP.GetData(target)
+	local data = XP.GetData(target)
 	data.xp = math.floor(amount)
 	local rewarded = tonumber(data.rewardedlevel) or 0
-	data.rewardedlevel = math.max(rewarded, CRIMXP.LevelForXP(data.xp))
+	data.rewardedlevel = math.max(rewarded, XP.LevelForXP(data.xp))
 	SaveRow(target)
-	CRIMXP.Sync(target)
+	XP.Sync(target)
 	target:ChatPrint("[XP] Your XP was set to " .. data.xp .. " by an admin")
 
 	local msg = "[XP] Set " .. NameOf(target) .. "'s XP to " .. data.xp
@@ -733,7 +764,7 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	local target = AdminTarget(ply, args[1])
 	if not target then return end
 
-	local data = CRIMXP.GetData(target)
+	local data = XP.GetData(target)
 	data.xp = 0
 	data.kills = 0
 	data.deaths = 0
@@ -742,8 +773,8 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	data.fracture = 0
 	data.rewardedlevel = 1
 	SaveRow(target)
-	CRIMXP.Sync(target)
-	target:ChatPrint("[XP] Your criminal record was wiped by an admin")
+	XP.Sync(target)
+	target:ChatPrint("[XP] Your XP profile was wiped by an admin")
 
 	local msg = "[XP] Reset " .. NameOf(target) .. "'s record"
 	if IsValid(ply) then ply:ChatPrint(msg) end
@@ -759,9 +790,9 @@ concommand.Add("hg_xp_stats", function(ply, cmd, args)
 
 	if not IsValid(target) then return end
 
-	local data = CRIMXP.GetData(target)
-	local level, into, need = CRIMXP.LevelForXP(data.xp)
-	local rankName = CRIMXP.GetRank(level)
+	local data = XP.GetData(target)
+	local level, into, need = XP.LevelForXP(data.xp)
+	local rankName = XP.GetRank(level)
 
 	local lines = {
 		"[XP] " .. NameOf(target) .. " - Level " .. level .. " " .. rankName,
@@ -776,11 +807,11 @@ concommand.Add("hg_xp_stats", function(ply, cmd, args)
 	end
 end)
 
-util.AddNetworkString("HG_CrimXPAdminRequest")
-util.AddNetworkString("HG_CrimXPAdminSend")
-util.AddNetworkString("HG_CrimXPAdminKarma")
-util.AddNetworkString("HG_CrimXPAdminSave")
-util.AddNetworkString("HG_CrimXPAdminSaveResult")
+util.AddNetworkString("HG_XPAdminRequest")
+util.AddNetworkString("HG_XPAdminSend")
+util.AddNetworkString("HG_XPAdminKarma")
+util.AddNetworkString("HG_XPAdminSave")
+util.AddNetworkString("HG_XPAdminSaveResult")
 
 local ADMIN_CHUNK = 15
 local ADMIN_MAX_STAT = 2147483647
@@ -805,7 +836,7 @@ end
 local function buildAdminRows()
 	local rows = {}
 	local seen = {}
-	local stored = sql.Query("SELECT steamid, name, xp, kills, deaths, beststreak, fracture FROM hg_crimxp;") or {}
+	local stored = sql.Query("SELECT steamid, name, xp, kills, deaths, beststreak, fracture FROM hg_xp;") or {}
 	local storedByID = {}
 
 	for _, row in ipairs(stored) do
@@ -815,7 +846,7 @@ local function buildAdminRows()
 	for _, ply in player.Iterator() do
 		if not ply:IsBot() then
 			local steamid = ply:SteamID64()
-			local data = CRIMXP.GetData(ply)
+			local data = XP.GetData(ply)
 
 			seen[steamid] = true
 			rows[#rows + 1] = {
@@ -871,7 +902,7 @@ local function sendAdminRows(ply)
 			part[#part + 1] = rows[i]
 		end
 
-		net.Start("HG_CrimXPAdminSend")
+		net.Start("HG_XPAdminSend")
 			net.WriteUInt(total, 16)
 			net.WriteUInt(chunks, 16)
 			net.WriteUInt(index, 16)
@@ -885,7 +916,7 @@ end
 local KARMA_CHUNK = 300
 
 -- Karma lives in the MySQL zb_guilt table (see libraries/guilt/sv_guilt.lua),
--- not in hg_crimxp, so offline karma is looked up separately and pushed to the
+-- not in hg_xp, so offline karma is looked up separately and pushed to the
 -- already open menu instead of delaying the row list.
 local function sendOfflineKarma(ply, rows)
 	if not IsValid(ply) then return end
@@ -926,7 +957,7 @@ local function sendOfflineKarma(ply, rows)
 
 				if next(karma) == nil then return end
 
-				net.Start("HG_CrimXPAdminKarma")
+				net.Start("HG_XPAdminKarma")
 					net.WriteString(util.TableToJSON(karma))
 				net.Send(ply)
 			end)
@@ -942,17 +973,17 @@ end
 local function sendAdminResult(ply, ok, message)
 	if not IsValid(ply) then return end
 
-	net.Start("HG_CrimXPAdminSaveResult")
+	net.Start("HG_XPAdminSaveResult")
 		net.WriteBool(ok)
 		net.WriteString(message or "")
 	net.Send(ply)
 end
 
-net.Receive("HG_CrimXPAdminRequest", function(_, ply)
+net.Receive("HG_XPAdminRequest", function(_, ply)
 	pushAdminRows(ply)
 end)
 
-net.Receive("HG_CrimXPAdminSave", function(_, ply)
+net.Receive("HG_XPAdminSave", function(_, ply)
 	if not IsAdmin(ply) then
 		sendAdminResult(ply, false, "Access denied")
 		return
@@ -970,19 +1001,19 @@ net.Receive("HG_CrimXPAdminSave", function(_, ply)
 	local current
 
 	if IsValid(target) then
-		current = CRIMXP.GetData(target)
+		current = XP.GetData(target)
 	else
-		current = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_crimxp WHERE steamid = " .. sql.SQLStr(steamid) .. ";") or blankData()
+		current = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_xp WHERE steamid = " .. sql.SQLStr(steamid) .. ";") or blankData()
 	end
 
 	local currentXP = tonumber(current.xp) or 0
-	local currentLevel = CRIMXP.LevelForXP(currentXP)
+	local currentLevel = XP.LevelForXP(currentXP)
 	local currentRewarded = tonumber(current.rewardedlevel) or 0
-	local level = math.Clamp(adminNumber(incoming.level, currentLevel, true, 1), 1, CRIMXP.Config.MaxLevel)
+	local level = math.Clamp(adminNumber(incoming.level, currentLevel, true, 1), 1, XP.Config.MaxLevel)
 
 	local xp
 	if level ~= currentLevel then
-		xp = CRIMXP.TotalXPForLevel(level)
+		xp = XP.TotalXPForLevel(level)
 	else
 		xp = adminNumber(incoming.xp, currentXP, true, 0)
 	end
@@ -1006,10 +1037,10 @@ net.Receive("HG_CrimXPAdminSave", function(_, ply)
 	deaths = math.min(deaths, ADMIN_MAX_STAT)
 	beststreak = math.min(beststreak, ADMIN_MAX_STAT)
 	fracture = math.min(fracture, ADMIN_MAX_STAT)
-	local rewardedlevel = math.max(currentRewarded, CRIMXP.LevelForXP(xp))
+	local rewardedlevel = math.max(currentRewarded, XP.LevelForXP(xp))
 
 	if IsValid(target) then
-		local data = CRIMXP.GetData(target)
+		local data = XP.GetData(target)
 		data.xp = xp
 		data.kills = kills
 		data.deaths = deaths
@@ -1017,7 +1048,7 @@ net.Receive("HG_CrimXPAdminSave", function(_, ply)
 		data.fracture = fracture
 		data.rewardedlevel = rewardedlevel
 		SaveRow(target)
-		CRIMXP.Sync(target)
+		XP.Sync(target)
 
 		if karma then
 			target.Karma = karma
@@ -1029,10 +1060,10 @@ net.Receive("HG_CrimXPAdminSave", function(_, ply)
 			end
 		end
 
-		target:ChatPrint("[XP] Your criminal record was updated by an admin.")
+		target:ChatPrint("[XP] Your XP profile was updated by an admin.")
 	else
-		sql.Query("INSERT OR IGNORE INTO hg_crimxp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(steamid) .. ", '', 0, 0, 0, 0, 0, 0);")
-		sql.Query("UPDATE hg_crimxp SET name = " .. sql.SQLStr(name) .. ", xp = " .. xp .. ", kills = " .. kills .. ", deaths = " .. deaths .. ", beststreak = " .. beststreak .. ", fracture = " .. fracture .. ", rewardedlevel = " .. rewardedlevel .. " WHERE steamid = " .. sql.SQLStr(steamid) .. ";")
+		sql.Query("INSERT OR IGNORE INTO hg_xp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(steamid) .. ", '', 0, 0, 0, 0, 0, 0);")
+		sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(name) .. ", xp = " .. xp .. ", kills = " .. kills .. ", deaths = " .. deaths .. ", beststreak = " .. beststreak .. ", fracture = " .. fracture .. ", rewardedlevel = " .. rewardedlevel .. " WHERE steamid = " .. sql.SQLStr(steamid) .. ";")
 
 		if karma and mysql and mysql.RawQuery and mysql.IsConnected and mysql:IsConnected() then
 			local id = mysql:Escape(steamid)

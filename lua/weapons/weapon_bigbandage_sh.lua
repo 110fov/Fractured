@@ -58,7 +58,7 @@ function SWEP:Deploy()
 
 	if self.isFirstDeploy then
 		local owner = self:GetOwner()
-		if IsValid(owner) and owner.Profession == "doctor" then
+		if IsValid(owner) and hg.occs and hg.occs.Active(owner, "doctor") then
 			self.modeValuesdef = {
 				[1] = {150, true},
 			}

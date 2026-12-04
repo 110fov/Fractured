@@ -429,9 +429,9 @@ local function GetBonePos(body, boneName)
 end
 
 --;; снайпера зовут джон зсити, он любит стрелять в плохих людей, он пережил многое но теперь он стоит на страже порядка славного городка зед, знайте если вы погибли выйдя из здание то это был именно он.
-local function SniperShot(ply)
+local function SniperShot(ply, forceHeadshot)
 	local body = GetBody(ply)
-	local headshot = math.random() <= 0.3
+	local headshot = forceHeadshot or math.random() <= 0.3
 
 	local target = GetBonePos(body, headshot and "ValveBiped.Bip01_Head1" or "ValveBiped.Bip01_Spine2")
 		or body:WorldSpaceCenter()
@@ -466,7 +466,7 @@ local function SniperShot(ply)
 		Spread = vector_origin,
 		Tracer = 1,
 		AmmoType = ".338 Lapua Magnum",
-		Penetration = 32.2,
+		Penetration = forceHeadshot and 0 or 32.2,
 		Diameter = 8.6,
 		penetrated = 0,
 		limit_ricochet = 0,
@@ -477,6 +477,8 @@ local function SniperShot(ply)
 
 	sound.Play("mosin/mosin_dist.wav", src, 120, math.random(95, 105))
 end
+
+if zb then zb.SniperShot = SniperShot end
 
 local function SniperZoneThink()
 	if #sniperZones == 0 then return end

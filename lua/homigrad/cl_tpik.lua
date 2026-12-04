@@ -702,6 +702,11 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 			local pos, ang = bone_matrix:GetTranslation(), bone_matrix:GetAngles()
 			hg.DragHandsToPos(ply, ply:GetActiveWeapon(), pos + ang:Right() * 7 - ang:Forward() * 5, true, 5.5, ang:Right(), ang_head1, ang_head2)
 		end
+
+		-- holding a caught kick: both hands on the kicker's leg (melee_combat/cl_melee_combat.lua)
+		if hg.KickCatchHands then
+			hg.KickCatchHands(ply, ent, wpn)
+		end
         
         //print("DragHands: ", SysTime() - systime)
         hg.DoZManip(ent, ply)

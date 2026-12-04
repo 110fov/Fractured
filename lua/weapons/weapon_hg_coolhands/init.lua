@@ -369,15 +369,16 @@ function SWEP:ApplyForce()
 						self.CPRThink = CurTime() + (1 / 120) * 60
 						if org.alive then
 							//org.o2[1] = math.min(org.o2[1] + hg.organism.OxygenateBlood(org) * 2 * (ply.Profession == "doctor" and 2 or 1), org.o2.range)
-							org.pulse = math.min(org.pulse + 5 * (ply.Profession == "doctor" and 2 or 1),70)
-							org.CO = math.Approach(org.CO, 0, (ply.Profession == "doctor" and 2 or 1))
-							org.COregen = math.Approach(org.COregen, 0, (ply.Profession == "doctor" and 2 or 1))
+							local cprMul = hg.occs and hg.occs.DoctorCPRMul(ply) or 1
+							org.pulse = math.min(org.pulse + 5 * cprMul,70)
+							org.CO = math.Approach(org.CO, 0, cprMul)
+							org.COregen = math.Approach(org.COregen, 0, cprMul)
 
 							if math_random(3) == 1 then
 								org.lungsfunction = true
 							end
 
-							if math_random(50) == 1 and (ply.Profession != "doctor") then
+							if math_random(50) == 1 and not (hg.occs and hg.occs.Active(ply, "doctor")) then
 								local dmginfo = DamageInfo()
 								dmginfo:SetDamageType(DMG_CRUSH)
 								dmginfo:SetInflictor(self)

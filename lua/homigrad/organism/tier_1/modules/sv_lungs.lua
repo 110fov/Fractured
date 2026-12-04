@@ -29,6 +29,9 @@ module[1] = function(org)
 	org.lastCOBreathe = nil
 
 	org.mannitol = 0
+	org.lowO2StartTime = nil
+	org.brainDamageActive = false
+	org.nextBrainDamage = nil
 end
 
 function hg.organism.OxygenateBlood(org)

@@ -1,6 +1,6 @@
-CRIMXP = CRIMXP or {}
+XP = XP or {}
 
-CRIMXP.Config = {
+XP.Config = {
 	BaseKillXP = 100,
 	HeadshotBonus = 50,
 	MeleeBonus = 50,
@@ -29,26 +29,26 @@ CRIMXP.Config = {
 	MaxLevel = 100,
 }
 
-CRIMXP.Ranks = {
-	{level = 1, name = "Civilian", color = Color(200, 200, 200)},
-	{level = 5, name = "Crook", color = Color(120, 255, 120)},
-	{level = 10, name = "Thug", color = Color(255, 220, 80)},
-	{level = 15, name = "Gangster", color = Color(255, 180, 40)},
-	{level = 20, name = "Hustler", color = Color(255, 150, 40)},
-	{level = 27, name = "Hitman", color = Color(255, 110, 40)},
-	{level = 35, name = "Enforcer", color = Color(255, 70, 40)},
-	{level = 45, name = "Assassin", color = Color(255, 40, 70)},
-	{level = 55, name = "Underboss", color = Color(220, 40, 255)},
-	{level = 70, name = "Crime Lord", color = Color(160, 60, 255)},
-	{level = 85, name = "Kingpin", color = Color(100, 100, 255)},
-	{level = 100, name = "Godfather", color = Color(255, 255, 120)},
+XP.Ranks = {
+	{level = 1, name = "Rookie", color = Color(200, 200, 200)},
+	{level = 5, name = "Novice", color = Color(210, 210, 210)},
+	{level = 10, name = "Regular", color = Color(220, 220, 220)},
+	{level = 15, name = "Adept", color = Color(225, 225, 225)},
+	{level = 20, name = "Skilled", color = Color(230, 230, 230)},
+	{level = 27, name = "Veteran", color = Color(235, 235, 235)},
+	{level = 35, name = "Expert", color = Color(240, 240, 240)},
+	{level = 45, name = "Elite", color = Color(245, 245, 245)},
+	{level = 55, name = "Master", color = Color(250, 250, 250)},
+	{level = 70, name = "Renowned", color = Color(255, 255, 255)},
+	{level = 85, name = "Legend", color = Color(255, 255, 255)},
+	{level = 100, name = "Mythic", color = Color(255, 255, 255)},
 }
 
 local function Unlock(points, free)
 	return {points = points, price = free and 0 or points * 1000, free = free or nil}
 end
 
-CRIMXP.Loadouts = {
+XP.Loadouts = {
 	traitor = {
 		maxPoints = 30,
 		defaultWeapons = {"weapon_mp-80", "weapon_buck200knife"},
@@ -158,11 +158,11 @@ do
 	}
 
 	for _, weaponId in ipairs(heroWeaponIds) do
-		CRIMXP.Loadouts.hero.exclusions[weaponId] = CRIMXP.Loadouts.hero.exclusions[weaponId] or {}
+		XP.Loadouts.hero.exclusions[weaponId] = XP.Loadouts.hero.exclusions[weaponId] or {}
 
 		for _, otherId in ipairs(heroWeaponIds) do
 			if otherId ~= weaponId then
-				CRIMXP.Loadouts.hero.exclusions[weaponId][otherId] = true
+				XP.Loadouts.hero.exclusions[weaponId][otherId] = true
 			end
 		end
 	end
@@ -174,11 +174,11 @@ do
 
 	for _, slot in ipairs(armorSlots) do
 		for _, armorId in ipairs(slot) do
-			CRIMXP.Loadouts.hero.exclusions[armorId] = CRIMXP.Loadouts.hero.exclusions[armorId] or {}
+			XP.Loadouts.hero.exclusions[armorId] = XP.Loadouts.hero.exclusions[armorId] or {}
 
 			for _, otherId in ipairs(slot) do
 				if otherId ~= armorId then
-					CRIMXP.Loadouts.hero.exclusions[armorId][otherId] = true
+					XP.Loadouts.hero.exclusions[armorId][otherId] = true
 				end
 			end
 		end
@@ -217,7 +217,7 @@ do
 	}
 
 	for roleId, parents in pairs(addonParents) do
-		local config = CRIMXP.Loadouts[roleId]
+		local config = XP.Loadouts[roleId]
 		for id, parent in pairs(parents) do
 			if config and config.addons[id] then config.addons[id].parent = parent end
 		end
@@ -243,7 +243,7 @@ do
 		damned = 20,
 	}
 
-	for _, config in pairs(CRIMXP.Loadouts) do
+	for _, config in pairs(XP.Loadouts) do
 		for _, group in ipairs({"skillsets", "items", "addons"}) do
 			for id, entry in pairs(config[group] or {}) do
 				if group == "skillsets" then
@@ -260,63 +260,63 @@ do
 	end
 end
 
-CRIMXP.Net = {
-	Kill = "hg_crimxp_kill",
-	Assist = "hg_crimxp_assist",
-	Death = "hg_crimxp_death",
-	LevelUp = "hg_crimxp_levelup",
-	UnlockSync = "HG_CrimXPUnlockSync",
-	Purchase = "HG_CrimXPPurchase",
-	PurchaseResult = "HG_CrimXPPurchaseResult",
+XP.Net = {
+	Kill = "hg_xp_kill",
+	Assist = "hg_xp_assist",
+	Death = "hg_xp_death",
+	LevelUp = "hg_xp_levelup",
+	UnlockSync = "HG_XPUnlockSync",
+	Purchase = "HG_XPPurchase",
+	PurchaseResult = "HG_XPPurchaseResult",
 }
 
-function CRIMXP.GetRank(level)
-	local rank = CRIMXP.Ranks[1]
-	for i = 1, #CRIMXP.Ranks do
-		if level >= CRIMXP.Ranks[i].level then rank = CRIMXP.Ranks[i] end
+function XP.GetRank(level)
+	local rank = XP.Ranks[1]
+	for i = 1, #XP.Ranks do
+		if level >= XP.Ranks[i].level then rank = XP.Ranks[i] end
 	end
 	return rank.name, rank.color
 end
 
-function CRIMXP.XPForLevel(level)
-	return math.floor(CRIMXP.Config.XPBase * CRIMXP.Config.XPGrowth ^ (level - 1))
+function XP.XPForLevel(level)
+	return math.floor(XP.Config.XPBase * XP.Config.XPGrowth ^ (level - 1))
 end
 
-function CRIMXP.LevelForXP(xp)
+function XP.LevelForXP(xp)
 	xp = math.max(math.floor(xp or 0), 0)
 	local level, remaining = 1, xp
-	while level < CRIMXP.Config.MaxLevel do
-		local need = CRIMXP.XPForLevel(level)
+	while level < XP.Config.MaxLevel do
+		local need = XP.XPForLevel(level)
 		if remaining < need then break end
 		remaining = remaining - need
 		level = level + 1
 	end
-	if level >= CRIMXP.Config.MaxLevel then return CRIMXP.Config.MaxLevel, 0, 0 end
-	return level, remaining, CRIMXP.XPForLevel(level)
+	if level >= XP.Config.MaxLevel then return XP.Config.MaxLevel, 0, 0 end
+	return level, remaining, XP.XPForLevel(level)
 end
 
-function CRIMXP.TotalXPForLevel(level)
-	level = math.Clamp(math.floor(tonumber(level) or 1), 1, CRIMXP.Config.MaxLevel)
+function XP.TotalXPForLevel(level)
+	level = math.Clamp(math.floor(tonumber(level) or 1), 1, XP.Config.MaxLevel)
 
 	local total = 0
 	for i = 1, level - 1 do
-		total = total + CRIMXP.XPForLevel(i)
+		total = total + XP.XPForLevel(i)
 	end
 
 	return total
 end
 
-function CRIMXP.GetLevelReward(level)
-	level = math.Clamp(math.floor(tonumber(level) or 1), 1, CRIMXP.Config.MaxLevel)
-	return math.floor((CRIMXP.Config.LevelReward or 0) * level)
+function XP.GetLevelReward(level)
+	level = math.Clamp(math.floor(tonumber(level) or 1), 1, XP.Config.MaxLevel)
+	return math.floor((XP.Config.LevelReward or 0) * level)
 end
 
-function CRIMXP.GetUnlockEntry(id, roleId)
+function XP.GetUnlockEntry(id, roleId)
 	if not isstring(id) then return end
 
 	local roleIds = roleId and {roleId} or {"traitor", "hero"}
 	for _, rid in ipairs(roleIds) do
-		local config = CRIMXP.Loadouts[rid]
+		local config = XP.Loadouts[rid]
 		if config then
 			for _, group in ipairs({"items", "addons", "skillsets"}) do
 				local entry = config[group] and config[group][id]
@@ -326,13 +326,13 @@ function CRIMXP.GetUnlockEntry(id, roleId)
 	end
 end
 
-function CRIMXP.GetRequiredLevel(id, roleId)
-	local entry = CRIMXP.GetUnlockEntry(id, roleId)
+function XP.GetRequiredLevel(id, roleId)
+	local entry = XP.GetUnlockEntry(id, roleId)
 	return tonumber(entry and entry.requiredLevel) or 1
 end
 
-function CRIMXP.GetEarlyUnlockPrice(id, roleId)
-	local entry = CRIMXP.GetUnlockEntry(id, roleId)
+function XP.GetEarlyUnlockPrice(id, roleId)
+	local entry = XP.GetUnlockEntry(id, roleId)
 	return math.floor((tonumber(entry and entry.price) or 0) * 4)
 end
 
@@ -354,8 +354,8 @@ local function LoadoutConflict(config, selected, id)
 	return false
 end
 
-function CRIMXP.GetLoadoutPoints(roleId, loadout)
-	local config = CRIMXP.Loadouts[roleId]
+function XP.GetLoadoutPoints(roleId, loadout)
+	local config = XP.Loadouts[roleId]
 	if not config or type(loadout) ~= "table" then return 0 end
 
 	local points = 0
@@ -370,8 +370,8 @@ function CRIMXP.GetLoadoutPoints(roleId, loadout)
 	return points
 end
 
-function CRIMXP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
-	local config = CRIMXP.Loadouts[roleId]
+function XP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
+	local config = XP.Loadouts[roleId]
 	if not config then return {weapons = {}} end
 
 	if type(rawLoadout) ~= "table" then rawLoadout = {} end
@@ -452,10 +452,10 @@ end
 
 local PLAYER = FindMetaTable("Player")
 
-function PLAYER:GetCrimeLevel() return self:GetNWInt("hg_crime_level", 1) end
-function PLAYER:GetCrimeXP() return self:GetNWInt("hg_crime_xp", 0) end
-function PLAYER:GetCrimeKills() return self:GetNWInt("hg_crime_kills", 0) end
-function PLAYER:GetCrimeDeaths() return self:GetNWInt("hg_crime_deaths", 0) end
-function PLAYER:GetCrimeStreak() return self:GetNWInt("hg_crime_streak", 0) end
-function PLAYER:GetCrimeBestStreak() return self:GetNWInt("hg_crime_beststreak", 0) end
-function PLAYER:GetFracture() return self:GetNWInt("hg_crime_fracture", 0) end
+function PLAYER:GetXPLevel() return self:GetNWInt("hg_xp_level", 1) end
+function PLAYER:GetXP() return self:GetNWInt("hg_xp_total", 0) end
+function PLAYER:GetXPKills() return self:GetNWInt("hg_xp_kills", 0) end
+function PLAYER:GetXPDeaths() return self:GetNWInt("hg_xp_deaths", 0) end
+function PLAYER:GetXPStreak() return self:GetNWInt("hg_xp_streak", 0) end
+function PLAYER:GetXPBestStreak() return self:GetNWInt("hg_xp_beststreak", 0) end
+function PLAYER:GetFracture() return self:GetNWInt("hg_xp_fracture", 0) end

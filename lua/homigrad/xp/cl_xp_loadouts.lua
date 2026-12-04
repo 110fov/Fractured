@@ -1,25 +1,25 @@
 if SERVER then return end
 
-CRIMXP = CRIMXP or {}
-CRIMXP.Unlocks = CRIMXP.Unlocks or {}
-CRIMXP.UnlocksReady = false
+XP = XP or {}
+XP.Unlocks = XP.Unlocks or {}
+XP.UnlocksReady = false
 
-local NET_UNLOCK_SYNC = "HG_CrimXPUnlockSync"
-local NET_PURCHASE = "HG_CrimXPPurchase"
-local NET_PURCHASE_RESULT = "HG_CrimXPPurchaseResult"
+local NET_UNLOCK_SYNC = "HG_XPUnlockSync"
+local NET_PURCHASE = "HG_XPPurchase"
+local NET_PURCHASE_RESULT = "HG_XPPurchaseResult"
 
-function CRIMXP.IsUnlocked(id)
-	local entry = CRIMXP.GetUnlockEntry(id)
+function XP.IsUnlocked(id)
+	local entry = XP.GetUnlockEntry(id)
 	if entry and entry.free then return true end
-	return CRIMXP.Unlocks[id] == true
+	return XP.Unlocks[id] == true
 end
 
-function CRIMXP.GetUnlockPrice(id)
-	local entry = CRIMXP.GetUnlockEntry(id)
+function XP.GetUnlockPrice(id)
+	local entry = XP.GetUnlockEntry(id)
 	return entry and math.floor(tonumber(entry.price) or 0) or 0
 end
 
-function CRIMXP.RequestPurchase(id, early)
+function XP.RequestPurchase(id, early)
 	if not isstring(id) or id == "" then return end
 
 	net.Start(NET_PURCHASE)
@@ -30,16 +30,16 @@ end
 
 net.Receive(NET_UNLOCK_SYNC, function()
 	local owned = net.ReadTable()
-	CRIMXP.Unlocks = {}
+	XP.Unlocks = {}
 
 	if istable(owned) then
 		for id, value in pairs(owned) do
-			if value then CRIMXP.Unlocks[id] = true end
+			if value then XP.Unlocks[id] = true end
 		end
 	end
 
-	CRIMXP.UnlocksReady = true
-	hook.Run("HG_CrimXPUnlocksUpdated")
+	XP.UnlocksReady = true
+	hook.Run("HG_XPUnlocksUpdated")
 end)
 
 net.Receive(NET_PURCHASE_RESULT, function()
@@ -49,13 +49,13 @@ net.Receive(NET_PURCHASE_RESULT, function()
 	net.ReadUInt(32)
 
 	if ok then
-		CRIMXP.Unlocks[id] = true
-		CRIMXP.UnlocksReady = true
+		XP.Unlocks[id] = true
+		XP.UnlocksReady = true
 	end
 
 	if message ~= "" then
 		chat.AddText(ok and Color(100, 255, 100) or Color(255, 120, 120), "[XP] ", color_white, message)
 	end
 
-	hook.Run("HG_CrimXPUnlocksUpdated", id, ok)
+	hook.Run("HG_XPUnlocksUpdated", id, ok)
 end)

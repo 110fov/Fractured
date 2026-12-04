@@ -363,9 +363,20 @@ local function DrawWorldModel(self, force)
 					local matrix = WorldModel:GetBoneMatrix(camBone)
 					if matrix then
 						local gAngles = matrix:GetAngles()
-						local _,gAngles = WorldToLocal(vector_origin,gAngles, WorldModel:GetPos(), WorldModel:GetBoneMatrix(WorldModel:LookupBone(self.FakeViewBobBaseBone) or 0):GetAngles())
+						-- the base bone (bone 0 by default) can have no matrix on some rigs: fall back to the model
+						local baseMatrix = WorldModel:GetBoneMatrix(WorldModel:LookupBone(self.FakeViewBobBaseBone) or 0)
+						local baseAng = baseMatrix and baseMatrix:GetAngles() or WorldModel:GetAngles()
+						local _,gAngles = WorldToLocal(vector_origin,gAngles, WorldModel:GetPos(), baseAng)
 						self.OldAngPunch = self.OldAngPunch or gAngles
-						local punch = ( self.OldAngPunch - gAngles )/(self.ViewPunchDiv or 50)
+						local punch = ( self.OldAngPunch - gAngles )
+						-- a bone that snaps fast (the hand at the start of a reload) jerked the camera hard,
+						-- and a raw angle difference across +-180 counted as a ~360 degree jump.
+						-- Wrap the difference, then keep the gentle bob but cap how far it moves the view per frame.
+						local div = self.ViewPunchDiv or 50
+						local cap = self.FakeViewBobClamp or 0.15
+						punch[1] = math.Clamp(math.NormalizeAngle(punch[1]) / div, -cap, cap)
+						punch[2] = math.Clamp(math.NormalizeAngle(punch[2]) / div, -cap, cap)
+						punch[3] = math.Clamp(math.NormalizeAngle(punch[3]) / div, -cap, cap)
 						--print(punch)
 						ViewPunch2( -punch )
 						ViewPunch( punch )
@@ -443,6 +454,31 @@ local function DrawWorldModel(self, force)
 		--hg.StartCaptureRender()
 		self.worldModel:SetupBones()
 		self.worldModel:DrawModel()
+
+		-- Three quick white flashes at the start of the inspect animation.
+		local flashStart = self.hgInspectFlashStart
+		local hasInspectAnim = (#(self.InspectAnimWepAng or {}) > 1)
+			or (#(self.InspectAnimLH or {}) > 1) or (#(self.InspectAnimRH or {}) > 1)
+			or (#(self.InspectAnimLHAng or {}) > 1) or (#(self.InspectAnimRHAng or {}) > 1)
+		if flashStart and hasInspectAnim then
+			local FLASH_TIME = 0.6
+			local t = CurTime() - flashStart
+			if t >= 0 and t < FLASH_TIME then
+				local pulse = math.abs(math.sin(t / FLASH_TIME * math.pi * 3))
+				if pulse > 0.02 then
+					local oldMat = self.worldModel:GetMaterial()
+					self.worldModel:SetMaterial("models/debug/debugwhite")
+					render.SuppressEngineLighting(true)
+					render.SetBlend(math.Clamp(pulse, 0, 1) * 0.9)
+					render.OverrideDepthEnable(true, false)
+					self.worldModel:DrawModel()
+					render.OverrideDepthEnable(false)
+					render.SetBlend(1)
+					render.SuppressEngineLighting(false)
+					self.worldModel:SetMaterial(oldMat or "")
+				end
+			end
+		end
 		
 		if self.GetDebug and LocalPlayer():IsSuperAdmin() and self:ShouldUseFakeModel() and IsValid(self:GetWM()) then
 			self:DrawModel()

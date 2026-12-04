@@ -139,24 +139,18 @@ else
 	end)
 end
 
-if SERVER then
-	util.AddNetworkString("hg_viewgun")
+-- Purely local: the inspect animation and HUD never leave this client.
+if CLIENT then
+	concommand.Add("hg_inspect", function()
+		local ply = LocalPlayer()
+		if not IsValid(ply) then return end
 
-	concommand.Add("hg_inspect", function(ply, cmd, args)
 		local gun = ply:GetActiveWeapon()
-		if not IsValid(gun) or not gun or not gun.AllowedInspect then return end
-		gun.inspect = CurTime() + 5
-		net.Start("hg_viewgun")
-		net.WriteEntity(gun)
-		net.WriteFloat(gun.inspect)
-		net.Broadcast()
-	end)
-else
-	net.Receive("hg_viewgun", function() 
-		local ent = net.ReadEntity()
-		local time = net.ReadFloat()
-		ent.inspect = time
-		ent.hudinspect = time
+		if not IsValid(gun) or gun.AllowedInspect == false then return end
+
+		local time = CurTime() + 5
+		gun.inspect = time
+		gun.hudinspect = time
 	end)
 end
 
@@ -247,7 +241,7 @@ if CLIENT then
             tbl[#tbl + 1] = tbl4
         end
 
-        if wep.AllowedInspect then
+        if wep.AllowedInspect ~= false then
             tbl[#tbl + 1] = {
                 [1] = function()
                     RunConsoleCommand("hg_inspect")

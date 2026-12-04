@@ -75,6 +75,7 @@ hook.Add("Org Think", "Headcrab",function(owner, org, timeValue)
 
 			if (org.headcrabon + 60) < CurTime() and org.alive and not org.headcrabevent then
 				owner:EmitSound("npc/zombie/zombie_alert" .. math.random(3) .. ".wav", 80, math.random(60, 70))
+				owner:EmitSound("neck_snap_01.wav", 80, 80, 1, CHAN_AUTO)
 				owner:SetPlayerClass("headcrabzombie")
 				org.painadd = org.painadd + 5
 

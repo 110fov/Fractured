@@ -1053,70 +1053,26 @@ function SWEP:BlockingLogic(ent, mul, attacktype, trace)
 		end
 
         if not aimvec or not aimvec2 then return 1 end
+        if not IsValid(wep) then return 1 end
 
-        local dist, posHit, distLine = util.DistanceToLine(pos + aimvec * 100, pos, trace.HitPos)
+        local hitPos = (trace and trace.HitPos) or ent:EyePos()
+        local dist, posHit, distLine = util.DistanceToLine(pos + aimvec * 100, pos, hitPos)
 
         //print(dist, distLine)
 
-        local dmg = wep.DamagePrimary
-        local selfdmg = self.DamagePrimary * 0.2
+        local MC = hg.MeleeCombat
+        if not (SERVER and MC and MC.ResolveBlock) then return 1 end
 
-        if wep.GetBlocking and wep:GetBlocking() and wep.SetStartedBlocking and dist < 10 then
-            local parryWindow = wep.ParryWindow or 0.5
-            local perfectblock = CurTime() - wep:GetStartedBlocking() < parryWindow
-            
-            ent.organism.stamina.subadd = ent.organism.stamina.subadd + mul * math.Clamp(selfdmg / dmg, 0.1, 1) * selfdmg * (perfectblock and 0 or 1)
+        -- both swinging into each other: the weapons clash and nobody gets hurt
+        if MC.TryClash(owner, self, ent, wep, hitPos) then
+            return 0
+        end
 
-            -- MeleeCity block impact sound (audible to everyone nearby)
-            local blockSnd = wep.BlockImpactSound or "Flesh.ImpactHard"
-            ent:EmitSound(blockSnd, 60, math.random(95, 105))
-
-            -- Blocking effect (sparks/clash) for every block, not just perfect parry
-            do
-                local origin = (trace and trace.HitPos and (trace.HitPos ~= vector_origin)) and trace.HitPos or ent:EyePos()
-                local normal = IsValid(owner) and (ent:GetPos() - owner:GetPos()):GetNormalized() or ent:GetForward()
-                local ed = EffectData()
-                ed:SetOrigin(origin)
-                ed:SetNormal(normal)
-                util.Effect("ManhackSparks", ed, true, true)
-            end
-
-            //viewpunch the attacker maybe?
-			if not owner:IsNPC() then
-            	self:PunchPlayer(owner, attacktype, -owner:GetAimVector(), selfdmg / 2)
-			end
-            self:PunchPlayer(ent, attacktype, owner:GetAimVector(), selfdmg / 2)
-            
-            if perfectblock then
-                -- MeleeCity perfect parry: distinct high-pitch cue + deflection effect
-                ent:EmitSound("parry.mp3", 50, 130)
-                do
-                    local origin = (trace and trace.HitPos and (trace.HitPos ~= vector_origin)) and trace.HitPos or ent:EyePos()
-                    local normal = IsValid(owner) and (ent:GetPos() - owner:GetPos()):GetNormalized() or ent:GetForward()
-                    local ed = EffectData()
-                    ed:SetOrigin(origin)
-                    ed:SetNormal(normal)
-                    util.Effect("stundeflection", ed, true, true)
-                end
-
-                -- Parry rewards: small stamina recovery + adrenaline boost
-                if ent.organism.stamina then
-                    ent.organism.stamina[1] = math.min(ent.organism.stamina[1] + 8, ent.organism.stamina.max or 180)
-                end
-                ent.organism.adrenalineAdd = math.min((ent.organism.adrenalineAdd or 0) + 0.15, 4)
-
-                -- Stop the attacker's swing
-                if IsValid(owner) and owner:IsPlayer() and self.SetInAttack then
-                    self:SetInAttack(false)
-                    self.HitEnts = nil
-                end
-            end
-
-            if wep.SetLastBlocked then
-                wep:SetLastBlocked(CurTime())
-            end
-
-            return math.Clamp(selfdmg / dmg / math.Clamp(ent.organism.stamina[1] / (ent.organism.stamina.max * 0.66), 0.1, 1), 0.1, 1) * (perfectblock and 0 or 1)
+        -- the hit has to come in where the guard is (in front of the blocker's view)
+        if wep.GetBlocking and wep:GetBlocking() and wep.GetStartedBlocking and dist < 10 then
+            -- timed block: parry (perfect, no damage), strong or weak. Effects, sounds,
+            -- stamina and the attacker's stagger are handled in melee_combat/sv_melee_combat.lua
+            return (MC.ResolveBlock(owner, self, ent, wep, hitPos, {mul = mul, attacktype = attacktype}))
         end
     end
 
@@ -1218,12 +1174,19 @@ function SWEP:CustomThink()
 
     //if SERVER then
         local oldblocking = self:GetBlocking()
-        local blocking = ((CurTime() - self:GetStartedBlocking()) > 1 or oldblocking) and owner.organism and owner.organism.stamina[1] > 90 and !self:GetInAttack() and (self:GetAttackTime() - CurTime() - 0) < 0 and ((self:GetLastBlocked() + 3) < CurTime()) and self:CanBlock() and hg.KeyDown(owner, IN_ATTACK2) and not (IsValid(owner.FakeRagdoll) and hg.KeyDown(owner, IN_DUCK))
+        local blockPressTime = owner:IsPlayer() and hg.MeleeCombat and hg.MeleeCombat.TrackBlockPress and hg.MeleeCombat.TrackBlockPress(self, hg.KeyDown(owner, IN_ATTACK2))
+        local blocking =((CurTime() - self:GetStartedBlocking()) > 1 or oldblocking) and owner.organism and owner.organism.stamina[1] > 90 and !self:GetInAttack() and (self:GetAttackTime() - CurTime() - 0) < 0 and ((self:GetLastBlocked() + 3) < CurTime()) and self:CanBlock() and hg.KeyDown(owner, IN_ATTACK2) and not (IsValid(owner.FakeRagdoll) and hg.KeyDown(owner, IN_DUCK))
         --if self:CutDuct() then return end
         self:SetBlocking(blocking)
         
         if self:GetBlocking() and !oldblocking then
-            self:SetStartedBlocking(CurTime())
+            -- only a guard raised right after pressing block is timed (parry / strong block);
+            -- one that comes back up on its own while block is held counts as a held (weak) guard
+            if hg.MeleeCombat and hg.MeleeCombat.MarkGuardRaised then
+                hg.MeleeCombat.MarkGuardRaised(self, blockPressTime)
+            else
+                self:SetStartedBlocking(CurTime())
+            end
         end
     //end
 
@@ -1338,6 +1301,11 @@ function SWEP:CustomThink()
             mul = mul * (self:BehindAttack(ent) and 2 or 1)
             mul = mul * self:BlockingLogic(ent, mul, false, trace)
 
+            -- parried or clashed: the hit never landed (no flesh sound, blood or damage)
+            if mul <= 0 then
+                goto meleeskip1
+            end
+
             dmg = dmg * mul
 
             if self:AlreadyHit(ent, trace) then
@@ -1441,6 +1409,11 @@ function SWEP:CustomThink()
 
             mul = mul * (self:BehindAttack(ent) and 2 or 1)
             mul = mul * self:BlockingLogic(ent, mul, true, trace)
+
+            -- parried or clashed: the hit never landed (no flesh sound, blood or damage)
+            if mul <= 0 then
+                goto meleeskip2
+            end
 
             dmg = dmg * mul
 

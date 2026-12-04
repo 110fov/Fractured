@@ -391,8 +391,9 @@ if SERVER then
 			end
 		end)
 
-		local who = (self:GetOwner() == org.owner) and "You" or ((owner.Profession == "doctor") and "A doctor" or "Someone")
-		local mul = ((owner.Profession == "doctor") and 0.2 or 1)
+		local doctor = hg.occs and hg.occs.Active(owner, "doctor")
+		local who = (self:GetOwner() == org.owner) and "You" or (doctor and "A doctor" or "Someone")
+		local mul = hg.occs and hg.occs.DoctorMedCost(owner) or 1
 		local amt = 25 * mul
 		if org.skull >= 0.6 and self.modeValues[1] >= amt then
 			org.skull = 0.59

@@ -643,13 +643,13 @@ if CLIENT then
             OpenQueueManager()
         end
 
-        local statsBtn = BigButton("Player Criminal Records", COL_ROW, COL_ROW_HOV)
+        local statsBtn = BigButton("Player Stats", COL_ROW, COL_ROW_HOV)
         statsBtn.DoClick = function()
             surface.PlaySound(SND_CLICK)
-            if CRIMXP and CRIMXP.OpenAdminStats then
-                CRIMXP.OpenAdminStats()
+            if XP and XP.OpenAdminStats then
+                XP.OpenAdminStats()
             else
-                chat.AddText(Color(255, 80, 80), "Criminal records menu is not available.")
+                chat.AddText(Color(255, 80, 80), "Player stats menu is not available.")
             end
         end
 
@@ -678,7 +678,15 @@ if CLIENT then
 
     hook.Add("PlayerButtonDown", "OpenAdminMenuF6", function(ply, key)
         if key == f6Key and LocalPlayer():IsAdmin() and not IsValid(isMenuOpen) then
+            -- superadmins get the skeet abuse panel on F6 instead (lua/autorun/client/cl_zc_abusepanel.lua);
+            -- plain admins, who can't use that panel, keep this menu
+            if ZC_AbuseHasAccess and ZC_AbuseHasAccess(LocalPlayer()) then return end
             OpenAdminMenu()
         end
+    end)
+
+    -- the old mode queue menu stays reachable from the console
+    concommand.Add("zb_modemenu", function()
+        if LocalPlayer():IsAdmin() and not IsValid(isMenuOpen) then OpenAdminMenu() end
     end)
 end

@@ -24,6 +24,7 @@ module[1] = function(org)
 	org.paincritical = 95
 	org.painlessen = 0
 	org.tranquilizer = 0
+	org.shock_turn = 0
 
 	org.stun = 0
 	org.lightstun = 0

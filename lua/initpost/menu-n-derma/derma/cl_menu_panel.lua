@@ -15,6 +15,14 @@ local Selects = {
             hg.DrawLoadoutMenu(pp)
         end
     end},
+    {Title = "SKILLS",
+    GamemodeOnly = true,
+    Func = function(luaMenu)
+        luaMenu:Close()
+        if hg.OpenSkillsMenu then
+            hg.OpenSkillsMenu()
+        end
+    end},
     {Title = "Traitor Role",
     GamemodeOnly = true,
     CreatedFunc = function(self, parent, luaMenu)
@@ -221,6 +229,27 @@ function PANEL:Init()
     zteam:SetText("Authors: uzelezz, Sadsalat, \nMr.Point, Zac90, Deka, Mannytko")
     zteam:SetContentAlignment(4)
     zteam:SizeToContents()
+
+    -- Right-side arrow: opens the player stats menu.
+    local luaMenu = self
+    local statsArrow = vgui.Create("DButton", self)
+    statsArrow:SetSize(ScreenScale(34), ScreenScale(64))
+    statsArrow:SetPos(ScrW() - ScreenScale(44), ScrH() / 2 - ScreenScale(32))
+    statsArrow:SetText(">")
+    statsArrow:SetFont("ZCity_Small")
+    statsArrow:SetTextColor(Color(225, 225, 225))
+    statsArrow.Paint = function(this, w, h)
+        surface.SetDrawColor(0, 0, 0, 190)
+        surface.DrawRect(0, 0, w, h)
+        local hover = this:IsHovered()
+        surface.SetDrawColor(hover and Color(255, 255, 255) or Color(90, 90, 90))
+        surface.DrawOutlinedRect(0, 0, w, h, 1)
+        draw.SimpleText(">", "ZCity_Small", w / 2, h / 2, hover and Color(255, 255, 255) or Color(200, 200, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    end
+    function statsArrow:DoClick()
+        luaMenu:Close()
+        RunConsoleCommand("hg_xp")
+    end
 end
 
 function PANEL:First( ply )

@@ -332,7 +332,7 @@ hook.Add("HUDPaint", "homigrad-organism-debug", function()
 	local trent = tr.Entity
 	local organism_otherply = LatestOrganism(trent)
 
-	if table.IsEmpty(organism_otherply) then return end
+	if not organism_otherply or table.IsEmpty(organism_otherply) then return end
 	trent = organism_otherply.owner
 	local textList = getTextTable(organism_otherply)
 	local w = ScrW()

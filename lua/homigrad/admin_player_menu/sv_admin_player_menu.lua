@@ -212,6 +212,16 @@ local function BanTarget(caller, target, minutes, reason)
 	minutes = math.max(math.floor(tonumber(minutes) or 0), 0)
 	reason = reason ~= "" and reason or "Banned by an admin"
 
+	-- Bots cannot be really banned. Run the normal punishment show, then kick.
+	if IsValid(target) and target:IsBot() then
+		if hg.FunBan and isfunction(hg.FunBan.Punish) then
+			hg.FunBan.Punish(target, reason, 0)
+		else
+			target:Kick(reason)
+		end
+		return
+	end
+
 	local cmd = ULXCmd("ulx ban")
 	if cmd and isfunction(cmd.fn) then
 		local ok, err = pcall(cmd.fn, caller, target, minutes, reason)
