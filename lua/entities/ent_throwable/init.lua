@@ -209,6 +209,16 @@ function ENT:Initialize()
 	self:DrawShadow(true)
 	self:SetModelScale(self.modelscale or 1)
 	local phys = self:GetPhysicsObject()
+	if not IsValid(phys) and self.WorldModelFallback and self.WorldModelFallback ~= self.WorldModel then
+		-- The chosen visual model may have no .phy (attachment/view models).
+		-- Fall back to the weapon's real world model so the projectile falls
+		-- and collides instead of hanging in midair.
+		self:SetModel(self.WorldModelFallback)
+		self:PhysicsInit(SOLID_VPHYSICS)
+		self:SetMoveType(MOVETYPE_VPHYSICS)
+		self:SetSolid(SOLID_VPHYSICS)
+		phys = self:GetPhysicsObject()
+	end
 	if IsValid(phys) then
 		phys:SetMass(tonumber(self.mass) or 2)
 		if self.dragcoef then

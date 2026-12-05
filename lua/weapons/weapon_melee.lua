@@ -2509,15 +2509,37 @@ function SWEP:ThrowWeapon(ply)
 	local ent = ents.Create("ent_throwable")
 	if not IsValid(ent) then return false end
 
-	local model = self.WorldModelExchange
-	if not isstring(model) or model == "" or not file.Exists(model, "GAME") then
-		model = self.WorldModel
+	-- Thrown projectiles need a model with a .phy, otherwise PhysicsInit
+	-- leaves them floating in midair (the kitchen knife's WorldModelExchange
+	-- is an attachment model with no physics mesh). Prefer the exchange model
+	-- for looks, but only when it can actually simulate.
+	local function ThrowModelHasPhysics(candidate)
+		if not isstring(candidate) or candidate == "" or not file.Exists(candidate, "GAME") then return false end
+		return file.Exists((string.gsub(candidate, "%.mdl$", ".phy")), "GAME")
 	end
-	if not isstring(model) or model == "" or not file.Exists(model, "GAME") then
+
+	local model
+	for _, candidate in ipairs({ self.WorldModelExchange, self.WorldModel, self.WorldModelReal }) do
+		if ThrowModelHasPhysics(candidate) then
+			model = candidate
+			break
+		end
+	end
+	if not model then
+		for _, candidate in ipairs({ self.WorldModelExchange, self.WorldModel, self.WorldModelReal }) do
+			if isstring(candidate) and candidate ~= "" and file.Exists(candidate, "GAME") then
+				model = candidate
+				break
+			end
+		end
+	end
+	if not model then
 		model = self:ResolveWorldModel(true)
 	end
 
 	ent.WorldModel = model
+	ent.WorldModelFallback = ThrowModelHasPhysics(self.WorldModel) and self.WorldModel
+		or (ThrowModelHasPhysics(self.WorldModelReal) and self.WorldModelReal or nil)
 	ent.PointFirst = not blunt
 	ent:SetPos(select(1, hg.eye(ply, 60, hg.GetCurrentCharacter(ply))) - ply:GetAimVector() * 2)
 
