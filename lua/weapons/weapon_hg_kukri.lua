@@ -117,6 +117,7 @@ if SERVER then
         local ply = self:GetOwner()
         ent:SetPos(select(1, hg.eye(ply,60,hg.GetCurrentCharacter(ply))) - ply:GetAimVector() * 2)
         ent:SetAngles(ply:EyeAngles())
+        ent.PointFirst = true
         ent:SetOwner(self:GetOwner())
         ent:Spawn()
         ent.localshit = Vector(4,6,0)
@@ -126,7 +127,8 @@ if SERVER then
         local phys = ent:GetPhysicsObject()
         if IsValid(phys) then
             phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed)
-            phys:AddAngleVelocity(Vector(0,ent.MaxSpeed,0) )
+            phys:SetAngleVelocity(Vector(0, 0, 0))
+            if ent.UpdatePointFirst then ent:UpdatePointFirst() end
         end
         ply:EmitSound("weapons/knife/knife_slash1.wav",50,math.random(95,105))
         ply:SelectWeapon("weapon_hands_sh")

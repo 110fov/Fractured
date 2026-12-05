@@ -32,7 +32,7 @@ function hg.BestArrowToTake(ent)
 	for i = #org.LodgedEntities, 1, -1 do
 		local settings = org.LodgedEntities[i]
 
-		if istable(settings) and !settings.CrossbowBolt and !IsGlassShard(settings) then
+		if istable(settings) and !settings.CrossbowBolt and !settings.StuckMelee and !IsGlassShard(settings) then
 			return i
 		end
 	end
@@ -221,13 +221,14 @@ if SERVER then
 
 		local tbl = table.remove(org.LodgedEntities, i)
 
-		local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(org.LodgedEntities.PhysBoneID or 0))
+		local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
 		
 		if mat then
-			local lpos, lang = org.LodgedEntities.OffsetPos, org.LodgedEntities.OffsetAng
+			local lpos, lang = tbl.OffsetPos, tbl.OffsetAng
+			local woundBone = ent:GetBoneName(ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
 			
 			for i = 1, 5 do
-				hg.organism.AddWoundManual(org.owner, 50, vector_origin, AngleRand(-180, 180), ent:GetBoneName(ent:TranslatePhysBoneToBone(org.LodgedEntities.PhysBoneID or 0)), CurTime() + math.Rand(0, 2))
+				hg.organism.AddWoundManual(org.owner, 50, vector_origin, AngleRand(-180, 180), woundBone, CurTime() + math.Rand(0, 2))
 			end
 		end
 
@@ -269,9 +270,14 @@ if SERVER then
 
 	hook.Add("Player Think", "takeArrowFunc", function(ply, ent)
 		if ply.organism and ply.organism.canmove and ply:KeyPressed(IN_USE) then
+			if (ply.GetNWFloat and (ply:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()) then return end
+
 			local tr = hg.eyeTrace(ply)
 
 			local ent = tr.Entity
+			if hg.TryStartLodgedPull and hg.TryStartLodgedPull(ply, ent) then return end
+			if not IsValid(ent) then return end
+			if ent ~= ply and hg.IsStandingBody and hg.IsStandingBody(ent) then return end
 
 			hg.TakeArrow(ent, ply)
 		end
@@ -309,6 +315,12 @@ elseif CLIENT then
 
 		if ent.organism and ent.organism.LodgedEntities then
 			for i, settings in ipairs(ent.organism.LodgedEntities) do				
+				-- Held hides the lodged copy while the weapon is still in the
+				-- attacker's hand or while the pull minigame draws the actual
+				-- weapon at the wound. When it becomes a free lodged blade the
+				-- field is nil and this model is the visible blade.
+				if settings.Held then continue end
+
 				local arrow = hg.lodgedmodels[settings.model] or arrowasdasd
 				
 				if settings.model then
@@ -324,9 +336,34 @@ elseif CLIENT then
 
 				if !IsValid(arrow) then continue end
 
-				local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(settings.PhysBoneID))
+				-- Stuck melee weapons store the actual bone name: the hit may
+				-- have happened on a standing player hitbox (no physics bone),
+				-- so PhysBoneID alone is not enough.
+				local mat
+				if settings.LodgedBone then
+					local bone = ent.LookupBone and ent:LookupBone(settings.LodgedBone)
+					mat = bone and bone >= 0 and ent:GetBoneMatrix(bone) or nil
+				end
+				if not mat then
+					mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(settings.PhysBoneID))
+				end
 				if !mat then continue end -- bone not set up yet (or invalid phys bone)
 				local pos, ang = LocalToWorld(settings.OffsetPos, settings.OffsetAng, mat:GetTranslation(), mat:GetAngles())
+
+				-- Per-press tug: the lodged model is pulled slightly out of the
+				-- wound and rattles around, then settles again.
+				if settings.StuckMelee then
+					local jiggleUntil = ent.GetNWFloat and ent:GetNWFloat("HG_StuckJiggle", 0) or 0
+					local left = jiggleUntil - CurTime()
+					if left > 0 then
+						local amp = math.Clamp(left / 0.4, 0, 1)
+						local outward = -ang:Forward()
+						pos = pos + outward * (1.8 * amp)
+						pos = pos + ang:Right() * (math.sin(CurTime() * 78) * 1.2 * amp)
+						ang:RotateAroundAxis(ang:Up(), math.sin(CurTime() * 63) * 5 * amp)
+						ang:RotateAroundAxis(ang:Right(), math.cos(CurTime() * 71) * 3.5 * amp)
+					end
+				end
 	
 				arrow:SetPos(pos)
 				arrow:SetAngles(ang)

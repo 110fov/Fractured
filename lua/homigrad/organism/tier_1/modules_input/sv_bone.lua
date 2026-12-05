@@ -68,127 +68,127 @@ local huyasd = {
 }
 
 local broke_arm = {
-	"AAAAH—OH GOD, IT'S BROKEN! MY ARM! IT'S BROKEN!",
-	"FUCK—MY FUCKING ARM IS BROKEN!",
+	"AAAAHÔÇöOH GOD, IT'S BROKEN! MY ARM! IT'S BROKEN!",
+	"FUCKÔÇöMY FUCKING ARM IS BROKEN!",
 	"NONONO MY ARM IS BENT ALL WRONG!",
-	"IT'S.. MY ARM.. SNAPPED—I HEARD IT SNAP!",
+	"IT'S.. MY ARM.. SNAPPEDÔÇöI HEARD IT SNAP!",
 	"MY ARM IS NOT SUPPOSED TO BEND IN HALF!",
 	"FUCK FUCK FUUUCCKKK... MY ARM.. ITS BROKEN.. ITS BROKEENN!",
-	"THE BONE'S STICKING OUT—OH FUCK, I CAN SEE THE BONE!",
-	"MY ELBOW'S BACKWARDS—IT'S FUCKING BACKWARDS!",
-	"SHIT SHIT SHIT—THE ARM'S DANGLING LIKE A DEAD FISH!",
+	"THE BONE'S STICKING OUTÔÇöOH FUCK, I CAN SEE THE BONE!",
+	"MY ELBOW'S BACKWARDSÔÇöIT'S FUCKING BACKWARDS!",
+	"SHIT SHIT SHITÔÇöTHE ARM'S DANGLING LIKE A DEAD FISH!",
 	"I CAN FEEL THE BONE FRAGMENTS GRINDING TOGETHER!",
-	"JESUS CHRIST—MY WRIST IS COMPLETELY SHATTERED!",
-	"THE WHOLE FOREARM'S TWISTED—IT'S ALL WRONG!",
-	"FUCK ME—I CAN'T MOVE MY FINGERS AT ALL!",
+	"JESUS CHRISTÔÇöMY WRIST IS COMPLETELY SHATTERED!",
+	"THE WHOLE FOREARM'S TWISTEDÔÇöIT'S ALL WRONG!",
+	"FUCK MEÔÇöI CAN'T MOVE MY FINGERS AT ALL!",
 	"THE BONE SNAPPED LIKE A FUCKING TWIG!",
-	"MY ARM'S HANGING BY SKIN—JUST SKIN AND MUSCLE!",
-	"OH GOD THE PAIN—IT'S SHOOTING UP TO MY SHOULDER!",
-	"I HEARD THREE SNAPS—THREE FUCKING SNAPS!",
-	"THE RADIUS AND ULNA—BOTH BONES ARE FUCKED!",
+	"MY ARM'S HANGING BY SKINÔÇöJUST SKIN AND MUSCLE!",
+	"OH GOD THE PAINÔÇöIT'S SHOOTING UP TO MY SHOULDER!",
+	"I HEARD THREE SNAPSÔÇöTHREE FUCKING SNAPS!",
+	"THE RADIUS AND ULNAÔÇöBOTH BONES ARE FUCKED!",
 	"MY ARM LOOKS LIKE A BROKEN BRANCH!",
-	"FUCK—THE BONE'S POKING THROUGH THE SKIN!",
-	"IT'S BENT AT A NINETY DEGREE ANGLE—ARMS DON'T DO THAT!",
-	"THE WHOLE THING'S JUST—FLOPPING AROUND!",
+	"FUCKÔÇöTHE BONE'S POKING THROUGH THE SKIN!",
+	"IT'S BENT AT A NINETY DEGREE ANGLEÔÇöARMS DON'T DO THAT!",
+	"THE WHOLE THING'S JUSTÔÇöFLOPPING AROUND!",
 	"I CAN SEE WHITE BONE THROUGH THE BLOOD!",
 	"MY ARM'S MAKING A CRUNCHING SOUND WHEN I MOVE!",
-	"THE BREAK'S SO BAD—IT'S IN MULTIPLE PIECES!",
-	"FUCK FUCK FUCK—MY ARM'S COMPLETELY USELESS NOW!",
+	"THE BREAK'S SO BADÔÇöIT'S IN MULTIPLE PIECES!",
+	"FUCK FUCK FUCKÔÇöMY ARM'S COMPLETELY USELESS NOW!",
 	"THE BONE'S SPLIT RIGHT DOWN THE MIDDLE!",
 	"I CAN'T FEEL ANYTHING BELOW THE BREAK!",
 }
 
 local dislocated_arm = {
-	"MY ARM—GOD, IT'S POPPED OUT OF THE SOCKET!",
-	"FUCK—THE SHOULDER'S JUST—HANGING LOOSE!",
+	"MY ARMÔÇöGOD, IT'S POPPED OUT OF THE SOCKET!",
+	"FUCKÔÇöTHE SHOULDER'S JUSTÔÇöHANGING LOOSE!",
 	"MY ARM..! IT'S DISLOCATED! I CAN SEE THE BULGE WHERE IT'S WRONG!",
-	"THE ARM'S JUST—DEAD WEIGHT—IT'S NOT ATTACHED RIGHT!",
+	"THE ARM'S JUSTÔÇöDEAD WEIGHTÔÇöIT'S NOT ATTACHED RIGHT!",
 	"SHIT! I CAN FEEL THE BONE OUT OF PLACE!",
 	"NO WAIT... ITS WRONG.. MY ARM.. ITS REALLY WRONG!",
 	"HOW.. FUCK... MY ARM.. IT POPPED.. I HEARD IT POP!",
-	"THE SHOULDER'S SITTING TOO LOW—IT'S ALL WRONG!",
-	"FUCK—MY ARM'S HANGING LIKE A BROKEN PUPPET!",
-	"I CAN'T LIFT IT—THE JOINT'S COMPLETELY OUT!",
-	"THE BALL'S NOT IN THE SOCKET—I CAN FEEL IT!",
-	"MY ARM'S JUST SWINGING FREELY—IT'S NOT CONNECTED!",
-	"SHIT—THE SHOULDER BLADE'S STICKING OUT WEIRD!",
-	"I CAN'T MOVE MY ARM AT ALL—IT'S JUST HANGING THERE!",
-	"THE JOINT'S COMPLETELY FUCKED—TOTALLY DISPLACED!",
+	"THE SHOULDER'S SITTING TOO LOWÔÇöIT'S ALL WRONG!",
+	"FUCKÔÇöMY ARM'S HANGING LIKE A BROKEN PUPPET!",
+	"I CAN'T LIFT ITÔÇöTHE JOINT'S COMPLETELY OUT!",
+	"THE BALL'S NOT IN THE SOCKETÔÇöI CAN FEEL IT!",
+	"MY ARM'S JUST SWINGING FREELYÔÇöIT'S NOT CONNECTED!",
+	"SHITÔÇöTHE SHOULDER BLADE'S STICKING OUT WEIRD!",
+	"I CAN'T MOVE MY ARM AT ALLÔÇöIT'S JUST HANGING THERE!",
+	"THE JOINT'S COMPLETELY FUCKEDÔÇöTOTALLY DISPLACED!",
 	"MY ARM FEELS LIKE IT'S GONNA FALL OFF!",
-	"THE SHOULDER'S ROLLED FORWARD—IT'S ALL TWISTED!",
-	"FUCK—I CAN SEE THE DISLOCATION UNDER THE SKIN!",
-	"MY ARM'S NUMB—THE NERVES ARE ALL PINCHED!",
-	"THE SOCKET'S EMPTY—I CAN FEEL THE HOLLOW SPACE!",
+	"THE SHOULDER'S ROLLED FORWARDÔÇöIT'S ALL TWISTED!",
+	"FUCKÔÇöI CAN SEE THE DISLOCATION UNDER THE SKIN!",
+	"MY ARM'S NUMBÔÇöTHE NERVES ARE ALL PINCHED!",
+	"THE SOCKET'S EMPTYÔÇöI CAN FEEL THE HOLLOW SPACE!",
 	"IT'S LIKE MY ARM'S ATTACHED BY STRING!",
-	"THE WHOLE SHOULDER'S DROPPED DOWN—IT'S DEFORMED!",
-	"I CAN'T ROTATE MY ARM—THE JOINT'S LOCKED UP!",
+	"THE WHOLE SHOULDER'S DROPPED DOWNÔÇöIT'S DEFORMED!",
+	"I CAN'T ROTATE MY ARMÔÇöTHE JOINT'S LOCKED UP!",
 	"THE BONE'S SITTING OUTSIDE THE SOCKET!",
-	"MY ARM'S COMPLETELY LIMP—NO CONTROL AT ALL!",
-	"THE SHOULDER'S BULGING OUT—IT LOOKS GROTESQUE!",
-	"FUCK—THE ARM'S HANGING AT A WEIRD ANGLE!",
+	"MY ARM'S COMPLETELY LIMPÔÇöNO CONTROL AT ALL!",
+	"THE SHOULDER'S BULGING OUTÔÇöIT LOOKS GROTESQUE!",
+	"FUCKÔÇöTHE ARM'S HANGING AT A WEIRD ANGLE!",
 	"I CAN FEEL THE BONE HEAD FLOATING LOOSE!",
 }
 
 local broke_leg = {
-	"MY LEG—FUCK, IT'S BROKEN—I HEARD THE SNAP!",
+	"MY LEGÔÇöFUCK, IT'S BROKENÔÇöI HEARD THE SNAP!",
 	"FUCK! THE SHIN'S SNAPPED CLEAN THROUGH!",
-	"THE KNEE'S WRONG—THE WHOLE LEG'S TWISTED WRONG!",
-	"MY LEG..! IT'S JUST—HANGING BY MUSCLE AND SKIN!",
-	"THE PAIN'S SHOOTING UP TO MY HIP—FUCK, IT'S BAD!",
-	"I CAN'T MOVE MY FOOT—THE ANKLE'S BROKEN TOO!",
+	"THE KNEE'S WRONGÔÇöTHE WHOLE LEG'S TWISTED WRONG!",
+	"MY LEG..! IT'S JUSTÔÇöHANGING BY MUSCLE AND SKIN!",
+	"THE PAIN'S SHOOTING UP TO MY HIPÔÇöFUCK, IT'S BAD!",
+	"I CAN'T MOVE MY FOOTÔÇöTHE ANKLE'S BROKEN TOO!",
 	"THE PIECES.. I FEEL THEM MOVING.. IN MY LEG!",
-	"THE FEMUR'S SNAPPED—THE BIGGEST BONE IN MY BODY!",
-	"MY LEG'S BENT SIDEWAYS—LEGS DON'T BEND THAT WAY!",
-	"FUCK—THE BONE'S STICKING OUT OF MY THIGH!",
-	"THE TIBIA AND FIBULA—BOTH BONES ARE FUCKED!",
+	"THE FEMUR'S SNAPPEDÔÇöTHE BIGGEST BONE IN MY BODY!",
+	"MY LEG'S BENT SIDEWAYSÔÇöLEGS DON'T BEND THAT WAY!",
+	"FUCKÔÇöTHE BONE'S STICKING OUT OF MY THIGH!",
+	"THE TIBIA AND FIBULAÔÇöBOTH BONES ARE FUCKED!",
 	"MY LEG LOOKS LIKE A BROKEN STICK!",
 	"I CAN SEE THE BONE THROUGH THE BLOOD AND MUSCLE!",
-	"THE WHOLE LEG'S JUST—FLOPPING AROUND USELESSLY!",
-	"SHIT—MY FOOT'S POINTING THE WRONG DIRECTION!",
-	"THE BREAK'S SO BAD—IT'S IN THREE PIECES!",
+	"THE WHOLE LEG'S JUSTÔÇöFLOPPING AROUND USELESSLY!",
+	"SHITÔÇöMY FOOT'S POINTING THE WRONG DIRECTION!",
+	"THE BREAK'S SO BADÔÇöIT'S IN THREE PIECES!",
 	"MY LEG'S MAKING HORRIBLE GRINDING SOUNDS!",
-	"FUCK FUCK FUCK—I'LL NEVER WALK AGAIN!",
+	"FUCK FUCK FUCKÔÇöI'LL NEVER WALK AGAIN!",
 	"THE BONE FRAGMENTS ARE CUTTING UP MY MUSCLE!",
-	"MY LEG'S COMPLETELY SHATTERED—LIKE GLASS!",
-	"I CAN'T FEEL MY TOES—THE NERVES ARE SEVERED!",
+	"MY LEG'S COMPLETELY SHATTEREDÔÇöLIKE GLASS!",
+	"I CAN'T FEEL MY TOESÔÇöTHE NERVES ARE SEVERED!",
 	"THE LEG'S TWISTED LIKE A PRETZEL!",
-	"JESUS CHRIST—THE BONE'S POKING THROUGH MY SKIN!",
+	"JESUS CHRISTÔÇöTHE BONE'S POKING THROUGH MY SKIN!",
 	"MY LEG'S HANGING BY TENDONS AND SKIN!",
-	"THE BREAK'S SO CLEAN—I CAN SEE THE MARROW!",
-	"FUCK—MY LEG'S BENT AT THREE DIFFERENT ANGLES!",
-	"THE WHOLE THING'S JUST—DEAD WEIGHT NOW!",
+	"THE BREAK'S SO CLEANÔÇöI CAN SEE THE MARROW!",
+	"FUCKÔÇöMY LEG'S BENT AT THREE DIFFERENT ANGLES!",
+	"THE WHOLE THING'S JUSTÔÇöDEAD WEIGHT NOW!",
 	"I HEARD THE BONE CRACK LIKE A GUNSHOT!",
 }
 
 local dislocated_leg = {
-	"MY LEG—FUCK, IT'S DISLOCATED AT THE KNEE!",
+	"MY LEGÔÇöFUCK, IT'S DISLOCATED AT THE KNEE!",
 	"I CAN SEE THE KNEECAP IN THE WRONG PLACE!",
-	"AGHH—THE HIP'S POPPED OUT—IT'S STUCK OUTWARD!",
-	"IT'S BENT BACKWARD—THE KNEE SHOULDN'T BEND THIS WAY!",
+	"AGHHÔÇöTHE HIP'S POPPED OUTÔÇöIT'S STUCK OUTWARD!",
+	"IT'S BENT BACKWARDÔÇöTHE KNEE SHOULDN'T BEND THIS WAY!",
 	"FUCK! THE HIP'S DISLOCATED!",
-	"THE ANKLE'S TWISTED—BUT THE KNEE'S THE REAL PROBLEM!",
+	"THE ANKLE'S TWISTEDÔÇöBUT THE KNEE'S THE REAL PROBLEM!",
 	"NO- MY LEG. ITS NOT RIGHT..!",
 	"THE KNEECAP'S SITTING ON THE SIDE OF MY LEG!",
-	"FUCK—MY HIP'S COMPLETELY OUT OF THE SOCKET!",
+	"FUCKÔÇöMY HIP'S COMPLETELY OUT OF THE SOCKET!",
 	"THE LEG'S HANGING AT A GROTESQUE ANGLE!",
-	"I CAN'T PUT ANY WEIGHT ON IT—IT'S JUST LOOSE!",
-	"THE JOINT'S COMPLETELY FUCKED—TOTALLY DISPLACED!",
+	"I CAN'T PUT ANY WEIGHT ON ITÔÇöIT'S JUST LOOSE!",
+	"THE JOINT'S COMPLETELY FUCKEDÔÇöTOTALLY DISPLACED!",
 	"MY LEG FEELS LIKE IT'S GONNA FALL OFF!",
 	"THE HIP BONE'S SITTING OUTSIDE THE SOCKET!",
-	"SHIT—THE KNEE'S LOCKED IN THE WRONG POSITION!",
+	"SHITÔÇöTHE KNEE'S LOCKED IN THE WRONG POSITION!",
 	"I CAN FEEL THE BONE HEAD FLOATING LOOSE!",
 	"THE LEG'S TWISTED LIKE A BROKEN DOLL!",
-	"FUCK—THE ANKLE'S ROLLED COMPLETELY SIDEWAYS!",
-	"MY LEG'S NUMB—THE NERVES ARE ALL PINCHED!",
-	"THE JOINT'S POPPED OUT—I CAN SEE THE BULGE!",
+	"FUCKÔÇöTHE ANKLE'S ROLLED COMPLETELY SIDEWAYS!",
+	"MY LEG'S NUMBÔÇöTHE NERVES ARE ALL PINCHED!",
+	"THE JOINT'S POPPED OUTÔÇöI CAN SEE THE BULGE!",
 	"IT'S LIKE MY LEG'S ATTACHED BY RUBBER BANDS!",
-	"THE WHOLE LEG'S JUST—SWINGING FREELY!",
-	"I CAN'T CONTROL MY LEG—IT'S JUST DEAD WEIGHT!",
-	"THE HIP'S ROLLED BACKWARD—IT'S ALL TWISTED!",
-	"FUCK—THE LEG'S HANGING LIKE A BROKEN BRANCH!",
-	"THE SOCKET'S EMPTY—I CAN FEEL THE HOLLOW SPACE!",
-	"MY LEG'S COMPLETELY LIMP—NO CONTROL AT ALL!",
-	"THE DISLOCATION'S SO BAD—IT LOOKS DEFORMED!",
+	"THE WHOLE LEG'S JUSTÔÇöSWINGING FREELY!",
+	"I CAN'T CONTROL MY LEGÔÇöIT'S JUST DEAD WEIGHT!",
+	"THE HIP'S ROLLED BACKWARDÔÇöIT'S ALL TWISTED!",
+	"FUCKÔÇöTHE LEG'S HANGING LIKE A BROKEN BRANCH!",
+	"THE SOCKET'S EMPTYÔÇöI CAN FEEL THE HOLLOW SPACE!",
+	"MY LEG'S COMPLETELY LIMPÔÇöNO CONTROL AT ALL!",
+	"THE DISLOCATION'S SO BADÔÇöIT LOOKS DEFORMED!",
 }
 
 -- Limb bone mapping for visual floppy effects
@@ -398,7 +398,7 @@ local function createFloppyLimbConstraint(rag, bone1Name, bone2Name, limbType)
 
     -- spawnflags 0: the broken limb must keep colliding with the body
 	-- (spawnflags 1 disabled collisions and let the limb phase straight through)
-	-- Bone Buster–style ragdoll constraint
+	-- Bone BusterÔÇôstyle ragdoll constraint
 	local cons = ents.Create("phys_ragdollconstraint")
 
     cons:SetPos(m_translation)
@@ -573,7 +573,7 @@ end
 -- Function to restore normal limb constraints (for healing)
 local function restoreLimbConstraints(rag, limbKey)
 
-	-- Legs: purely visual — just clear the break flag (no constraints involved)
+	-- Legs: purely visual ÔÇö just clear the break flag (no constraints involved)
 	if limbKey == "lleg" or limbKey == "rleg" then
 		if IsValid(rag) then
 			rag:SetNWBool("HG_LegBroken_" .. limbKey, false)
@@ -637,7 +637,7 @@ local function createFloppySpineConstraint(rag, spineLevel)
         return false
     end
 
-    -- Use Bone Buster–style ragdoll constraint like limbs
+    -- Use Bone BusterÔÇôstyle ragdoll constraint like limbs
     local cons = createFloppyLimbConstraint(rag, bone1Name, bone2Name, "spine")
     return cons and IsValid(cons) and cons or false
 end
@@ -792,7 +792,7 @@ local function checkForGruesomeAccident(org)
 end
 
 local function createGruesomeFloppyConstraint(rag, bone1Name, bone2Name, limbKey)
-    -- route to Bone Buster–style ragdoll constraint
+    -- route to Bone BusterÔÇôstyle ragdoll constraint
     return createFloppyLimbConstraint(rag, bone1Name, bone2Name, limbKey)
 end
 
@@ -2172,118 +2172,9 @@ input_list.spine1 = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoc
 input_list.spine2 = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet) return spine(org, bone, dmg, dmgInfo, 2, boneindex, dir, hit, ricochet) end
 input_list.spine3 = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet) return spine(org, bone, dmg, dmgInfo, 3, boneindex, dir, hit, ricochet) end
 
--- Debug console commands for testing head trauma system
-if SERVER then
-	concommand.Add("hg_test_tinnitus", function(ply, cmd, args)
-		if not IsValid(ply) or not ply:IsPlayer() then return end
-		
-		-- Test short tinnitus using PlayCustomTinnitus (victim only)
-		ply:PlayCustomTinnitus("tinnitus.wav")
-		
-		-- Test long tinnitus
-		timer.Simple(3, function()
-			if IsValid(ply) then
-				ply:PlayCustomTinnitus("tinnituslong.wav")
-			end
-		end)
-		
-		ply:ChatPrint("Testing custom tinnitus sounds - check if you hear tinnitus.wav and tinnituslong.wav")
-	end)
-	
-	concommand.Add("hg_test_direct_sound", function(ply, cmd, args)
-		if not IsValid(ply) or not ply:IsPlayer() then return end
-		
-		-- Test PlayCustomTinnitus (victim only) to verify sound files work
-		ply:PlayCustomTinnitus("tinnitus.wav")
-		
-		-- Test with long tinnitus
-		timer.Simple(2, function()
-			if IsValid(ply) then
-				ply:PlayCustomTinnitus("tinnituslong.wav")
-			end
-		end)
-		
-		ply:ChatPrint("Testing direct sound playback - check if you hear sounds")
-	end)
-	
-	concommand.Add("hg_test_skull_damage", function(ply, cmd, args)
-		if not IsValid(ply) or not ply:IsPlayer() then return end
-		if not ply.organism then 
-			ply:ChatPrint("No organism found!")
-			return 
-		end
-		
-		local damage = tonumber(args[1]) or 0.5
-		
-		-- Simulate skull damage
-		local oldSkull = ply.organism.skull
-		ply.organism.skull = math.min(ply.organism.skull + damage, 1)
-		
-		-- Trigger skull damage function manually
-		local dmgInfo = DamageInfo()
-		dmgInfo:SetDamage(damage)
-		input_list.skull(ply.organism, 0.25, damage, dmgInfo, 0, Vector(0,0,1), Vector(0,0,0), false)
-		
-		ply:ChatPrint("Simulated skull damage: " .. damage .. " - Current skull health: " .. (1 - ply.organism.skull) * 100 .. "% - Disorientation: " .. ply.organism.disorientation)
-	end)
-	
-	concommand.Add("hg_reset_head_trauma", function(ply, cmd, args)
-		if not IsValid(ply) or not ply:IsPlayer() then return end
-		if not ply.organism then 
-			ply:ChatPrint("No organism found!")
-			return 
-		end
-		
-		-- Reset head trauma
-		ply.organism.skull = 0
-		ply.organism.jaw = 0
-		ply.organism.disorientation = 0
-		ply.organism.tinnitusLongPlaying = false
-		
-		-- Remove tinnitus timer
-		timer.Remove("TinnitusCheck_" .. ply:SteamID64())
-		
-		ply:ChatPrint("Head trauma reset - skull and jaw healed, disorientation cleared")
-	end)
-	
-	-- Hook for player death to stop tinnitus sounds
-	hook.Add("PlayerDeath", "StopTinnitusOnDeath", function(victim, inflictor, attacker)
-		if IsValid(victim) and victim:IsPlayer() then
-			-- Stop custom tinnitus sounds
-			victim:StopCustomTinnitus()
-			
-			-- Clean up tinnitus timers
-			timer.Remove("TinnitusCheck_" .. victim:SteamID64())
-			timer.Remove("TinnitusDisorient_" .. victim:SteamID64())
-			
-			-- Reset tinnitus state if organism exists
-			if victim.organism then
-				victim.organism.tinnitusLongPlaying = false
-			end
-		end
-	end)
-	
-	-- Hook for player spawn to stop tinnitus sounds as a second check
-	hook.Add("PlayerSpawn", "StopTinnitusOnSpawn", function(ply)
-		if IsValid(ply) and ply:IsPlayer() then
-			-- Stop custom tinnitus sounds
-			ply:StopCustomTinnitus()
-			
-			-- Clean up tinnitus timers
-			timer.Remove("TinnitusCheck_" .. ply:SteamID64())
-			timer.Remove("TinnitusDisorient_" .. ply:SteamID64())
-			
-			-- Reset tinnitus state if organism exists
-			if ply.organism then
-				ply.organism.tinnitusLongPlaying = false
-			end
-		end
-	end)
-end
 
--- Z-City compatibility aliases (Z-City uses *down, MeleeCity uses *low)
+-- Z-City compatibility aliases (Z-City uses *down, Fractured uses *low)
 input_list.rarmdown = input_list.rarmlow
 input_list.larmdown = input_list.larmlow
 input_list.rlegdown = input_list.rleglow
 input_list.llegdown = input_list.lleglow
-

@@ -1,6 +1,6 @@
 hg.organism = hg.organism or {}
 local empty = {}
-local Vector = Vector --ыыы
+local Vector = Vector --ÐïÐïÐï
 local vecZero, angZero = Vector(0, 0, 0), Angle(0, 0, 0)
 local box, _mins = Vector(0, 0, 0), Vector(0, 0, 0)
 local center
@@ -26,6 +26,36 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 	local ricocheted
 	local ricochetAng
 	distance = math.Clamp(distance, 0, 50)
+
+	-- Broad phase: the trace only walks along the initial bullet line. Testing
+	-- every organ box on every penetration step is what made shotgun pellets
+	-- expensive (8-10 pellets x hundreds of boxes x up to 20 steps). Discard
+	-- boxes farther from that line than their own radius first; they can never
+	-- be intersected by a straight trace.
+	local lineDir = dir:GetNormalized()
+	local lineStart = pos - lineDir * 10
+	-- Each step tests a 100-unit ray, so keep enough of the line for the
+	-- far end of a large model; the broad phase is about rejecting boxes that
+	-- are far off to the side, not truncating the ray.
+	local lineLen = distance + 110
+	local ldx, ldy, ldz = lineDir.x, lineDir.y, lineDir.z
+	local sx, sy, sz = lineStart.x, lineStart.y, lineStart.z
+	local nearBoxes = {}
+	for i = 1, #boxs do
+		local b = boxs[i]
+		local center = b[5]
+		if center then
+			local cx, cy, cz = center.x - sx, center.y - sy, center.z - sz
+			local along = math.Clamp(cx * ldx + cy * ldy + cz * ldz, 0, lineLen)
+			local dx, dy, dz = cx - ldx * along, cy - ldy * along, cz - ldz * along
+			local radius = math.max(b[3]:Length(), b[4]:Length()) + 2
+			if dx * dx + dy * dy + dz * dz <= radius * radius then
+				nearBoxes[#nearBoxes + 1] = b
+			end
+		end
+	end
+	boxs = nearBoxes
+
 	dir:Normalize()
 	dir = dir * stepDis
 	local oldDir = Vector()

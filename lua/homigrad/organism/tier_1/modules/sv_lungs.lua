@@ -4,7 +4,7 @@ hg.organism.module.lungs = {}
 local module = hg.organism.module.lungs
 module[1] = function(org)
 	org.lungsL = {
-		0, --состояние,пневмотаракс
+		0, --Ðüð¥ÐüÐéð¥ÐÅð¢ð©ðÁ,ð┐ð¢ðÁð▓ð╝ð¥Ðéð░ÐÇð░ð║Ðü
 		0
 	}
 
@@ -43,7 +43,7 @@ function hg.organism.CanBreath(org)
 end
 
 local function insta_send_holdingbreath(org)
-	net.Start("organism_send") // отправляем только дизориентацию (чтобы не нагружать нет), и сразу
+	net.Start("organism_send") // ð¥Ðéð┐ÐÇð░ð▓ð╗ÐÅðÁð╝ Ðéð¥ð╗Ðîð║ð¥ ð┤ð©ðÀð¥ÐÇð©ðÁð¢Ðéð░Ðåð©ÐÄ (ÐçÐéð¥ð▒Ðï ð¢ðÁ ð¢ð░ð│ÐÇÐâðÂð░ÐéÐî ð¢ðÁÐé), ð© ÐüÐÇð░ðÀÐâ
 	
 	local tbl = {}
 	tbl.holdingbreath = org.holdingbreath
@@ -53,7 +53,7 @@ local function insta_send_holdingbreath(org)
 	net.WriteBool(true)
 	net.WriteBool(false)
 	net.WriteBool(false)
-	net.WriteBool(true) // вот эта шняга отвечает за то чтобы оно просто мерджнуло и всё
+	net.WriteBool(true) // ð▓ð¥Ðé ÐìÐéð░ Ðêð¢ÐÅð│ð░ ð¥Ðéð▓ðÁÐçð░ðÁÐé ðÀð░ Ðéð¥ ÐçÐéð¥ð▒Ðï ð¥ð¢ð¥ ð┐ÐÇð¥ÐüÐéð¥ ð╝ðÁÐÇð┤ðÂð¢Ðâð╗ð¥ ð© ð▓ÐüÐæ
 	net.Send(org.owner)
 end
 
@@ -399,7 +399,7 @@ module[2] = function(owner, org, timeValue)
 		end
 	end
 
-	-- MeleeCity low-oxygen brain damage system
+	-- Fractured low-oxygen brain damage system
 	local currentTime = CurTime()
 	if o2[1] < 5 then
 		if not org.lowO2StartTime then

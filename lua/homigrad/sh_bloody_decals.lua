@@ -76,7 +76,9 @@ local matRepl = GetValidBloodTexture()
 
 -- Paints a blood splash into the target's sub-material `id`.
 -- `entIndex` is the weapon's entity index for clientside models (they are -1).
-function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
+-- `allowHidden` is used for player/ragdoll bodies: material names like
+-- "sleeves" are hidden hands on weapon models, but real clothing on a body.
+function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha, allowHidden)
 	if not IsValid(ent) then return end
 
 	local materials = ent:GetMaterials()
@@ -86,8 +88,8 @@ function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
 	if submaterial == "" then submaterial = materials[id] end
 	if not submaterial then return end
 
-	-- never paint the hidden hands/arms/sleeves
-	if IsHiddenHandMaterial(submaterial) or IsHiddenHandMaterial(materials[id]) then return end
+	-- never paint the hidden hands/arms/sleeves of weapon models
+	if not allowHidden and (IsHiddenHandMaterial(submaterial) or IsHiddenHandMaterial(materials[id])) then return end
 
 	local source = Material(submaterial)
 	if not source or source:IsError() then return end
@@ -108,17 +110,38 @@ function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
 	-- previous dynamic material's name on every hit and eventually collided
 	local mat = CreateMaterial(key, source:GetShader(), {})
 	mat:SetTexture("$basetexture", basetexture)
-	-- Keep the model's own lighting/vertex-colour behaviour. Without
-	-- $model/$vertexcolor a player/weapon material can render as a black
-	-- silhouette even though the base texture is supplied.
-	local srcModel = source:GetInt("$model")
-	if srcModel and srcModel ~= 0 then mat:SetInt("$model", srcModel) end
-	local srcVC = source:GetInt("$vertexcolor")
-	if srcVC and srcVC ~= 0 then mat:SetInt("$vertexcolor", srcVC) end
-	local srcVA = source:GetInt("$vertexalpha")
-	if srcVA and srcVA ~= 0 then mat:SetInt("$vertexalpha", srcVA) end
-	local bump = source:GetTexture("$bumpmap")
-	if bump then mat:SetTexture("$bumpmap", bump) end
+
+	-- Keep the model's own lighting/vertex-colour behaviour. Player models
+	-- also use phong/lightwarp keys; losing those changes the whole body shade
+	-- even when the base texture is correct.
+	local kvs = source:GetKeyValues() or {}
+	local function HasKey(key) return kvs[key] ~= nil end
+	local function Copy(key, kind)
+		local forced = key == "$model" or key == "$vertexcolor"
+			or key == "$vertexalpha" or key == "$bumpmap"
+		if not forced and not HasKey(key) then return end
+		local getter = source["Get" .. kind]
+		local setter = mat["Set" .. kind]
+		if not isfunction(getter) or not isfunction(setter) then return end
+		local ok, value = pcall(getter, source, key)
+		if ok and value ~= nil then pcall(setter, mat, key, value) end
+	end
+
+	for _, key in ipairs({
+		"$model", "$vertexcolor", "$vertexalpha", "$halflambert",
+		"$nocull", "$alphatest", "$translucent", "$phong", "$ignorez",
+	}) do
+		Copy(key, "Int")
+	end
+	for _, key in ipairs({ "$phongexponent", "$phongboost", "$alpha" }) do
+		Copy(key, "Float")
+	end
+	for _, key in ipairs({ "$color", "$color2", "$phongtint" }) do
+		Copy(key, "Vector")
+	end
+	for _, key in ipairs({ "$bumpmap", "$phongexponenttexture", "$lightwarptexture", "$envmap" }) do
+		Copy(key, "Texture")
+	end
 
 	local rt = GetRenderTargetEx(
 		"hg_blood_rt_" .. key,
@@ -168,10 +191,10 @@ function AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
 	ent:SetSubMaterial(id - 1, "!" .. mat:GetName())
 end
 
-function AddDecalToEnt2(ent, entIndex, tex, clear, x, y, rot, size, alpha) -- adds to all submats
+function AddDecalToEnt2(ent, entIndex, tex, clear, x, y, rot, size, alpha, allowHidden) -- adds to all submats
 	if not IsValid(ent) then return end
 	for id in ipairs(ent:GetMaterials() or {}) do
-		AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha)
+		AddDecalToEnt(ent, id, entIndex, tex, clear, x, y, rot, size, alpha, allowHidden)
 	end
 end
 
@@ -181,18 +204,33 @@ net.Receive("bloody_decal_1", function()
 	net.ReadEntity()
 end)
 
--- Body-material blood decals were removed: the render-target detail material
--- was turning player/ragdoll materials black on death. Wounds still bleed and
--- spawn blood particles, and weapons keep their own decal path.
-
--- A painted player keeps the same entity across respawns; clear the body
--- blood when they spawn again.
+-- Body-material blood decals are DISABLED, and must stay that way. The
+-- render-target detail material is painted from a net.Receive, outside the
+-- render pipeline, and turned player/ragdoll sub-materials (including the
+-- head) black on death; the corpse kept those black materials because the
+-- clear hooks only covered the player entity. Body blood is instead shown by
+-- the ZCBlood particle decals that land on the body surface and the floor
+-- pools, which do not touch entity materials.
+--
+-- Painted sub-materials are still cleaned up below so any body painted by an
+-- older build is restored on respawn/death, including the fake ragdoll the
+-- painter actually used.
 hook.Add("Player Spawn", "hg_body_blood_clear", function(ply)
-	if IsValid(ply) then ClearDecalToEnt(ply) end
+	if not IsValid(ply) then return end
+	ClearDecalToEnt(ply)
+	for _, key in ipairs({ "FakeRagdoll", "OldRagdoll", "FakeRagdollOld" }) do
+		local mdl = ply[key]
+		if IsValid(mdl) then ClearDecalToEnt(mdl) end
+	end
 end)
 
 hook.Add("PlayerDeath", "hg_body_blood_clear", function(ply)
-	if IsValid(ply) then ClearDecalToEnt(ply) end
+	if not IsValid(ply) then return end
+	ClearDecalToEnt(ply)
+	for _, key in ipairs({ "FakeRagdoll", "OldRagdoll", "FakeRagdollOld" }) do
+		local mdl = ply[key]
+		if IsValid(mdl) then ClearDecalToEnt(mdl) end
+	end
 end)
 
 -- Model-material weapon decals are disabled, but weapons painted earlier in

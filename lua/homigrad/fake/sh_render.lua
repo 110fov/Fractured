@@ -1,3 +1,5 @@
+print("[Fractured] sh_render.lua 2026-11-30 build loaded (IsBot guarded)")
+
 local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vector, AngleRand, VectorRand, math, hook, util, game
 local IsValid, math_Clamp = IsValid, math.Clamp
 
@@ -99,7 +101,9 @@ local IsValid, math_Clamp = IsValid, math.Clamp
 			newmat:SetAngles(ang)
 			newmat:SetScale(b.m1:GetScale())
 
-			if b.name == "ValveBiped.Bip01_Head1" and lply == GetViewEntity() and lply == ply then
+			if b.name == "ValveBiped.Bip01_Head1" and lply == GetViewEntity() and lply == ply
+				and not (GetConVar("hg_thirdperson") and GetConVar("hg_thirdperson"):GetBool())
+				and not (GetConVar("hg_gopro") and GetConVar("hg_gopro"):GetBool()) then
 				newmat:SetScale(vecSmall)
 			end
 
@@ -203,6 +207,13 @@ end
 	local angfuck = Angle()
 
 	function DrawPlayerRagdoll(ent, ply) --// actually not only ragdoll render but player too
+		if not IsValid(ent) or not IsValid(ply) then return end
+		-- lply is assigned by the camera's RenderScene path; on the first spawn
+		-- frame this render hook can run before that and used to throw inside
+		-- the pcall, skipping the first-person head hide.
+		if not IsValid(lply) then lply = LocalPlayer() end
+		if not IsValid(lply) then return end
+
 		if ply.prevragdoll_index != nil and ply.prevragdoll_index != ply.ragdoll_index and ply.ragdoll_index == 0 then
 			//print(ply.ragdoll_index, ply.prevragdoll_index, Entity(ply.ragdoll_index))
 
@@ -271,7 +282,33 @@ end
 		-- finished.
 		if CLIENT and not inGetup and not legControl and hg.ApplyWoundPose then hg.ApplyWoundPose(ent, ply) end
 
+		-- Stuck-pull: the minigame holds the attack gesture at its late stage
+		-- after every default animation/pose pass, so no locomotion hook can
+		-- replace it.
+		if CLIENT and hg.ApplyStuckPullPose then hg.ApplyStuckPullPose(ent, ply, wep) end
+
 		if ply:GetNetVar("handcuffed", false) then hg.CuffedAnim(ent, ply) end
+
+		-- Final corpse/fake-body stretch guard. Death bodies do not go through
+		-- the fake-control "Fake" hook that normally disables ragdoll stretch,
+		-- and a heavy hit can leave a leg/arm pulled across the floor. Run after
+		-- every arm/pose pass so nothing can re-stretch it before drawing.
+		if CLIENT and ent:IsRagdoll() and (not ply:Alive() or IsValid(ply.FakeRagdoll))
+			and hg.ClampGetupStretch then
+			hg.ClampGetupStretch(ent, ply)
+		end
+
+		-- Procedural kick pose for models without the DynaBase kick sequences.
+		-- Runs last (after the stretch guard) because it owns the right leg
+		-- chain; nothing later in this render path may put the leg back down.
+		-- Ragdoll combat renders the living body as a fake ragdoll, so allow
+		-- that body too instead of only the player entity.
+		local fakeBody = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll
+			or (ply.GetNWEntity and ply:GetNWEntity("FakeRagdoll"))
+		local ownsKickBody = ent == ply or (IsValid(fakeBody) and ent == fakeBody)
+		if CLIENT and ownsKickBody and not inGetup and not legControl and hg.ApplyKickPose then
+			pcall(hg.ApplyKickPose, ent, ply, wep)
+		end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end
@@ -295,14 +332,35 @@ end
 		local fountains = GetNetVar("fountains") or {}
 		local ownFake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
 		local hideOwnFakeHead = IsValid(lply) and lply == ply and IsValid(ownFake) and ent == ownFake
-		local wawanted = (GetViewEntity() != ply) and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !(hg_firstperson_death:GetBool() and follow == ent)) and vector_full or vector_small
-		if hideOwnFakeHead then wawanted = vector_small end
+		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false) or ent:GetNWBool("HG_NoHead", false)))
+			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false) or ply:GetNWBool("HG_NoHead", false)))
+			or (ent.organism and ent.organism.headamputated)
+			or (ply.organism and ply.organism.headamputated)
+		-- GetViewEntity() can still be unset on the first spawn render. Treat
+		-- that as first-person instead of "someone else is viewing", otherwise
+		-- the local player's own head is drawn at full scale for that frame.
+		local viewer = GetViewEntity()
+		local viewerIsOther = IsValid(viewer) and viewer ~= ply
+		local thirdPersonView = hg_thirdperson:GetBool() or hg_gopro:GetBool() or viewerIsOther
+		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !(hg_firstperson_death:GetBool() and follow == ent)) and vector_full or vector_small
+		-- The local player's fake body must get its head back in third person.
+		-- Previously the first-person hide scale stayed on the head bone and
+		-- was re-applied every frame, leaving an invisible head on the ragdoll.
+		if hideOwnFakeHead then wawanted = thirdPersonView and vector_full or vector_small end
 		--print(ent, wawanted, GetViewEntity(), ply, (GetViewEntity() != ply), !fountains[ent], !(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1))
 		--if !current:IsEqualTol(wawanted, 0.01) then
 			--ent:ManipulateBoneScale(lkp, wawanted)
 			local mat = ent:GetBoneMatrix(lkp)
 			if !(Glide and Glide.Camera and !Glide.Camera.isInFirstPerson and lply == ply and lply:InVehicle() and hg.NoCameraInCar(lply:GetVehicle())) then
-				if (!hg_thirdperson:GetBool() and !hg_gopro:GetBool() and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or (hg_firstperson_death:GetBool() and follow == ent) then
+				if headGone then
+					-- Keep an actually decapitated head collapsed.
+				elseif hideOwnFakeHead then
+					mat:SetScale(wawanted)
+				elseif IsValid(ply) and ply:IsPlayer() and isfunction(ply.IsBot) and ply:IsBot() then
+					-- Bots sometimes retained a stale collapsed head scale from a
+					-- previous fake/spectate pass; living bots should have a head.
+					mat:SetScale(Vector(1, 1, 1))
+				elseif (!hg_thirdperson:GetBool() and !hg_gopro:GetBool() and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or (hg_firstperson_death:GetBool() and follow == ent) then
 					mat:SetScale(wawanted)
 				end
 			end

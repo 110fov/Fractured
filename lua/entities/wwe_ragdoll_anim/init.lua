@@ -27,15 +27,14 @@ local FALL_GRACE = 1.0
 local MAX_ANIM_SPEED = 1200
 local MAX_ANIM_ANGULAR = 1800
 -- The clip's last frame can arrive a fraction before the physical ragdoll has
--- caught up. Keep a short hold that lasts until the body is actually on the
--- final pose (or a hard ceiling), then hand off. The old 0.9-3.0s hold froze a
--- finished getup in place; no hold at all handed off while the body was still
--- a quarter of the clip behind, which looked like the getup stopped at 3/4 and
--- then teleported upright.
--- The clip owns its duration exactly; the handoff happens at its last frame.
--- Do not add a hold here, or the stand-up takes longer than the animation.
-local FINAL_HOLD_MIN = 0.0
-local FINAL_HOLD_MAX = 0.0
+-- caught up. Keep a hold that lasts until the body is actually on the final
+-- pose (or a hard ceiling), then hand off. Zeroing the hold handed off while
+-- the body was still a fraction of the clip behind, which looked like the
+-- getup stopped at 3/4 and then teleported upright; a long hold froze a
+-- finished getup in place. The body therefore gets a bounded window to catch
+-- up to the clip's final frame before the handoff.
+local FINAL_HOLD_MIN = 0.3
+local FINAL_HOLD_MAX = 0.9
 local FINAL_POSE_DIST = 4
 local FINAL_POSE_ANY = 6
 

@@ -151,10 +151,39 @@ local veczero = Vector(0, 0, 0)
 function SWEP:PrimaryAttack()
 	if CLIENT then return end
 	if self.cooldowndeploy and self.cooldowndeploy > CurTime() then return end
-	local time = CurTime()
-	local ent = ents.Create("ent_throwable")
 
 	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply:Alive() then return end
+	if self.hgNextThrow and self.hgNextThrow > CurTime() then return end
+
+	-- NPCs keep the instant throw; players get a short wind-up so the arm and
+	-- body animation can actually play before the star leaves the hand.
+	if not ply:IsPlayer() then
+		self:ReleaseThrow(ply)
+		return
+	end
+
+	self.hgNextThrow = CurTime() + 1
+	self.startedattack = CurTime()
+	hg.SendHatchetThrowGesture(ply)
+
+	timer.Simple(0.28, function()
+		if not IsValid(self) then return end
+		if not IsValid(ply) or not ply:Alive() then
+			self:Remove()
+			return
+		end
+		self:ReleaseThrow(ply)
+	end)
+end
+
+function SWEP:ReleaseThrow(ply)
+	if not IsValid(ply) or not ply:Alive() then
+		if IsValid(self) then self:Remove() end
+		return
+	end
+
+	local ent = ents.Create("ent_throwable")
 	if not ply:IsNPC() then
 		ent:SetPos(select(1, hg.eye(ply,60,hg.GetCurrentCharacter(ply))) - ply:GetAimVector() * 2)
 	else
@@ -167,7 +196,7 @@ function SWEP:PrimaryAttack()
 	ent.owner = ply
 	ent.localshit = veczero
 	ent.poisoned2 = self.poisoned2
-	
+
 	if self.bombowner then
 		ent.bombowner = self.bombowner
 		ent.bombowner.HaveTheBomb = ent
@@ -185,9 +214,25 @@ function SWEP:PrimaryAttack()
 	ply:EmitSound("weapons/knife/knife_slash1.wav",50,math.random(95,105))
 
 	if not ply:IsNPC() then
+		self:ClearThrowBones(ply)
 		ply:SelectWeapon("weapon_hands_sh")
 		self:Remove()
 	end
+end
+
+-- The throw pose lives on the default bone layer. Zeroing it hands the arm
+-- back to the animation; without this the raised arm stuck after the weapon
+-- was removed.
+function SWEP:ClearThrowBones(ply)
+	ply = IsValid(ply) and ply or self:GetOwner()
+	if not IsValid(ply) or not hg.bone or not hg.bone.Set then return end
+
+	hg.bone.Set(ply, "r_upperarm", vector_origin, angle_zero)
+	hg.bone.Set(ply, "l_upperarm", vector_origin, angle_zero)
+end
+
+function SWEP:OnRemove()
+	self:ClearThrowBones()
 end
 
 function SWEP:Deploy()

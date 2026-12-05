@@ -57,7 +57,7 @@ module[1] = function(org)
 	org.bloodtype = table.GetKeys(hg.organism.bloodtypes)[math.random(8)]
 	
 	if org.bloodtype == "c-" then
-		org.bloodtype = "o-" --эпик
+		org.bloodtype = "o-" --Ðìð┐ð©ð║
 	end
 
 	org.hemotransfusionshock = 0
@@ -217,7 +217,7 @@ module[2] = function(owner, org, mulTime)
 	
 	if bleed > 0 then org.blood = max(org.blood - bleed * mulTime * 10 * org.pulse / 70, 1) end
 
-	-- MeleeCity hypoxic brain damage from low blood or stopped heart
+	-- Fractured hypoxic brain damage from low blood or stopped heart
 	if org.alive and (org.blood < 2500 or org.heartstop) then
 		local severity = math.Clamp((2500 - org.blood) / 1500, 0, 1) + (org.heartstop and 0.6 or 0)
 		org.brain = math.min(org.brain + mulTime * 0.0015 * severity, 1)
@@ -241,7 +241,7 @@ module[2] = function(owner, org, mulTime)
 		hg.organism.Vomit(owner)
 	end
 
-	org.bleed = (bleedoutspeed + bleedoutspeed2 + bleed)--в секунду
+	org.bleed = (bleedoutspeed + bleedoutspeed2 + bleed)--ð▓ ÐüðÁð║Ðâð¢ð┤Ðâ
 	
 	local timetouncon = (org.blood - 2500) / org.bleed
 	

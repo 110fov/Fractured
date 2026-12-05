@@ -6,7 +6,7 @@
 util.AddNetworkString("HG_ZoomEyes")
 
 -- Eyeball models/materials used by the zoom effect. The files live in the
--- MeleeCity content pack; these entries make sure clients without the pack
+-- Fractured content pack; these entries make sure clients without the pack
 -- still receive them.
 local EYE_ASSETS = {
 	"models/gore/head_eye01.mdl",

@@ -3,8 +3,8 @@
 -- the player still runs the commands themselves.
 
 local BLOOD_HINT = {
-	"] hg_old_blood 1",
-	"] hg_new_blood 0",
+	"] hg_old_blood 0",
+	"] hg_new_blood 1",
 }
 
 hook.Add("PlayerSpawn", "HG_BloodConsoleHint", function(ply)

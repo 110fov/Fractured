@@ -306,7 +306,7 @@ function hg.organism.AmputateLimb(org, limb)
 	net.WriteBool(true)
 	net.WriteBool(false)
 	net.WriteBool(false)
-	net.WriteBool(true) // вот эта шняга отвечает за то чтобы оно просто мерджнуло и всё
+	net.WriteBool(true) // ð▓ð¥Ðé ÐìÐéð░ Ðêð¢ÐÅð│ð░ ð¥Ðéð▓ðÁÐçð░ðÁÐé ðÀð░ Ðéð¥ ÐçÐéð¥ð▒Ðï ð¥ð¢ð¥ ð┐ÐÇð¥ÐüÐéð¥ ð╝ðÁÐÇð┤ðÂð¢Ðâð╗ð¥ ð© ð▓ÐüÐæ
 	net.Broadcast()
 end
 
@@ -847,16 +847,24 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	end
 
 	if !dmgInfo:IsDamageType(DMG_BURN) and IsValid(org.owner) then
-		timer.Create("send_info_org"..org.owner:EntIndex(),0.01,1,function()
-			if !IsValid(org.owner) then return end
+		-- Coalesce hit updates. Every shotgun pellet used to create the same
+		-- 0.01s timer; pasting the whole organism table into the PVS on each
+		-- hit added network/CPU load. Keep the timer name but do not reset an
+		-- already-pending send, so sustained fire still updates at 20 Hz
+		-- instead of starving the HUD.
+		local timerName = "send_info_org" .. org.owner:EntIndex()
+		if not timer.Exists(timerName) then
+			timer.Create(timerName, 0.05, 1, function()
+				if !IsValid(org.owner) then return end
 
-			org.owner.fullsend = true
-			hg.send_bareinfo(org)
+				org.owner.fullsend = true
+				hg.send_bareinfo(org)
 
-			if IsValid(org.owner) and org.owner.Alive and org.owner:Alive() then
-				hg.send_organism(org, org.owner)
-			end
-		end)
+				if IsValid(org.owner) and org.owner.Alive and org.owner:Alive() then
+					hg.send_organism(org, org.owner)
+				end
+			end)
+		end
 	end
 
 	dir:Set(dmgInfo:GetDamageForce())
@@ -873,8 +881,26 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		dmgInfo:GetInflictor().poisoned2 = nil
 	end
 	
-	local organs = hg.organism.GetHitBoxOrgans(ent:GetModel(), ent)
-	local boxs, pos, sphere = hg.organism.ShootMatrix(ent, organs)
+	-- Shotgun pellets all hit the same body in the same tick. Rebuilding the
+	-- full hitbox/organ matrix for every pellet was a large part of the
+	-- shooting hitch; cache it for the current tick.
+	local nowTick = CurTime()
+	local model = ent:GetModel()
+	local hitboxCache = ent.hgOrgHitboxCache
+	if not hitboxCache or hitboxCache.time ~= nowTick or hitboxCache.model ~= model then
+		local organs = hg.organism.GetHitBoxOrgans(model, ent)
+		local boxs, pos, sphere = hg.organism.ShootMatrix(ent, organs)
+		hitboxCache = {
+			time = nowTick,
+			model = model,
+			organs = organs,
+			boxs = boxs,
+			pos = pos,
+			sphere = sphere,
+		}
+		ent.hgOrgHitboxCache = hitboxCache
+	end
+	local organs, boxs, pos, sphere = hitboxCache.organs, hitboxCache.boxs, hitboxCache.pos, hitboxCache.sphere
 	local dmgPos = dmgInfo:GetDamagePosition()
 	local dmgPosRaw = dmgPos
 	local tr = util.QuickTrace(dmgPos, dir:GetNormalized() * 100)
@@ -1072,9 +1098,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		if dmgInfo:IsDamageType(DMG_BULLET) and RagdollDamageBoneMul[hitgroup] then
 			dmgInfo:ScaleDamage(RagdollDamageBoneMul[hitgroup])
 			dmg_before = dmg_before * RagdollDamageBoneMul[hitgroup]
-			-- я даже не знаю, может это снова убрать? ^
-			-- у нас это так давно было неправильно, что, наверное,
-			-- все уже привыкли
+			-- ÐÅ ð┤ð░ðÂðÁ ð¢ðÁ ðÀð¢ð░ÐÄ, ð╝ð¥ðÂðÁÐé ÐìÐéð¥ Ðüð¢ð¥ð▓ð░ Ðâð▒ÐÇð░ÐéÐî? ^
+			-- Ðâ ð¢ð░Ðü ÐìÐéð¥ Ðéð░ð║ ð┤ð░ð▓ð¢ð¥ ð▒Ðïð╗ð¥ ð¢ðÁð┐ÐÇð░ð▓ð©ð╗Ðîð¢ð¥, ÐçÐéð¥, ð¢ð░ð▓ðÁÐÇð¢ð¥ðÁ,
+			-- ð▓ÐüðÁ ÐâðÂðÁ ð┐ÐÇð©ð▓Ðïð║ð╗ð©
 		end
 	--end
 
@@ -1346,7 +1372,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				hg.AddForceRag(ply, bone, force * 0.5, 0.5)
 
 				local forceRag = ply.AddForceRag[bone]
-				if forceRag and forceRag[2] and forceRag[2]:Length() > 4500 then //по-моему какие-то большие значения, не?
+				if forceRag and forceRag[2] and forceRag[2]:Length() > 4500 then //ð┐ð¥-ð╝ð¥ðÁð╝Ðâ ð║ð░ð║ð©ðÁ-Ðéð¥ ð▒ð¥ð╗ÐîÐêð©ðÁ ðÀð¢ð░ÐçðÁð¢ð©ÐÅ, ð¢ðÁ?
 					if forceRag[2]:Length() > 7000 then
 						hg.StunPlayer(ply, 0.5)
 						hg.LightStunPlayer(ply, 2)
@@ -1714,7 +1740,7 @@ local paintable = {
 	end,
 }
 
---[[hook.Add("HomigradDamage", "painsounds",function(ply, dmgInfo, hitgroup, ent) -- Пример использования HomigradDamage
+--[[hook.Add("HomigradDamage", "painsounds",function(ply, dmgInfo, hitgroup, ent) -- ðƒÐÇð©ð╝ðÁÐÇ ð©Ðüð┐ð¥ð╗ÐîðÀð¥ð▓ð░ð¢ð©ÐÅ HomigradDamage
 	--ply.painCD = ply.painCD or 0
 	--if paintable[hitgroup] and ply.painCD and ply.painCD < CurTime() and ply.organism and !ply.organism.otrub and ply:Alive() and !ply.organism.holdingbreath then 
 	--	paintable[hitgroup](ply,ent)
@@ -1832,7 +1858,7 @@ local function GetTraceDamage(ent, start, dir)
 	start = -(-start)
 	tr.start = start
 	endpos:Set(start)
-	endpos:Add(dir) --вероятнее всего х3
+	endpos:Add(dir) --ð▓ðÁÐÇð¥ÐÅÐéð¢ðÁðÁ ð▓ÐüðÁð│ð¥ Ðà3
 	tr.endpos = endpos
 	--tr.filter = ent --gunius
 	local traceResult = util_TraceLine(tr)
@@ -1854,7 +1880,7 @@ takeRagdollDamage = function(ent, dmgInfo)
 	if not IsValid(ply) then return end
 	if ply.organism and ply.organism.godmode then return end
 	local traceResult = GetTraceDamage(ent, dmgInfo:GetDamagePosition(), dmgInfo:GetDamageForce())
-	--я не ебу как
+	--ÐÅ ð¢ðÁ ðÁð▒Ðâ ð║ð░ð║
 
 	if not IsValid(ply) or not ply:Alive() then return end
 
@@ -2011,7 +2037,7 @@ local function velocityDamage(ent, data)
 		if hitgroup == HITGROUP_STOMACH and (dmg * 3 > 0.25) then hg.organism.input_list.pelvis(org, bone, dmg * 3, dmgInfo) end
 		local physAng = data.PhysObject:GetAngles()
 		
-		if hitgroup == HITGROUP_STOMACH and physAng:Forward():Dot(data.HitNormal) > 0.6 then hg.organism.input_list.spine1(org, bone, dmg * (math.random(3) > 1 and 1 or 0) * 3, dmgInfo) end -- | И В ПРАВДУ ПОЧЕМУ У НАС СПИНА ЛОМАЕТСЯ ОТ ПАДЕНИЯ НА ГРУДЬ ИЛИ ЖИВОТ...
+		if hitgroup == HITGROUP_STOMACH and physAng:Forward():Dot(data.HitNormal) > 0.6 then hg.organism.input_list.spine1(org, bone, dmg * (math.random(3) > 1 and 1 or 0) * 3, dmgInfo) end -- | ðÿ ðÆ ðƒðáðÉðÆðöðú ðƒð×ðºðòð£ðú ðú ðØðÉðí ðíðƒðÿðØðÉ ðøð×ð£ðÉðòðóðíð» ð×ðó ðƒðÉðöðòðØðÿð» ðØðÉ ðôðáðúðöð¼ ðÿðøðÿ ðûðÿðÆð×ðó...
 		if hitgroup == HITGROUP_CHEST and physAng:Forward():Dot(data.HitNormal) > 0.6 then hg.organism.input_list.spine2(org, bone, dmg * (math.random(3) > 1 and 1 or 0) * 3, dmgInfo) end
 
 

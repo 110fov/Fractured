@@ -135,16 +135,12 @@ local headGibModels = {
 	"models/mosi/fnv/props/gore/gorehead01.mdl",
 }
 
--- Z-City blood decals (registered in lua/autorun/shitdecals.lua), not the
--- stock HL2 "Blood" decal. Blood1 is the z_blood splatter group, Blood21-25
--- are the droplet groups (small to big).
+-- Wiley's ZCBlood decals (materials/zcblood, registered in
+-- lua/zcblood/sh_zcblood_decals.lua). Normal1/2 are the smallest droplet
+-- tiers, which is what little head gibs should leave when they hit.
 local GORE_DECALS = {
-	"Normal.Blood1",
-	"Normal.Blood21",
-	"Normal.Blood22",
-	"Normal.Blood23",
-	"Normal.Blood24",
-	"Normal.Blood25",
+	"ZCBlood.Normal1",
+	"ZCBlood.Normal2",
 }
 
 local goreDecalBudget, goreDecalTime = 0, 0
@@ -187,7 +183,7 @@ local function PlayGibFleshSound(pos, speed)
 	if gibSndBudget >= 3 then return end
 	gibSndBudget = gibSndBudget + 1
 
-	sound.Play("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 110), 0.8)
+	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 110), 0.8)
 end
 
 -- Stuck head gibs drip for a short while and then release themselves. This

@@ -1413,9 +1413,6 @@ function SWEP:StartChoke(rag)
 		return
 	end
 
-	-- Grabbing a rising body interrupts the getup.
-	if hg.KnockdownGetup then hg.KnockdownGetup(ragOwner) end
-
 	self.ChokeRagdoll = rag
 	if self.SetChokeTarget then
 		self:SetChokeTarget(rag)

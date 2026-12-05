@@ -128,6 +128,12 @@ function hg.Ragdoll_Create(ply)
 	ragdoll:Spawn()
 	ragdoll:Activate()
 
+	-- Death bodies are created through this path without going through the
+	-- fake-body "Fake" hook that normally disables stretch. Without this the
+	-- joints can separate and the legs/arms visibly stretch across the floor
+	-- (especially on corpses left by a heavy melee hit).
+	pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
+
 	-- Carry existing amputation flags onto a newly spawned fake/death body;
 	-- these are what the client gore pass uses to keep missing limbs hidden.
 	for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
@@ -570,6 +576,7 @@ hook.Add("DoPlayerDeath", "Fake", function(ply)
 	end
 
 	if not IsValid(ragdoll) then return end
+	pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
 	if IsValid(ragdoll.bull) then ragdoll.bull:Remove() end
 	
 	ply:SetNWEntity("RagdollDeath", ragdoll)
@@ -622,7 +629,7 @@ hg.humans_cached = hg.humans_cached or {}
 hook.Add("SetupPlayerVisibility", "fuckragdolls", function( ply )
 	local queue = hg.queue_ragdolls
 
-	for ent, tbl in pairs(queue) do--ему, наверное, больно
+	for ent, tbl in pairs(queue) do--ðÁð╝Ðâ, ð¢ð░ð▓ðÁÐÇð¢ð¥ðÁ, ð▒ð¥ð╗Ðîð¢ð¥
 		if not IsValid(ent) then queue[ent] = nil continue end
 		if queue[ent].count == #hg.humans_cached then queue[ent] = nil continue end
 		if queue[ent][ply] then continue end
@@ -848,16 +855,6 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	-- the toggle/instant fallback path to bypass that knockdown window.
 	if not forced and (ply.GetupKnockdownUntil or 0) > CurTime() then return false end
 
-	-- Bots never press the fake toggle key, so they used to skip the animated
-	-- getup entirely and pop straight to standing. Route their normal fake-up
-	-- through the same animator as players. The finish callback calls us again
-	-- with forced=true, which deliberately skips this branch.
-	if not forced and ply.IsBot and ply:IsBot() and hg.PlayGetupAnim
-		and not IsValid(ply.GetupAnim) and not ply.GetupRaising then
-		local ok, result = pcall(hg.PlayGetupAnim, ply, true)
-		if ok and result then return true end
-	end
-
 	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
 
 	if ragdoll.welds then
@@ -881,10 +878,7 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 	if ply:InVehicle() then forced = true end
 	//if ply:InVehicle() and ply:GetVehicle():WaterLevel() >= 3 then return end
-	if IsValid(ply.GetupAnim) then
-		if not forced then return false end
-		if hg.CancelGetup then hg.CancelGetup(ply) end
-	end
+
 	if not forced and (not IsValid(ply.FakeRagdoll) or not ply:Alive() or hook_Run("Should Fake Up", ply) ~= nil) then return false end
 	ply.fakecd = CurTime() + 2
 
@@ -1003,7 +997,7 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 	if IsValid(ragdoll) then
 		local phys = ragdoll:GetPhysicsObject()
-		ply:SetVelocity(-ply:GetVelocity() + (IsValid(phys) and phys:GetVelocity() or vecZero)) --как это работает б**н
+		ply:SetVelocity(-ply:GetVelocity() + (IsValid(phys) and phys:GetVelocity() or vecZero)) --ð║ð░ð║ ÐìÐéð¥ ÐÇð░ð▒ð¥Ðéð░ðÁÐé ð▒**ð¢
 		--hg.SetFreemove(ply, true)
 
 		if pos then

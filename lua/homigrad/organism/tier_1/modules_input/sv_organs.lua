@@ -78,7 +78,7 @@ input_list.intestines = function(org, bone, dmg, dmgInfo)
 	hg.AddHarmToAttacker(dmgInfo, (org.intestines - oldDmg) * 2, "Intestines damage harm")
 
 	org.internalBleed = org.internalBleed + (org.intestines - oldDmg) * 2
-	-- quick spike check → disembowel (1:1 meleecity)
+	-- quick spike check ÔåÆ disembowel (1:1 Fractured)
 	do
 		local victim = org.owner
 		if IsValid(victim) and not victim.IntestinesGibbed then
@@ -99,7 +99,7 @@ input_list.intestines = function(org, bone, dmg, dmgInfo)
 			if dmgInfo:IsDamageType(DMG_BLAST) then chance = math.min(0.95, chance + 0.08) end
 			-- once the intestines organ is already fully destroyed (the first
 			-- meaningful hit saturates it, damageOrgan clamps to 1) the next
-			-- hit disembowels for sure; otherwise keep the 1:1 meleecity
+			-- hit disembowels for sure; otherwise keep the 1:1 Fractured
 			-- probabilistic quick-spike.
 			if bigHit or oldDmg >= 1 or (sum >= 80 and math.Rand(0,1) < chance) then
 				local attachTarget = (IsValid(victim.FakeRagdoll) and victim.FakeRagdoll) or victim
@@ -154,7 +154,7 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 		end
 	end
 
-	-- MeleeCity: head-impact blood/gore cue
+	-- Fractured: head-impact blood/gore cue
 	if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB) then
 		local dmgPos = dmgInfo:GetDamagePosition()
 		ParticleEffect("headshot", dmgPos, dmgInfo:GetDamageForce():GetNormalized():Angle())
@@ -186,14 +186,14 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 	org.disorientation = org.disorientation + dmg * 1
 	org.shock = org.shock + dmg * 3
 
-	-- MeleeCity enhanced pain integration
+	-- Fractured enhanced pain integration
 	if hg.organism.enhancedPain and hg.organism.enhancedPain.applyPain then
 		hg.organism.enhancedPain.applyPain(org, dmg * 10, dmgInfo, "skull", false)
 	else
 		org.painadd = org.painadd + dmg * 10
 	end
 
-	-- MeleeCity: directional head-trauma flash + concussion audio
+	-- Fractured: directional head-trauma flash + concussion audio
 	if org.isPly then
 		local targetPlayer = org.owner
 		if IsValid(org.owner.FakeRagdoll) then
@@ -237,7 +237,7 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 		end
 	end
 
-	-- MeleeCity: higher chance to injure an eye on headshots/slashes
+	-- Fractured: higher chance to injure an eye on headshots/slashes
 	if (dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT) or dmgInfo:IsDamageType(DMG_SLASH)) and math.random(100) <= 5 then
 		local which = (math.random(2) == 1) and "eyeL" or "eyeR"
 		local eyeFunc = hg.organism.input_list[which]
@@ -247,7 +247,7 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 	return result
 end
 
--- MeleeCity eyes: soft-tissue damage with strong pain and disorientation
+-- Fractured eyes: soft-tissue damage with strong pain and disorientation
 input_list.eyeL = function(org, bone, dmg, dmgInfo)
 	local oldDmg = org.eyeL or 0
 	local result = damageOrgan(org, dmg * 1.5, dmgInfo, "eyeL")

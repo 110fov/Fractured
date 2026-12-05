@@ -144,13 +144,48 @@ end
 
 function SWEP:PrimaryAttack()
 	if CLIENT then return end
-	local time = CurTime()
+	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply:Alive() then return end
+	if self.hgNextThrow and self.hgNextThrow > CurTime() then return end
+
+	-- NPCs keep the instant throw; players get a short wind-up so the arm and
+	-- body animation can actually play before the blade leaves the hand.
+	if not ply:IsPlayer() then
+		self:ReleaseThrow(ply)
+		return
+	end
+
+	self.hgNextThrow = CurTime() + 1
+	self.startedattack = CurTime()
+	hg.SendHatchetThrowGesture(ply)
+
+	-- The arm swing pose runs over 0.5s; release at the midpoint so the knife
+	-- leaves the hand while the arm is still swinging through.
+	timer.Simple(0.28, function()
+		if not IsValid(self) then return end
+		if not IsValid(ply) or not ply:Alive() then
+			self:Remove()
+			return
+		end
+		self:ReleaseThrow(ply)
+	end)
+end
+
+function SWEP:ReleaseThrow(ply)
+	if not IsValid(ply) or not ply:Alive() then
+		if IsValid(self) then self:Remove() end
+		return
+	end
+
 	local ent = ents.Create("ent_throwable")
 	ent.WorldModel = "models/weapons/fc5/throwingknife.mdl"
-	local ply = self:GetOwner()
 	ent:SetPos(select(1, hg.eye(ply,60,hg.GetCurrentCharacter(ply))) - ply:GetAimVector() * 2)
-	-- Set angles so the blade points forward (pitch 90 degrees to make blade horizontal)
-	ent:SetAngles(ply:EyeAngles() + Angle(90,0,0))
+	ent:SetAngles(ply:EyeAngles())
+	ent.PointFirst = true
+	ent.mass = 0.45
+	ent.MaxSpeed = 1900
+	ent.dragcoef = 0.02
+	ent.knockback = 450
 	ent:Spawn()
 	ent.wep = self:GetClass()
 	ent.owner = ply
@@ -163,12 +198,28 @@ function SWEP:PrimaryAttack()
 	local phys = ent:GetPhysicsObject()
 	if IsValid(phys) then
 		phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed)
-		-- Remove angular velocity to prevent spinning
-		-- phys:AddAngleVelocity(Vector(0,0,-ent.MaxSpeed) )
+		phys:SetAngleVelocity(Vector(0, 0, 0))
+		if ent.UpdatePointFirst then ent:UpdatePointFirst() end
 	end
 	ply:EmitSound("weapons/knife/knife_slash1.wav",50,math.random(95,105))
+	self:ClearThrowBones(ply)
 	ply:SelectWeapon("weapon_hands_sh")
 	self:Remove()
+end
+
+-- The throw pose lives on the default bone layer. Zeroing it hands the arm
+-- back to the animation; without this the raised arm stuck after the weapon
+-- was removed.
+function SWEP:ClearThrowBones(ply)
+	ply = IsValid(ply) and ply or self:GetOwner()
+	if not IsValid(ply) or not hg.bone or not hg.bone.Set then return end
+
+	hg.bone.Set(ply, "r_upperarm", vector_origin, angle_zero)
+	hg.bone.Set(ply, "l_upperarm", vector_origin, angle_zero)
+end
+
+function SWEP:OnRemove()
+	self:ClearThrowBones()
 end
 
 function SWEP:SecondaryAttack()

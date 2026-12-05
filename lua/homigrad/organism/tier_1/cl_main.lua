@@ -81,6 +81,11 @@ local upDir = Vector(0, 0, 1)
 local fwdDir = Vector(0, 2.5, 0)
 local rightDir = Vector(2.5, 0, 0)
 
+local function FadeAtlasChat(alpha, time)
+	if not hg.FadeAtlasChat then return end
+	hg.FadeAtlasChat(alpha, time)
+end
+
 local function plyCommand(ply,cmd)
 	local time = CurTime()
 	ply.cmdtimer = ply.cmdtimer or time
@@ -88,12 +93,15 @@ local function plyCommand(ply,cmd)
 	if cmd == "soundfade 100 99999" then
 		if IsValid(hg.chat) then
 			hg.chat:SetRealAlpha(0)
-
-			timer.Create("otrubhuy", 1, 1, function()
-				if lply.organism and not lply.organism.otrub then lply:ConCommand("soundfade 0 1") end
-				hg.chat:AnimateRealAlpha(255)
-			end)
 		end
+
+		FadeAtlasChat(0, 0)
+
+		timer.Create("otrubhuy", 1, 1, function()
+			if lply.organism and not lply.organism.otrub then lply:ConCommand("soundfade 0 1") end
+			if IsValid(hg.chat) then hg.chat:AnimateRealAlpha(255) end
+			FadeAtlasChat(255, 1.5)
+		end)
 	end
 
 	if ply.cmdtimer < time then

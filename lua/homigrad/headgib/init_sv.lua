@@ -99,19 +99,16 @@ end
 -- blood
 -- ---------------------------------------------------------------------------
 
--- "Blood" is the stock HL2 decal group, always available.  The zcity
--- "Normal.Blood*" decals only exist when the zcity content is mounted, and
--- util.Decal silently fails (with console spam) when the name is missing.
-local BLOOD_DECAL = "Normal.Blood1" -- zcity decal group (shitdecals.lua), not the stock HL2 one
+-- Wiley's ZCBlood droplet group (registered in lua/zcblood/sh_zcblood_decals.lua
+-- and shipped in the content pack). Normal1 is the smallest tier, used for
+-- little head-gib impacts.
+local BLOOD_DECAL = "ZCBlood.Normal1"
 
--- zcity droplet groups ("new blood" in shitdecals.lua) - small drops, used for
--- the bleeding phase once a gib has landed
+-- New blood droplet tiers, used for the bleeding phase once a gib has landed.
 local BLOOD_DROP_DECALS = {
-	"Normal.Blood21",
-	"Normal.Blood22",
-	"Normal.Blood23",
-	"Normal.Blood24",
-	"Normal.Blood25",
+	"ZCBlood.Normal1",
+	"ZCBlood.Normal2",
+	"ZCBlood.Normal3",
 }
 
 -- global budget so a pile of flying gibs cannot spawn hundreds of particle
@@ -424,49 +421,57 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 	local dir = force:LengthSqr() > 0.0001 and force:GetNormalized() or vector_up
 	local baseVel = rag:GetVelocity()
 
-	-- 2 extra head chunks bursting out along the hit direction. The stock gib
-	-- pass already produces the full severed head set; keeping the add-on layer
-	-- small avoids 15-20 physics props per decapitation.
-	if goreHeads then
-		for i = 1, 2 do
-			local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.45, 0.8))
-			local cphys = chunk:GetPhysicsObject()
-			if IsValid(cphys) then
-				cphys:SetVelocity(baseVel + dir * math.Rand(160, 320) + vector_up * math.Rand(30, 90) + VectorRand(-90, 90))
-				cphys:AddAngleVelocity(VectorRand(-260, 260))
-			end
-			chunk:AddCallback("PhysicsCollide", PhysCallback)
-			hg.MakeGibBloodTrail(chunk)
+	-- The stock gib pass already creates the severed head chunks on this tick.
+	-- Defer the add-on layer by one tick so a decapitation does not spawn 10+
+	-- physics props in the same frame (a visible hitch on the server and every
+	-- client). The blood cloud still appears immediately.
+	timer.Simple(0, function()
+		if not IsValid(rag) then return end
 
-			-- small head gib: always despawn quickly (performance)
-			chunk:DrawShadow(false)
-			chunk:SetModelScale(0, HEAD_BIT_LIFETIME)
-			SafeRemoveEntityDelayed(chunk, HEAD_BIT_LIFETIME)
+		-- 2 extra head chunks bursting out along the hit direction. The stock
+		-- gib pass already produces the full severed head set; keeping the
+		-- add-on layer small avoids 15-20 physics props per decapitation.
+		if goreHeads then
+			for i = 1, 2 do
+				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.45, 0.8))
+				local cphys = chunk:GetPhysicsObject()
+				if IsValid(cphys) then
+					cphys:SetVelocity(baseVel + dir * math.Rand(160, 320) + vector_up * math.Rand(30, 90) + VectorRand(-90, 90))
+					cphys:AddAngleVelocity(VectorRand(-260, 260))
+				end
+				chunk:AddCallback("PhysicsCollide", PhysCallback)
+				hg.MakeGibBloodTrail(chunk)
+
+				-- small head gib: always despawn quickly (performance)
+				chunk:DrawShadow(false)
+				chunk:SetModelScale(0, HEAD_BIT_LIFETIME)
+				SafeRemoveEntityDelayed(chunk, HEAD_BIT_LIFETIME)
+			end
+
+			-- one eye pops out too; the gore pack has no standalone eyeball
+			-- model (they're baked into the head meshes), so a small tinted
+			-- meatbit reads as an eyeball
+			do
+				local eye = newProp(meatModels[1], headPos + VectorRand(-4, 4), 0.35)
+				eye:SetColor(Color(232, 226, 214, 255))
+				local ephys = eye:GetPhysicsObject()
+				if IsValid(ephys) then
+					ephys:SetVelocity(baseVel + dir * math.Rand(60, 150) + vector_up * math.Rand(75, 115) + VectorRand(-120, 120))
+					ephys:AddAngleVelocity(VectorRand(-260, 260))
+				end
+				eye:AddCallback("PhysicsCollide", PhysCallback)
+				hg.MakeGibBloodTrail(eye)
+
+				-- small head gib: always despawn quickly (performance)
+				eye:DrawShadow(false)
+				eye:SetModelScale(0, HEAD_BIT_LIFETIME)
+				SafeRemoveEntityDelayed(eye, HEAD_BIT_LIFETIME)
+			end
 		end
 
-		-- one eye pops out too; the gore pack has no standalone eyeball model
-		-- (they're baked into the head meshes), so a small tinted meatbit reads
-		-- as an eyeball
-		do
-			local eye = newProp(meatModels[1], headPos + VectorRand(-4, 4), 0.35)
-			eye:SetColor(Color(232, 226, 214, 255))
-			local ephys = eye:GetPhysicsObject()
-			if IsValid(ephys) then
-				ephys:SetVelocity(baseVel + dir * math.Rand(60, 150) + vector_up * math.Rand(75, 115) + VectorRand(-120, 120))
-				ephys:AddAngleVelocity(VectorRand(-260, 260))
-			end
-			eye:AddCallback("PhysicsCollide", PhysCallback)
-			hg.MakeGibBloodTrail(eye)
-
-			-- small head gib: always despawn quickly (performance)
-			eye:DrawShadow(false)
-			eye:SetModelScale(0, HEAD_BIT_LIFETIME)
-			SafeRemoveEntityDelayed(eye, HEAD_BIT_LIFETIME)
-		end
-	end
-
-	-- meaty splash that matches the stock head gib size
-	SpawnMeatGore(rag, headPos, math.random(4, 5), force, 1)
+		-- meaty splash that matches the stock head gib size
+		SpawnMeatGore(rag, headPos, math.random(4, 5), force, 1)
+	end)
 
 	-- the big blood cloud, shared with every limb amputation
 	hg.SpawnBloodCloud(headPos + VectorRand(-4, 4), dir)
@@ -612,7 +617,7 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 	if hg.PlayFleshHitSound then
 		hg.PlayFleshHitSound(rag, "physics/flesh/flesh_impact_hard" .. math.random(1, 6) .. ".wav", pos, 0.18)
 	else
-		sound.Play("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 115), 0.8)
+		hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 115), 0.8)
 	end
 
 	-- small spray back out of the head towards the attacker

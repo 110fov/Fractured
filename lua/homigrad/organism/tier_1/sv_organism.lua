@@ -101,7 +101,7 @@ hook.Add("Org Clear", "Main", function(org)
 	org.fear = 0
 	org.fearadd = 0
 
-	-- MeleeCity emotion system
+	-- Fractured emotion system
 	org.happiness = 0
 	org.happinessadd = 0
 	org.sorrow = 0
@@ -625,8 +625,8 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 
 	if org.brain < 0.4 then
 		local naturalHeal = org.thiamine > 0 and timeValue / 480 or timeValue / 1800
-		-- full heal in ~30 minutes (really fast tho) -- Ну не идет столько раунд даже в каких-нибудь скраперсах ну какой даун это придумал
-		-- 8 minutes with thiamine -- ДАЖЕ СТОЛЬКО НЕ ВСЕГДА ДЛИТСЯ
+		-- full heal in ~30 minutes (really fast tho) -- ðØÐâ ð¢ðÁ ð©ð┤ðÁÐé ÐüÐéð¥ð╗Ðîð║ð¥ ÐÇð░Ðâð¢ð┤ ð┤ð░ðÂðÁ ð▓ ð║ð░ð║ð©Ðà-ð¢ð©ð▒Ðâð┤Ðî Ðüð║ÐÇð░ð┐ðÁÐÇÐüð░Ðà ð¢Ðâ ð║ð░ð║ð¥ð╣ ð┤ð░Ðâð¢ ÐìÐéð¥ ð┐ÐÇð©ð┤Ðâð╝ð░ð╗
+		-- 8 minutes with thiamine -- ðöðÉðûðò ðíðóð×ðøð¼ðÜð× ðØðò ðÆðíðòðôðöðÉ ðöðøðÿðóðíð»
 
 		org.thiamine = math.Approach(org.thiamine, 0, timeValue / 240)
 		-- you'd need to give 1 thiamine each 4 minutes
@@ -884,7 +884,7 @@ hook.Add("HG_OnWakeOtrub", "afterOtrub", function( owner )
 	owner:SendLua("system.FlashWindow()")
 end)
 
-hook.Add("HG_OnOtrub", "fearful", function( plya )// ЧЕ
+hook.Add("HG_OnOtrub", "fearful", function( plya )// ðºðò
 	local ent = hg.GetCurrentCharacter(plya)
 	for i,ply in ipairs(ents.FindInSphere(ent:GetPos(),256)) do
 		if not ply:IsPlayer() or not ply.organism or plya == ply then continue end
@@ -923,7 +923,7 @@ local function fixlimb(org, key, fixer)
 
 		org.owner:EmitSound("physics/flesh/flesh_impact_hard6.wav", 65)
 
-		-- MeleeCity: restore the visual floppy limb constraints after a successful fix
+		-- Fractured: restore the visual floppy limb constraints after a successful fix
 		if hg.RestoreLimbConstraints then
 			local rag = org.owner.FakeRagdoll or org.owner:GetNWEntity("RagdollDeath")
 			if IsValid(rag) then hg.RestoreLimbConstraints(rag, key) end
@@ -996,7 +996,7 @@ concommand.Add("hg_fixdislocation", function(ply, cmd, args)
 	hg.FixDislocation(ply, args)
 end)
 
--- MeleeCity dislocation minigame network handlers
+-- Fractured dislocation minigame network handlers
 net.Receive("hg_dislocation_minigame_pain", function(len, ply)
 	if not IsValid(ply) or not ply:Alive() then return end
 

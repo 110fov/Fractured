@@ -19,15 +19,11 @@ local KILL_Z = -8000
 util.AddNetworkString("hg_bloodimpact")
 util.AddNetworkString("blood particle explode")
 
--- z-city blood decals (registered in lua/autorun/shitdecals.lua), not the
--- stock HL2 "Blood" decal
+-- Wiley's ZCBlood decals (registered in lua/zcblood/sh_zcblood_decals.lua).
+-- Normal1/2 are the smallest droplet tiers.
 local GORE_DECALS = {
-	"Normal.Blood1",
-	"Normal.Blood21",
-	"Normal.Blood22",
-	"Normal.Blood23",
-	"Normal.Blood24",
-	"Normal.Blood25",
+	"ZCBlood.Normal1",
+	"ZCBlood.Normal2",
 }
 
 local function LeaveBloodDecal(pos, normal)
@@ -172,9 +168,9 @@ function hg.SpawnFullBodyGibs(pos, vel)
 	vel = vel or vecZero
 
 	-- meaty burst on the pile itself
-	sound.Play("physics/flesh/flesh_bloody_break.wav", pos, 90, 85, 1)
-	sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", pos, 85, 95, 1)
-	sound.Play("flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
+	hg.PlaySound("physics/flesh/flesh_bloody_break.wav", pos, 90, 85, 1)
+	hg.PlaySound("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", pos, 85, 95, 1)
+	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
 
 	local main = spawnGibPiece(torsoPool, pos, vel, 1.0, 120, math.Rand(60, 140))
 	spawnGibPiece(torsoPool, pos, vel, math.Rand(0.8, 1.0), 120, math.Rand(40, 100))

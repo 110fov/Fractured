@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Lead Pipe"
 SWEP.Instructions = "Part of a lead pipe, you could beat someone up with it, good stuff for a riot.\n\nLMB to attack.\nRMB to block."
@@ -43,6 +43,10 @@ SWEP.AnimList = {
     ["attack"] = "Attack_Quick",
     ["attack2"] = "Shove",
 }
+
+-- The pipe model's long axis is vertical at the default eye angles. Roll it
+-- 90 degrees counter-clockwise for the thrown projectile.
+SWEP.ThrowAngOffset = Angle(0, 0, -90)
 
 if CLIENT then
 	SWEP.WepSelectIcon = Material("vgui/hud/tfa_nmrih_lpipe")

@@ -9,15 +9,17 @@ for i = 1, 6 do
 end
 
 --local mat_huy = Material("sprites/mat_jack_irregularcircle")
--- decals/z_blood1 ships with the zcity content and is missing on a lot of
--- installs; falling back to the base game blood decals keeps the spray (and
--- the decapitation blood cloud) actually visible.
+-- Wiley's ZCBlood droplet textures first, then the old zcity/base game blood
+-- sprites as fallbacks. This texture is used by the blood spray particles and
+-- head-gib chunks, not the world decals (those are registered in
+-- lua/zcblood/sh_zcblood_decals.lua).
 local function getBloodTexture(name)
 	local m = Material(name)
 	if m and not m:IsError() then return m:GetTexture("$basetexture") end
 end
 
-local texture = getBloodTexture("decals/z_blood1")
+local texture = getBloodTexture("zcblood/drops/drop1_1")
+	or getBloodTexture("decals/z_blood1")
 	or getBloodTexture("decals/blood1")
 	or getBloodTexture("decals/blood2")
 	or getBloodTexture("effects/blood_core")
@@ -28,37 +30,31 @@ if texture then mat_huy:SetTexture("$basetexture", texture) end
 local cloudmat = Material("effects/smoke_b")
 if cloudmat:IsError() then cloudmat = mat_huy end
 
---оставь это лучше выглядит
+--ð¥ÐüÐéð░ð▓Ðî ÐìÐéð¥ ð╗ÐâÐçÐêðÁ ð▓Ðïð│ð╗ÐÅð┤ð©Ðé
 --[[for i = 4, 6 do
 	mats[i-3] = Material("homigrad/decals/bld" .. i)
 end]]
 local countmats = #mats
-hg.bloodparticles1 = hg.bloodparticles1 or {}
-hg.bloodparticles2 = hg.bloodparticles2 or {}
+bloodparticles1 = bloodparticles1 or {}
+bloodparticles2 = bloodparticles2 or {}
 local vecZero = Vector(0, 0, 0)
-local lastplaced = SysTime()
-local hg_blood_fps = ConVarExists("hg_blood_fps") and GetConVar("hg_blood_fps") or CreateClientConVar("hg_blood_fps", 24, true, nil, "fps to draw blood", 12, 165)
 local function addBloodPart(pos, vel, mat, w, h, artery, kishki, owner)
-	--local fps = 1 / hg_blood_fps:GetInt() * 1
-	--if lastplaced + fps > SysTime() then return end
-	--lastplaced = SysTime()
-	if LocalPlayer():GetNetVar("disappearance", nil) or (IsValid(owner) and owner:GetNetVar("disappearance", nil)) then return end
-
 	pos = pos + vecZero
 	vel = vel + vecZero
 
 	local pos2 = Vector()
 	pos2:Set(pos)
 
-	if #hg.bloodparticles1 > 200 then table.remove(hg.bloodparticles1, 1) end
-	
-	hg.bloodparticles1[#hg.bloodparticles1 + 1] = {pos, pos2, vel, mat or mat_huy, w or 2, h or 2, CurTime(), artery = artery, kishki = kishki, owner = owner, start_velocity = IsValid(owner) and owner:GetVelocity() or vector_origin}
+	if #bloodparticles1 > 180 then table.remove(bloodparticles1, 1) end
+
+	-- [7] is the spawn time: the base draw code and Wiley's drop physics both
+	-- expire particles based on it; owner lets the new blood chain/pool logic
+	-- group drops from the same body together.
+	bloodparticles1[#bloodparticles1 + 1] = {pos, pos2, vel, mat or mat_huy, w or 2, h or 2, CurTime(), nil, artery = artery, kishki = kishki, owner = owner}
 end
 
-local function addBloodPart2(pos, vel, mat, w, h, time, water, owner)
-	if LocalPlayer():GetNetVar("disappearance", nil) or (IsValid(owner) and owner:GetNetVar("disappearance", nil)) then return end
-
-	time = time or 30
+local function addBloodPart2(pos, vel, mat, w, h, time, water)
+	time = time or 15
 
 	pos = pos + vecZero
 	vel = vel + vecZero
@@ -66,11 +62,11 @@ local function addBloodPart2(pos, vel, mat, w, h, time, water, owner)
 	local pos2 = Vector()
 	pos2:Set(pos)
 	
-	if #hg.bloodparticles2 > 200 then table.remove(hg.bloodparticles2, 1) end
+	if #bloodparticles2 > 220 then table.remove(bloodparticles2, 1) end
 	--if water and math.random(2) == 1 then return end
 	--if water and math.random(3) > 1 then return end
 
-	hg.bloodparticles2[#hg.bloodparticles2 + 1] = {pos, pos2, vel, mat or cloudmat, w or 60, h or 60, CurTime() + time, time, water = water, owner = owner}
+	bloodparticles2[#bloodparticles2 + 1] = {pos, pos2, vel, mat or cloudmat, w or 60, h or 60, CurTime() + time, time, water = water}
 end
 
 hg.addBloodPart = addBloodPart
@@ -78,18 +74,14 @@ hg.addBloodPart2 = addBloodPart2
 
 local Rand = math.Rand
 
-local hg_bloodimpacts = ConVarExists("hg_bloodimpacts") and GetConVar("hg_bloodimpacts") or CreateConVar("hg_bloodimpacts", 0, FCVAR_ARCHIVE + FCVAR_REPLICATED, "Enable custom blood impact effects spray cool kill death", 0, 1)
-
 local function impact(pos,vel,mul)
 	local max = math.min(mul,8)
 	local iters = math.ceil(math.random(1, max) * 2.5)
 	local velnorm = -vel:GetNormalized() * 5
 	
-	if hg_bloodimpacts:GetBool() then
-		addBloodPart2(pos + velnorm, -vel + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
-		addBloodPart2(pos + velnorm, -vel / 2 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
-		addBloodPart2(pos + velnorm, -vel / 3 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
-	end
+	addBloodPart2(pos + velnorm, -vel + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
+	addBloodPart2(pos + velnorm, -vel / 2 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
+	addBloodPart2(pos + velnorm, -vel / 3 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
 
 	for i = 1, iters do
 		local size = 1--math.random(2, 4) * 1
@@ -97,20 +89,48 @@ local function impact(pos,vel,mul)
 	end
 end
 
+-- Shotgun pellets send one of these per input/output hole; without a budget a
+-- single close-range blast could queue dozens of full blood bursts in the
+-- same frame and stall the client.
+local impactBudget, impactBudgetTime = 0, 0
 net.Receive("hg_bloodimpact", function()
 	local pos = net.ReadVector()
 	local vel = net.ReadVector() * 500
 	local mul = net.ReadFloat()
 	local amt = net.ReadInt(8)
 	amt = math.Clamp(amt,0,32)
+
+	local now = CurTime()
+	if impactBudgetTime < now then
+		impactBudgetTime = now + 0.1
+		impactBudget = 0
+	end
+	if impactBudget >= 6 then return end
+	impactBudget = impactBudget + 1
+
 	//debugoverlay.Line(pos, vel, 5, color_white)
 	for i = 1, amt do impact(pos,vel,mul) end
 end)
 
+hook.Add("PostEntityFireBullets","kishki",function(ent,bullet)
+	local tr = bullet.Trace
+	local hitEnt = tr.Entity
+	local dmg = bullet.Damage
+	
+	if hitEnt.organism then
+		--impact(tr.HitPos,tr.Normal * dmg,dmg / 10)
+	end
+end)
+
 local function explode(pos, size, force)
 	size = size or 1
+	-- "blood particle explode" sends the position only, so force can be nil
 	force = force or Vector(0, 0, 0)
-	local xx, yy = 8, 8
+	-- 6x6 = 36 cloud sprites + 36 droplets. The old 12x12 dome pushed 288
+	-- particles in one decapitation and immediately filled most of the 300
+	-- particle cap; 8x8 was still heavy on slower clients, so keep a dense
+	-- readable cloud at a lower draw cost.
+	local xx, yy = 6, 6
 	local w, h = 360 / xx, 360 / yy
 	for x = 1, xx * size do
 		for y = 1, yy * size do
@@ -124,40 +144,6 @@ local function explode(pos, size, force)
 		end
 	end
 end
-
-local limbs = {
-	["lleg"] = "ValveBiped.Bip01_L_Calf",
-	["rleg"] = "ValveBiped.Bip01_R_Calf",
-	["larm"] = "ValveBiped.Bip01_L_Forearm",
-	["rarm"] = "ValveBiped.Bip01_R_Forearm",
-}
-
-hook.Add("HG_OrganismChanged", "explodelegs", function(oldorg, org)
-	local ply = org.owner
-	local ent = hg.GetCurrentCharacter(ply)
-	
-	for ind, nam in pairs(limbs) do
-		if !oldorg[ind.."amputated"] and org[ind.."amputated"] then
-			local bone = ent:LookupBone(nam)
-
-			timer.Simple(0, function()
-				if IsValid(ent.bandagesModel) and ent.bandagesModel.BodygroupsApplied then
-					ent.bandagesModel.BodygroupsApplied = false
-				end
-			end)
-
-			if bone then
-				local mat = ent:GetBoneMatrix(bone)
-
-				if mat then
-					explode(mat:GetTranslation() + mat:GetAngles():Forward() * 8, 0.5, Vector())
-				end
-			end
-		end
-	end
-end)
-
-hg.explode = explode
 
 net.Receive("addfountain",function()
 	local ent = net.ReadEntity()
@@ -196,12 +182,13 @@ net.Receive("bloodsquirt", function()
 	local localPos, localDir = WorldToLocal(pos, dir:Angle(), mat:GetTranslation(), mat:GetAngles())
 
 	local name = "squirtblood"..ent:EntIndex()..dir[1]
-	-- Same ~2.4s stream, but at half the tick rate/particle count. A headshot
-	-- could leave several of these 100 Hz timers running at once.
-	local i = 120
+	-- Same ~2.4s stream, now at ~33 Hz and fewer particles. A headshot could
+	-- leave several of these timers running at once; this keeps the stream
+	-- readable without adding hundreds of traced droplets.
+	local i = 80
 	local maxI = i
 	local vechuy = Vector(0,0,0)
-	timer.Create(name, 0.02 * game.GetTimeScale(), i + 10, function()
+	timer.Create(name, 0.03 * game.GetTimeScale(), i + 10, function()
 		if not IsValid(ent) then timer.Remove(name) return end
 		local ent = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent
 		local amt = i / maxI
@@ -218,11 +205,10 @@ end)
 
 net.Receive("blood particle explode", function() explode(net.ReadVector()) end)
 
---[[concommand.Add("testpart", function()
-	if not LocalPlayer():IsAdmin() then return end
+concommand.Add("testpart", function()
 	local pos = Vector(0, 0, 0)
 	addBloodPart(pos, Vector(25, 0, 0), mat_huy, math.random(10, 15), math.random(10, 15))
-end)]]
+end)
 
 net.Receive("bloodsquirt2", function()
 	local ent = net.ReadEntity()
@@ -259,10 +245,8 @@ net.Receive("bloodsquirt2", function()
 		if not mat then timer.Remove(name) return end
 
     if ply == lply and (i == 50 or i == 25) and not ply:GetNWBool("NoVomitView", false) then
-			ViewPunch(Angle(15,0,0))
-		end
-
-		--ent:SetFlexWeight(ent:GetFlexIDByName("jaw_drop"), 1)
+        ViewPunch(Angle(15,0,0))
+    end
 
 		local pos, dir = LocalToWorld(localPos, localDir, mat:GetTranslation(), mat:GetAngles())
 		

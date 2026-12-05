@@ -59,6 +59,16 @@ for i = 1, 3 do
 	})
 end
 
+-- Soft edge vignette used by the gas overlay. The stock gradient textures
+-- fade to transparent across their width, so they read as haze instead of the
+-- hard rectangular fog bands the old edge layers produced.
+local zoneVignette = {
+	l = Material("vgui/gradient-l"),
+	r = Material("vgui/gradient-r"),
+	u = Material("vgui/gradient-u"),
+	d = Material("vgui/gradient-d"),
+}
+
 local zoneFogAmount = 0
 local zoneFogCreep = 0
 
@@ -73,20 +83,21 @@ local function DrawZoneFogLayer(material, x, y, w, h, rotation, color)
 	surface.DrawTexturedRectRotated(x, y, w, h, rotation)
 end
 
--- Green Indian War gas/fog overlay. It creeps in from all sides while the
--- player is inside the green zone and also ramps up while they are poisoned.
+-- Green Indian War zone overlay. It should only be visible while the player is
+-- actually inside the zone; the old code also forced it on whenever the player
+-- was poisoned outside the zone, which made it look permanent.
 local function DrawIndianZoneFog()
 	local lply = LocalPlayer()
-	if not IsValid(lply) or not lply:Alive() then
-		zoneFogAmount = math.Approach(zoneFogAmount, 0, FrameTime() * 1.5)
-		zoneFogCreep = math.Approach(zoneFogCreep, 0, FrameTime() * 1.5)
-		return
+	local function fadeOut()
+		zoneFogAmount = math.Approach(zoneFogAmount, 0, FrameTime() * 2.2)
+		zoneFogCreep = math.Approach(zoneFogCreep, 0, FrameTime() * 2.2)
 	end
+
+	if not IsValid(lply) or not lply:Alive() then fadeOut() return end
 
 	local nozone = GetConVar("deathmatch_nozone")
 	if (nozone and nozone:GetBool()) or not ZonePos or not zonedistance then
-		zoneFogAmount = math.Approach(zoneFogAmount, 0, FrameTime() * 1.5)
-		zoneFogCreep = math.Approach(zoneFogCreep, 0, FrameTime() * 1.5)
+		fadeOut()
 		return
 	end
 
@@ -110,88 +121,66 @@ local function DrawIndianZoneFog()
 	end
 	local poisoned = vomiting > CurTime()
 
+	-- Only haze the band near the zone wall, not the entire interior. A huge
+	-- starting zone used to put green fog over the whole map; now the centre
+	-- stays clear and the gas reads as a boundary you approach.
 	local target = 0
 	if inside then
-		local depth = 1 - math.Clamp(dist / radius, 0, 1)
-		target = 0.42 + 0.58 * math.Clamp(depth * 3, 0, 1)
+		local edgeDist = radius - dist
+		local band = math.max(radius * 0.30, 260)
+		local proximity = 1 - math.Clamp(edgeDist / band, 0, 1)
+		target = 0.52 * proximity
+		if poisoned then target = math.max(target, 0.52) end
 	end
-	if poisoned then target = math.max(target, 0.9) end
 
 	zoneFogAmount = math.Approach(zoneFogAmount, target,
-		FrameTime() * (target > zoneFogAmount and 1.0 or 0.7))
-	zoneFogCreep = math.Approach(zoneFogCreep, target > 0 and 1 or 0, FrameTime() * 0.45)
+		FrameTime() * (target > zoneFogAmount and 1.6 or 1.2))
+	zoneFogCreep = math.Approach(zoneFogCreep, target > 0 and 1 or 0, FrameTime() * 0.9)
 	if zoneFogAmount < 0.01 then return end
 
 	local now = CurTime()
-	local strength = zoneFogAmount * (0.94 + 0.06 * math.sin(now * 1.35))
+	local strength = zoneFogAmount * (0.92 + 0.08 * math.sin(now * 0.85))
 	local w, h = ScrW(), ScrH()
 	local edge = math.min(w, h)
 	local creep = zoneFogCreep
 
-	-- Green wash over the whole screen.
-	surface.SetDrawColor(34, 86, 39, 65 * strength)
+	-- Keep the full-screen tint very light; the vignette does the work.
+	surface.SetDrawColor(24, 66, 32, 20 * strength)
 	surface.DrawRect(0, 0, w, h)
 
-	-- Soft fog bands pressed against every edge.
-	local bandColor = Color(58, 128, 56, 100 * strength)
-	DrawZoneFogLayer(zoneFogMaterials[1], w * 0.5, -h * 0.04 + h * 0.08 * creep,
-		w * 1.4, h * 0.6, 0, bandColor)
-	DrawZoneFogLayer(zoneFogMaterials[2], w * 0.5, h * 1.04 - h * 0.08 * creep,
-		w * 1.4, h * 0.6, 180, bandColor)
-	DrawZoneFogLayer(zoneFogMaterials[3], -w * 0.04 + w * 0.08 * creep,
-		h * 0.5, w * 0.6, h * 1.4, 90, bandColor)
-	DrawZoneFogLayer(zoneFogMaterials[1], w * 1.04 - w * 0.08 * creep,
-		h * 0.5, w * 0.6, h * 1.4, 270, bandColor)
+	-- Soft green haze creeping in from the edges.
+	local ew = math.max(w * (0.16 + 0.10 * strength), 1)
+	local eh = math.max(h * (0.14 + 0.08 * strength), 1)
+	local vignetteAlpha = 60 * strength
+	surface.SetDrawColor(52, 120, 48, vignetteAlpha)
+	surface.SetMaterial(zoneVignette.l)
+	surface.DrawTexturedRect(0, 0, ew, h)
+	surface.SetMaterial(zoneVignette.r)
+	surface.DrawTexturedRect(w - ew, 0, ew, h)
+	surface.SetMaterial(zoneVignette.u)
+	surface.DrawTexturedRect(0, 0, w, eh)
+	surface.SetMaterial(zoneVignette.d)
+	surface.DrawTexturedRect(0, h - eh, w, eh)
 
-	-- Large gas puffs creeping inward from all four sides.
-	for i = 1, 26 do
-		local material = zoneFogMaterials[(i - 1) % 3 + 1]
-		local side = (i - 1) % 4
-		local along = ZoneHash(i * 4.17)
-		local size = edge * (0.34 + 0.28 * ZoneHash(i * 7.7)) * (0.85 + 0.15 * creep)
-		local depth = edge * (0.02 + 0.10 * ZoneHash(i * 3.3)) * (0.28 + 0.9 * creep)
-		local drift = math.sin(now * 0.28 + i * 1.9) * edge * 0.025
-		local x, y
-
-		if side == 0 then
-			x = along * w + drift
-			y = -size * 0.20 + depth
-		elseif side == 1 then
-			x = along * w - drift
-			y = h + size * 0.20 - depth
-		elseif side == 2 then
-			x = -size * 0.20 + depth
-			y = along * h + drift
-		else
-			x = w + size * 0.20 - depth
-			y = along * h - drift
-		end
-
-		local rotation = ZoneHash(i * 9.3) * 360 + now * ((i % 2 == 0) and 0.8 or -0.6)
-		local alpha = (18 + 20 * ZoneHash(i * 5.9)) * strength
-		DrawZoneFogLayer(material, x, y, size, size, rotation, Color(52, 118, 50, alpha))
-	end
-
-	-- Softer green patches inside the screen so it reads as gas, not a border.
+	-- A handful of large, slow clouds instead of a border of hard fog bands.
 	for i = 1, 12 do
-		local material = zoneFogMaterials[(i % 3) + 1]
-		local size = edge * (0.10 + 0.12 * ZoneHash(i * 6.1))
-		local x = ZoneHash(i * 1.91) * w + math.sin(now * 0.17 + i) * edge * 0.03
-		local y = ZoneHash(i * 7.3) * h + math.cos(now * 0.14 + i * 1.4) * edge * 0.03
-		local rotation = ZoneHash(i * 10.7) * 360 + now * 0.4
-		local alpha = (5 + 9 * ZoneHash(i * 2.7)) * strength
-		DrawZoneFogLayer(material, x, y, size, size, rotation, Color(60, 132, 55, alpha))
+		local material = zoneFogMaterials[(i - 1) % 3 + 1]
+		local size = edge * (0.26 + 0.22 * ZoneHash(i * 7.7)) * (0.9 + 0.1 * creep)
+		local x = ZoneHash(i * 1.91) * w + math.sin(now * 0.08 + i * 1.7) * edge * 0.04
+		local y = ZoneHash(i * 7.3) * h + math.cos(now * 0.07 + i * 1.3) * edge * 0.035
+		local rotation = ZoneHash(i * 9.3) * 360 + now * ((i % 2 == 0) and 0.12 or -0.09)
+		local alpha = (6 + 10 * ZoneHash(i * 5.9)) * strength
+		DrawZoneFogLayer(material, x, y, size, size, rotation, Color(58, 128, 54, alpha))
 	end
 
-	-- Green dust/spores drifting upward through the fog.
-	for i = 1, 90 do
-		local x = (ZoneHash(i * 2.71) * w + now * (2 + ZoneHash(i * 6.3) * 5)) % w
-		local y = (ZoneHash(i * 8.13) * h - now * (4 + ZoneHash(i * 9.7) * 7)) % h
+	-- Sparse drifting spores, not a dense dust sheet.
+	for i = 1, 28 do
+		local x = (ZoneHash(i * 2.71) * w + now * (1.5 + ZoneHash(i * 6.3) * 2.5)) % w
+		local y = (ZoneHash(i * 8.13) * h - now * (2.5 + ZoneHash(i * 9.7) * 3.5)) % h
 		if y < 0 then y = y + h end
-		local alpha = (6 + 14 * ZoneHash(i * 4.9)) * strength
-		local size = 1 + ((i % 3 == 0) and 1 or 0)
-		surface.SetDrawColor(118, 190, 94, alpha)
-		surface.DrawRect(x, y, size, size)
+		local alpha = (3 + 7 * ZoneHash(i * 4.9)) * strength
+		surface.SetDrawColor(110, 175, 88, alpha)
+		surface.DrawRect(x, y, 1, 1)
 	end
 end
 
@@ -365,15 +354,15 @@ function MODE:PostDrawTranslucentRenderables(bDepth, bSkybox, isDraw3DSkybox)
 	end
 	if not radius or radius <= 0 then return end
 
-	-- Smooth translucent poison-gas volume. The old code used the deathmatch
-	-- zone material (which looked blue) plus a wireframe sphere (which read as
-	-- a grid of squares); neither belongs in Indian War. Draw both faces so
-	-- the boundary is visible from outside and resembles gas from inside.
-	-- Alphas are deliberately stronger than the old 14/26: at those values
-	-- the zone was effectively invisible on a bright map.
-	render.SetColorMaterial()
-	render.DrawSphere(ZonePos, radius, 64, 64, Color(132, 168, 76, 42))
-	render.DrawSphere(ZonePos, -radius, 64, 64, Color(132, 168, 76, 76))
+	-- Only draw the boundary from outside. When the camera is inside the zone,
+	-- any sphere shell can end up tinting the whole viewport; the HUD haze
+	-- already handles the inside cue. Two close shells soften the edge.
+	local lply = LocalPlayer()
+	if IsValid(lply) and lply:GetPos():Distance(ZonePos) > radius then
+		render.SetColorMaterial()
+		render.DrawSphere(ZonePos, radius, 64, 64, Color(120, 166, 82, 26))
+		render.DrawSphere(ZonePos, radius * 1.01, 64, 64, Color(120, 166, 82, 12))
+	end
 end
 
 local function IndianMusicEnergy()

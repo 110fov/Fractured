@@ -9,17 +9,8 @@ local function ToggleFake(ply)
 	if not IsValid(ply.FakeRagdoll) then
 		hg.Fake(ply)
 	else
-		if hg.PlayGetupAnim then
-			local ok, result = pcall(hg.PlayGetupAnim, ply)
-			if not ok then
-				if GetConVar("developer"):GetInt() >= 1 then
-					print("[GetupAnim] " .. tostring(result))
-				end
-			elseif result then
-				return
-			end
-		end
-
+		-- Regular Z-City get-up path. The old custom get-up animator has been
+		-- removed, so this always uses hg.FakeUp directly.
 		local stood = hg.FakeUp(ply)
 		if not stood and IsValid(ply) then
 			local org = ply.organism

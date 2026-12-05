@@ -11,7 +11,10 @@ local CFG = {
     PAIN_RAMP         = 28,
     PAIN_ADD_MAX      = 130,
     PAIN_AVG_MAX      = 78,
-    PAIN_SCALE        = 0.20,
+    -- An open wrist already stacks wound/bleeding pain on top of this. The
+    -- old 0.20 made the artery alone hold pain near a serious injury; keep it
+    -- painful but stop it from overwhelming the screen/HUD.
+    PAIN_SCALE        = 0.10,
     LIMB_MAX          = 0.95,
 
     ADRENALINE_START  = 1.6,
@@ -56,6 +59,9 @@ local CFG = {
     HOLD_GAIN         = 6,
     HOLD_SPEED        = 150,
 }
+
+local cvArmPainScale = CreateConVar("hg_armartery_pain_scale", tostring(CFG.PAIN_SCALE),
+    FCVAR_ARCHIVE, "Pain multiplier for an open arm/wrist artery.", 0, 1)
 
 local WRIST_MELEE_SLOW = 0.45
 
@@ -353,6 +359,16 @@ if CLIENT then
     local HOLD_SIDE   = 1.5
     local GRIP_AMOUNT = 0.9
     local CUT_FIST    = 1.0
+
+    -- Shared with the stuck-knife pull pose (homigrad/cl_tpik.lua). The pull
+    -- needs the same arm solver and finger clench the artery hold uses so the
+    -- grip reads as a real hand instead of a pinned bone.
+    hg = hg or {}
+    hg.PoseArmC        = PoseArmC
+    hg.ClenchHandC     = ClenchHandC
+    hg.ArmBonesC       = ArmBonesC
+    hg.ReadArmC        = ReadArmC
+    hg.ResetArteryArms = ResetArmsC
 
     local function HoldPoseC(ply, side, ease, gripEase, fistEase)
         gripEase = gripEase or ease
@@ -1454,7 +1470,7 @@ local function UpdatePlayer(ply, st, now, dt)
     st.painT = base + (1 - base) * Smooth(age / CFG.PAIN_RAMP)
     local painT = st.painT
 
-    local painScale = CFG.PAIN_SCALE or 1
+    local painScale = cvArmPainScale:GetFloat()
     org.painadd = math.max(org.painadd or 0, painT * CFG.PAIN_ADD_MAX * painScale)
     org.avgpain = math.max(org.avgpain or 0, painT * CFG.PAIN_AVG_MAX * painScale)
     if sides.L then org.larm = math.max(org.larm or 0, painT * CFG.LIMB_MAX) end
@@ -2064,7 +2080,7 @@ local function RunArmTest(ply, args)
     ClearState(ply)
     StartFor(ply, CurTime())
     if not IsUnarmed(ply) then
-        -- the meleecity fists (weapon_hg_coolhands) in fractured; the old
+        -- the Fractured fists (weapon_hg_coolhands) in fractured; the old
         -- weapon_hands_sh no longer exists in this build
         local hands = ply:GetWeapon("weapon_hg_coolhands") or ply:GetWeapon("weapon_hands_sh")
         if IsValid(hands) then pcall(ply.SelectWeapon, ply, hands:GetClass()) end

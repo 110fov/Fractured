@@ -3,10 +3,13 @@ AddCSLuaFile("shared.lua")
 include("shared.lua")
 
 util.AddNetworkString("HG_PoopSplat")
+util.AddNetworkString("HG_PoopSplash")
 
 local POOP_IMPACT_SOUND = "poop_impact.mp3"
+local POOP_MATERIAL = "zcity/poop_brown"
 if SERVER then
 	resource.AddFile("sound/" .. POOP_IMPACT_SOUND)
+	resource.AddFile("materials/" .. POOP_MATERIAL .. ".vmt")
 	util.PrecacheSound(POOP_IMPACT_SOUND)
 end
 
@@ -220,6 +223,9 @@ function ENT:Initialize()
 		model = "models/weapons/w_bugbait.mdl"
 	end
 	self:SetModel(model)
+	if file.Exists("materials/" .. POOP_MATERIAL .. ".vmt", "GAME") then
+		self:SetMaterial(POOP_MATERIAL)
+	end
 	self:SetColor(Color(145, 92, 40, 255))
 	self:PhysicsInit(SOLID_VPHYSICS)
 	self:SetMoveType(MOVETYPE_VPHYSICS)
@@ -283,6 +289,35 @@ function ENT:Think()
 	if self:WaterLevel() > 0 then
 		self:Detonate()
 	end
+
+	-- Close-range throw: the physics projectile can pass through/stop inside
+	-- the target before PhysicsCollide reports it. Trace once from the spawn
+	-- point so the item actually hits the body.
+	if not self.hgCloseChecked then
+		self.hgCloseChecked = true
+		local phys = self:GetPhysicsObject()
+		local vel = IsValid(phys) and phys:GetVelocity() or vector_origin
+		if vel:LengthSqr() > 120 * 120 then
+			local aim = vel:GetNormalized()
+			local tr = util.TraceLine({
+				start = self:GetPos(),
+				endpos = self:GetPos() + aim * 80,
+				filter = {self, self:GetOwner()},
+				mask = MASK_SHOT,
+			})
+			local hit = tr.Hit and IsValid(tr.Entity) and tr.Entity or nil
+			local victim = hit and PlayerFromEntity(hit) or nil
+			if IsValid(victim) and victim ~= PlayerFromEntity(self:GetOwner()) then
+				self:Detonate({
+					HitEntity = hit,
+					HitPos = tr.HitPos,
+					HitNormal = tr.Normal,
+				})
+				return
+			end
+		end
+	end
+
 	self:NextThink(CurTime() + 0.5)
 	return true
 end
@@ -310,10 +345,19 @@ function ENT:Detonate(data)
 		PoopSeizure(victim, thrower, SelfPos)
 	end
 	SplashPoop(SelfPos, Owner, victim)
+
+	local hitPos = (data and data.HitPos) or SelfPos
+	local hitNormal = (data and data.HitNormal) or vector_up
+	net.Start("HG_PoopSplash")
+		net.WriteVector(hitPos)
+		net.WriteVector(hitNormal)
+	net.Broadcast()
+
 	timer.Simple(.01, function()
-		if not IsValid(self) then return end
-		if data and data.HitPos and data.HitNormal then
-			util.Decal("BeerSplash", data.HitPos + data.HitNormal, data.HitPos - data.HitNormal)
+		if not data or not data.HitPos or not data.HitNormal then return end
+		for i = 1, 3 do
+			local jitter = VectorRand(-3, 3)
+			util.Decal("BeerSplash", data.HitPos + data.HitNormal + jitter, data.HitPos - data.HitNormal + jitter)
 		end
 	end)
 
