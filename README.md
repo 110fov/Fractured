@@ -3,9 +3,4 @@
 # Fractured 
 work in progress https://discord.gg/eyTEX6NbuH
 
-Built by
-Dante,
-Grandpa,
-Maks,
-Doctos,
-Fizzyspite
+Adrian, describe our Z-City fork
