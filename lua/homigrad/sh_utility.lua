@@ -1443,6 +1443,22 @@ local IsValid = IsValid
 --//
 
 --\\ Custom player use
+	-- Shared fallbacks for the nail/duct-tape checks. The real definitions live
+	-- in weapon_hammer.lua and weapon_ducttape.lua, which can load later (or be
+	-- skipped on one realm), leaving these nil and erroring every PlayerUse.
+	if not hgCheckBindObjects then
+		function hgCheckBindObjects(ent1)
+			if not ent1 or not ent1.Nails then return 0 end
+			return (ent1.Nails[0] and #ent1.Nails[0]) or 0
+		end
+	end
+	if not hgCheckDuctTapeObjects then
+		function hgCheckDuctTapeObjects(ent1)
+			if not ent1 or not ent1.DuctTape then return 0 end
+			return (ent1.DuctTape[0] and #ent1.DuctTape[0]) or 0
+		end
+	end
+
 	hook.Add("PlayerUse","nouseinfake",function(ply,ent)
 		local class = ent:GetClass()
 
