@@ -4,8 +4,8 @@
 work in progress https://discord.gg/eyTEX6NbuH
 
 Built by
-Dante
-Grandpa
-Maks
-Doctos
+Dante,
+Grandpa,
+Maks,
+Doctos,
 Fizzyspite
