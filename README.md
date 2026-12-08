@@ -3,4 +3,4 @@
 # Fractured 
 work in progress https://discord.gg/eyTEX6NbuH
 
-Adrian, describe our Z-City fork
+the next time you say some bullshit like this im going to hang you by the nuts
