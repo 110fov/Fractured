@@ -226,7 +226,30 @@ function hg.Ragdoll_Create(ply)
 			ragdoll.bull:Remove()
 		end
 	end)
-	ragdoll:AddCallback("PhysicsCollide", function(outEnt, data) hook_Run("Ragdoll Collide", ragdoll, data) end)
+	ragdoll:AddCallback("PhysicsCollide", function(outEnt, data)
+		-- The engine's DeltaTime is the time since this body's last collision of
+		-- ANY kind, including its own limbs bumping into each other. A tumbling
+		-- body self-collides all the way down, so on landing DeltaTime was tiny:
+		-- the damage hooks skipped it (< 0.25) or scaled the damage to ~0, and
+		-- faked players took no fall damage. Time it from the last contact with
+		-- something other than the body itself instead.
+		local now = CurTime()
+		if data.HitEntity == ragdoll then
+			hook_Run("Ragdoll Collide", ragdoll, data)
+			return
+		end
+		local last = ragdoll.hgLastExtCollide
+		local engineDelta = data.DeltaTime
+		ragdoll.hgLastExtCollide = now
+		data.DeltaTime = last and math.min(now - last, 3) or 1
+		if hg.FallDamageDebug and hg.FallDamageDebug:GetBool() then
+			local spd = (data.OurOldVelocity - data.TheirOldVelocity):Length()
+			if spd > 300 then
+				print(string.format("[falldmg] %s hit %s speed %.0f delta %.2f (engine said %.2f)", tostring(ragdoll), tostring(data.HitEntity), spd, data.DeltaTime, engineDelta or -1))
+			end
+		end
+		hook_Run("Ragdoll Collide", ragdoll, data)
+	end)
 	local velocity = ply:GetVelocity()
 	--local phys = ragdoll:GetPhysicsObject()
 	--if IsValid(phys) then --phys:SetMass(20)
@@ -1414,6 +1437,8 @@ hook.Add("Ragdoll Collide", "FallSounds", function(rag, data)
 	-- dedicated fall-sound module now owns all body impacts.
 	return
 end)
+
+hg.FallDamageDebug = CreateConVar("hg_falldmg_debug", "0", FCVAR_ARCHIVE, "Print faked-ragdoll impact speed and timing to the server console", 0, 1)
 
 local hg_shitty_fake = CreateConVar("hg_shitty_fake", "1", FCVAR_ARCHIVE + FCVAR_NOTIFY, "enable shitty fake", 0, 1)
 SetGlobalBool("hg_shitty_fake", hg_shitty_fake:GetBool())
