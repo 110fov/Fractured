@@ -12,7 +12,33 @@
 -- Bump this when the clutch logic changes. sv_control checks it and hot-reloads
 -- this module if a listen server is still running an older copy after a Lua
 -- refresh, so a stale copy cannot keep driving the arms in a live session.
-hg.WoundClutchVersion = 8
+hg.WoundClutchVersion = 9
+
+--\\ v9: Artagdoll-style grab.
+-- Artagdoll's woundgrab pulls the hand onto the wound with an elastic
+-- (constant 2000, spring length 0) and after 0.4s WELDS the hand to the
+-- wounded bone. Once welded the hand rides the body exactly - no motor
+-- chasing a moving target, so no buzz and no sliding off. Here:
+--   reach  - elastic + a soft IK assist bring the palm onto the wound
+--   hold   - welded; the arm is left limp (zero-force controls) so it just
+--            hangs off the weld, the fingers press and tremble (client)
+--   check  - now and then the hand lifts off for a moment (looking at the
+--            blood) and presses back down
+--   loose  - tumbling fast: the grip lets go, regrabs once things calm down
+-- A single wound is sometimes held with BOTH hands (Artagdoll: 40%).
+-- On death the hand stays on the wound for a moment, then slides off.
+local GRAB_FORCE = 2000            -- Artagdoll's elastic constant
+local GRAB_DAMP = 40
+local WELD_AFTER = 0.4             -- Artagdoll welds after 0.4s
+local WELD_DIST = 5                -- ...when the palm is this close
+local GIVE_UP_AFTER = 2.5          -- unreachable: drop and retry
+local HAND_OFFSET = Vector(2, 0, 0) -- palm, in the hand bone's frame
+local DOUBLE_GRAB = 0.4
+local LOOSE_SPEED = 320            -- body speed that tears the grip off
+local REGRAB_SPEED = 140
+local CHECK_EVERY = { 5, 11 }
+local CHECK_CHANCE = 0.4
+local CHECK_TIME = { 0.5, 0.9 }
 
 -- Seconds a fresh body must exist before hands may reach for a wound.
 local CLUTCH_DELAY = 0.8
@@ -158,6 +184,22 @@ local function ReleaseHandChain(rag, side)
 	})
 end
 
+-- the elastic / rope / weld of one hand
+local function RemoveCons(h)
+	if not h then return end
+	if IsValid(h.elastic) then h.elastic:Remove() end
+	if IsValid(h.rope) then h.rope:Remove() end
+	if IsValid(h.weld) then h.weld:Remove() end
+	h.elastic, h.rope, h.weld = nil, nil, nil
+end
+
+local function PhysIndexOf(rag, phys)
+	if not IsValid(phys) then return end
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		if rag:GetPhysicsObjectNum(i) == phys then return i end
+	end
+end
+
 -- The finger curl is eased per side, so a side switch or release opens the
 -- old hand gradually while the new one closes. A fall-grab owns its fingers,
 -- so the easing steps aside for it.
@@ -203,6 +245,8 @@ end
 
 function hg.ResetWoundClutch(rag)
 	if not IsValid(rag) then return end
+	-- the dying hand keeps holding until its timer lets go
+	if rag.hgWCDeathHoldUntil and CurTime() < rag.hgWCDeathHoldUntil then return end
 
 	local wasActive = rag.hgWoundClutchActive
 	rag.hgWoundClutchActive = nil
@@ -217,7 +261,10 @@ function hg.ResetWoundClutch(rag)
 	rag.hgWC = nil
 	if state then
 		for _, side in ipairs(ARM_ORDER) do
-			if state.hands[side] then ReleaseHandChain(rag, side) end
+			if state.hands[side] then
+				RemoveCons(state.hands[side])
+				ReleaseHandChain(rag, side)
+			end
 		end
 	end
 
@@ -447,6 +494,9 @@ function hg.WoundClutch(rag, ply)
 
 	-- Ease both hands' fingers toward their goal every tick, so a release or
 	-- wound switch never pops the curl flat.
+	-- a body that just died keeps its hand on the wound for a moment
+	if rag.hgWCDeathHoldUntil and CurTime() < rag.hgWCDeathHoldUntil then return end
+
 	FingersTick(rag)
 
 	local org = ply.organism
@@ -553,6 +603,7 @@ function hg.WoundClutch(rag, ply)
 		local h = state.hands[side]
 		if h then
 			if not usable[side] or not byWound[h.wound] then
+				RemoveCons(h)
 				ReleaseHandChain(rag, side)
 				state.hands[side] = nil
 			else
@@ -571,6 +622,10 @@ function hg.WoundClutch(rag, ply)
 			if h.wound and assigned[h.wound] == side then
 				assigned[h.wound] = nil
 			end
+			RemoveCons(h)
+			h.phase = nil
+			h.lpos = nil
+			h.double = nil
 			h.wound = entry.wound
 			h.settle = 0
 			h.lastT = nil
@@ -642,6 +697,31 @@ function hg.WoundClutch(rag, ply)
 			if #free == 0 then break end
 			local side = ChooseHandFor(rag, entry, free)
 			if side then Assign(side, entry) end
+		end
+	end
+
+	-- Artagdoll's double grab: one non-arm wound and a free hand left over ->
+	-- 40% of the time both hands press it (decided once per wound).
+	local held, heldSide = nil, nil
+	local freeSide
+	for _, side in ipairs(ARM_ORDER) do
+		local h = state.hands[side]
+		if h and h.wound then
+			if held == nil then held, heldSide = h.wound, side
+			elseif held ~= h.wound then held = false end
+		elseif usable[side] then
+			freeSide = side
+		end
+	end
+	if held and freeSide and byWound[held] and not byWound[held].armSide then
+		rag.hgWCDouble = rag.hgWCDouble or setmetatable({}, { __mode = "k" })
+		if rag.hgWCDouble[held] == nil then
+			rag.hgWCDouble[held] = math.random() < DOUBLE_GRAB
+		end
+		if rag.hgWCDouble[held] then
+			Assign(freeSide, byWound[held])
+			state.hands[freeSide].double = true
+			assigned[held] = heldSide
 		end
 	end
 
@@ -801,17 +881,152 @@ function hg.WoundClutch(rag, ply)
 			h.elbowSmooth = elbowDesired
 		end
 
-		-- Gentle, long-arrive controls. The old 0.10s / 490 maxspeed hand
-		-- write chased every solver correction, which was the visible buzz.
-		hg.ShadowControl(rag, a.upper, 0.18, nil, nil, nil, shoulder, 60 + 60 * grip, 12)
-		hg.ShadowControl(rag, a.fore, 0.20, nil, nil, nil, h.elbowSmooth, 60 + 60 * grip, 12)
-		hg.ShadowControl(rag, a.hand, 0.18, nil, nil, nil, h.handSmooth,
-			(70 + 200 * grip) * (0.3 + 0.7 * settle), 16)
-
-		-- Partial on purpose: a wounded person presses on the wound instead of
-		-- making a full fist. No wobble - the old sine made the fingers buzz.
-		rag["hgWCFingerTarget" .. side] = math.Clamp(grip * (0.25 + 0.55 * settle), 0, 0.8)
+		local fingerKey = "hgWCFingerTarget" .. side
 		anyHeld = true
+
+		-- The old motor-only press: used when the wound cannot take a weld
+		-- (it is on this very arm, or out of reach).
+		local function MotorPress()
+			hg.ShadowControl(rag, a.upper, 0.18, nil, nil, nil, shoulder, 60 + 60 * grip, 12)
+			hg.ShadowControl(rag, a.fore, 0.20, nil, nil, nil, h.elbowSmooth, 60 + 60 * grip, 12)
+			hg.ShadowControl(rag, a.hand, 0.18, nil, nil, nil, h.handSmooth,
+				(70 + 200 * grip) * (0.3 + 0.7 * settle), 16)
+			rag[fingerKey] = math.Clamp(grip * (0.25 + 0.55 * settle), 0, 0.8)
+		end
+
+		-- ===== Artagdoll grab: elastic -> weld =====
+		local handNum = PhysIndexOf(rag, hand)
+		local woundNum = rag:TranslateBoneToPhysBone(entry.boneId)
+		local woundPhys = woundNum and woundNum >= 0 and rag:GetPhysicsObjectNum(woundNum)
+		if not handNum or not IsValid(woundPhys)
+			or woundPhys == hand or woundPhys == fore or woundPhys == upper then
+			RemoveCons(h)
+			MotorPress()
+			continue
+		end
+
+		-- body tumbling: the grip tears off, regrab when it settles
+		if mainVel > LOOSE_SPEED and h.phase ~= "loose" then
+			RemoveCons(h)
+			h.phase = "loose"
+		end
+		if h.phase == "loose" then
+			if mainVel < REGRAB_SPEED then
+				h.phase = nil
+			else
+				ReleaseHandChain(rag, side)
+				rag[fingerKey] = 0.25
+				continue
+			end
+		end
+
+		if h.phase == nil then
+			if (h.retryAt or 0) > now then
+				MotorPress()
+				continue
+			end
+			RemoveCons(h)
+			h.phase = "reach"
+			h.t0 = now
+			h.lpos = nil
+		end
+
+		-- where the palm goes: the wound, refined onto the real skin surface
+		-- (Artagdoll traces from the damage point into the bone)
+		if not h.lpos then
+			local target = pressPos + pressOut * 0.35
+			if h.double then
+				local tan = pressOut:Cross(vecUp)
+				if tan:LengthSqr() < 0.01 then tan = bodyRight * 1 end
+				tan:Normalize()
+				target = target + tan * (a.sign * 3)
+			end
+			local tr = util.TraceLine({
+				start = target + pressOut * 10,
+				endpos = target - pressOut * 6,
+				filter = function(e) return e == rag end,
+				ignoreworld = true,
+			})
+			if tr.Hit and tr.Entity == rag then target = tr.HitPos + pressOut * 0.6 end
+			h.lpos = woundPhys:WorldToLocal(target)
+		end
+		local goal = woundPhys:LocalToWorld(h.lpos)
+
+		-- a weld the arm cannot reach would fold the body: press instead
+		if goal:Distance(shoulder) > total * 1.12 then
+			RemoveCons(h)
+			h.phase = nil
+			h.retryAt = now + 1
+			MotorPress()
+			continue
+		end
+
+		local palm = hand:LocalToWorld(HAND_OFFSET)
+
+		if h.phase == "reach" then
+			if not IsValid(h.elastic) then
+				local c, rope = constraint.Elastic(rag, rag, woundNum, handNum, h.lpos, HAND_OFFSET,
+					GRAB_FORCE * (0.4 + 0.6 * grip), GRAB_DAMP, 0, "", 0, false)
+				h.elastic, h.rope = c, rope
+				if IsValid(c) then c:Fire("SetSpringLength", 0, 0) end
+			end
+			-- soft IK assist: the elastic does the pulling, this keeps the
+			-- elbow bending the right way while it does
+			hg.ShadowControl(rag, a.upper, 0.2, nil, nil, nil, shoulder, 50 + 40 * grip, 10)
+			hg.ShadowControl(rag, a.fore, 0.22, nil, nil, nil, h.elbowSmooth, 50 + 40 * grip, 10)
+			hg.ShadowControl(rag, a.hand, 0.2, nil, nil, nil, goal, 60 + 90 * grip, 12)
+			rag[fingerKey] = 0.35
+
+			local d = palm:Distance(goal)
+			local el = now - h.t0
+			if (el >= WELD_AFTER and d < WELD_DIST) or (el > 1.2 and d < 9) then
+				woundPhys:Wake()
+				hand:Wake()
+				local w = constraint.Weld(rag, rag, woundNum, handNum, 0, false, false)
+				if IsValid(w) then
+					if IsValid(h.elastic) then h.elastic:Remove() end
+					if IsValid(h.rope) then h.rope:Remove() end
+					h.elastic, h.rope = nil, nil
+					h.weld = w
+					h.phase = "hold"
+					h.nextCheck = now + math.Rand(CHECK_EVERY[1], CHECK_EVERY[2])
+				end
+			elseif el > GIVE_UP_AFTER then
+				RemoveCons(h)
+				h.phase = nil
+				h.retryAt = now + 0.8
+			end
+		elseif h.phase == "hold" then
+			if not IsValid(h.weld) then
+				h.phase = nil -- the weld broke: reach again
+			else
+				-- the arm hangs limp off the weld; zero-force controls also
+				-- override the normal arm pose written earlier this tick
+				ReleaseHandChain(rag, side)
+				local squeeze = entry.arterial and 0.95 or 0.7
+				rag[fingerKey] = squeeze + 0.06 * math.sin(now * 2.3 + a.sign)
+				if now >= h.nextCheck then
+					if math.random() < CHECK_CHANCE then
+						RemoveCons(h)
+						h.phase = "check"
+						h.checkUntil = now + math.Rand(CHECK_TIME[1], CHECK_TIME[2])
+					else
+						h.nextCheck = now + math.Rand(CHECK_EVERY[1], CHECK_EVERY[2])
+					end
+				end
+			end
+		elseif h.phase == "check" then
+			-- lift the hand off the wound a little, toward the eyes
+			local look = goal + pressOut * 7
+			if headPos then
+				local toHead = headPos - goal
+				if toHead:LengthSqr() > 1 then look = look + toHead:GetNormalized() * 3 end
+			end
+			hg.ShadowControl(rag, a.upper, 0.2, nil, nil, nil, shoulder, 50, 10)
+			hg.ShadowControl(rag, a.hand, 0.25, nil, nil, nil, look, 90, 12)
+			rag[fingerKey] = 0.3
+			if now >= h.checkUntil then h.phase = nil end
+		end
 	end
 
 	if not anyHeld then
@@ -832,8 +1047,39 @@ end
 -- zeroed outright - a corpse or a fresh spawn must not keep the dead grip.
 hook.Add("PlayerDeath", "HG_WoundClutchReset", function(ply)
 	if not IsValid(ply) then return end
-	ClearClutchState(ply.FakeRagdoll)
+	local rag = ply.FakeRagdoll
+
+	-- Dying while a hand is welded on the wound: it stays there for a moment,
+	-- then the grip goes slack and the hand slides off (Artagdoll keeps the
+	-- grab until the body dies; this lets the death read).
+	local holding = false
+	if IsValid(rag) and rag.hgWC then
+		for _, h in pairs(rag.hgWC.hands) do
+			if IsValid(h.weld) then holding = true break end
+		end
+	end
+	if holding then
+		local hold = math.Rand(0.8, 2.5)
+		rag.hgWCDeathHoldUntil = CurTime() + hold
+		timer.Simple(hold, function()
+			if not IsValid(rag) then return end
+			rag.hgWCDeathHoldUntil = nil
+			ClearClutchState(rag)
+		end)
+		local death = ply:GetNWEntity("RagdollDeath")
+		if IsValid(death) and death ~= rag then ClearClutchState(death) end
+		return
+	end
+
+	ClearClutchState(rag)
 	ClearClutchState(ply:GetNWEntity("RagdollDeath"))
+end)
+
+-- clean up the grab constraints with the body
+hook.Add("EntityRemoved", "HG_WoundClutchCons", function(ent)
+	local state = ent.hgWC
+	if not state then return end
+	for _, h in pairs(state.hands) do RemoveCons(h) end
 end)
 
 hook.Add("Fake Up", "HG_WoundClutchReset", function(ply, rag)

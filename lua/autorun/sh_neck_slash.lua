@@ -863,6 +863,12 @@ if CLIENT then
             ch:Set3DFadeDistance(far * 0.12, far)
             ch:SetVolume(1)
             ch:Play()
+            -- the victim's face follows the real loudness of this voice
+            if hg and hg.Face and hg.Face.AttachChannel then
+                local lp = string.lower(path)
+                local cough = lp:find("vomit", 1, true) or lp:find("cough", 1, true)
+                hg.Face.AttachChannel(ply, ch, cough and hg.Face.KIND_COUGH or hg.Face.KIND_CHOKE)
+            end
         end)
     end)
 

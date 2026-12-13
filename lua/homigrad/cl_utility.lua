@@ -733,6 +733,10 @@ players : 1 humans, 0 bots (20 max)
 
 			local weight = (ply:IsSpeaking() and math.Clamp( ply:VoiceVolume() * 5, 0, 2 )) or 0
 
+			-- Animated faces (autorun/client/hg_pain_face_cl.lua) own the jaw,
+			-- brows and blinking; voice chat is passed in as one of its inputs.
+			if hg.Face and hg.Face.Apply and hg.Face.Apply(ply, ent, weight) then return end
+
 			for k = 1, #flexes do
 				v = flexes[ k ]
 				ent:SetFlexWeight( v, weight )

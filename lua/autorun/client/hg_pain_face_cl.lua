@@ -1,95 +1,500 @@
--- Client half of the pain face. The server networks a short window when a
--- player emits a pain line; we move the jaw (and a little brow/eye tension)
--- for exactly that window, on the same body the player is currently rendered
--- as (standing model or fake ragdoll).
+-- Animated faces: pain faces that match the sound being made, and animated
+-- death faces on corpses (after Artagdoll's RagdollFaceAnimator).
+--
+-- LIVING (driven from hg.mouthmove, so it runs right where the gamemode
+-- would otherwise reset the jaw):
+--   * every vocal sound the server reports (HG_FaceSound) plays a matching
+--     expression with a lip-sync envelope shaped for that kind of sound:
+--       scream  - mouth wide, brows knitted, eyes screwed up, wobbling
+--       pain    - grunt that peaks early, teeth bared
+--       moan    - drooping, quivering brows, slow wavering jaw
+--       cough   - eyes squeezed shut, jaw in short bursts
+--       breath  - gasping, brows up, nostrils flared
+--       speech  - syllable chatter
+--       choke   - neck slash voices: driven by the REAL audio level
+--   * between sounds: a held grimace scaled by pain, fear (raised brows,
+--     panting) scaled by blood loss, tremor when it is bad
+--   * blinking (faster in pain), eyes shut while unconscious
+--   * voice chat still moves the jaw
+-- DEAD (Think hook on the corpse):
+--   agony (Artagdoll's death face) with tremor, agonal gasps, darting
+--   eyes, fluttering lids, eyes rolling up -> slow relax into a dead face:
+--   slack jaw, lids part-way, fixed unfocused stare. Instant deaths get a
+--   short startle instead, people who die unconscious just go slack.
 
-local flexCache = {}
-local wasActive = setmetatable({}, { __mode = "k" })
-local lastCharacter = setmetatable({}, { __mode = "k" })
+hg = hg or {}
+hg.Face = hg.Face or {}
+local Face = hg.Face
 
-local function BuildFlexList(ent)
-	local model = ent:GetModel()
-	if not model or model == "" then return end
+local KIND_PAIN, KIND_SCREAM, KIND_MOAN, KIND_COUGH, KIND_BREATH, KIND_SPEECH, KIND_CHOKE = 1, 2, 3, 4, 5, 6, 7
+Face.KIND_COUGH, Face.KIND_CHOKE = KIND_COUGH, KIND_CHOKE
 
-	local cached = flexCache[model]
-	if cached then return cached end
+-- Base flex names; each one also matches left_<name> / right_<name>.
+local EXPR = {
+	grimace = { lowerer = 0.8, lid_tightener = 0.7, cheek_raiser = 0.55, upper_raiser = 0.45,
+		stretcher = 0.45, wrinkler = 0.45, jaw_clencher = 0.6, tightener = 0.3, corner_depressor = 0.2 },
+	pain    = { lowerer = 0.95, lid_tightener = 0.9, cheek_raiser = 0.75, wrinkler = 0.65,
+		upper_raiser = 0.65, stretcher = 0.75, corner_depressor = 0.3, part = 0.4 },
+	scream  = { inner_raiser = 1, lowerer = 0.7, lid_tightener = 0.9, cheek_raiser = 0.8, wrinkler = 0.75,
+		upper_raiser = 0.85, stretcher = 1, corner_depressor = 0.55, part = 0.7 },
+	moan    = { inner_raiser = 0.95, lowerer = 0.3, corner_depressor = 0.85, chin_raiser = 0.5,
+		lid_droop = 0.4, part = 0.25, puckerer = 0.15 },
+	cough   = { lid_closer = 0.8, lid_tightener = 0.9, wrinkler = 0.8, lowerer = 0.8, cheek_raiser = 0.65,
+		upper_raiser = 0.6, funneler = 0.3, part = 0.3 },
+	breath  = { inner_raiser = 0.6, outer_raiser = 0.35, lid_raiser = 0.45, part = 0.7, dilator = 0.7 },
+	speech  = { part = 0.15 },
+	choke   = { inner_raiser = 1, lowerer = 0.6, lid_tightener = 0.85, cheek_raiser = 0.7, wrinkler = 0.85,
+		upper_raiser = 0.75, stretcher = 0.9, corner_depressor = 0.65, part = 0.6, dilator = 0.4 },
+	fear    = { inner_raiser = 0.9, outer_raiser = 0.55, lid_raiser = 0.55, stretcher = 0.4,
+		corner_depressor = 0.25, part = 0.2, dilator = 0.5 },
+	-- Artagdoll's death face, plus a little more anguish
+	agony   = { inner_raiser = 1, mouth_drop = 0.65, chin_raiser = 0.23, lowerer = 0.35,
+		lid_tightener = 0.35, corner_depressor = 0.45, stretcher = 0.3 },
+	startle = { inner_raiser = 0.85, outer_raiser = 0.8, lid_raiser = 0.75, part = 0.45, mouth_drop = 0.35 },
+	dead    = { lid_droop = 0.3, corner_depressor = 0.12, part = 0.2 },
+}
 
-	local list = {}
-	if not ent.GetFlexNum or not ent.GetFlexName or not ent.SetFlexWeight then return end
-	local count = (ent.GetFlexNum and ent:GetFlexNum()) or 0
-	for i = 0, count - 1 do
-		local name = ent:GetFlexName(i)
-		if name then
-			name = string.lower(name)
-			local scale
-			if name:find("jaw", 1, true) or name:find("mouth_open", 1, true)
-				or name:find("mouthopen", 1, true) then
-				scale = 1
-			elseif name:find("brow", 1, true) or name:find("squint", 1, true)
-				or name:find("eye_close", 1, true) or name:find("eyes_close", 1, true)
-				or name:find("pain", 1, true) then
-				scale = 0.45
-			end
+local JAW = { jaw_drop = 1, part = 0.5, mouth_drop = 0.45, lower_lip = 0.3 }
 
-			if scale then list[i] = scale end
-		end
-	end
+-- FACS-named models (au1, au4 ...)
+local ALIAS = {
+	inner_raiser = "au1", outer_raiser = "au2", lowerer = "au4", lid_raiser = "au5",
+	cheek_raiser = "au6", lid_tightener = "au7", wrinkler = "au9", upper_raiser = "au10",
+	corner_depressor = "au15", chin_raiser = "au17", puckerer = "au18", stretcher = "au20",
+	funneler = "au22", tightener = "au23", part = "au25", jaw_drop = "au26", mouth_drop = "au27",
+}
 
-	flexCache[model] = list
-	return list
+local KIND_EXPR = { "pain", "scream", "moan", "cough", "breath", "speech", "choke" }
+local KIND_JAW  = { 0.7, 1.0, 0.4, 0.85, 0.6, 0.5, 0.9 }
+
+local function Smooth(x)
+	x = math.Clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
 end
 
-local function ApplyFace(ent, amount)
-	if not IsValid(ent) then return end
+-- ===== per-model flex lookup =====
+local models = {}
 
-	local list = BuildFlexList(ent)
-	if not list then return end
+local function ModelInfo(ent)
+	if not (ent.GetFlexNum and ent.GetFlexName and ent.SetFlexWeight) then return end
+	local mdl = ent:GetModel()
+	if not mdl or mdl == "" then return end
+	local info = models[mdl]
+	if info ~= nil then return info or nil end
 
-	if amount <= 0.001 then
-		if wasActive[ent] then
-			for id in pairs(list) do
-				ent:SetFlexWeight(id, 0)
+	local n = ent:GetFlexNum() or 0
+	local byName = {}
+	for i = 0, n - 1 do
+		local nm = ent:GetFlexName(i)
+		if nm then byName[string.lower(nm)] = i end
+	end
+
+	local function resolve(tbl)
+		local out = {}
+		for base, w in pairs(tbl) do
+			for _, nm in ipairs({ base, "left_" .. base, "right_" .. base, ALIAS[base] or "" }) do
+				local id = byName[nm]
+				if id then out[id] = math.max(out[id] or 0, w) end
 			end
-			wasActive[ent] = nil
+		end
+		return out
+	end
+
+	info = { expr = {}, jaw = resolve(JAW), blink = byName["blink"], list = {} }
+	local owned = {}
+	for name, tbl in pairs(EXPR) do
+		info.expr[name] = resolve(tbl)
+		for id in pairs(info.expr[name]) do owned[id] = true end
+	end
+	for id in pairs(info.jaw) do owned[id] = true end
+	if info.blink then owned[info.blink] = nil end -- written on its own
+	for id in pairs(owned) do info.list[#info.list + 1] = id end
+
+	if #info.list == 0 and not info.blink then
+		models[mdl] = false
+		return
+	end
+	models[mdl] = info
+	return info
+end
+
+-- ===== shared target buffer + writer =====
+local tgt = {}
+local faces = setmetatable({}, { __mode = "k" }) -- [ent] = { cur = {}, blink = 0, ... }
+
+local function FaceState(ent)
+	local fs = faces[ent]
+	if not fs then
+		fs = { cur = {}, blink = 0, nextBlink = CurTime() + math.Rand(1, 4) }
+		faces[ent] = fs
+	end
+	return fs
+end
+
+local function Max(info, name, k, tremor, now)
+	if k <= 0.001 then return end
+	local e = info.expr[name]
+	if not e then return end
+	for id, w in pairs(e) do
+		local v = w * k
+		if tremor and tremor > 0 then
+			v = v * (1 + tremor * math.sin(now * 17 + id * 1.37) * math.sin(now * 5.3 + id))
+		end
+		if v > (tgt[id] or 0) then tgt[id] = v end
+	end
+end
+
+local function AddJaw(info, amount)
+	if amount <= 0 then return end
+	for id, w in pairs(info.jaw) do tgt[id] = (tgt[id] or 0) + amount * w end
+end
+
+local function Write(ent, fs, info, dt, up, down, blinkTarget, blinkRate)
+	for _, id in ipairs(info.list) do
+		local t = math.Clamp(tgt[id] or 0, 0, 1)
+		local c = fs.cur[id] or 0
+		c = c + (t - c) * math.min(1, dt * ((t > c) and up or down))
+		fs.cur[id] = c
+		ent:SetFlexWeight(id, c)
+	end
+	if info.blink and blinkTarget then
+		local c = fs.blink or 0
+		c = c + (blinkTarget - c) * math.min(1, dt * (blinkRate or 40))
+		fs.blink = c
+		ent:SetFlexWeight(info.blink, math.Clamp(c, 0, 1))
+	end
+end
+
+local function Clear(ent)
+	if not IsValid(ent) then return end
+	local info = ModelInfo(ent)
+	if info then
+		for _, id in ipairs(info.list) do ent:SetFlexWeight(id, 0) end
+		if info.blink then ent:SetFlexWeight(info.blink, 0) end
+	end
+	faces[ent] = nil
+end
+
+-- ===== sound events =====
+local events = setmetatable({}, { __mode = "k" }) -- [ply] = event
+local lastBody = setmetatable({}, { __mode = "k" })
+local lastMood = setmetatable({}, { __mode = "k" }) -- [ply] = { pain, out, t }
+local deaths = setmetatable({}, { __mode = "k" }) -- [corpse] = death face sequence
+
+local function Noise(t, s)
+	return (math.sin(t * 7.3 + s) + math.sin(t * 12.9 + s * 1.7) * 0.6 + math.sin(t * 3.1 + s * 0.3) * 0.4) / 2
+end
+
+-- mouth opening for this instant, or nil once the sound is over
+local function Lip(ev, now)
+	if ev.ch ~= nil then
+		local ch = ev.ch
+		if not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED then return nil end
+		local l, r = ch:GetLevel()
+		local lv = math.max(l or 0, r or 0) * 2.6
+		-- fast open, slower close, like a real jaw
+		ev.lv = (ev.lv or 0) + (lv - (ev.lv or 0)) * ((lv > (ev.lv or 0)) and 0.6 or 0.18)
+		return math.Clamp(ev.lv, 0, 1)
+	end
+
+	local t = now - ev.start
+	if t > ev.dur then return nil end
+	local att = Smooth(t / math.min(0.07, ev.dur * 0.25))
+	local rel = Smooth((ev.dur - t) / math.min(0.3, ev.dur * 0.35))
+	local s, n = ev.seed, Noise(t, ev.seed)
+	local k, m = ev.kind
+	if k == KIND_SCREAM or k == KIND_CHOKE then
+		m = 0.85 + 0.15 * n
+	elseif k == KIND_PAIN then
+		m = (0.75 + 0.25 * n) * (1 - 0.35 * Smooth(t / ev.dur))
+	elseif k == KIND_MOAN then
+		m = 0.55 + 0.3 * math.sin(t * 3.2 + s) + 0.1 * n
+	elseif k == KIND_COUGH then
+		m = 0.12 + 0.88 * math.max(0, math.sin(t * math.pi * 2 * 3.1 + s)) ^ 0.6
+	elseif k == KIND_BREATH then
+		m = math.sin(math.Clamp(t / ev.dur, 0, 1) * math.pi)
+	else
+		local syl = math.abs(math.sin(t * math.pi * 5.2 + s + n * 0.8))
+		m = 0.1 + 0.9 * syl ^ 1.5 * (0.7 + 0.3 * n)
+	end
+	return math.Clamp(att * rel * m, 0, 1)
+end
+
+net.Receive("HG_FaceSound", function()
+	local ply = net.ReadEntity()
+	local kind = net.ReadUInt(3)
+	local dur = net.ReadUInt(10) / 100
+	local inten = net.ReadUInt(8) / 255
+	if not IsValid(ply) or not KIND_EXPR[kind] then return end
+	-- a voice driven by real audio (neck slash) wins over a simulated one
+	local cur = events[ply]
+	if cur and cur.ch ~= nil and IsValid(cur.ch) and not cur.endAt then return end
+	events[ply] = { kind = kind, start = CurTime(), dur = dur, inten = math.max(inten, 0.4), seed = math.Rand(0, 100) }
+end)
+
+-- Drive the face from a playing IGModAudioChannel (real lip sync).
+function Face.AttachChannel(ply, ch, kind)
+	if not IsValid(ply) or not IsValid(ch) then return end
+	events[ply] = { kind = kind or KIND_CHOKE, start = CurTime(), dur = 0, inten = 1, seed = math.Rand(0, 100), ch = ch }
+end
+
+local function Blink(fs, now, rate)
+	if now >= fs.nextBlink then
+		fs.blinkStart = now
+		fs.nextBlink = now + math.Rand(2, 6) / rate
+	end
+	local p = fs.blinkStart and (now - fs.blinkStart) / 0.17 or 1
+	if p >= 1 then return 0 end
+	return math.sin(p * math.pi)
+end
+
+-- Called from hg.mouthmove for every living player. Returns true when this
+-- system drove the face (the old jaw/blink code then stays out of it).
+function Face.Apply(ply, ent, voice)
+	if not IsValid(ply) or not IsValid(ent) then return false end
+	local info = ModelInfo(ent)
+	if not info then return false end
+
+	local now = CurTime()
+	local fs = FaceState(ent)
+	local dt = math.Clamp(now - (fs.last or now), 0, 0.1)
+	if fs.last == now then return true end -- already done this frame
+	fs.last = now
+
+	local prev = lastBody[ply]
+	if IsValid(prev) and prev ~= ent and not deaths[prev] then Clear(prev) end
+	lastBody[ply] = ent
+
+	table.Empty(tgt)
+
+	local org = ply.organism
+	local out = ply:GetNWBool("HG_FaceOut", false) or (org and org.otrub) or false
+	local pain = ply:GetNWFloat("HG_FacePain", 0)
+	local fear = ply:GetNWFloat("HG_FaceFear", 0)
+	if ply == LocalPlayer() and org then
+		pain = math.Clamp((org.pain or 0) / 100, 0, 1)
+		fear = math.Clamp((4500 - (org.blood or 5000)) / 2000, 0, 1)
+	end
+
+	local mood = lastMood[ply] or {}
+	lastMood[ply] = mood
+	mood.pain, mood.out, mood.t = pain, out, now
+
+	local jaw, blinkHold = 0, 0
+	local blinkRate = 40
+
+	if out then
+		events[ply] = nil
+		jaw, blinkHold, blinkRate = 0.18, 1, 4
+	else
+		local tremor = math.Clamp((pain - 0.45) * 0.5, 0, 0.25)
+		Max(info, "grimace", math.Clamp((pain - 0.1) * 1.1, 0, 0.8), tremor, now)
+		Max(info, "fear", fear * 0.75, 0, now)
+
+		-- hurt / bleeding people breathe through the mouth
+		local pant = math.max(pain - 0.4, fear - 0.2, 0)
+		if pant > 0 then jaw = pant * (0.12 + 0.1 * math.sin(now * (3 + pant * 3))) end
+
+		local ev = events[ply]
+		if ev then
+			local lip = Lip(ev, now)
+			if lip == nil then
+				ev.endAt = ev.endAt or now
+				lip = 0
+			end
+			local w = Smooth((now - ev.start) / 0.08)
+			if ev.endAt then
+				w = w * (1 - Smooth((now - ev.endAt) / 0.5))
+				if now - ev.endAt > 0.5 then events[ply] = nil end
+			end
+			Max(info, KIND_EXPR[ev.kind], w * ev.inten, 0.12, now)
+			jaw = jaw + lip * KIND_JAW[ev.kind] * ev.inten
+			mood.voiced = now
+			if ev.kind ~= KIND_SPEECH and ev.kind ~= KIND_BREATH and ev.kind ~= KIND_MOAN then
+				blinkHold = math.max(blinkHold, (ev.kind == KIND_COUGH and 0.75 or 0.3) * w * ev.inten)
+			end
+		end
+
+		if ply.suiciding then blinkHold = 1 end
+	end
+
+	jaw = math.max(jaw, math.min(voice or 0, 1))
+	AddJaw(info, jaw)
+
+	local blink = 0
+	if info.blink then
+		blink = out and 1 or math.max(Blink(fs, now, 1 + pain * 1.5), blinkHold)
+	end
+	Write(ent, fs, info, dt, 16, 7, info.blink and blink, blinkRate)
+	return true
+end
+
+-- ===== death faces =====
+local deadSeen = setmetatable({}, { __mode = "k" }) -- [ply] = corpse / false
+
+local function Pick(a, b) return math.Rand(a, b) end
+
+local function StartDeath(ply, corpse, now)
+	local mood = lastMood[ply] or {}
+	local recent = mood.t and (now - mood.t) < 1.5
+	local pain = recent and (mood.pain or 0) or 0
+	local calm = recent and mood.out or false
+	local hurt = pain > 0.2 or (mood.voiced and now - mood.voiced < 4)
+	local quick = not calm and not hurt
+
+	local d = {
+		start = now, seed = math.Rand(0, 100),
+		calm = calm, quick = quick,
+		agony = calm and 0.3 or (quick and Pick(0.25, 0.5) or Pick(1.4, 2.4) + pain * 1.2),
+		relax = calm and Pick(1.5, 2.5) or Pick(1.8, 3.2),
+		eyeCur = Vector(100, 0, 0), eyeTgt = Vector(100, 0, 0), eyeNext = 0,
+		deadJaw = Pick(0.18, 0.5),
+		stare = Vector(1000, Pick(-40, 40), Pick(-140, -40)),
+		gasps = {},
+	}
+	local r = math.random()
+	if calm then
+		d.deadLid = Pick(0.6, 0.95)
+	elseif r < 0.4 then
+		d.deadLid = Pick(0.08, 0.3)
+	elseif r < 0.8 then
+		d.deadLid = Pick(0.4, 0.65)
+	else
+		d.deadLid = Pick(0.75, 0.9)
+	end
+	-- agonal gasps through the agony stretch
+	if not calm and not quick then
+		local t = Pick(0.15, 0.4)
+		while t < d.agony + d.relax * 0.4 and #d.gasps < 3 do
+			d.gasps[#d.gasps + 1] = t
+			t = t + Pick(0.7, 1.4)
+		end
+	end
+	deaths[corpse] = d
+end
+
+local function GaspCurve(gt)
+	if gt < 0 or gt > 1.1 then return 0 end
+	if gt < 0.35 then return Smooth(gt / 0.35) end
+	if gt < 0.5 then return 1 end
+	return 1 - Smooth((gt - 0.5) / 0.6)
+end
+
+local function AnimateDeath(corpse, d, now)
+	local info = ModelInfo(corpse)
+	if not info then deaths[corpse] = nil return end
+	local fs = FaceState(corpse)
+
+	if d.done then
+		-- hold the dead face (cheap refresh in case something reset it)
+		if now >= (d.refresh or 0) then
+			d.refresh = now + 2
+			table.Empty(tgt)
+			Max(info, "dead", 1, 0, now)
+			AddJaw(info, d.deadJaw)
+			Write(corpse, fs, info, 1, 50, 50, info.blink and d.deadLid, 50)
+			corpse:SetEyeTarget(d.stare)
 		end
 		return
 	end
 
-	for id, scale in pairs(list) do
-		ent:SetFlexWeight(id, math.Clamp(amount * scale, 0, 1))
+	local dt = math.Clamp(now - (fs.last or now), 0, 0.1)
+	fs.last = now
+	table.Empty(tgt)
+
+	local t = now - d.start
+	local jaw, blink
+
+	-- gasps happen in both phases (they fade with the relax)
+	local gasp = 0
+	for _, g in ipairs(d.gasps) do gasp = math.max(gasp, GaspCurve(t - g)) end
+
+	if t < d.agony then
+		local u = t / d.agony
+		if d.calm then
+			jaw, blink = 0.18, 1
+		elseif d.quick then
+			Max(info, "startle", Smooth(t / 0.06), 0, now)
+			jaw, blink = 0.3, 0
+		else
+			local k = Smooth(t / 0.15) * (1 - 0.25 * u)
+			Max(info, "agony", k, 0.18, now)
+			Max(info, "grimace", k * 0.5 * (1 - u), 0.2, now)
+			jaw = 0.12 + gasp * 0.6
+			-- lids flutter, more as they fade
+			blink = 0.1 + (0.2 + 0.3 * u) * math.max(0, math.sin(t * 9 + d.seed)) ^ 4
+
+			-- eyes dart around, then roll up as they go
+			if now >= d.eyeNext then
+				if u > 0.7 then
+					d.eyeTgt = Vector(100, Pick(-6, 6), Pick(45, 65))
+					d.eyeNext = now + Pick(0.3, 0.6)
+				else
+					d.eyeTgt = Vector(100, Pick(-40, 40), Pick(-25, 30))
+					d.eyeNext = now + Pick(0.12, 0.45) * (1 + u)
+				end
+			end
+			d.eyeCur = LerpVector(math.min(1, dt * 12), d.eyeCur, d.eyeTgt)
+			corpse:SetEyeTarget(d.eyeCur + Vector(0, math.sin(now * 40) * 0.8, math.cos(now * 47) * 0.8))
+		end
+	else
+		local u = Smooth((t - d.agony) / d.relax)
+		if not d.calm then
+			Max(info, d.quick and "startle" or "agony", (1 - u) * 0.8, 0.1 * (1 - u), now)
+		end
+		Max(info, "dead", u, 0, now)
+		jaw = Lerp(u, d.calm and 0.18 or 0.15, d.deadJaw) + gasp * 0.5 * (1 - u)
+		blink = Lerp(u, d.calm and 1 or 0.15, d.deadLid)
+
+		if not d.calm then
+			d.eyeCur = LerpVector(math.min(1, dt * 2), d.eyeCur, d.stare)
+			corpse:SetEyeTarget(d.eyeCur)
+		end
+		if t > d.agony + d.relax + 0.3 then
+			d.done = true
+			d.refresh = 0
+		end
 	end
-	wasActive[ent] = true
+
+	AddJaw(info, jaw)
+	Write(corpse, fs, info, dt, 10, 3.5, info.blink and blink, 18)
 end
 
-hook.Add("Think", "HG_PainFace", function()
+hook.Add("Think", "HG_FaceDeath", function()
 	local now = CurTime()
 
 	for _, ply in ipairs(player.GetAll()) do
-		if not IsValid(ply) then continue end
-
-		local ent = (hg and hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply)) or ply
-		if not IsValid(ent) then ent = ply end
-
-		local old = lastCharacter[ply]
-		if IsValid(old) and old ~= ent then
-			ApplyFace(old, 0)
-		end
-		lastCharacter[ply] = ent
-
-		local org = ply.organism
-		local active = ent and (ply:GetNWFloat("HG_PainFaceUntil", 0) > now)
-			and ply:Alive() and not (org and (org.otrub or org.incapacitated or org.alive == false))
-
-		if active then
-			ApplyFace(ent, ply:GetNWFloat("HG_PainFaceAmount", 0.7))
-		else
-			ApplyFace(ent, 0)
+		if ply:Alive() then
+			deadSeen[ply] = nil
+			ply.hgFaceDeadSince = nil
+		elseif not deadSeen[ply] then
+			ply.hgFaceDeadSince = ply.hgFaceDeadSince or now
+			local corpse = ply:GetNWEntity("RagdollDeath")
+			if not IsValid(corpse) then
+				local b = lastBody[ply]
+				if IsValid(b) and not b:IsPlayer() then corpse = b end
+			end
+			if IsValid(corpse) and not corpse:IsPlayer() then
+				deadSeen[ply] = true
+				if not deaths[corpse] then StartDeath(ply, corpse, now) end
+				events[ply] = nil
+			elseif now - ply.hgFaceDeadSince > 3 then
+				deadSeen[ply] = true -- no corpse showed up; give up
+			end
 		end
 	end
-end)
 
-hook.Add("PlayerDeath", "HG_PainFaceClear", function(ply)
-	local ent = lastCharacter[ply]
-	if IsValid(ent) then ApplyFace(ent, 0) end
-	lastCharacter[ply] = nil
+	local lp = LocalPlayer()
+	local eye = IsValid(lp) and lp:EyePos() or vector_origin
+	for corpse, d in pairs(deaths) do
+		if not IsValid(corpse) then
+			deaths[corpse] = nil
+		elseif d.done or corpse:GetPos():DistToSqr(eye) < 2500 * 2500 then
+			AnimateDeath(corpse, d, now)
+		else
+			-- out of range while animating: skip straight to the end state
+			d.done = true
+			d.refresh = 0
+		end
+	end
 end)

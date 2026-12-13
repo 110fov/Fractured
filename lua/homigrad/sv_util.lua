@@ -424,7 +424,9 @@ end)
 
 util.AddNetworkString( "DoPlayerFlinch" )
 
-hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
+-- Replaced by autorun/sh_hurt_flinch.lua (hitgroup flinches with a cooldown).
+-- Kept here, switched off, for reference.
+if false then hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
 	if IsValid(ply) and ply:Alive() then
 		--could maybe return end,
 		--but would that override other Scale hooks? -- no.
@@ -452,7 +454,7 @@ hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
 			net.WriteEntity( ply )
 		net.Broadcast()
 	end
-end )
+end ) end
 
 
 util.AddNetworkString("add_supression")
