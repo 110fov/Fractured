@@ -40,6 +40,7 @@ hg.WoundClutchLog = LogLine
 
 function hg.WoundClutchDebug(ply, msg, force)
 	if not IsValid(ply) then return end
+	ply.hgWCLastMsg, ply.hgWCLastMsgT = msg, CurTime() -- for hg_woundclutch_status
 	if not cvDebug:GetBool() and not cvLog:GetBool() then return end
 	local now = CurTime()
 	ply.hgWCDebugT = ply.hgWCDebugT or {}
@@ -53,6 +54,46 @@ end
 local Debug = hg.WoundClutchDebug
 
 LogLine("[woundclutch] module loaded, version " .. hg.WoundClutchVersion)
+
+-- who gets ragdolled, and whether the fake control loop is alive
+hook.Add("Fake", "HG_WoundClutchLog", function(ply, rag)
+	if not IsValid(ply) then return end
+	local o = ply.organism
+	LogLine(string.format("[event] %s ragdolled, in fake table=%s, wounds=%d arterial=%d",
+		ply:Nick(), tostring(hg.ragdollFake and hg.ragdollFake[ply] == rag),
+		#(o and o.wounds or {}), #(o and o.arterialwounds or {})))
+end)
+
+-- hg_woundclutch_status: type it in the console while ragdolled to see, right
+-- there, whether the clutch sees you and why it is (not) holding.
+concommand.Add("hg_woundclutch_status", function(caller)
+	local targets = IsValid(caller) and { caller } or player.GetAll()
+	for _, p in ipairs(targets) do
+		local o = p.organism
+		local line = string.format(
+			"[woundclutch] %s: ragdolled=%s, in fake loop=%s (loop ran %.1fs ago), wounds=%d arterial=%d, last: %s (%.1fs ago)",
+			p:Nick(), tostring(IsValid(p.FakeRagdoll)),
+			tostring(hg.ragdollFake and hg.ragdollFake[p] ~= nil),
+			CurTime() - (hg.FakeLoopRanAt or -999),
+			#(o and o.wounds or {}), #(o and o.arterialwounds or {}),
+			tostring(p.hgWCLastMsg or "nothing yet"), CurTime() - (p.hgWCLastMsgT or CurTime()))
+		if IsValid(caller) then caller:PrintMessage(HUD_PRINTCONSOLE, line) else print(line) end
+		LogLine(line)
+	end
+end)
+
+timer.Create("HG_WoundClutchHeartbeat", 15, 0, function()
+	if not cvLog:GetBool() then return end
+	local inTable, faked = {}, {}
+	for p in pairs(hg.ragdollFake or {}) do
+		if IsValid(p) then inTable[#inTable + 1] = p:Nick() end
+	end
+	for _, p in ipairs(player.GetAll()) do
+		if IsValid(p.FakeRagdoll) then faked[#faked + 1] = p:Nick() end
+	end
+	LogLine(string.format("[heartbeat] fake loop last ran %.1fs ago, fake table={%s}, ragdolled={%s}",
+		CurTime() - (hg.FakeLoopRanAt or -999), table.concat(inTable, ","), table.concat(faked, ",")))
+end)
 
 --\\ v9: Artagdoll-style grab.
 -- Artagdoll's woundgrab pulls the hand onto the wound with an elastic
@@ -191,6 +232,25 @@ local function ReleaseHandChain(rag, side)
 		Phys(rag, a.fore),
 		Phys(rag, a.hand),
 	})
+end
+
+-- Position-only shadow drive at full strength. hg.ShadowControl scales its
+-- speed by ragdoll.power, which drops to 0.3-0.5 when the body is in pain
+-- (i.e. exactly when it is wounded) - the reach was too weak to ever arrive.
+local driveParams = {}
+local function DriveTo(phys, pos, secs, maxspeed, damp)
+	if not IsValid(phys) or not pos then return end
+	driveParams.secondstoarrive = secs
+	driveParams.pos = pos
+	driveParams.angle = phys:GetAngles()
+	driveParams.maxangular = 0
+	driveParams.maxangulardamp = 0
+	driveParams.maxspeed = maxspeed
+	driveParams.maxspeeddamp = damp
+	driveParams.dampfactor = 0.8
+	driveParams.teleportdistance = 0
+	phys:Wake()
+	phys:ComputeShadowControl(driveParams)
 end
 
 -- the elastic / rope / weld of one hand
@@ -900,10 +960,9 @@ function hg.WoundClutch(rag, ply)
 		-- The old motor-only press: used when the wound cannot take a weld
 		-- (it is on this very arm, or out of reach).
 		local function MotorPress()
-			hg.ShadowControl(rag, a.upper, 0.18, nil, nil, nil, shoulder, 60 + 60 * grip, 12)
-			hg.ShadowControl(rag, a.fore, 0.20, nil, nil, nil, h.elbowSmooth, 60 + 60 * grip, 12)
-			hg.ShadowControl(rag, a.hand, 0.18, nil, nil, nil, h.handSmooth,
-				(70 + 200 * grip) * (0.3 + 0.7 * settle), 16)
+			DriveTo(upper, shoulder, 0.18, 60 + 60 * grip, 12)
+			DriveTo(fore, h.elbowSmooth, 0.20, 80 + 80 * grip, 14)
+			DriveTo(hand, h.handSmooth, 0.15, (120 + 220 * grip) * (0.4 + 0.6 * settle), 20)
 			rag[fingerKey] = math.Clamp(grip * (0.25 + 0.55 * settle), 0, 0.8)
 		end
 
@@ -996,9 +1055,9 @@ function hg.WoundClutch(rag, ply)
 			end
 			-- soft IK assist: the elastic does the pulling, this keeps the
 			-- elbow bending the right way while it does
-			hg.ShadowControl(rag, a.upper, 0.2, nil, nil, nil, shoulder, 50 + 40 * grip, 10)
-			hg.ShadowControl(rag, a.fore, 0.22, nil, nil, nil, h.elbowSmooth, 50 + 40 * grip, 10)
-			hg.ShadowControl(rag, a.hand, 0.2, nil, nil, nil, goal, 60 + 90 * grip, 12)
+			DriveTo(upper, shoulder, 0.2, 60 + 40 * grip, 12)
+			DriveTo(fore, h.elbowSmooth, 0.2, 90 + 60 * grip, 14)
+			DriveTo(hand, goal, 0.12, 200 + 200 * grip, 30)
 			rag[fingerKey] = 0.35
 
 			local d = palm:Distance(goal)
@@ -1056,8 +1115,8 @@ function hg.WoundClutch(rag, ply)
 				local toHead = headPos - goal
 				if toHead:LengthSqr() > 1 then look = look + toHead:GetNormalized() * 3 end
 			end
-			hg.ShadowControl(rag, a.upper, 0.2, nil, nil, nil, shoulder, 50, 10)
-			hg.ShadowControl(rag, a.hand, 0.25, nil, nil, nil, look, 90, 12)
+			DriveTo(upper, shoulder, 0.2, 60, 12)
+			DriveTo(hand, look, 0.2, 140, 20)
 			rag[fingerKey] = 0.3
 			if now >= h.checkUntil then h.phase = nil end
 		end

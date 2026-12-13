@@ -4539,6 +4539,8 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     end)
 
     st.isBullet = bullet == true
+    -- the neck cut's own stagger replaces a knockdown stagger in progress
+    if hg.ClearKnockdownStagger then hg.ClearKnockdownStagger(ply) end
     -- Everyone cut while on their feet staggers first (PanicStand): they stay
     -- a real, animated player whose steps lurch, drift and turn, a hand at
     -- the throat, until the legs go and the body topples the way it was

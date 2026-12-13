@@ -237,6 +237,7 @@ hook.Add("Think", "Fake", function()
 	-- "pairs(table expected, got nil" thousands of times per second. It should
 	-- simply do nothing until the table exists.
 	hg.ragdollFake = hg.ragdollFake or {}
+	hg.FakeLoopRanAt = CurTime() -- heartbeat for the wound clutch log
 	for ply, ragdoll in pairs(hg.ragdollFake) do
 		if not IsValid(ragdoll) then
 			hg.ragdollFake[ply] = nil

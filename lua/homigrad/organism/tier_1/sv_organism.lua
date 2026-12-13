@@ -680,7 +680,14 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	local rag = owner:IsPlayer() and owner.FakeRagdoll or owner
 	if IsValid(rag) and rag:IsRagdoll() and (not owner.lastFake or owner.lastFake == 0) then rag:SetCollisionGroup((rag:GetVelocity():LengthSqr() > (200*200)) and COLLISION_GROUP_NONE or COLLISION_GROUP_WEAPON) end
 	if isPly then
-		if org.otrub or org.fake then hg.Fake(owner,nil,true) end
+		-- Out cold: drop at once. Knocked down by damage/pain/blood loss while
+		-- conscious: stagger first (sh_knockdown_stagger.lua).
+		if org.otrub then
+			hg.Fake(owner,nil,true)
+		elseif org.fake then
+			local knockdown = hg.KnockdownFake or hg.Fake
+			knockdown(owner,nil,true)
+		end
 		if not org.alive and owner:Alive() then owner:Kill() end
 	end
 

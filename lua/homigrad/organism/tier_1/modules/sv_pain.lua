@@ -104,7 +104,12 @@ module[2] = function(owner, org, timeValue)
         -- old always-refreshed stun was never actually seen in game).
         if org.pain > 85 and org.alive and (org.painstun_cd or 0) < CurTime() then
             org.painstun_cd = CurTime() + 6
-            hg.StunPlayer(owner, 0.6)
+            -- a standing player staggers before going down (sh_knockdown_stagger.lua)
+            if hg.KnockdownStun then
+                hg.KnockdownStun(owner, 0.6, nil, 0)
+            else
+                hg.StunPlayer(owner, 0.6)
+            end
             org.shock = org.shock + timeValue * 5
         end
     end

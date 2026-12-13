@@ -1286,7 +1286,12 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		org.shock_turn = 10 * (!org.otrub and 1 or 0.1)
 	
 		if org.shock > org.shock_turn * 1.5 * analgesiaMul * painkillerMul then
-			timer.Simple(0, function() hg.Fake(org.owner) end)
+			-- shock from the hit knocks them down: stagger first, scaled by the
+			-- damage just taken (sh_knockdown_stagger.lua)
+			timer.Simple(0, function()
+				local knockdown = hg.KnockdownFake or hg.Fake
+				knockdown(org.owner)
+			end)
 		end
 
 		if bullet and hg.ammotypeshuy[bullet.AmmoType] and hg.ammotypeshuy[bullet.AmmoType].BulletSettings.tranquilizer then
@@ -1394,9 +1399,16 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 				local forceRag = ply.AddForceRag[bone]
 				if forceRag and forceRag[2] and forceRag[2]:Length() > 4500 then //ð┐ð¥-ð╝ð¥ðÁð╝Ðâ ð║ð░ð║ð©ðÁ-Ðéð¥ ð▒ð¥ð╗ÐîÐêð©ðÁ ðÀð¢ð░ÐçðÁð¢ð©ÐÅ, ð¢ðÁ?
+					-- a standing player staggers first (sh_knockdown_stagger.lua)
 					if forceRag[2]:Length() > 7000 then
-						hg.StunPlayer(ply, 0.5)
-						hg.LightStunPlayer(ply, 2)
+						if hg.KnockdownStun then
+							hg.KnockdownStun(ply, 0.5, 2, 1)
+						else
+							hg.StunPlayer(ply, 0.5)
+							hg.LightStunPlayer(ply, 2)
+						end
+					elseif hg.KnockdownStun then
+						hg.KnockdownStun(ply, nil, 2, 0.5)
 					else
 						hg.LightStunPlayer(ply, 2)
 					end

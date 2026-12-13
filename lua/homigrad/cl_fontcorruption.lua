@@ -13,8 +13,10 @@ local families = {
 	"Panic", -- Panic.ttf
 	"Got heroin?", -- Got_Heroin.ttf
 	"Antisocial", -- ANTI-SOC.TTF
-	"ACID LABEL___", -- ACIDL___.otf
-	"DRUNK FONTS", -- DRUNKFONTS-Regular.otf
+	"Ghastly Panic", -- Ghastly Panic.ttf
+	"Dirty Liar", -- dirtl___.ttf
+	-- (ACID LABEL___ / DRUNK FONTS were .otf files that are not in the content
+	-- pack, so the engine fell back to Tahoma and printed an error each time)
 }
 
 local fontCache = {}
