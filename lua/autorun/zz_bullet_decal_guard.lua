@@ -101,14 +101,8 @@ hook.Add("EntityFireBullets", "HG_BulletImpactDecalGuard", function(ent, data)
 
 		local hit = tr and tr.Entity
 		if IsBody(hit) then
-			-- Belt-and-braces: some engine/impact paths still stamp a decal
-			-- before the callback result is applied. Strip body decals shortly
-			-- after the hit.
-			timer.Simple(0.1, function()
-				if IsValid(hit) and hit.RemoveAllDecals then
-					pcall(hit.RemoveAllDecals, hit)
-				end
-			end)
+			-- (Body decals used to be wiped 0.1s after every hit here, which
+			-- also erased the bullet wound decals sh_bullet.lua now paints.)
 
 			if istable(ret) then
 				ret.effects = false

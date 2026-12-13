@@ -59,7 +59,14 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 	if bullet.penetrated > 6 then return end
 	if bullet.limit_ricochet > 6 then return end
 	if tr.Entity.organism then return end
-	
+	-- Any body (player, corpse, fake ragdoll, NPC) is flesh. Some playermodels
+	-- report a default/concrete surface, which ran the penetration path here
+	-- and threw concrete decals + big concrete impact effects off people.
+	do
+		local e = tr.Entity
+		if IsValid(e) and (e:IsPlayer() or e:IsRagdoll() or e:IsNPC() or e.organism) then return end
+	end
+
 	local dir, hitNormal, hitPos = tr.Normal, tr.HitNormal, tr.HitPos
 	local hardness = surface_hardness[tr.MatType] or 0.5
 	local ApproachAngle = -math.deg(math.asin(hitNormal:DotProduct(dir)))
@@ -329,6 +336,29 @@ local function gasInertia(pos, force, dir, self, tr)
 	end
 end
 
+-- Bullet wound decals on bodies: applied with DecalEx to the body entity only,
+-- so they can never land on the world behind/under it. Uses the stock flesh
+-- impact decal, which the engine itself puts on models.
+if SERVER then
+	util.AddNetworkString("hg_bodywound")
+else
+	local fleshMats = {}
+	net.Receive("hg_bodywound", function()
+		local ent = net.ReadEntity()
+		local pos = net.ReadVector()
+		local normal = net.ReadNormal()
+		if not IsValid(ent) or ent:IsDormant() then return end
+		-- the decal guard (sh_player_decal_guard.lua) blocks DecalEx on bodies;
+		-- use the unwrapped engine function it saved
+		local decalEx = util.HG_RawDecalEx or util.DecalEx
+		if not decalEx then return end
+		local name = util.DecalMaterial("Impact.Flesh")
+		if not name or name == "" then return end
+		fleshMats[name] = fleshMats[name] or Material(name)
+		decalEx(fleshMats[name], ent, pos, normal, color_white, 1, 1)
+	end)
+end
+
 local allowedMats = {
 	[MAT_CONCRETE] = true,
 	[MAT_METAL] = true
@@ -340,7 +370,8 @@ bulletHit = function(ply, tr, dmgInfo, bullet, Weapon)
 
 	local trPos, trNormal, trStart = tr.HitPos, tr.HitNormal, tr.StartPos
 	
-	if tr.MatType == MAT_FLESH then
+	local hitBody = IsValid(tr.Entity) and (tr.Entity:IsPlayer() or tr.Entity:IsRagdoll() or tr.Entity:IsNPC() or tr.Entity.organism)
+	if tr.MatType == MAT_FLESH or hitBody then
 		local hitEnt = tr.Entity
 		-- A decal on a player/ragdoll reads as a black bullet hole floating on
 		-- the skin and does not follow the body. Use the blood impact effect
@@ -352,6 +383,15 @@ bulletHit = function(ply, tr, dmgInfo, bullet, Weapon)
 			fx:SetScale(1)
 			fx:SetMagnitude(1)
 			util.Effect("BloodImpact", fx, true, true)
+
+			-- Bullet wound decal painted straight onto the body entity on the
+			-- clients (see "hg_bodywound" below). The engine "Impact" effect
+			-- kept tracing past the body and stamped flesh holes on the floor.
+			net.Start("hg_bodywound", true)
+			net.WriteEntity(hitEnt)
+			net.WriteVector(trPos)
+			net.WriteNormal(trNormal)
+			net.Broadcast()
 
 			-- Wet flesh impact on living targets. The bullet itself is loud
 			-- enough that the body hit was getting lost; throttle it so

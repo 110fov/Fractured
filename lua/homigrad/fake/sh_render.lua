@@ -336,6 +336,8 @@ end
 			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false) or ply:GetNWBool("HG_NoHead", false)))
 			or (ent.organism and ent.organism.headamputated)
 			or (ply.organism and ply.organism.headamputated)
+		-- living player in their own body: never headless (stale previous-life state)
+		if headGone and ent == ply and ply:IsPlayer() and ply:Alive() then headGone = false end
 		-- GetViewEntity() can still be unset on the first spawn render. Treat
 		-- that as first-person instead of "someone else is viewing", otherwise
 		-- the local player's own head is drawn at full scale for that frame.

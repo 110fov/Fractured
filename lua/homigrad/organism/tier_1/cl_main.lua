@@ -1239,6 +1239,13 @@ function hg.GoreCalc(ent, ply)
 					amputated = true
 				end
 			end
+			-- A living player drawn as their own body always has a head. A stale
+			-- client organism copy / NW flag from the previous life (decapitated,
+			-- then respawned) used to keep the new body headless.
+			-- (corpses are drawn with ply == the ragdoll itself, so IsPlayer matters)
+			if amputated and ent == ply and IsValid(ply) and ply:IsPlayer() and ply:Alive() then
+				amputated = false
+			end
 		end
 
 		if !amputated then

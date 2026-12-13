@@ -126,6 +126,7 @@ end
 local headpos_male, headpos_female, headang = Vector(0,0,5), Vector(-2,0,4), Angle(0,0,-0)
 
 -- Модели кусков головы (можно добавлять свои модели)
+-- (no plain gorehead.mdl: it is a whole neck/spine/jaw lump, not a head piece)
 local headGibModels = {
 	"models/mosi/fnv/props/gore/gorehead02.mdl",
 	"models/mosi/fnv/props/gore/gorehead03.mdl",
@@ -408,12 +409,18 @@ function Gib_Input(rag, bone, force, quiet)
 		local headGibPos = headPos or pos
 		-- 6 stock chunks + the extra layer was a large one-frame prop/physics
 		-- spike on every decapitation. Four still reads as an exploded head.
-		local numGibs = #headGibModels > 0 and math.min(#headGibModels, 4) or 3
+		-- every head piece once, in random order, so the head clearly comes apart
+		local order = {}
+		for i = 1, #headGibModels do order[i] = headGibModels[i] end
+		for i = #order, 2, -1 do
+			local j = math.random(i)
+			order[i], order[j] = order[j], order[i]
+		end
+		local numGibs = #order > 0 and #order or 3
 		for i = 1, numGibs do
 			local gib = ents.Create("prop_physics")
-			if #headGibModels > 0 then
-				local modelIndex = ((i - 1) % #headGibModels) + 1
-				gib:SetModel(headGibModels[modelIndex])
+			if #order > 0 then
+				gib:SetModel(order[i])
 			else
 				gib:SetModel("models/mosi/fnv/props/gore/gorehead06.mdl")
 			end
@@ -469,8 +476,7 @@ function Gib_Input(rag, bone, force, quiet)
 			cloudDir = Vector(cloudDir.x, cloudDir.y, math.max(cloudDir.z, 0) + 0.6)
 			cloudDir:Normalize()
 			rag.hgDecapCloudAt = CurTime()
-			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.4, 2)
-		end
+			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.4, 2)		end
 
 		-- The stump spews arterial blood: an initial burst (addfountain) and then
 		-- a main stream plus a side stream, each pulsing with the heartbeat on
@@ -482,9 +488,9 @@ function Gib_Input(rag, bone, force, quiet)
 
 		local stumpBone = (neckBone and neckBone >= 0) and neckBone or headBone
 		local lposMain = ThatPlyIsFemale(rag) and Vector(4, 0, 0) or Vector(5, 0, 0)
+		-- one stream, straight out of the middle of the neck
 		hg.fountains[rag] = {
 			{bone = stumpBone, lpos = lposMain, lang = Angle(0, 0, 0)},
-			{bone = stumpBone, lpos = lposMain + Vector(0, 2, 0), lang = Angle(0, 25, 0)},
 		}
 
 		rag:CallOnRemove("removefountain", function()
@@ -511,7 +517,6 @@ local intestineChunkModels = {
     "models/mosi/fnv/props/gore/meatbit02.mdl",
     "models/mosi/fnv/props/gore/meatbit03.mdl",
     "models/mosi/fnv/props/gore/meatbit01.mdl",
-    "models/mosi/fnv/props/gore/goreintestine.mdl",
 }
 
 -- Same lifetime the stock gib/headgib cleanup uses. This used to reference an

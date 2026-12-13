@@ -532,7 +532,28 @@ local function NET_Up(ply, send)
 	end
 end
 
+local function ClearHeadState(ply)
+	ply:SetNWBool("HG_Amputated_head", false)
+	ply:SetNWBool("HG_HeadAmputated", false)
+	ply:SetNWBool("HG_NoHead", false)
+	ply.noHead = nil
+	ply.headexploded = nil
+	ply.hgHeadClouded = nil
+end
+
 hook.Add("PlayerSpawn", "HG_ClearAmputationNW", function(ply)
+	-- A living player always has a head (decapitation kills), so whatever
+	-- kind of spawn this is, drop the head flags unless the organism itself
+	-- still says the head is gone. These flags used to survive a respawn
+	-- whenever OverrideSpawn was set, leaving the new body headless.
+	local org = ply.organism
+	if not (org and org.headamputated) then ClearHeadState(ply) end
+	timer.Simple(0, function()
+		if IsValid(ply) and ply:Alive() and not (ply.organism and ply.organism.headamputated) then
+			ClearHeadState(ply)
+		end
+	end)
+
 	-- FakeUp also calls Spawn(). Those spawns are flagged with OverrideSpawn
 	-- and must keep the current life's amputations. A real respawn starts a
 	-- fresh organism, so clear the visual flags as well.

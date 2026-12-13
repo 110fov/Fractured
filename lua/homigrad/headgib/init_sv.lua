@@ -34,19 +34,24 @@ local HEAD_BIT_LIFETIME = 5
 -- model-cache crash suspect on headshots; stock HL2 gibs are stable.
 local hg_custom_gore = CreateConVar("hg_custom_gore", "0", FCVAR_ARCHIVE,
     "Use the custom Fallout gore models. Disable if headshots crash.")
-local useCustomGore = hg_custom_gore:GetBool()
+-- The Fallout gore pack ships in "fractured content", so the head, arm and
+-- leg gibs are always on now (the convar is kept only so old configs that
+-- set it do not error).
+local useCustomGore = true
 
 -- Fallout gore pack meat bits when installed; otherwise fall back to
 -- base-game HL2 gibs so meat chunks always appear.
-local hasGoreBits = useCustomGore and file.Exists("models/mosi/fnv/props/gore/meatbit01.mdl", "GAME")
+-- Only the little meat balls come out of gibs. The meat bits are small and
+-- already used unconditionally elsewhere (gut chunks, stump), so they do not
+-- depend on hg_custom_gore. The old HL2 fallback threw ribs and scapulas
+-- retextured with flesh, which showed up as red hooked sticks.
+local hasGoreBits = file.Exists("models/mosi/fnv/props/gore/meatbit01.mdl", "GAME")
 local meatModels = hasGoreBits and {
 	Model("models/mosi/fnv/props/gore/meatbit01.mdl"),
 	Model("models/mosi/fnv/props/gore/meatbit02.mdl"),
 	Model("models/mosi/fnv/props/gore/meatbit03.mdl"),
 } or {
 	Model("models/props_junk/watermelon01_chunk02a.mdl"),
-	Model("models/Gibs/HGIBS_rib.mdl"),
-	Model("models/Gibs/HGIBS_scapula.mdl"),
 }
 -- gore bits are small chunks, bring them up to gib size
 local meatScaleMul = hasGoreBits and 1.6 or 1
@@ -80,8 +85,8 @@ local goreLimbs = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gor
 } or {}
 
 -- Fallout gore pack: the severed head chunks, tumbling away
-local goreHeads = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gorehead.mdl", "GAME")) and {
-	"models/mosi/fnv/props/gore/gorehead.mdl",
+-- (no plain gorehead.mdl: it is a whole neck/spine/jaw lump, not a head piece)
+local goreHeads = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gorehead01.mdl", "GAME")) and {
 	"models/mosi/fnv/props/gore/gorehead01.mdl",
 	"models/mosi/fnv/props/gore/gorehead02.mdl",
 	"models/mosi/fnv/props/gore/gorehead03.mdl",
@@ -290,8 +295,22 @@ function hg.MakeGibBloodTrail(ent)
 	ent.hgGibNextFx = 0
 	ent.hgGibNextDecal = 0
 	ent.hgGibBleedUntil = 0
-	gibBloodTrails[#gibBloodTrails + 1] = ent
+	-- The old server trail (puffs + a decal stamped below the piece every
+	-- 0.5s) made a second stream on the ground next to the client drop
+	-- stream; only the client stream from the piece itself is used now.
+	-- gibBloodTrails[#gibBloodTrails + 1] = ent
+
+	-- visible stream of blood drops following the piece (cl_gibtrail.lua).
+	-- Sent a tick later so the entity exists on the clients.
+	local idx = ent:EntIndex()
+	timer.Simple(0, function()
+		if not IsValid(ent) then return end
+		net.Start("hg_gibtrail")
+		net.WriteUInt(idx, 13)
+		net.Broadcast()
+	end)
 end
+util.AddNetworkString("hg_gibtrail")
 
 timer.Create("hg_gib_blood_trails", 0.15, 0, function()
 	local now = CurTime()
@@ -440,8 +459,8 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 		-- gib pass already produces the full severed head set; keeping the
 		-- add-on layer small avoids 15-20 physics props per decapitation.
 		if goreHeads then
-			for i = 1, 1 do
-				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.45, 0.8))
+			for i = 1, 6 do
+				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.4, 0.75))
 				local cphys = chunk:GetPhysicsObject()
 				if IsValid(cphys) then
 					cphys:SetVelocity(baseVel + dir * math.Rand(160, 320) + vector_up * math.Rand(30, 90) + VectorRand(-90, 90))
@@ -478,13 +497,12 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 		end
 
 		-- meaty splash that matches the stock head gib size
-		SpawnMeatGore(rag, headPos, math.random(2, 3), force, 1)
+		SpawnMeatGore(rag, headPos, math.random(4, 5), force, 1)
 	end)
 
 	-- Gib_Input (gib/init_sv.lua) already threw the decapitation cloud this tick
 	if (rag.hgDecapCloudAt or 0) + 0.5 < CurTime() then
-		hg.SpawnBloodCloud(headPos + VectorRand(-4, 4), dir, 1, 1)
-	end
+		hg.SpawnBloodCloud(headPos + VectorRand(-4, 4), dir, 1, 1)	end
 end
 
 -- Tiny chunks flying out of the head along the bullet path on a headshot.

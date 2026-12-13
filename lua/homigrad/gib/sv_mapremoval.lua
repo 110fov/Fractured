@@ -47,7 +47,13 @@ local GORE = "models/mosi/fnv/props/gore/"
 local GIBS = "models/Gibs/"
 
 local headPool, torsoPool, armPool, legPool, gutPool
-if file.Exists(GORE .. "gorehead.mdl", "GAME") then
+-- loose debris is only ever the little meat balls (no intestine strands, ribs
+-- or spines flying out)
+local meatBits = { GORE .. "meatbit01.mdl", GORE .. "meatbit02.mdl", GORE .. "meatbit03.mdl" }
+-- Whole-body gibs: meat balls only, no head/torso/arm/leg pieces either.
+-- Flip this to true to bring the gore-pack body-part pieces back.
+local USE_BODY_PART_PIECES = false
+if USE_BODY_PART_PIECES and file.Exists(GORE .. "gorehead.mdl", "GAME") then
 	headPool = {
 		GORE .. "gorehead.mdl",
 		GORE .. "gorehead01.mdl",
@@ -80,16 +86,9 @@ if file.Exists(GORE .. "gorehead.mdl", "GAME") then
 		GORE .. "gorelegb01.mdl",
 		GORE .. "gorelegb02.mdl",
 	}
-	gutPool = { GORE .. "goreintestine.mdl" }
-elseif file.Exists(GIBS .. "HGIBS.mdl", "GAME") then
-	headPool = { GIBS .. "HGIBS.mdl" }
-	torsoPool = { GIBS .. "HGIBS_rib.mdl", GIBS .. "HGIBS_scapula.mdl" }
-	armPool = { GIBS .. "HGIBS_spine.mdl", GIBS .. "HGIBS_rib.mdl" }
-	legPool = { GIBS .. "HGIBS_spine.mdl", GIBS .. "HGIBS_rib.mdl" }
-	gutPool = {}
+	gutPool = meatBits
 else
-	local meat = { GORE .. "meatbit01.mdl", GORE .. "meatbit02.mdl", GORE .. "meatbit03.mdl" }
-	headPool, torsoPool, armPool, legPool, gutPool = meat, meat, meat, meat, meat
+	headPool, torsoPool, armPool, legPool, gutPool = meatBits, meatBits, meatBits, meatBits, meatBits
 end
 
 -- same cleanup rule the other gib systems use: outside hmcd rounds (and in

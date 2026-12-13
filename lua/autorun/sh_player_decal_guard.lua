@@ -7,6 +7,9 @@ if not util or not util.Decal then return end
 
 local oldDecal = util.Decal
 local oldDecalEx = util.DecalEx
+-- unwrapped engine DecalEx, for the deliberate bullet wound decals on bodies
+-- (homigrad_base/sh_bullet.lua). Kept across lua refreshes.
+util.HG_RawDecalEx = util.HG_RawDecalEx or oldDecalEx
 
 local badNames = {
 	impact = true,
