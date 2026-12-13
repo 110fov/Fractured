@@ -1861,6 +1861,25 @@ function MODE.SpawnPlayers(spawn_with_subroles)
             current_ply:SetActiveWeapon(hands)
             current_ply:SetNetVar("flashlight", false)
 
+            -- Homicide recoil by role (lower = less recoil). Applied after the
+            -- loadouts (some set recoilmul on short timers), once per spawn.
+            -- Every homicide variant (fear, disguised, ...) spawns through here.
+            do
+                local recoilPly = current_ply
+                timer.Simple(0.75, function()
+                    if not IsValid(recoilPly) or not recoilPly:Alive() or not recoilPly.organism then return end
+                    local mul
+                    if recoilPly.isTraitor or recoilPly.isGunner then
+                        mul = 0.85 -- traitors and heroes: a little more gun control
+                    elseif not recoilPly.isPolice then
+                        mul = 1.1 -- bystanders: a little less
+                    end
+                    if mul then
+                        recoilPly.organism.recoilmul = (recoilPly.organism.recoilmul or 1) * mul
+                    end
+                end)
+            end
+
             if MODE.Type == "deception" then
                 -- Everyone is effectively innocent; stop karma penalties applying
                 current_ply.LostInnocence = true

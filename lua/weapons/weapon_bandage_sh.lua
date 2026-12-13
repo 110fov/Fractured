@@ -1377,6 +1377,29 @@ if CLIENT then
 		return best or tallest
 	end
 
+	-- bandaging sounds (all from the fractured content addon)
+	local SND_RUSTLE = {}
+	for i = 1, 8 do SND_RUSTLE[i] = "fzk/cloth_movement_sneak_0" .. i .. ".wav" end
+	local SND_FUMBLE = {}
+	for i = 1, 5 do SND_FUMBLE[i] = "fzk/me_cloth_sidestep" .. i .. ".wav" end
+	local SND_PULL = { "ground_control/player/bandage1.mp3", "ground_control/player/bandage2.mp3", "ground_control/player/bandage3.mp3" }
+	local SND_UNROLL = "weapons/nmrih/items/medkit/tape_unravel_01.wav"
+	local SND_SNIP = { "weapons/nmrih/items/medkit/scissors_snip_01.wav", "weapons/nmrih/items/medkit/scissors_snip_02.wav", "weapons/nmrih/items/medkit/scissors_snip_03.wav" }
+	local SND_CLOTH = "snd_jack_hmcd_bandage.wav"
+
+	local function BandSound(snd, vol, pitch)
+		local lp = LocalPlayer()
+		if not IsValid(lp) then return end
+		lp:EmitSound(snd, 60, math.Clamp(pitch or 100, 60, 160), vol or 0.5, CHAN_AUTO)
+	end
+
+	local function PainBreath()
+		local lp = LocalPlayer()
+		local female = IsValid(lp) and string.find(string.lower(lp:GetModel() or ""), "female", 1, true)
+		BandSound(female and "homigrad/player/female/female_hard_breathe1.wav"
+			or ("homigrad/player/male/male_hard_breathe" .. math.random(1, 2) .. ".wav"), 0.4, math.random(96, 106))
+	end
+
 	function SWEP:StartMinigame(attackType)
 		if self.MinigameActive then
 			return
@@ -1413,6 +1436,10 @@ if CLIENT then
 		self.MinigameDragging = false
 		self.MinigameSlipAt = nil
 		self.MinigameOpenAt = nil
+		self.MinigameLayersDone = 0
+		self.MinigameSpeed = 0
+		self.MinigameNextRollSnd = 0
+		BandSound(SND_UNROLL, 0.4, math.random(95, 105))
 
 		gui.EnableScreenClicker(true)
 
@@ -1481,7 +1508,11 @@ if CLIENT then
 			local back = math.min(18 * painK, self.MinigameProgress - lapFloor)
 			self.MinigameProgress = self.MinigameProgress - back
 			self.MinigameAngle = self.MinigameAngle - back
-			LocalPlayer():EmitSound("snd_jack_hmcd_bandage.wav", 55, 70, 0.5, CHAN_ITEM)
+			BandSound(SND_FUMBLE[math.random(#SND_FUMBLE)], 0.5, math.random(90, 105))
+			if (self.MinigameNextBreath or 0) < RealTime() then
+				self.MinigameNextBreath = RealTime() + 2.5
+				timer.Simple(0.12, PainBreath)
+			end
 		end
 		if self.MinigameRegrabAt and RealTime() < self.MinigameRegrabAt then
 			self.MinigameDragging = false
@@ -1525,10 +1556,26 @@ if CLIENT then
 						net.SendToServer()
 					end
 
-					-- rolling cloth sound while dragging
-					if (self.MinigameNextRollSnd or 0) < CurTime() then
-						self.MinigameNextRollSnd = CurTime() + 0.38
-						LocalPlayer():EmitSound("snd_jack_hmcd_bandage.wav", 60, math.random(85, 115), 0.6, CHAN_ITEM)
+					-- cloth rustle: faster and higher the quicker the roll turns
+					local speed = delta / math.max(FrameTime(), 0.001)
+					self.MinigameSpeed = Lerp(0.3, self.MinigameSpeed or 0, speed)
+					local sp = math.Clamp((self.MinigameSpeed or 0) / 260, 0, 1)
+					if (self.MinigameNextRollSnd or 0) < RealTime() then
+						self.MinigameNextRollSnd = RealTime() + Lerp(sp, 0.42, 0.16)
+						self.MinigameRollN = (self.MinigameRollN or 0) + 1
+						local pitch = 88 + sp * 22 + math.random(-6, 6)
+						if self.MinigameRollN % 4 == 0 then
+							BandSound(SND_CLOTH, 0.25 + sp * 0.15, pitch)
+						else
+							BandSound(SND_RUSTLE[math.random(#SND_RUSTLE)], 0.3 + sp * 0.25, pitch)
+						end
+					end
+
+					-- a layer just went all the way round: pull it tight
+					local layers = math.floor(self.MinigameProgress / 360)
+					if layers > (self.MinigameLayersDone or 0) and self.MinigameProgress < (self.MinigameRequired or 360) then
+						self.MinigameLayersDone = layers
+						BandSound(SND_PULL[math.random(#SND_PULL)], 0.55, math.random(95, 108))
 					end
 				end
 			end
@@ -1541,6 +1588,8 @@ if CLIENT then
 	end
 
 	function SWEP:FinishMinigame()
+		BandSound(SND_PULL[math.random(#SND_PULL)], 0.6, math.random(92, 100))
+		timer.Simple(0.18, function() BandSound(SND_SNIP[math.random(#SND_SNIP)], 0.5, math.random(96, 104)) end)
 		net.Start("BandageMinigameComplete")
 		net.WriteEntity(self)
 		net.WriteInt(self.MinigameAttackType, 3)
