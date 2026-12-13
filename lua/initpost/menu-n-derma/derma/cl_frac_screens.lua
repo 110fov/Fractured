@@ -144,7 +144,7 @@ function hg.FracScreen(opts)
             MainMenu = vgui.Create("ZMainMenu") -- switches back to the main menu track
             MainMenu:MakePopup()
         elseif UI and UI.Music then
-            UI.Music.Stop()
+            (UI.Music.ResetAll or UI.Music.Stop)()
         end
     end
 

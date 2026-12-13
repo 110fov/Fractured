@@ -572,6 +572,16 @@ function hg.BuildFracAppearance(scr)
 			local per = math.max(2, math.floor((pw - U(48)) / U(112)))
 			local size = math.floor((pw - U(48) - U(8) * (per - 1)) / per)
 			table.insert(opts, 1, "none")
+			-- the 3D previews are built a couple per frame instead of all at once:
+			-- loading every model in one frame is what froze the game
+			local pending = {}
+			grid.Think = function()
+				for _ = 1, 2 do
+					local job = table.remove(pending, 1)
+					if not job then break end
+					if IsValid(job.cell) then job.build() end
+				end
+			end
 			for _, key in ipairs(opts) do
 				local data = hg.Accessories[key]
 				local cell = grid:Add("DButton")
@@ -581,7 +591,10 @@ function hg.BuildFracAppearance(scr)
 				cell.hov = 0
 				local sel = function() return s.get() == key or (orig == key) end
 				if data and data.model then
+					pending[#pending + 1] = { cell = cell, build = function()
 					local mp = vgui.Create("DModelPanel", cell)
+					mp:SetAlpha(0)
+					mp:AlphaTo(255, 0.2, 0)
 					mp:Dock(FILL)
 					mp:DockMargin(3, 3, 3, U(20))
 					mp:SetModel(data.model)
@@ -602,6 +615,7 @@ function hg.BuildFracAppearance(scr)
 						end
 					end
 					function mp:PostDrawModel() render.SetColorModulation(1, 1, 1) end
+					end }
 				end
 				cell.Paint = function(self, w, h)
 					self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)

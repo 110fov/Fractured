@@ -407,7 +407,7 @@ local function OpenPanel()
 	local frame = vgui.Create("SkeetForm")
 	Panel = frame
 	frame.Title = "abuse"
-	frame:SetSize(780, math.min(660, ScrH() - 40))
+	frame:SetSize(780, math.min(850, ScrH() - 40))
 	frame:Center()
 	frame:MakePopup()
 	frame:SetKeyboardInputEnabled(true)
@@ -431,6 +431,8 @@ local function OpenPanel()
 		{"God mode", "god", function() return me:HasGodMode() end},
 		{"Noclip", "noclip", function() return me:GetMoveType() == MOVETYPE_NOCLIP end},
 		{"Invisible", "invisible", function() return me:GetNoDraw() end},
+		{"Infinite ammo", "infammo", function() return me:GetNWBool("zc_infammo", false) end},
+		{"No fall damage", "nofall", function() return me:GetNWBool("zc_nofall", false) end},
 	}
 	for _, def in ipairs(checks) do
 		local cb = left:Add("SkeetCheckbox")
@@ -441,15 +443,27 @@ local function OpenPanel()
 		cb.OnToggle = function() Send("self", def[2]) end
 	end
 
-	local speed = left:Add("SkeetSlider")
-	speed.Title = "Speed"
-	speed.Min, speed.Max, speed.Value, speed.Decimals, speed.Suffix = 0.25, 5, 1, 2, "x"
-	speed:Dock(TOP)
-	speed:DockMargin(-10, 10, -10, 6)
-	speed.OnRelease = function(s, v) Send("self", "speed", nil, v) end
+	local function SelfSlider(title, action, min, max, value, decimals, suffix, top)
+		local s = left:Add("SkeetSlider")
+		s.Title = title
+		s.Min, s.Max, s.Value, s.Decimals, s.Suffix = min, max, value, decimals, suffix
+		s:Dock(TOP)
+		s:DockMargin(-10, top or 2, -10, 2)
+		s.OnRelease = function(_, v) Send("self", action, nil, v) end
+		return s
+	end
+	SelfSlider("Speed", "speed", 0.25, 5, 1, 2, "x", 10)
+	SelfSlider("Gravity", "gravity", 0.1, 2, 1, 2, "x")
+	SelfSlider("Jump power", "jump", 0, 1000, me:GetJumpPower(), 0, "")
+	SelfSlider("Size", "scale", 0.3, 3, me:GetModelScale(), 2, "x")
 
 	ButtonGrid(left, 1, {
 		{"Heal myself", function() Send("self", "heal") end},
+		{"Respawn myself", function() Send("self", "respawn") end},
+		{"Teleport to aim", function() Send("self", "tpaim") end},
+		{"Refill ammo", function() Send("self", "ammo") end},
+		{"Strip myself", function() Send("self", "strip") end},
+		{"Reset myself", function() Send("self", "reset") end},
 	})
 
 	local giveSelf = left:Add("SkeetEntry")
@@ -489,7 +503,7 @@ local function OpenPanel()
 	local act = right:Add("SkeetGroupBox")
 	act.Title = "Selected player"
 	act:Dock(TOP)
-	act:SetTall(250)
+	act:SetTall(332)
 
 	local nameLine = act:Add("DLabel")
 	nameLine:Dock(TOP)
@@ -501,12 +515,16 @@ local function OpenPanel()
 	end
 
 	local function T(action) return function() if IsValid(selected) then Send("target", action, selected) end end end
-	local _, targetButtons = ButtonGrid(act, 2, {
-		{"Heal", T("heal")}, {"Slay", T("slay")},
-		{"Ragdoll", T("ragdoll")}, {"Freeze", T("freeze")},
-		{"Bring", T("bring")}, {"Goto", T("goto")},
-		{"Ignite", T("ignite")}, {"Launch", T("launch")},
-		{"Strip weapons", T("strip")}, {"Respawn", T("respawn")},
+	local _, targetButtons = ButtonGrid(act, 3, {
+		{"Heal", T("heal")}, {"Slay", T("slay")}, {"Respawn", T("respawn")},
+		{"Ragdoll", T("ragdoll")}, {"Freeze", T("freeze")}, {"Slap", T("slap")},
+		{"Bring", T("bring")}, {"Goto", T("goto")}, {"Send to aim", T("tpaim")},
+		{"Swap places", T("swap")}, {"Ignite", T("ignite")}, {"Launch", T("launch")},
+		{"Explode", T("explode")}, {"Rocket", T("rocket")}, {"Blind", T("blind")},
+		{"Strip weapons", T("strip")}, {"Refill ammo", T("ammo")}, {"God", T("god")},
+		{"Invisible", T("invisible")}, {"Shrink", T("shrink")}, {"Grow", T("grow")},
+		{"Mute voice", T("mute")}, {"Gag chat", T("gag")}, {"Kick", T("kick")},
+		{"Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, "copied " .. selected:SteamID()) end end},
 	})
 	for _, b in ipairs(targetButtons) do
 		local think = b.Think
@@ -535,7 +553,7 @@ local function OpenPanel()
 	local body = right:Add("SkeetGroupBox")
 	body.Title = "Body"
 	body:Dock(TOP)
-	body:SetTall(178)
+	body:SetTall(204)
 	body:DockMargin(0, 8, 0, 0)
 
 	local limb = "rarm"
@@ -555,6 +573,8 @@ local function OpenPanel()
 		{"Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end},
 		{"Break spine", T("spine")}, {"Concuss", T("concuss")},
 		{"Lobotomize", T("lobotomize")}, {"Knock out", T("knockout")}, {"Fix body", T("fixbody")},
+		{"Break all limbs", T("breakall")}, {"Cause pain", T("pain")}, {"Drain blood", T("drainblood")},
+		{"Make drunk", T("drunk")}, {"Shock", T("shock")}, {"Wake up", T("wakeup")},
 	})
 	for _, b in ipairs(bodyButtons) do
 		b.Think = function(s) s.ButtonEnabled = IsValid(selected) end
@@ -565,11 +585,19 @@ local function OpenPanel()
 	round:Dock(FILL)
 	round:DockMargin(0, 8, 0, 0)
 
-	ButtonGrid(round, 2, {
+	ButtonGrid(round, 3, {
 		{"End round", function() Send("round", "endround") end},
 		{"Respawn dead", function() Send("round", "respawnall") end},
 		{"Heal everyone", function() Send("round", "healall") end},
 		{"Clean up map", function() Send("round", "cleanup") end},
+		{"Clear decals", function() Send("round", "decals") end},
+		{"Bring everyone", function() Send("round", "bringall") end},
+		{"Freeze all", function() Send("round", "freezeall") end},
+		{"Unfreeze all", function() Send("round", "unfreezeall") end},
+		{"Strip everyone", function() Send("round", "stripall") end},
+		{"Kill everyone", function() Send("round", "killall") end},
+		{"Unmute all", function() Send("round", "unmuteall") end},
+		{"Restart map", function() Send("round", "restartmap") end},
 	})
 
 	local nextRow = round:Add("DPanel")
@@ -609,6 +637,29 @@ local function OpenPanel()
 	status:SetTextColor(skeet.TextOff)
 	status:SetText("now: ...   next: ...")
 	frame.ModeStatus = status
+
+	local ts = round:Add("SkeetSlider")
+	ts.Title = "Time scale"
+	ts.Min, ts.Max, ts.Value, ts.Decimals, ts.Suffix = 0.1, 2, game.GetTimeScale(), 2, "x"
+	ts:Dock(TOP)
+	ts:DockMargin(-10, 4, -10, 2)
+	ts.OnRelease = function(_, v) Send("round", "timescale", nil, v) end
+
+	local annRow = round:Add("DPanel")
+	annRow:Dock(TOP)
+	annRow:DockMargin(0, 4, 0, 0)
+	annRow:SetTall(22)
+	annRow.Paint = nil
+	local annEntry = annRow:Add("SkeetEntry")
+	annEntry:Dock(FILL)
+	annEntry:DockMargin(0, 1, 4, 1)
+	annEntry.Hint = "announcement"
+	local annBtn = Button(annRow, "Announce", function()
+		local text = string.Trim(annEntry:GetText())
+		if text ~= "" then Send("round", "announce", nil, text) annEntry:SetText("") end
+	end)
+	annBtn:Dock(RIGHT)
+	annBtn:SetWide(70)
 
 	net.Start("zc_abuse_modes")
 	net.SendToServer()

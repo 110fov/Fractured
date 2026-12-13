@@ -1520,7 +1520,7 @@ function PANEL:Return()
 		MainMenu = vgui.Create("ZMainMenu") -- switches the music back to the main menu track
 		MainMenu:MakePopup()
 	else
-		UI.Music.Stop()
+		UI.Music.ResetAll()
 	end
 end
 
@@ -1621,12 +1621,20 @@ function Music.Play(name)
 	if not name then return end
 
 	local c = Music.chans[name]
+	-- menu tracks never restart: coming back to a menu picks its song up where
+	-- it was (fading back in if it was still fading out). The round-end song is
+	-- not a menu and still starts from the top every round.
+	if name ~= "roundend" and c and IsValid(c.chan) and not c.restart then
+		if c.chan:GetState() ~= GMOD_CHANNEL_PLAYING then c.chan:Play() end
+		return
+	end
 	if c and IsValid(c.chan) then
 		if c.chan:GetState() == GMOD_CHANNEL_PLAYING and (c.vol or 0) > 0 then
 			-- still fading out from last time: let that finish on its own, start a fresh copy
 			Music.fading[#Music.fading + 1] = c
 			LoadTrack(name)
 		else
+			c.restart = nil
 			c.chan:SetTime(0)
 			c.vol = 0
 			c.chan:SetVolume(0)
@@ -1640,6 +1648,13 @@ end
 
 function Music.Stop()
 	Music.Play(nil)
+end
+
+-- The menus were left for real (back to the game): every song starts from the
+-- top next time. Moving between menus doesn't call this, so songs carry on.
+function Music.ResetAll()
+	for _, c in pairs(Music.chans) do c.restart = true end
+	Music.Stop()
 end
 
 ---------------------------------------------------------------------------
@@ -1708,6 +1723,16 @@ hook.Add("Think", "FracSettings_Music", function()
 		local ch = c.chan
 		if IsValid(ch) then
 			local on = Music.current == name
+			-- loop: some streams stop at the end even with looping on, so start
+			-- them again from the top
+			if on then
+				local len = ch:GetLength() or 0
+				local st = ch:GetState()
+				if st == GMOD_CHANNEL_STOPPED or (len > 0 and ch:GetTime() >= len - 0.05) then
+					ch:SetTime(0)
+					ch:Play()
+				end
+			end
 			local target = on and MusicTarget() or 0
 			local speed = on and (Music.FadeInFor[name] or Music.FadeIn) or Music.FadeOut
 			c.vol = math.Approach(c.vol or 0, target, dt * speed)

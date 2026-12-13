@@ -1992,7 +1992,7 @@ function hg.OpenLoadoutMenu(opts)
             MainMenu = vgui.Create("ZMainMenu") -- switches back to the main menu track
             MainMenu:MakePopup()
         elseif hg.settingsUI and hg.settingsUI.Music then
-            hg.settingsUI.Music.Stop()
+            (hg.settingsUI.Music.ResetAll or hg.settingsUI.Music.Stop)()
         end
     end
 

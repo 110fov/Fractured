@@ -60,6 +60,53 @@ local function SpotInFront(ply, dist)
 	return tr.HitPos
 end
 
+local function AimPoint(ply)
+	local tr = util.TraceLine({ start = ply:EyePos(), endpos = ply:EyePos() + ply:GetAimVector() * 8000, filter = ply })
+	return tr.HitPos + tr.HitNormal * 20
+end
+
+local function ToggleInvisible(t)
+	local on = not t:GetNoDraw()
+	t:SetNoDraw(on)
+	t:DrawShadow(not on)
+	local wep = t:GetActiveWeapon()
+	if IsValid(wep) then wep:SetNoDraw(on) end
+	return on
+end
+
+local function SetScale(t, s)
+	s = math.Clamp(s, 0.3, 3)
+	t:SetModelScale(s, 0.25)
+	t:SetViewOffset(Vector(0, 0, 64 * s))
+	t:SetViewOffsetDucked(Vector(0, 0, 28 * s))
+	t.zcScale = s
+end
+
+local function RefillAmmo(t)
+	for _, wep in ipairs(t:GetWeapons()) do
+		local ammo = wep:GetPrimaryAmmoType()
+		if ammo and ammo >= 0 then
+			t:GiveAmmo(math.max(wep:GetMaxClip1(), 30) * 4, ammo, true)
+			if wep:GetMaxClip1() > 0 then wep:SetClip1(wep:GetMaxClip1()) end
+		end
+	end
+end
+
+local function Strip(t)
+	t:StripWeapons()
+	t:Give("weapon_hands_sh")
+end
+
+local function Boom(pos, owner)
+	local ex = ents.Create("env_explosion")
+	if not IsValid(ex) then return end
+	ex:SetPos(pos)
+	ex:SetOwner(owner)
+	ex:SetKeyValue("iMagnitude", "180")
+	ex:Spawn()
+	ex:Fire("Explode", "", 0)
+end
+
 -- actions on the admin themselves
 local SELF = {
 	god = function(ply)
@@ -97,6 +144,58 @@ local SELF = {
 		end
 		ply:Give(arg)
 		return "gave themself " .. arg
+	end,
+	infammo = function(ply)
+		ply.zcInfAmmo = not ply.zcInfAmmo
+		ply:SetNWBool("zc_infammo", ply.zcInfAmmo)
+		return ply.zcInfAmmo and "turned on infinite ammo" or "turned off infinite ammo"
+	end,
+	nofall = function(ply)
+		ply.zcNoFall = not ply.zcNoFall
+		ply:SetNWBool("zc_nofall", ply.zcNoFall)
+		return ply.zcNoFall and "turned off their fall damage" or "turned their fall damage back on"
+	end,
+	gravity = function(ply, arg)
+		local g = math.Clamp(tonumber(arg) or 1, 0.1, 2)
+		ply:SetGravity(g)
+		return "set their gravity to x" .. math.Round(g, 2)
+	end,
+	jump = function(ply, arg)
+		local j = math.Clamp(tonumber(arg) or 200, 0, 1000)
+		ply:SetJumpPower(j)
+		return "set their jump power to " .. math.Round(j)
+	end,
+	scale = function(ply, arg)
+		SetScale(ply, tonumber(arg) or 1)
+		return "set their size to x" .. math.Round(ply.zcScale, 2)
+	end,
+	respawn = function(ply)
+		ply:Spawn()
+		return "respawned themself"
+	end,
+	tpaim = function(ply)
+		UnFake(ply)
+		ply:SetPos(AimPoint(ply))
+		return "teleported to where they were looking"
+	end,
+	ammo = function(ply)
+		RefillAmmo(ply)
+		return "refilled their ammo"
+	end,
+	strip = function(ply)
+		Strip(ply)
+		return "stripped themself"
+	end,
+	reset = function(ply)
+		ply:SetLaggedMovementValue(1)
+		ply:SetGravity(1)
+		ply:SetJumpPower(200)
+		SetScale(ply, 1)
+		if ply:GetNoDraw() then ToggleInvisible(ply) end
+		ply.zcInfAmmo, ply.zcNoFall = nil, nil
+		ply:SetNWBool("zc_infammo", false)
+		ply:SetNWBool("zc_nofall", false)
+		return "reset their speed, gravity, jump, size and toggles"
 	end,
 }
 
@@ -240,6 +339,125 @@ local TARGET = {
 		t:Give(arg)
 		return "gave " .. t:Nick() .. " " .. arg
 	end,
+
+	-- more ----------------------------------------------------------------------
+	slap = function(ply, t)
+		UnFake(t)
+		t:SetVelocity(Vector(math.Rand(-350, 350), math.Rand(-350, 350), math.Rand(200, 350)))
+		t:ViewPunch(Angle(math.Rand(-20, 20), math.Rand(-30, 30), math.Rand(-20, 20)))
+		t:EmitSound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", 75, math.random(95, 110))
+		return "slapped " .. t:Nick()
+	end,
+	tpaim = function(ply, t)
+		UnFake(t)
+		t:SetPos(AimPoint(ply))
+		return "sent " .. t:Nick() .. " to where they were looking"
+	end,
+	swap = function(ply, t)
+		if t == ply then return end
+		UnFake(ply) UnFake(t)
+		local a, b = ply:GetPos(), t:GetPos()
+		ply:SetPos(b) t:SetPos(a)
+		return "swapped places with " .. t:Nick()
+	end,
+	explode = function(ply, t)
+		Boom(t:GetPos() + Vector(0, 0, 20), ply)
+		if t:Alive() then t:Kill() end
+		return "exploded " .. t:Nick()
+	end,
+	rocket = function(ply, t)
+		if not t:Alive() then return end
+		UnFake(t)
+		t:SetVelocity(Vector(0, 0, 1800))
+		t:Ignite(3)
+		t:EmitSound("weapons/rpg/rocketfire1.wav", 90)
+		timer.Simple(1.3, function()
+			if not IsValid(t) then return end
+			Boom(t:GetPos(), ply)
+			if t:Alive() then t:Kill() end
+		end)
+		return "turned " .. t:Nick() .. " into a rocket"
+	end,
+	blind = function(ply, t)
+		t:ScreenFade(SCREENFADE.IN, color_black, 2, 6)
+		return "blinded " .. t:Nick()
+	end,
+	ammo = function(ply, t)
+		RefillAmmo(t)
+		return "refilled " .. t:Nick() .. "'s ammo"
+	end,
+	god = function(ply, t)
+		if t:HasGodMode() then t:GodDisable() else t:GodEnable() end
+		return (t:HasGodMode() and "gave god mode to " or "took god mode from ") .. t:Nick()
+	end,
+	invisible = function(ply, t)
+		return (ToggleInvisible(t) and "made " .. t:Nick() .. " invisible" or "made " .. t:Nick() .. " visible")
+	end,
+	shrink = function(ply, t)
+		SetScale(t, (t.zcScale or 1) < 1 and 1 or 0.5)
+		return "set " .. t:Nick() .. "'s size to x" .. t.zcScale
+	end,
+	grow = function(ply, t)
+		SetScale(t, (t.zcScale or 1) > 1 and 1 or 1.8)
+		return "set " .. t:Nick() .. "'s size to x" .. t.zcScale
+	end,
+	mute = function(ply, t)
+		t.zcAbuseMuted = not t.zcAbuseMuted
+		return (t.zcAbuseMuted and "muted " or "unmuted ") .. t:Nick()
+	end,
+	gag = function(ply, t)
+		t.zcAbuseGagged = not t.zcAbuseGagged
+		return (t.zcAbuseGagged and "gagged " or "ungagged ") .. t:Nick()
+	end,
+	kick = function(ply, t)
+		if t == ply then return end
+		local name = t:Nick()
+		t:Kick("Kicked by an admin")
+		return "kicked " .. name
+	end,
+	breakall = function(ply, t)
+		local org = OrgOf(t)
+		local list = org and hg.organism.input_list
+		if not list then return end
+		for limb in pairs(LIMB_NAMES) do
+			if not org[limb .. "amputated"] and list[limb .. "up"] then pcall(list[limb .. "up"], org, 0, 1, DamageInfo()) end
+		end
+		return "broke all of " .. t:Nick() .. "'s limbs"
+	end,
+	pain = function(ply, t)
+		local org = OrgOf(t)
+		if not org then return end
+		org.painadd = (org.painadd or 0) + 60
+		return "put " .. t:Nick() .. " in pain"
+	end,
+	drainblood = function(ply, t)
+		local org = OrgOf(t)
+		if not org or not org.blood then return end
+		org.blood = math.max(org.blood - 1500, 1500)
+		return "drained " .. t:Nick() .. "'s blood (" .. math.Round(org.blood) .. ")"
+	end,
+	drunk = function(ply, t)
+		local org = OrgOf(t)
+		if not org then return end
+		org.disorientation = math.max(tonumber(org.disorientation) or 0, 15)
+		return "made " .. t:Nick() .. " drunk"
+	end,
+	shock = function(ply, t)
+		local org = OrgOf(t)
+		if not org then return end
+		org.shock = (tonumber(org.shock) or 0) + 60
+		return "put " .. t:Nick() .. " into shock"
+	end,
+	wakeup = function(ply, t)
+		local org = OrgOf(t)
+		if not org then return end
+		org.disorientation = 0
+		org.consciousness = 1
+		org.shock = 0
+		org.painadd = 0
+		UnFake(t)
+		return "woke " .. t:Nick() .. " up"
+	end,
 }
 
 -- The round system picks the round after next while a round starts (from its random list or the
@@ -319,7 +537,82 @@ local ROUND = {
 		game.CleanUpMap()
 		return "cleaned up the map"
 	end,
+	decals = function(ply)
+		for _, t in player.Iterator() do t:ConCommand("r_cleardecals") end
+		return "cleared decals"
+	end,
+	bringall = function(ply)
+		local i = 0
+		for _, t in player.Iterator() do
+			if t ~= ply and t:Alive() then
+				i = i + 1
+				UnFake(t)
+				local ang = i * 0.9
+				t:SetPos(ply:GetPos() + Vector(math.cos(ang), math.sin(ang), 0) * (60 + i * 6))
+			end
+		end
+		return "brought everyone"
+	end,
+	freezeall = function(ply)
+		for _, t in player.Iterator() do if t ~= ply then t:Freeze(true) end end
+		return "froze everyone"
+	end,
+	unfreezeall = function(ply)
+		for _, t in player.Iterator() do t:Freeze(false) end
+		return "unfroze everyone"
+	end,
+	stripall = function(ply)
+		for _, t in player.Iterator() do if t ~= ply and t:Alive() then Strip(t) end end
+		return "stripped everyone"
+	end,
+	killall = function(ply)
+		for _, t in player.Iterator() do if t ~= ply and t:Alive() then t:Kill() end end
+		return "killed everyone"
+	end,
+	unmuteall = function(ply)
+		for _, t in player.Iterator() do t.zcAbuseMuted, t.zcAbuseGagged = nil, nil end
+		return "unmuted and ungagged everyone"
+	end,
+	restartmap = function(ply)
+		timer.Simple(1, function() RunConsoleCommand("changelevel", game.GetMap()) end)
+		PrintMessage(HUD_PRINTTALK, "[abuse] restarting the map...")
+		return "restarted the map"
+	end,
+	timescale = function(ply, arg)
+		local s = math.Clamp(tonumber(arg) or 1, 0.1, 2)
+		game.SetTimeScale(s)
+		return "set the time scale to x" .. math.Round(s, 2)
+	end,
+	announce = function(ply, arg)
+		arg = string.sub(string.Trim(arg or ""), 1, 200)
+		if arg == "" then return end
+		PrintMessage(HUD_PRINTCENTER, arg)
+		PrintMessage(HUD_PRINTTALK, "[Announcement] " .. arg)
+		return "announced: " .. arg
+	end,
 }
+
+-- toggles that need hooks ---------------------------------------------------------
+timer.Create("zc_abuse_infammo", 0.25, 0, function()
+	for _, t in player.Iterator() do
+		if t.zcInfAmmo and t:Alive() then
+			local wep = t:GetActiveWeapon()
+			if IsValid(wep) and wep:GetMaxClip1() > 0 and wep:Clip1() < wep:GetMaxClip1() then wep:SetClip1(wep:GetMaxClip1()) end
+		end
+	end
+end)
+hook.Add("GetFallDamage", "zc_abuse_nofall", function(t)
+	if t.zcNoFall then return 0 end
+end)
+hook.Add("EntityTakeDamage", "zc_abuse_nofall", function(t, dmg)
+	if t:IsPlayer() and t.zcNoFall and dmg:IsFallDamage() then return true end
+end)
+hook.Add("PlayerCanHearPlayersVoice", "zc_abuse_mute", function(listener, talker)
+	if talker.zcAbuseMuted then return false, false end
+end)
+hook.Add("PlayerSay", "zc_abuse_gag", function(t)
+	if t.zcAbuseGagged then return "" end
+end)
 
 net.Receive("zc_abuse_action", function(len, ply)
 	if not HasAccess(ply) then return end

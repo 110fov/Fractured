@@ -243,6 +243,14 @@ hook.Add("Think", "Fake", function()
 			continue
 		end
 
+		if hg.WoundClutchLog and IsValid(ply) and (ply.hgWCLoopLogT or 0) < CurTime() then
+			ply.hgWCLoopLogT = CurTime() + 5
+			local o = ply.organism
+			hg.WoundClutchLog(string.format("[fakeloop] %s faked, otrub=%s wounds=%d arterial=%d stun=%.1f",
+				ply:Nick(), tostring(o and o.otrub), #(o and o.wounds or {}), #(o and o.arterialwounds or {}),
+				o and o.stun and (o.stun - CurTime()) or 0))
+		end
+
 		local torso = ragdoll:LookupBone("ValveBiped.Bip01_Spine4")
 		if torso then
 			local torsopos, ang = ragdoll:GetBonePosition(torso)
@@ -1373,6 +1381,7 @@ hook.Add("Think", "Fake", function()
 			if not ok and (hg.WoundClutchErrT or 0) < CurTime() then
 				hg.WoundClutchErrT = CurTime() + 5
 				ErrorNoHalt("[WoundClutch] " .. tostring(err) .. "\n")
+				if hg.WoundClutchLog then hg.WoundClutchLog("[woundclutch] ERROR: " .. tostring(err)) end
 			end
 		end
 	end

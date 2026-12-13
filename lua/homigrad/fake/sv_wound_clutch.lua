@@ -20,16 +20,39 @@ local cvDebug = ConVarExists("hg_woundclutch_debug") and GetConVar("hg_woundclut
 	or CreateConVar("hg_woundclutch_debug", "0", FCVAR_ARCHIVE,
 		"Print why wound clutching is or is not running", 0, 1)
 
+-- hg_woundclutch_log 1 (default): the same messages are also appended to
+-- garrysmod/data/zc_woundclutch_log.txt, so a test session can be read back
+-- without the console. Throttled and size-capped.
+local cvLog = ConVarExists("hg_woundclutch_log") and GetConVar("hg_woundclutch_log")
+	or CreateConVar("hg_woundclutch_log", "1", FCVAR_ARCHIVE,
+		"Write wound clutch decisions to data/zc_woundclutch_log.txt", 0, 1)
+local LOG_FILE = "zc_woundclutch_log.txt"
+local LOG_MAX = 400000
+
+local function LogLine(line)
+	if not cvLog:GetBool() then return end
+	if (file.Size(LOG_FILE, "DATA") or 0) > LOG_MAX then
+		file.Write(LOG_FILE, "[log restarted: size cap]\n")
+	end
+	file.Append(LOG_FILE, os.date("%H:%M:%S") .. string.format(" %.2f ", CurTime()) .. line .. "\n")
+end
+hg.WoundClutchLog = LogLine
+
 function hg.WoundClutchDebug(ply, msg, force)
-	if not cvDebug:GetBool() or not IsValid(ply) then return end
+	if not IsValid(ply) then return end
+	if not cvDebug:GetBool() and not cvLog:GetBool() then return end
 	local now = CurTime()
 	ply.hgWCDebugT = ply.hgWCDebugT or {}
 	if not force and ply.hgWCDebugLast == msg and (ply.hgWCDebugT[msg] or 0) > now then return end
-	ply.hgWCDebugT[msg] = now + 1
+	ply.hgWCDebugT[msg] = now + 2
 	ply.hgWCDebugLast = msg
-	print(string.format("[woundclutch] %s: %s", ply:Nick(), msg))
+	local line = string.format("[woundclutch] %s: %s", ply:Nick(), msg)
+	if cvDebug:GetBool() then print(line) end
+	LogLine(line)
 end
 local Debug = hg.WoundClutchDebug
+
+LogLine("[woundclutch] module loaded, version " .. hg.WoundClutchVersion)
 
 --\\ v9: Artagdoll-style grab.
 -- Artagdoll's woundgrab pulls the hand onto the wound with an elastic
@@ -1038,6 +1061,14 @@ function hg.WoundClutch(rag, ply)
 			rag[fingerKey] = 0.3
 			if now >= h.checkUntil then h.phase = nil end
 		end
+	end
+
+	if (ply.hgWCStatusT or 0) < CurTime() then
+		ply.hgWCStatusT = CurTime() + 3
+		local hL, hR = state.hands.L, state.hands.R
+		Debug(ply, string.format("status: %d wound(s), L=%s R=%s, body speed %.0f, power %.2f",
+			#list, hL and tostring(hL.phase) or "-", hR and tostring(hR.phase) or "-",
+			mainVel, rag.power or 1), true)
 	end
 
 	if not anyHeld then

@@ -769,7 +769,7 @@ function hg.OpenSkillsMenu(opts)
 			MainMenu = vgui.Create("ZMainMenu")
 			MainMenu:MakePopup()
 		elseif UI and UI.Music then
-			UI.Music.Stop()
+			(UI.Music.ResetAll or UI.Music.Stop)()
 		end
 	end
 	frame.OnKeyCodePressed = function(self, key)
