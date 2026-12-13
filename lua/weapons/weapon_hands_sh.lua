@@ -1252,6 +1252,7 @@ function SWEP:ApplyForce()
 					end
 					local builder = hg.occs and hg.occs.BuilderThrowMul(ply) or 1
 					throwForce = throwForce * builder
+					if hg.BrawlerMul then throwForce = throwForce * hg.BrawlerMul(ply, "throw") end
 					phys:ApplyForceCenter(ply:GetAimVector() * throwForce)
 					-- Removed body impact sound for throwing
 					
@@ -1338,6 +1339,7 @@ function SWEP:ApplyForce()
 				end
 				local builder = hg.occs and hg.occs.BuilderThrowMul(ply) or 1
 				superThrowForce = superThrowForce * builder
+				if hg.BrawlerMul then superThrowForce = superThrowForce * hg.BrawlerMul(ply, "throw") end
 				phys:ApplyForceCenter(ply:GetAimVector() * superThrowForce)
 				-- Removed body impact sound for throwing
 				
@@ -2257,6 +2259,7 @@ function SWEP:ShoveAttack()
                         pushForce = math.min(pushForce, 300) -- keep shove low; Bart can't knock down by push
                     end
                     if pushForce < 500 then pushForce = 500 end -- match ragdoll trigger speed
+                    if hg.BrawlerMul then pushForce = pushForce * hg.BrawlerMul(owner, "push") end
                     pushVel = PushVec * pushForce
                     Ent:SetVelocity(pushVel)
                     Ent.PreRagdollVelocity = pushVel -- for any delayed ragdoll

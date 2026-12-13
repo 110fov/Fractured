@@ -342,7 +342,7 @@ end
 		local viewer = GetViewEntity()
 		local viewerIsOther = IsValid(viewer) and viewer ~= ply
 		local thirdPersonView = hg_thirdperson:GetBool() or hg_gopro:GetBool() or viewerIsOther
-		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !(hg_firstperson_death:GetBool() and follow == ent)) and vector_full or vector_small
+		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
 		-- Previously the first-person hide scale stayed on the head bone and
 		-- was re-applied every frame, leaving an invisible head on the ragdoll.
@@ -360,7 +360,7 @@ end
 					-- Bots sometimes retained a stale collapsed head scale from a
 					-- previous fake/spectate pass; living bots should have a head.
 					mat:SetScale(Vector(1, 1, 1))
-				elseif (!hg_thirdperson:GetBool() and !hg_gopro:GetBool() and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or (hg_firstperson_death:GetBool() and follow == ent) then
+				elseif (!hg_thirdperson:GetBool() and !hg_gopro:GetBool() and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
 					mat:SetScale(wawanted)
 				end
 			end

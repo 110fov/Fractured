@@ -7,15 +7,25 @@ if not util or not util.Decal then return end
 
 local oldDecal = util.Decal
 local oldDecalEx = util.DecalEx
+
 local badNames = {
 	impact = true,
 	bullet = true,
 	shot = true,
 	flesh = true,
+	-- Blood decals on a player/ragdoll model can hit the model-decal path and
+	-- crash the engine on some models. Keep blood on the world; the wound,
+	-- particles and pool still render on the body.
+	blood = true,
+	arterial = true,
 }
 
 local function IsBody(ent)
 	return IsValid(ent) and (ent:IsPlayer() or ent:IsRagdoll() or ent.organism)
+end
+
+local function IsLivingPlayer(ent)
+	return IsValid(ent) and ent:IsPlayer() and ent:Alive()
 end
 
 function util.Decal(name, startPos, endPos, filter)
@@ -36,7 +46,22 @@ function util.Decal(name, startPos, endPos, filter)
 				filter = filter,
 				mask = MASK_SHOT,
 			})
+
+			local blood = string.find(lower, "blood", 1, true) ~= nil
+				or string.find(lower, "arterial", 1, true) ~= nil
+
+			-- Do not stamp bullet/impact decals on top of a ZCBlood pool.
+			if CLIENT and not blood and ZCBlood and ZCBlood.IsInPool
+				and isvector(startPos) and isvector(endPos) then
+				if ZCBlood.IsInPool((startPos + endPos) * 0.5) then return end
+			end
+
+			-- util.Decal is the lightmapped world path and must never land on a body.
 			if IsBody(tr.Entity) then
+				return
+			elseif blood and IsValid(tr.Entity) and not tr.Entity:IsWorld() then
+				-- Never put a lightmapped world-decal material on a prop/gib
+				-- model. The engine's model-decal path can crash on these.
 				return
 			end
 		end
@@ -50,6 +75,20 @@ end
 if oldDecalEx then
 	function util.DecalEx(material, ent, origin, normal, ...)
 		if IsBody(ent) then return end
+
+		if IsValid(ent) and not ent:IsWorld() then
+			local matName = material
+			if material and material.GetName then
+				matName = material:GetName()
+			end
+			if isstring(matName) then
+				local lower = string.lower(matName)
+				if string.find(lower, "blood", 1, true) or string.find(lower, "arterial", 1, true) then
+					return
+				end
+			end
+		end
+
 		return oldDecalEx(material, ent, origin, normal, ...)
 	end
 end

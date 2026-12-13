@@ -669,6 +669,34 @@ local function TraceEntryHitGroup(target, pos, dir)
 end
 hg.TraceEntryHitGroup = TraceEntryHitGroup
 
+-- A visible head hit must never be routed to a limb. Some custom models ship
+-- mislabeled hitboxes, and a fake ragdoll's physics bones can drift, which
+-- previously made a headshot resolve as a left-leg hit. If the impact point is
+-- clearly closest to the head bone, force the head group.
+local function IsClearHeadHit(target, pos)
+	if not IsValid(target) or not pos then return false end
+	local head = target.LookupBone and target:LookupBone("ValveBiped.Bip01_Head1")
+	if not head or head < 0 then return false end
+	local hp = target:GetBonePosition(head)
+	if not hp then return false end
+	local hd = pos:DistToSqr(hp)
+	if hd > 12 * 12 then return false end
+	for _, name in ipairs({
+		"ValveBiped.Bip01_Spine4", "ValveBiped.Bip01_Spine2",
+		"ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_R_Thigh",
+		"ValveBiped.Bip01_L_Calf", "ValveBiped.Bip01_R_Calf",
+		"ValveBiped.Bip01_L_UpperArm", "ValveBiped.Bip01_R_UpperArm",
+	}) do
+		local b = target:LookupBone(name)
+		if b and b >= 0 then
+			local bp = target:GetBonePosition(b)
+			if bp and pos:DistToSqr(bp) < hd then return false end
+		end
+	end
+	return true
+end
+hg.IsClearHeadHit = IsClearHeadHit
+
 local net, math, hg, IsValid = net, math, hg, IsValid
 
 -- A carotid wound already emits its own persistent arterial stream on the
@@ -1092,6 +1120,12 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		or bonetohitgroup[bonename]
 		or TraceEntryHitGroup(ent, dmgPosRaw, dirCool)
 		or 0
+	-- A head hit with a mislabeled hitbox (or a drifted fake-ragdoll physics
+	-- bone) must not be treated as a leg/arm hit. That made headshots trigger
+	-- the left-leg knockdown/artery reaction.
+	if hitgroup ~= HITGROUP_HEAD and IsClearHeadHit(ent, dmgPosRaw) then
+		hitgroup = HITGROUP_HEAD
+	end
 	--print(dmg_before, 1)
 	--if ent:IsRagdoll() then
 		if RagdollForceBoneMul[hitgroup] then len = len * RagdollForceBoneMul[hitgroup] end
@@ -1134,22 +1168,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			if squirtDir:LengthSqr() < 0.0001 then squirtDir = ent:GetForward() end
 			ent.hgLastBulletHeadSquirt = CurTime() + 0.01
 
-			-- If this same hit opened the carotid, the arterial wound loop is
-			-- already the one stream; do not add a second headshot stream.
-			local hasHeadArtery = HasCarotidWound(ent.organism) or HasCarotidWound(org)
-			if not hasHeadArtery then
-				net.Start("bloodsquirt")
-					net.WriteEntity(ent)
-					net.WriteString("ValveBiped.Bip01_Head1")
-					net.WriteMatrix(headMat)
-					net.WriteVector(dmgPos + squirtDir * 2)
-					net.WriteVector(-squirtDir * 2)
-				net.Broadcast()
-			end
-
-			-- The cloud is independent of the arterial stream. Headshot clouds
-			-- were disappearing whenever the carotid happened to open on the
-			-- same bullet; always give the impact a small red burst.
+			-- Head arterial streams/squirts are disabled. Keep only the impact
+			-- cloud so headshots still read as a hit without the permanent
+			-- arterial column (and its particle/decal cost).
 			net.Start("hg_bloodimpact")
 				net.WriteVector(dmgPos)
 				net.WriteVector(-squirtDir * 0.8 + Vector(0, 0, 0.6))
@@ -1487,20 +1508,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 					if sqBoneName and sqMat then
 						squirtEnt.bloodsquirted = true
 
-						-- If the carotid is already open, its arterial loop is
-						-- the one stream for an intact head; the amputation
-						-- fountains remain the two-stream case.
-						local hasHeadArtery = HasCarotidWound(squirtEnt.organism) or HasCarotidWound(org)
-						if not hasHeadArtery then
-							net.Start("bloodsquirt")
-								net.WriteEntity(squirtEnt)
-								net.WriteString(sqBoneName)
-								net.WriteMatrix(sqMat)
-								net.WriteVector(dmgPos + dirCool * 2)
-								net.WriteVector(-dirCool * 2)
-							net.Broadcast()
-						end
-
+						-- Head arterial squirt disabled; the impact cloud and
+						-- the opened-skull state are still set below.
 						squirtEnt.hgHeadClouded = true
 						local sOrg = squirtEnt.organism or org
 						if sOrg then sOrg.headOpened = true end
@@ -2191,6 +2200,14 @@ hook.Add("Ragdoll Collide", "organism", function(ragdoll, data)
 	if data.DeltaTime < 0.25 then return end
 	if not ragdoll:IsRagdoll() then return end
 	if data.HitEntity:IsPlayerHolding() then return end
+
+	-- A decapitation throws a dozen chunks into the same body in one tick.
+	-- Each collision used to run the full damage/hook chain, which spiked the
+	-- server and produced the collision Lua errors. 20 Hz per body is plenty.
+	local now = CurTime()
+	if (ragdoll.hgVelDamageNext or 0) > now then return end
+	ragdoll.hgVelDamageNext = now + 0.05
+
 	velocityDamage(ragdoll, data)
 	--if data.Speed < 250 then return end
 	--if data.HitEntity:IsPlayer() then hg.Fake(data.HitEntity) end

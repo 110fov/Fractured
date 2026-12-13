@@ -1,0 +1,835 @@
+-- Death, seen through your own eyes.
+--
+--   impact    a hard flash, the image splits into colour and a hairline
+--             fracture runs across your vision (the glass refracts the world)
+--   fading    colour drains out, everything smears, ears ring, the heart
+--             slows and the edges of sight start closing in
+--   light     a bright light shoots out of the crack's impact point along
+--             the fracture lines and floods the screen white
+--   gone      the white fades to black. your character's name, how long they lasted
+--   after     the view comes back through the dead eyes: grey, dim, the
+--             crack still faintly there, until you spectate or respawn
+--
+-- You're always kept in first person while dead (hg.ForceFirstPersonDeath is
+-- read by fake/cl_fake.lua, fake/sh_render.lua and new_appearance/cl_init.lua).
+-- hg_death_shatter 0 turns the sequence off.
+
+local cvar = CreateClientConVar("hg_death_shatter", "1", true, false, "Cinematic death sequence", 0, 1)
+
+hg.ForceFirstPersonDeath = true
+function hg.FirstPersonDead()
+	local lp = LocalPlayer()
+	return hg.ForceFirstPersonDeath and IsValid(lp) and not lp:Alive()
+end
+
+-- timeline (seconds after death)
+local T_LIGHT = 1.5     -- light starts breaking through the crack
+local T_FLOOD = 2.45    -- the light has filled the whole screen (white)
+local T_DARK = 3.5      -- white has faded to black
+local T_TEXT_IN = 4.0
+local T_STRIKE = 5.0    -- the name gets crossed out
+local STRIKE_DUR = 0.45
+local T_SCRAWL = 5.6    -- the verdict gets scribbled under it
+local SCRAWL_LETTER = 0.07 -- average seconds per letter (irregular)
+local T_TEXT_OUT = 7.9
+local T_BACK = 8.4      -- start coming back to the dead view
+local T_BACK_END = 9.8
+
+-- what gets scribbled under the crossed-out name (one picked per death)
+local VERDICTS = { "DECEASED", "TERMINATED", "FRACTURED" }
+local BEATS = { 0.25, 1.05 } -- the heart's last beats before the light
+
+local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+local function Smooth(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+
+local function Fonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	surface.CreateFont("FracDeath_Name", { font = face, size = math.floor(64 * ScrH() / 1080), weight = 500, antialias = true, extended = true })
+	surface.CreateFont("FracDeath_Sub", { font = face, size = math.floor(20 * ScrH() / 1080), weight = 400, antialias = true, extended = true })
+	-- hand-scrawled look (Ink Free ships with Windows 10/11; falls back to the default font elsewhere)
+	surface.CreateFont("FracDeath_Scrawl", { font = "Ink Free", size = math.floor(54 * ScrH() / 1080), weight = 700, antialias = true, extended = true })
+end
+Fonts()
+hook.Add("OnScreenSizeChanged", "FracDeath_Fonts", Fonts)
+
+local screenMat
+local function ScreenMat()
+	if not screenMat then
+		screenMat = CreateMaterial("FracDeathScreen2", "UnlitGeneric", {
+			["$basetexture"] = "_rt_FullFrameFB",
+			["$vertexcolor"] = 1,
+			["$vertexalpha"] = 1,
+			["$ignorez"] = 1,
+		})
+	end
+	return screenMat
+end
+
+local S -- the running sequence
+
+---------------------------------------------------------------------------
+-- the fracture: hairline cracks out of one impact point; the cells between
+-- them are drawn from the screen with a tiny offset so the glass refracts
+---------------------------------------------------------------------------
+local function BuildCrack()
+	local w, h = ScrW(), ScrH()
+	local cx = w * (0.5 + math.Rand(-0.16, 0.16))
+	local cy = h * (0.5 + math.Rand(-0.12, 0.1))
+	local diag = math.sqrt(w * w + h * h)
+
+	local spokes = math.random(9, 12)
+	local angs = {}
+	local base = math.Rand(0, math.pi * 2)
+	for i = 1, spokes do angs[i] = base + (i - 1) / spokes * math.pi * 2 + math.Rand(-0.22, 0.22) end
+	local radii = { h * 0.02, h * 0.07, h * 0.16, h * 0.3, diag }
+
+	local pts = {}
+	for j, r in ipairs(radii) do
+		pts[j] = {}
+		for i = 1, spokes do
+			local rr = j == #radii and r or r * math.Rand(0.75, 1.25)
+			local a = angs[i] + (j > 1 and j < #radii and math.Rand(-0.06, 0.06) or 0)
+			pts[j][i] = { x = cx + math.cos(a) * rr, y = cy + math.sin(a) * rr }
+		end
+	end
+
+	local cells = {}
+	local function Cell(poly, ring)
+		local sx, sy = 0, 0
+		for _, p in ipairs(poly) do sx, sy = sx + p.x, sy + p.y end
+		sx, sy = sx / #poly, sy / #poly
+		local dx, dy = sx - cx, sy - cy
+		local len = math.max(math.sqrt(dx * dx + dy * dy), 1)
+		cells[#cells + 1] = {
+			poly = poly, cx = sx, cy = sy,
+			ox = dx / len * h * math.Rand(0.002, 0.009) * (1.3 - ring / #radii),
+			oy = dy / len * h * math.Rand(0.002, 0.009) * (1.3 - ring / #radii),
+			rot = math.Rand(-0.005, 0.005),
+			shade = math.Rand(0.86, 1.06),
+			ring = ring,
+		}
+	end
+	for i = 1, spokes do
+		local n = i % spokes + 1
+		Cell({ { x = cx, y = cy }, pts[1][i], pts[1][n] }, 0)
+	end
+	for j = 1, #radii - 1 do
+		for i = 1, spokes do
+			local n = i % spokes + 1
+			Cell({ pts[j][i], pts[j][n], pts[j + 1][n], pts[j + 1][i] }, j)
+		end
+	end
+
+	-- crack lines: the spokes (long, jagged) and short arcs between them
+	local lines = {}
+	for i = 1, spokes do
+		local ln = { { x = cx, y = cy } }
+		for j = 1, #radii - 1 do ln[#ln + 1] = pts[j][i] end
+		-- the outer spoke runs out to a random length, not to the screen edge
+		local last = pts[#radii - 1][i]
+		local a = angs[i] + math.Rand(-0.1, 0.1)
+		local extra = h * math.Rand(0.05, 0.35)
+		ln[#ln + 1] = { x = last.x + math.cos(a) * extra, y = last.y + math.sin(a) * extra }
+		lines[#lines + 1] = { pts = ln, spoke = true, delay = math.Rand(0, 0.05) }
+	end
+	for j = 1, #radii - 2 do
+		for i = 1, spokes do
+			if math.random() < (j == 1 and 0.95 or 0.55) then
+				local n = i % spokes + 1
+				lines[#lines + 1] = { pts = { pts[j][i], pts[j][n] }, delay = 0.04 + j * 0.03 }
+			end
+		end
+	end
+	return { cx = cx, cy = cy, cells = cells, lines = lines, diag = diag }
+end
+
+local function Rot(x, y, cx, cy, c, s)
+	local dx, dy = x - cx, y - cy
+	return cx + dx * c - dy * s, cy + dx * s + dy * c
+end
+
+---------------------------------------------------------------------------
+-- start / stop
+---------------------------------------------------------------------------
+local function TimeLived()
+	local start = zb and zb.ROUND_START
+	if not start then return nil end
+	local sec = math.max(0, math.floor(CurTime() - start))
+	if sec <= 0 or sec > 3600 then return nil end
+	return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+end
+
+local function StopSounds()
+	if S and S.ring then S.ring:Stop() end
+end
+
+local function Start()
+	StopSounds()
+	if not cvar:GetBool() then S = nil return end
+	local lp = LocalPlayer()
+	local name = lp.GetPlayerName and lp:GetPlayerName() or ""
+	if name == "" then name = lp:Nick() end
+	S = {
+		start = RealTime(),
+		crack = BuildCrack(),
+		beatDone = {},
+		name = string.upper(name),
+		lived = TimeLived(),
+		verdict = VERDICTS[math.random(#VERDICTS)],
+		seed = math.random(1, 100000),
+	}
+	surface.PlaySound("physics/glass/glass_impact_bullet" .. math.random(1, 4) .. ".wav")
+	surface.PlaySound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav")
+	S.ring = CreateSound(lp, "tinnituslong.wav")
+	if S.ring then
+		S.ring:PlayEx(0, 100)
+		S.ring:ChangeVolume(0.55, 0.6)
+	end
+end
+
+hook.Add("Player_Death", "FracDeathShatter", function(ply)
+	if ply == LocalPlayer() then Start() end
+end)
+
+hook.Add("Player Spawn", "FracDeathShatter", function(ply)
+	if ply == LocalPlayer() then StopSounds() S = nil end
+end)
+
+-- the hit replay camera would pull you out of your own eyes
+local function WrapDeathCam()
+	local orig = hg.DeathCamAvailable
+	if not orig or hg.FracShatterWrapped then return end
+	hg.FracShatterWrapped = true
+	hg.DeathCamAvailable = function(ply)
+		if hg.ForceFirstPersonDeath then return false end
+		return orig(ply)
+	end
+end
+function hg.FracShatterActive()
+	return S ~= nil and RealTime() - S.start < T_BACK_END
+end
+WrapDeathCam()
+hook.Add("InitPostEntity", "FracDeathShatter_Cam", WrapDeathCam)
+
+-- how far into the sequence, or nil once you're alive again
+local function Age()
+	if not S then return end
+	local lp = LocalPlayer()
+	local t = RealTime() - S.start
+	-- alive again, or the camera has left your body (spectating): done
+	local leftBody = t > T_BACK and not IsValid(follow)
+	if (IsValid(lp) and lp:Alive() and t > 0.5) or leftBody then
+		StopSounds()
+		S = nil
+		return
+	end
+	return t
+end
+
+-- 0..1 pulse of the most recent heartbeat
+local function BeatPulse(t)
+	local p = 0
+	for i, b in ipairs(BEATS) do
+		local d = t - b
+		if d >= 0 and d < 0.6 then
+			local strength = 1 - (i - 1) * 0.2
+			p = math.max(p, (d < 0.08 and d / 0.08 or (1 - (d - 0.08) / 0.52)) * strength)
+		end
+	end
+	return p
+end
+
+hook.Add("Think", "FracDeathShatter_Sounds", function()
+	local t = Age()
+	if not t then return end
+	for i, b in ipairs(BEATS) do
+		if not S.beatDone[i] and t >= b then
+			S.beatDone[i] = true
+			surface.PlaySound("heartbeat/heartbeat_single.wav")
+		end
+	end
+	if not S.lightDone and t >= T_LIGHT then
+		S.lightDone = true
+		surface.PlaySound("ambient/energy/whiteflash.wav")
+	end
+	if S.ring and not S.ringFading and t > T_LIGHT then
+		S.ringFading = true
+		S.ring:ChangeVolume(0, 4)
+	end
+end)
+
+---------------------------------------------------------------------------
+-- the image: colour, smear, colour split, refraction
+---------------------------------------------------------------------------
+hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
+	local t = Age()
+	if not t then return end
+	local w, h = ScrW(), ScrH()
+	local back = Smooth((t - T_BACK) / (T_BACK_END - T_BACK))
+	local drain = Smooth(t / 2.6)
+
+	-- colour drains away; once you're looking out of the dead eyes it stays grey
+	local sat = Lerp(drain, 1, 0.04)
+	if t > T_BACK then sat = Lerp(back, 0.04, 0.16) end
+	DrawColorModify({
+		["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0, ["$pp_colour_addb"] = 0,
+		["$pp_colour_brightness"] = Lerp(drain, 0, -0.06) + BeatPulse(t) * 0.05,
+		["$pp_colour_contrast"] = Lerp(drain, 1, 1.22),
+		["$pp_colour_colour"] = sat,
+		["$pp_colour_mulr"] = 0, ["$pp_colour_mulg"] = 0, ["$pp_colour_mulb"] = 0,
+	})
+	if t < T_DARK + 0.5 then
+		DrawMotionBlur(Lerp(drain, 0.4, 0.08), Lerp(drain, 0.4, 0.9), 0.01)
+	end
+
+	local m = ScreenMat()
+
+	-- colour split: strong on the hit, settles, kicks again with each beat
+	local split = (1 - Ease(t / 0.7)) * h * 0.012 + BeatPulse(t) * h * 0.004
+	if t > T_BACK then split = h * 0.0015 end
+	if split > 0.5 then
+		render.UpdateScreenEffectTexture()
+		cam.Start2D()
+			surface.SetDrawColor(0, 0, 0, 255)
+			surface.DrawRect(0, 0, w, h)
+			render.OverrideBlend(true, BLEND_ONE, BLEND_ONE, BLENDFUNC_ADD)
+			surface.SetMaterial(m)
+			surface.SetDrawColor(255, 0, 0, 255)
+			surface.DrawTexturedRect(-split, 0, w, h)
+			surface.SetDrawColor(0, 255, 0, 255)
+			surface.DrawTexturedRect(0, split * 0.3, w, h)
+			surface.SetDrawColor(0, 0, 255, 255)
+			surface.DrawTexturedRect(split, 0, w, h)
+			render.OverrideBlend(false)
+		cam.End2D()
+	end
+
+	-- the cracked glass bends the world slightly, cell by cell
+	local grow = Ease(t / 0.18)
+	render.UpdateScreenEffectTexture()
+	cam.Start2D()
+		surface.SetMaterial(m)
+		local C = S.crack
+		for _, c in ipairs(C.cells) do
+			local k = grow * (1 + BeatPulse(t) * 0.6)
+			local co, si = math.cos(c.rot * k), math.sin(c.rot * k)
+			local poly = {}
+			for i, p in ipairs(c.poly) do
+				local x, y = Rot(p.x, p.y, c.cx, c.cy, co, si)
+				poly[i] = { x = x + c.ox * k, y = y + c.oy * k, u = p.x / w, v = p.y / h }
+			end
+			local v = 255 * Lerp(grow, 1, c.shade)
+			surface.SetDrawColor(math.min(v, 255), math.min(v, 255), math.min(v, 255), 255)
+			surface.DrawPoly(poly)
+		end
+	cam.End2D()
+end)
+
+---------------------------------------------------------------------------
+-- over everything: crack lines, the closing dark, the name
+---------------------------------------------------------------------------
+local function Annulus(cx, cy, r1, r2, a1, a2, seg)
+	local step = math.pi * 2 / seg
+	for i = 0, seg - 1 do
+		local t1, t2 = i * step, (i + 1) * step
+		local c1, s1, c2, s2 = math.cos(t1), math.sin(t1), math.cos(t2), math.sin(t2)
+		surface.SetDrawColor(0, 0, 0, a1)
+		-- two triangles so the inner and outer alpha can differ
+		surface.DrawPoly({ { x = cx + c1 * r1, y = cy + s1 * r1 }, { x = cx + c2 * r1, y = cy + s2 * r1 }, { x = cx + c2 * r2, y = cy + s2 * r2 }, { x = cx + c1 * r2, y = cy + s1 * r2 } })
+	end
+end
+
+-- dark closing in from the edges: clear inside r, black outside r + soft
+local function Tunnel(cx, cy, r, soft, maxA, diag)
+	draw.NoTexture()
+	local rings = 14
+	for i = 0, rings - 1 do
+		local f1, f2 = i / rings, (i + 1) / rings
+		local a = maxA * Smooth((f1 + f2) / 2)
+		Annulus(cx, cy, r + soft * f1, r + soft * f2, a, a, 56)
+	end
+	Annulus(cx, cy, r + soft, diag, maxA, maxA, 56)
+end
+
+---------------------------------------------------------------------------
+-- the light: shafts burst out of the impact point along the crack's spokes,
+-- a glow swells from the centre until the whole screen is white, then the
+-- white sinks into black
+---------------------------------------------------------------------------
+local glowMat = Material("sprites/light_glow02_add")
+
+-- untextured triangle; drawn in both windings so it shows whichever way it faces
+local function Tri(a, b, c)
+	surface.DrawPoly({ a, b, c })
+	surface.DrawPoly({ c, b, a })
+end
+
+-- a cone of light from (cx,cy) along (dx,dy): bright at the source, fading out
+-- to nothing at the tip (stacked shorter cones fake the gradient)
+local function Cone(cx, cy, dx, dy, reach, width, alpha, r, g, b, layers)
+	local px, py = -dy, dx
+	local o = { x = cx, y = cy }
+	for j = 1, layers do
+		local f = j / layers
+		local L, W = reach * f, width * f
+		surface.SetDrawColor(r, g, b, alpha / layers)
+		Tri(o, { x = cx + dx * L + px * W, y = cy + dy * L + py * W }, { x = cx + dx * L - px * W, y = cy + dy * L - py * W })
+	end
+end
+
+local function Glow(x, y, sw, sh, r, g, b, a)
+	surface.SetMaterial(glowMat)
+	surface.SetDrawColor(r, g, b, math.Clamp(a, 0, 255))
+	surface.DrawTexturedRect(x - sw / 2, y - sh / 2, sw, sh)
+end
+
+local function Ring(cx, cy, rad, thick, a)
+	local seg = 72
+	for k = 0, thick - 1 do
+		local rr = rad + k
+		local lx, ly
+		for i = 0, seg do
+			local an = i / seg * math.pi * 2
+			local x, y = cx + math.cos(an) * rr, cy + math.sin(an) * rr
+			if lx then
+				surface.SetDrawColor(255, 255, 255, a * (1 - k / thick))
+				surface.DrawLine(lx, ly, x, y)
+			end
+			lx, ly = x, y
+		end
+	end
+end
+
+-- random extras for this death: thin god rays and sparks thrown out of the crack
+local function LightExtras()
+	if S.light then return S.light end
+	local L = { rays = {}, sparks = {} }
+	for i = 1, 26 do
+		L.rays[i] = {
+			ang = math.Rand(0, math.pi * 2), len = math.Rand(0.5, 1.15), width = math.Rand(0.004, 0.022),
+			spin = math.Rand(-0.12, 0.12), delay = math.Rand(0, 0.18), a = math.Rand(25, 70),
+		}
+	end
+	for i = 1, 55 do
+		L.sparks[i] = {
+			ang = math.Rand(0, math.pi * 2), speed = math.Rand(0.4, 2.2), born = math.Rand(0, 0.35),
+			life = math.Rand(0.35, 0.8), size = math.Rand(1, 3),
+		}
+	end
+	S.light = L
+	return L
+end
+
+-- phases (seconds after T_LIGHT):
+local LEAK = 0.4  -- light seeps through the hairline cracks, the centre heats up
+local FLOOD_AT = (T_FLOOD - T_LIGHT) -- whole screen white
+
+local function DrawLight(C, t, w, h)
+	local lt = t - T_LIGHT
+	local L = LightExtras()
+	local cx, cy = C.cx, C.cy
+	local hum = 0.94 + 0.06 * math.sin(RealTime() * 41) * math.sin(RealTime() * 17)
+	local leak = Ease(lt / LEAK)                                  -- 0..1 seeping
+	local burst = math.Clamp((lt - LEAK) / (FLOOD_AT - LEAK), 0, 1) -- 0..1 after the break
+	local bk = Ease(burst)
+
+	if not S.burstSound and lt >= LEAK then
+		S.burstSound = true
+		surface.PlaySound("physics/glass/glass_largesheet_break" .. math.random(1, 3) .. ".wav")
+	end
+
+	render.OverrideBlend(true, BLEND_SRC_ALPHA, BLEND_ONE, BLENDFUNC_ADD)
+	draw.NoTexture()
+
+	-- 1. light leaking through the cracks: the hairlines turn into glowing seams
+	local reachD = C.diag * (0.12 + 0.5 * leak + 0.6 * bk)
+	for _, ln in ipairs(C.lines) do
+		local pts = ln.pts
+		for s = 1, #pts - 1 do
+			local a, b = pts[s], pts[s + 1]
+			local d = math.sqrt((a.x - cx) ^ 2 + (a.y - cy) ^ 2)
+			if d < reachD then
+				local near = 1 - d / reachD
+				local inten = (0.35 + 0.65 * near) * (0.5 + 0.5 * leak) * hum
+				for o = -3, 3 do
+					local fall = 1 - math.abs(o) / 4
+					surface.SetDrawColor(255, 245, 225, 150 * inten * fall * fall)
+					surface.DrawLine(a.x + o, a.y, b.x + o, b.y)
+					surface.DrawLine(a.x, a.y + o, b.x, b.y + o)
+				end
+			end
+		end
+	end
+
+	-- 2. the glass around the impact lights up from inside, ring by ring
+	for _, c in ipairs(C.cells) do
+		if c.ring <= 2 then
+			local ca = (leak * 30 + bk * 90) * (1 - c.ring / 3) * hum
+			if ca > 1 then
+				surface.SetDrawColor(255, 248, 230, ca)
+				local rev = {}
+				for i = #c.poly, 1, -1 do rev[#rev + 1] = c.poly[i] end
+				surface.DrawPoly(c.poly)
+				surface.DrawPoly(rev)
+			end
+		end
+	end
+
+	-- 3. the core: a white-hot point that throbs while it builds, then blows open
+	local throb = 1 + 0.25 * math.sin(lt * 30) * (1 - burst)
+	local core = h * (0.08 + leak * 0.18 + bk * 1.4) * throb
+	Glow(cx, cy, core * 2.2, core * 2.2, 255, 240, 210, 160 * leak + 95)
+	Glow(cx, cy, core, core, 255, 255, 255, 255)
+	Glow(cx, cy, core * 0.5, core * 0.5, 255, 255, 255, 255)
+
+	if lt >= LEAK then
+		-- 4. the break: main shafts burst out along the crack's spokes, with
+		-- colour fringing at the edges like light through broken glass
+		for i, ln in ipairs(C.lines) do
+			if ln.spoke then
+				local tip = ln.pts[#ln.pts]
+				local dx, dy = tip.x - cx, tip.y - cy
+				local len = math.max(math.sqrt(dx * dx + dy * dy), 1)
+				local ang = math.atan2(dy, dx)
+				local grow = Ease((lt - LEAK - ln.delay * 2) / 0.3)
+				if grow > 0 then
+					local reach = C.diag * 1.1 * grow
+					local wide = h * (0.035 + 0.16 * bk) * (0.75 + 0.5 * ((i * 0.37) % 1))
+					local fr = 0.012 + 0.01 * bk
+					Cone(cx, cy, math.cos(ang - fr), math.sin(ang - fr), reach, wide, 110 * hum, 255, 40, 40, 5)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach, wide, 110 * hum, 40, 255, 40, 5)
+					Cone(cx, cy, math.cos(ang + fr), math.sin(ang + fr), reach, wide, 110 * hum, 60, 60, 255, 5)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach * 0.9, wide * 0.18, 230 * hum, 255, 255, 255, 4)
+				end
+			end
+		end
+
+		-- 5. thin god rays fanning out between them, slowly turning
+		for _, r in ipairs(L.rays) do
+			local g = Ease((lt - LEAK - r.delay) / 0.4)
+			if g > 0 then
+				local an = r.ang + r.spin * (lt - LEAK)
+				Cone(cx, cy, math.cos(an), math.sin(an), C.diag * r.len * g, h * r.width * (1 + bk * 2), r.a * hum, 255, 250, 240, 4)
+			end
+		end
+
+		-- 6. shockwave ring off the break
+		local sp = (lt - LEAK) / 0.55
+		if sp < 1 then
+			local rad = Ease(sp) * C.diag * 0.7
+			Ring(cx, cy, rad, 4, 160 * (1 - sp))
+			Ring(cx, cy, rad * 0.82, 2, 70 * (1 - sp))
+		end
+
+		-- 7. sparks / glass dust thrown out of the light
+		for _, s in ipairs(L.sparks) do
+			local age = lt - LEAK - s.born
+			if age > 0 and age < s.life then
+				local f = age / s.life
+				local dist = Ease(f) * s.speed * h * 0.6 + h * 0.03
+				local dx, dy = math.cos(s.ang), math.sin(s.ang)
+				local x, y = cx + dx * dist, cy + dy * dist
+				local tail = h * 0.04 * s.speed * (1 - f)
+				surface.SetDrawColor(255, 250, 235, 255 * (1 - f))
+				for o = 0, s.size - 1 do
+					surface.DrawLine(x - dx * tail, y - dy * tail + o, x, y + o)
+				end
+			end
+		end
+
+		-- 8. anamorphic flare: a long horizontal streak through the core
+		local fl = Ease((lt - LEAK) / 0.25)
+		Glow(cx, cy, w * (0.6 + 1.6 * bk) * fl, h * (0.025 + 0.03 * bk), 200, 220, 255, 220 * fl)
+		Glow(cx, cy, w * (0.3 + 0.8 * bk) * fl, h * 0.012, 255, 255, 255, 255 * fl)
+
+		-- 9. the light swallowing the screen from the impact point outwards
+		local swallow = Ease((lt - (FLOOD_AT - 0.35)) / 0.35)
+		if swallow > 0 then
+			local sz = h * (1 + swallow * 9)
+			Glow(cx, cy, sz, sz, 255, 255, 255, 255 * swallow)
+			Glow(cx, cy, sz * 0.6, sz * 0.6, 255, 255, 255, 255 * swallow)
+		end
+	end
+
+	render.OverrideBlend(false)
+	draw.NoTexture()
+
+	-- whole screen white...
+	local white = Smooth((t - (T_FLOOD - 0.2)) / 0.2)
+	if white > 0 then
+		surface.SetDrawColor(255, 255, 255, 255 * white)
+		surface.DrawRect(0, 0, w, h)
+	end
+	-- ...holds for a beat, then sinks into black
+	local black = Smooth((t - (T_FLOOD + 0.2)) / (T_DARK - T_FLOOD - 0.2))
+	if black > 0 then
+		surface.SetDrawColor(0, 0, 0, 255 * black)
+		surface.DrawRect(0, 0, w, h)
+	end
+end
+
+---------------------------------------------------------------------------
+-- the name gets crossed out, then a verdict is scribbled under it.
+-- Each stroke and letter is drawn crooked once and then holds still.
+---------------------------------------------------------------------------
+local CHOP = 11 -- frames per second of the hand-drawn jitter
+
+-- deterministic noise so each chopped frame holds still
+local function Noise(a, b)
+	local v = math.sin(a * 12.9898 + b * 78.233 + S.seed * 0.137) * 43758.5453
+	return (v - math.floor(v)) * 2 - 1
+end
+
+-- thick, slightly wobbly pen stroke from (x1,y1) to (x2,y2), revealed up to `prog`
+local function PenStroke(x1, y1, x2, y2, prog, thick, alpha, frame, id)
+	if prog <= 0 then return end
+	local segs = 14
+	local last
+	for i = 0, math.floor(segs * prog) do
+		local f = i / segs
+		local x = Lerp(f, x1, x2) + Noise(id + i, frame) * thick * 0.6
+		local y = Lerp(f, y1, y2) + Noise(id + i + 50, frame) * thick * 0.9
+		if last then
+			for o = -math.floor(thick / 2), math.floor(thick / 2) do
+				surface.SetDrawColor(235, 235, 235, alpha * (o == 0 and 1 or 0.7))
+				surface.DrawLine(last[1], last[2] + o, x, y + o)
+			end
+		end
+		last = { x, y }
+	end
+end
+
+local function DrawStrike(t, cx, cy, tw, th, a, h)
+	local p = (t - T_STRIKE) / STRIKE_DUR
+	if p <= 0 then return end
+	if not S.strikeSound then
+		S.strikeSound = true
+		surface.PlaySound("physics/cardboard/cardboard_box_impact_soft" .. math.random(1, 7) .. ".wav")
+	end
+	local frame = 0 -- held still: no twitching
+	local half = tw * 0.5 + h * 0.025
+	local thick = math.max(2, math.floor(h * 0.004))
+	-- two quick, slightly crossed strokes, the second starting just after the first
+	PenStroke(cx - half, cy + th * 0.04, cx + half, cy - th * 0.08, Ease(p), thick, 240 * a, frame, 1)
+	PenStroke(cx + half * 0.95, cy + th * 0.1, cx - half * 0.9, cy + th * 0.02, Ease(p * 1.6 - 0.6), thick, 220 * a, frame, 200)
+end
+
+-- when each letter lands: fast and irregular, like someone stabbing at the page
+local function LetterTime(i)
+	local tt = 0
+	for k = 2, i do tt = tt + SCRAWL_LETTER * (0.55 + 0.9 * (Noise(k + 300, 0) * 0.5 + 0.5)) end
+	return tt
+end
+
+local function DrawScrawl(t, cx, cy, a, h)
+	local elapsed = t - T_SCRAWL
+	if elapsed <= 0 then return end
+	local word = S.verdict
+	local chars = {}
+	for _, code in utf8.codes(word) do chars[#chars + 1] = utf8.char(code) end
+
+	local shown = 0
+	for i = 1, #chars do if elapsed >= LetterTime(i) then shown = i end end
+
+	-- a letter just landed: thud, a kick to the whole text, and a spray of ink
+	if shown > (S.scrawlShown or 0) then
+		for i = (S.scrawlShown or 0) + 1, shown do
+			if chars[i] ~= " " then
+				surface.PlaySound("physics/wood/wood_crate_impact_hard" .. math.random(1, 5) .. ".wav")
+				S.kick = { t = t, x = math.Rand(-1, 1), y = math.Rand(-1, 1) }
+				S.splats = S.splats or {}
+				for s = 1, math.random(3, 7) do
+					local ang, dist = math.Rand(0, math.pi * 2), math.Rand(0.02, 0.09)
+					S.splats[#S.splats + 1] = {
+						i = i, ang = ang, dist = dist,
+						size = math.Rand(0.002, 0.007), streak = math.random() < 0.4,
+					}
+				end
+			end
+		end
+		S.scrawlShown = shown
+	end
+
+	surface.SetFont("FracDeath_Scrawl")
+	local widths, total = {}, 0
+	local spacing = h * 0.002
+	for i, ch in ipairs(chars) do
+		widths[i] = surface.GetTextSize(ch)
+		total = total + widths[i] + spacing
+	end
+
+	-- the kick from the last slam, dying out in a fraction of a second
+	local kx, ky = 0, 0
+	if S.kick then
+		local d = 1 - math.Clamp((t - S.kick.t) / 0.14, 0, 1)
+		kx, ky = S.kick.x * h * 0.012 * d, S.kick.y * h * 0.012 * d
+	end
+
+	local x = cx - total / 2
+	local centers = {}
+	for i = 1, shown do
+		local ch = chars[i]
+		-- final crooked resting place (stays put once landed)
+		local jy = Noise(i + 60, 0) * h * 0.012
+		local rot = Noise(i + 120, 0) * 14
+		-- slam in: starts huge, spun and off to the side, snaps down in ~0.07s
+		local land = math.Clamp((elapsed - LetterTime(i)) / 0.07, 0, 1)
+		local snap = 1 - Ease(land)
+		local scale = 1 + snap * 1.6
+		local sx = Noise(i + 200, 0) * h * 0.05 * snap
+		local sy = -h * 0.04 * snap
+		local srot = rot + Noise(i + 240, 0) * 50 * snap
+		local px, py = x + widths[i] / 2 + kx, cy + jy + ky
+		centers[i] = { px, py }
+
+		local m = Matrix()
+		m:Translate(Vector(px + sx, py + sy, 0))
+		m:Rotate(Angle(0, srot, 0))
+		m:Scale(Vector(scale, scale, 1))
+		cam.PushModelMatrix(m, true)
+			local la = a * (0.4 + 0.6 * land)
+			draw.SimpleText(ch, "FracDeath_Scrawl", 3, 3, Color(0, 0, 0, 220 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			-- doubled stroke: the pen pressed hard
+			draw.SimpleText(ch, "FracDeath_Scrawl", 1, 0, Color(235, 235, 235, 200 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(ch, "FracDeath_Scrawl", 0, 0, Color(245, 245, 245, 250 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		cam.PopModelMatrix()
+
+		x = x + widths[i] + spacing
+	end
+
+	-- ink thrown off by each slam
+	draw.NoTexture()
+	for _, sp in ipairs(S.splats or {}) do
+		local c = centers[sp.i]
+		if c then
+			local px = c[1] + math.cos(sp.ang) * sp.dist * h
+			local py = c[2] + math.sin(sp.ang) * sp.dist * h * 0.7
+			local sz = math.max(2, sp.size * h)
+			surface.SetDrawColor(230, 230, 230, 200 * a)
+			if sp.streak then
+				surface.DrawLine(c[1] + math.cos(sp.ang) * h * 0.02, c[2] + math.sin(sp.ang) * h * 0.014, px, py)
+			end
+			surface.DrawRect(px - sz / 2, py - sz / 2, sz, sz)
+		end
+	end
+
+	-- word finished: one frantic slash under it
+	local done = LetterTime(#chars) + 0.12
+	if elapsed > done then
+		local half = total * 0.55
+		local thick = math.max(2, math.floor(h * 0.004))
+		local underY = cy + h * 0.035 + ky
+		PenStroke(cx - half + kx, underY + h * 0.008, cx + half + kx, underY - h * 0.01, Ease((elapsed - done) / 0.12), thick, 230 * a, 0, 400)
+		if not S.slashSound then
+			S.slashSound = true
+			surface.PlaySound("physics/cardboard/cardboard_box_impact_hard" .. math.random(1, 7) .. ".wav")
+		end
+	end
+end
+
+hook.Add("PostDrawHUD", "FracDeathShatter", function()
+	local t = Age()
+	if not t then return end
+	local w, h = ScrW(), ScrH()
+	local diag = math.sqrt(w * w + h * h)
+	local C = S.crack
+	local back = Smooth((t - T_BACK) / (T_BACK_END - T_BACK))
+
+	cam.Start2D()
+	draw.NoTexture()
+
+	-- hairline cracks: grow out of the impact, bright edge with a dark shadow
+	local lineA = t < T_BACK and 1 or Lerp(back, 0, 0.25)
+	if t >= T_DARK and t < T_BACK then lineA = 0 end
+	if lineA > 0 then
+		for _, ln in ipairs(C.lines) do
+			local prog = Ease((t - ln.delay) / (ln.spoke and 0.2 or 0.12))
+			if prog > 0 then
+				local pts = ln.pts
+				local total = prog * (#pts - 1)
+				for s = 1, #pts - 1 do
+					if total <= s - 1 then break end
+					local a, b = pts[s], pts[s + 1]
+					local frac = math.min(1, total - (s - 1))
+					local x2, y2 = a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac
+					local d = math.sqrt((a.x - C.cx) ^ 2 + (a.y - C.cy) ^ 2) / C.diag
+					local fade = math.Clamp(1 - d * 1.6, 0.25, 1) * lineA
+					surface.SetDrawColor(0, 0, 0, 120 * fade)
+					surface.DrawLine(a.x + 1, a.y + 1, x2 + 1, y2 + 1)
+					surface.SetDrawColor(235, 238, 242, 200 * fade)
+					surface.DrawLine(a.x, a.y, x2, y2)
+				end
+			end
+		end
+		-- the crushed spot where it hit
+		local ia = 160 * lineA * Ease(t / 0.1)
+		for i = 1, 10 do
+			local r = h * 0.004 * i
+			surface.SetDrawColor(255, 255, 255, ia * (1 - i / 10) * 0.35)
+			surface.DrawRect(C.cx - r / 2, C.cy - r / 2, r, r)
+		end
+	end
+
+	-- sight starts closing in (only partway: the light takes over from there)
+	local close = Smooth(t / T_FLOOD) * 0.55
+	local r = Lerp(close, diag * 0.75, 0)
+	r = r + BeatPulse(t) * h * 0.06 * (1 - close)
+	local soft = Lerp(close, h * 0.55, h * 0.3)
+	if t < T_BACK then
+		if t < T_FLOOD then Tunnel(w / 2, h / 2, r, soft, 255, diag) end
+		if t >= T_LIGHT and t < T_DARK then DrawLight(C, t, w, h) end
+		if t >= T_DARK then
+			surface.SetDrawColor(0, 0, 0, 255)
+			surface.DrawRect(0, 0, w, h)
+		end
+	else
+		-- coming back: black lifts into a permanent heavy vignette
+		local hold = 1 - back
+		surface.SetDrawColor(0, 0, 0, 255 * hold)
+		surface.DrawRect(0, 0, w, h)
+		Tunnel(w / 2, h / 2, h * 0.32, h * 0.6, 235, diag)
+	end
+
+	-- the hit: one hard white flash
+	if t < 0.12 then
+		surface.SetDrawColor(255, 255, 255, 150 * (1 - t / 0.12))
+		surface.DrawRect(0, 0, w, h)
+	end
+
+	-- name in the dark, crossed out, then torn away and the verdict scrawled in its place
+	if t > T_TEXT_IN and t < T_TEXT_OUT + 0.6 then
+		local a = Smooth((t - T_TEXT_IN) / 0.9) * (1 - Smooth((t - T_TEXT_OUT) / 0.6))
+		local y = h * 0.47
+		local drift = (t - T_TEXT_IN) * h * 0.003
+		local ny = y - drift
+		surface.SetFont("FracDeath_Name")
+		local tw, th = surface.GetTextSize(S.name)
+
+		-- once struck out the name dims, then is ripped away just before the scrawl lands
+		local struck = Ease((t - T_STRIKE) / STRIKE_DUR)
+		local rip = Ease((t - (T_SCRAWL - 0.12)) / 0.16)
+		if rip < 1 then
+			local nc = Lerp(struck, 225, 160)
+			local na = a * (1 - rip)
+			local shake = rip > 0 and math.Rand(-1, 1) * h * 0.01 or 0
+			local nx, nny = w / 2 + shake, ny + rip * h * 0.02
+			draw.SimpleText(S.name, "FracDeath_Name", nx, nny, Color(nc, nc, nc, 235 * na), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			DrawStrike(t, nx, nny, tw, th, na, h)
+		end
+
+		DrawScrawl(t, w / 2, ny, a, h)
+
+		if S.lived then
+			draw.SimpleText("LASTED " .. S.lived, "FracDeath_Sub", w / 2, ny + th * 0.5 + h * 0.05, Color(150, 150, 150, 220 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+	end
+
+	-- film grain over the whole thing
+	local grain = t < T_BACK and 18 or 10
+	for i = 1, 140 do
+		local v = math.random(0, 1) * 255
+		surface.SetDrawColor(v, v, v, math.random(4, grain))
+		surface.DrawRect(math.random(0, w), math.random(0, h), 2, 2)
+	end
+	cam.End2D()
+end)

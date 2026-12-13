@@ -156,8 +156,10 @@ input_list.brain = function(org, bone, dmg, dmgInfo)
 
 	-- Fractured: head-impact blood/gore cue
 	if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_CLUB) then
-		local dmgPos = dmgInfo:GetDamagePosition()
-		ParticleEffect("headshot", dmgPos, dmgInfo:GetDamageForce():GetNormalized():Angle())
+		-- The old custom "headshot" particle came from an external PCF and was
+		-- crashing engine.dll (0xc0000409) on some headshots. The BloodImpact
+		-- effect above already gives the impact spray, so keep the sound and
+		-- skip the unsafe particle entirely.
 		org.owner:EmitSound("zcitysnd/player/footsteps/flesh"..math.random(1, 9)..".wav", 75, math.random(95, 120), 1, CHAN_AUTO)
 	end
 

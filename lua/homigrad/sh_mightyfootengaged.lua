@@ -460,7 +460,7 @@ if SERVER then
             local phys = IsValid(ent:GetPhysicsObjectNum(trace.PhysicsBone)) and ent:GetPhysicsObjectNum(trace.PhysicsBone) or IsValid(ent:GetPhysicsObject()) and ent:GetPhysicsObject()
             local isliving = (ent:IsPlayer() or ent:IsNextBot() or ent:IsNPC())
             local physcalc = dir * (propscaledforce:GetBool() and phys and phys:GetMass() or ply:GetPhysicsObject():GetMass()) ^ 2
-        local stompForceMult = isStomp and 1.25 or 1
+        local stompForceMult = (isStomp and 1.25 or 1) * (hg.BrawlerMul and hg.BrawlerMul(ply, "kick") or 1)
         local force = physcalc * physforce:GetFloat() * stompForceMult
         local ragf = physcalc * ragforce:GetFloat() * stompForceMult
         if isHomer then

@@ -51,7 +51,7 @@ hook.Add("HUDPaint", "HMCD_SubRoles_Abilities", function()
 	
 	if(ply:Alive())then
 		if(ply.isTraitor)then
-			if(ply.SubRole == "traitor_infiltrator" or ply.SubRole == "traitor_infiltrator_soe")then
+			if(ply.SubRole == "traitor_infiltrator")then
 				local text = "(HOLD)[ALT + E] Break Neck"
 				local tw, th = surface.GetTextSize(text)
 				local cx, cy = trace.HitPos:ToScreen().x, trace.HitPos:ToScreen().y
@@ -83,7 +83,7 @@ hook.Add("HUDPaint", "HMCD_SubRoles_Abilities", function()
 				end
 			end
 			
-			if(ply.SubRole == "traitor_assasin" or ply.SubRole == "traitor_assasin_soe" or ply.PlayerClassName == "sc_infiltrator")then
+			if(ply.SubRole == "traitor_assasin" or ply.PlayerClassName == "sc_infiltrator")then
 				local aim_ent, other_ply, trace = MODE.GetPlayerTraceToOther(ply, nil, MODE.DisarmReach)
 				local text = "(HOLD)[ALT + E] Disarm"
 				local tw, th = surface.GetTextSize(text)
@@ -148,7 +148,7 @@ hook.Add("HUDPaint", "HMCD_SubRoles_Abilities", function()
 		-- Disguised mode: everyone can swap appearances (WALK + R on a ragdoll,
 		-- sv_disguised.lua), so everyone gets the infiltrator's exchange prompt -
 		-- the exact same one subrole infiltrators see above.
-		if(MODE.Type == "disguised" and not (ply.isTraitor and (ply.SubRole == "traitor_infiltrator" or ply.SubRole == "traitor_infiltrator_soe")))then
+		if(MODE.Type == "disguised" and not (ply.isTraitor and (ply.SubRole == "traitor_infiltrator")))then
 			if(IsValid(aim_ent) and aim_ent:IsRagdoll())then
 				local text = "[ALT + R] Exchange Appearances"
 				local tw, th = surface.GetTextSize(text)

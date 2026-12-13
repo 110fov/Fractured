@@ -139,8 +139,8 @@ local headGibModels = {
 -- lua/zcblood/sh_zcblood_decals.lua). Normal1/2 are the smallest droplet
 -- tiers, which is what little head gibs should leave when they hit.
 local GORE_DECALS = {
-	"ZCBlood.Normal1",
-	"ZCBlood.Normal2",
+	"ZCBlood.GibDrop1",
+	"ZCBlood.GibDrop2",
 }
 
 local goreDecalBudget, goreDecalTime = 0, 0
@@ -152,7 +152,7 @@ local function LeaveBloodDecal(pos, normal, owner)
 		goreDecalTime = CurTime() + 0.1
 		goreDecalBudget = 0
 	end
-	if goreDecalBudget >= 6 then return end
+	if goreDecalBudget >= 3 then return end
 	goreDecalBudget = goreDecalBudget + 1
 
 	local offset = normal * 2
@@ -406,7 +406,9 @@ function Gib_Input(rag, bone, force, quiet)
 
 		-- Создаем куски головы
 		local headGibPos = headPos or pos
-		local numGibs = #headGibModels > 0 and #headGibModels or 3
+		-- 6 stock chunks + the extra layer was a large one-frame prop/physics
+		-- spike on every decapitation. Four still reads as an exploded head.
+		local numGibs = #headGibModels > 0 and math.min(#headGibModels, 4) or 3
 		for i = 1, numGibs do
 			local gib = ents.Create("prop_physics")
 			if #headGibModels > 0 then
@@ -459,17 +461,29 @@ function Gib_Input(rag, bone, force, quiet)
 		end
 		rag:SetNWString("PlayerName", "Beheaded body")
 
+		-- Every decapitation throws a big blood cloud out of the neck, whichever
+		-- path cut the head off (headshot, admin amputation, mode kills...).
+		-- hg.SpawnExtraHeadGibs skips its own cloud when this one just fired.
+		if hg.SpawnBloodCloud then
+			local cloudDir = (force and force:LengthSqr() > 0.0001) and force:GetNormalized() or vector_up
+			cloudDir = Vector(cloudDir.x, cloudDir.y, math.max(cloudDir.z, 0) + 0.6)
+			cloudDir:Normalize()
+			rag.hgDecapCloudAt = CurTime()
+			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.4, 2)
+		end
+
+		-- The stump spews arterial blood: an initial burst (addfountain) and then
+		-- a main stream plus a side stream, each pulsing with the heartbeat on
+		-- the client (cl_main.lua). Pulse runs down as the body bleeds out.
 		net.Start("addfountain")
 		net.WriteEntity(rag)
 		net.WriteVector(force or vector_origin)
 		net.Broadcast()
 
-		-- the stump pours a main arterial stream plus one side stream with a
-		-- slightly different offset/angle (each pulses on its own timing client side)
 		local stumpBone = (neckBone and neckBone >= 0) and neckBone or headBone
-		local lposMain = ThatPlyIsFemale(rag) and Vector(4,0,0) or Vector(5,0,0)
+		local lposMain = ThatPlyIsFemale(rag) and Vector(4, 0, 0) or Vector(5, 0, 0)
 		hg.fountains[rag] = {
-			{bone = stumpBone, lpos = lposMain, lang = Angle(0,0,0)},
+			{bone = stumpBone, lpos = lposMain, lang = Angle(0, 0, 0)},
 			{bone = stumpBone, lpos = lposMain + Vector(0, 2, 0), lang = Angle(0, 25, 0)},
 		}
 

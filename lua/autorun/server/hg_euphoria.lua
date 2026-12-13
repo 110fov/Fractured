@@ -33,6 +33,15 @@ local MAX_ANGULAR_SQR = MAX_ANGULAR * MAX_ANGULAR
 local vecZero = Vector(0, 0, 0)
 local vecBuffer = Vector(0, 0, 0)
 
+-- Neck-cut priority: a severed throat's procedural pose owns the ragdoll, so
+-- head-hit and death stiffening must not freeze it into another posture.
+local function NeckCutOwns(org)
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	local at = org.hgNeckSlashAt
+	return at ~= nil and (CurTime() - at) < 3
+end
+
 local BONES = {
 	"ValveBiped.Bip01_Pelvis", "ValveBiped.Bip01_Spine", "ValveBiped.Bip01_Spine1",
 	"ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Spine4", "ValveBiped.Bip01_Head1",
@@ -553,6 +562,9 @@ end, "hg_euphoria_stiffen_toggle")
 
 local function ApplyStiffen(rag, seconds, bones, soft)
 	if (rag.hgStiffenSuppressedUntil or 0) > CurTime() then return end
+	local owner = rag.ply
+	local org = IsValid(owner) and owner.organism or rag.organism
+	if NeckCutOwns(org) then return end
 	if rag.noHead or (rag.GetNWBool and rag:GetNWBool("HG_NoHead")) then return end
 	Unstiffen(rag, 0)
 
@@ -638,6 +650,7 @@ hook.Add("Think", "hg_euphoria_stiffen_hit", function()
 		local org = ply.organism
 		if org and org.hgHeadHitAt and org.hgHeadHitAt ~= stiffSeen[org] then
 			stiffSeen[org] = org.hgHeadHitAt
+			if NeckCutOwns(org) then continue end
 
 			-- ply:Alive() stops the killing head hit from stiffening the fresh
 			-- corpse; that made every headshot death look like a death stiffen.
@@ -676,11 +689,14 @@ hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 			or nil
 
 		if IsValid(body) and body:IsRagdoll() then
+			local org = (IsValid(ply) and ply.organism) or body.organism
+			-- The neck cut's pose wins over a death-rigidity roll.
+			if NeckCutOwns(org) then return end
+
 			print("[hg_euphoria] decerebrate rigidity: " .. tostring(ply))
 
 			-- Decerebrate rigidity owns the corpse: no posture on top of it.
 			body.hgDecerebrateRigidity = true
-			local org = (IsValid(ply) and ply.organism) or body.organism
 			if org then
 				org.hgDecerebrateRigidity = true
 				if hg.ClearPosture then hg.ClearPosture(org) end

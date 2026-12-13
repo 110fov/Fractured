@@ -1,7 +1,7 @@
 local MODE = MODE
 resource.AddSingleFile("sound/fragile.mp3")
 MODE.start_time = 1
-MODE.end_time = 7
+MODE.end_time = 23.5 -- round end card screen: ~20s on screen after it opens (2s in)
  
 MODE.ROUND_TIME = 600
  
@@ -282,7 +282,8 @@ MODE.Type = MODE.Type or "standard"
 MODE.Types = MODE.Types or {}
 MODE.Types.standard = {
 	Chance = 0.2,
-	ChanceFunction = function() return (zb.GetWorldSize() < ZBATTLE_BIGMAP) and (zb.ModesChances["standard"] or zb.modes["hmcd"].Types.standard.Chance) or 0 end,
+	-- fractured: standard runs on every map size
+	ChanceFunction = function() return zb.ModesChances["standard"] or zb.modes["hmcd"].Types.standard.Chance end,
 	LootTable = MODE.LootTableStandard,
 	Messages = {
 		[3] = "Everyone died.",
@@ -516,170 +517,6 @@ MODE.Types.wildwest = {
 	end
 }
 
-MODE.Types.gunfreezone = {
-	Chance = 0.05,
-	ChanceFunction = function() return (zb.GetWorldSize() < ZBATTLE_BIGMAP) and (zb.ModesChances["gunfreezone"] or zb.modes["hmcd"].Types.gunfreezone.Chance) or 0 end,
-	LootTable = MODE.LootTableStandard,
-	Messages = {
-		[3] = "Everyone died.",
-		[1] = "The murderer has killed everyone.",
-		[0] = "The murderer was",
-	},
-	Message = "The murderer was ",
-	TraitorLoot = function(ply)
-		ply:Give("weapon_buck200knife")
-		ply:Give("weapon_hg_type59_tpik")
-		ply:Give("weapon_adrenaline")
-		ply:Give("weapon_hg_shuriken")
-		ply:Give("weapon_hg_smokenade_tpik")
-		ply:Give("weapon_traitor_ied")
-		ply:Give("weapon_traitor_poison1")
-		ply:Give("weapon_traitor_poison2")
-		ply:Give("weapon_traitor_poison3")
-		ply:Give("weapon_traitor_poison_consumable")
-		ply:Give("weapon_traitor_suit")
-
-		local wep = ply:Give("weapon_zoraki")
-		timer.Simple(1,function() wep:ApplyAmmoChanges(2) end)
-
-		ply.organism.stamina.range = 220
-
-		local inv = ply:GetNetVar("Inventory")
-		inv["Weapons"]["hg_flashlight"] = true
-		ply:SetNetVar("Inventory",inv)
-	end,
-	GunManLoot = function(ply)
-	end,
-	PoliceTime = 120,
-	PoliceAllowed = true,
-	SkillIssue = 4,
-	PoliceEquipment = function(ply)
-		ply:SetPlayerClass("police")
-		local glock = ply:Give("weapon_glock17")
-		ply:GiveAmmo(glock:GetMaxClip1() * 3,glock:GetPrimaryAmmoType(),true)
-		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,glock,"holo16")
-		end
-
-		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,glock,"laser3")
-		end
-
-		ply:Give("weapon_medkit_sh")
-		ply:Give("weapon_walkie_talkie")
-		ply:Give("weapon_naloxone")
-		ply:Give("weapon_painkillers")
-		ply:Give("weapon_handcuffs")
-		ply:Give("weapon_handcuffs_key")
-		ply:Give("weapon_hg_tonfa")
-
-		local gun = ply:Give("weapon_taser")
-		ply:GiveAmmo(gun:GetMaxClip1() * 3,gun:GetPrimaryAmmoType(),true)
-
-		hg.AddArmor(ply, {"vest2"})
-
-		local hands = ply:Give("weapon_hands_sh")
-		ply:SetActiveWeapon( hands )
-
-		local inv = ply:GetNetVar("Inventory")
-		inv["Weapons"]["hg_flashlight"] = true
-		ply:SetNetVar("Inventory",inv)
-		ply.organism.recoilmul = 0.8
-
-		zb.GiveRole(ply, "Police Officer", Color(15,15,255))
-
-		ply:SetNetVar("CurPluv", "pluvberet")
-	end
-}
-
-MODE.Types.soe = {
-	Chance = 0.2,
-	ChanceFunction = function() return (zb.GetWorldSize() >= ZBATTLE_BIGMAP) and (zb.ModesChances["soe"] or zb.modes["hmcd"].Types.soe.Chance) or 0 end,
-	LootTable = MODE.LootTable,
-	Messages = {
-		[3] = "Everyone died.",
-		[1] = "The traitor has killed everyone.",
-		[0] = "The traitor was",
-	},
-	Message = "The traitor was ",
-	TraitorLoot = function(ply)
-		local p22 = ply:Give("weapon_p22")
-		hg.AddAttachmentForce(ply,p22,"supressor4")
-		ply:Give("weapon_sogknife")
-		ply:Give("weapon_hg_type59_tpik")
-		ply:Give("weapon_walkie_talkie")
-		ply:Give("weapon_adrenaline")
-		ply:Give("weapon_hg_smokenade_tpik")
-		ply:Give("weapon_traitor_ied")
-		ply:Give("weapon_traitor_poison2")
-		ply:Give("weapon_traitor_poison3")
-		ply:Give("weapon_traitor_poison_consumable")
-		ply.organism.recoilmul = 1
-		ply.organism.stamina.range = 220
-
-		local inv = ply:GetNetVar("Inventory")
-		inv["Weapons"]["hg_flashlight"] = true
-		ply:SetNetVar("Inventory",inv)
-	end,
-	GunManLoot = function(ply)
-		local gun = ply:Give( ( math.random(1,2) > 1 and "weapon_remington870" ) or "weapon_kar98" )
-		ply.organism.recoilmul = 1.0
-		if gun:GetClass() == "weapon_kar98" then
-			hg.AddAttachmentForce(ply,gun,"optic12")
-		end
-		local inv = ply:GetNetVar("Inventory")
-		inv["Weapons"]["hg_sling"] = true
-		ply:SetNetVar("Inventory",inv)
-
-		ply:SetNetVar("CurPluv", "pluvboss")
-	end,
-	PoliceTime = 250,
-	PoliceAllowed = true,
-	SkillIssue = 3,
-	PoliceEquipment = function(ply)
-		local inv = ply:GetNetVar("Inventory") or {}
-		inv["Weapons"] = inv["Weapons"] or {}
-		inv["Weapons"]["hg_flashlight"] = true
-		inv["Weapons"]["hg_sling"] = true
-		ply:SetNetVar("Inventory", inv)
-	
-		ply:SetPlayerClass("nationalguard")
-		local gun = ply:Give("weapon_fn45")
-		ply:GiveAmmo(gun:GetMaxClip1() * 3, gun:GetPrimaryAmmoType(), true)
-	
-		gun = ply:Give("weapon_hk416")
-		ply:GiveAmmo(gun:GetMaxClip1() * 3, gun:GetPrimaryAmmoType(), true)
-		hg.AddAttachmentForce(ply, gun, {"holo14", "laser3", "grip3"})
-	
-		ply:Give("weapon_hg_grenade_tpik")
-		ply:Give("weapon_melee")
-	
-		ply:Give("weapon_medkit_sh")
-		ply:Give("weapon_bandage_sh")
-		ply:Give("weapon_walkie_talkie")
-		ply:Give("weapon_painkillers")
-		ply:Give("weapon_morphine")
-	
-		ply.organism.recoilmul = 0.5
-	
-		ply:Give("weapon_handcuffs")
-		ply:Give("weapon_handcuffs_key")
-	
-		gun = ply:Give("weapon_taser")
-		ply:GiveAmmo(gun:GetMaxClip1() * 3, gun:GetPrimaryAmmoType(), true)
-	
-		hg.AddArmor(ply, {"vest4", "helmet1"})
-	
-		local hands = ply:Give("weapon_hands_sh")
-		ply:SetActiveWeapon(hands)
-	
-		zb.GiveRole(ply, "National Guard", Color(55, 85, 0))
-		ply:SetNetVar("CurPluv", "pluvberet")
-	end,
-	PoliceText = "National guards have arrived.",
-	PoliceSound = "snd_jack_hmcd_heli2.mp3"
-}
-
 MODE.Types.deception = {
 	Chance = 0.02,
 	ChanceFunction = function() return zb.ModesChances["deception"] or 0.02 end,
@@ -813,11 +650,9 @@ MODE.Types.suicidelunatic = {
 }
 
 local modes = {
-	"soe",
 	"standard",
 	"fragile",
 	"wildwest",
-	"gunfreezone",
 	"deception",
 	"suicidelunatic",
 }
@@ -843,6 +678,36 @@ end
 
 function MODE:SubModes()
 	return modes
+end
+
+-- A variant round can end up on the base homicide table (or a table whose
+-- Types copy was replaced), so look through the owning mode and then every
+-- registered mode before falling back to generic round-end text.
+local function GetModeTypeInfo(mode)
+	if not mode then return end
+
+	local typeInfo = istable(mode.Types) and mode.Types[mode.Type]
+	if istable(typeInfo) then return typeInfo end
+
+	if mode.BaseClass and istable(mode.BaseClass.Types) then
+		typeInfo = mode.BaseClass.Types[mode.Type]
+		if istable(typeInfo) then return typeInfo end
+	end
+
+	for _, other in pairs((zb and zb.modes) or {}) do
+		if istable(other) and istable(other.Types) then
+			typeInfo = other.Types[mode.Type]
+			if istable(typeInfo) then return typeInfo end
+		end
+	end
+end
+
+local missingTypeWarned = {}
+local function WarnMissingType(phase, mode)
+	local key = phase .. ":" .. tostring(mode and mode.Type)
+	if missingTypeWarned[key] then return end
+	missingTypeWarned[key] = true
+	ErrorNoHalt("[homicide] " .. phase .. ": missing type data for " .. tostring(mode and mode.Type) .. "\n")
 end
 
 local homicide_traitoramount = ConVarExists("homicide_traitoramount") and GetConVar("homicide_traitoramount") or CreateConVar("homicide_traitoramount", 1, FCVAR_SERVER_CAN_EXECUTE + FCVAR_ARCHIVE, "Homicide Only: Determine how many traitors should innocents face in homicide.", 1, 20)
@@ -973,9 +838,14 @@ function MODE:Intermission()
 		end
 	end
 
-	self.saved.PoliceTime = CurTime() + math.min(self.Types[self.Type].PoliceTime * (#player.GetAll() / 4),self.Types[self.Type].PoliceTime * 2.2)
+	local typeInfo = GetModeTypeInfo(self)
+	if not typeInfo then
+		WarnMissingType("Intermission", self)
+	end
+	local policeTime = tonumber(typeInfo and typeInfo.PoliceTime) or 999999
+	self.saved.PoliceTime = CurTime() + math.min(policeTime * (#player.GetAll() / 4), policeTime * 2.2)
 	self.PoliceSpawned = false
-	self.PoliceAllowed = self.Types[self.Type].PoliceAllowed
+	self.PoliceAllowed = typeInfo and typeInfo.PoliceAllowed or false
 
 	-- RoundStart() uses this to tell whether the mode was actually prepared.
 	-- The old check was `self.Type == nil`, but MODE.Type is initialized to
@@ -1163,7 +1033,7 @@ MODE.roundStartType = MODE.roundStartType or nil
 function MODE:RoundThink()
 	if not self.PoliceAllowed then return end
 
-	if self.Type ~= "soe" and not self.PoliceSpawned and self.saved.PoliceTime < CurTime() then
+	if not self.PoliceSpawned and self.saved.PoliceTime < CurTime() then
 		if not self.Types[self.Type] or not self.Types[self.Type].PoliceAllowed then return end
 		
 		local available = self:GetActivePlayers()
@@ -1182,7 +1052,7 @@ function MODE:RoundThink()
 	end
 	
 
-	if self.Type ~= "soe" and not self.swatDeployed and self.deadPoliceCount >= (self.spawnedPoliceCount or 4) and self.spawnedPoliceCount > 0 then
+	if not self.swatDeployed and self.deadPoliceCount >= (self.spawnedPoliceCount or 4) and self.spawnedPoliceCount > 0 then
 		if not self.Types[self.Type] or not self.Types[self.Type].PoliceAllowed then return end
 		
 		self.swatDeployed = true
@@ -1202,20 +1072,6 @@ function MODE:RoundThink()
 				MODE:SpawnForce("swat", count)
 			end
 		end)
-	end
-	
-	if self.Type == "soe" and not self.PoliceSpawned and self.saved.PoliceTime < CurTime() then
-		local available = self:GetActivePlayers()
-		local count = math.min(#available, 6)
-	
-		if count > 0 then
-			local spawned = self:SpawnForce("nationalguard", count)
-			if spawned > 0 then
-				self.PoliceSpawned = true
-				PrintMessage(HUD_PRINTTALK, self.Types[self.Type].PoliceText or "National Guard have arrived.")
-				EmitSound(self.Types[self.Type].PoliceSound or "snd_jack_hmcd_heli2.mp3", vector_origin, 0, CHAN_AUTO, 1, 125, 0, 100)
-			end
-		end
 	end
 end
 
@@ -1243,8 +1099,6 @@ function MODE:SpawnForce(teamtype, count)
             self.Types[self.Type].PoliceEquipment(ply)
         elseif teamtype == "swat" then
             self:EquipSWAT(ply, spawned + 1)
-        elseif teamtype == "nationalguard" then
-            self:EquipNationalGuard(ply, spawned + 1)
         end
 
         spawned = spawned + 1
@@ -1306,43 +1160,6 @@ function MODE:EquipSWAT(ply, index)
     ply:SetActiveWeapon(hands)
 
     zb.GiveRole(ply, "SWAT Operative", Color(30, 30, 100))
-end
-
-function MODE:EquipNationalGuard(ply, index)
-    ply:SetPlayerClass("nationalguard")
-    local gun
-
-    if index == 1 then
-        gun = ply:Give("weapon_m249")
-    else
-        gun = ply:Give("weapon_m4a1")
-    end
-
-    ply:GiveAmmo(gun:GetMaxClip1() * 3, gun:GetPrimaryAmmoType(), true)
-	local pistol = ply:Give("weapon_m9beretta")
-	ply:GiveAmmo(pistol:GetMaxClip1() * 3, pistol:GetPrimaryAmmoType(), true)
-    ply:Give("weapon_melee")
-    ply:Give("weapon_handcuffs")
-    ply:Give("weapon_handcuffs_key")
-    ply:Give("weapon_walkie_talkie")
-    ply:Give("weapon_bandage_sh")
-    ply:Give("weapon_medkit_sh")
-
-	local gun = ply:Give("weapon_taser")
-	ply:GiveAmmo(gun:GetMaxClip1() * 3,gun:GetPrimaryAmmoType(),true)
-
-    hg.AddArmor(ply, {"vest4", "helmet1"})
-
-	local inv = ply:GetNetVar("Inventory") or {}
-	inv["Weapons"] = inv["Weapons"] or {}
-	inv["Weapons"]["hg_flashlight"] = true
-	inv["Weapons"]["hg_sling"] = true
-	ply:SetNetVar("Inventory", inv)
-
-	ply:SetNetVar("CurPluv", "pluvberet")
-    local hands = ply:Give("weapon_hands_sh")
-    ply:SetActiveWeapon(hands)
-    zb.GiveRole(ply, "National Guard", Color(60, 90, 0))
 end
 
 --\\
@@ -1606,7 +1423,6 @@ util.AddNetworkString("hmcd_roundend")
 function MODE:EndRound()
 	timer.Remove("HMCDSpawnSWAT")
 	timer.Remove("SpawnAdditionalPolice")
-    timer.Remove("SpawnAdditionalNationalGuard")
 	
 
 	self.deadPoliceCount = 0
@@ -1662,6 +1478,11 @@ function MODE:EndRound()
 	end
 
 	if self.Type then
+		local typeInfo = GetModeTypeInfo(self)
+		if not typeInfo then
+			WarnMissingType("EndRound", self)
+		end
+
 		if(MODE.RoleChooseRound)then
 			if(winner ~= 1)then
 				PrintMessage(HUD_PRINTTALK, "All traitors were stopped.")
@@ -1701,10 +1522,14 @@ function MODE:EndRound()
 		else
 			if traitor and IsValid(traitor) then
 				--local CheckAlive = #self:CheckAlivePlayers()[1]
-				PrintMessage(HUD_PRINTTALK, self.Types[self.Type].Messages[winner]..(winner == 0 and (traitor:Alive() and " neutralized." or " killed.") or ""))
+				local messages = typeInfo and typeInfo.Messages
+				local message = messages and messages[winner] or (winner == 0 and "The killer was" or "The round is over.")
+				PrintMessage(HUD_PRINTTALK, message..(winner == 0 and (traitor:Alive() and " neutralized." or " killed.") or ""))
 				
 				timer.Simple(2, function()
-					PrintMessage(HUD_PRINTTALK, self.Types[self.Type].Message..traitor:Name())
+					if IsValid(traitor) then
+						PrintMessage(HUD_PRINTTALK, (typeInfo and typeInfo.Message or "The killer was ")..traitor:Name())
+					end
 				end)
 
 				if winner == 1 then
@@ -1729,7 +1554,9 @@ function MODE:EndRound()
 				elseif self.Type == "deception" then
 					PrintMessage(HUD_PRINTTALK, "There was no traitor among us.")
 				else
-					PrintMessage(HUD_PRINTTALK, self.Types[self.Type].Messages[winner]..(winner == 0 and (" killed.") or ""))
+					local messages = typeInfo and typeInfo.Messages
+					local message = messages and messages[winner] or (winner == 0 and "The killer was" or "The round is over.")
+					PrintMessage(HUD_PRINTTALK, message..(winner == 0 and (" killed.") or ""))
 				end
 				for _, traitor in ipairs(traitors) do
 					net.Start("hmcd_announce_traitor_lose")
@@ -1963,7 +1790,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
             local sub_role = nil
             if(spawn_with_subroles and roundTypeRoles)then
                 if(current_ply.isTraitor)then
-                    local sub_role_id = MODE.Type == "soe" and (current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor_SOE) or "traitor_custom") or (current_ply:GetInfo(MODE.ConVarName_SubRole_Traitor) or "traitor_custom")
+                    -- fractured: no role picking, traitors always spawn with their Loadout
+                    local sub_role_id = "traitor_custom"
 					sub_role = sub_role_id
                 end
 
@@ -1994,8 +1822,25 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 end
             else
                 local typeTbl = MODE.Types and MODE.Types[MODE.Type]
+                -- fractured: the traitor spawns with their own Loadout on every round
+                -- type, not just standard. Types where nobody is really a traitor
+                -- (deception / confusion / tension) still hand out nothing, and in
+                -- melee city the traitor spawns with nothing like everyone else.
+                local noTraitorTypes = { deception = true, confusion = true, tension = true, meleecity = true }
+                local gaveLoadout = false
+                if current_ply.isTraitor and current_ply.MainTraitor and not noTraitorTypes[MODE.Type] then
+                    local info = MODE.SubRoles and MODE.SubRoles["traitor_custom"]
+                    current_ply.SubRole = "traitor_custom"
+                    if info and info.SpawnFunction then
+                        info.SpawnFunction(current_ply)
+                        gaveLoadout = true
+                    elseif MODE.ApplyTraitorLoadout then
+                        MODE.ApplyTraitorLoadout(current_ply)
+                        gaveLoadout = true
+                    end
+                end
                 if typeTbl then
-                    if(current_ply.isTraitor and typeTbl.TraitorLoot)then
+                    if(current_ply.isTraitor and typeTbl.TraitorLoot and not gaveLoadout)then
                         typeTbl.TraitorLoot(current_ply)
                     end
 
@@ -2005,17 +1850,6 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 end
             end
             
-            if(MODE.Type == "soe")then
-                if(current_ply.isTraitor)then
-                    local walkie_talkie = current_ply:Give("weapon_walkie_talkie")
-					if walkie_talkie.Frequencies then
-						MODE.TraitorFrequency = MODE.TraitorFrequency or math.random(1, #walkie_talkie.Frequencies)
-						walkie_talkie.Frequency = MODE.TraitorFrequency
-						current_ply:ChatPrint("Walkie-Talkie Frequency = " .. walkie_talkie.Frequencies[MODE.TraitorFrequency])
-					end
-                end
-            end
-
             if(gaymaps[game.GetMap()])then
                 local inv = current_ply:GetNetVar("Inventory") or {}
                 inv["Weapons"] = inv["Weapons"] or {}

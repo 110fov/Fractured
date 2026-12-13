@@ -30,9 +30,15 @@ local HEAD_BIT_LIFETIME = 5
 -- gore models
 -- ---------------------------------------------------------------------------
 
+-- The custom Fallout gore models are opt-in. They were the remaining
+-- model-cache crash suspect on headshots; stock HL2 gibs are stable.
+local hg_custom_gore = CreateConVar("hg_custom_gore", "0", FCVAR_ARCHIVE,
+    "Use the custom Fallout gore models. Disable if headshots crash.")
+local useCustomGore = hg_custom_gore:GetBool()
+
 -- Fallout gore pack meat bits when installed; otherwise fall back to
 -- base-game HL2 gibs so meat chunks always appear.
-local hasGoreBits = file.Exists("models/mosi/fnv/props/gore/meatbit01.mdl", "GAME")
+local hasGoreBits = useCustomGore and file.Exists("models/mosi/fnv/props/gore/meatbit01.mdl", "GAME")
 local meatModels = hasGoreBits and {
 	Model("models/mosi/fnv/props/gore/meatbit01.mdl"),
 	Model("models/mosi/fnv/props/gore/meatbit02.mdl"),
@@ -50,7 +56,7 @@ local hasFleshMat = file.Exists("materials/models/flesh.vmt", "GAME")
 -- Fallout gore pack: severed limb gibs, matched to the broken limb.
 -- Legs use only the below-knee (calf) pieces - the 03 variants are feet and
 -- the 01 variants / plain gorelegb are fat chunks, which looked wrong.
-local goreLimbs = file.Exists("models/mosi/fnv/props/gore/goreleg.mdl", "GAME") and {
+local goreLimbs = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/goreleg.mdl", "GAME")) and {
 	["lleg"] = {
 		"models/mosi/fnv/props/gore/goreleg02.mdl",
 		"models/mosi/fnv/props/gore/gorelegb02.mdl",
@@ -74,7 +80,7 @@ local goreLimbs = file.Exists("models/mosi/fnv/props/gore/goreleg.mdl", "GAME") 
 } or {}
 
 -- Fallout gore pack: the severed head chunks, tumbling away
-local goreHeads = file.Exists("models/mosi/fnv/props/gore/gorehead.mdl", "GAME") and {
+local goreHeads = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gorehead.mdl", "GAME")) and {
 	"models/mosi/fnv/props/gore/gorehead.mdl",
 	"models/mosi/fnv/props/gore/gorehead01.mdl",
 	"models/mosi/fnv/props/gore/gorehead02.mdl",
@@ -102,13 +108,15 @@ end
 -- Wiley's ZCBlood droplet group (registered in lua/zcblood/sh_zcblood_decals.lua
 -- and shipped in the content pack). Normal1 is the smallest tier, used for
 -- little head-gib impacts.
-local BLOOD_DECAL = "ZCBlood.Normal1"
+local BLOOD_DECAL = "ZCBlood.GibDrop1"
 
--- New blood droplet tiers, used for the bleeding phase once a gib has landed.
+-- Round-droplet tiers used for the bleeding phase once a gib has landed.
+-- The full ZCBlood.Normal sets also contain long splash shapes, which made the
+-- head gibs look like they were leaking thin red wires.
 local BLOOD_DROP_DECALS = {
-	"ZCBlood.Normal1",
-	"ZCBlood.Normal2",
-	"ZCBlood.Normal3",
+	"ZCBlood.GibDrop1",
+	"ZCBlood.GibDrop2",
+	"ZCBlood.GibDrop3",
 }
 
 -- global budget so a pile of flying gibs cannot spawn hundreds of particle
@@ -162,7 +170,7 @@ function hg.SpawnBloodCloud(pos, dir, scale, bursts)
 		net.WriteVector(pos)
 		net.WriteVector(d * 0.8 + vector_up * math.Rand(0.4, 1.0) + VectorRand(-0.35, 0.35))
 		net.WriteFloat(math.Rand(1.8, 2.8) * scale)
-		net.WriteInt(3, 8)
+		net.WriteInt(2, 8)
 		net.Broadcast()
 	end
 
@@ -197,7 +205,7 @@ local function PhysCallback(ent, data)
 			decalBudgetTime = CurTime() + 0.1
 			decalBudget = 0
 		end
-		if decalBudget < 4 then
+		if decalBudget < 2 then
 			decalBudget = decalBudget + 1
 			util.Decal(BLOOD_DECAL, data.HitPos - data.HitNormal * 1, data.HitPos + data.HitNormal * 1)
 		end
@@ -226,12 +234,12 @@ local function StepGibBloodTrail(ent, now)
 		ent.hgGibBleedUntil = now + 2
 
 		if (ent.hgGibNextFx or 0) <= now then
-			ent.hgGibNextFx = now + (speed > 260 and 0.15 or 0.3)
+			ent.hgGibNextFx = now + (speed > 260 and 0.25 or 0.5)
 			bloodImpact(pos, -vel:GetNormalized(), 0.35)
 		end
 
 		if (ent.hgGibNextDecal or 0) <= now then
-			ent.hgGibNextDecal = now + 0.25
+			ent.hgGibNextDecal = now + 0.5
 
 			local tr = util.TraceLine({
 				start = pos,
@@ -248,7 +256,7 @@ local function StepGibBloodTrail(ent, now)
 		ent.hgGibBleedUntil = math.max(ent.hgGibBleedUntil or 0, now + 1.5)
 	elseif (ent.hgGibBleedUntil or 0) > now then
 		if (ent.hgGibNextDecal or 0) <= now then
-			ent.hgGibNextDecal = now + math.Rand(0.35, 0.6)
+			ent.hgGibNextDecal = now + math.Rand(0.6, 1.0)
 
 			local tr = util.TraceLine({
 				start = pos,
@@ -432,7 +440,7 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 		-- gib pass already produces the full severed head set; keeping the
 		-- add-on layer small avoids 15-20 physics props per decapitation.
 		if goreHeads then
-			for i = 1, 2 do
+			for i = 1, 1 do
 				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.45, 0.8))
 				local cphys = chunk:GetPhysicsObject()
 				if IsValid(cphys) then
@@ -470,11 +478,13 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 		end
 
 		-- meaty splash that matches the stock head gib size
-		SpawnMeatGore(rag, headPos, math.random(4, 5), force, 1)
+		SpawnMeatGore(rag, headPos, math.random(2, 3), force, 1)
 	end)
 
-	-- the big blood cloud, shared with every limb amputation
-	hg.SpawnBloodCloud(headPos + VectorRand(-4, 4), dir)
+	-- Gib_Input (gib/init_sv.lua) already threw the decapitation cloud this tick
+	if (rag.hgDecapCloudAt or 0) + 0.5 < CurTime() then
+		hg.SpawnBloodCloud(headPos + VectorRand(-4, 4), dir, 1, 1)
+	end
 end
 
 -- Tiny chunks flying out of the head along the bullet path on a headshot.
@@ -567,7 +577,9 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 	local outDir = -dir + vector_up * 0.6
 	outDir:Normalize()
 
-	for i = 1, math.random(1, 2) do
+	-- one headshot bit instead of 1-2; repeated headshots were doubling the
+	-- per-hit prop, trail and decal load
+	for i = 1, 1 do
 		local bitEnt = ents_Create("prop_physics")
 		bitEnt:SetModel(meatModels[math.random(#meatModels)])
 		if hasFleshMat and not hasGoreBits then
@@ -609,11 +621,11 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 	net.Start("hg_bloodimpact")
 		net.WriteVector(pos)
 		net.WriteVector(sprayDir * 0.7 + vector_up * 0.5)
-		net.WriteFloat(1.4)
-		net.WriteInt(2, 8)
+		net.WriteFloat(1.2)
+		net.WriteInt(1, 8)
 	net.Broadcast()
 
-	bloodImpact(pos, sprayDir, 0.7, true)
+	bloodImpact(pos, sprayDir, 0.5, true)
 	if hg.PlayFleshHitSound then
 		hg.PlayFleshHitSound(rag, "physics/flesh/flesh_impact_hard" .. math.random(1, 6) .. ".wav", pos, 0.18)
 	else

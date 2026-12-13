@@ -275,7 +275,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
 	-- The hammer overrides SecondaryAttack for nailing, which used to swallow
 	-- the base melee throw input. LMB+RMB (forceThrow) or RMB while LMB is held
 	-- throws it like the other THROWABLE_MELEE weapons; plain RMB still nails.
-	if self:IsThrowableWeapon and self:IsThrowableWeapon() then
+	if self.IsThrowableWeapon and self:IsThrowableWeapon() then
 		local ply = self:GetOwner()
 		if forceThrow or (IsValid(ply) and hg.KeyDown(ply, IN_ATTACK)) then
 			local base = self.BaseClass or weapons.GetStored("weapon_melee")

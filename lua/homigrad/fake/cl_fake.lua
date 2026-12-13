@@ -326,7 +326,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (fakeTimer and fakeTimer > CurTime()) then
 		local ownFakeRag = IsValid(lply.FakeRagdoll) and lply.FakeRagdoll or lply:GetNWEntity("FakeRagdoll")
 		local ownFake = IsValid(ownFakeRag) and follow == ownFakeRag
-		if hg_firstperson_death:GetBool() then
+		if hg_firstperson_death:GetBool() or (hg.ForceFirstPersonDeath and not lply:Alive()) then -- dead: always first person (cl_death_shatter.lua)
 			deathlerp = LerpFT(0.05,deathlerp,1)
 			local angdeath = LerpAngle(deathlerp,deathLocalAng,att_Ang)
 
@@ -721,8 +721,9 @@ end)
 hook.Add("PlayerFootstep", "CustomFootstep", function(ply) if IsValid(ply.FakeRagdoll) then return true end end)
 
 hook.Add("EntityRemoved", "ragdollmodelsnatchinstance", function(ent)
-	if IsValid(ent.ply) then
+	if IsValid(ent.ply) and not ent.HG_DecalTransferred then
 		ent.ply:SnatchModelInstance(ent)
+		ent.HG_DecalTransferred = true
 	end
 end)
 

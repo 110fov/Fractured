@@ -143,6 +143,12 @@ local function poolAt(pos)
 	end
 end
 
+-- Used by the decal guards to stop bullet/impact decals being painted on top
+-- of a blood pool.
+function ZCBlood.IsInPool(pos)
+	return poolAt(pos) ~= nil
+end
+
 local function startPool(ent, from)
 	local trace = util_TraceLine({start = from + vector_up * 16, endpos = from - vector_up * 128, mask = MASK_DEADSOLID, filter = ent})
 	if not trace.Hit then return end
@@ -163,6 +169,17 @@ local function startPool(ent, from)
 
 	local pool = {particles = {base, wet}, pos = trace.HitPos, size = size, volume = 0, shown = 0, grown = CurTime()}
 	pools[#pools + 1] = pool
+
+	-- Tell the server where this blood pool is so bullet impact decals can be
+	-- suppressed there. The pool itself is client-side, but the server owns
+	-- the bullet effect/decals.
+	pcall(function()
+		net.Start("HG_BloodPoolPos")
+		net.WriteVector(pool.pos)
+		net.WriteFloat(pool.size)
+		net.SendToServer()
+	end)
+
 	return pool
 end
 

@@ -229,7 +229,14 @@ module[2] = function(owner, org, timeValue)
 	end
 
 	local heart = 1 - org.heart
-	local brain = math.Clamp(1 - org.brain * 1.5,0,1)
+	-- The carotid organ forces brain damage to 0.62. Do not let that acute
+	-- spike collapse the pulse during the neck-cut sequence: the heart should
+	-- keep pumping the bleed-out, and the cut has its own knockout timing.
+	local brainDamage = org.brain or 0
+	if org.hgNeckSlashActive and org.headArteryPopped then
+		brainDamage = math.min(brainDamage, 0.3)
+	end
+	local brain = math.Clamp(1 - brainDamage * 1.5,0,1)
 	local o2 = org.o2
 	local o2 = halfValue2(o2[1], o2.range, o2.k)
 
@@ -404,7 +411,7 @@ module[2] = function(owner, org, timeValue)
 	local adrenK = max(1 + org.adrenaline, 1)
 	local adren = org.adrenaline
 
-	if org.pulse < 10 or org.brain >= 0.6 then org.heartstop = true end
+	if org.pulse < 10 or (org.brain >= 0.6 and not org.hgNeckSlashActive) then org.heartstop = true end
 	if org.temperature < 28 then org.heartstop = true end
 	
 	if not org.heartstop then

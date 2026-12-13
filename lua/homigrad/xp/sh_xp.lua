@@ -56,6 +56,7 @@ XP.Loadouts = {
 			["none"] = Unlock(0, true),
 			["infiltrator"] = Unlock(15),
 			["assassin"] = Unlock(15),
+			["brawler"] = Unlock(20),
 			["damned"] = Unlock(30),
 			["chemist"] = Unlock(10),
 		},
@@ -243,6 +244,7 @@ do
 		chemist = 4,
 		infiltrator = 6,
 		assassin = 7,
+		brawler = 8,
 		damned = 20,
 	}
 
@@ -253,7 +255,7 @@ do
 					entry.requiredLevel = skillsetLevels[id] or 1
 				elseif entry.free then
 					-- Free items normally unlock at level 1, but a free item can
-					-- still declare its own level gate (e.g. the hero radio).
+					-- still declare its own level gate.
 					entry.requiredLevel = entry.level or 1
 				else
 					entry.requiredLevel = entry.level or levelByPoints[tonumber(entry.points)] or 1
@@ -384,9 +386,8 @@ function XP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
 
 	local function allowed(id, entry)
 		if not entry then return false end
-		-- A caller-supplied check may also level-gate free items (the hero
-		-- radio is free but requires level 5). Without a callback, free items
-		-- are always allowed, matching the old behavior.
+		-- A caller-supplied check may also level-gate free items. Without a
+		-- callback, free items are always allowed, matching the old behavior.
 		if isUnlocked ~= nil then return isUnlocked(id) == true end
 		return entry.free == true
 	end

@@ -145,6 +145,16 @@ local STIFFNESS = {
 local forcedVariant = 0
 local neutralBase = {}
 
+-- A neck cut owns its own posture and animation cycles. While it runs (and
+-- for a short grace around cleanup, so death ordering cannot sneak a pose in),
+-- brain-damage posturing must stay completely off the body.
+local function NeckCutOwns(org)
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	local at = org.hgNeckSlashAt
+	return at ~= nil and (CurTime() - at) < 3
+end
+
 -- Active-ragdoll sequences from models/areanims/model_anim.mdl.
 -- Curl uses the Euphoria sequence. Fencing and decerebrate use the old angle
 -- tables as custom targets for the same active-ragdoll drive.
@@ -575,6 +585,8 @@ end
 -- The reflex must not fight an active posture or stiffening.
 function hg.PlayLazarusSign(rag)
 	if not IsValid(rag) or not rag:IsRagdoll() or rag.hgLazarusActive then return false end
+	local org = IsValid(rag.ply) and rag.ply.organism or rag.organism
+	if NeckCutOwns(org) then return false end
 	if rag.hgForcedPostureVariant or rag.hgPostureStiffQueued then return false end
 	if rag.hgDecerebrateRigidity then return false end
 	if hg.Euphoria and hg.Euphoria.Stiffened and hg.Euphoria.Stiffened[rag] then return false end
@@ -630,6 +642,21 @@ end)
 
 hook.Add("Org Think", "hg_posture_force", function(owner, org)
 	if not org then return end
+
+	-- Neck cut priority: clear any posture chosen before the cut and do not
+	-- choose another one while the cut's procedural pose is running.
+	if NeckCutOwns(org) then
+		if org.hgPostureVariant or org.hgPostureSub or org.hgPostureRag then
+			if hg.ClearPosture then
+				hg.ClearPosture(org)
+			else
+				org.hgPostureVariant = nil
+				org.hgPostureSub = nil
+				org.hgPostureRag = nil
+			end
+		end
+		return
+	end
 
 	if not org.otrub then
 		if org.hgWasOtrub then
@@ -722,6 +749,7 @@ hook.Add("RagdollDeath", "hg_posture_death", function(ply, rag)
 
 	local org = IsValid(ply) and ply.organism
 	if not org then return end
+	if NeckCutOwns(org) then return end
 	if org.headamputated or rag.noHead or (rag.GetNWBool and rag:GetNWBool("HG_NoHead")) then return end
 	if org.hgDecerebrateRigidity or rag.hgDecerebrateRigidity then return end
 	if not (hg.HasHeadTrauma and hg.HasHeadTrauma(org)) then return end

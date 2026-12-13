@@ -22,8 +22,8 @@ util.AddNetworkString("blood particle explode")
 -- Wiley's ZCBlood decals (registered in lua/zcblood/sh_zcblood_decals.lua).
 -- Normal1/2 are the smallest droplet tiers.
 local GORE_DECALS = {
-	"ZCBlood.Normal1",
-	"ZCBlood.Normal2",
+	"ZCBlood.GibDrop1",
+	"ZCBlood.GibDrop2",
 }
 
 local function LeaveBloodDecal(pos, normal)

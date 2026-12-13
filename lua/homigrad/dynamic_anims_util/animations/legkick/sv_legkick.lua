@@ -234,6 +234,6 @@ hook.Add("HG_MovementCalc_2","HG-LegKickAnim",function(mul, ply, cmd, mv)
     end
 end)
 
-concommand.Add("hg_kick_legacy",function(ply)
+concommand.Add("hg_kick",function(ply)
     ply:LegAttack()
 end)

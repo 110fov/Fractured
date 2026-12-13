@@ -2042,6 +2042,10 @@ end
 -- fallback keeps the kick visible instead of silently playing nothing.
 function hg.ApplyKickPose(ent, ply, wep)
     if not IsValid(ent) or not IsValid(ply) then return end
+    if not ply:Alive() then
+        ply.HG_KickFallback = nil
+        return
+    end
     -- The fake ragdoll is physics-driven; the procedural pose is a render-time
     -- override only (ragdoll-combat mode uses it for the living body).
     local fakeBody = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll
@@ -2049,13 +2053,36 @@ function hg.ApplyKickPose(ent, ply, wep)
     local isOwnerBody = ent == ply or (IsValid(fakeBody) and ent == fakeBody)
     if not isOwnerBody then return end
 
-    local kick = ply.HG_KickFallback
-    if not kick then return end
-
-    local now = CurTime()
-    if now >= kick.endTime then
+    local endTime = ply:GetNWFloat("InLegKick", 0)
+    if endTime <= CurTime() then
         ply.HG_KickFallback = nil
         return
+    end
+
+    -- Prefer the authored DynaBase kick sequence when the client model has it.
+    -- If the sequence is missing (custom player model / kick model not mounted),
+    -- drive the right leg procedurally so hg_kick still visibly kicks.
+    local anim = ply:GetNWString("hg_CustomAnim", "")
+    if anim ~= "" then
+        local seq, dur = ply:LookupSequence(anim)
+        if seq and seq >= 0 and (not dur or dur > 0.05) then
+            ply.HG_KickFallback = nil
+            return
+        end
+    end
+
+    local kick = ply.HG_KickFallback
+    if not kick or kick.endTime ~= endTime then
+        local delay = ply:GetNWFloat("hg_CustomAnimDelay", 0)
+        if delay <= 0 then delay = 1.2 end
+        kick = {
+            start = endTime - delay,
+            endTime = endTime,
+            crouch = ply:Crouching(),
+            air = not ply:OnGround(),
+            stomp = ply:EyeAngles().p > 60,
+        }
+        ply.HG_KickFallback = kick
     end
 
     local thigh = ent:LookupBone("ValveBiped.Bip01_R_Thigh")
@@ -2069,6 +2096,7 @@ function hg.ApplyKickPose(ent, ply, wep)
     if not thighMat or not calfMat or not footMat then return end
 
     local duration = math.max(kick.endTime - kick.start, 0.01)
+    local now = CurTime()
     local t = math.Clamp((now - kick.start) / duration, 0, 1)
 
     -- Fast extension, brief full-extension hold, slower retraction. The hold

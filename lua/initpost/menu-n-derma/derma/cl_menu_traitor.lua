@@ -265,6 +265,7 @@ local RoleConfigs = {
             ["none"] = {cost = 0, name = "None", desc = "You spent time collecting supplies and weapons instead of building a real specialty."},
             ["infiltrator"] = {cost = 15, name = "Infiltrator", desc = "Break necks and disguise as victims."},
             ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance."},
+            ["brawler"] = {cost = 20, name = "Brawler", desc = "A bit more endurance. Throws, shoves and kicks harder, and hits harder with blunt melee."},
             ["damned"] = {cost = 30, name = "Damned", desc = "You start with nothing."},
             ["chemist"] = {cost = 10, name = "Chemist", desc = "Detect chemicals in the air."}
         },

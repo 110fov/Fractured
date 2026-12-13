@@ -20,6 +20,16 @@ hook.Add("DatabaseConnected", "ExperienceCreateData", function()
 	query:Execute()
 
     zb.Experience.Active = true
+
+    -- Players who joined before the database came up got an empty record: load theirs now.
+    timer.Simple(0, function()
+        local load = hook.GetTable()["PlayerInitialSpawn"] and hook.GetTable()["PlayerInitialSpawn"]["ZB_Exp_OnInitSpawn"]
+        if not load then return end
+        for _, ply in player.Iterator() do
+            local inst = zb.Experience.PlayerInstances[ply:SteamID64()]
+            if not (inst and inst.experience) then load(ply) end
+        end
+    end)
 end)
 
 --local query = mysql:Drop("zb_experience")
@@ -85,13 +95,15 @@ local plyMeta = FindMetaTable("Player")
 
 function plyMeta:GetExp()
 
-    return math.Round(zb.Experience.PlayerInstances[self:SteamID64()].experience) or 0
+    local inst = zb.Experience.PlayerInstances[self:SteamID64()]
+    return math.Round(inst and inst.experience or 0)
 
 end
 
 function plyMeta:GiveExp( ammout )
 
     local steamID64 = self:SteamID64()
+    zb.Experience.PlayerInstances[steamID64] = zb.Experience.PlayerInstances[steamID64] or {}
 
     if !zb.Experience or !zb.Experience.PlayerInstances or !zb.Experience.PlayerInstances[steamID64] then return end
 
@@ -118,6 +130,7 @@ end
 function plyMeta:GiveSkill( ammout )
 
     local steamID64 = self:SteamID64()
+    zb.Experience.PlayerInstances[steamID64] = zb.Experience.PlayerInstances[steamID64] or {}
 
     if not zb.Experience.Active then
         zb.Experience.PlayerInstances[steamID64] = {}
@@ -125,7 +138,7 @@ function plyMeta:GiveSkill( ammout )
     end 
 
 
-    zb.Experience.PlayerInstances[steamID64].skill = math.max( zb.Experience.PlayerInstances[steamID64].skill + ammout, 0 )
+    zb.Experience.PlayerInstances[steamID64].skill = math.max( (zb.Experience.PlayerInstances[steamID64].skill or 0) + ammout, 0 )
 
 	local updateQuery = mysql:Update("zb_experience")
 		updateQuery:Update("skill", self:GetSkill())
@@ -144,6 +157,7 @@ end
 function plyMeta:GiveDeaths( ammout )
 
     local steamID64 = self:SteamID64()
+    zb.Experience.PlayerInstances[steamID64] = zb.Experience.PlayerInstances[steamID64] or {}
 
     if not zb.Experience.Active then
         zb.Experience.PlayerInstances[steamID64] = {}
@@ -151,7 +165,7 @@ function plyMeta:GiveDeaths( ammout )
     end 
 
 
-    zb.Experience.PlayerInstances[steamID64].deaths = math.max( zb.Experience.PlayerInstances[steamID64].deaths + ammout, 0 )
+    zb.Experience.PlayerInstances[steamID64].deaths = math.max( (zb.Experience.PlayerInstances[steamID64].deaths or 0) + ammout, 0 )
 
 	local updateQuery = mysql:Update("zb_experience")
 		updateQuery:Update("deaths", self:GetDeaths())
@@ -169,13 +183,14 @@ end
 function plyMeta:GiveKills( ammout )
 
     local steamID64 = self:SteamID64()
+    zb.Experience.PlayerInstances[steamID64] = zb.Experience.PlayerInstances[steamID64] or {}
 
     if not zb.Experience.Active then
         zb.Experience.PlayerInstances[steamID64] = {}
         return
     end 
 
-    zb.Experience.PlayerInstances[steamID64].kills = math.max( zb.Experience.PlayerInstances[steamID64].kills + ammout, 0 )
+    zb.Experience.PlayerInstances[steamID64].kills = math.max( (zb.Experience.PlayerInstances[steamID64].kills or 0) + ammout, 0 )
 
 	local updateQuery = mysql:Update("zb_experience")
 		updateQuery:Update("kills", self:GetKills())
@@ -194,13 +209,14 @@ end
 function plyMeta:GiveSuicides( ammout )
 
     local steamID64 = self:SteamID64()
+    zb.Experience.PlayerInstances[steamID64] = zb.Experience.PlayerInstances[steamID64] or {}
 
     if not zb.Experience.Active then
         zb.Experience.PlayerInstances[steamID64] = {}
         return
     end 
 
-    zb.Experience.PlayerInstances[steamID64].suicides =  math.max( zb.Experience.PlayerInstances[steamID64].suicides + ammout, 0 )
+    zb.Experience.PlayerInstances[steamID64].suicides =  math.max( (zb.Experience.PlayerInstances[steamID64].suicides or 0) + ammout, 0 )
 
 	local updateQuery = mysql:Update("zb_experience")
 		updateQuery:Update("suicides", self:GetSuicides())

@@ -299,7 +299,9 @@ hook.Add("Think", "Fake", function()
         -- hg_stiffening_test: an unconscious body barely answers the control
         -- loop, so it holds its pose like a statue. Postures still apply, just
         -- very slowly, and this is read every tick by hg.ShadowControl.
-        if org.otrub and hg.StiffeningEnabled and hg.StiffeningEnabled() then
+        local neckCutOwns = org.hgNeckSlashActive
+            or (org.hgNeckSlashAt and (CurTime() - org.hgNeckSlashAt) < 3)
+        if org.otrub and not neckCutOwns and hg.StiffeningEnabled and hg.StiffeningEnabled() then
             ragdoll.power = 0.15
         end
 
@@ -787,7 +789,7 @@ hook.Add("Think", "Fake", function()
 							if IsValid(ent) and ent:IsRagdoll() then
 								OnGrabWeld(ply, ent, IsValid(choking) and realPhysNum(choking, 10) or (trace and trace.PhysicsBone) or 0, cons)
 							end
-							-- Ragdoll impact audio removed (scrape only).
+							-- Ragdoll impact audio removed.
 							for i = 1, 4 do
 								if not ragdoll:LookupBone("ValveBiped.Bip01_L_Finger" .. tostring(i) .. "1") then continue end
 								ragdoll:ManipulateBoneAngles(ragdoll:LookupBone("ValveBiped.Bip01_L_Finger" .. tostring(i) .. "1"), Angle(0, -45, 0))
@@ -850,7 +852,7 @@ hook.Add("Think", "Fake", function()
 							if IsValid(grabTarget) and grabTarget:IsRagdoll() then
 								OnGrabWeld(ply, grabTarget, IsValid(choking) and realPhysNum(choking, 10) or (trace and trace.PhysicsBone) or 0, cons)
 							end
-							-- Ragdoll impact audio removed (scrape only).
+							-- Ragdoll impact audio removed.
 							for i = 1, 4 do
 								if not ragdoll:LookupBone("ValveBiped.Bip01_R_Finger" .. tostring(i) .. "1") then continue end
 								ragdoll:ManipulateBoneAngles(ragdoll:LookupBone("ValveBiped.Bip01_R_Finger" .. tostring(i) .. "1"), Angle(0, -45, 0))
@@ -1365,7 +1367,9 @@ hook.Add("Think", "Fake", function()
 			-- A listen server that hot-reloaded only this file can still hold
 			-- the previous clutch module in memory. Refresh it once so the
 			-- live session never keeps the old Vector:Z() bug.
-			if hg.WoundClutchVersion ~= 6 and (ragdoll.hgWoundReloadT or 0) < CurTime() then
+			-- (only when the clutch module is missing entirely: comparing against a
+			-- hard-coded version here went stale and reloaded the file every 5s)
+			if not hg.WoundClutch and (ragdoll.hgWoundReloadT or 0) < CurTime() then
 				ragdoll.hgWoundReloadT = CurTime() + 5
 				pcall(include, "homigrad/fake/sv_wound_clutch.lua")
 			end
@@ -1394,3 +1398,4 @@ hook.Add("PlayerDeath", "homigrad-fake-control", function(ply)
 		end
 	end
 end)
+

@@ -7,11 +7,9 @@ MODE.TraitorExpectedAmtBits = 13
 --//
 
 --\\Sub Roles
-MODE.ConVarName_SubRole_Traitor_SOE = "hmcd_subrole_traitor_soe"
 MODE.ConVarName_SubRole_Traitor = "hmcd_subrole_traitor"
 
 if(CLIENT)then
-	MODE.ConVar_SubRole_Traitor_SOE = CreateClientConVar(MODE.ConVarName_SubRole_Traitor_SOE, "traitor_custom", true, true, "Select traitor role in State of Emergency homicide mode")
 	MODE.ConVar_SubRole_Traitor = CreateClientConVar(MODE.ConVarName_SubRole_Traitor, "traitor_custom", true, true, "Select murder role in Standard homicide modes")
 end
 
@@ -95,6 +93,7 @@ local TraitorSkillsetSubRoles = {
 	["infiltrator"] = "traitor_infiltrator",
 	["assassin"] = "traitor_assasin",
 	["chemist"] = "traitor_chemist",
+	["brawler"] = "traitor_brawler",
 }
 
 local function ApplyTraitorLoadout(ply)
@@ -117,6 +116,9 @@ local function ApplyTraitorLoadout(ply)
 		ply.organism.stamina.max = 300
 	elseif skillset == "chemist" then
 		if CleanChemicalsOfPlayer then CleanChemicalsOfPlayer(ply) end
+	elseif skillset == "brawler" then
+		-- throw / push / kick / blunt melee bonuses: lua/homigrad/sv_brawler_traitor.lua
+		ply.organism.stamina.max = (hg.Brawler and hg.Brawler.stamina) or 260
 	end
 
 	local inv = ply:GetNetVar("Inventory", {})
@@ -319,36 +321,6 @@ You are equipped with various weapons, poisons and explosives, grenades and your
 			ply:SetNetVar("Inventory", inv)
 		end,
 	},
-	["traitor_default_soe"] = {
-		Name = "Defoko",
-		Description = [[Default.
-You've prepared a long time for this moment.
-You are equipped with various weapons, poisons and explosives, grenades and your favourite heavy duty knife and silenced pistol with an additional mag to help you kill.]],
-		Objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		SpawnFunction = function(ply)
-			if not IsValid(ply) then return end
-			local p22 = ply:Give("weapon_p22")
-			if not IsValid(p22) then return end
-			ply:GiveAmmo(p22:GetMaxClip1() * 1, p22:GetPrimaryAmmoType(), true)
-			
-			hg.AddAttachmentForce(ply, p22, "supressor4")
-			ply:Give("weapon_sogknife")	
-			ply:Give("weapon_hg_rgd_tpik")
-			-- ply:Give("weapon_walkie_talkie")
-			ply:Give("weapon_adrenaline")
-			ply:Give("weapon_hg_smokenade_tpik")
-			ply:Give("weapon_traitor_ied")
-			ply:Give("weapon_traitor_poison2")
-			ply:Give("weapon_traitor_poison3")
-			
-			ply.organism.recoilmul = 1
-			ply.organism.stamina.max = 220
-			local inv = ply:GetNetVar("Inventory", {})
-			inv["Weapons"]["hg_flashlight"] = true
-			
-			ply:SetNetVar("Inventory",inv)
-		end,
-	},
 	--==//
 	
 	--==\\
@@ -364,31 +336,6 @@ For people who like to play chess.]],
 			ply:Give("weapon_adrenaline")
 			ply:Give("weapon_hg_smokenade_tpik")
 			
-			ply.organism.stamina.max = 220
-			local inv = ply:GetNetVar("Inventory", {})
-			inv["Weapons"]["hg_flashlight"] = true
-			
-			ply:SetNetVar("Inventory", inv)
-		end,
-	},
-	["traitor_infiltrator_soe"] = {
-		Name = "Infiltrator",
-		Description = [[Can break people's necks from behind.
-Can completely disguise as other players if they're in ragdoll.
-Has smoke grenade, walkie-talkie, knife, taser with 2 additional shooting heads and epipen.
-For people who like to play chess.]],
-		Objective = "You're an expert in diversion. Be discreet and kill one by one",
-		SpawnFunction = function(ply)
-			local taser = ply:Give("weapon_taser")
-			
-			ply:GiveAmmo(taser:GetMaxClip1() * 2, taser:GetPrimaryAmmoType(), true)
-			ply:Give("weapon_sogknife")
-			-- ply:Give("weapon_hg_rgd_tpik")
-			-- ply:Give("weapon_walkie_talkie")
-			ply:Give("weapon_adrenaline")
-			ply:Give("weapon_hg_smokenade_tpik")
-			
-			ply.organism.recoilmul = 1
 			ply.organism.stamina.max = 220
 			local inv = ply:GetNetVar("Inventory", {})
 			inv["Weapons"]["hg_flashlight"] = true
@@ -425,33 +372,26 @@ For people who like to play checkers.]],
 			--ply:SetNetVar("Inventory", inv) // BUT NOT THIS???
 		end,
 	},
-	["traitor_assasin_soe"] = {
-		Name = "Assasin",
-		Description = [[Can quickly disarm people from any angle.
-Disarms faster from behind.
-Disarms faster from front if the victim is in ragdoll.
-Proficient in shooting from guns.
-Has additional stamina (+ 80 units compared to other traitors).
-Equipped with walkie-talkie, knife, epipen and flashlight.
-For people who like to play checkers.]],
-		Objective = "You're an expert in guns and in disarmament. Disarm gunman and use his weapon against others",
+	--==//
+	
+	--==\\
+	["traitor_brawler"] = {
+		Name = "Brawler",
+		Description = [[A street fighter.
+A little more endurance than other traitors.
+Throws props and bodies harder, shoves harder and kicks harder.
+Hits harder with blunt melee weapons and fists.]],
+		Objective = "You win fights with your hands. Beat everyone here to death.",
 		SpawnFunction = function(ply)
-			ply:Give("weapon_sogknife")	
-			ply:Give("weapon_adrenaline")
-			-- ply:Give("weapon_walkie_talkie")
-			-- ply:Give("weapon_hg_smokenade_tpik")
-			-- ply:Give("weapon_hg_shuriken")
-			
-			ply.organism.recoilmul = 0.4
-			ply.organism.stamina.max = 300
-			--local inv = ply:GetNetVar("Inventory", {}) // WHY SOMEONE COMMENTED THIS
-			--inv["Weapons"]["hg_flashlight"] = true
-			
-			--ply:SetNetVar("Inventory", inv) // BUT NOT THIS???
+			ply.organism.stamina.max = (hg.Brawler and hg.Brawler.stamina) or 260
+			local inv = ply:GetNetVar("Inventory", {})
+			inv["Weapons"] = inv["Weapons"] or {}
+			inv["Weapons"]["hg_flashlight"] = true
+			ply:SetNetVar("Inventory", inv)
 		end,
 	},
 	--==//
-	
+
 	--==\\
 	["traitor_chemist"] = {
 		Name = "Chemist",
@@ -526,7 +466,6 @@ Despite being zombie, still bears appearance of a normal human.]],
 --\\Professions
 MODE.ProfessionsRoundTypes = {
 	["standard"] = true,
-	["soe"] = true,
 }
 
 MODE.Professions = {
@@ -586,11 +525,7 @@ MODE.RoleChooseRoundTypes = {
 	["standard"] = {
 		TraitorDefaultRole = "traitor_custom",
 		Traitor = {
-			["traitor_custom"] = true,
-			["traitor_default"] = true,
-			["traitor_infiltrator"] = true,
-			["traitor_chemist"] = true,
-			["traitor_assasin"] = true,
+			["traitor_custom"] = true, -- fractured: Loadout only, the preset roles are no longer pickable
 			--; ОБЪЕДЕНИТЬ ХИМИКА И ДИВЕРСАНТА!!! наверное
 			-- ["traitor_demoman"] = true,
 		},
@@ -612,52 +547,10 @@ MODE.RoleChooseRoundTypes = {
 			},
 		},
 	},
-	["soe"] = {
-		TraitorDefaultRole = "traitor_custom",
-		Traitor = {
-			["traitor_custom"] = true,
-			["traitor_default_soe"] = true,
-			["traitor_infiltrator_soe"] = true,
-			-- ["traitor_chemist_soe"] = true,
-			["traitor_assasin_soe"] = true,
-			-- ["traitor_demoman_soe"] = true,
-		},
-		Professions = {
-			["doctor"] = {
-				Chance = 1,
-			},
-			["huntsman"] = {
-				Chance = 1,
-			},
-			["engineer"] = {
-				Chance = 1,
-			},
-			["cook"] = {
-				Chance = 1,
-			},
-		},
-	},
 }
 --//
 
 MODE.Roles = {}
-MODE.Roles.soe = {
-	traitor = {
-		name = "Traitor",
-		color = Color(190,0,0)
-	},
-
-	gunner = {
-		name = "Innocent",
-		color = Color(158,0,190)
-	},
-
-	innocent = {
-		name = "Innocent",
-		color = Color(0,120,190)
-	},
-}
-
 MODE.Roles.standard = {
 	traitor = {
 		objective = "You've been preparing for this for a long time. Kill everyone.",
@@ -666,7 +559,7 @@ MODE.Roles.standard = {
 	},
 
 	gunner = {
-		name = "Bystander",
+		name = "Hero",
 		color = Color(158,0,190)
 	},
 
@@ -689,30 +582,13 @@ MODE.Roles.wildwest = {
 	},
 
 	gunner = {
-		name = "Bystander",
+		name = "Hero",
 		color = Color(159,85,0)
 	},
 
 	innocent = {
 		name = "Bystander",
 		color = Color(159,85,0)
-	},
-}
-
-MODE.Roles.gunfreezone = {
-	traitor = {
-		name = "Murderer",
-		color = Color(190,0,0)
-	},
-
-	gunner = {
-		name = "Innocent",
-		color = Color(0,120,190)
-	},
-
-	innocent = {
-		name = "Innocent",
-		color = Color(0,120,190)
 	},
 }
 
@@ -741,7 +617,7 @@ MODE.Roles.suicidelunatic = {
 	},
 
 	gunner = {
-		name = "Bystander",
+		name = "Hero",
 		color = Color(158,0,190)
 	},
 

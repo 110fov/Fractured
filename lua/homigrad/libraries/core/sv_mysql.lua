@@ -543,6 +543,12 @@ end
 -- A function to query the MySQL database.
 function mysql:RawQuery(query, callback, flags, ...)
 	if (self.module == "mysqloo") then
+		if (!self.connection) then
+			-- not connected (yet): hold the query until the database is up instead of erroring
+			self:Queue(query, callback)
+			return
+		end
+
 		local queryObj = self.connection:query(query)
 
 		queryObj:setOption(mysqloo.OPTION_NAMED_FIELDS)

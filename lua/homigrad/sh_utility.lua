@@ -421,7 +421,12 @@ end
 	local gamemod = engine.ActiveGamemode()
 	local hg_movement_runspeed = CreateConVar("hg_movement_runspeed", 280, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes run speed, new default - 280 old - 350", 0, 9999)
 	local hg_movement_walkspeed = CreateConVar("hg_movement_walkspeed", 85, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes walk speed, new default - 85 old - 100", 0, 9999)
-	local hg_movement_slowwalkspeed = CreateConVar("hg_movement_slowwalkspeed", 40, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes slowwalk speed, new default - 40 old - 60", 0, 9999)
+	local hg_movement_slowwalkspeed = CreateConVar("hg_movement_slowwalkspeed", 55, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes slowwalk (alt walk) speed, default - 55 (was 40)", 0, 9999)
+	-- one-time move of the old saved default (40) to the new one; a value set on purpose afterwards is kept
+	if SERVER and not file.Exists("zc_slowwalk_55.txt", "DATA") then
+		if hg_movement_slowwalkspeed:GetInt() == 40 then hg_movement_slowwalkspeed:SetInt(55) end
+		file.Write("zc_slowwalk_55.txt", "1")
+	end
 	local hg_movement_ladderclimbspeed = CreateConVar("hg_movement_ladderclimbspeed", 100, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes leader climb speed, new default - 100 old - 150", 0, 9999)
 	local hg_movement_crouchwalkspeed = CreateConVar("hg_movement_crouchwalkspeed", 60, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes crouch walk speed, default 60", 0, 9999)
 

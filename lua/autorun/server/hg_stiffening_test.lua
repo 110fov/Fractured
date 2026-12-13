@@ -21,6 +21,15 @@ end
 local STIFF_LINEAR = 0
 local STIFF_ANGULAR = 30
 
+-- Neck-cut priority: its own pose cycles need a responsive ragdoll, so this
+-- stiffener must not lock the body while the cut owns it.
+local function NeckCutOwns(org)
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	local at = org.hgNeckSlashAt
+	return at ~= nil and (CurTime() - at) < 3
+end
+
 local DEATH_MIN, DEATH_MAX = 10, 20
 
 -- rand^2 skews the result towards DEATH_MAX.
@@ -106,6 +115,7 @@ hook.Add("RagdollDeath", "hg_stiffening_test", function(ply, rag)
 
 	-- Brain-caused only: a body that died of blood loss must not stiffen.
 	local org = IsValid(ply) and ply.organism
+	if NeckCutOwns(org) then return end
 	if not (hg.HasHeadTrauma and hg.HasHeadTrauma(org)) then return end
 
 	if not IsValid(rag) and IsValid(ply) then
@@ -124,6 +134,12 @@ hook.Add("Think", "hg_stiffening_test", function()
 		for _, ply in ipairs(player.GetAll()) do
 			local org = ply.organism
 			if not org then continue end
+
+			-- The neck cut keeps the ragdoll responsive for its procedural pose.
+			if NeckCutOwns(org) then
+				if IsValid(ply.FakeRagdoll) then Relax(ply.FakeRagdoll) end
+				continue
+			end
 
 			-- Standalone head-hit stiffening: no unconsciousness, no brain
 			-- damage. Only matters once the victim is in a ragdoll.

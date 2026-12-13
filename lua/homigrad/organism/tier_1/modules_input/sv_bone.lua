@@ -29,8 +29,18 @@ local function sendThought(org, msg, key, delay, clr)
 	ply:Thought(msg, delay or 1, key, 0, clr)
 end
 
+-- Corpse/ragdoll organisms can keep isPly = true while their owner is the
+-- ragdoll entity, which has none of the Player-only methods. These helpers keep
+-- collision damage from spamming Notify/GetInfoNum/LightStun errors during
+-- head amputations and gib bursts.
+local function playerOwner(org)
+	local owner = org and org.owner
+	return IsValid(owner) and owner:IsPlayer() and owner
+end
+
 local function hasNewThoughts(org)
-	return org.isPly and IsValid(org.owner) and org.owner:GetInfoNum("hg_newthoughts", 1) > 0
+	local owner = playerOwner(org)
+	return owner and owner:GetInfoNum("hg_newthoughts", 1) > 0
 end
 
 local halfValue2 = util.halfValue2
@@ -844,11 +854,12 @@ local function legs(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		org[key] = 1
 
 		org.painadd = org.painadd + 55
-		org.owner:AddNaturalAdrenaline(1)
+		local ply = playerOwner(org)
+		if ply then ply:AddNaturalAdrenaline(1) end
 		org.immobilization = org.immobilization + dmg * 25
 		org.fearadd = org.fearadd + 0.5
 
-		timer.Simple(0, function() hg.LightStunPlayer(org.owner,2) end)
+		timer.Simple(0, function() local p = playerOwner(org) if p then hg.LightStunPlayer(p,2) end end)
 		org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
 		//broken
 	else
@@ -856,11 +867,12 @@ local function legs(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		//org[key] = 0.5
 
 		org.painadd = org.painadd + 35
-		org.owner:AddNaturalAdrenaline(0.5)
+		local ply = playerOwner(org)
+		if ply then ply:AddNaturalAdrenaline(0.5) end
 		org.immobilization = org.immobilization + dmg * 10
 		org.fearadd = org.fearadd + 0.5
 
-		timer.Simple(0, function() hg.LightStunPlayer(org.owner,2) end)
+		timer.Simple(0, function() local p = playerOwner(org) if p then hg.LightStunPlayer(p,2) end end)
 		org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
 		//dislocated
 	end
@@ -899,7 +911,7 @@ local function arms(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		end
 		org.fearadd = org.fearadd + 0.5
 
-		if org.isPly and !org[key.."amputated"] and !hasNewThoughts(org) then org.owner:Notify(broke_arm[math.random(#broke_arm)], 1, "broke"..key, 1, nil, nil) end
+		if playerOwner(org) and !org[key.."amputated"] and !hasNewThoughts(org) then org.owner:Notify(broke_arm[math.random(#broke_arm)], 1, "broke"..key, 1, nil, nil) end
 		sendThought(org, "Your " .. limbName[key] .. " is broken.", "thought_broke" .. key, 1, Color(255, 210, 210))
 
 		-- Arm damage must not stun the whole body; only the arm loses control.
@@ -926,7 +938,7 @@ local function arms(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		end
 		org.fearadd = org.fearadd + 0.5
 
-		if org.isPly and !org[key.."amputated"] and !hasNewThoughts(org) then org.owner:Notify(dislocated_arm[math.random(#dislocated_arm)], 1, "dislocated"..key, 1, nil, nil) end
+		if playerOwner(org) and !org[key.."amputated"] and !hasNewThoughts(org) then org.owner:Notify(dislocated_arm[math.random(#dislocated_arm)], 1, "dislocated"..key, 1, nil, nil) end
 		sendThought(org, "Your " .. limbName[key] .. " is dislocated.", "thought_dislocated" .. key, 1, Color(255, 220, 220))
 
 		-- Dislocation is a local arm injury, not a full-body stun.
@@ -944,7 +956,7 @@ local function arms(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 
 	hg.AddHarmToAttacker(dmgInfo, (org[key] - oldDmg) * 1.5, "Arms bone damage harm")
 
-	if org[key] == 1 and key == "rarm" and org.isPly then
+	if org[key] == 1 and key == "rarm" and playerOwner(org) then
 		local wep = org.owner.GetActiveWeapon and org.owner:GetActiveWeapon()
 		
 		/*if IsValid(wep) then
@@ -995,7 +1007,7 @@ local function spine(org, bone, dmg, dmgInfo, number, boneindex, dir, hit, ricoc
 		hg.AddHarmToAttacker(dmgInfo, (org[name] - oldDmg) * 8, "Broken spine harm")
 	end
 
-	if org[name] >= hg.organism[name2] and org.isPly then
+	if org[name] >= hg.organism[name2] and playerOwner(org) then
 		org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
 		if !hasNewThoughts(org) then org.owner:Notify(huyasd[name], true, name, 2) end
 		sendThought(org, "Your spine is broken.", "thought_" .. name, 4, Color(255, 210, 210))
@@ -1187,7 +1199,7 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 
 	hg.AddHarmToAttacker(dmgInfo, (org.jaw - oldDmg) * 3, "Jaw bone damage harm")
 
-	if org.jaw == 1 and (org.jaw - oldDmg) > 0 and org.isPly and !hasNewThoughts(org) then org.owner:Notify(jaw_broken_msg[math.random(#jaw_broken_msg)], true, "jaw", 2) end
+	if org.jaw == 1 and (org.jaw - oldDmg) > 0 and playerOwner(org) and !hasNewThoughts(org) then org.owner:Notify(jaw_broken_msg[math.random(#jaw_broken_msg)], true, "jaw", 2) end
 	sendThought(org, "Your jaw is broken.", "thought_jaw", 4, Color(255, 210, 210))
 
 	local dislocated = (org.jaw - oldDmg) > math.Rand(0.1, 0.3)
@@ -1290,7 +1302,7 @@ end)
         -- pose jaw/head down with slight random lateral offset - DISABLED VISUAL ONLY
         -- applyJawPose(org.owner)
     
-        if org.isPly and !hasNewThoughts(org) then org.owner:Notify(jaw_dislocated_msg[math.random(#jaw_dislocated_msg)], true, "jaw", 2) end
+        if playerOwner(org) and !hasNewThoughts(org) then org.owner:Notify(jaw_dislocated_msg[math.random(#jaw_dislocated_msg)], true, "jaw", 2) end
         sendThought(org, "Your jaw is dislocated.", "thought_jawdislocated", 4, Color(255, 220, 220))
 	end
 
@@ -1745,7 +1757,7 @@ input_list.chest = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 	end
 	org.shock = org.shock + dmg * 1
 
-	if org.isPly and (not org.brokenribs or (org.brokenribs ~= math.Round(org.chest * 4))) then
+	if playerOwner(org) and (not org.brokenribs or (org.brokenribs ~= math.Round(org.chest * 4))) then
 		org.brokenribs = math.Round(org.chest * 4)
 		
 		if org.brokenribs > 0 then
@@ -2121,7 +2133,7 @@ input_list.chest = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 	end
 	org.shock = org.shock + dmg * 1
 
-	if org.isPly and (not org.brokenribs or (org.brokenribs ~= math.Round(org.chest * 4))) then
+	if playerOwner(org) and (not org.brokenribs or (org.brokenribs ~= math.Round(org.chest * 4))) then
 		org.brokenribs = math.Round(org.chest * 4)
 		
 		if org.brokenribs > 0 then

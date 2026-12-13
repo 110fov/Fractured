@@ -7,7 +7,7 @@ MODE.PoliceTime = 9999
 function MODE:AfterBaseInheritance()
 	-- Create dedicated "fear" variants of the homicide types instead of aliasing
 	-- the base tables directly. This lets the queue give fear its own chance and
-	-- keeps the inherited ChanceFunction (which reads the "standard"/"soe" keys)
+	-- keeps the inherited ChanceFunction (which reads the "standard" key)
 	-- from leaking homicide's weighting into fear.
 	local function MakeFearType(src, key, chance)
 		if not src then return nil end
@@ -23,23 +23,19 @@ function MODE:AfterBaseInheritance()
 
 	-- self.Types resolves through the inheritance metatable (table.Inherit)
 	-- to the BASE homicide's Types table: the nil assignments below deleted
-	-- homicide's own standard/soe/wildwest/... types, so every homicide round
+	-- homicide's own standard/wildwest/... types, so every homicide round
 	-- then failed with "attempt to index a nil value" in SpawnPlayers.
 	-- Detach instead: build fear's own Types/Roles tables from copies.
 	local standard = self.Types.standard
-	local soe = self.Types.soe
 	local rolesStandard = self.Roles and self.Roles.standard
-	local rolesSoe = self.Roles and self.Roles.soe
 
 	self.Types = {
 		standard2 = MakeFearType(standard, "standard2", 0.04),
-		soe2 = MakeFearType(soe, "soe2", 0.04),
 	}
 
 	if self.Roles then
 		self.Roles = {
 			standard2 = rolesStandard,
-			soe2 = rolesSoe,
 		}
 	end
 
@@ -49,11 +45,9 @@ function MODE:AfterBaseInheritance()
 	if self.BaseClass then
 		self.BaseClass.Types = self.BaseClass.Types or {}
 		self.BaseClass.Types.standard2 = self.Types.standard2
-		self.BaseClass.Types.soe2 = self.Types.soe2
 
 		if self.BaseClass.Roles then
 			self.BaseClass.Roles.standard2 = rolesStandard
-			self.BaseClass.Roles.soe2 = rolesSoe
 		end
 	end
 end
@@ -138,7 +132,6 @@ hook.Add("PostCleanupMap", "removehooksass", function()
 end)
 
 local modes = {
-	"soe2",
 	"standard2",
 }
 
@@ -286,7 +279,6 @@ end
 function MODE:EndRound()
 	timer.Remove("HMCDSpawnSWAT")
 	timer.Remove("SpawnAdditionalPolice")
-	timer.Remove("SpawnAdditionalNationalGuard")
 
 	for k, _ in pairs(self.saved.Timers or {}) do
 		timer.Remove(k)

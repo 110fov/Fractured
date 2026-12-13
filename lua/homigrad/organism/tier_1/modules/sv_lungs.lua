@@ -367,7 +367,10 @@ module[2] = function(owner, org, timeValue)
 		org.skull = math.Approach(org.skull, 0, timeValue / 600)
 	end
 
-	if org.brain >= 0.3 then
+	-- A neck cut temporarily owns the knockout/stiffening decision. The carotid
+	-- organ forces brain damage to 0.62, which would otherwise knock the victim
+	-- out on the next tick before the neck-cut theatre can play.
+	if org.brain >= 0.3 and not org.hgNeckSlashActive then
 		if org.brain >= 0.5 then
 			if math.random(60) == 1 then
 				org.heartstop = true

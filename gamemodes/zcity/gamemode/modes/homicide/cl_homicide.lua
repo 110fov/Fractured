@@ -252,49 +252,6 @@ MODE.TypeObjectives.standard = {
 	},
 }
 
-MODE.TypeObjectives.soe = {
-	traitor = {
-		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		name = "a Traitor",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
-	},
-
-	gunner = {
-		objective = "You are an innocent with a hunting weapon. Find and neutralize the traitor before it's too late.",
-		name = "an Innocent",
-		color1 = Color(0,120,190),
-		color2 = Color(158,0,190)
-	},
-
-	innocent = {
-		objective = "You are an innocent, rely only on yourself, but stick around with crowds to make traitor's job harder.",
-		name = "an Innocent",
-		color1 = Color(0,120,190)
-	},
-}
-
-MODE.TypeObjectives.gunfreezone = {
-	traitor = {
-		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		name = "a Murderer",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
-	},
-
-	gunner = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
-	},
-
-	innocent = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
-	},
-}
-
 MODE.TypeObjectives.fragile = table.Copy(MODE.TypeObjectives.standard)
 MODE.TypeObjectives.fragile.traitor.objective = "You are fragile, so is everyone else. Kill them all."
 MODE.TypeObjectives.fragile.gunner.objective = "You have a fragile body but a strong heart. Protect everyone."

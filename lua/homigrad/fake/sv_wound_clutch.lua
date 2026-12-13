@@ -12,8 +12,7 @@
 -- Bump this when the clutch logic changes. sv_control checks it and hot-reloads
 -- this module if a listen server is still running an older copy after a Lua
 -- refresh, so a stale copy cannot keep driving the arms in a live session.
-hg.WoundClutchVersion = 6
-if SERVER then print("[meleecity] wound clutch v6 loaded") end
+hg.WoundClutchVersion = 8
 
 -- Seconds a fresh body must exist before hands may reach for a wound.
 local CLUTCH_DELAY = 0.8
@@ -337,7 +336,7 @@ local function PickWounds(org, rag)
 								boneId = boneId,
 								boneName = boneName,
 								surface = woundPos,
-								press = woundPos + outward * 1.5,
+								press = woundPos + outward * 1.0,
 								outward = outward,
 								armSide = ArmWoundSide(boneName),
 								legSide = LegWoundSide(boneName),
@@ -354,6 +353,55 @@ local function PickWounds(org, rag)
 
 	consider(org.arterialwounds, true)
 	consider(org.wounds, false)
+
+	-- Prefer the visible stab mark's surface point. ZCity's wound record can
+	-- hold vector_origin for melee/manual wounds, which is the bone centre:
+	-- the hands then pressed the forearm instead of the actual stab.
+	if hg.GetStabDecals then
+		local marks = hg.GetStabDecals(rag)
+		for _, rec in ipairs(marks or {}) do
+			local boneName = rec.bone
+			local bone = boneName and rag:LookupBone(boneName)
+			if bone and bone >= 0 and isvector(rec.pos) then
+				local bonePos, boneAng = rag:GetBonePosition(bone)
+				if bonePos and boneAng then
+					local surface = LocalToWorld(rec.pos,
+						isangle(rec.ang) and rec.ang or ANGLE_ZERO, bonePos, boneAng)
+					local outward = surface - bonePos
+					if outward:LengthSqr() < 0.01 then outward = vecUp else outward:Normalize() end
+
+					local match
+					for _, e in ipairs(list) do
+						if e.boneName == boneName and e.surface:DistToSqr(surface) < 8 * 8 then
+							match = e
+							break
+						end
+					end
+
+					if match then
+						match.surface = surface
+						match.press = surface + outward * 1.0
+						match.outward = outward
+					else
+						list[#list + 1] = {
+							wound = rec,
+							boneId = bone,
+							boneName = boneName,
+							surface = surface,
+							press = surface + outward * 1.0,
+							outward = outward,
+							armSide = ArmWoundSide(boneName),
+							legSide = LegWoundSide(boneName),
+							score = 25,
+							time = tonumber(rec.time) or 0,
+							arterial = false,
+						}
+					end
+				end
+			end
+		end
+	end
+
 	return list
 end
 
@@ -677,8 +725,11 @@ function hg.WoundClutch(rag, ply)
 			pressOut = pressDir
 		end
 
+		-- Put the hand on the wound, not the forearm beside it. The old
+		-- +0.8 outward / +2 sideways offset left the palm visibly off the
+		-- stab and made the elbow look like it was the part doing the press.
 		local shoulder = upper:GetPos()
-		local desired = pressPos + pressOut * 0.8 + bodyRight * (a.sign * 2)
+		local desired = pressPos + pressOut * 0.35 + bodyRight * (a.sign * 0.8)
 		desired = ClampReach(shoulder, desired, minReach, maxReach)
 
 		-- Only torso/head targets need to be kept off the back side of the

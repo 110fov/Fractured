@@ -15,8 +15,10 @@ local function SyncPulloutEnabled()
 	net.SendToServer()
 end
 
-cvPulloutEnabled.OnValueChanged = function()
-	SyncPulloutEnabled()
+if cvars and cvars.AddChangeCallback then
+	cvars.AddChangeCallback("pullout_enabled", function()
+		SyncPulloutEnabled()
+	end, "HG_PulloutEnabledSync")
 end
 
 hook.Add("InitPostEntity", "HG_PulloutEnabledSync", SyncPulloutEnabled)

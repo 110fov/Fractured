@@ -164,7 +164,7 @@ local function DoChokeKick(ply, rag)
 	}
 	ply:SetNWFloat("ChokeKickAt", now)
 
-	-- Ragdoll impact audio removed (scrape only).
+	-- Ragdoll impact audio removed.
 	rag:EmitSound("player/clothes_generic_foley_0" .. math.random(1, 5) .. ".wav", 60, math.random(95, 115), 0.45)
 
 	if math.random() < cvarChance:GetFloat() then

@@ -48,6 +48,15 @@ local BONES = {
 -- Stylised: a full seizure runs 20-30 seconds regardless of type.
 local SEIZURE_MIN, SEIZURE_MAX = 20, 30
 
+-- Neck-cut priority: its own convulsion/pose cycles own the body, so brain
+-- seizure jerks must neither start nor keep running on top of them.
+local function NeckCutOwns(org)
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	local at = org.hgNeckSlashAt
+	return at ~= nil and (CurTime() - at) < 3
+end
+
 local function PhysFor(rag, name)
 	local bone = rag:LookupBone(name)
 	if not bone then return nil end
@@ -166,6 +175,7 @@ end
 local function StartSeizure(org, kind, opts)
 	opts = opts or {}
 	if not org or org.seizure or org.headamputated then return end
+	if NeckCutOwns(org) then return end
 	if not TYPES[kind] then kind = "tonicclonic" end
 
 	-- Myoclonus is a conscious event. If the victim is already out, do not
@@ -395,6 +405,17 @@ end
 
 module[2] = function(owner, org, timeValue)
 	if org.alive == false or org.headamputated then return end
+
+	-- A neck cut keeps its own clonic/panic cycles. Stop any brain seizure that
+	-- was already running and leave the next roll blocked while it owns the body.
+	if NeckCutOwns(org) then
+		if org.seizure then
+			hg.StopSeizure(org)
+		else
+			org.next_seizure = math.max(org.next_seizure or 0, CurTime() + 3)
+		end
+		return
+	end
 
 	local rag = (owner.IsPlayer and owner:IsPlayer()) and owner.FakeRagdoll or owner
 	local hasRag = IsValid(rag) and rag:IsRagdoll()

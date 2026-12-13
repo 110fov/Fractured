@@ -9,10 +9,8 @@ for i = 1, 6 do
 end
 
 --local mat_huy = Material("sprites/mat_jack_irregularcircle")
--- Wiley's ZCBlood droplet textures first, then the old zcity/base game blood
--- sprites as fallbacks. This texture is used by the blood spray particles and
--- head-gib chunks, not the world decals (those are registered in
--- lua/zcblood/sh_zcblood_decals.lua).
+-- This texture is used by the blood spray particles and head-gib chunks, not
+-- the world decals (those are registered in lua/zcblood/sh_zcblood_decals.lua).
 local function getBloodTexture(name)
 	local m = Material(name)
 	if m and not m:IsError() then return m:GetTexture("$basetexture") end
@@ -126,11 +124,12 @@ local function explode(pos, size, force)
 	size = size or 1
 	-- "blood particle explode" sends the position only, so force can be nil
 	force = force or Vector(0, 0, 0)
-	-- 6x6 = 36 cloud sprites + 36 droplets. The old 12x12 dome pushed 288
+	-- 5x5 = 25 cloud sprites + 25 droplets. The old 12x12 dome pushed 288
 	-- particles in one decapitation and immediately filled most of the 300
 	-- particle cap; 8x8 was still heavy on slower clients, so keep a dense
-	-- readable cloud at a lower draw cost.
-	local xx, yy = 6, 6
+	-- readable cloud at a lower draw cost. The extra head-gib layer already
+	-- supplies its own spray.
+	local xx, yy = 5, 5
 	local w, h = 360 / xx, 360 / yy
 	for x = 1, xx * size do
 		for y = 1, yy * size do

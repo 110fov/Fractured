@@ -49,6 +49,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 	local hg_divejump = CreateConVar("hg_divejump", "0", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Toggle dive jumps on crouch jump", 0, 1)
 	local hg_movement_speed_gain_mul = CreateConVar("hg_movement_speed_gain_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed gain", 0.01, 5)
 	local hg_movement_speed_lose_mul = CreateConVar("hg_movement_speed_lose_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed lose", 0.01, 5)
+	local hg_movement_backsprint_scale = CreateConVar("hg_movement_backsprint_scale", "0.5", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Backwards sprint speed as a fraction of forward sprint speed (0 disables sprinting backwards)", 0, 1)
 	local hg_movement_weightmul_mul = CreateConVar("hg_movement_weightmul_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed lose", 0.01, 5)
 
 	local vomitVPAng, vecZero = Angle(1, 0, 0), Vector()
@@ -103,7 +104,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			return
 		end
 
-		local runnin = ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_FORWARD)
+		-- Sprinting backwards is allowed, but at hg_movement_backsprint_scale of
+		-- the forward sprint speed (see the back running debuff below).
+		local backsprint_mul = hg_movement_backsprint_scale:GetFloat()
+		local back_sprinting = backsprint_mul > 0 and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) and not ply:KeyDown(IN_FORWARD)
+		local runnin = ply:KeyDown(IN_SPEED) and not ply:Crouching() and (ply:KeyDown(IN_FORWARD) or back_sprinting)
 
 		--[[if runnin then
 			mv:SetSideSpeed(0) --meh
@@ -111,7 +116,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			cmd:RemoveKey(IN_BACK)
 		end]]
 
-		if not IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
+		if backsprint_mul <= 0 and not IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
 			cmd:RemoveKey(IN_SPEED)
 		end
 
@@ -292,6 +297,10 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 
 			if(fm < 0)then
 				movement_penalty = math.max(movement_penalty, 1.3)
+				-- Backwards sprint: cap at the configured fraction of a forward sprint.
+				if back_sprinting then
+					movement_penalty = math.max(movement_penalty, 1 / backsprint_mul)
+				end
 			end
 
 			--if(CLIENT)then

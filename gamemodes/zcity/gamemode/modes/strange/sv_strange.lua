@@ -45,7 +45,7 @@ MODE.Type = "standard"
 MODE.ActiveDrags = {}
 MODE.NoTargetUntil = {}
 
-MODE.ValidTypes = {"standard", "soe", "gunfreezone"}
+MODE.ValidTypes = {"standard"}
 
 -- Network strings
 util.AddNetworkString("HorrorEntity_StartAmbience")

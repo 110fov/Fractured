@@ -652,7 +652,7 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 		org.owner.fullsend = true
 	end
 
-	if org.brain > 0.05 then
+	if org.brain > 0.05 and not org.hgNeckSlashActive then
 		if math.random(600) < org.brain * 20 then
 			org.needfake = true
 		end

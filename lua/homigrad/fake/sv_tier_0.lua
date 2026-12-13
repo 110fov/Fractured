@@ -154,8 +154,8 @@ function hg.Ragdoll_Create(ply)
 	-- Player appearance models often have no $surfaceprop (or inherit a
 	-- concrete/plastic one), so their ragdoll physics emits stock concrete
 	-- scrape/impact sounds when a fake body is dragged across the floor.
-	-- Silence the stock physics surface; the custom body impact/slide sounds
-	-- in sv_ragdoll_fall_sounds provide the actual player-body audio.
+	-- Silence the stock physics surface; ragdoll physics audio is blocked
+	-- separately.
 	for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
 		local phys = ragdoll:GetPhysicsObjectNum(i)
 		if IsValid(phys) then phys:SetMaterial("gmod_silent") end

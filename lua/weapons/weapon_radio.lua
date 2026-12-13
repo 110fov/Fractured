@@ -3,6 +3,7 @@ SWEP.Base = "weapon_bigconsumable"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 SWEP.PrintName = "Radio"
+SWEP.Instructions = "Oh boy..."
 SWEP.Author = "Deka"
 SWEP.Category = "ZCity Other"
 SWEP.ViewModel = ""

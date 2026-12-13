@@ -906,10 +906,18 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 		local list = fountains[ent]
 		if list.bone then list = { list } end
 
+		-- A headless body's heart stops almost at once, which left the stump
+		-- dribbling. The stump keeps spewing on its own pressure: strong for the
+		-- first seconds, then fading out over ~20s (the real pulse wins if higher).
+		ent.hgFountainStart = ent.hgFountainStart or CurTime()
+		local since = CurTime() - ent.hgFountainStart
+		local stumpPulse = since < 6 and 110 or math.max(110 * (1 - (since - 6) / 14), 0)
+		local pulse = math.max(org.pulse or 0, stumpPulse)
+
 		for _, tbl in ipairs(list) do
-			if (tbl.time or 0) < CurTime() and org.pulse then
-				local mul = 1 / math.max(org.pulse / 40 * 25, 2) * 0.75
-				local mul2 = math.max(org.pulse, 1) / 15
+			if (tbl.time or 0) < CurTime() and pulse > 3 then
+				local mul = 1 / math.max(pulse / 40 * 25, 2) * 0.75
+				local mul2 = math.max(pulse, 1) / 15
 				local forward = mul2 * 150
 				tbl.time = CurTime() + mul * 0.5
 
@@ -986,6 +994,15 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	
 	if org and org.blood and org.blood > 10 and arterialwounds and #arterialwounds > 0 then
 		for i, wound in pairs(arterialwounds) do
+			-- Other head/neck arterial columns stay disabled (ordinary headshots
+			-- no longer pour a permanent column), but an opened carotid
+			-- ("arteria", a slit neck) must bleed: nothing else draws its blood.
+			local woundBone = wound[4]
+			if wound[7] ~= "arteria" and (woundBone == "ValveBiped.Bip01_Neck1" or woundBone == "ValveBiped.Bip01_Head1") then
+				wound[5] = time + 2
+				continue
+			end
+
 			local addtime = seen and 1 / math.Clamp(org.pulse or 70, 1,15) * 0.25 or 0.06
 			if wound[5] + addtime < time and ent:LookupBone(wound[4]) then
 				local pos, ang = ent:GetBonePosition(ent:LookupBone(wound[4]))
