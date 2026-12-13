@@ -12,7 +12,24 @@
 -- Bump this when the clutch logic changes. sv_control checks it and hot-reloads
 -- this module if a listen server is still running an older copy after a Lua
 -- refresh, so a stale copy cannot keep driving the arms in a live session.
-hg.WoundClutchVersion = 9
+hg.WoundClutchVersion = 10
+
+--\\ hg_woundclutch_debug 1: prints (to the server console, once a second per
+-- player) why the clutch is not holding, and each grab phase change.
+local cvDebug = ConVarExists("hg_woundclutch_debug") and GetConVar("hg_woundclutch_debug")
+	or CreateConVar("hg_woundclutch_debug", "0", FCVAR_ARCHIVE,
+		"Print why wound clutching is or is not running", 0, 1)
+
+function hg.WoundClutchDebug(ply, msg, force)
+	if not cvDebug:GetBool() or not IsValid(ply) then return end
+	local now = CurTime()
+	ply.hgWCDebugT = ply.hgWCDebugT or {}
+	if not force and ply.hgWCDebugLast == msg and (ply.hgWCDebugT[msg] or 0) > now then return end
+	ply.hgWCDebugT[msg] = now + 1
+	ply.hgWCDebugLast = msg
+	print(string.format("[woundclutch] %s: %s", ply:Nick(), msg))
+end
+local Debug = hg.WoundClutchDebug
 
 --\\ v9: Artagdoll-style grab.
 -- Artagdoll's woundgrab pulls the hand onto the wound with an elastic
@@ -83,11 +100,13 @@ local MAX_WOUND_OFFSET = 48     -- corrupt local wound offsets are clamped here
 local ARM = {
 	L = {
 		upper = 3, fore = 4, hand = 5, sign = -1,
+		upperBone = "ValveBiped.Bip01_L_UpperArm",
 		foreBone = "ValveBiped.Bip01_L_Forearm",
 		handBone = "ValveBiped.Bip01_L_Hand",
 	},
 	R = {
 		upper = 2, fore = 6, hand = 7, sign = 1,
+		upperBone = "ValveBiped.Bip01_R_UpperArm",
 		foreBone = "ValveBiped.Bip01_R_Forearm",
 		handBone = "ValveBiped.Bip01_R_Hand",
 	},
@@ -117,39 +136,6 @@ local function Phys(rag, logical)
 	end
 
 	return nil
-end
-
--- All finger bones of one hand: 0 = thumb, 1-4 = the other digits, and the
--- "" / 1 / 2 suffix is the base / first / second phalanx of each digit.
--- Same layout and curl angles as the TPIK grip clench (ClenchHandC in
--- sh_arm_artery.lua), so the wound grip reads as a hand closing instead of
--- four slightly bent sticks.
-local FINGER_BONES = {
-	{ "Finger0", 0.5, true }, { "Finger01", 0.6, true }, { "Finger02", 0.5, true },
-	{ "Finger1", 1.0 }, { "Finger11", 1.1 }, { "Finger12", 0.55 },
-	{ "Finger2", 1.0 }, { "Finger21", 1.1 }, { "Finger22", 0.55 },
-	{ "Finger3", 0.95 }, { "Finger31", 1.05 }, { "Finger32", 0.55 },
-	{ "Finger4", 0.9 }, { "Finger41", 1.0 }, { "Finger42", 0.5 },
-}
-local FINGER_CURL = Angle(0, -72, 0)  -- digits fold into the palm
-local THUMB_CURL = Angle(-38, 35, 0)  -- thumb tucks across the fingers
-local THUMB_SCALE = 0.62
-
--- amount is clench progress, 0..1.2 (0 = open hand, 1 = full grip).
-local function SetFingers(rag, side, amount)
-	amount = math.Clamp(amount, 0, 1.2)
-	for _, f in ipairs(FINGER_BONES) do
-		local id = rag:LookupBone("ValveBiped.Bip01_" .. side .. "_" .. f[1])
-		if id then
-			if amount > 0.01 then
-				local curl = f[3] and THUMB_CURL or FINGER_CURL
-				local scale = f[3] and THUMB_SCALE or f[2]
-				rag:ManipulateBoneAngles(id, curl * (amount * scale))
-			else
-				rag:ManipulateBoneAngles(id, ANGLE_ZERO)
-			end
-		end
-	end
 end
 
 -- ComputeShadowControl persists on a physics object until it is replaced.
@@ -193,11 +179,13 @@ local function RemoveCons(h)
 	h.elastic, h.rope, h.weld = nil, nil, nil
 end
 
-local function PhysIndexOf(rag, phys)
-	if not IsValid(phys) then return end
-	for i = 0, rag:GetPhysicsObjectCount() - 1 do
-		if rag:GetPhysicsObjectNum(i) == phys then return i end
-	end
+-- Physics object index of a bone (constraints take indexes). Resolved from
+-- the bone, never by comparing PhysObj userdata.
+local function PhysIndexOfBone(rag, boneName)
+	local bone = rag:LookupBone(boneName)
+	if not bone or bone < 0 then return end
+	local num = rag:TranslateBoneToPhysBone(bone)
+	if num and num >= 0 and IsValid(rag:GetPhysicsObjectNum(num)) then return num end
 end
 
 -- The finger curl is eased per side, so a side switch or release opens the
@@ -219,7 +207,6 @@ local function FingersTick(rag)
 		cur = cur + (target - cur) * k
 		if math.abs(cur - target) < 0.01 then cur = target end
 		rag["hgWCFinger" .. side] = cur
-		SetFingers(rag, side, cur)
 		if cur == target and target == 0 then
 			rag["hgWCFinger" .. side] = nil
 		end
@@ -228,11 +215,11 @@ local function FingersTick(rag)
 	Ease("L")
 	Ease("R")
 
-	-- The bone manipulations above only move the server's own copy of the
-	-- model; every client renders the ragdoll from its own simulation. The
-	-- clench progress is synced as a netwearable and applied client-side
-	-- (cl_wound_pose.lua). Quantized to 0.01 so a settled grip does not
-	-- resend a value every tick.
+	-- The finger pose itself is applied client-side (cl_wound_pose.lua) from
+	-- this synced value. Server ManipulateBoneAngles would be networked too
+	-- and fight the client's flat-hand pose, so the server never poses the
+	-- fingers. Quantized to 0.01 so a settled grip does not resend a value
+	-- every tick.
 	local L = math.Round((rag.hgWCFingerL or 0) * 100) / 100
 	local R = math.Round((rag.hgWCFingerR or 0) * 100) / 100
 	local v = Vector(L, R, 0)
@@ -499,55 +486,58 @@ function hg.WoundClutch(rag, ply)
 
 	FingersTick(rag)
 
-	local org = ply.organism
-	if not org or not ply:Alive() or ply.FakeRagdoll ~= rag then
+	local function Skip(reason)
 		hg.ResetWoundClutch(rag)
-		return
+		Debug(ply, "not holding - " .. reason)
 	end
+
+	local org = ply.organism
+	if not org then return Skip("no organism") end
+	if not ply:Alive() then return Skip("dead") end
+	if ply.FakeRagdoll ~= rag then return Skip("not this player's fake body") end
 
 	-- No clutching on an instant death: the body gets a short grace period to
 	-- fall before the hands are allowed to reach for a wound. A lethal headshot
 	-- that ends the player inside the window never clutches at all.
 	local born = rag.hgFakeStartTime or (rag.GetCreationTime and rag:GetCreationTime())
 	if born and CurTime() - born < CLUTCH_DELAY then
-		hg.ResetWoundClutch(rag)
-		return
+		return Skip("body just fell (grace period)")
 	end
 
 	-- A fast fall no longer releases the clutch: the grip loosens with body
 	-- speed (see below), so the hand stays with the wound while the body
 	-- falls at normal speed and re-tightens on landing.
-	local busy = org.otrub or org.incapacitated or org.alive == false
-		or rag.StrangleLocked == true
-		or rag.hgNoControl == true
-		or IsValid(rag.AnimModule)
-		or (ply.GetNWFloat and ply:GetNWFloat("InGetup", 0) > CurTime())
-		or (ply.GetNWFloat and ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime())
-		or (ply.WWE_HoldDownUntil or 0) > CurTime()
-		or (ply.GetNWBool and ply:GetNWBool("BeingChoked", false))
-		or (ply.GetNWBool and ply:GetNWBool("zc_fakefists", false))
-		or ply:InVehicle()
-		or IsValid(rag.ConsLH) or IsValid(rag.ConsRH)
-		or IsValid(rag.envConsLH_auto) or IsValid(rag.envConsRH_auto)
+	local now0 = CurTime()
+	local reason = (org.otrub and "unconscious")
+		or (org.incapacitated and "incapacitated")
+		or (org.alive == false and "organism dead")
+		or (rag.StrangleLocked == true and "being strangled")
+		or (rag.hgNoControl == true and "no control flag")
+		or (IsValid(rag.AnimModule) and "animation module owns the body")
+		or (ply:GetNWFloat("InGetup", 0) > now0 and "getting up")
+		or (ply:GetNWFloat("WWE_AnimUntil", 0) > now0 and "WWE animation")
+		or ((ply.WWE_HoldDownUntil or 0) > now0 and "held down")
+		or (ply:GetNWBool("BeingChoked", false) and "being choked")
+		or (ply:GetNWBool("zc_fakefists", false) and "fake fists raised")
+		or (ply:InVehicle() and "in a vehicle")
+		or ((IsValid(rag.ConsLH) or IsValid(rag.ConsRH)
+			or IsValid(rag.envConsLH_auto) or IsValid(rag.envConsRH_auto)) and "a hand is grabbing something")
 
-	if not busy then
+	if not reason then
 		for i = 1, #HOLD_BUSY_KEYS do
 			if ply:KeyDown(HOLD_BUSY_KEYS[i]) then
-				busy = true
+				reason = "player is pressing a control key (move/attack/use/duck/sprint/walk/jump/reload)"
 				break
 			end
 		end
 	end
 
-	if busy then
-		hg.ResetWoundClutch(rag)
-		return
-	end
+	if reason then return Skip(reason) end
 
 	local list = PickWounds(org, rag)
 	if #list == 0 then
-		hg.ResetWoundClutch(rag)
-		return
+		return Skip("no bleeding wound on the body (wounds=" .. #(org.wounds or {})
+			.. ", arterial=" .. #(org.arterialwounds or {}) .. ")")
 	end
 
 	-- Remember which wounds existed, and mark a wound made while holding as
@@ -895,15 +885,23 @@ function hg.WoundClutch(rag, ply)
 		end
 
 		-- ===== Artagdoll grab: elastic -> weld =====
-		local handNum = PhysIndexOf(rag, hand)
+		local handNum = PhysIndexOfBone(rag, a.handBone)
 		local woundNum = rag:TranslateBoneToPhysBone(entry.boneId)
 		local woundPhys = woundNum and woundNum >= 0 and rag:GetPhysicsObjectNum(woundNum)
 		if not handNum or not IsValid(woundPhys)
-			or woundPhys == hand or woundPhys == fore or woundPhys == upper then
+			or woundNum == handNum
+			or woundNum == PhysIndexOfBone(rag, a.foreBone)
+			or woundNum == PhysIndexOfBone(rag, a.upperBone) then
+			-- the wound is on this very arm: no weld, just press it
+			if h.phase ~= "motor" then
+				Debug(ply, side .. " hand: pressing " .. tostring(entry.boneName) .. " (same arm / no weld)", true)
+			end
 			RemoveCons(h)
+			h.phase = "motor"
 			MotorPress()
 			continue
 		end
+		if h.phase == "motor" then h.phase = nil end
 
 		-- body tumbling: the grip tears off, regrab when it settles
 		if mainVel > LOOSE_SPEED and h.phase ~= "loose" then
@@ -929,6 +927,8 @@ function hg.WoundClutch(rag, ply)
 			h.phase = "reach"
 			h.t0 = now
 			h.lpos = nil
+			Debug(ply, side .. " hand: reaching for " .. tostring(entry.boneName)
+				.. (entry.arterial and " (artery)" or ""), true)
 		end
 
 		-- where the palm goes: the wound, refined onto the real skin surface
@@ -954,6 +954,7 @@ function hg.WoundClutch(rag, ply)
 
 		-- a weld the arm cannot reach would fold the body: press instead
 		if goal:Distance(shoulder) > total * 1.12 then
+			Debug(ply, side .. " hand: wound out of reach, pressing toward it")
 			RemoveCons(h)
 			h.phase = nil
 			h.retryAt = now + 1
@@ -983,6 +984,12 @@ function hg.WoundClutch(rag, ply)
 				woundPhys:Wake()
 				hand:Wake()
 				local w = constraint.Weld(rag, rag, woundNum, handNum, 0, false, false)
+				-- Weld refuses when one already joins these bones (a leftover):
+				-- take that one over instead of reaching forever
+				if not IsValid(w) then
+					w = constraint.Find(rag, rag, "Weld", woundNum, handNum)
+						or constraint.Find(rag, rag, "Weld", handNum, woundNum)
+				end
 				if IsValid(w) then
 					if IsValid(h.elastic) then h.elastic:Remove() end
 					if IsValid(h.rope) then h.rope:Remove() end
@@ -990,8 +997,12 @@ function hg.WoundClutch(rag, ply)
 					h.weld = w
 					h.phase = "hold"
 					h.nextCheck = now + math.Rand(CHECK_EVERY[1], CHECK_EVERY[2])
+					Debug(ply, side .. " hand: holding " .. tostring(entry.boneName), true)
+				else
+					Debug(ply, side .. " hand: weld could not be created")
 				end
 			elseif el > GIVE_UP_AFTER then
+				Debug(ply, string.format("%s hand: gave up reaching (palm %.1f from wound), retrying", side, d), true)
 				RemoveCons(h)
 				h.phase = nil
 				h.retryAt = now + 0.8

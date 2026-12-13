@@ -32,4 +32,67 @@ local function DisableLegacyScreenBlood()
 end
 
 hook.Add("InitPostEntity", "HG_DisableLegacyScreenBlood", DisableLegacyScreenBlood)
+
+-- ----------------------------------------------------------------------------
+-- Extra triggers: a very hard hit to your own head, and someone being shot at
+-- point-blank range right next to you.
+-- ----------------------------------------------------------------------------
+local HEAD_HIT_MIN_DAMAGE = 25   -- head damage needed to splash your own screen
+local POINT_BLANK_RANGE   = 110  -- shooter-to-victim distance counted as point blank
+local SPLASH_RADIUS       = 120  -- players this close to the wound get blood
+local COOLDOWN            = 0.35
+
+local nextSplash = setmetatable({}, { __mode = "k" })
+
+local function Splash(ply, severity)
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
+	local now = CurTime()
+	if (nextSplash[ply] or 0) > now then return end
+	nextSplash[ply] = now + COOLDOWN
+	hg.SendBloodScreen(ply, severity)
+end
+
+local function OwnerOf(ent)
+	if not IsValid(ent) then return nil end
+	if ent:IsPlayer() then return ent end
+	if hg.RagdollOwner then
+		local o = hg.RagdollOwner(ent)
+		if IsValid(o) and o:IsPlayer() then return o end
+	end
+	return nil
+end
+
+hook.Add("HomigradDamage", "HG_ScreenBlood_HeadHit", function(victim, dmgInfo, hitgroup)
+	if hitgroup ~= HITGROUP_HEAD or not dmgInfo then return end
+	local dmg = dmgInfo:GetDamage() or 0
+	if dmg < HEAD_HIT_MIN_DAMAGE then return end
+	local ply = OwnerOf(victim)
+	if not ply then return end
+	Splash(ply, math.Clamp(0.45 + (dmg - HEAD_HIT_MIN_DAMAGE) / 60, 0.45, 1))
+end)
+
+hook.Add("EntityTakeDamage", "HG_ScreenBlood_PointBlank", function(target, dmgInfo)
+	if not IsValid(target) or not dmgInfo:IsBulletDamage() then return end
+	if not (target:IsPlayer() or target:IsNPC() or target:IsNextBot() or target:IsRagdoll()) then return end
+
+	local attacker = dmgInfo:GetAttacker()
+	if not IsValid(attacker) then return end
+
+	local hitPos = dmgInfo:GetDamagePosition()
+	if not hitPos or hitPos:IsZero() then hitPos = target:WorldSpaceCenter() end
+
+	local shooterPos = attacker.GetShootPos and attacker:GetShootPos() or attacker:WorldSpaceCenter()
+	if shooterPos:DistToSqr(hitPos) > POINT_BLANK_RANGE * POINT_BLANK_RANGE then return end
+
+	local victimPly = OwnerOf(target)
+	local r2 = SPLASH_RADIUS * SPLASH_RADIUS
+	for _, ply in player.Iterator() do
+		if ply ~= victimPly and ply:Alive() then
+			local d2 = ply:EyePos():DistToSqr(hitPos)
+			if d2 <= r2 then
+				Splash(ply, math.Clamp(0.9 - math.sqrt(d2) / SPLASH_RADIUS * 0.5, 0.4, 0.9))
+			end
+		end
+	end
+end)
 timer.Simple(1, DisableLegacyScreenBlood)

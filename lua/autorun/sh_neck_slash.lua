@@ -70,7 +70,13 @@ local CFG = {
     STUMBLE_NORMAL_MIN = 0.3,
     STUMBLE_NORMAL_MAX = 5.0,
     INSTANT_NORMAL    = 0.25,
-    LARGE_STAND_DELAY = 0,      -- large melee: instant collapse
+    LARGE_STAND_DELAY = 0,      -- (superseded by STUMBLE_LARGE_* for standing victims)
+    -- anyone cut while standing staggers on their feet before the collapse
+    STUMBLE_MIN_STANDING = 1.2, -- small/normal cuts never stagger shorter than this
+    STUMBLE_LARGE_MIN  = 0.9,   -- large melee: a short, heavy stagger
+    STUMBLE_LARGE_MAX  = 1.8,
+    STUMBLE_BULLET_MIN = 0.7,   -- shot through the neck: a few steps, then down
+    STUMBLE_BULLET_MAX = 1.4,
 
     -- small cuts: a short attempt to stay upright, then gravity takes over
     FALL_SMALL_TIME   = 2.8,
@@ -2612,6 +2618,11 @@ local function ClearPanic(ply, st)
     if IsValid(ply) and ply.SetViewPunchAngles then
         pcall(ply.SetViewPunchAngles, ply, angle_zero)
     end
+    -- the stagger stops owning the player's movement (StartCommand below)
+    if SERVER and IsValid(ply) then
+        ply:SetNWBool("ZC_NeckStagger", false)
+        ply:SetNWVector("ZC_NeckStaggerVel", vector_origin)
+    end
     if st then st.panic = nil end
 end
 
@@ -2702,6 +2713,14 @@ local function PanicStand(ply, st, now, dt)
         st.stumbleDir = dir
         local v = ply:GetVelocity()
         SetPlyVel(ply, Vector(dir.x * speed, dir.y * speed, v.z))
+        -- The same walk goes into the player's move command on both server
+        -- and client (StartCommand), so their own WASD cannot fight the
+        -- stagger and client prediction follows it instead of rubber-banding.
+        local want = Vector(math.Round(dir.x * speed), math.Round(dir.y * speed), 0)
+        if want ~= p.netVel then
+            p.netVel = want
+            ply:SetNWVector("ZC_NeckStaggerVel", want)
+        end
     end
 
     -- head: rolls with each step, sinks as the strength goes
@@ -2973,23 +2992,7 @@ local function DoFall(ply, bullet, sev)
     end
     if not IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
     StopLaunch(ply, ply.FakeRagdoll)
-    -- Anyone who was on their feet stays on them a little longer as an active
-    -- ragdoll (RagdollStumble): staggering steps, a hand on the throat, then
-    -- the legs go. Bodies that were already down / out / swimming skip it.
-    local org0 = ply.organism
-    if st.wasOnGround and not st.wasDowned and not (org0 and org0.otrub)
-        and ply:WaterLevel() < 2 then
-        st.ragStumble = true
-        st.rs = nil
-        if not st.ragStumbleLen then
-            local name = st.profile and st.profile.name
-            st.ragStumbleLen = (bullet and math.Rand(1.0, 1.5))
-                or (name == "large" and math.Rand(1.4, 2.2))
-                or (name == "normal" and math.Rand(2.0, 3.2))
-                or math.Rand(2.2, 3.4)
-        end
-    end
-    local topple = (not st.ragStumble) and st.wasOnGround and st.stumbleDir
+    local topple = st.wasOnGround and st.stumbleDir
     timer.Simple(0, function()
         if IsValid(ply) then
             StopLaunch(ply, ply.FakeRagdoll)
@@ -3082,242 +3085,6 @@ local function SetupBody(st, ply, rag, profile)
         end
     end
     st.ready = true
-end
-
--- ===== active-ragdoll stumble (modelled on Artagdoll's stumble behaviour) =====
--- The victim goes ragdoll at once and physics keeps the body on its feet:
---   * a hip spring holds the pelvis at standing height over the feet
---   * each foot stays planted until the body drifts past it, then takes an
---     arcing step to where the body is heading (velocity prediction)
---   * the pelvis is pulled back over the feet, weaker than the lurch, so the
---     body keeps overbalancing and catching itself
---   * support fades and the knees buckle, the torso tips past the point of
---     no return and the body topples the way it was going
--- One hand clutches the throat, the other flails for balance.
-local STUMBLE = {
-    HIP_MIN = 28, HIP_MAX = 42,    -- pelvis height over the floor to hold
-    STEP_TRIGGER = 13,             -- foot this far from its ideal spot -> step
-    STEP_GAP = 0.18,               -- minimum time between two steps
-    STEP_HEIGHT = 8,               -- foot lift arc
-    FOOT_SEP = 6.5,                -- half the stance width
-    PREDICT = 0.32, PREDICT_MAX = 36,
-    TIP_ANGLE = 58,                -- torso tilt that ends the stumble
-}
-local svGravity = GetConVar("sv_gravity")
-
-local function DriveTo(p, target, gain, maxSpeed, blend)
-    if not IsValid(p) then return end
-    local want = (target - p:GetPos()) * gain
-    if want:LengthSqr() > maxSpeed * maxSpeed then want = want:GetNormalized() * maxSpeed end
-    p:Wake()
-    p:SetVelocity(LerpVector(Blend(blend), p:GetVelocity(), want))
-end
-
-local function StumbleFloorZ(pos, rag, ply)
-    local tr = util.TraceLine({
-        start = pos + Vector(0, 0, 24),
-        endpos = pos - Vector(0, 0, 140),
-        filter = { rag, ply },
-        mask = MASK_PLAYERSOLID,
-    })
-    if tr.Hit then return tr.HitPos.z end
-end
-
-local function ToppleBody(rag, dir, power)
-    dir = Vector(dir.x, dir.y, 0)
-    if dir:LengthSqr() < 0.01 then return end
-    dir:Normalize()
-    local pushes = {
-        ["ValveBiped.Bip01_Head1"] = 1.0,
-        ["ValveBiped.Bip01_Spine2"] = 0.8,
-        ["ValveBiped.Bip01_Spine1"] = 0.6,
-        ["ValveBiped.Bip01_Pelvis"] = 0.25,
-        ["ValveBiped.Bip01_L_UpperArm"] = 0.7,
-        ["ValveBiped.Bip01_R_UpperArm"] = 0.7,
-    }
-    for bone, m in pairs(pushes) do
-        local p = Phys(rag, bone)
-        if IsValid(p) then
-            p:Wake()
-            p:AddVelocity(dir * power * m)
-        end
-    end
-end
-
--- returns true while the body is still on its feet
-local function RagdollStumble(st, ply, rag, now, dt)
-    if not (st.feet and st.feet[1] and st.feet[2]) then st.ragStumble = nil return false end
-    local pel = st.pelvis:GetPos()
-    local s = st.rs
-    if not s then
-        local gz = StumbleFloorZ(pel, rag, ply)
-        if not gz then st.ragStumble = nil return false end
-        local dir = st.stumbleDir
-        if not dir or dir:LengthSqr() < 0.01 then
-            dir = Angle(0, ply:EyeAngles().y + math.Rand(-60, 60), 0):Forward()
-        end
-        s = {
-            start = now,
-            len = st.ragStumbleLen or 2.2,
-            hip = math.Clamp(pel.z - gz, STUMBLE.HIP_MIN, STUMBLE.HIP_MAX),
-            heading = dir:Angle().y,
-            turn = math.Rand(-30, 30),
-            side = (math.random(2) == 1) and 1 or -1,
-            surgeAt = now - 0.2, surgeLen = 0.45, surgePow = 1.2,
-            feet = {}, lastStep = 0, steppingLeg = nil,
-        }
-        for i = 1, 2 do
-            local f = st.feet[i].foot
-            local fp = IsValid(f) and f:GetPos() or pel
-            local fz = StumbleFloorZ(fp, rag, ply) or gz
-            s.feet[i] = { pos = Vector(fp.x, fp.y, fz), lock = Vector(fp.x, fp.y, fz) }
-        end
-        st.rs = s
-    end
-
-    local t = now - s.start
-    local u = t / s.len
-    local k = 1 - Smooth((u - 0.45) / 0.55)          -- leg strength
-    local buckle = Smooth((u - 0.6) / 0.4)          -- knees going
-    local support = 0.2 + 0.8 * k
-
-    -- torso tilt from vertical
-    local _, up = GetFrame(st, rag)
-    local tilt = math.deg(math.acos(math.Clamp(up.z, -1, 1)))
-    local mid = (s.feet[1].pos + s.feet[2].pos) * 0.5
-    local floorZ = StumbleFloorZ(Vector(mid.x, mid.y, pel.z), rag, ply) or mid.z
-    local height = pel.z - floorZ
-
-    -- the drift turns slowly and changes its mind
-    s.turn = math.Clamp(s.turn + math.Rand(-80, 80) * dt, -55, 55)
-    s.heading = s.heading + s.turn * dt
-    local hd = Angle(0, s.heading, 0)
-    local fwd, right = hd:Forward(), hd:Right()
-
-    -- lurches: each one throws the weight forward and to one side
-    if now >= s.surgeAt + s.surgeLen then
-        s.surgeAt = now
-        s.surgeLen = math.Rand(0.4, 0.75) * (1 + buckle * 0.5)
-        s.surgePow = math.Rand(0.6, 1.3)
-        s.side = -s.side
-    end
-    local surge = math.sin(math.Clamp((now - s.surgeAt) / s.surgeLen, 0, 1) * math.pi) * s.surgePow
-    local moveDir = fwd * (0.8 + 0.2 * surge) + right * (s.side * 0.5 * surge)
-    moveDir:Normalize()
-    st.stumbleDir = moveDir
-    local speed = (22 + 58 * surge) * (0.45 + 0.55 * k)
-
-    -- over: time is up, the torso tipped too far, or the legs folded
-    if u >= 1 or (t > 0.35 and tilt > STUMBLE.TIP_ANGLE) or (t > 0.35 and height < s.hip * 0.45) then
-        st.ragStumble = nil
-        st.rs = nil
-        st.fallTime = now -- the floor sequence starts from here
-        ToppleBody(rag, moveDir, 70 + 60 * math.Clamp(speed / 80, 0, 1))
-        return false
-    end
-
-    local g = (svGravity and svGravity:GetFloat() or 600) * dt
-
-    -- ===== pelvis: carried along, sprung to hip height, pulled over the feet =====
-    local flatV = st.pelvis:GetVelocity()
-    flatV.z = 0
-    local back = Vector(mid.x - pel.x, mid.y - pel.y, 0) * (2.2 * k)
-    local hipTarget = floorZ + s.hip * (1 - 0.4 * buckle)
-    local vz = math.Clamp((hipTarget - pel.z) * 9, -160, 160)
-    local wantPel = moveDir * speed + back
-    wantPel.z = vz
-    st.pelvis:Wake()
-    st.pelvis:SetVelocity(LerpVector(Blend(0.4 * support), st.pelvis:GetVelocity(), wantPel))
-
-    -- ===== torso + head: upright, leaning into the lurch, slumping at the end =====
-    local lean = moveDir * (3 + 9 * surge) + right * (s.side * 2.5 * surge)
-    local pelLead = pel + flatV * 0.06
-    local spineT = pelLead + Vector(0, 0, 16 - 4 * buckle) + lean * 0.6 + moveDir * (6 * buckle)
-    local headT = pelLead + Vector(0, 0, 27 - 8 * buckle) + lean + moveDir * (10 * buckle)
-    DriveTo(st.spine, spineT, 9, 320, 0.4 * support)
-    DriveTo(st.head, headT, 7, 300, 0.3 * support)
-    -- a ragdoll held up only by springs sags: cancel most of gravity on the torso
-    for _, p in ipairs({ st.pelvis, st.spine, st.head }) do
-        if IsValid(p) then p:AddVelocity(Vector(0, 0, g * 0.85 * support)) end
-    end
-    -- no spinning like a top
-    for _, p in ipairs({ st.pelvis, st.spine }) do
-        if IsValid(p) then p:SetAngleVelocity(p:GetAngleVelocity() * 0.8) end
-    end
-
-    -- ===== feet: planted until the body drifts past them, then a step =====
-    local predict = flatV * STUMBLE.PREDICT
-    if predict:Length() > STUMBLE.PREDICT_MAX then predict = predict:GetNormalized() * STUMBLE.PREDICT_MAX end
-    local ghosts = {}
-    for i = 1, 2 do
-        -- st.feet[1] is the right foot, [2] the left
-        local sideOff = right * (i == 1 and STUMBLE.FOOT_SEP or -STUMBLE.FOOT_SEP)
-        local gp = Vector(pel.x, pel.y, pel.z) + sideOff + predict
-        gp.z = StumbleFloorZ(gp, rag, ply) or s.feet[i].pos.z
-        ghosts[i] = gp
-    end
-
-    if not s.steppingLeg and now - s.lastStep > STUMBLE.STEP_GAP * (1 + buckle) then
-        local d1 = s.feet[1].pos:DistToSqr(ghosts[1])
-        local d2 = s.feet[2].pos:DistToSqr(ghosts[2])
-        local leg = (d1 >= d2) and 1 or 2
-        local trig = STUMBLE.STEP_TRIGGER * (1 + buckle * 0.6)
-        if math.max(d1, d2) > trig * trig then
-            s.steppingLeg = leg
-            local f = s.feet[leg]
-            f.from = Vector(f.pos.x, f.pos.y, f.pos.z)
-            -- weak legs land short of where they meant to
-            f.to = LerpVector(0.15 + 0.85 * (0.5 + 0.5 * k), f.pos, ghosts[leg])
-            f.prog = 0
-        end
-    end
-
-    local flatSpeed = flatV:Length()
-    for i = 1, 2 do
-        local f = s.feet[i]
-        local footPhys = st.feet[i].foot
-        local calf = st.feet[i].calf
-        local target
-        if s.steppingLeg == i then
-            f.prog = f.prog + dt * math.Clamp(3 + flatSpeed / 40, 3, 8) * (0.6 + 0.4 * k)
-            if f.prog >= 1 then
-                f.pos = f.to
-                f.lock = f.to
-                s.steppingLeg = nil
-                s.lastStep = now
-                target = f.pos
-            else
-                local p = LerpVector(f.prog, f.from, f.to)
-                p.z = p.z + math.sin(f.prog * math.pi) * STUMBLE.STEP_HEIGHT * (0.5 + 0.5 * k)
-                f.pos = p
-                target = p
-            end
-            DriveTo(footPhys, target + Vector(0, 0, 3), 22, 520, 0.75)
-        else
-            f.pos = LerpVector(0.3, f.pos, f.lock)
-            DriveTo(footPhys, f.pos + Vector(0, 0, 3), 16, 400, 0.55 * (0.4 + 0.6 * k))
-        end
-        -- knee out in front, sinking as the legs go
-        if IsValid(calf) then
-            local knee = LerpVector(0.5, pel, f.pos) + fwd * (4 + 6 * buckle)
-            knee.z = knee.z - 3 * buckle
-            DriveTo(calf, knee, 8, 300, 0.3 * support)
-        end
-    end
-
-    -- ===== arms: left hand clutches the throat, right one flails =====
-    local grip = 0.9
-    HoldNeck(st, grip, { 0, 1 })
-    local hand, fore, upper = st.hands[1], st.fore[1], st.upper[1]
-    if IsValid(hand) and IsValid(upper) then
-        local wob = math.sin(now * 5.3) * 5 + math.sin(now * 8.1 + 1) * 3
-        local target = upper:GetPos() + right * (12 + wob * 0.4) - Vector(0, 0, 6 - wob)
-            - moveDir * (4 * surge) + Vector(0, 0, 8 * surge)
-        DriveTo(hand, target, 7, 260, 0.3)
-        if IsValid(fore) then DriveTo(fore, LerpVector(0.5, upper:GetPos(), target), 6, 220, 0.2) end
-    end
-
-    return true
 end
 
 -- ===== small cut: roll onto the stomach and crawl =====
@@ -3687,16 +3454,6 @@ local function Tick(ply)
     end
 
     curBase = st.pelvis:GetVelocity()
-
-    -- ===== still on their feet: the active-ragdoll stumble =====
-    if st.ragStumble then
-        if out or ent:WaterLevel() >= 2 then
-            st.ragStumble = nil
-            st.rs = nil
-        elseif RagdollStumble(st, ply, rag, now, dt) then
-            return
-        end
-    end
 
     -- in the air? (hysteresis)
     st.air = not GroundBelow(rag, ply, st.pelvis:GetPos(), st.air and CFG.AIR_EXIT or CFG.AIR_ENTER)
@@ -4782,15 +4539,28 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     end)
 
     st.isBullet = bullet == true
-    -- Only a small cut keeps walking as a normal player first (PanicStand).
-    -- Everyone else goes straight into the active-ragdoll stumble (DoFall ->
-    -- RagdollStumble), which staggers on its own feet before the collapse.
-    if not (profile.name == "small" and not bullet) then
-        st.stumbleWanted = 0
+    -- Everyone cut while on their feet staggers first (PanicStand): they stay
+    -- a real, animated player whose steps lurch, drift and turn, a hand at
+    -- the throat, until the legs go and the body topples the way it was
+    -- stumbling (DoFall). Small cuts keep their long profile range; every
+    -- other cut gets a guaranteed stagger instead of an instant drop.
+    local standing = not IsValid(ply.FakeRagdoll)
+        and (ply:OnGround() or GroundBelow(ply, ply, ply:GetPos() + Vector(0, 0, 4), 14))
+        and ply:WaterLevel() < 2
+    if standing and not pocketStand then
+        if bullet then
+            st.stumbleWanted = math.Rand(CFG.STUMBLE_BULLET_MIN, CFG.STUMBLE_BULLET_MAX)
+        elseif profile.name == "large" then
+            st.stumbleWanted = math.Rand(CFG.STUMBLE_LARGE_MIN, CFG.STUMBLE_LARGE_MAX)
+        else
+            st.stumbleWanted = math.max(st.stumbleWanted or 0, CFG.STUMBLE_MIN_STANDING)
+        end
     end
-    if (st.stumbleWanted or 0) > 0 and ply:OnGround() and not IsValid(ply.FakeRagdoll) then
+    if standing and (st.stumbleWanted or 0) > 0 then
         st.standStart = now
         st.standUntil = now + st.stumbleWanted -- stays a normal standing player until then
+        ply:SetNWVector("ZC_NeckStaggerVel", vector_origin)
+        ply:SetNWBool("ZC_NeckStagger", true)
     else
         st.stumbleWanted = 0
         DoFall(ply, st.isBullet, sev or 0.5)
@@ -4966,6 +4736,15 @@ hook.Add("StartCommand", "ZC_NeckNoInput", function(ply, cmd)
     if ControlLost(ply) then
         cmd:ClearMovement()
         cmd:ClearButtons()
+    elseif ply:GetNWBool("ZC_NeckStagger", false) and ply:Alive() then
+        -- Standing stagger (PanicStand) owns the legs: the player can still
+        -- look around, but walks only where the stumble carries them.
+        local v = ply:GetNWVector("ZC_NeckStaggerVel", vector_origin)
+        local yaw = Angle(0, cmd:GetViewAngles().y, 0)
+        cmd:ClearMovement()
+        cmd:ClearButtons()
+        cmd:SetForwardMove(v:Dot(yaw:Forward()))
+        cmd:SetSideMove(v:Dot(yaw:Right()))
     end
 end)
 

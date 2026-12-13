@@ -258,6 +258,7 @@ hook.Add("Think", "Fake", function()
 			ply.lastFake = 0
 			ply:SetNetVar("lastFake",0)
 			if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
+			if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "control blocked by a CanControlFake hook (stun, neck/leg artery, euphoria, choke...)") end
 			continue
 		end
 
@@ -270,6 +271,7 @@ hook.Add("Think", "Fake", function()
 			or (ply.WWE_HoldDownUntil or 0) > CurTime() then
 			if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
 			if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
+			if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "getup / WWE animation owns the body") end
 			ragdoll.lastCallTime = SysTime()
 			continue
 		end
@@ -352,6 +354,7 @@ hook.Add("Think", "Fake", function()
 
 			if ply.FakeRagdoll ~= ragdoll then
 				if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
+				if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "ragdoll is not the player's current fake body") end
 				continue
 			end
 		else
@@ -1364,16 +1367,13 @@ hook.Add("Think", "Fake", function()
 		-- Last writer to the arm chain: the clutching shadow controls must
 		-- override the normal standing/weapon arm pose, not fight it.
 		if hg.WoundClutch then
-			-- A listen server that hot-reloaded only this file can still hold
-			-- the previous clutch module in memory. Refresh it once so the
-			-- live session never keeps the old Vector:Z() bug.
-			-- (only when the clutch module is missing entirely: comparing against a
-			-- hard-coded version here went stale and reloaded the file every 5s)
-			if not hg.WoundClutch and (ragdoll.hgWoundReloadT or 0) < CurTime() then
-				ragdoll.hgWoundReloadT = CurTime() + 5
-				pcall(include, "homigrad/fake/sv_wound_clutch.lua")
+			-- Errors are reported (throttled), never swallowed: a silent pcall
+			-- here hid every clutch failure.
+			local ok, err = pcall(hg.WoundClutch, ragdoll, ply)
+			if not ok and (hg.WoundClutchErrT or 0) < CurTime() then
+				hg.WoundClutchErrT = CurTime() + 5
+				ErrorNoHalt("[WoundClutch] " .. tostring(err) .. "\n")
 			end
-			pcall(hg.WoundClutch, ragdoll, ply)
 		end
 	end
 end)
