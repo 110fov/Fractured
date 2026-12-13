@@ -5,6 +5,30 @@ function hg.settings:AddOpt( strCategory, strConVar, strTitle, bDecimals, bStrin
     self.tbl[strCategory] = self.tbl[strCategory] or {}
     self.tbl[strCategory][strConVar] = { strCategory, strConVar, strTitle, bDecimals or false, bString or false, category }
 end
+
+-- Table form for new options (used by the full-screen menu in cl_settings_menu.lua):
+-- hg.settings:Add({ category = "Gameplay", convar = "hg_x", title = "X", desc = "Does X",
+--                   type = "bool"|"int"|"float"|"string", min = 0, max = 10, decimals = 2, order = 1 })
+-- Everything except category and convar is optional.
+function hg.settings:Add( t )
+    local typ = t.type
+    local data = {
+        t.category, t.convar, t.title or t.convar,
+        typ == "float" or (t.decimals or 0) > 0,
+        typ == "string",
+        typ == "float" and "int" or typ, -- old panel has no "float"
+    }
+    data.title = t.title
+    data.desc = t.desc
+    data.type = typ
+    data.min = t.min
+    data.max = t.max
+    data.decimals = t.decimals
+    data.order = t.order
+
+    self.tbl[t.category] = self.tbl[t.category] or {}
+    self.tbl[t.category][t.convar] = data
+end
 local hg_firstperson_death = CreateClientConVar("hg_firstperson_death", "0", true, false, "Toggle first-person death camera view", 0, 1)
 local hg_font = CreateClientConVar("hg_font", "Bahnschrift", true, false, "change every text font to selected because ui customization is cool")
 local hg_attachment_draw_distance = CreateClientConVar("hg_attachment_draw_distance", 0, true, nil, "distance to draw attachments", 0, 4096)

@@ -1,53 +1,53 @@
--- Weapon pickup/drop history, ported 1:1 from meleecity v1 (mcity/lua/homigrad/hud/cl_pickup_hud.lua)
+-- Weapon / item pickup and drop feed (right side of the screen), Fractured style:
+-- smoked dark strips with a thin light edge, serif text that decodes from
+-- gibberish and scrambles away again. Toggle: hg_pickup_feedback 0/1.
+
+local cvShow = CreateClientConVar("hg_pickup_feedback", "1", true, false, "Show the pickup / drop popups on the right of the screen", 0, 1)
 
 local pickupHistory = {}
-local typeState = {}
 
-local font = "HomigradFont"
-local color_bg = Color(0, 0, 0, 200)
-local color_outline_def = Color(255, 150, 0, 255)
-local color_text_def = Color(255, 255, 255, 255)
-local displayTime = 5
-local typeSpeed = 15
-local maxBoxWidth = ScreenScale(200)
+local displayTime = 4.5
+local GLYPHS = "!<>-_/[]{}=+*^?#$%&@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-local function GetAccentColor()
-    if hg and hg.theme and hg.theme.c and hg.theme.c.accent then
-        return hg.theme.c.accent
-    end
-    return color_outline_def
+local function U(n) return math.floor(n * ScrH() / 1080) end
+
+local function Fonts()
+    local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+    surface.CreateFont("FracPickup", { font = face, size = math.max(12, U(22)), weight = 400, antialias = true, extended = true })
+    surface.CreateFont("FracPickup_Sign", { font = face, size = math.max(12, U(18)), weight = 400, antialias = true, extended = true })
 end
+Fonts()
+hook.Add("OnScreenSizeChanged", "FracPickup_Fonts", Fonts)
 
-local function GetTextColor()
-    if hg and hg.theme and hg.theme.c and hg.theme.c.text then
-        return hg.theme.c.text
-    end
-    return color_text_def
+-- name shown for a weapon: unknown until it's been discovered (see discoveries)
+local function WeaponName(wep)
+    if hg.DiscoveryDisplayName then return hg.DiscoveryDisplayName(wep) end
+    return language.GetPhrase(wep:GetPrintName())
 end
 
 function hg.AddPickupNotification(text, isLoss)
-    local id = tostring(CurTime()) .. "_" .. math.random(1, 1000)
-    local pickup = {
+    if not cvShow:GetBool() then return end
+    text = string.upper(tostring(text or ""))
+    pickupHistory[#pickupHistory + 1] = {
         text = text,
         time = CurTime(),
-        id = id,
-        isLoss = isLoss or false
+        isLoss = isLoss or false,
+        smoothW = 0,
+        slide = 1,
+        nextShuffle = 0,
     }
-    table.insert(pickupHistory, pickup)
-    typeState[id] = {t = 0, len = #text, smoothW = 0}
+    while #pickupHistory > 6 do table.remove(pickupHistory, 1) end
 end
 
 hook.Add("HUDItemPickedUp", "HomigradPickup_Item", function(itemName)
     if not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then return end
-    local name = language.GetPhrase(itemName)
-    hg.AddPickupNotification(name)
+    hg.AddPickupNotification(language.GetPhrase(itemName))
     return true
 end)
 
 hook.Add("HUDAmmoPickedUp", "HomigradPickup_Ammo", function(itemName, amount)
     if not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then return end
-    local name = language.GetPhrase(itemName)
-    hg.AddPickupNotification(amount .. " " .. name)
+    hg.AddPickupNotification(amount .. " " .. language.GetPhrase(itemName))
     return true
 end)
 
@@ -55,8 +55,7 @@ hook.Add("HUDWeaponPickedUp", "HomigradPickup_Weapon", function(wep)
     if not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then return end
     if not IsValid(wep) then return end
     if wep:GetClass() == "weapon_hands_sh" then return end
-    local name = language.GetPhrase(wep:GetPrintName())
-    hg.AddPickupNotification(name)
+    hg.AddPickupNotification(WeaponName(wep))
     return true
 end)
 
@@ -64,114 +63,83 @@ net.Receive("HG_WeaponDrop", function()
     local wep = net.ReadEntity()
     if IsValid(wep) then
         if wep:GetClass() == "weapon_hands_sh" then return end
-        local name = language.GetPhrase(wep:GetPrintName())
-        hg.AddPickupNotification(name, true)
+        hg.AddPickupNotification(WeaponName(wep), true)
     end
 end)
 
+-- the first `shown` characters are real, the rest are gibberish that reshuffles
+local function Scrambled(entry, text, shown, now)
+    if shown >= #text then return text end
+    if entry.cache and entry.cacheShown == shown and now < entry.nextShuffle then return entry.cache end
+    local out = {}
+    for i = 1, #text do
+        local ch = text:sub(i, i)
+        if i <= shown or ch == " " then out[i] = ch
+        else local g = math.random(1, #GLYPHS) out[i] = GLYPHS:sub(g, g) end
+    end
+    entry.cache, entry.cacheShown, entry.nextShuffle = table.concat(out), shown, now + 0.045
+    return entry.cache
+end
+
 hook.Add("HUDPaint", "HomigradPickup_Paint", function()
     if #pickupHistory == 0 then return end
+    if not cvShow:GetBool() then pickupHistory = {} return end
     local ply = LocalPlayer()
     if not IsValid(ply) or not ply:Alive() then return end
-    -- Check for otrub (unconscious)
     if ply.organism and ply.organism.otrub then return end
 
+    local now = CurTime()
     local scrW, scrH = ScrW(), ScrH()
-    local startX = scrW - ScreenScale(20)
-    local startY = scrH * 0.4
-    local padding = ScreenScale(6)
-    local spacing = ScreenScale(4)
+    local right = scrW - U(36)
+    local y = scrH * 0.4
+    local padX, h, spacing = U(16), U(38), U(6)
+    local ft = FrameTime()
 
-    local color_outline = GetAccentColor()
-    local color_text = GetTextColor()
+    for i = #pickupHistory, 1, -1 do
+        local e = pickupHistory[i]
+        if now - e.time > displayTime + 0.9 then table.remove(pickupHistory, i) end
+    end
 
-    local currentY = startY
+    for _, e in ipairs(pickupHistory) do
+        local age = now - e.time
+        local len = #e.text
+        local shown, alpha = len, 1
 
-    for i, pickup in ipairs(pickupHistory) do
-        local elapsed = CurTime() - pickup.time
-        local typeDuration = #pickup.text / typeSpeed
-        local idleEnd = typeDuration + displayTime
-
-        -- Determine phase
-        local phase = "IN"
-        if elapsed > idleEnd then
-            phase = "OUT"
-        elseif elapsed > typeDuration then
-            phase = "IDLE"
+        if age < 0.5 then
+            shown = math.floor(len * (age / 0.5))                -- decoding in
+        elseif age > displayTime then
+            local out = (age - displayTime) / 0.9
+            shown = math.floor(len * (1 - math.min(out * 1.6, 1))) -- scrambling away
+            alpha = 1 - math.Clamp((out - 0.4) / 0.6, 0, 1)
         end
+        e.slide = Lerp(ft * 12, e.slide, (age > displayTime + 0.5) and 1 or 0)
 
-        local charCount = 0
-        local alpha = 255
+        local txt = Scrambled(e, e.text, shown, now)
+        surface.SetFont("FracPickup")
+        local tw = surface.GetTextSize(e.text) -- width of the real text, so the strip doesn't jitter
+        local signW = U(22)
+        e.smoothW = Lerp(ft * 12, e.smoothW, tw + padX * 2 + signW)
+        local bw = e.smoothW
+        local x = right - bw + e.slide * U(30)
+        local a = alpha * 255
 
-        if phase == "IN" then
-            charCount = math.min(#pickup.text, elapsed * typeSpeed)
-        elseif phase == "IDLE" then
-            charCount = #pickup.text
-        elseif phase == "OUT" then
-            local outElapsed = elapsed - idleEnd
-
-            -- Reverse typewriter
-            charCount = math.max(0, #pickup.text - (outElapsed * typeSpeed))
-
-            -- If text is gone, fade out on symbol
-            if charCount <= 0 then
-                charCount = 0
-                local untypeTime = #pickup.text / typeSpeed
-                local fadeElapsed = outElapsed - untypeTime
-
-                if fadeElapsed > 0 then
-                    local fadeDur = 1.0
-                    local p = math.min(fadeElapsed / fadeDur, 1)
-                    alpha = 255 * (1 - p)
-
-                    if p >= 1 then
-                        table.remove(pickupHistory, i)
-                        typeState[pickup.id] = nil
-                        continue
-                    end
-                end
-            end
+        -- smoked strip fading towards the left, light edge on the right
+        local steps = 12
+        for s = 0, steps - 1 do
+            surface.SetDrawColor(0, 0, 0, (60 + 110 * (s / steps)) * alpha)
+            surface.DrawRect(x + bw * s / steps, y, math.ceil(bw / steps), h)
         end
+        surface.SetDrawColor(235, 235, 235, 200 * alpha)
+        surface.DrawRect(x + bw - U(2), y, U(2), h)
+        surface.SetDrawColor(235, 235, 235, 40 * alpha)
+        surface.DrawRect(x, y + h - 1, bw, 1)
 
-        local displayLen = math.floor(charCount)
-        local currentText = string.sub(pickup.text, 1, displayLen)
-        local symbol = pickup.isLoss and "- " or "+ "
-        local fullDisplay = symbol .. currentText
+        local sign = e.isLoss and "-" or "+"
+        local sv = e.isLoss and 140 or 235
+        draw.SimpleText(sign, "FracPickup_Sign", x + padX, y + h / 2, Color(sv, sv, sv, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        local tv = e.isLoss and 160 or 240
+        draw.SimpleText(txt, "FracPickup", x + padX + signW, y + h / 2, Color(tv, tv, tv, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 
-        surface.SetFont(font)
-        local tw, th = surface.GetTextSize(fullDisplay)
-
-        -- Smooth width interpolation
-        local targetWidth = tw + (padding * 2)
-        if targetWidth > maxBoxWidth then targetWidth = maxBoxWidth end
-
-        local s = typeState[pickup.id]
-        if s then
-            s.smoothW = Lerp(FrameTime() * 10, s.smoothW or 0, targetWidth)
-        end
-
-        local boxWidth = s and s.smoothW or targetWidth
-        local boxHeight = th + padding
-
-        local drawX = startX - boxWidth
-        local drawY = currentY
-
-        -- Apply alpha
-        local current_bg = Color(color_bg.r, color_bg.g, color_bg.b, math.min(color_bg.a, alpha))
-        local current_outline = Color(color_outline.r, color_outline.g, color_outline.b, math.min(color_outline.a, alpha))
-        local current_text = Color(color_text.r, color_text.g, color_text.b, math.min(color_text.a, alpha))
-
-        -- Draw Box
-        draw.RoundedBox(0, drawX, drawY, boxWidth, boxHeight, current_bg)
-
-        surface.SetDrawColor(current_outline)
-        surface.DrawOutlinedRect(drawX, drawY, boxWidth, boxHeight, 1)
-
-        -- Draw Text Centered
-        render.SetScissorRect(drawX, drawY, drawX + boxWidth, drawY + boxHeight, true)
-        draw.SimpleText(fullDisplay, font, drawX + boxWidth/2, drawY + boxHeight/2, current_text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        render.SetScissorRect(0, 0, 0, 0, false)
-
-        currentY = currentY + boxHeight + spacing
+        y = y + h + spacing
     end
 end)

@@ -35,7 +35,7 @@ local function CreateEndPanel(winner, list)
         surface.DrawRect(0, 0, w, h)
         draw.SimpleText("BRAWL RESULTS", "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(10), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         local winName = IsValid(winner) and winner:Nick() or "Nobody"
-        draw.SimpleText("Winner: " .. winName, "ZB_InterfaceMedium", w * 0.5, ScreenScale(22), Color(255, 225, 100), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText("Winner: " .. winName, "ZB_InterfaceMedium", w * 0.5, ScreenScale(22), Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
     local scroll = vgui.Create("DScrollPanel", endPanel)
     scroll:SetSize(sx - 20, sy - ScreenScale(40))
@@ -61,7 +61,7 @@ net.Receive("brawl_start", function()
     flash = 1
     vignette = false
     lastMinutePlayed = false
-    chat.AddText(Color(255, 200, 120), "Get kills to unlock next weapon.")
+    chat.AddText(Color(235, 235, 235), "Get kills to unlock next weapon.")
     surface.PlaySound("buttons/button15.wav")
 end)
 
@@ -196,12 +196,12 @@ function MODE:HUDPaint()
         local bg = Color(0, 0, 0, 150)
         local x = w * 0.3
         local y = ScreenScale(10)
-        local outline = Color(255, 140, 0, 200)
+        local outline = Color(235, 235, 235, 70)
 
-        draw.RoundedBox(8, x, y, w * 0.4, h, bg)
+        draw.RoundedBox(0, x, y, w * 0.4, h, bg)
 
         surface.SetDrawColor(outline)
-        surface.DrawOutlinedRect(x - 2, y - 2, w * 0.4 + 4, h + 4, 2)
+        surface.DrawOutlinedRect(x, y, w * 0.4, h, 1)
 
         draw.SimpleText(string.format("BRAWL - STAGE %d / %d", currentStage, stageTotal), "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(18), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         draw.SimpleText("Current Weapon: " .. (currentWeapon or ""), "ZB_InterfaceMedium", w * 0.5, ScreenScale(28), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)

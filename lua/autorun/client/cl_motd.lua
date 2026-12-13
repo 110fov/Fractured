@@ -1,424 +1,253 @@
--- mcity/lua/autorun/client/cl_motd.lua ported to meleecity fractured
+-- Fractured MOTD: shown on join (after the appearance file exists), !motd reopens it.
+-- Dark full-screen overlay, the FRACTURED logo, the slogan, then the text in the
+-- menu serif. Lines ending in ":" are section headings. CONTINUE unlocks after a
+-- short countdown.
 
 if SERVER then return end
 
--- MOTD Configuration
-local MOTD_CONFIG = {
-    Title = "MOTD",
+local MOTD = {
+    Slogan = "As reality shatters around us",
+    CloseDelay = 10,
     Text = [[
-Welcome to MeleeCity Fractured!
+Welcome to Fractured!
 
 INFORMATION:
-This server is a recreation of meleecityv1 
+This server is a recreation of meleecityv1
 We are expanding on what meleecity was and will be
 All credits for meleecity v1 go to Kazoo and Crow
 
-NEW BINDS: 
+NEW BINDS:
 Kick = bind "key" "mightyfootengaged"  (the kick bind is different to regular zcity)
-Alt+e on a ragdolled player to choke them
+Alt+E on a ragdolled player to choke them
 
 Join the discord!
 https://discord.gg/XT4A8RMyJN
 
 RULES:
-1 Free speech 
- UNLESS you are making sexual remarks about / towards children,
+1  Free speech
+UNLESS you are making sexual remarks about / towards children,
 if you make references to real life events. For example, naming yourself after a shooter,
 pedophile, perpetrator of any other tragedy / act of terrorism other than this,
 you can say whatever you want.
 Ban length will depend on the severity of what has been said
 
-2 Sprays
+2  Sprays
 Just be careful what you spray
 I feel like i dont need to explain this as it should be commons sense
 ban length will depend on severity of the image
 
-3 Targetting
+3  Targetting
 Just dont target people in general
 if you are clipped targetting the same person 4 times and its evident that you
 are targetting you will be banned for just a day
 
-4 Cheating
+4  Cheating
 you will get banned. simple
 
-5 Rdm
-do whatever you want, karma deals with this 
-
+5  Rdm
+do whatever you want, karma deals with this
 ]],
-    TypeSpeed = 0.004,
-    AnimSpeed = 2,
-    CloseDelay = 10,
 }
 
--- Ensure fonts exist
-surface.CreateFont("HomigradFontBig", {
-    font = "Roboto",
-    size = ScreenScale(12),
-    weight = 600,
-    outline = false,
-    shadow = true
+local function U(n) return math.floor(n * ScrH() / 1080) end
 
-})
+local function Fonts()
+    local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+    local function mk(name, size, weight)
+        surface.CreateFont(name, { font = face, size = math.max(12, U(size)), weight = weight or 400, antialias = true, extended = true })
+    end
+    mk("FracMOTD_Slogan", 22, 400)
+    mk("FracMOTD_Head", 24, 500)
+    mk("FracMOTD_Body", 21, 400)
+    mk("FracMOTD_Button", 26, 400)
+end
+Fonts()
+hook.Add("OnScreenSizeChanged", "FracMOTD_Fonts", Fonts)
 
-surface.CreateFont("HomigradFontMedium", {
-    font = "Roboto",
-    size = ScreenScale(8),
-    weight = 600,
-    outline = false,
-})
-
--- Blur Helper Function
+local LOGO = Material("fractured/logo.png", "smooth mips")
 local blur = Material("pp/blurscreen")
-local function DrawBlur(panel, amount)
-    if hg and hg.DrawBlur then
-        hg.DrawBlur(panel, amount)
-        return
+
+local GLYPHS = "!<>-_/[]{}=+*^?#$%&@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+local function Scramble(text, prog)
+    if prog >= 1 then return text end
+    local shown = math.floor(#text * math.max(prog, 0))
+    local out = {}
+    for i = 1, #text do
+        local c = text:sub(i, i)
+        if i <= shown or c == " " then out[i] = c else local g = math.random(#GLYPHS) out[i] = GLYPHS:sub(g, g) end
     end
-    local x, y = panel:LocalToScreen(0, 0)
-    local scrW, scrH = ScrW(), ScrH()
-    surface.SetDrawColor(255, 255, 255)
-    surface.SetMaterial(blur)
-    for i = 1, 3 do
-        blur:SetFloat("$blur", (i / 3) * (amount or 6))
-        blur:Recompute()
-        render.UpdateScreenEffectTexture()
-        surface.DrawTexturedRect(x * -1, y * -1, scrW, scrH)
+    return table.concat(out)
+end
+
+-- split the text into lines and mark headings / numbered rules
+local function ParseLines()
+    local lines = {}
+    for line in string.gmatch(MOTD.Text .. "\n", "(.-)\n") do
+        local trimmed = string.Trim(line)
+        local kind = "body"
+        if trimmed == "" then kind = "gap"
+        elseif string.EndsWith(trimmed, ":") then kind = "head"
+        elseif string.match(trimmed, "^%d+%s") then kind = "rule" end
+        lines[#lines + 1] = { text = trimmed, kind = kind }
     end
+    return lines
 end
 
 local PANEL = {}
 
 function PANEL:Init()
-    self:SetSize(10, 0)
-    self:Center()
+    self:SetSize(ScrW(), ScrH())
+    self:SetPos(0, 0)
     self:MakePopup()
-    self:SetTitle("")
-    self:ShowCloseButton(false)
-    self:SetDraggable(false)
-    self:SetMouseInputEnabled(true)
-    self:SetKeyboardInputEnabled(true)
-    
-    self.StartTime = RealTime()
-    self.AnimState = 0
-    
-    self.TargetWidth = ScrW() * 0.6
-    self.TargetHeight = ScrH() * 0.7
-    
-    self.DisplayedText = ""
-    self.TextIndex = 0
-    self.LastCharTime = 0
-    self.ScrollOffset = 0
-    self.MaxScroll = 0
-    self.LastMouseWheel = 0
-    
-    -- Close button
-    self.btnClose = vgui.Create("DButton", self)
-    self.btnClose:SetText("")
-    self.btnClose:SetFont("HomigradFontBig")
-    self.btnClose:SetTextColor(Color(255,255,255))
-    self.btnClose.Paint = function(s, w, h)
-        local isActive = self.CanClose
-        local col
-        if not isActive then
-            col = Color(50, 50, 50, 200)
-        elseif s:IsHovered() then
-            col = Color(200, 50, 50, 200)
-        else
-            col = Color(155, 0, 0, 200)
-        end
-        draw.RoundedBox(0, 0, 0, w, h, col)
-        surface.SetDrawColor(0,0,0,255)
-        surface.DrawOutlinedRect(0,0,w,h)
+    self.Open = RealTime()
+    self.Lines = ParseLines()
+    self.Scroll, self.ScrollTarget = 0, 0
+    self:SetAlpha(0)
+    self:AlphaTo(255, 0.3, 0)
+
+    local motd = self
+    local btn = vgui.Create("DButton", self)
+    btn:SetText("")
+    btn:SetSize(U(320), U(56))
+    btn:SetPos(ScrW() / 2 - U(160), ScrH() - U(110))
+    btn.hov = 0
+    btn.Think = function(s) s.hov = LerpFT(0.2, s.hov, (s:IsHovered() and motd:CanClose()) and 1 or 0) end
+    btn.Paint = function(s, w, h)
+        local left = math.ceil(MOTD.CloseDelay - (RealTime() - motd.Open))
+        local txt = left > 0 and ("CONTINUE IN " .. left) or "CONTINUE"
+        local v = left > 0 and 110 or Lerp(s.hov, 190, 250)
+        draw.SimpleText(txt, "FracMOTD_Button", w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        local lw = U(80) + U(120) * s.hov
+        surface.SetDrawColor(v, v, v, 150)
+        surface.DrawRect(w / 2 - lw / 2, h / 2 + U(20), lw, 1)
+        return true
     end
-    self.btnClose.DoClick = function()
-        if self.CanClose then
-            self:Close()
-        end
-    end
-    self.btnClose:SetVisible(false)
+    btn.DoClick = function() if motd:CanClose() then motd:Close() end end
 end
 
-function PANEL:Think()
-    if not self.StartTime then self.StartTime = RealTime() end
-    local dt = FrameTime() * MOTD_CONFIG.AnimSpeed * 500
-    
-    if self.AnimState == 0 then
-        local w, h = self:GetSize()
-        h = math.Approach(h, self.TargetHeight, dt)
-        self:SetSize(w, h)
-        self:Center()
-        if h >= self.TargetHeight then
-            self.AnimState = 1
-        end
-    elseif self.AnimState == 1 then
-        local w, h = self:GetSize()
-        w = math.Approach(w, self.TargetWidth, dt)
-        self:SetSize(w, h)
-        self:Center()
-        if w >= self.TargetWidth then
-            self.AnimState = 2
-            self.FullyOpenedTime = RealTime()
-            self.btnClose:SetVisible(true)
-            self.btnClose:SetSize(80, 80)
-            self.btnClose:SetPos(self:GetWide() - 90, self:GetTall() - 90)
-        end
-    elseif self.AnimState == 2 then
-        local elapsed = RealTime() - self.FullyOpenedTime
-        local remaining = math.ceil(MOTD_CONFIG.CloseDelay - elapsed)
-        
-        if remaining > 0 then
-            self.btnClose:SetText(tostring(remaining))
-            self.CanClose = false
-        else
-            self.btnClose:SetText("X")
-            self.CanClose = true
-        end
-        
-        if self.TextIndex < #MOTD_CONFIG.Text then
-            if RealTime() - self.LastCharTime > MOTD_CONFIG.TypeSpeed then
-                self.TextIndex = self.TextIndex + 1
-                self.DisplayedText = string.sub(MOTD_CONFIG.Text, 1, self.TextIndex)
-                self.LastCharTime = RealTime()
-            end
-        end
-        
-        -- Scroll wheel handling
-        -- (handled in PANEL:OnMouseWheeled)
-    end
-end
+function PANEL:CanClose() return RealTime() - self.Open >= MOTD.CloseDelay end
 
 function PANEL:Close()
     if self.Closing then return end
     self.Closing = true
-    
     self:SetMouseInputEnabled(false)
     self:SetKeyboardInputEnabled(false)
-    
-    self:AlphaTo(0, 0.5, 0, function()
-        if IsValid(self) then
-            self:Remove()
-        end
-    end)
+    self:AlphaTo(0, 0.4, 0, function() if IsValid(self) then self:Remove() end end)
 end
 
-function PANEL:Paint(w, h)
-    local colBg = (hg and hg.theme and hg.theme.c.bg) or Color(25, 25, 30, 220)
-    local colBorder = (hg and hg.theme and hg.theme.c.accent) or Color(155, 0, 0, 240)
-    
-    DrawBlur(self, 4)
-    draw.RoundedBox(0, 0, 0, w, h, colBg)
-    
-    surface.SetDrawColor(colBorder)
-    surface.DrawOutlinedRect(0, 0, w, h, 2)
-    
-    if hg and hg.theme and hg.theme.DrawGrid then
-        hg.theme.DrawGrid(self, 8)
-    end
-    
-    if self.AnimState == 2 then
-        local headerH = 60
-        local padding = 10
-        
-        surface.SetDrawColor(colBorder)
-        draw.RoundedBox(0, padding, padding, w - padding*2, headerH, Color(0, 0, 0, 100))
-        surface.SetDrawColor(colBorder)
-        surface.DrawOutlinedRect(padding, padding, w - padding*2, headerH, 2)
-        
-        draw.SimpleText(MOTD_CONFIG.Title, "HomigradFontBig", w/2, padding + headerH/2, Color(255,255,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        
-        local contentY = padding + headerH + padding
-        local contentH = h - contentY - 60
-        
-        self.ContentY = contentY
-        self.ContentH = contentH
-        
-        local scrollbarW = 12
-        local contentW = w - padding * 2 - scrollbarW - 5
-        
-        draw.RoundedBox(0, padding, contentY, w - padding*2, contentH, Color(0, 0, 0, 50))
-        surface.DrawOutlinedRect(padding, contentY, w - padding*2, contentH, 1)
-        
-        local textX = padding + 10
-        local textY = contentY + 10
-        
-        -- Measure text height
-        surface.SetFont("HomigradFontMedium")
-        local _, textH = surface.GetTextSize(self.DisplayedText)
-        self.MaxScroll = math.max(0, textH - contentH + 20)
-        
-        -- Clip and draw text
-        local sx, sy = self:LocalToScreen(padding, contentY)
-        render.SetScissorRect(sx, sy, sx + contentW, sy + contentH, true)
-            draw.DrawText(self.DisplayedText, "HomigradFontMedium", textX, textY - self.ScrollOffset, Color(255, 255, 255), TEXT_ALIGN_LEFT)
-        render.SetScissorRect(0, 0, 0, 0, false)
-        
-        -- Draw scrollbar on the right side
-        local scrollTrackX = padding + contentW + 5
-        local scrollTrackY = contentY
-        local scrollTrackW = scrollbarW
-        local scrollTrackH = contentH
-        
-        -- Track background
-        draw.RoundedBox(4, scrollTrackX, scrollTrackY, scrollTrackW, scrollTrackH, Color(0, 0, 0, 100))
-        surface.SetDrawColor(100, 100, 100, 100)
-        surface.DrawOutlinedRect(scrollTrackX, scrollTrackY, scrollTrackW, scrollTrackH, 1)
-        
-        -- Scroll handle
-        if self.MaxScroll > 0 then
-            local handleH = math.max(20, scrollTrackH * (contentH / textH))
-            local scrollRatio = self.ScrollOffset / self.MaxScroll
-            local handleY = scrollTrackY + scrollRatio * (scrollTrackH - handleH)
-            
-            -- Handle color based on hover
-            local mx, my = gui.MousePos()
-            local localX, localY = self:ScreenToLocal(mx, my)
-            local isHovered = localX >= scrollTrackX and localX <= scrollTrackX + scrollTrackW and localY >= handleY and localY <= handleY + handleH
-            
-            local handleCol = isHovered and Color(200, 50, 50, 255) or Color(155, 0, 0, 200)
-            draw.RoundedBox(4, scrollTrackX, handleY, scrollTrackW, handleH, handleCol)
-            surface.SetDrawColor(0, 0, 0, 255)
-            surface.DrawOutlinedRect(scrollTrackX, handleY, scrollTrackW, handleH, 1)
-            
-            -- Store scrollbar bounds for click/drag handling
-            self.ScrollBarBounds = {
-                x = scrollTrackX,
-                y = scrollTrackY,
-                w = scrollTrackW,
-                h = scrollTrackH,
-                handleY = handleY,
-                handleH = handleH
-            }
-        else
-            self.ScrollBarBounds = nil
-        end
-        
-        -- Scroll hint
-        if self.MaxScroll > 0 and self.ScrollOffset < self.MaxScroll then
-            draw.SimpleText("Scroll to read more", "HomigradFontMedium", w / 2, contentY + contentH - 8, Color(180, 180, 180, 180), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-        end
-    end
-end
-
-function PANEL:OnMousePressed(mouseCode)
-    if mouseCode == MOUSE_LEFT and self.ScrollBarBounds then
-        local mx, my = gui.MousePos()
-        local localX, localY = self:ScreenToLocal(mx, my)
-        local sb = self.ScrollBarBounds
-        
-        -- Check if clicking on the handle
-        if localX >= sb.x and localX <= sb.x + sb.w and localY >= sb.handleY and localY <= sb.handleY + sb.handleH then
-            self.ScrollDragging = true
-            self.ScrollDragOffset = localY - sb.handleY
-        end
-    end
-end
-
-function PANEL:OnMouseReleased(mouseCode)
-    if mouseCode == MOUSE_LEFT then
-        self.ScrollDragging = false
-    end
-end
-
--- Mouse wheel scrolling: the panel receives this callback while the cursor
--- is over it (mouse input is enabled), no input.GetMouseWheel polling needed
 function PANEL:OnMouseWheeled(delta)
-    if not self.MaxScroll or self.MaxScroll <= 0 then return end
-
-    self.ScrollOffset = math.Clamp(self.ScrollOffset - delta * 30, 0, self.MaxScroll)
+    self.ScrollTarget = math.Clamp(self.ScrollTarget - delta * U(60), 0, self.MaxScroll or 0)
     return true
 end
 
-function PANEL:Think()
-    if not self.StartTime then self.StartTime = RealTime() end
-    local dt = FrameTime() * MOTD_CONFIG.AnimSpeed * 500
-    
-    if self.AnimState == 0 then
-        local w, h = self:GetSize()
-        h = math.Approach(h, self.TargetHeight, dt)
-        self:SetSize(w, h)
-        self:Center()
-        if h >= self.TargetHeight then
-            self.AnimState = 1
-        end
-    elseif self.AnimState == 1 then
-        local w, h = self:GetSize()
-        w = math.Approach(w, self.TargetWidth, dt)
-        self:SetSize(w, h)
-        self:Center()
-        if w >= self.TargetWidth then
-            self.AnimState = 2
-            self.FullyOpenedTime = RealTime()
-            self.btnClose:SetVisible(true)
-            self.btnClose:SetSize(80, 80)
-            self.btnClose:SetPos(self:GetWide() - 90, self:GetTall() - 90)
-        end
-    elseif self.AnimState == 2 then
-        local elapsed = RealTime() - self.FullyOpenedTime
-        local remaining = math.ceil(MOTD_CONFIG.CloseDelay - elapsed)
-        
-        if remaining > 0 then
-            self.btnClose:SetText(tostring(remaining))
-            self.CanClose = false
-        else
-            self.btnClose:SetText("X")
-            self.CanClose = true
-        end
-        
-        if self.TextIndex < #MOTD_CONFIG.Text then
-            if RealTime() - self.LastCharTime > MOTD_CONFIG.TypeSpeed then
-                self.TextIndex = self.TextIndex + 1
-                self.DisplayedText = string.sub(MOTD_CONFIG.Text, 1, self.TextIndex)
-                self.LastCharTime = RealTime()
-            end
-        end
-        
-        -- Scroll wheel handling
-        -- (handled in PANEL:OnMouseWheeled)
+function PANEL:OnKeyCodePressed(key)
+    if (key == KEY_ESCAPE or key == KEY_ENTER or key == KEY_SPACE) and self:CanClose() then self:Close() end
+end
 
-        -- Handle scrollbar dragging
-        if self.ScrollDragging and self.ScrollBarBounds then
-            local mx, my = gui.MousePos()
-            local _, localY = self:ScreenToLocal(mx, my)
-            local sb = self.ScrollBarBounds
-            local handleH = sb.handleH
-            local newHandleY = math.Clamp(localY - self.ScrollDragOffset, sb.y, sb.y + sb.h - handleH)
-            local ratio = (newHandleY - sb.y) / (sb.h - handleH)
-            self.ScrollOffset = math.Clamp(ratio * self.MaxScroll, 0, self.MaxScroll)
+function PANEL:Paint(w, h)
+    -- blurred, darkened game behind
+    surface.SetMaterial(blur)
+    surface.SetDrawColor(255, 255, 255)
+    for i = 1, 3 do
+        blur:SetFloat("$blur", i * 2)
+        blur:Recompute()
+        render.UpdateScreenEffectTexture()
+        surface.DrawTexturedRect(0, 0, w, h)
+    end
+    draw.NoTexture()
+    surface.SetDrawColor(0, 0, 0, 225)
+    surface.DrawRect(0, 0, w, h)
+
+    local age = RealTime() - self.Open
+    local cx = w / 2
+
+    -- logo + slogan
+    if not LOGO:IsError() then
+        local lw = math.min(U(720), w * 0.5)
+        local lh = lw / 4
+        local a = math.Clamp(age / 0.6, 0, 1)
+        surface.SetMaterial(LOGO)
+        surface.SetDrawColor(255, 255, 255, 255 * a)
+        surface.DrawTexturedRect(cx - lw / 2, U(40) + (1 - a) * U(20), lw, lh)
+        draw.NoTexture()
+    end
+    draw.SimpleText(Scramble(MOTD.Slogan, (age - 0.3) / 0.8), "FracMOTD_Slogan", cx, U(232), Color(170, 170, 170, 255 * math.Clamp(age / 0.5, 0, 1)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+    local lineW = U(820) * (1 - (1 - math.Clamp((age - 0.4) / 0.8, 0, 1)) ^ 3)
+    surface.SetDrawColor(220, 220, 220, 60)
+    surface.DrawRect(cx - lineW / 2, U(262), lineW, 1)
+
+    -- text column
+    local top, bottom = U(290), h - U(130)
+    local colW = math.min(U(900), w * 0.7)
+    local x = cx - colW / 2
+    self.Scroll = Lerp(FrameTime() * 12, self.Scroll, self.ScrollTarget)
+
+    local sx, sy = self:LocalToScreen(0, top)
+    render.SetScissorRect(sx, sy, sx + w, sy + (bottom - top), true)
+    local y = top + U(10) - self.Scroll
+    for i, l in ipairs(self.Lines) do
+        local la = math.Clamp((age - 0.5 - i * 0.025) / 0.4, 0, 1)
+        if l.kind == "gap" then
+            y = y + U(14)
+        elseif l.kind == "head" then
+            y = y + U(6)
+            draw.SimpleText(l.text, "FracMOTD_Head", x, y, Color(240, 240, 240, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            surface.SetDrawColor(220, 220, 220, 50 * la)
+            surface.DrawRect(x, y + U(32), colW, 1)
+            y = y + U(42)
+        elseif l.kind == "rule" then
+            draw.SimpleText(l.text, "FracMOTD_Head", x, y, Color(225, 225, 225, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            y = y + U(32)
+        else
+            draw.SimpleText(l.text, "FracMOTD_Body", x + (i > 1 and U(2) or 0), y, Color(175, 175, 175, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            y = y + U(28)
         end
+    end
+    render.SetScissorRect(0, 0, 0, 0, false)
+    local total = (y + self.Scroll) - top
+    self.MaxScroll = math.max(0, total - (bottom - top) + U(20))
+
+    -- soft fades at the top and bottom of the scrolling text
+    for k = 0, 9 do
+        local a = 225 * (1 - k / 10)
+        surface.SetDrawColor(0, 0, 0, a * 0.6)
+        surface.DrawRect(0, top + k * U(3), w, U(3))
+        surface.DrawRect(0, bottom - (k + 1) * U(3), w, U(3))
+    end
+
+    if self.MaxScroll > 0 and self.ScrollTarget < self.MaxScroll - 2 then
+        draw.SimpleText("SCROLL", "FracMOTD_Body", cx, bottom + U(6), Color(140, 140, 140, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
     end
 end
 
-vgui.Register("MCityMOTD", PANEL, "DFrame")
+vgui.Register("MCityMOTD", PANEL, "EditablePanel")
 
--- Open MOTD when player joins (initial spawn)
+local function OpenMOTD()
+    if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
+    MCityMOTDFrame = vgui.Create("MCityMOTD")
+end
+
+-- Open MOTD when player joins (once the appearance file exists)
 hook.Add("InitPostEntity", "OpenMCityMOTD", function()
     if not file.Exists("mcity/appearance.json", "DATA") then
         timer.Create("MCityMOTD_WaitForAppearance", 1, 0, function()
             if file.Exists("mcity/appearance.json", "DATA") then
                 timer.Remove("MCityMOTD_WaitForAppearance")
-                if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
-                MCityMOTDFrame = vgui.Create("MCityMOTD")
+                OpenMOTD()
             end
         end)
     else
-        if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
-        MCityMOTDFrame = vgui.Create("MCityMOTD")
+        OpenMOTD()
     end
 end)
 
--- Console command for testing
-concommand.Add("mcity_motd_test", function()
-    if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
-    MCityMOTDFrame = vgui.Create("MCityMOTD")
-end)
+concommand.Add("mcity_motd_test", OpenMOTD)
 
--- Chat command to reopen MOTD
 local function OpenMOTDCommand(ply, text)
     if ply ~= LocalPlayer() then return end
-    
     if string.lower(string.Trim(text)) == "!motd" then
-        if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
-        MCityMOTDFrame = vgui.Create("MCityMOTD")
+        OpenMOTD()
         return true
     end
 end
@@ -427,7 +256,6 @@ hook.Add("OnPlayerChat", "MCityMOTDChatCommand", function(ply, text)
     return OpenMOTDCommand(ply, text)
 end)
 
--- Hook into Homigrad's custom chat system if available
 hook.Add("HG_OnPlayerCommand", "MCityMOTDHGCommand", function(ply, textTable)
     if not textTable or not textTable[1] then return end
     return OpenMOTDCommand(ply, textTable[1])

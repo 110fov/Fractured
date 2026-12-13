@@ -9,8 +9,6 @@ end
 
 MODE.TypeSounds = {
 	["standard"] = {"snd_jack_hmcd_psycho.mp3","snd_jack_hmcd_shining.mp3"},
-	["soe"] = "snd_jack_hmcd_disaster.mp3",
-	["gunfreezone"] = "snd_jack_hmcd_panic.mp3" ,
 	["suicidelunatic"] = "zbattle/jihadmode.mp3",
 	["wildwest"] = "snd_jack_hmcd_wildwest.mp3",
 	["supermario"] = "snd_jack_hmcd_psycho.mp3",
@@ -173,8 +171,6 @@ end)
 MODE.TypeNames = {
 	["standard"] = "Standard",
 	["fragile"] = "Fragile",
-	["soe"] = "State of Emergency",
-	["gunfreezone"] = "Gun Free Zone",
 	["suicidelunatic"] = "Suicide Lunatic",
 	["wildwest"] = "Wild west",
 	["supermario"] = "Super Mario",
@@ -234,6 +230,28 @@ surface.CreateFont("ZB_HomicideHumongous", {
 })
 
 MODE.TypeObjectives = {}
+MODE.TypeObjectives.standard = {
+	traitor = {
+		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
+		name = "a Murderer",
+		color1 = Color(190,0,0),
+		color2 = Color(190,0,0)
+	},
+
+	gunner = {
+		objective = "You are the hero. You carry a concealed firearm - find the murderer and stop them.",
+		name = "the Hero",
+		color1 = Color(0,120,190),
+		color2 = Color(158,0,190)
+	},
+
+	innocent = {
+		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
+		name = "a Bystander",
+		color1 = Color(0,120,190)
+	},
+}
+
 MODE.TypeObjectives.soe = {
 	traitor = {
 		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
@@ -256,7 +274,7 @@ MODE.TypeObjectives.soe = {
 	},
 }
 
-MODE.TypeObjectives.standard = {
+MODE.TypeObjectives.gunfreezone = {
 	traitor = {
 		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
 		name = "a Murderer",
@@ -265,10 +283,9 @@ MODE.TypeObjectives.standard = {
 	},
 
 	gunner = {
-		objective = "You are a bystander with a concealed firearm. You've tasked yourself to help police find the criminal faster.",
+		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
 		name = "a Bystander",
-		color1 = Color(0,120,190),
-		color2 = Color(158,0,190)
+		color1 = Color(0,120,190)
 	},
 
 	innocent = {
@@ -313,6 +330,7 @@ MODE.TypeObjectives.confusion = {
 MODE.TypeObjectives.meleecity = table.Copy(MODE.TypeObjectives.standard)
 MODE.TypeObjectives.meleecity.traitor.objective = "No guns, no poisons, just steel in your hand. Butcher everyone here."
 MODE.TypeObjectives.meleecity.gunner.objective = "You are a bystander in a city of blades. Keep your distance and stay alive."
+MODE.TypeObjectives.meleecity.gunner.name = "a Bystander" -- no hero in melee city
 MODE.TypeObjectives.meleecity.innocent.objective = "You are a bystander of a murder scene in a city where fists and blades rule."
 
 -- Tension has no traitor at spawn; roles are rolled after the countdown. The
@@ -350,27 +368,6 @@ MODE.TypeObjectives.wildwest = {
 		name = "a Fellow Cowboy",
 		color1 = Color(0,120,190),
 		color2 = Color(158,0,190)
-	},
-}
-
-MODE.TypeObjectives.gunfreezone = {
-	traitor = {
-		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		name = "a Murderer",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
-	},
-
-	gunner = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
-	},
-
-	innocent = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
 	},
 }
 
@@ -460,117 +457,199 @@ local handicap = {
 	[4] = "You are handicapped: you are physically incapacitated."
 }
 
+local function RSFonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight, italic)
+		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+	end
+	mk("FracRS_Kicker", 20, 400)
+	mk("FracRS_Mode", 34, 400, true)
+	mk("FracRS_YouAre", 24, 400, true)
+	mk("FracRS_Role", 72, 500)
+	mk("FracRS_Body", 26, 400)
+	mk("FracRS_Small", 21, 400)
+	mk("FracRS_Huge", 132, 700)
+end
+RSFonts()
+hook.Add("OnScreenSizeChanged", "FracRoundStart_Fonts", RSFonts)
+
+local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+
+-- soften the role colours so they sit with the black and white look
+local function Soft(c, a)
+	local g = (c.r + c.g + c.b) / 3
+	return Color(Lerp(0.35, c.r, g) + 30, Lerp(0.35, c.g, g) + 30, Lerp(0.35, c.b, g) + 30, a)
+end
+
+-- text that fades up into place; `at` is when it starts (seconds after the round began)
+local function Calm(text, font, x, y, col, at, t)
+	local k = EaseOut((t - at) / 0.9)
+	if k <= 0 then return end
+	local c = Color(col.r, col.g, col.b, (col.a or 255) * k)
+	draw.SimpleText(text, font, x + 1, y + 1 + (1 - k) * 10, Color(0, 0, 0, c.a * 0.6), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(text, font, x, y + (1 - k) * 10, c, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+end
+
+local GLITCH_CHARS = { "#", "%", "/", "\\", "?", "&", "*", "Ø", "Ξ", "▓", "░", "█", "<", ">" }
+
+-- chromatic aberration text: red / cyan copies pulled apart, sliced bands
+-- shoved sideways, the odd character swapped out; `amt` 0..1 is how broken it is
+local function Glitch(text, font, x, y, col, at, t, amt)
+	local k = EaseOut((t - at) / 0.35)
+	if k <= 0 then return end
+	local a = (col.a or 255) * k
+	local now = RealTime()
+	-- big bursts every so often on top of the constant wobble
+	local burst = (math.sin(now * 2.3 + at * 7) > 0.82) and 1 or 0
+	local g = math.Clamp(amt * (0.35 + 0.65 * burst) + (1 - k) * 1.5, 0, 2)
+
+	if g > 0.3 and math.random() < 0.25 * g then
+		local chars = utf8 and string.ToTable(text) or {}
+		local i = math.random(#chars)
+		if chars[i] and chars[i] ~= " " then
+			chars[i] = GLITCH_CHARS[math.random(#GLITCH_CHARS)]
+			text = table.concat(chars)
+		end
+	end
+
+	local u = ScrH() / 1080
+	local split = (3 + 14 * g) * u
+	local jx = (math.random() - 0.5) * 6 * g * u
+	local jy = (math.random() - 0.5) * 3 * g * u
+
+	draw.SimpleText(text, font, x - split + jx, y + jy, Color(255, 30, 50, a * 0.75), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(text, font, x + split + jx, y - jy, Color(30, 230, 255, a * 0.75), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+	surface.SetFont(font)
+	local tw, th = surface.GetTextSize(text)
+	local top = y - th / 2
+	local bands = math.floor(3 + g * 6)
+	local bh = th / bands
+	for b = 0, bands - 1 do
+		local shove = (math.random() < 0.3 * g) and (math.random() - 0.5) * 60 * g * u or 0
+		render.SetScissorRect(0, math.floor(top + b * bh), ScrW(), math.ceil(top + (b + 1) * bh), true)
+		draw.SimpleText(text, font, x + shove + jx, y, Color(col.r, col.g, col.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+	render.SetScissorRect(0, 0, 0, 0, false)
+
+	-- a thin white tear across the text now and then
+	if burst > 0 and math.random() < 0.5 then
+		surface.SetDrawColor(255, 255, 255, a * 0.6)
+		surface.DrawRect(x - tw * 0.6, top + math.random() * th, tw * 1.2, math.max(1, 2 * u))
+	end
+end
+
 function MODE:HUDPaint()
 	if not MODE.Type or not MODE.TypeObjectives[MODE.Type] then return end
 	if lply:Team() == TEAM_SPECTATOR then return end
 	if StartTime + 12 < CurTime() then return end
-	
+
 	fade = Lerp(FrameTime()*1, fade, math.Clamp(StartTime + 5 - CurTime(),-2,2))
+	local fa = math.Clamp(fade, 0, 1)
+	if fa <= 0 then return end
+	local t = CurTime() - StartTime
+	local fractured = MODE.Type == "fractured"
+	local objs = MODE.TypeObjectives[MODE.Type]
+
+	-- one function for both looks
+	local Draw = fractured
+		and function(text, font, x, y, col, at, amt) Glitch(text, font, x, y, col, at, t, amt or 0.6) end
+		or function(text, font, x, y, col, at) Calm(text, font, x, y, col, at, t) end
+
+	local white = Color(235, 235, 235, 255 * fa)
+	local grey = Color(150, 150, 150, 255 * fa)
 
 	local typeName = MODE.TypeNames[MODE.Type] or "Unknown"
-	local title = (MODE.Type == "deception") and "Homicide" or ("Homicide | " .. typeName)
-	draw.SimpleText(title, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-	local Rolename = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.name ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.name ) or MODE.TypeObjectives[MODE.Type].innocent.name
-	local ColorRole = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color1 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color1 ) or MODE.TypeObjectives[MODE.Type].innocent.color1
-	ColorRole.a = 255 * fade
-
-	local color_role_innocent = MODE.TypeObjectives[MODE.Type].innocent.color1
-	color_role_innocent.a = 255 * fade
-
-	local color_white_faded = Color(255, 255, 255, 255 * fade)
-	color_white_faded.a = 255 * fade
-
-	draw.SimpleText("You are "..Rolename , "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-
-
-	local cur_y = sh * 0.5
-
-	-- local ColorRole = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color1 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color1 ) or MODE.TypeObjectives[MODE.Type].innocent.color1
-	-- ColorRole.a = 255 * fade
-	if(lply.SubRole and lply.SubRole != "")then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText("" .. ((MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Name or lply.SubRole) or lply.SubRole), "ZB_HomicideMediumLarge", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	if fractured then
+		-- the backdrop gets a little static so the text isn't alone in breaking
+		for _ = 1, 6 do
+			if math.random() < 0.4 then
+				surface.SetDrawColor(255, 255, 255, math.random(4, 14) * fa)
+				surface.DrawRect(0, math.random(0, sh), sw, math.random(1, 4))
+			end
+		end
+		Draw("FRACTURED", "FracRS_Huge", sw * 0.5, sh * 0.16, Color(245, 245, 245, 255 * fa), 0.1, 1)
+		Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.16 + ScreenScale(30), grey, 0.4, 0.5)
+	else
+		Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.1, grey, 0.1)
+		if MODE.Type ~= "deception" then
+			Draw(typeName, "FracRS_Mode", sw * 0.5, sh * 0.1 + ScreenScale(13), white, 0.35)
+		end
 	end
 
-	if(!lply.MainTraitor and lply.isTraitor)then
-		cur_y = cur_y + ScreenScale(20)
+	local Rolename = ( lply.isTraitor and objs.traitor.name ) or ( lply.isGunner and objs.gunner.name ) or objs.innocent.name
+	local roleCol = ( lply.isTraitor and objs.traitor.color1 ) or ( lply.isGunner and objs.gunner.color1 ) or objs.innocent.color1
+	local ColorRole = fractured and Color(roleCol.r, roleCol.g, roleCol.b, 255 * fa) or Soft(roleCol, 255 * fa)
 
-		draw.SimpleText("Assistant", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	Draw("you are", "FracRS_YouAre", sw * 0.5, sh * 0.5 - ScreenScale(24), grey, 0.8, 0.3)
+	Draw(Rolename, "FracRS_Role", sw * 0.5, sh * 0.5, ColorRole, 1.0, 0.9)
+
+	local cur_y = sh * 0.5 + ScreenScale(6)
+	local at = 1.4
+	local function Line(text, font, col, gap)
+		cur_y = cur_y + ScreenScale(gap or 16)
+		Draw(text, font, sw * 0.5, cur_y, col, at, 0.35)
+		at = at + 0.15
 	end
 
+	if lply.SubRole and lply.SubRole ~= "" then
+		Line((MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Name) or lply.SubRole, "FracRS_Body", ColorRole, 20)
+	end
 
-	if(lply.isTraitor)then
-		cur_y = cur_y + ScreenScale(20)
+	if not lply.MainTraitor and lply.isTraitor then
+		Line("Assistant", "FracRS_Body", ColorRole)
+	end
 
-		if(lply.MainTraitor)then
+	if lply.isTraitor then
+		if lply.MainTraitor then
 			MODE.TraitorsLocal = MODE.TraitorsLocal or {}
-
-			if(#MODE.TraitorsLocal > 1)then
-				draw.SimpleText("Traitors list:", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-				for _, traitor_info in ipairs(MODE.TraitorsLocal) do
-					local traitor_color = Color(traitor_info[1].r, traitor_info[1].g, traitor_info[1].b, 255 * fade)
-					cur_y = cur_y + ScreenScale(15)
-
-					draw.SimpleText(traitor_info[2], "ZB_HomicideMedium", sw * 0.5, cur_y, traitor_color, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			if #MODE.TraitorsLocal > 1 then
+				Line("your accomplices", "FracRS_Small", grey, 20)
+				for _, info in ipairs(MODE.TraitorsLocal) do
+					Line(info[2], "FracRS_Body", Color(info[1].r, info[1].g, info[1].b, 255 * fa), 13)
 				end
 			end
 		else
-			draw.SimpleText("Traitor secret words:", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-			cur_y = cur_y + ScreenScale(15)
-
-			draw.SimpleText("\"" .. MODE.TraitorWord .. "\"", "ZB_HomicideMedium", sw * 0.5, cur_y, color_white_faded, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-			cur_y = cur_y + ScreenScale(15)
-
-			draw.SimpleText("\"" .. MODE.TraitorWordSecond .. "\"", "ZB_HomicideMedium", sw * 0.5, cur_y, color_white_faded, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			Line("the secret words", "FracRS_Small", grey, 20)
+			Line("\"" .. MODE.TraitorWord .. "\"", "FracRS_Body", white, 13)
+			Line("\"" .. MODE.TraitorWordSecond .. "\"", "FracRS_Body", white, 13)
 		end
 	end
 
 	local occupationName = hg.occs and hg.occs.DisplayName(lply)
 	if occupationName then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText("Occupation: " .. occupationName, "ZB_HomicideMedium", sw * 0.5, cur_y, color_role_innocent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-	
-	if(handicap[lply:GetLocalVar("karma_sickness", 0)])then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText(handicap[lply:GetLocalVar("karma_sickness", 0)], "ZB_HomicideMedium", sw * 0.5, cur_y, color_role_innocent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		Line("Occupation: " .. occupationName, "FracRS_Small", grey, 20)
 	end
 
-	local Objective = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.objective ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.objective ) or MODE.TypeObjectives[MODE.Type].innocent.objective
-
-	if(lply.SubRole and lply.SubRole != "")then
-		if(MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Objective)then
-			Objective = MODE.SubRoles[lply.SubRole].Objective
-		end
+	if handicap[lply:GetLocalVar("karma_sickness", 0)] then
+		Line(handicap[lply:GetLocalVar("karma_sickness", 0)], "FracRS_Small", grey, 16)
 	end
 
-	if(!lply.MainTraitor and lply.isTraitor)then
+	local Objective = ( lply.isTraitor and objs.traitor.objective ) or ( lply.isGunner and objs.gunner.objective ) or objs.innocent.objective
+	if lply.SubRole and lply.SubRole ~= "" and MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Objective then
+		Objective = MODE.SubRoles[lply.SubRole].Objective
+	end
+	if not lply.MainTraitor and lply.isTraitor then
 		Objective = "You are equipped with nothing. Help other traitors win."
 	end
-
-	--; WARNING Traitor's objective is not lined up with SubRole's
-	if(!MODE.RoleEndedChosingState)then
+	if not MODE.RoleEndedChosingState then
 		Objective = "Round is starting..."
 	end
 
-	local ColorObj = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color2 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color2 ) or MODE.TypeObjectives[MODE.Type].innocent.color2 or Color(255,255,255)
-	ColorObj.a = 255 * fade
-	draw.SimpleText( Objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- a short rule above the objective, drawn out from the middle
+	local lk = EaseOut((t - 2.0) / 1.2)
+	if lk > 0 then
+		surface.SetDrawColor(255, 255, 255, 50 * fa)
+		local lw = sw * 0.18 * lk
+		surface.DrawRect(sw * 0.5 - lw, sh * 0.9 - ScreenScale(14), lw * 2, 1)
+	end
+	Draw(Objective, "FracRS_Body", sw * 0.5, sh * 0.9, Color(210, 210, 210, 255 * fa), 2.2, 0.25)
 
 	if hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
-		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fade / 2)
+		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fa / 2)
 		surface.DrawTexturedRect(sw * 0.25, sh * 0.44 - ScreenScale(15), sw / 2, ScreenScale(30))
-
-		draw.SimpleText("SOMEWHERE IN PLUVTOWN", "ZB_ScrappersLarge", sw / 2, sh * 0.44 - ScreenScale(2), Color(0, 0, 0, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("SOMEWHERE IN PLUVTOWN", "ZB_ScrappersLarge", sw / 2, sh * 0.44 - ScreenScale(2), Color(0, 0, 0, 255 * fa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end
 
@@ -612,7 +691,12 @@ net.Receive("hmcd_roundend", function()
 
 	traitor = traitors[1] or Entity(0)
 
-	CreateEndMenu(traitor)
+	-- the card screen (lua/homigrad/roundend/cl_roundend.lua); old list as a fallback
+	if hg.OpenRoundEndScreen then
+		hg.OpenRoundEndScreen(traitors, gunners)
+	else
+		CreateEndMenu(traitor)
+	end
 end)
 
 net.Receive("hmcd_announce_traitor_lose", function()
@@ -804,7 +888,7 @@ end)
 
 function hg.SelectPlayerRole(role, mode)
 	role = role or "Traitor"
-	mode = mode or "soe"
+	mode = mode or "standard"
 
 	if(IsValid(VGUI_HMCD_RolePanelList))then
 		VGUI_HMCD_RolePanelList:Remove()

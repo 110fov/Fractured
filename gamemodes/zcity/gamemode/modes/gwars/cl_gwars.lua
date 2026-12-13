@@ -7,7 +7,16 @@ local ended
 local MusicVolume = GetConVar("snd_musicvolume")
 
 net.Receive("gwars_start", function()
-	surface.PlaySound("zbattle/nigshit.mp3")
+	if IsValid(GWARS_IntroStation) then GWARS_IntroStation:Stop() end
+	sound.PlayFile("sound/zbattle/nigshit.mp3", "noblock", function(station)
+		if IsValid(station) then
+			GWARS_IntroStation = station
+			station:SetVolume(0.8)
+			station:Play()
+		else
+			surface.PlaySound("zbattle/nigshit.mp3")
+		end
+	end)
 	zb.RemoveFade()
 	playstart = true
 	ended = nil
@@ -63,6 +72,40 @@ surface.CreateFont("timer_Font2", {
 	antialias = true,
 	italic = false
 })
+
+local function GWFonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight, italic)
+		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+	end
+	mk("FracGW_Title", 120, 800, true)
+	mk("FracGW_Role", 76, 700, true)
+	mk("FracGW_Body", 28, 400)
+	mk("FracGW_Small", 24, 400, true)
+end
+GWFonts()
+hook.Add("OnScreenSizeChanged", "FracGW_Fonts", GWFonts)
+
+-- the intro song plays through a channel so the text can follow its kick drum
+local fftBuf = {}
+local beatEnv = 0
+function GWARS_Beat()
+	local st = GWARS_IntroStation
+	local target = 0
+	if IsValid(st) and st:GetState() == GMOD_CHANNEL_PLAYING then
+		local n = st:FFT(fftBuf, FFT_512)
+		if n and n > 4 then
+			local bass = 0
+			for i = 2, 5 do bass = bass + (fftBuf[i] or 0) end
+			-- track a slow average so quiet and loud parts both bounce
+			GWARS_BassAvg = Lerp(FrameTime() * 1.5, GWARS_BassAvg or bass, bass)
+			target = math.Clamp((bass - GWARS_BassAvg * 0.9) / math.max(GWARS_BassAvg, 0.02) * 1.6, 0, 1)
+		end
+	end
+	-- snap up on a hit, fall off smoothly
+	if target > beatEnv then beatEnv = target else beatEnv = math.max(beatEnv - FrameTime() * 3.5, 0) end
+	return beatEnv
+end
 
 function MODE:HUDPaint()
 	//if !lply.organism or !lply.organism.fear then return end
@@ -135,16 +178,60 @@ function MODE:HUDPaint()
 	if not lply:Alive() then return end
 	zb.RemoveFade()
 	local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
+	local t = CurTime() - zb.ROUND_START
 	local team_ = lply:Team()
-	draw.SimpleText("ZBattle | Gang Wars", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0, 162, 255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	if not teams[team_] then return end
+
+	-- beat from the intro song's low end
+	local beat = GWARS_Beat()
+
+	local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+	local function Pop(x) -- overshoots then settles, for the text dropping in
+		x = math.Clamp(x, 0, 1)
+		return 1 + 2.7 * (x - 1) ^ 3 + 1.7 * (x - 1) ^ 2
+	end
+
+	-- draws centred text scaled / rotated around its own middle
+	local function Bounce(text, font, x, y, col, scale, rot)
+		local m = Matrix()
+		m:Translate(Vector(x, y, 0))
+		m:Rotate(Angle(0, rot or 0, 0))
+		m:Scale(Vector(scale, scale, 1))
+		cam.PushModelMatrix(m, true)
+			draw.SimpleText(text, font, 3, 4, Color(0, 0, 0, col.a * 0.7), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(text, font, 0, 0, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		cam.PopModelMatrix()
+	end
+
+	local wob = math.sin(RealTime() * 2.2)
+
+	-- title: drops in, then pumps with the kick and leans a little side to side
+	local inK = Pop((t - 0.2) / 0.6)
+	if t > 0.2 then
+		Bounce("GANG WARS", "FracGW_Title", sw * 0.5, sh * 0.13, Color(245, 245, 245, 255 * fade), inK * (1 + beat * 0.12), wob * 2 + beat * 3 * (math.floor(RealTime() * 2) % 2 == 0 and 1 or -1))
+	end
+
+	-- beat bars down both edges
+	if beat > 0.05 then
+		local bw = sw * 0.012 * beat
+		surface.SetDrawColor(255, 255, 255, 60 * beat * fade)
+		surface.DrawRect(0, 0, bw, sh)
+		surface.DrawRect(sw - bw, 0, bw, sh)
+	end
+
 	local Rolename = teams[team_].name
-	local ColorRole = teams[team_].color1
-	ColorRole.a = 255 * fade
-	draw.SimpleText("You are " .. Rolename, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	local Objective = teams[team_].objective
-	local ColorObj = teams[team_].color2
-	ColorObj.a = 255 * fade
-	draw.SimpleText(Objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	local rc = teams[team_].color1
+	local roleK = Ease((t - 0.9) / 0.5)
+	if roleK > 0 then
+		local hop = beat * ScreenScale(5)
+		Bounce("you are", "FracGW_Small", sw * 0.5, sh * 0.5 - ScreenScale(26) - hop * 0.5, Color(200, 200, 200, 255 * fade * roleK), 1, 0)
+		Bounce(string.upper(Rolename), "FracGW_Role", sw * 0.5, sh * 0.5 - hop, Color(rc.r, rc.g, rc.b, 255 * fade * roleK), (0.7 + 0.3 * roleK) * (1 + beat * 0.07), -wob * 1.5)
+	end
+
+	local objK = Ease((t - 1.6) / 0.6)
+	if objK > 0 then
+		Bounce(teams[team_].objective, "FracGW_Body", sw * 0.5, sh * 0.9 + (1 - objK) * 20, Color(235, 235, 235, 255 * fade * objK), 1 + beat * 0.03, 0)
+	end
 
 	if hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
@@ -181,12 +268,14 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 	surface.PlaySound("ambient/alarms/warningbell1.wav")
 	local sizeX, sizeY = ScrW() / 2.5, ScrH() / 1.2

@@ -1397,7 +1397,8 @@ if CLIENT then
 
 		local totalBandage = self.modeValues and self.modeValues[1] or 40
 		self.MinigameTarget = target
-		self.MinigameRequired = math.Clamp(360 + woundLoad * 26, 360, 1440)
+		-- every turn is one layer of dressing; bigger wounds need more of them
+		self.MinigameRequired = math.Clamp(360 + woundLoad * 45, 360, 2160)
 		self.MinigameDrain = math.Clamp(woundLoad * 0.9, 3, totalBandage)
 		self.MinigameTotalBandage = totalBandage
 		self.MinigameDisplayLeft = totalBandage
@@ -1410,6 +1411,8 @@ if CLIENT then
 		self.MinigameRollRot = 0
 		self.MinigameLastMouseAngle = nil
 		self.MinigameDragging = false
+		self.MinigameSlipAt = nil
+		self.MinigameOpenAt = nil
 
 		gui.EnableScreenClicker(true)
 
@@ -1464,6 +1467,26 @@ if CLIENT then
 			self.MinigameLastMouseAngle = nil
 		end
 
+		-- pain makes the hands clumsy: the roll moves slower and can slip out
+		local lorg = LocalPlayer().organism
+		local painK = math.Clamp(((lorg and lorg.pain) or 0) / 100, 0, 1)
+		self.MinigamePainK = painK
+		if self.MinigameDragging and painK > 0.25 and math.random() < FrameTime() * 0.6 * painK * painK then
+			self.MinigameDragging = false
+			self.MinigameLastMouseAngle = nil
+			self.MinigameSlipAt = RealTime()
+			self.MinigameRegrabAt = RealTime() + 0.35 + 0.4 * painK
+			-- the last bit of the turn unravels
+			local lapFloor = math.floor(self.MinigameProgress / 360) * 360
+			local back = math.min(18 * painK, self.MinigameProgress - lapFloor)
+			self.MinigameProgress = self.MinigameProgress - back
+			self.MinigameAngle = self.MinigameAngle - back
+			LocalPlayer():EmitSound("snd_jack_hmcd_bandage.wav", 55, 70, 0.5, CHAN_ITEM)
+		end
+		if self.MinigameRegrabAt and RealTime() < self.MinigameRegrabAt then
+			self.MinigameDragging = false
+		end
+
 		if self.MinigameDragging then
 			local angle = math.deg(math.atan2(my - cy, mx - cx))
 
@@ -1475,7 +1498,7 @@ if CLIENT then
 				if delta > 0 then
 					-- A steady wrap is slower than the old free-spin. Bigger
 					-- wounds also need more turns (see MinigameRequired).
-					delta = math.min(delta, 4.5)
+					delta = math.min(delta, 4.5 * (1 - 0.65 * (self.MinigamePainK or 0)))
 					self.MinigameProgress = math.min(self.MinigameProgress + delta, self.MinigameRequired or 360)
 					self.MinigameAngle = self.MinigameAngle + delta
 
@@ -1546,95 +1569,221 @@ if CLIENT then
 		surface.DrawPoly(vertices)
 	end
 
-	function SWEP:DrawMinigame()
-		local cx, cy = ScrW() / 2, ScrH() / 2
-		local size = ScreenScale(64)
+	local function BandFonts()
+		local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		local function mk(name, size, weight, italic)
+			surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+		end
+		mk("FracBand_Big", 58, 500)
+		mk("FracBand_Mid", 26, 400, true)
+		mk("FracBand_Label", 15, 600)
+	end
+	BandFonts()
+	hook.Add("OnScreenSizeChanged", "FracBandage_Fonts", BandFonts)
 
-		-- slightly darken the screen behind the minigame
-		surface.SetDrawColor(0, 0, 0, 110)
-		surface.DrawRect(0, 0, ScrW(), ScrH())
+	local gradMat = Material("vgui/gradient-d")
+	local glowMat = Material("gui/center_gradient")
 
-		surface.SetDrawColor(255, 255, 255, 255)
-
-		surface.SetMaterial(matCircleInner)
-		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, 0)
-
-		render.SetStencilWriteMask( 0xFF )
-		render.SetStencilTestMask( 0xFF )
-		render.SetStencilReferenceValue( 1 )
-		render.SetStencilCompareFunction( STENCIL_ALWAYS )
-		render.SetStencilPassOperation( STENCIL_REPLACE )
-		render.SetStencilFailOperation( STENCIL_KEEP )
-		render.SetStencilZFailOperation( STENCIL_KEEP )
-		render.ClearStencil()
-		render.SetStencilEnable( true )
-
+	-- a ring segment between radii r1 < r2, angles in degrees (clockwise on screen)
+	local function Ring(cx, cy, r1, r2, a0, a1, segStep)
+		if a1 <= a0 then return end
+		local n = math.max(math.ceil((a1 - a0) / (segStep or 4)), 1)
 		draw.NoTexture()
-		surface.SetDrawColor( 255, 255, 255, 255 )
+		for i = 0, n - 1 do
+			local s = math.rad(a0 + (a1 - a0) * i / n)
+			local e = math.rad(a0 + (a1 - a0) * (i + 1) / n)
+			local cs, ss, ce, se = math.cos(s), math.sin(s), math.cos(e), math.sin(e)
+			surface.DrawPoly({
+				{ x = cx + cs * r2, y = cy + ss * r2 },
+				{ x = cx + ce * r2, y = cy + se * r2 },
+				{ x = cx + ce * r1, y = cy + se * r1 },
+				{ x = cx + cs * r1, y = cy + ss * r1 },
+			})
+		end
+	end
 
-		local startAng = self.MinigameAngle - self.MinigameProgress
-		local endAng = self.MinigameAngle
+	local function Spaced(text, font, x, y, col, align, spacing)
+		surface.SetFont(font)
+		local w = 0
+		local chars = {}
+		for ch in string.gmatch(text, utf8 and utf8.charpattern or ".") do
+			local cw = surface.GetTextSize(ch)
+			chars[#chars + 1] = { ch, cw }
+			w = w + cw + spacing
+		end
+		w = w - spacing
+		local px = align == TEXT_ALIGN_CENTER and x - w / 2 or (align == TEXT_ALIGN_RIGHT and x - w or x)
+		for _, c in ipairs(chars) do
+			draw.SimpleText(c[1], font, px + 1, y + 1, Color(0, 0, 0, col.a * 0.8), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(c[1], font, px, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			px = px + c[2] + spacing
+		end
+	end
 
-		surface.SetDrawColor(255, 255, 255, 1)
-		self:DrawArc(cx, cy, size * 1.5, size * 0, startAng, endAng, 36)
+	function SWEP:DrawMinigame()
+		local W, H = ScrW(), ScrH()
+		local cx, cy = W / 2, H / 2
+		local size = ScreenScale(64)
+		local now = RealTime()
+		if not self.MinigameOpenAt or self.MinigameOpenFor ~= self.MinigameTarget then
+			self.MinigameOpenAt, self.MinigameOpenFor = now, self.MinigameTarget
+		end
+		local intro = math.Clamp((now - self.MinigameOpenAt) / 0.35, 0, 1)
+		intro = 1 - (1 - intro) ^ 3
 
-		render.SetStencilCompareFunction( STENCIL_EQUAL )
-		render.SetStencilPassOperation( STENCIL_KEEP )
+		local required = math.max(self.MinigameRequired or 360, 1)
+		local progress = self.MinigameProgress or 0
+		local frac = math.Clamp(progress / required, 0, 1)
+		local laps = math.max(math.ceil(required / 360), 1)
+		local lap = math.min(math.floor(progress / 360) + 1, laps)
 
-		surface.SetMaterial(matOuter)
+		-- backdrop: dark, heavier at the edges, a soft light on the wound
+		surface.SetDrawColor(0, 0, 0, 120 * intro)
+		surface.DrawRect(0, 0, W, H)
+		surface.SetMaterial(gradMat)
+		surface.SetDrawColor(0, 0, 0, 170 * intro)
+		surface.DrawTexturedRect(0, H * 0.55, W, H * 0.45)
+		surface.DrawTexturedRectRotated(W / 2, H * 0.225, W, H * 0.45, 180)
+		surface.SetMaterial(glowMat)
+		surface.SetDrawColor(255, 240, 225, 18 * intro)
+		surface.DrawTexturedRect(cx - size * 2.4, cy - size * 2.4, size * 4.8, size * 4.8)
 
-		local alpha = (self.MinigameProgress / math.max(self.MinigameRequired or 360, 1)) * 255
-		surface.SetDrawColor(255, 255, 255, alpha)
+		-- the limb
+		surface.SetDrawColor(255, 255, 255, 255 * intro)
+		surface.SetMaterial(matCircleInner)
+		surface.DrawTexturedRectRotated(cx, cy, size * 2 * (0.9 + 0.1 * intro), size * 2 * (0.9 + 0.1 * intro), 0)
 
-		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, 0)
+		-- the track the roll travels along: fine dashes
+		local rollDist = size * 1.05
+		local bandHalf = size * 0.04
+		local layerStep = size * 0.032
+		local function LayerRadius(l) return rollDist - size * 0.07 + (math.min(l, 6) - 1) * layerStep end
+		local bandOut = LayerRadius(laps) + bandHalf
+		draw.NoTexture()
+		for i = 0, 71 do
+			if i % 2 == 0 then
+				surface.SetDrawColor(255, 255, 255, 38 * intro)
+				Ring(cx, cy, rollDist - 1, rollDist + 1, i * 5, i * 5 + 3, 3)
+			end
+		end
 
-		render.SetStencilEnable( false )
+		-- the dressing: every lap is another layer of cloth, a little brighter,
+		-- with the edge of each turn showing as a thin seam
+		local startAng = -90
+		for l = 1, laps do
+			local lapStart = (l - 1) * 360
+			local done = math.Clamp(progress - lapStart, 0, 360)
+			if done <= 0 then break end
+			local mid = LayerRadius(l)
+			local r1, r2 = mid - bandHalf, mid + bandHalf
+			-- each new layer is a touch whiter; the ones underneath dim a little
+			local shade = (l == lap) and 236 or (196 + math.min(l, 4) * 8)
+			surface.SetDrawColor(0, 0, 0, 110)
+			Ring(cx + 1.5, cy + 2.5, r1, r2, startAng, startAng + done)
+			surface.SetDrawColor(shade, shade - 6, shade - 18, 245)
+			Ring(cx, cy, r1, r2, startAng, startAng + done)
+			-- weave lines across the cloth
+			surface.SetDrawColor(120, 110, 96, 70)
+			for a = startAng + 4 + l * 2, startAng + done, 7 do
+				local r = math.rad(a)
+				surface.DrawLine(cx + math.cos(r) * r1, cy + math.sin(r) * r1, cx + math.cos(r + 0.02) * r2, cy + math.sin(r + 0.02) * r2)
+			end
+			-- edges
+			surface.SetDrawColor(110, 98, 84, 170)
+			Ring(cx, cy, r2 - 1, r2, startAng, startAng + done)
+			Ring(cx, cy, r1, r1 + 1, startAng, startAng + done)
+		end
 
-		surface.SetDrawColor(255, 255, 255, 255)
-
+		-- the strip pulled from the roll to the limb
+		surface.SetDrawColor(255, 255, 255, 255 * intro)
 		surface.SetMaterial(matStick)
 		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, -self.MinigameAngle)
 
+		-- the roll, with a shadow and a glow when it can be grabbed
 		local rad = math.rad(self.MinigameAngle)
-		local rollDist = size * 1.05 -- the roll rides the outside edge of the circle
-		local rx = cx + math.cos(rad) * rollDist
-		local ry = cy + math.sin(rad) * rollDist
-
+		local painK = self.MinigamePainK or 0
+		local shake = painK * size * 0.03
+		local rx = cx + math.cos(rad) * rollDist + math.sin(now * 37) * shake
+		local ry = cy + math.sin(rad) * rollDist + math.cos(now * 29) * shake
+		local mx, my = input.GetCursorPos()
+		local over = math.sqrt((mx - rx) ^ 2 + (my - ry) ^ 2) <= size * 0.45
+		self.MinigameGlow = Lerp(math.min(FrameTime() * 12, 1), self.MinigameGlow or 0, (self.MinigameDragging and 1) or (over and 0.6) or 0)
+		local rs = size * 0.45 * (1 + self.MinigameGlow * 0.08)
+		surface.SetMaterial(glowMat)
+		surface.SetDrawColor(255, 255, 255, (40 + 90 * self.MinigameGlow) * intro)
+		surface.DrawTexturedRect(rx - rs * 1.3, ry - rs * 1.3, rs * 2.6, rs * 2.6)
 		surface.SetMaterial(matRoll)
-		surface.DrawTexturedRectRotated(rx, ry, size * 0.45, size * 0.45, self.MinigameRollRot or 0)
-
-		-- title + bandage percentage, based on how much of the TOTAL bandage is left
-		-- (starts at 100%, drains as the roll is used up across all interactions)
-		local total = self.modeValuesdef and self.modeValuesdef[1] and self.modeValuesdef[1][1] or 40
-		local left = self.MinigameDisplayLeft or (self.modeValues and self.modeValues[1]) or total
-		local ratio = math.Clamp(left / total, 0, 1)
-		local percent = math.floor(ratio * 100)
-
-		draw.SimpleTextOutlined("Click and drag the dressing around the limb to bandage.", "ZCity_Small", cx, ScreenScale(14), color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, color_black)
-
-		local colPercent = HSVToColor(120 * ratio, 1, 1)
-
-		local labelX, labelY = ScreenScale(10), ScreenScale(40)
-		local iconSize = ScreenScale(15)
-
+		surface.SetDrawColor(0, 0, 0, 120)
+		surface.DrawTexturedRectRotated(rx + 3, ry + 4, rs, rs, self.MinigameRollRot or 0)
 		surface.SetDrawColor(255, 255, 255, 255)
+		surface.DrawTexturedRectRotated(rx, ry, rs, rs, self.MinigameRollRot or 0)
+
+		-- before the first drag: a chevron trail showing which way to go
+		if not self.MinigameDragging and progress < 1 then
+			for i = 1, 4 do
+				local a = rad + math.rad(10 + i * 9)
+				local pulse = (math.sin(now * 5 - i * 0.9) + 1) / 2
+				local px, py = cx + math.cos(a) * rollDist, cy + math.sin(a) * rollDist
+				local tx, ty = -math.sin(a), math.cos(a)
+				local nx, ny = math.cos(a), math.sin(a)
+				local s = size * 0.06
+				surface.SetDrawColor(255, 255, 255, (60 + 150 * pulse) * intro)
+				for k = 0, 1 do
+					surface.DrawLine(px - tx * s + nx * s + k, py - ty * s + ny * s, px + tx * s * 0.4 + k, py + ty * s * 0.4)
+					surface.DrawLine(px - tx * s - nx * s + k, py - ty * s - ny * s, px + tx * s * 0.4 + k, py + ty * s * 0.4)
+				end
+			end
+		end
+
+		-- progress, under the limb
+		local pct = math.floor(frac * 100)
+		local ty = cy + bandOut + size * 0.22
+		draw.SimpleText(pct .. "%", "FracBand_Big", cx + 2, ty + 2, Color(0, 0, 0, 200 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		draw.SimpleText(pct .. "%", "FracBand_Big", cx, ty, Color(245, 245, 245, 255 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		surface.SetFont("FracBand_Big")
+		local _, bh = surface.GetTextSize("0")
+		Spaced(laps > 1 and ("LAYER " .. lap .. " OF " .. laps) or "WRAPPING", "FracBand_Label", cx, ty + bh + 2, Color(170, 170, 170, 255 * intro), TEXT_ALIGN_CENTER, 3)
+
+		-- pain / slip notes under the percentage
+		local noteY = ty + bh + ScreenScale(9)
+		local slip = self.MinigameSlipAt and math.Clamp(1 - (now - self.MinigameSlipAt) / 1.2, 0, 1) or 0
+		if slip > 0 then
+			Spaced("LOST YOUR GRIP", "FracBand_Label", cx, noteY, Color(210, 80, 70, 255 * slip), TEXT_ALIGN_CENTER, 3)
+		elseif painK > 0.35 then
+			draw.SimpleText("Your hands are shaking", "FracBand_Mid", cx, noteY, Color(190, 120, 110, (120 + 80 * math.sin(now * 3)) * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		end
+
+		-- instruction, top
+		local topY = H * 0.11
+		Spaced("DRESS THE WOUND", "FracBand_Label", cx, topY, Color(150, 150, 150, 255 * intro), TEXT_ALIGN_CENTER, 4)
+		draw.SimpleText("Drag the roll around the limb", "FracBand_Mid", cx + 1, topY + ScreenScale(8) + 1, Color(0, 0, 0, 200 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		draw.SimpleText("Drag the roll around the limb", "FracBand_Mid", cx, topY + ScreenScale(8), Color(235, 235, 235, 255 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+
+		-- what's left of the roll, bottom left
+		-- the real amount on the roll (the server sends it after every bit used),
+		-- eased so it slides down instead of jumping
+		local total = self.modeValuesdef and self.modeValuesdef[1] and self.modeValuesdef[1][1] or 40
+		local left = (self.modeValues and self.modeValues[1]) or total
+		local realRatio = math.Clamp(left / math.max(total, 0.001), 0, 1)
+		self.MinigameShownRatio = self.MinigameShownRatio and Lerp(math.min(FrameTime() * 8, 1), self.MinigameShownRatio, realRatio) or realRatio
+		local ratio = self.MinigameShownRatio
+		local px, py = ScreenScale(16), H - ScreenScale(40)
+		local iconSize = ScreenScale(16)
+		surface.SetDrawColor(255, 255, 255, 230 * intro)
 		surface.SetMaterial(matRoll)
-		surface.DrawTexturedRect(labelX, labelY, iconSize, iconSize)
-
-		local name = self.PrintName or "Bandage"
-		local txtX = labelX + iconSize + ScreenScale(4)
-		draw.SimpleTextOutlined(name .. " (", "ZCity_Small", txtX, labelY, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
-
-		surface.SetFont("ZCity_Small")
-		local nameW = select(1, surface.GetTextSize(name .. " ("))
-		draw.SimpleTextOutlined(percent .. "%", "ZCity_Small", txtX + nameW, labelY, colPercent, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
-
-		surface.SetFont("ZCity_Small")
-		local pctW = select(1, surface.GetTextSize(percent .. "%"))
-		draw.SimpleTextOutlined(")", "ZCity_Small", txtX + nameW + pctW, labelY, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1, color_black)
+		surface.DrawTexturedRect(px, py, iconSize, iconSize)
+		local tx = px + iconSize + ScreenScale(5)
+		Spaced(string.upper(self.PrintName or "Bandage"), "FracBand_Label", tx, py, Color(170, 170, 170, 255 * intro), TEXT_ALIGN_LEFT, 3)
+		local barW, barH = ScreenScale(80), math.max(3, math.floor(ScreenScale(1.6)))
+		local barY = py + iconSize - barH
+		surface.SetDrawColor(255, 255, 255, 30 * intro)
+		surface.DrawRect(tx, barY, barW, barH)
+		local low = ratio < 0.25
+		surface.SetDrawColor(low and 200 or 236, low and 70 or 236, low and 60 or 236, 235 * intro)
+		surface.DrawRect(tx, barY, barW * ratio, barH)
+		draw.SimpleText(math.Round(ratio * 100) .. "% left", "FracBand_Label", tx + barW + ScreenScale(4), barY + barH, Color(200, 200, 200, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 	end
 end
-
 if SERVER then
 	util.AddNetworkString("BandageMinigameComplete")
 	util.AddNetworkString("BandageMinigameTick")

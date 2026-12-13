@@ -148,6 +148,15 @@ local function ApplyTraitorLoadout(ply)
 					end
 				end
 			end)
+		elseif wep == "weapon_hardballer_ammo" then
+			timer.Simple(0.5, function()
+				if IsValid(ply) and ply:HasWeapon("weapon_hardballer") then
+					local w = ply:GetWeapon("weapon_hardballer")
+					if IsValid(w) and w:GetPrimaryAmmoType() >= 0 then
+						ply:GiveAmmo(w:GetMaxClip1(), w:GetPrimaryAmmoType(), true)
+					end
+				end
+			end)
 		else
 			local w = ply:Give(wep)
 			if wep == "weapon_zoraki" then
@@ -196,12 +205,19 @@ local function ApplyHeroLoadout(ply)
 
 	for _, weaponId in ipairs(weaponsList) do
 		if weaponId == "weapon_radio" then
-			local requiredLevel = 5
-			if XP and XP.GetRequiredLevel then
-				requiredLevel = math.max(tonumber(XP.GetRequiredLevel("weapon_radio", "hero")) or 0, 5)
+			-- The radio is a paid permanent unlock now; don't hand it out
+			-- just for being high enough level.
+			local canUse
+			if XP and XP.PlayerOwns then
+				canUse = XP.PlayerOwns(ply, "weapon_radio")
+			else
+				local requiredLevel = 5
+				if XP and XP.GetRequiredLevel then
+					requiredLevel = math.max(tonumber(XP.GetRequiredLevel("weapon_radio", "hero")) or 0, 5)
+				end
+				canUse = (ply.GetXPLevel and ply:GetXPLevel() or 1) >= requiredLevel
 			end
-			local level = ply.GetXPLevel and ply:GetXPLevel() or 1
-			if level >= requiredLevel then
+			if canUse then
 				ply:Give("weapon_radio")
 			end
 			continue

@@ -33,6 +33,17 @@ if columns then
 	if not has.rewardedlevel then
 		sql.Query("ALTER TABLE hg_xp ADD COLUMN rewardedlevel INTEGER NOT NULL DEFAULT -1;")
 	end
+
+	-- player stats card: headshot kills, kills per weapon (JSON), discoveries
+	if not has.headshots then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN headshots INTEGER NOT NULL DEFAULT 0;")
+	end
+	if not has.weapons then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN weapons TEXT DEFAULT '';")
+	end
+	if not has.discoveries then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN discoveries INTEGER NOT NULL DEFAULT 0;")
+	end
 end
 
 sql.Query([[CREATE TABLE IF NOT EXISTS hg_xp_unlocks (
@@ -98,7 +109,7 @@ local function WeaponNameOf(wep)
 end
 
 local function blankData()
-	return {xp = 0, kills = 0, deaths = 0, streak = 0, beststreak = 0, fracture = 0, rewardedlevel = 0}
+	return {xp = 0, kills = 0, deaths = 0, streak = 0, beststreak = 0, fracture = 0, rewardedlevel = 0, headshots = 0, weapons = {}, discoveries = 0}
 end
 
 local function LoadRow(ply)
@@ -106,9 +117,13 @@ local function LoadRow(ply)
 
 	if ply:IsBot() then return blankData() end
 
-	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
 	if row then
+		local weapons = (isstring(row.weapons) and row.weapons ~= "" and row.weapons ~= "NULL") and util.JSONToTable(row.weapons) or nil
 		return {
+			headshots = math.max(tonumber(row.headshots) or 0, 0),
+			weapons = istable(weapons) and weapons or {},
+			discoveries = math.max(tonumber(row.discoveries) or 0, 0),
 			xp = math.max(tonumber(row.xp) or 0, 0),
 			kills = math.max(tonumber(row.kills) or 0, 0),
 			deaths = math.max(tonumber(row.deaths) or 0, 0),
@@ -129,7 +144,9 @@ local function SaveRow(ply)
 	local data = XP.Data[key]
 	if not data then return end
 
-	sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0) .. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0)
+		.. ", headshots = " .. (data.headshots or 0) .. ", weapons = " .. sql.SQLStr(util.TableToJSON(data.weapons or {}) or "") .. ", discoveries = " .. (data.discoveries or 0)
+		.. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
 end
 
 local function LoadOwned(ply)
@@ -173,7 +190,7 @@ function XP.SanitizeForPlayer(ply, roleId, rawLoadout)
 	return XP.SanitizeLoadout(roleId, rawLoadout, function(id)
 		local entry = XP.GetUnlockEntry(id, roleId)
 		if entry and entry.free then
-			-- Free items can still carry a level gate (e.g. the hero radio).
+			-- Free items can still carry a level gate.
 			local requiredLevel = tonumber(entry.requiredLevel) or 1
 			return requiredLevel <= 1 or (ply:GetXPLevel() >= requiredLevel)
 		end
@@ -202,7 +219,65 @@ function XP.Sync(ply)
 	ply:SetNWInt("hg_xp_streak", data.streak)
 	ply:SetNWInt("hg_xp_beststreak", data.beststreak)
 	ply:SetNWInt("hg_xp_fracture", data.fracture or 0)
+	ply:SetNWInt("hg_xp_headshots", data.headshots or 0)
+	ply:SetNWInt("hg_xp_discoveries", data.discoveries or 0)
+
+	-- most used weapon = the one with the most kills
+	local top, topKills = "", 0
+	for name, n in pairs(data.weapons or {}) do
+		n = tonumber(n) or 0
+		if n > topKills then top, topKills = name, n end
+	end
+	ply:SetNWString("hg_xp_topweapon", top)
+	ply:SetNWInt("hg_xp_topweapon_kills", topKills)
 end
+
+-- Discoveries (stats card / discoveries menu):
+--   XP.AddDiscovery(ply)      -- +1
+--   XP.SetDiscoveries(ply, n) -- exact count
+function XP.AddDiscovery(ply, amount)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local data = XP.GetData(ply)
+	data.discoveries = math.max((data.discoveries or 0) + math.floor(amount or 1), 0)
+	SaveRow(ply)
+	XP.Sync(ply)
+	return data.discoveries
+end
+
+function XP.SetDiscoveries(ply, n)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local data = XP.GetData(ply)
+	if data.discoveries == n then return end
+	data.discoveries = math.max(math.floor(n or 0), 0)
+	SaveRow(ply)
+	XP.Sync(ply)
+end
+
+-- Karma gained / lost over the last round: snapshot at round start, compare at
+-- round end and again a few seconds later to catch end-of-round karma changes.
+local function KarmaOf(ply)
+	return tonumber(ply.Karma) or tonumber(ply:GetNetVar("Karma")) or 100
+end
+
+hook.Add("ZB_StartRound", "hg_xp_karma_round", function()
+	for _, ply in player.Iterator() do
+		ply.XPKarmaRoundStart = KarmaOf(ply)
+	end
+end)
+
+local function StoreKarmaDelta()
+	for _, ply in player.Iterator() do
+		if ply.XPKarmaRoundStart then
+			ply:SetNWFloat("hg_karma_round", KarmaOf(ply) - ply.XPKarmaRoundStart)
+			ply:SetNWBool("hg_karma_round_set", true)
+		end
+	end
+end
+
+hook.Add("ZB_EndRound", "hg_xp_karma_round", function()
+	StoreKarmaDelta()
+	timer.Simple(4, StoreKarmaDelta)
+end)
 
 for _, name in pairs(XP.Net) do util.AddNetworkString(name) end
 
@@ -528,6 +603,20 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 
 	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
+	if killerRec and killerRec.head > killerRec.harm * 0.2 then
+		kData.headshots = (kData.headshots or 0) + 1
+	end
+	do
+		local wn = killerRec and killerRec.weaponName
+		if not wn then
+			local w = (IsValid(inflictor) and inflictor:IsWeapon() and inflictor) or killer:GetActiveWeapon()
+			wn = WeaponNameOf(w)
+		end
+		if wn and wn ~= "" then
+			kData.weapons = kData.weapons or {}
+			kData.weapons[wn] = (tonumber(kData.weapons[wn]) or 0) + 1
+		end
+	end
 	kData.streak = (kData.streak or 0) + 1
 	if kData.streak > (kData.beststreak or 0) then kData.beststreak = kData.streak end
 
@@ -772,6 +861,9 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	data.beststreak = 0
 	data.fracture = 0
 	data.rewardedlevel = 1
+	data.headshots = 0
+	data.weapons = {}
+	data.discoveries = 0
 	SaveRow(target)
 	XP.Sync(target)
 	target:ChatPrint("[XP] Your XP profile was wiped by an admin")

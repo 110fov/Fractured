@@ -1,0 +1,1498 @@
+-- Homicide round end screen (replaces the old player list).
+--
+--   left   : YOUR STATS card, big, with the MVP card tucked over its corner
+--            (if you're the MVP you're on both, on purpose)
+--   right  : how the round went - the traitor, who killed them, duration,
+--            casualties, and your karma / damage
+--   below  : everyone's cards in a stack; scroll (or click the side cards)
+--            to flip through them
+--   corner : CONTINUE IN 20..
+hg = hg or {}
+
+local function U(n) return math.floor(n * ScrH() / 1080) end
+local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+local function EaseBack(x)
+	x = math.Clamp(x, 0, 1)
+	local c1 = 1.3
+	return 1 + (c1 + 1) * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
+end
+
+local SND = {
+	shuffle = "fractured/cards/card_shuffle.wav",
+	deal = "fractured/cards/card_deal.wav",
+	flip = "fractured/cards/card_flip.wav",
+	select = "fractured/cards/card_select.wav",
+}
+
+local function REFonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight, italic)
+		surface.CreateFont(name, { font = face, size = math.max(10, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+	end
+	mk("FracRE_Line", 44, 600)
+	-- summary on the right
+	mk("FracRE_Head", 62, 500, true)
+	mk("FracRE_Watermark", 330, 800, true)
+	mk("FracRE_Corner", 15, 400)
+	mk("FracRE_HeadS", 46, 500, true)
+	mk("FracRE_StatL", 22, 400)
+	mk("FracRE_StatV", 54, 500)
+	-- the enlarged card's details
+	mk("FracRE_Z_Label", 15, 600)
+	mk("FracRE_Z_Value", 30, 500)
+	mk("FracRE_Continue", 46, 600)
+	mk("FracRE_Hint", 15, 400)
+	-- big card (your stats)
+	mk("FracRE_L_Name", 46, 600)
+	mk("FracRE_L_Nick", 24, 400, true)
+	mk("FracRE_L_Text", 26, 400)
+	mk("FracRE_L_Tag", 22, 600)
+	mk("FracRE_L_Label", 16, 600)
+	mk("FracRE_L_Stamp", 34, 800)
+	-- normal cards
+	mk("FracRE_M_Name", 26, 600)
+	mk("FracRE_M_Nick", 15, 400, true)
+	mk("FracRE_M_Text", 16, 400)
+	mk("FracRE_M_Tag", 14, 600)
+	mk("FracRE_M_Label", 11, 600)
+	mk("FracRE_M_Stamp", 19, 800)
+end
+REFonts()
+hook.Add("OnScreenSizeChanged", "FracRoundEnd_Fonts", REFonts)
+
+---------------------------------------------------------------------------
+-- stats from sv_roundend.lua
+---------------------------------------------------------------------------
+local RE = hg.FracRoundEndData or {}
+hg.FracRoundEndData = RE
+
+net.Receive("frac_roundend", function()
+	RE.modeName = net.ReadString()
+	RE.isHmcd = net.ReadBool()
+	RE.endTime = net.ReadFloat()
+	RE.duration = net.ReadFloat()
+	RE.casualties = net.ReadUInt(8)
+	RE.mvp = nil
+	local mvpIndex = net.ReadUInt(8)
+	RE.byPly = {}
+	RE.list = {}
+	for i = 1, net.ReadUInt(8) do
+		local s = {
+			ply = net.ReadEntity(),
+			kills = net.ReadUInt(8),
+			shots = net.ReadUInt(16),
+			hits = net.ReadUInt(16),
+			favName = net.ReadString(),
+			favClass = net.ReadString(),
+			alive = net.ReadBool(),
+			killedBy = net.ReadString(),
+			suicide = net.ReadBool(),
+			traitor = net.ReadBool(),
+			gunner = net.ReadBool(),
+			dealt = net.ReadUInt(16),
+			taken = net.ReadUInt(16),
+			karma = net.ReadFloat(),
+		}
+		RE.list[i] = s
+		if IsValid(s.ply) then
+			RE.byPly[s.ply] = s
+			s.name = (s.ply.GetPlayerName and s.ply:GetPlayerName()) or ""
+			if s.name == "" then s.name = s.ply:Nick() end
+			s.nick = s.ply:Nick()
+		end
+		if i == mvpIndex then RE.mvp = s end
+	end
+	RE.time = CurTime()
+	if IsValid(hg.FracRoundEndPanel) and not hg.FracRoundEndPanel.Closing then
+		if hg.FracRoundEndPanel.OnStats then hg.FracRoundEndPanel:OnStats() end
+	elseif not RE.isHmcd and hg.OpenRoundEndScreen then
+		-- Homicide opens it itself (with the traitors); every other mode opens here
+		hg.OpenRoundEndScreen({}, {})
+	end
+end)
+
+local function Fresh() return RE.list and (CurTime() - (RE.time or 0)) < 60 end
+local function StatsOf(ply) return Fresh() and RE.byPly and RE.byPly[ply] or nil end
+
+local function NameOf(ply)
+	if not IsValid(ply) then return "Unknown" end
+	local n = ply.GetPlayerName and ply:GetPlayerName() or ""
+	return n ~= "" and n or ply:Nick()
+end
+
+---------------------------------------------------------------------------
+-- portraits: the character rendered once into a texture so it can be drawn
+-- inside tilted / flipping / scaled cards
+---------------------------------------------------------------------------
+local PORTRAIT_W, PORTRAIT_H = 512, 512 -- square, same as the avatars
+local portraitMats = {}
+
+local function RenderPortrait(slot, ply)
+	if not IsValid(ply) then return end
+	local rtName = "frac_re_portrait3_" .. slot
+	local rt = GetRenderTarget(rtName, PORTRAIT_W, PORTRAIT_H)
+	if not portraitMats[slot] then
+		portraitMats[slot] = CreateMaterial(rtName .. "_mat", "UnlitGeneric", { ["$basetexture"] = rt:GetName(), ["$vertexcolor"] = 1 })
+	end
+
+	local mdl = ply:GetModel()
+	if not mdl or not util.IsValidModel(mdl) then mdl = "models/player/group01/male_01.mdl" end
+	local ent = ClientsideModel(mdl, RENDERGROUP_OPAQUE)
+	if not IsValid(ent) then return end
+	ent:SetNoDraw(true)
+	ent:SetPos(vector_origin)
+	ent:SetAngles(angle_zero)
+	ent:SetSkin(ply:GetSkin())
+	for i = 0, ply:GetNumBodyGroups() - 1 do ent:SetBodygroup(i, ply:GetBodygroup(i)) end
+	for i = 0, 31 do
+		local m = ply:GetSubMaterial(i)
+		if m and m ~= "" then ent:SetSubMaterial(i, m) end
+	end
+	local col = ply.GetPlayerColor and ply:GetPlayerColor() or Vector(1, 1, 1)
+	ent.GetPlayerColor = function() return col end
+	local seq = ent:LookupSequence("idle_all_01")
+	if seq and seq >= 0 then ent:ResetSequence(seq) end
+	ent:SetCycle(0)
+	ent:SetupBones()
+
+	-- head and shoulders, from slightly above like a snapshot
+	local head = Vector(0, 0, 64)
+	local bone = ent:LookupBone("ValveBiped.Bip01_Head1")
+	if bone then
+		local m = ent:GetBoneMatrix(bone)
+		local p = m and m:GetTranslation()
+		if p and p:LengthSqr() > 1 then head = p end
+	end
+	local look = head + Vector(0, 0, -6)
+	local camPos = look + Vector(52, 14, 10)
+	local camAng = (look - camPos):Angle()
+
+	render.PushRenderTarget(rt)
+		render.Clear(28, 28, 30, 255, true, true)
+		cam.Start3D(camPos, camAng, 34, 0, 0, PORTRAIT_W, PORTRAIT_H)
+			render.SuppressEngineLighting(true)
+			render.SetLightingOrigin(head)
+			render.ResetModelLighting(0.2, 0.2, 0.22)
+			render.SetModelLighting(BOX_FRONT, 0.95, 0.95, 0.95)
+			render.SetModelLighting(BOX_TOP, 1, 1, 1)
+			render.SetModelLighting(BOX_LEFT, 0.3, 0.3, 0.32)
+			ent:DrawModel()
+			-- hats, glasses, masks from their appearance
+			local acc = ply.GetNetVar and ply:GetNetVar("Accessories")
+			if acc and hg.Accessories and DrawAccesories then
+				if not istable(acc) then acc = { acc } end
+				ent.PredictedAccessories = acc
+				for _, key in ipairs(acc) do
+					local data = hg.Accessories[key]
+					if data then pcall(DrawAccesories, ent, ent, key, data, false, true) end
+				end
+			end
+			render.SuppressEngineLighting(false)
+		cam.End3D()
+	render.PopRenderTarget()
+	ent:Remove()
+	return portraitMats[slot]
+end
+
+-- render-target work inside a vgui Paint corrupts the frame (that's what drew
+-- the world over the screen and left the photos full of junk), so portraits
+-- are queued and rendered before the frame instead
+local portraitQueue = {}
+local function QueuePortrait(card)
+	if card.portraitQueued then return end
+	card.portraitQueued = true
+	portraitQueue[#portraitQueue + 1] = card
+end
+-- Steam avatars: an AvatarImage panel painted into a texture so it can sit
+-- inside the tilted / flipping cards. Steam fills it in asynchronously, so it
+-- is re-painted a few times over the first seconds.
+local avatarMats = {}
+local avatarCards = {}
+local function QueueAvatar(card)
+	if card.avatarQueued or not IsValid(card.ply) or card.ply:IsBot() then return end
+	card.avatarQueued = true
+	card.avUntil = RealTime() + 8
+	card.avNext = 0
+	avatarCards[#avatarCards + 1] = card
+end
+local function RenderAvatar(card)
+	local ply = card.ply
+	if not IsValid(ply) then return end
+	local rtName = "frac_re_avatar_" .. card.slot
+	local rt = GetRenderTarget(rtName, 256, 256)
+	if not avatarMats[card.slot] then
+		avatarMats[card.slot] = CreateMaterial(rtName .. "_mat", "UnlitGeneric", { ["$basetexture"] = rt:GetName(), ["$vertexcolor"] = 1 })
+	end
+	local av = card.avPanel
+	if not IsValid(av) or av.fracPly ~= ply then
+		if IsValid(av) then av:Remove() end
+		av = vgui.Create("AvatarImage")
+		av:SetSize(256, 256)
+		av:SetPos(0, 0)
+		av:SetPlayer(ply, 184)
+		av:SetPaintedManually(true)
+		av.fracPly = ply
+		card.avPanel = av
+	end
+	render.PushRenderTarget(rt)
+		render.Clear(20, 20, 22, 255, true, true)
+		cam.Start2D()
+			av:PaintManual()
+		cam.End2D()
+	render.PopRenderTarget()
+	card.avatar = avatarMats[card.slot]
+end
+local function ForgetAvatars()
+	for _, c in ipairs(avatarCards) do
+		if IsValid(c.avPanel) then c.avPanel:Remove() end
+	end
+	avatarCards = {}
+end
+
+hook.Add("PreRender", "FracRoundEnd_Portraits", function()
+	local now = RealTime()
+	for _, c in ipairs(avatarCards) do
+		if now < c.avUntil and now >= c.avNext then
+			c.avNext = now + 0.5
+			pcall(RenderAvatar, c)
+		end
+	end
+	if #portraitQueue == 0 then return end
+	for _ = 1, 2 do
+		local c = table.remove(portraitQueue, 1)
+		if not c then break end
+		local ok, mat = pcall(RenderPortrait, c.slot, c.ply)
+		if ok then c.portrait = mat end
+	end
+end)
+
+---------------------------------------------------------------------------
+-- a card, drawn centred on 0, 0 (call inside a pushed matrix)
+---------------------------------------------------------------------------
+local REBlurMat = Material("pp/blurscreen")
+local RELightMat = Material("gui/center_gradient")
+local REGradL = Material("vgui/gradient-l")
+
+-- broken glass across the screen: a few impacts, long nearly straight cracks
+-- running out from each (glass breaks in straight lines), one or two broken
+-- rings of short straight segments close to the impact, a few straight side
+-- cracks, and faint shards catching the light. Every line keeps its distance
+-- from the impact so the break can spread outwards when the screen opens.
+local function ScreenCracks(w, h)
+	local out = { lines = {}, shards = {} }
+	local function Add(x1, y1, x2, y2, d, a, imp)
+		out.lines[#out.lines + 1] = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, d = d, a = a, delay = imp.delay, speed = imp.speed }
+	end
+	local impacts = {
+		{ x = w * 0.06, y = h * 0.12, n = 9, len = w * 0.55, delay = 0.05 },
+		{ x = w * 0.95, y = h * 0.9, n = 8, len = w * 0.45, delay = 0.3 },
+	}
+	for _, imp in ipairs(impacts) do
+		imp.speed = imp.len * 2.6
+		local rays = {}
+		local base = math.Rand(0, math.pi * 2)
+		for i = 1, imp.n do
+			local ang = base + (i / imp.n) * math.pi * 2 + math.Rand(-0.18, 0.18)
+			local reach = imp.len * math.Rand(0.45, 1.1)
+			local x, y, d = imp.x, imp.y, 0
+			local pts = { { x, y, 0 } }
+			local segs = math.random(3, 4)
+			for s = 1, segs do
+				-- barely bends: a slight kink at each joint
+				ang = ang + math.Rand(-0.07, 0.07)
+				local l = reach / segs * math.Rand(0.8, 1.2)
+				local nx, ny = x + math.cos(ang) * l, y + math.sin(ang) * l
+				Add(x, y, nx, ny, d, math.Rand(55, 95) * (1 - (d / (imp.len * 1.4))), imp)
+				d = d + l
+				-- a straight side crack splitting off at a shallow angle
+				if s > 1 and math.random() < 0.3 then
+					local ba = ang + (math.random() < 0.5 and 1 or -1) * math.Rand(0.25, 0.5)
+					local bl = l * math.Rand(0.5, 1.1)
+					Add(nx, ny, nx + math.cos(ba) * bl, ny + math.sin(ba) * bl, d, math.Rand(30, 55), imp)
+				end
+				x, y = nx, ny
+				pts[#pts + 1] = { x, y, d }
+			end
+			rays[i] = { ang = ang, pts = pts }
+		end
+		-- broken rings close to the impact: straight chords, and not between every ray
+		for _, frac in ipairs({ math.Rand(0.07, 0.11), math.Rand(0.17, 0.24) }) do
+			local r = imp.len * frac
+			local prev
+			for i = 1, #rays + 1 do
+				local ray = rays[(i - 1) % #rays + 1]
+				local rr = r * math.Rand(0.85, 1.15)
+				local p = { imp.x + math.cos(ray.ang) * rr, imp.y + math.sin(ray.ang) * rr }
+				if prev and math.random() < 0.7 then
+					Add(prev[1], prev[2], p[1], p[2], rr, math.Rand(40, 75), imp)
+				end
+				prev = p
+			end
+		end
+		-- shards near the impact catching the light
+		for i = 1, #rays do
+			if math.random() < 0.45 then
+				local a1, a2 = rays[i].ang, rays[i % #rays + 1].ang
+				if a2 < a1 then a2 = a2 + math.pi * 2 end
+				local r1 = imp.len * math.Rand(0.08, 0.2)
+				out.shards[#out.shards + 1] = {
+					poly = {
+						{ x = imp.x, y = imp.y },
+						{ x = imp.x + math.cos(a1) * r1, y = imp.y + math.sin(a1) * r1 },
+						{ x = imp.x + math.cos(a2) * r1, y = imp.y + math.sin(a2) * r1 },
+					},
+					a = math.Rand(4, 11), d = r1, delay = imp.delay, speed = imp.speed,
+				}
+			end
+		end
+		-- the crushed spot itself
+		for _ = 1, 10 do
+			local a1 = math.Rand(0, math.pi * 2)
+			local r1, r2 = math.Rand(2, 10), math.Rand(14, 30)
+			local a2 = a1 + math.Rand(-0.35, 0.35)
+			Add(imp.x + math.cos(a1) * r1, imp.y + math.sin(a1) * r1, imp.x + math.cos(a2) * r2, imp.y + math.sin(a2) * r2, 0, math.Rand(70, 120), imp)
+		end
+	end
+	return out
+end
+local PAPER = Color(238, 235, 226)
+local INK = Color(22, 21, 20)
+local INK_SOFT = Color(100, 96, 90)
+
+local function Fit(text, font, maxW)
+	surface.SetFont(font)
+	if surface.GetTextSize(text) <= maxW then return text end
+	while #text > 1 and surface.GetTextSize(text .. "...") > maxW do text = string.sub(text, 1, -2) end
+	return text .. "..."
+end
+
+local function CrackLines(count, cx, cy, lo, hi)
+	local lines = {}
+	for i = 1, count do
+		local ang = math.Rand(0, math.pi * 2)
+		local x, y = cx, cy
+		local ln = { { x, y } }
+		for _ = 1, math.random(3, 5) do
+			ang = ang + math.Rand(-0.5, 0.5)
+			local len = math.Rand(0.08, 0.18)
+			x, y = math.Clamp(x + math.cos(ang) * len, lo, hi), math.Clamp(y + math.sin(ang) * len * 0.8, lo, hi)
+			ln[#ln + 1] = { x, y }
+		end
+		lines[i] = ln
+	end
+	return lines
+end
+
+-- paper grain: a scatter of tiny flecks, fixed per card
+local function MakeGrain()
+	local g = {}
+	for i = 1, 70 do
+		g[i] = { math.Rand(0.02, 0.98), math.Rand(0.02, 0.98), math.Rand(6, 20), math.random() < 0.5 }
+	end
+	return g
+end
+
+-- a dead player's card is ripped: a few chunks torn out of the left and right
+-- edges, only in the upper part (around the photo) so the writing below stays
+-- readable, plus a short split down from the top edge. Positions, sizes and
+-- the ragged outline are random per card. Coordinates are 0..1 of the card.
+local function TearShape()
+	local paths, tris = {}, {}
+	local count = math.random(2, 3)
+	local used = {}
+	for n = 1, count do
+		local left = math.random() < 0.5
+		if n == 2 and used[left] then left = not left end -- spread them over both sides
+		used[left] = true
+		local ex = left and 0 or 1
+		local dir = left and 1 or -1
+		local vc = math.Rand(0.06, 0.42)
+		local half = math.Rand(0.035, 0.09)
+		local depth = math.Rand(0.05, 0.13)
+		local v0, v1 = math.max(0.01, vc - half), math.min(0.48, vc + half)
+		-- ragged bite: in from the edge, along, and back out
+		local path = {}
+		local steps = 16
+		for i = 0, steps do
+			local f = i / steps
+			local bulge = math.sin(f * math.pi) ^ 0.7
+			local jitter = (i == 0 or i == steps) and 0 or math.Rand(-0.012, 0.012) + (math.random() < 0.25 and math.Rand(-0.02, 0.02) or 0)
+			local u = ex + dir * math.max(0, depth * bulge + jitter)
+			local v = v0 + (v1 - v0) * f + ((i == 0 or i == steps) and 0 or math.Rand(-0.006, 0.006))
+			path[#path + 1] = { u, v }
+		end
+		paths[#paths + 1] = path
+		-- fan from the middle of the bite's opening on the edge (each triangle convex)
+		local origin = { ex, (v0 + v1) / 2 }
+		for i = 1, #path - 1 do
+			local p1, p2, p3 = origin, path[i], path[i + 1]
+			local cross = (p2[1] - p1[1]) * (p3[2] - p1[2]) - (p2[2] - p1[2]) * (p3[1] - p1[1])
+			if cross < 0 then p2, p3 = p3, p2 end
+			tris[#tris + 1] = { p1, p2, p3 }
+		end
+	end
+	-- short split down from the top edge, near one side
+	local sx = math.random() < 0.5 and math.Rand(0.12, 0.3) or math.Rand(0.7, 0.88)
+	local slit = { { sx, 0 } }
+	local x, y = sx, 0
+	local reach = math.Rand(0.06, 0.13)
+	for i = 1, 8 do
+		x = x + math.Rand(-0.012, 0.012)
+		y = y + reach / 8
+		slit[#slit + 1] = { x, y }
+	end
+	return { paths = paths, tris = tris, slit = slit }
+end
+-- draw `fn` with the torn-away part of the card cut out (stencil), then `after`
+local function TornMask(card, w, h, fn, after)
+	local tr = card.tear
+	if not tr then fn() if after then after() end return end
+	render.ClearStencil()
+	render.SetStencilEnable(true)
+	render.SetStencilWriteMask(255)
+	render.SetStencilTestMask(255)
+	render.SetStencilFailOperation(STENCIL_KEEP)
+	render.SetStencilZFailOperation(STENCIL_KEEP)
+	render.SetStencilPassOperation(STENCIL_REPLACE)
+	render.SetStencilCompareFunction(STENCIL_ALWAYS)
+	render.SetStencilReferenceValue(1)
+	render.OverrideColorWriteEnable(true, false)
+	draw.NoTexture()
+	surface.SetDrawColor(255, 255, 255, 255)
+	for _, tri in ipairs(tr.tris) do
+		surface.DrawPoly({ { x = tri[1][1] * w, y = tri[1][2] * h }, { x = tri[2][1] * w, y = tri[2][2] * h }, { x = tri[3][1] * w, y = tri[3][2] * h } })
+	end
+	render.OverrideColorWriteEnable(false)
+	render.SetStencilPassOperation(STENCIL_KEEP)
+	render.SetStencilCompareFunction(STENCIL_NOTEQUAL)
+	local ok, err = pcall(fn)
+	render.SetStencilEnable(false)
+	if not ok then error(err, 0) end
+	if after then after() end
+end
+
+-- the ripped edges: a pale fibrous rim along the tear, a dark split for the rip
+local function DrawTearEdges(card, w, h)
+	local tr = card.tear
+	if not tr then return end
+	local cx, cy = 0.5 * w, 0.5 * h
+	for _, p in ipairs(tr.paths or { tr.path }) do
+	for i = 1, #p - 1 do
+		local x1, y1, x2, y2 = p[i][1] * w, p[i][2] * h, p[i + 1][1] * w, p[i + 1][2] * h
+		-- push a little towards the card's middle for the rim and its shade
+		local ix, iy = cx - x1, cy - y1
+		local il = math.max(math.sqrt(ix * ix + iy * iy), 1)
+		ix, iy = ix / il, iy / il
+		surface.SetDrawColor(0, 0, 0, 30)
+		surface.DrawLine(x1 + ix * 4, y1 + iy * 4, x2 + ix * 4, y2 + iy * 4)
+		surface.SetDrawColor(252, 250, 244, 255)
+		surface.DrawLine(x1 + ix, y1 + iy, x2 + ix, y2 + iy)
+		surface.DrawLine(x1 + ix * 2, y1 + iy * 2, x2 + ix * 2, y2 + iy * 2)
+	end
+	end
+	local s = tr.slit
+	for i = 1, #s - 1 do
+		local x1, y1, x2, y2 = s[i][1] * w, s[i][2] * h, s[i + 1][1] * w, s[i + 1][2] * h
+		local spread = (1 - i / #s) * 3 + 1
+		surface.SetDrawColor(14, 13, 12, 230)
+		surface.DrawLine(x1, y1, x2, y2)
+		surface.DrawLine(x1 + 1, y1, x2 + 1, y2)
+		surface.SetDrawColor(252, 250, 244, 255)
+		surface.DrawLine(x1 - spread, y1, x2 - spread * 0.8, y2)
+		surface.DrawLine(x1 + spread + 1, y1, x2 + spread * 0.8 + 1, y2)
+	end
+end
+
+local slotCounter = 0
+local function NewCard(ply, tag, size, mvp)
+	slotCounter = slotCounter % 48 + 1 -- render targets are reused, not piled up
+	return {
+		ply = ply, tag = tag, size = size, mvp = mvp, slot = slotCounter,
+		cracks = CrackLines(6, math.Rand(0.3, 0.7), math.Rand(0.3, 0.6), 0.02, 0.98),
+		backCracks = CrackLines(5, math.Rand(-0.2, 0.2), math.Rand(-0.25, 0.25), -0.46, 0.46),
+		hov = 0,
+		grain = MakeGrain(),
+	}
+end
+
+local function FateText(s)
+	if not s then return "" end
+	if s.alive then return "Survived" end
+	if s.suicide then return "Took their own life" end
+	if s.killedBy ~= "" then return "Killed by " .. s.killedBy end
+	return "Killed"
+end
+
+local function DrawBack(card, w, h)
+	local x0, y0 = 0, 0
+	surface.SetDrawColor(8, 8, 8, 255)
+	surface.DrawRect(x0, y0, w, h)
+	local i1, i2 = math.max(4, w * 0.03), math.max(7, w * 0.05)
+	surface.SetDrawColor(230, 230, 230, 190)
+	surface.DrawOutlinedRect(x0 + i1, y0 + i1, w - i1 * 2, h - i1 * 2, 1)
+	surface.SetDrawColor(230, 230, 230, 60)
+	surface.DrawOutlinedRect(x0 + i2, y0 + i2, w - i2 * 2, h - i2 * 2, 1)
+	surface.SetDrawColor(220, 220, 220, 70)
+	for _, ln in ipairs(card.backCracks) do
+		for i = 1, #ln - 1 do
+			surface.DrawLine(w / 2 + ln[i][1] * w, h / 2 + ln[i][2] * h, w / 2 + ln[i + 1][1] * w, h / 2 + ln[i + 1][2] * h)
+		end
+	end
+	draw.NoTexture()
+	local r = w * 0.06
+	surface.SetDrawColor(235, 235, 235, 255)
+	surface.DrawPoly({ { x = w / 2, y = h / 2 - r }, { x = w / 2 + r, y = h / 2 }, { x = w / 2, y = h / 2 + r }, { x = w / 2 - r, y = h / 2 } })
+end
+
+-- label .......... value, like a form filled in by hand
+local function Leader(label, value, lf, vf, x, y, wd)
+	surface.SetFont(lf)
+	local lw, lh = surface.GetTextSize(label)
+	surface.SetFont(vf)
+	local vw, vh = surface.GetTextSize(value)
+	if vw > wd - lw - 12 then value = Fit(value, vf, wd - lw - 12) surface.SetFont(vf) vw = surface.GetTextSize(value) end
+	-- small label sits on the value's line
+	local ly = y + (vh - lh) * 0.72
+	draw.SimpleText(label, lf, x, ly, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(value, vf, x + wd, y, INK, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	local dotY = math.floor(ly + lh * 0.8)
+	local step = math.max(3, math.floor(vh * 0.22))
+	surface.SetDrawColor(INK_SOFT.r, INK_SOFT.g, INK_SOFT.b, 110)
+	for dx = x + lw + 6, x + wd - vw - 6, step do
+		surface.DrawRect(dx, dotY, 1, 1)
+	end
+	return vh
+end
+-- a rubber stamp at an angle (drawn inside the card's matrix)
+local function Stamp(text, font, cx, cy, rot, col)
+	local m = Matrix()
+	m:Translate(Vector(cx, cy, 0))
+	m:Rotate(Angle(0, rot, 0))
+	cam.PushModelMatrix(m, true)
+		surface.SetFont(font)
+		local tw, th = surface.GetTextSize(text)
+		local px, py = th * 0.35, th * 0.12
+		surface.SetDrawColor(col.r, col.g, col.b, col.a)
+		surface.DrawOutlinedRect(-tw / 2 - px, -th / 2 - py, tw + px * 2, th + py * 2, 2)
+		surface.SetDrawColor(col.r, col.g, col.b, col.a * 0.6)
+		surface.DrawOutlinedRect(-tw / 2 - px + 4, -th / 2 - py + 4, tw + px * 2 - 8, th + py * 2 - 8, 1)
+		draw.SimpleText(text, font, 0, 0, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	cam.PopModelMatrix()
+end
+
+-- a strip of tape holding the print down
+local function Tape(cx, cy, tw, th, rot)
+	local m = Matrix()
+	m:Translate(Vector(cx, cy, 0))
+	m:Rotate(Angle(0, rot, 0))
+	cam.PushModelMatrix(m, true)
+		surface.SetDrawColor(236, 231, 208, 165)
+		surface.DrawRect(-tw / 2, -th / 2, tw, th)
+		surface.SetDrawColor(255, 255, 255, 40)
+		surface.DrawRect(-tw / 2, -th / 2, tw, math.max(1, th * 0.25))
+		-- torn ends
+		surface.SetDrawColor(236, 231, 208, 165)
+		for i = 0, 4 do
+			local yy = -th / 2 + i * th / 5
+			surface.DrawRect(-tw / 2 - (i % 2) * 3, yy, 3, th / 5)
+			surface.DrawRect(tw / 2 - 3 + (i % 2) * 3, yy, 3, th / 5)
+		end
+	cam.PopModelMatrix()
+end
+
+local function DrawFront(card, w, h, now)
+	local ply = card.ply
+	local s = StatsOf(ply)
+	local L = card.size == "L"
+	local F = L and { name = "FracRE_L_Name", nick = "FracRE_L_Nick", text = "FracRE_L_Text", tag = "FracRE_L_Tag", label = "FracRE_L_Label", stamp = "FracRE_L_Stamp" }
+		or { name = "FracRE_M_Name", nick = "FracRE_M_Nick", text = "FracRE_M_Text", tag = "FracRE_M_Tag", label = "FracRE_M_Label", stamp = "FracRE_M_Stamp" }
+	local pad = math.floor(w * 0.065)
+
+	-- paper: warm, a touch darker towards the bottom, a hairline inset
+	surface.SetDrawColor(PAPER)
+	surface.DrawRect(0, 0, w, h)
+	for i = 0, 9 do
+		surface.SetDrawColor(60, 45, 20, i * 1.6)
+		surface.DrawRect(0, h * 0.5 + i * h * 0.05, w, math.ceil(h * 0.05))
+	end
+	surface.SetDrawColor(0, 0, 0, 40)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
+	surface.SetDrawColor(0, 0, 0, 18)
+	surface.DrawOutlinedRect(pad * 0.35, pad * 0.35, w - pad * 0.7, h - pad * 0.7, 1)
+	for _, g in ipairs(card.grain or {}) do
+		if g[4] then surface.SetDrawColor(80, 60, 30, g[3]) else surface.SetDrawColor(255, 255, 255, g[3] * 2) end
+		surface.DrawRect(g[1] * w, g[2] * h, 1, 1)
+	end
+	-- worn corners
+	surface.SetDrawColor(120, 100, 70, 22)
+	for _, c in ipairs({ { 0, 0 }, { w - 3, 0 }, { 0, h - 3 }, { w - 3, h - 3 } }) do surface.DrawRect(c[1], c[2], 3, 3) end
+
+	-- photo
+	local px, py = pad, pad
+	local pw = w - pad * 2
+	local ph = math.floor(pw * PORTRAIT_H / PORTRAIT_W)
+	surface.SetDrawColor(26, 26, 28, 255)
+	surface.DrawRect(px, py, pw, ph)
+	local pic = card.avatar or card.portrait
+	if pic then
+		surface.SetMaterial(pic)
+		surface.SetDrawColor(255, 255, 255, 255)
+		surface.DrawTexturedRect(px, py, pw, ph)
+		draw.NoTexture()
+	end
+	-- inner shadow so the photo sits in the paper
+	for i = 0, 5 do
+		surface.SetDrawColor(0, 0, 0, 70 * (1 - i / 6))
+		surface.DrawOutlinedRect(px + i, py + i, pw - i * 2, ph - i * 2, 1)
+	end
+	if s and not s.alive then
+		surface.SetDrawColor(0, 0, 0, 100)
+		surface.DrawRect(px, py, pw, ph)
+		surface.SetDrawColor(235, 235, 235, 140)
+		for _, ln in ipairs(card.cracks) do
+			for i = 1, #ln - 1 do
+				surface.DrawLine(px + ln[i][1] * pw, py + ln[i][2] * ph, px + ln[i + 1][1] * pw, py + ln[i + 1][2] * ph)
+			end
+		end
+	end
+
+	-- tag in the photo's corner
+	local tag = card.tag
+	local traitorTag = false
+	if not tag then
+		if s and s.traitor then tag, traitorTag = "Traitor", true elseif card.mvp then tag = "MVP" end
+	end
+	if tag then
+		surface.SetFont(F.tag)
+		local tw, th = surface.GetTextSize(tag)
+		local tp = math.floor(pad * 0.45)
+		if traitorTag then surface.SetDrawColor(120, 18, 18, 255) else surface.SetDrawColor(INK) end
+		surface.DrawRect(px + tp, py + tp, tw + tp * 2.4, th + tp)
+		draw.SimpleText(tag, F.tag, px + tp + (tw + tp * 2.4) / 2, py + tp + (th + tp) / 2, PAPER, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+
+	-- name, nick, a rule
+	local ty = py + ph + pad * 0.75
+	draw.SimpleText(Fit(s and s.name or NameOf(ply), F.name, pw), F.name, px, ty, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	surface.SetFont(F.name)
+	local _, nh = surface.GetTextSize("A")
+	ty = ty + nh * 0.95
+	local nick = s and s.nick or (IsValid(ply) and ply:Nick()) or ""
+	draw.SimpleText(Fit(nick, F.nick, pw), F.nick, px + 1, ty, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	surface.SetFont(F.nick)
+	local _, kh = surface.GetTextSize("A")
+	ty = ty + kh + pad * 0.35
+	surface.SetDrawColor(0, 0, 0, 45)
+	surface.DrawRect(px, ty, pw, 1)
+	ty = ty + pad * 0.3
+
+	-- stats
+	if s then
+		local rows = {
+			{ "KILLS", tostring(s.kills) },
+			{ "ACCURACY", s.shots > 0 and string.format("%.0f%%", s.hits / s.shots * 100) or "-" },
+		}
+		if s.favName ~= "" then rows[#rows + 1] = { "WEAPON", s.favName } end
+		if not s.alive and s.killedBy ~= "" then rows[#rows + 1] = { "KILLED BY", s.killedBy } end
+		for _, r in ipairs(rows) do
+			surface.SetFont(F.text)
+			local _, vh = surface.GetTextSize("A")
+			if ty + vh > h - pad * 0.5 then break end
+			Leader(r[1], r[2], F.label, F.text, px, ty, pw)
+			ty = ty + vh * 1.2
+		end
+
+		-- the fate, stamped
+		local alive = s.alive
+		local txt = alive and "SURVIVED" or (s.suicide and "SUICIDE" or "DECEASED")
+		local col = alive and Color(40, 105, 60, 190) or Color(150, 28, 28, 200)
+		surface.SetFont(F.stamp)
+		local sw2, sh2 = surface.GetTextSize(txt)
+		Stamp(txt, F.stamp, w - pad - sw2 * 0.55, py + ph - sh2 * 0.9, -9 + (card.slot % 5) - 2, col)
+	end
+
+	-- caption along the bottom, like writing on the back of a print
+	if s and ty < h - pad * 1.7 then
+		local role = s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander")
+		draw.SimpleText(role, F.nick, px, h - pad * 0.7, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		if RE.duration then
+			local sec = math.max(0, math.floor(RE.duration))
+			draw.SimpleText(string.format("%d:%02d", math.floor(sec / 60), sec % 60), F.nick, px + pw, h - pad * 0.7, INK_SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+		end
+	end
+
+	-- tape at the top
+	Tape(w / 2 + ((card.slot % 3) - 1) * w * 0.06, 0, w * 0.34, h * 0.05, ((card.slot % 5) - 2) * 1.6)
+
+	-- hovering: a soft light slides across the print with the cursor
+	local hk = math.Clamp(card.hov or 0, 0, 1)
+	if hk > 0.02 then
+		local u = card.hoverU or 0.5
+		local cx2 = (u * 1.4 - 0.2) * w
+		local band = math.floor(w * 0.22)
+		for i = -band, band do
+			local f = 1 - math.abs(i) / band
+			surface.SetDrawColor(255, 255, 255, 26 * f * f * hk)
+			surface.DrawLine(cx2 + i - h * 0.25, h, cx2 + i + h * 0.25, 0)
+		end
+	end
+
+	-- one sheen across the MVP card after it turns
+	if card.mvp and card.flipDoneAt then
+		local k = (now - card.flipDoneAt - 0.1) / 0.7
+		if k > 0 and k < 1 then
+			local sx = (w + h) * k - h
+			local band = math.floor(w * 0.1)
+			for i = 0, band do
+				surface.SetDrawColor(255, 255, 255, 70 * (1 - math.abs(i - band / 2) / (band / 2)))
+				surface.DrawLine(sx + i, h, sx + i + h * 0.5, 0)
+			end
+		end
+	end
+end
+-- the side you see when a card is clicked: a big picture and everything we know
+local function DrawPhoto(card, w, h)
+	local ply = card.ply
+	local s = StatsOf(ply)
+	local pad = math.floor(w * 0.055)
+	surface.SetDrawColor(PAPER)
+	surface.DrawRect(0, 0, w, h)
+	surface.SetDrawColor(0, 0, 0, 35)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
+
+	local pw = math.min(w - pad * 2, math.floor(h * 0.5))
+	local px, py = math.floor((w - pw) / 2), pad
+	surface.SetDrawColor(20, 20, 22, 255)
+	surface.DrawRect(px, py, pw, pw)
+	local pic = card.avatar or card.portrait
+	if pic then
+		surface.SetMaterial(pic)
+		surface.SetDrawColor(255, 255, 255, 255)
+		surface.DrawTexturedRect(px, py, pw, pw)
+		draw.NoTexture()
+	end
+	if s and not s.alive then
+		surface.SetDrawColor(0, 0, 0, 90)
+		surface.DrawRect(px, py, pw, pw)
+		surface.SetDrawColor(235, 235, 235, 150)
+		for _, ln in ipairs(card.cracks) do
+			for i = 1, #ln - 1 do
+				surface.DrawLine(px + ln[i][1] * pw, py + ln[i][2] * pw, px + ln[i + 1][1] * pw, py + ln[i + 1][2] * pw)
+			end
+		end
+	end
+	surface.SetDrawColor(0, 0, 0, 80)
+	surface.DrawOutlinedRect(px - 1, py - 1, pw + 2, pw + 2, 1)
+
+	-- role stamp on the photo
+	local role = s and (s.traitor and "TRAITOR" or (s.gunner and "HERO" or nil))
+	if (card.mvp or (RE.mvp and s == RE.mvp)) then role = role and (role .. "  /  MVP") or "MVP" end
+	if role then
+		surface.SetFont("FracRE_L_Tag")
+		local tw, th = surface.GetTextSize(role)
+		local tp = math.floor(pad * 0.4)
+		surface.SetDrawColor(INK)
+		surface.DrawRect(px + tp, py + tp, tw + tp * 2.4, th + tp)
+		draw.SimpleText(role, "FracRE_L_Tag", px + tp + (tw + tp * 2.4) / 2, py + tp + (th + tp) / 2, PAPER, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+
+	-- name
+	local ty = py + pw + pad * 0.6
+	local name = s and s.name or NameOf(ply)
+	draw.SimpleText(Fit(name, "FracRE_L_Name", w - pad * 2), "FracRE_L_Name", w / 2, ty, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	surface.SetFont("FracRE_L_Name")
+	local _, nh = surface.GetTextSize("A")
+	local nick = s and s.nick or (IsValid(ply) and ply:Nick()) or ""
+	draw.SimpleText(Fit("(" .. nick .. ")", "FracRE_L_Nick", w - pad * 2), "FracRE_L_Nick", w / 2, ty + nh, INK_SOFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	surface.SetFont("FracRE_L_Nick")
+	local _, kh = surface.GetTextSize("A")
+	ty = ty + nh + kh + pad * 0.5
+	surface.SetDrawColor(0, 0, 0, 40)
+	surface.DrawRect(pad, ty, w - pad * 2, 1)
+	ty = ty + pad * 0.5
+
+	if not s then
+		draw.SimpleText("No record of this round", "FracRE_L_Text", w / 2, ty + pad, INK_SOFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		return
+	end
+
+	-- details, two columns: small label over the value
+	local cells = {
+		{ "KILLS", tostring(s.kills) },
+		{ "ACCURACY", s.shots > 0 and string.format("%.0f%%  (%d/%d)", s.hits / s.shots * 100, s.hits, s.shots) or "no shots" },
+		{ "DAMAGE DEALT", tostring(s.dealt or 0) },
+		{ "DAMAGE TAKEN", tostring(s.taken or 0) },
+		{ "FAVOURITE WEAPON", s.favName ~= "" and s.favName or "none" },
+		{ "FATE", FateText(s) },
+	}
+	if RE.isHmcd ~= false then
+		local k = math.Round(s.karma or 0)
+		cells[#cells + 1] = { "KARMA", (k > 0 and "+" or "") .. k }
+	end
+	surface.SetFont("FracRE_Z_Label")
+	local _, lh = surface.GetTextSize("A")
+	surface.SetFont("FracRE_Z_Value")
+	local _, vh = surface.GetTextSize("A")
+	local colW = (w - pad * 2) / 2
+	local rowH = lh + vh + pad * 0.45
+	for i, c in ipairs(cells) do
+		local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+		local cx = pad + col * colW
+		local cy = ty + row * rowH
+		if cy + lh + vh > h - pad * 0.5 then break end
+		draw.SimpleText(c[1], "FracRE_Z_Label", cx, cy, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(Fit(c[2], "FracRE_Z_Value", colW - pad * 0.4), "FracRE_Z_Value", cx, cy + lh, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	end
+end
+-- a card at x, y (its centre); sx = horizontal squash for the flip, face(card, w, h)
+local function DrawCardRaw(card, x, y, w, h, rot, sx, lift, face, shadow)
+	-- dead players' cards are torn (decided once their stats are in)
+	if card.tear == nil then
+		local s = StatsOf(card.ply)
+		if s then card.tear = (not s.alive) and TearShape() or false end
+	end
+	if shadow ~= false then
+		-- soft shadow: a few offset layers, further out the higher the card is lifted
+		local sl = 1 + (card.hov or 0) * 1.6
+		for i = 3, 1, -1 do
+			local m0 = Matrix()
+			m0:Translate(Vector(x + w * 0.012 * i * lift * sl, y + h * 0.016 * i * lift * sl, 0))
+			m0:Rotate(Angle(0, rot, 0))
+			m0:Scale(Vector(math.max(sx, 0.001) * lift, lift, 1))
+			m0:Translate(Vector(-w / 2, -h / 2, 0))
+			cam.PushModelMatrix(m0, true)
+				TornMask(card, w, h, function()
+					surface.SetDrawColor(0, 0, 0, 55 / math.sqrt(sl))
+					surface.DrawRect(0, 0, w, h)
+				end)
+			cam.PopModelMatrix()
+		end
+	end
+	local m = Matrix()
+	m:Translate(Vector(x, y, 0))
+	m:Rotate(Angle(0, rot, 0))
+	m:Scale(Vector(math.max(sx, 0.001) * lift, lift, 1))
+	m:Translate(Vector(-w / 2, -h / 2, 0))
+	cam.PushModelMatrix(m, true)
+		local ok, err = pcall(TornMask, card, w, h, function() face(card, w, h) end, function() DrawTearEdges(card, w, h) end)
+	cam.PopModelMatrix()
+	if not ok then error(err, 0) end
+end
+
+-- hover: a springy lift that overshoots a touch and settles
+local function HoverSpring(c, target)
+	local dt = math.min(FrameTime(), 0.05)
+	c.hovV = (c.hovV or 0) + ((target - c.hov) * 170 - (c.hovV or 0) * 14) * dt
+	c.hov = c.hov + c.hovV * dt
+end
+
+-- draws a card at x, y with rotation / scale; flip 0..1 (0.5 = edge-on)
+local function DrawCard(card, x, y, w, h, rot, scale, flip, now, shadow)
+	local sx = math.abs(math.cos(flip * math.pi))
+	local lift = scale * (1 + math.sin(flip * math.pi) * 0.06)
+	card.dX, card.dY, card.dW, card.dH, card.dRot = x, y, w * scale, h * scale, rot
+	DrawCardRaw(card, x, y, w, h, rot, sx, lift, flip >= 0.5 and function(c, cw, ch) DrawFront(c, cw, ch, now) end or DrawBack, shadow)
+end
+
+---------------------------------------------------------------------------
+-- summary lines
+---------------------------------------------------------------------------
+local function Duration(sec)
+	sec = math.max(0, math.floor(sec or 0))
+	return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+end
+
+-- modes without traitors: who made it, who did the most damage
+local function GenericLines()
+	local lines = {}
+	if RE.modeName and RE.modeName ~= "" then lines[#lines + 1] = string.upper(RE.modeName) .. " IS OVER" end
+	local alive = {}
+	for _, s in ipairs(RE.list or {}) do
+		if s.alive and IsValid(s.ply) then alive[#alive + 1] = string.upper(s.name or NameOf(s.ply)) end
+	end
+	if #alive == 0 then
+		lines[#lines + 1] = "NOBODY MADE IT OUT"
+	elseif #alive == 1 then
+		lines[#lines + 1] = alive[1] .. " WAS THE LAST ONE STANDING"
+	elseif #alive <= 3 then
+		lines[#lines + 1] = table.concat(alive, ", ", 1, #alive - 1) .. " AND " .. alive[#alive] .. " SURVIVED"
+	else
+		lines[#lines + 1] = #alive .. " SURVIVED"
+	end
+	if RE.mvp and RE.mvp.kills > 0 then
+		lines[#lines + 1] = "MOST KILLS: " .. string.upper(RE.mvp.name or "") .. " (" .. RE.mvp.kills .. ")"
+	end
+	return lines
+end
+
+local function SummaryLines(traitors)
+	if Fresh() and RE.isHmcd == false then
+		local lines = GenericLines()
+		lines[#lines + 1] = "ROUND DURATION = " .. Duration(RE.duration)
+		lines[#lines + 1] = "CASUALTIES = " .. (RE.casualties or 0)
+		local me = StatsOf(LocalPlayer())
+		if me then
+			lines[#lines + 1] = "DAMAGE DEALT = " .. me.dealt
+			lines[#lines + 1] = "DAMAGE RECEIVED = " .. me.taken
+		end
+		return lines
+	end
+	local lines = {}
+	local names, anyAlive, killers, suicide = {}, false, {}, false
+	for _, t in ipairs(traitors) do
+		if IsValid(t) then
+			names[#names + 1] = string.upper(NameOf(t))
+			local s = StatsOf(t)
+			local alive = s and s.alive or (not s and t:Alive())
+			if alive then anyAlive = true end
+			if s and not s.alive then
+				if s.suicide then suicide = true
+				elseif s.killedBy ~= "" then killers[#killers + 1] = string.upper(s.killedBy) end
+			end
+		end
+	end
+	local who = #names > 1 and ("THE TRAITORS, " .. table.concat(names, " AND ") .. ",") or (#names == 1 and ("THE TRAITOR, " .. names[1] .. ",") or nil)
+	if not who then
+		lines[#lines + 1] = "THERE WAS NO TRAITOR"
+	else
+		local innocentsAlive = false
+		local isT = {}
+		for _, t in ipairs(traitors) do isT[t] = true end
+		for _, ply in player.Iterator() do
+			if ply:Team() ~= TEAM_SPECTATOR and not isT[ply] then
+				local s = StatsOf(ply)
+				if (s and s.alive) or (not s and ply:Alive()) then innocentsAlive = true end
+			end
+		end
+		if not anyAlive then
+			lines[#lines + 1] = who .. (#names > 1 and " HAVE BEEN KILLED" or " HAS BEEN KILLED")
+			if #killers > 0 then
+				lines[#lines + 1] = table.concat(killers, " AND ") .. " KILLED THE TRAITOR" .. (#names > 1 and "S" or "")
+			elseif suicide then
+				lines[#lines + 1] = "THE TRAITOR TOOK THEIR OWN LIFE"
+			end
+		elseif not innocentsAlive then
+			lines[#lines + 1] = who .. " KILLED EVERYONE"
+		else
+			lines[#lines + 1] = who .. (#names > 1 and " GOT AWAY" or " GOT AWAY")
+		end
+	end
+	if Fresh() then
+		lines[#lines + 1] = "ROUND DURATION = " .. Duration(RE.duration)
+		lines[#lines + 1] = "CASUALTIES = " .. (RE.casualties or 0)
+		local me = StatsOf(LocalPlayer())
+		if me then
+			local k = math.Round(me.karma or 0)
+			lines[#lines + 1] = (k < 0 and "KARMA LOST = " or "KARMA GAINED = ") .. math.abs(k)
+			lines[#lines + 1] = "DAMAGE DEALT = " .. me.dealt
+			lines[#lines + 1] = "DAMAGE RECEIVED = " .. me.taken
+		end
+	end
+	return lines
+end
+
+---------------------------------------------------------------------------
+-- the screen
+---------------------------------------------------------------------------
+local function CloseScreen(pnl, instant)
+	if not IsValid(pnl) or pnl.Closing then return end
+	pnl.Closing = true
+	pnl:SetMouseInputEnabled(false)
+	pnl:SetKeyboardInputEnabled(false)
+	local UI = hg.settingsUI
+	if UI and UI.Music and UI.Music.current == "roundend" then UI.Music.Stop() end
+	if instant then pnl:Remove() return end
+	pnl:AlphaTo(0, 0.4, 0, function() if IsValid(pnl) then pnl:Remove() end end)
+end
+
+function hg.OpenRoundEndScreen(traitors, gunners)
+	traitors = traitors or {}
+	if IsValid(hg.FracRoundEndPanel) then hg.FracRoundEndPanel:Remove() end
+
+	local W, H = ScrW(), ScrH()
+	local pnl = vgui.Create("EditablePanel")
+	hg.FracRoundEndPanel = pnl
+	hmcdEndMenu = pnl -- other code still looks for the old name
+	pnl:SetSize(W, H)
+	pnl:SetPos(0, 0)
+	pnl:MakePopup()
+	pnl:SetKeyboardInputEnabled(false)
+	pnl.OpenTime = RealTime()
+	pnl.Close = function(self) CloseScreen(self) end
+	pnl.OnRemove = function() ForgetAvatars() end
+
+	local UI = hg.settingsUI
+	if UI and UI.ApplyBackground then
+		UI.ApplyBackground(pnl)
+		pnl.OnMousePressed = nil
+	end
+	if UI and UI.Music then UI.Music.Play("roundend") end
+	surface.PlaySound(SND.shuffle)
+
+	-- sizes
+	local bigW, bigH = U(500), U(760)
+	local mvpW, mvpH = U(290), U(430)
+	local stackW, stackH = U(250), U(370)
+	local bigX, bigY = U(330), U(555)
+	local rightX = U(1250)
+
+	-- the two featured cards (rebuilt when stats arrive)
+	local yours, mvpCard
+	local stack = {}
+	local stackIndex, stackPos = 1, 1
+	local t0 = RealTime()
+
+	local function BuildCards()
+		local me = LocalPlayer()
+		local hasMe = IsValid(me) and me:Team() ~= TEAM_SPECTATOR
+		local mvp = Fresh() and RE.mvp and IsValid(RE.mvp.ply) and RE.mvp.ply or nil
+		if hasMe and not yours then
+			yours = NewCard(me, "Your Stats", "L", false)
+			yours.dealAt, yours.flipAt = t0 + 0.6, t0 + 1.1
+		end
+		if yours then yours.mvp = (mvp == me) end
+		if mvp and (not mvpCard or mvpCard.ply ~= mvp) then
+			mvpCard = NewCard(mvp, "MVP", "M", true)
+			mvpCard.dealAt = math.max(RealTime(), t0 + 1.0)
+			mvpCard.flipAt = mvpCard.dealAt + 0.55
+		end
+		-- the stack: everyone who played, the traitors first
+		if #stack == 0 and Fresh() then
+			local list = {}
+			for _, s in ipairs(RE.list) do
+				if IsValid(s.ply) and not (yours and s.ply == yours.ply) and not (mvpCard and s.ply == mvpCard.ply) then
+					list[#list + 1] = s
+				end
+			end
+			table.sort(list, function(a, b)
+				if a.traitor ~= b.traitor then return a.traitor end
+				return a.kills > b.kills
+			end)
+			for i, s in ipairs(list) do
+				local c = NewCard(s.ply, nil, "M", RE.mvp == s)
+				c.dealAt = math.max(RealTime(), t0 + 1.4) + (i - 1) * 0.12
+				c.flipAt = c.dealAt + 0.45
+				stack[#stack + 1] = c
+			end
+			stackIndex, stackPos = 1, 1
+		end
+	end
+	BuildCards()
+	pnl.OnStats = function() BuildCards() end
+
+	-- summary lines, each decoding in turn
+	local lineSc, lineText = {}, {}
+	local function RefreshLines()
+		local lines = SummaryLines(traitors)
+		local function Sc(text, delay)
+			local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
+			if hg.FracScrambleStart then hg.FracScrambleStart(sc, delay, 0.5) end
+			return sc
+		end
+		for i, text in ipairs(lines) do
+			if lineText[i] ~= text then
+				lineText[i] = text
+				local delay = math.max(0, t0 + 0.4 + i * 0.22 - RealTime())
+				local p = string.find(text, " = ", 1, true)
+				if p then
+					lineSc[i] = { label = Sc(string.sub(text, 1, p - 1), delay), value = Sc(string.sub(text, p + 3), delay + 0.1) }
+				else
+					lineSc[i] = { head = Sc(text, delay) }
+				end
+			end
+		end
+		for i = #lines + 1, #lineText do lineText[i], lineSc[i] = nil, nil end
+	end
+	RefreshLines()
+
+	local hovered
+	local zoom = { card = nil, k = 0, target = 0 }
+	local function StackSlot(i)
+		-- position of stack card i relative to the focused one
+		local off = i - stackPos
+		local a = math.abs(off)
+		local sc = math.max(0.55, 1 - a * 0.2)
+		local x = rightX + math.Clamp(off, -2.6, 2.6) * U(150) * (1 - 0.12 * math.min(a, 2))
+		local y = U(790) + a * U(10)
+		return x, y, sc, off
+	end
+
+	pnl.Think = function(self)
+		if self.Decor and UI and UI.BackgroundPanel and UI.BackgroundPanel.Think then UI.BackgroundPanel.Think(self) end
+		local now = RealTime()
+		if not self.Closing and self:GetAlpha() < 255 then self:SetAlpha(255) end
+		-- click-to-enlarge: flip over and grow, then back
+		if zoom.card then
+			zoom.k = math.Approach(zoom.k, zoom.target, FrameTime() / 0.55)
+			if zoom.target == 0 and zoom.k <= 0 then zoom.card = nil end
+		end
+		RefreshLines()
+		stackPos = LerpFT(0.18, stackPos, stackIndex)
+
+		-- deal / flip sounds (only the first few of the stack, so it isn't a wall of noise)
+		local function Sounds(c, loud)
+			if not c then return end
+			if not c.dealSnd and now >= c.dealAt then c.dealSnd = true if loud then surface.PlaySound(SND.deal) end end
+			if not c.flipSnd and now >= c.flipAt + 0.15 then c.flipSnd = true if loud then surface.PlaySound(SND.flip) end end
+			if not c.flipDoneAt and now >= c.flipAt + 0.32 then c.flipDoneAt = now end
+		end
+		Sounds(yours, true)
+		Sounds(mvpCard, true)
+		for i, c in ipairs(stack) do Sounds(c, i <= 4) end
+
+		-- hover: featured cards, then the stack's focused / side cards
+		local mx, my = self:CursorPos()
+		local function Over(x, y, w, h) return math.abs(mx - x) <= w / 2 and math.abs(my - y) <= h / 2 end
+		if zoom.card then
+			hovered = nil
+			self:SetCursor("hand")
+		else
+			local h2
+			if mvpCard and mvpCard.x and mvpCard.flipDoneAt and Over(mvpCard.x, mvpCard.y, mvpW, mvpH) then h2 = mvpCard
+			elseif yours and yours.x and yours.flipDoneAt and Over(yours.x, yours.y, bigW, bigH) then h2 = yours
+			else
+				local best, bestOff
+				for i, c in ipairs(stack) do
+					local x, y, sc, off = StackSlot(i)
+					if c.flipDoneAt and Over(x, y, stackW * sc, stackH * sc) and (not bestOff or math.abs(off) < math.abs(bestOff)) then best, bestOff = c, off end
+				end
+				h2 = best
+			end
+			if h2 ~= hovered and h2 then surface.PlaySound(SND.select) end
+			hovered = h2
+			self:SetCursor(hovered and "hand" or "arrow")
+		end
+
+		local left = (RE.endTime or 0) - CurTime()
+		if (RE.endTime and Fresh() and left < 1.2) or (zb and zb.ROUND_STATE == 1 and now - self.OpenTime > 3) then
+			CloseScreen(self)
+		end
+	end
+
+	local function Focus(i)
+		i = math.Clamp(i, 1, math.max(#stack, 1))
+		if i ~= stackIndex then
+			stackIndex = i
+			surface.PlaySound(SND.select)
+		end
+	end
+
+	pnl.OnMouseWheeled = function(self, delta)
+		if zoom.card then return true end
+		Focus(stackIndex - delta)
+		return true
+	end
+
+	pnl.OnMousePressed = function(self, code)
+		if code ~= MOUSE_LEFT then return end
+		-- an enlarged card: any click puts it back
+		if zoom.card then
+			if zoom.target == 1 then
+				zoom.target = 0
+				surface.PlaySound(SND.flip)
+			end
+			return
+		end
+		if not hovered then return end
+		-- side card in the stack: bring it to the front
+		for i, c in ipairs(stack) do
+			if c == hovered and i ~= stackIndex then Focus(i) return end
+		end
+		-- otherwise flip it over and bring it up close
+		if hovered.dX then
+			zoom.card, zoom.k, zoom.target = hovered, 0, 1
+			surface.PlaySound(SND.flip)
+		end
+	end
+
+	pnl.Paint = function(self, w, h)
+		local now = RealTime()
+		local age = now - self.OpenTime
+		local a = Ease(age / 0.6)
+		-- darken the world: lighter at the top, black at the bottom
+		-- the backdrop: the menus' grey-to-black with drifting specks and scratch
+		-- lines, the round's name huge and faint behind the cards, a light over
+		-- your card, and a thin frame. The blurred world shows only while it fades in.
+		if a < 1 then
+			local blur = REBlurMat
+			if blur and not blur:IsError() then
+				surface.SetMaterial(blur)
+				surface.SetDrawColor(255, 255, 255, 255)
+				for i = 1, 3 do
+					blur:SetFloat("$blur", i * 2.5)
+					blur:Recompute()
+					render.UpdateScreenEffectTexture()
+					surface.DrawTexturedRect(0, 0, w, h)
+				end
+			end
+		end
+		surface.SetAlphaMultiplier(a)
+		draw.NoTexture()
+		-- grey to black, darker at the sides (the menus' look, minus the lines)
+		local bands = 160
+		local bh = math.ceil(h / bands)
+		for i = 0, bands - 1 do
+			local c = 70 * (1 - i / (bands - 1)) ^ 1.6 + 6
+			surface.SetDrawColor(c, c, c, 255)
+			surface.DrawRect(0, i * bh, w, bh)
+		end
+		local vw = math.Round(w * 0.2)
+		surface.SetMaterial(REGradL)
+		surface.SetDrawColor(0, 0, 0, 170)
+		surface.DrawTexturedRect(0, 0, vw, h)
+		surface.DrawTexturedRectUV(w - vw, 0, vw, h, 1, 0, 0, 1)
+		draw.NoTexture()
+		if self.DrawSpecks and self.Decor then self:DrawSpecks(w, h, now) end
+
+		-- the screen is cracked: spreads out from where it was hit as it opens
+		if not self.ScreenCracks or not self.ScreenCracks.lines then self.ScreenCracks = ScreenCracks(w, h) end
+		for _, s in ipairs(self.ScreenCracks.shards) do
+			local reveal = (age - s.delay) * s.speed
+			if reveal > s.d then
+				surface.SetDrawColor(255, 255, 255, s.a * math.Clamp((reveal - s.d) / s.speed / 0.4, 0, 1))
+				surface.DrawPoly(s.poly)
+			end
+		end
+		for _, c in ipairs(self.ScreenCracks.lines) do
+			local reveal = (age - c.delay) * c.speed
+			if reveal > c.d then
+				local k = math.Clamp((reveal - c.d) / (c.speed * 0.25), 0, 1)
+				surface.SetDrawColor(0, 0, 0, c.a * 0.8 * k)
+				surface.DrawLine(c.x1 + 1, c.y1 + 1, c.x2 + 1, c.y2 + 1)
+				surface.SetDrawColor(235, 235, 235, c.a * k)
+				surface.DrawLine(c.x1, c.y1, c.x2, c.y2)
+			end
+		end
+
+		-- the round's name, very faint, drifting slowly
+		local word = string.upper((RE.modeName and RE.modeName ~= "") and RE.modeName or "Fractured")
+		local drift = math.sin(now * 0.15) * U(30)
+		draw.SimpleText(word, "FracRE_Watermark", w * 0.56 + drift, h * 0.6, Color(255, 255, 255, 9), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+		-- a soft light where your card sits
+		surface.SetMaterial(RELightMat)
+		surface.SetDrawColor(255, 255, 255, 16)
+		surface.DrawTexturedRect(bigX - U(650), bigY - U(600), U(1300), U(1200))
+		surface.SetDrawColor(255, 255, 255, 8)
+		surface.DrawTexturedRect(rightX - U(700), U(120) - U(400), U(1400), U(800))
+		draw.NoTexture()
+
+		-- thin frame with corner ticks
+		local m, tick = U(22), U(26)
+		surface.SetDrawColor(255, 255, 255, 22)
+		surface.DrawOutlinedRect(m, m, w - m * 2, h - m * 2, 1)
+		surface.SetDrawColor(255, 255, 255, 120)
+		for _, c in ipairs({ { m, m, 1, 1 }, { w - m, m, -1, 1 }, { m, h - m, 1, -1 }, { w - m, h - m, -1, -1 } }) do
+			surface.DrawRect(c[3] > 0 and c[1] or c[1] - tick, c[4] > 0 and c[2] or c[2] - 1, tick, 1)
+			surface.DrawRect(c[3] > 0 and c[1] or c[1] - 1, c[4] > 0 and c[2] or c[2] - tick, 1, tick)
+		end
+		draw.SimpleText("ROUND OVER", "FracRE_Corner", m + U(10), h - m - U(8), Color(150, 150, 150, 160), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		surface.SetAlphaMultiplier(1)		if self.DrawInk then self:DrawInk(now, age) end
+
+		-- portraits are rendered here, outside any card matrix, a couple per frame
+		local function Portrait(c)
+			if c and now >= c.dealAt - 0.3 then
+				QueueAvatar(c)
+				if not IsValid(c.ply) or c.ply:IsBot() or not c.avatar then QueuePortrait(c) end
+			end
+		end
+		Portrait(yours)
+		Portrait(mvpCard)
+		for _, c in ipairs(stack) do Portrait(c) end
+
+		render.PushFilterMag(TEXFILTER.ANISOTROPIC)
+		render.PushFilterMin(TEXFILTER.ANISOTROPIC)
+		local oldClip = DisableClipping(true)
+		-- everything between the filter push and pop runs protected, so an error
+		-- can never leave the filters (or a stencil / matrix) pushed
+		local drawOk, drawErr = pcall(function()
+
+		-- summary, right side
+		local function ScText(sc) return hg.FracScrambleText and hg.FracScrambleText(sc) or sc.text end
+		local maxW = 2 * (w - U(50) - rightX)
+		local colHalf = math.min(U(380), maxW / 2)
+		local ly = U(56)
+		local firstStat = true
+		for i, entry in ipairs(lineSc) do
+			local k = Ease((age - 0.4 - i * 0.22) / 0.4)
+			local yo = (1 - k) * U(10)
+			if entry.head then
+				local text = ScText(entry.head)
+				local font = "FracRE_Head"
+				surface.SetFont(font)
+				if surface.GetTextSize(lineText[i] or text) > maxW then font = "FracRE_HeadS" end
+				surface.SetFont(font)
+				local _, fh = surface.GetTextSize("A")
+				if k > 0 then
+					draw.SimpleText(Fit(text, font, maxW), font, rightX + 2, ly + yo + 2, Color(0, 0, 0, 160 * k * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+					draw.SimpleText(Fit(text, font, maxW), font, rightX, ly + yo, Color(245, 245, 245, 255 * k * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+				end
+				ly = ly + fh + U(6)
+			else
+				if firstStat then
+					firstStat = false
+					ly = ly + U(18)
+					local rk = Ease((age - 0.6) / 0.8)
+					surface.SetDrawColor(255, 255, 255, 70 * rk * a)
+					surface.DrawRect(rightX - colHalf * rk, ly, colHalf * 2 * rk, 1)
+					ly = ly + U(8)
+				end
+				local rowH = U(60)
+				if k > 0 then
+					draw.SimpleText(ScText(entry.label), "FracRE_StatL", rightX - colHalf, ly + rowH / 2 + yo, Color(150, 150, 150, 255 * k * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					draw.SimpleText(ScText(entry.value), "FracRE_StatV", rightX + colHalf, ly + rowH / 2 + yo, Color(245, 245, 245, 255 * k * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					surface.SetDrawColor(255, 255, 255, 22 * k * a)
+					surface.DrawRect(rightX - colHalf, ly + rowH, colHalf * 2, 1)
+				end
+				ly = ly + rowH
+			end
+		end
+
+		-- the stack of everyone, focused card on top
+		if #stack > 0 then
+			local order = {}
+			for i in ipairs(stack) do order[#order + 1] = i end
+			table.sort(order, function(p, q) return math.abs(p - stackPos) > math.abs(q - stackPos) end)
+			for _, i in ipairs(order) do
+				local c = stack[i]
+				local dk = (now - c.dealAt) / 0.45
+				if dk > 0 then
+					local x, y, sc, off = StackSlot(i)
+					if math.abs(off) < 3.2 and c ~= zoom.card then
+						local e = EaseBack(dk)
+						HoverSpring(c, hovered == c and 1 or 0)
+						local dx = Lerp(e, w + stackW, x)
+						local dy = y - c.hov * U(18)
+						local pmx = self:CursorPos()
+						c.hoverU = math.Clamp((pmx - dx) / (stackW * sc) + 0.5, 0, 1)
+						local fade = math.Clamp(3.2 - math.abs(off), 0, 1)
+						local flip = math.Clamp((now - c.flipAt) / 0.32, 0, 1)
+						surface.SetAlphaMultiplier(fade * a)
+						DrawCard(c, dx, dy, stackW, stackH, off * -2 * (1 - math.Clamp(c.hov, 0, 1)) + math.sin(now * 3) * 0.6 * math.Clamp(c.hov, 0, 1), sc * (1 + c.hov * 0.06), flip, now)
+						surface.SetAlphaMultiplier(1)
+					end
+				end
+			end
+			-- dots under the stack
+			local n = #stack
+			local dw = U(10)
+			local dx0 = rightX - (n - 1) * dw / 2
+			for i = 1, n do
+				local on = i == stackIndex
+				surface.SetDrawColor(235, 235, 235, (on and 230 or 60) * a)
+				surface.DrawRect(dx0 + (i - 1) * dw - (on and 2 or 1), U(1000) - (on and 2 or 1), on and 4 or 2, on and 4 or 2)
+			end
+			draw.SimpleText("SCROLL TO LOOK THROUGH EVERYONE", "FracRE_Hint", rightX, U(1018), Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		end
+
+		-- your card and the MVP over its corner
+		local function Featured(c, tx, ty, cw, ch, rot, fromX)
+			if not c then return end
+			local dk = (now - c.dealAt) / 0.55
+			if dk <= 0 then return end
+			if c == zoom.card then return end
+			local e = EaseBack(dk)
+			HoverSpring(c, hovered == c and 1 or 0)
+			local hk = math.Clamp(c.hov, 0, 1.2)
+			local x = Lerp(e, fromX, tx)
+			local y = ty - c.hov * U(22) + math.sin(now * 1.1 + c.slot) * U(3) * Ease(dk - 1)
+			c.x, c.y = x, y
+			local pmx = self:CursorPos()
+			c.hoverU = math.Clamp((pmx - x) / cw + 0.5, 0, 1)
+			local flip = math.Clamp((now - c.flipAt) / 0.32, 0, 1)
+			-- straightens up and leans a little towards the cursor while lifted
+			local lean = (c.hoverU - 0.5) * 3 * hk
+			DrawCard(c, x, y, cw, ch, Lerp(Ease(dk), rot - 18, rot) * (1 - hk * 0.85) + lean, 1 + c.hov * 0.045, flip, now)
+		end
+		if yours then
+			Featured(yours, bigX, bigY, bigW, bigH, -3.5, -bigW)
+			Featured(mvpCard, bigX + U(330), bigY + U(230), mvpW, mvpH, -1.5, -mvpW)
+		else
+			-- spectating: the MVP takes the big spot
+			if mvpCard then mvpCard.size = "L" end
+			Featured(mvpCard, bigX, bigY, bigW, bigH, -3.5, -bigW)
+		end
+
+		-- the enlarged card
+		local zc = zoom.card
+		if zc and zc.dX then
+			local k = zoom.k
+			local e = k < 0.5 and 4 * k * k * k or 1 - (-2 * k + 2) ^ 3 / 2 -- ease in-out
+			surface.SetDrawColor(0, 0, 0, 215 * e)
+			surface.DrawRect(0, 0, w, h)
+			local aspect = zc.dW / math.max(zc.dH, 1)
+			local th = h * 0.84
+			local tw = th * aspect
+			local cx = Lerp(e, zc.dX, w / 2)
+			local cy = Lerp(e, zc.dY, h / 2)
+			local cw = Lerp(e, zc.dW, tw)
+			local ch = Lerp(e, zc.dH, th)
+			local rot = Lerp(e, zc.dRot or 0, 0)
+			local sx = math.abs(math.cos(e * math.pi))
+			local lift = 1 + math.sin(e * math.pi) * 0.08
+			local face = e < 0.5 and function(c, fw, fh) DrawFront(c, fw, fh, now) end or DrawPhoto
+			DrawCardRaw(zc, cx, cy, cw, ch, rot, sx, lift, face)
+			if e > 0.95 then
+				draw.SimpleText("CLICK ANYWHERE TO PUT IT BACK", "FracRE_Hint", w / 2, h - U(30), Color(140, 140, 140, 255 * (e - 0.95) * 20), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+			end
+		end
+
+		end)
+		if not drawOk then
+			render.SetStencilEnable(false)
+			render.OverrideColorWriteEnable(false)
+			surface.SetAlphaMultiplier(1)
+			if (self.lastDrawErr or 0) + 5 < RealTime() then
+				self.lastDrawErr = RealTime()
+				ErrorNoHalt("[FracRoundEnd] draw error: " .. tostring(drawErr) .. "\n")
+			end
+		end
+		DisableClipping(oldClip)
+		render.PopFilterMag()
+		render.PopFilterMin()
+
+		-- continue
+		local left = RE.endTime and math.max(0, RE.endTime - CurTime() - 1.2) or 20
+		local text = "CONTINUE IN " .. math.ceil(left) .. ".."
+		draw.SimpleText(text, "FracRE_Continue", w - U(36), h - U(36), Color(240, 240, 240, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+	end
+
+	-- clicking CONTINUE closes it early
+	local cont = vgui.Create("DButton", pnl)
+	cont:SetSize(U(470), U(70))
+	cont:SetPos(W - U(36) - U(470), H - U(36) - U(64))
+	cont:SetText("")
+	cont.Paint = function(self, bw, bh)
+		if self:IsHovered() then
+			surface.SetDrawColor(240, 240, 240, 160)
+			surface.DrawRect(U(20), bh - 3, bw - U(20), 1)
+		end
+		return true
+	end
+	cont.DoClick = function()
+		surface.PlaySound(SND.select)
+		CloseScreen(pnl)
+	end
+
+	return pnl
+end
+
+-- a new round always clears it, and forgets last round's stats
+hook.Add("Think", "FracRoundEnd_Cleanup", function()
+	if zb and zb.ROUND_STATE == 1 and RE.list then
+		RE.list, RE.byPly, RE.mvp, RE.endTime = nil, nil, nil, nil
+	end
+	local pnl = hg.FracRoundEndPanel
+	if not IsValid(pnl) or pnl.Closing then return end
+	if zb and zb.ROUND_STATE == 1 and RealTime() - (pnl.OpenTime or 0) > 3 then CloseScreen(pnl) end
+end)
+
+-- the old z-city end menu ("Players:" list with a Close button) never shows:
+-- every mode ends on the card screen. Whatever path opens it, it goes.
+hook.Add("Think", "FracRoundEnd_NoOldMenu", function()
+	local old = hmcdEndMenu
+	if old ~= nil and old ~= hg.FracRoundEndPanel and ispanel(old) and IsValid(old) then
+		old:Remove()
+		hmcdEndMenu = IsValid(hg.FracRoundEndPanel) and hg.FracRoundEndPanel or nil
+	end
+end)

@@ -24,6 +24,19 @@ local BOX_ALPHA = 204 -- 80%
 
 hg.InspectedWeapons = hg.InspectedWeapons or {}
 
+local function InsFonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight)
+		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, antialias = true, extended = true })
+	end
+	mk("FracIns_Name", 44, 500)
+	mk("FracIns_Tag", 16, 400)
+	mk("FracIns_Body", 20, 400)
+	mk("FracIns_Small", 18, 400)
+end
+InsFonts()
+hook.Add("OnScreenSizeChanged", "FracIns_Fonts", InsFonts)
+
 local state = {
 	weapon = nil,
 	start = 0,
@@ -81,10 +94,19 @@ local function DrawTextLine(text, font, x, y, alpha, align)
 end
 
 local function DrawBox(x, y, w, h, alpha)
-	surface.SetDrawColor(0, 0, 0, alpha)
+	surface.SetDrawColor(0, 0, 0, alpha * 0.85)
 	surface.DrawRect(x, y, w, h)
-	surface.SetDrawColor(255, 255, 255, alpha * 0.85)
+	surface.SetDrawColor(255, 255, 255, alpha * 0.12)
 	surface.DrawOutlinedRect(x, y, w, h, 1)
+	surface.SetDrawColor(240, 240, 240, alpha)
+	surface.DrawRect(x, y, 2, h)
+end
+
+local function Dot(x, y, alpha)
+	surface.SetDrawColor(255, 255, 255, alpha)
+	surface.DrawRect(x - 2, y - 2, 4, 4)
+	surface.SetDrawColor(255, 255, 255, alpha * 0.25)
+	surface.DrawOutlinedRect(x - 5, y - 5, 10, 10, 1)
 end
 
 local function DrawAnimatedLine(x1, y1, x2, y2, p, alpha)
@@ -208,12 +230,16 @@ local function GetInspectState(wep, now)
 		state.token = token
 		state.earlyFadeStart = nil
 		state.boxAnchor = nil
+		state.nameSc = hg.FracScramble and hg.FracScramble(string.upper(WeaponName(wep))) or nil
+		if state.nameSc then hg.FracScrambleStart(state.nameSc, NAME_DELAY, NAME_TEXT_DUR * 1.6) end
 
 		-- Weapons without an authored clip still get the flat name/description
 		-- inspect, but no attachment phase.
 		local animated = HasInspectAnim(wep)
 		wep.hgInspectNoAttachments = not animated
 		hg.InspectedWeapons[wep:GetClass()] = true
+		state.newDiscovery = hg.IsDiscovered and not hg.IsDiscovered(wep) or false
+		if hg.ReportDiscovery then hg.ReportDiscovery(wep) end
 
 		-- Start the body flash when the name and description are both arriving.
 		wep.hgInspectFlashStart = animated and (now + math.max(NAME_DELAY, DESC_DELAY)) or nil
@@ -289,7 +315,7 @@ local function DrawAttachmentLabels(wep, attElapsed, attFade)
 	for _, e in ipairs(entries) do
 		local t = attElapsed - ATT_DELAY - e.index * ATT_STEP
 		if t > 0 then
-			surface.SetFont("HomigradFontSmall")
+			surface.SetFont("FracIns_Small")
 			local tw, th = surface.GetTextSize(e.name)
 			local bw, bh = tw + 14, th + 10
 			local pad = 20
@@ -334,7 +360,7 @@ local function DrawAttachmentLabels(wep, attElapsed, attFade)
 				DrawAnimatedLine(e.x, e.y, lx, ly, EaseOut(t / ATT_LINE_DUR), a)
 				DrawBox(best.x, best.y, bw, bh, BOX_ALPHA * p * attFade)
 				DrawTextLine(Reveal(t / ATT_TEXT_DUR, e.name),
-					"HomigradFontSmall", best.x + 7, best.y + 5, a)
+					"FracIns_Small", best.x + 7, best.y + 5, a)
 
 				placed[#placed + 1] = { x = best.x, y = best.y, w = bw, h = bh }
 			end
@@ -398,16 +424,19 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 		local nameP = EaseOut((elapsed - NAME_DELAY) / NAME_DUR)
 		local descP = EaseOut((elapsed - DESC_DELAY) / DESC_DUR)
 
-		surface.SetFont("HomigradFontMedium")
-		local nameW = surface.GetTextSize(name)
+		local displayName = state.nameSc and hg.FracScrambleText(state.nameSc) or Reveal((elapsed - NAME_DELAY) / NAME_TEXT_DUR, string.upper(name))
+		local tag = state.newDiscovery and "NEW DISCOVERY" or "INSPECTING"
 
-		surface.SetFont("HomigradFontSmall")
-		local descLines = Wrap(desc, "HomigradFontSmall", 340)
+		surface.SetFont("FracIns_Name")
+		local nameW, nameH = surface.GetTextSize(string.upper(name))
+		local descW = math.floor(ScrH() * 0.36)
+		local descLines = Wrap(desc, "FracIns_Body", descW - 28)
+		local lineH = math.floor(ScrH() * 0.024)
 
-		local nameBoxW = math.max(180, nameW + 24)
-		local nameBoxH = 38
-		local descBoxW = 360
-		local descBoxH = 16 + math.max(#descLines, 1) * 18
+		local nameBoxW = math.max(ScrH() * 0.2, nameW + 40)
+		local nameBoxH = nameH + math.floor(ScrH() * 0.03)
+		local descBoxW = descW
+		local descBoxH = 22 + math.max(#descLines, 1) * lineH
 
 		-- Place the boxes once, near where the gun was when inspect started.
 		-- They stay put so they cannot drift into the body, while the lines
@@ -417,25 +446,33 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 		local descX = math.Clamp(boxAnchor.x - 70 - descBoxW, 20, ScrW() - descBoxW - 20)
 		local descY = math.Clamp(boxAnchor.y + 110, 20, ScrH() - descBoxH - 20)
 
-		local nameEndX, nameEndY = nameX, nameY + nameBoxH / 2
+		local nameEndX, nameEndY = nameX, nameY + nameBoxH - 1
 		local descEndX, descEndY = descX + descBoxW, descY + descBoxH / 2
 
 		-- Start exactly at two points on the weapon model.
-		DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY,
-			EaseOut((elapsed - LINE_DELAY) / LINE_DUR), mainOut)
-		DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY,
-			EaseOut((elapsed - LINE_DELAY - ATT_STEP) / LINE_DUR), mainOut)
+		local lineP1 = EaseOut((elapsed - LINE_DELAY) / LINE_DUR)
+		local lineP2 = EaseOut((elapsed - LINE_DELAY - ATT_STEP) / LINE_DUR)
+		if lineP1 > 0 then Dot(anchor.top.x, anchor.top.y, mainOut * lineP1) end
+		if lineP2 > 0 then Dot(anchor.bottom.x, anchor.bottom.y, mainOut * lineP2) end
+		DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY, lineP1, mainOut)
+		DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY, lineP2, mainOut)
 
+		-- name: no box, just the title over a line that draws out from the lead line
 		local nameAlpha = 255 * nameP * mainFade
 		if nameAlpha > 0 then
-			DrawBox(nameX, nameY, nameBoxW, nameBoxH, BOX_ALPHA * nameP * mainFade)
-			DrawTextLine(Reveal((elapsed - NAME_DELAY) / NAME_TEXT_DUR, name), "HomigradFontMedium",
-				nameX + nameBoxW / 2, nameY + 9, nameAlpha, TEXT_ALIGN_CENTER)
+			local tx = nameX + 14
+			local tagV = state.newDiscovery and 255 or 160
+			local pulse = state.newDiscovery and (0.65 + 0.35 * math.sin(RealTime() * 6)) or 1
+			draw.SimpleText(tag, "FracIns_Tag", tx + 1, nameY + 1, Color(0, 0, 0, nameAlpha * 0.7), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(tag, "FracIns_Tag", tx, nameY, Color(tagV, tagV, tagV, nameAlpha * pulse), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			DrawTextLine(displayName, "FracIns_Name", tx, nameY + math.floor(ScrH() * 0.016), nameAlpha)
+			surface.SetDrawColor(255, 255, 255, nameAlpha * 0.9)
+			surface.DrawRect(nameX, nameEndY, nameBoxW * nameP, 1)
 		end
 
 		local descAlpha = 255 * descP * mainFade
 		if descAlpha > 0 then
-			DrawBox(descX, descY, descBoxW, descBoxH, BOX_ALPHA * descP * mainFade)
+			DrawBox(descX, descY, descBoxW, descBoxH * (0.6 + 0.4 * descP), BOX_ALPHA * descP * mainFade)
 
 			local total = 0
 			for _, line in ipairs(descLines) do total = total + #line end
@@ -444,8 +481,8 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 			for i, line in ipairs(descLines) do
 				local take = math.Clamp(reveal - shown, 0, #line)
 				if take > 0 then
-					DrawTextLine(string.sub(line, 1, take), "HomigradFontSmall",
-						descX + 12, descY + 8 + (i - 1) * 18, descAlpha)
+					DrawTextLine(string.sub(line, 1, take), "FracIns_Body",
+						descX + 16, descY + 11 + (i - 1) * lineH, descAlpha * 0.9)
 				end
 				shown = shown + #line
 			end

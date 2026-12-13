@@ -62,6 +62,7 @@ XP.Loadouts = {
 		items = {
 			["weapon_mp-80"] = Unlock(2, true),
 			["weapon_tranquilizer"] = {points = 5, price = 4000, level = 5},
+			["weapon_hardballer"] = {points = 8, price = 10000, level = 5},
 			["weapon_p22"] = Unlock(6),
 			["weapon_taser"] = Unlock(6),
 			["weapon_buck200knife"] = Unlock(2, true),
@@ -91,6 +92,7 @@ XP.Loadouts = {
 		addons = {
 			["weapon_p22_silencer"] = Unlock(2),
 			["weapon_p22_ammo"] = Unlock(2),
+			["weapon_hardballer_ammo"] = Unlock(2),
 		},
 		exclusions = {
 			["weapon_buck200knife"] = {["weapon_sogknife"] = true},
@@ -116,7 +118,7 @@ XP.Loadouts = {
 			["weapon_vpo136"] = Unlock(12),
 			["weapon_mosin"] = Unlock(8),
 			["weapon_walkie_talkie"] = Unlock(1),
-			["weapon_radio"] = {points = 0, price = 0, free = true, level = 5},
+			["weapon_radio"] = {points = 0, price = 25000, level = 5},
 		},
 		addons = {
 			["hero_px4_silencer"] = Unlock(2),
@@ -190,6 +192,7 @@ do
 		traitor = {
 			["weapon_p22_silencer"] = "weapon_p22",
 			["weapon_p22_ammo"] = "weapon_p22",
+			["weapon_hardballer_ammo"] = "weapon_hardballer",
 		},
 		hero = {
 			["hero_px4_silencer"] = "weapon_px4beretta",

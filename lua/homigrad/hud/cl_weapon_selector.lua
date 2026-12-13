@@ -15,9 +15,14 @@ function WS.IsMelee(wep)
 	return wep.ismelee or wep.ismelee2 or wep.Base == "weapon_melee"
 end
 
+-- names always show; unknown (undiscovered) weapons show gibberish instead
 function WS.ShouldShowName(wep)
-	if not WS.IsMelee(wep) then return true end
-	return hg.InspectedWeapons[wep:GetClass()] and true or false
+	return true
+end
+
+function WS.DisplayName(wep, animate)
+	if hg.DiscoveryDisplayName then return hg.DiscoveryDisplayName(wep, animate) end
+	return WS.GetPrintName(wep)
 end
 
 local function FitText(text, font, maxWidth)
@@ -115,95 +120,131 @@ function WS.DrawWeaponIcon(wep, x, y, w, h, alpha)
 	render.PopFilterMag()
 end
 
+local function WSFonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight)
+		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, antialias = true, extended = true })
+	end
+	mk("FracWS_Num", 26, 500)
+	mk("FracWS_Name", 22, 400)
+	mk("FracWS_NameSmall", 17, 400)
+end
+WSFonts()
+hook.Add("OnScreenSizeChanged", "FracWS_Fonts", function() scrW, scrH = ScrW(), ScrH() WSFonts() end)
+
+-- per-weapon animation state (row height, slide, name decode)
+WS.Anim = WS.Anim or setmetatable({}, { __mode = "k" })
+
+local function AnimOf(wep)
+	local a = WS.Anim[wep]
+	if not a then
+		a = { h = 0, slide = 1, sel = 0 }
+		WS.Anim[wep] = a
+	end
+	return a
+end
+
+local function NameOf(wep, a, selected)
+	local known = not hg.IsDiscovered or hg.IsDiscovered(wep)
+	if not known then return WS.DisplayName(wep, true) end
+	local real = WS.GetPrintName(wep)
+	-- decode from gibberish whenever it becomes selected (or its name changes)
+	if hg.FracScramble and (a.scText ~= real or (selected and not a.wasSel)) then
+		a.sc = hg.FracScramble(real)
+		a.scText = real
+		hg.FracScrambleStart(a.sc, 0, 0.35)
+	end
+	a.wasSel = selected
+	return a.sc and hg.FracScrambleText(a.sc) or real
+end
+
 function WS.WeaponSelectorDraw( ply )
-    if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
-    if WS.Show < CurTime() then 
-        WS.SelectedSlot = WS.LastSelectedSlot 
-        WS.SelectedSlotPos = -1
-        
-        return 
-    end
-    local Weapons = WS.GetWeaponTable( ply )
-    local SelectedWep = WS.GetSelectedWeapon()
-    if not IsValid(SelectedWep) then return end
-    WS.Transparent = LerpFT( 0.2, WS.Transparent, math.min( WS.Show - CurTime(), 1 ) )
-    --draw.RoundedBox(0,(scrW / 2)-10,(scrH *0.15),20,20, color_red )
-    local SuperAmmout = 0
-    local AmmoutSlots = 0
-    for i = 0, #Weapons do
-        local slotTbl = Weapons[i]
-        if table.Count(slotTbl) < 1 then continue end
-        AmmoutSlots = AmmoutSlots + 1
-    end
+	if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
+	if WS.Show < CurTime() then
+		WS.SelectedSlot = WS.LastSelectedSlot
+		WS.SelectedSlotPos = -1
+		WS.Transparent = 0
+		WS.OpenedAt = nil
+		for _, a in pairs(WS.Anim) do a.slide = 1 a.h = 0 end
+		return
+	end
+	local Weapons = WS.GetWeaponTable( ply )
+	local SelectedWep = WS.GetSelectedWeapon()
+	if not IsValid(SelectedWep) then return end
+	WS.OpenedAt = WS.OpenedAt or RealTime()
+	WS.Transparent = LerpFT( 0.2, WS.Transparent, math.min( WS.Show - CurTime(), 1 ) )
+	local fade = WS.Transparent
 
+	local slots = 0
+	for i = 0, #Weapons do
+		if table.Count(Weapons[i]) > 0 then slots = slots + 1 end
+	end
 
-    for i = 0, #Weapons do
-        local slotTbl = Weapons[i]
-        if table.Count(slotTbl) < 1 then continue end
-        local sizeX = scrW*0.1
-        local position = scrW/2 + ( ( SuperAmmout -  (AmmoutSlots/2)) * sizeX )
-        
-        WS.DrawText( i+1, "HomigradFontMedium", position + sizeX/2, scrH*0.02, ColorAlpha(color_white,WS.Transparent*255) ,TEXT_ALIGN_CENTER )
-        
-        --  draw.RoundedBox(
-        --      1,
-        --      position,
-        --      (scrH *0.01),
-        --      sizeX,
-        --      (scrH *0.02), 
-        --      ColorAlpha(color_black,WS.Transparent*255) 
-        --  )
-        --if slotTbl and table.Count(slotTbl) < 0 then continue end
-        local Ammout = 0
-        local lastPos = 0
-        for Id = 0, #slotTbl do
-            wepId = Id
-            local wep = slotTbl[wepId]
-            if not wep then continue end
-            --print(wepId,wep)
-            local sizeH = SelectedWep == wep and (scrH *0.13) or (scrH *0.055)
-            local LastSelected = 0
-            if slotTbl[wepId-1] and SelectedWep == slotTbl[wepId-1] then
-                lastPos = (scrH *0.075)
-            end
-            draw.RoundedBox(
-                0,
-                position,
-                (scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos,
-                sizeX,
-                sizeH, 
-                ColorAlpha(color_black,WS.Transparent*205) 
-            )
-            draw.RoundedBox(
-                0,
-                position,
-                ((scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos) + sizeH-2,
-                sizeX,
-                2, 
-                ColorAlpha(color_black,WS.Transparent*205) 
-            )
-            local rowY = (scrH * 0.055) * (Ammout) + (scrH * 0.05) + lastPos
-            surface.SetDrawColor( 255, 255, 255, WS.Transparent*( SelectedWep == wep and 90 or 24 ) )
-            surface.SetMaterial( gradient_u )
-            surface.DrawTexturedRect( position, rowY, sizeX, sizeH )
-            if SelectedWep == wep then
-                surface.SetDrawColor( 255, 255, 255, WS.Transparent*210 )
-	            surface.DrawOutlinedRect( position, rowY, sizeX, sizeH, 2 )
-            end
-            local showName = WS.ShouldShowName(wep)
-            local iconH = showName and (sizeH * 0.62) or (sizeH - 4)
-            WS.DrawWeaponIcon(wep, position + 4, rowY + 2, sizeX - 8, iconH - 2, WS.Transparent*255)
+	local sizeX = scrW * 0.1
+	local gapX = math.floor(scrH * 0.006)
+	local rowH, selH = scrH * 0.05, scrH * 0.12
+	local top = scrH * 0.055
+	local col = 0
 
-            if showName then
-                local font = SelectedWep == wep and "HomigradFontSmall" or "HomigradFontVSmall"
-                local text = FitText(WS.GetPrintName(wep), font, sizeX - 8)
-                WS.DrawText(text, font, position + sizeX / 2, rowY + iconH + 2,
-                    ColorAlpha(color_white, WS.Transparent*255), TEXT_ALIGN_CENTER)
-            end
-            Ammout = Ammout + 1
-        end
-        SuperAmmout = SuperAmmout + 1
-    end
+	for i = 0, #Weapons do
+		local slotTbl = Weapons[i]
+		if table.Count(slotTbl) < 1 then continue end
+		local x = scrW / 2 + (col - slots / 2) * (sizeX + gapX)
+		local slotHasSel = false
+		for _, w in pairs(slotTbl) do if w == SelectedWep then slotHasSel = true end end
+
+		-- slot number, with a small line under it on the active column
+		local nv = slotHasSel and 245 or 150
+		draw.SimpleText(i + 1, "FracWS_Num", x + 2, scrH * 0.02, Color(nv, nv, nv, 255 * fade), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		surface.SetDrawColor(255, 255, 255, (slotHasSel and 140 or 30) * fade)
+		surface.DrawRect(x, top - 4, sizeX, 1)
+
+		local y = top
+		local n = 0
+		for Id = 0, #slotTbl do
+			local wep = slotTbl[Id]
+			if not wep then continue end
+			local selected = SelectedWep == wep
+			local a = AnimOf(wep)
+
+			-- rows drop in one after another when the wheel opens
+			local delay = (col * 0.03 + n * 0.035)
+			local open = math.Clamp((RealTime() - WS.OpenedAt - delay) / 0.22, 0, 1)
+			a.slide = 1 - (1 - (1 - open) ^ 3)
+			a.h = a.h <= 0 and rowH or LerpFT(0.25, a.h, selected and selH or rowH)
+			a.sel = LerpFT(0.22, a.sel, selected and 1 or 0)
+
+			local h = a.h
+			local alpha = fade * (1 - a.slide)
+			local rx = x
+			local ry = y - a.slide * scrH * 0.02
+
+			-- smoked row; the selected one fills with a white wash from below
+			surface.SetDrawColor(0, 0, 0, 185 * alpha)
+			surface.DrawRect(rx, ry, sizeX, h)
+			surface.SetMaterial(gradient_u)
+			surface.SetDrawColor(255, 255, 255, (18 + 70 * a.sel) * alpha)
+			surface.DrawTexturedRect(rx, ry, sizeX, h)
+			if a.sel > 0.01 then
+				surface.SetDrawColor(245, 245, 245, 230 * a.sel * alpha)
+				surface.DrawRect(rx, ry, math.max(2, 3 * a.sel), h)
+				surface.DrawRect(rx, ry + h - 1, sizeX * a.sel, 1)
+			end
+
+			local iconH = h * 0.6
+			WS.DrawWeaponIcon(wep, rx + 6, ry + 3, sizeX - 12, iconH - 3, 255 * alpha)
+
+			local font = selected and "FracWS_Name" or "FracWS_NameSmall"
+			local name = FitText(NameOf(wep, a, selected), font, sizeX - 12)
+			local v = Lerp(a.sel, 175, 250)
+			draw.SimpleText(name, font, rx + sizeX / 2 + 1, ry + iconH + 1, Color(0, 0, 0, 200 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+			draw.SimpleText(name, font, rx + sizeX / 2, ry + iconH, Color(v, v, v, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+
+			y = y + h + 3
+			n = n + 1
+		end
+		col = col + 1
+	end
 end
 
 -- Changer

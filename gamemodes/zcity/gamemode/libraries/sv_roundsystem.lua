@@ -190,7 +190,9 @@ function zb:EndRoundThink()
 		local mode = GetRoundSafe()
 
 		if not zb.END_TIME then
-			zb.END_TIME = (CurTime() + ((mode and mode.end_time) or 5))
+			-- every mode ends on the round-end card screen (lua/homigrad/roundend), which
+			-- needs ~20s on screen; modes asking for less used to cut it off
+			zb.END_TIME = (CurTime() + math.max((mode and mode.end_time) or 5, zb.MIN_END_TIME or 23.5))
 			if zb.nextround == "coop" and GetGlobalVar("coop_first_round_timer", 0) == 0 then
 
 				zb.END_TIME = (CurTime() + (GetConVar("zb_dev"):GetBool() and 5 or 60))

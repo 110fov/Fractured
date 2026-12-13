@@ -19,19 +19,110 @@ local TRAITOR_LIST_START_OFFSET = 80
 local TRAITOR_PREVIEW_START_OFFSET = 80
 
 local function CreateTraitorMenuFonts()
+    local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
     surface.CreateFont(TRAITOR_MENU_FONT, {
-        font = "Verily Serif Mono",
-        size = ScreenScale(10),
+        font = face,
+        size = math.max(12, math.floor(22 * ScrH() / 1080)),
         weight = 400,
-        antialias = true
+        antialias = true,
+        extended = true
     })
 
     surface.CreateFont(TRAITOR_POINTS_FONT, {
-        font = "Verily Serif Mono",
-        size = ScreenScale(12),
+        font = face,
+        size = math.max(12, math.floor(26 * ScrH() / 1080)),
         weight = 400,
-        antialias = true
+        antialias = true,
+        extended = true
     })
+end
+
+-- one row in the loadout lists: smoked glass that fills white on hover, solid
+-- white when equipped, a thin line under it; returns the text colour to use
+local function PaintLoadoutRow(s, w, h, isSelected, isDisabled)
+    local hot = s:IsHovered() and not isDisabled
+    s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
+    s.selK = LerpFT(0.25, s.selK or 0, isSelected and 1 or 0)
+    surface.SetDrawColor(0, 0, 0, 150)
+    surface.DrawRect(0, 0, w, h)
+    local fill = math.max(s.selK, s.hovK * 0.16)
+    if fill > 0.005 then
+        surface.SetDrawColor(236, 236, 236, 245 * fill)
+        surface.DrawRect(0, 0, w, h)
+    end
+    -- left marker grows on hover / equip
+    local mk = math.max(s.hovK, s.selK)
+    surface.SetDrawColor(isSelected and 20 or 235, isSelected and 20 or 235, isSelected and 20 or 235, 230 * mk)
+    surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
+    surface.SetDrawColor(255, 255, 255, isSelected and 0 or 28)
+    surface.DrawRect(0, h - 1, w, 1)
+    local v = Lerp(s.selK, isDisabled and 110 or 238, 15)
+    return Color(v, v, v), s.selK > 0.5
+end
+
+-- Hold-to-buy: purchases need the button held down until the bar fills.
+local HOLD_TIME = 0.9
+
+-- canBuy(): true if a press should start a hold; onDone(): runs when it fills
+local function MakeHoldToBuy(btn, canBuy, onDone)
+    -- the button's normal handlers (inherited from DLabel), for clicks that aren't buys
+    local basePressed, baseReleased = btn.OnMousePressed, btn.OnMouseReleased
+    btn.OnMousePressed = function(s, code)
+        if code == MOUSE_LEFT and canBuy() then
+            s.holdStart = RealTime()
+            s:MouseCapture(true)
+            surface.PlaySound("shitty/tap-resonant.wav")
+            return
+        end
+        if basePressed then return basePressed(s, code) end
+    end
+    btn.OnMouseReleased = function(s, code)
+        if s.holdStart then
+            s.holdStart = nil
+            s:MouseCapture(false)
+            return
+        end
+        if baseReleased then return baseReleased(s, code) end
+    end
+    local oldThink = btn.Think
+    btn.Think = function(s)
+        if oldThink then oldThink(s) end
+        s.holdK = LerpFT(0.35, s.holdK or 0, 0)
+        if not s.holdStart then return end
+        local p = (RealTime() - s.holdStart) / HOLD_TIME
+        s.holdK = math.Clamp(p, 0, 1)
+        if not s:IsHovered() then
+            s.holdStart = nil
+            s:MouseCapture(false)
+        elseif p >= 1 then
+            s.holdStart = nil
+            s:MouseCapture(false)
+            s.holdFlash = RealTime()
+            surface.PlaySound("shitty/tap_release.wav")
+            onDone()
+        end
+    end
+    local oldPaint = btn.Paint
+    btn.Paint = function(s, w, h)
+        local r = oldPaint and oldPaint(s, w, h)
+        local k = s.holdK or 0
+        if k > 0.005 then
+            -- white bar filling left to right, with the text inverted inside it
+            surface.SetDrawColor(240, 240, 240, 235)
+            surface.DrawRect(0, 0, w * k, h)
+            draw.SimpleText("HOLD", TRAITOR_MENU_FONT, w * k - MenuUnit(8), h / 2, Color(15, 15, 15, 255 * math.Clamp(k * 3, 0, 1)), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+        end
+        if s.holdFlash then
+            local f = 1 - (RealTime() - s.holdFlash) / 0.4
+            if f > 0 then
+                surface.SetDrawColor(255, 255, 255, 200 * f)
+                surface.DrawRect(0, 0, w, h)
+            else
+                s.holdFlash = nil
+            end
+        end
+        return r
+    end
 end
 
 hook.Add("OnScreenSizeChanged", "ZCity_TraitorLoadout_Fonts", CreateTraitorMenuFonts)
@@ -55,8 +146,30 @@ local function PlayTypewriterSound()
     surface.PlaySound(SOUND_TYPEWRITER)
 end
 
+-- gibberish for text that hasn't decoded yet (same glyphs as the settings menu)
+local GIB_GLYPHS = "!<>-_/[]{}=+*^?#$%&@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+local function Gibberish(target, shown, holder)
+    local now = RealTime()
+    if holder and holder.gibCache and holder.gibShown == shown and now < (holder.gibNext or 0) then
+        return holder.gibCache
+    end
+    local out = {}
+    for i = 1, #target do
+        local ch = target:sub(i, i)
+        if i <= shown or ch == " " then
+            out[i] = ch
+        else
+            local g = math.random(1, #GIB_GLYPHS)
+            out[i] = GIB_GLYPHS:sub(g, g)
+        end
+    end
+    local s = table.concat(out)
+    if holder then holder.gibCache, holder.gibShown, holder.gibNext = s, shown, now + 0.045 end
+    return s
+end
+
 local function SetupAnimatedLabel(lbl, text, delay, charSpeed)
-    lbl:SetText(string.rep("#", #text))
+    lbl:SetText(Gibberish(text, 0))
     lbl:SetMouseInputEnabled(true)
     lbl:SizeToContents()
     lbl.OpenTime = CurTime() + (delay or 0)
@@ -69,6 +182,13 @@ end
 
 local function ThinkAnimatedLabel(self)
     local isHovered = self:IsHovered()
+    -- hovering a fully typed label scrambles it again and decodes it quickly (no typing sound)
+    if isHovered and not self.WasHovered and CurTime() - (self.OpenTime or 0) > #(self.LabelText or "") / (self.CharSpeed or 15) then
+        self.OpenTime = CurTime()
+        self.CharSpeed = math.max(self.CharSpeed or 15, 40)
+        self.QuietDecode = true
+    end
+    self.WasHovered = isHovered
     self.HoverLerp = LerpFT(0.2, self.HoverLerp or 0, isHovered and 1 or 0)
     self.LineLerp = LerpFT(0.2, self.LineLerp or 0, isHovered and 1 or 0)
 
@@ -83,20 +203,13 @@ local function ThinkAnimatedLabel(self)
         self.LastTypewriterChars = 0
     end
 
-    if charsToShow > 0 and charsToShow > (self.LastTypewriterChars or 0) then
+    if charsToShow > 0 and charsToShow > (self.LastTypewriterChars or 0) and not self.QuietDecode then
         PlayTypewriterSound()
     end
 
     self.LastTypewriterChars = charsToShow
 
-    local ntxt = ""
-    for i = 1, len do
-        if i <= charsToShow then
-            ntxt = ntxt .. target:sub(i, i)
-        else
-            ntxt = ntxt .. "#"
-        end
-    end
+    local ntxt = Gibberish(target, charsToShow, self)
 
     if self:GetText() ~= ntxt then
         self:SetText(ntxt)
@@ -158,6 +271,7 @@ local RoleConfigs = {
         items = {
             ["weapon_mp-80"] = {cost = 2, name = "MP-80-13T", desc = "Non-lethal .45 Rubber pistol. Free starter weapon."},
             ["weapon_tranquilizer"] = {cost = 5, price = 4000, requiredLevel = 5, name = "Tranquilizer Gun", desc = "Non-lethal dart gun that puts targets to sleep."},
+            ["weapon_hardballer"] = {cost = 8, price = 10000, requiredLevel = 5, name = "ICA19 Silverballer"},
             ["weapon_p22"] = {cost = 6, name = "Walther P22"},
             ["weapon_taser"] = {cost = 6, name = "Taser"},
             ["weapon_buck200knife"] = {cost = 2, name = "Buck 200 Knife"},
@@ -186,10 +300,12 @@ local RoleConfigs = {
         },
         addons = {
             ["weapon_p22_silencer"] = {cost = 2, name = "P22 Silencer", parent = "weapon_p22"},
-            ["weapon_p22_ammo"] = {cost = 2, name = "P22 Extra Ammo", parent = "weapon_p22", desc = "Start with an extra magazine."}
+            ["weapon_p22_ammo"] = {cost = 2, name = "P22 Extra Ammo", parent = "weapon_p22", desc = "Start with an extra magazine."},
+            ["weapon_hardballer_ammo"] = {cost = 2, name = "Hardballer Extra Ammo", parent = "weapon_hardballer", desc = "Start with an extra magazine."}
         },
         addonOrder = {
-            ["weapon_p22"] = {"weapon_p22_silencer", "weapon_p22_ammo"}
+            ["weapon_p22"] = {"weapon_p22_silencer", "weapon_p22_ammo"},
+            ["weapon_hardballer"] = {"weapon_hardballer_ammo"}
         },
         exclusions = {
             ["weapon_buck200knife"] = {["weapon_sogknife"] = true},
@@ -221,7 +337,7 @@ local RoleConfigs = {
             ["weapon_vpo209"] = {cost = 12, name = "VPO-209", desc = "Semi-auto carbine chambered in .366 TKM."},
             ["weapon_vpo136"] = {cost = 12, name = "VPO-136", desc = "Semi-auto carbine chambered in 7.62x39mm."},
             ["weapon_mosin"] = {cost = 8, name = "Mosin-Nagant M38", desc = "Bolt-action rifle chambered in 7.62x54mm."},
-            ["weapon_radio"] = {cost = 0, free = true, price = 0, requiredLevel = 5, name = "Radio", desc = "Call in support and coordinate with the team."}
+            ["weapon_radio"] = {cost = 0, price = 25000, requiredLevel = 5, name = "Radio", desc = "Oh boy..."}
         },
         addons = {
             ["hero_px4_silencer"] = {cost = 2, name = "PX4 Suppressor", parent = "weapon_px4beretta", attachment = "supressor4", desc = "Keep the PX4 quieter."},
@@ -430,8 +546,7 @@ end
 
 local function IsUnlockedItem(id, info)
     if info and info.free then
-        -- Free items are not purchased, but they can still be level-gated
-        -- (for example the hero radio at level 5).
+        -- Free items are not purchased, but they can still be level-gated.
         local requiredLevel = tonumber(info.requiredLevel) or 1
         if requiredLevel <= 1 then return true end
         local ply = LocalPlayer()
@@ -642,7 +757,22 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     local earlyUnlockFrame
 
     editorPanel:SetAlpha(0)
+    -- the drifting dust and ink from the loadout background, drawn over the
+    -- editor's panels so it isn't hidden behind the sidebar and lists
+    editorPanel.PaintOver = function(self, w, h)
+        if not host.Decor then return end
+        local now = RealTime()
+        if host.DrawInk then host:DrawInk(now, now - (host.OpenTime or now)) end
+        if host.DrawSpecks then host:DrawSpecks(w, h, now) end
+    end
+
     editorPanel.Paint = function(self, w, h)
+        if host.FracBackground then
+            -- the loadout menu's moving background shows through, slightly darkened
+            surface.SetDrawColor(0, 0, 0, 120)
+            surface.DrawRect(0, 0, w, h)
+            return
+        end
         if hg.DrawBlur then
             hg.DrawBlur(self, 4)
         end
@@ -679,23 +809,28 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         end
     end
     sidebar.Paint = function(self, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 185))
-        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 70)
-        surface.DrawRect(w - MenuUnit(1), 0, MenuUnit(1), h)
+        -- smoked panel fading out to the right, thin light edge
+        local steps = 16
+        for s = 0, steps - 1 do
+            surface.SetDrawColor(0, 0, 0, 200 - 90 * (s / steps))
+            surface.DrawRect(w * s / steps, 0, math.ceil(w / steps), h)
+        end
+        surface.SetDrawColor(235, 235, 235, 45)
+        surface.DrawRect(w - 1, 0, 1, h)
     end
 
     local sidebarHeader = vgui.Create("DPanel", sidebar)
     sidebarHeader:Dock(TOP)
-    sidebarHeader:SetTall(MenuUnit(TRAITOR_HEADER_HEIGHT))
+    sidebarHeader:SetTall(MenuUnit(TRAITOR_HEADER_HEIGHT + 30))
     sidebarHeader.Paint = function(self, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 210))
-        surface.SetDrawColor(color_whitey.r, color_whitey.g, color_whitey.b, 110)
-        surface.DrawRect(0, h - MenuUnit(1), w, MenuUnit(1))
+        surface.SetDrawColor(235, 235, 235, 60)
+        surface.DrawRect(MenuUnit(15), h - 1, w - MenuUnit(30), 1)
+        draw.SimpleText("LOADOUT", TRAITOR_MENU_FONT, MenuUnit(16), MenuUnit(14), Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
     end
 
     local sidebarHeaderTitle = vgui.Create("DLabel", sidebarHeader)
-    sidebarHeaderTitle:SetPos(MenuUnit(15), MenuUnit(18))
-    sidebarHeaderTitle:SetFont("ZCity_Medium")
+    sidebarHeaderTitle:SetPos(MenuUnit(15), MenuUnit(38))
+    sidebarHeaderTitle:SetFont("FracLO_Head")
     sidebarHeaderTitle:SetTextColor(color_whitey)
     sidebarHeaderTitle:SetText(config.title)
     sidebarHeaderTitle:SizeToContents()
@@ -715,14 +850,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             PlayTypewriterSound()
         end
         self.LastTypewriterChars = charsToShow
-        local ntxt = ""
-        for i = 1, len do
-            if i <= charsToShow then
-                ntxt = ntxt .. target:sub(i, i)
-            else
-                ntxt = ntxt .. "#"
-            end
-        end
+        local ntxt = Gibberish(target, charsToShow, self)
         if self:GetText() ~= ntxt then
             self:SetText(ntxt)
             self:SizeToContents()
@@ -732,7 +860,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     local backBtn = vgui.Create("DLabel", sidebar)
     backBtn:Dock(BOTTOM)
     backBtn:DockMargin(MenuUnit(15), MenuUnit(2), 0, MenuUnit(20))
-    backBtn:SetFont("ZCity_Medium")
+    backBtn:SetFont("FracLO_Button")
     backBtn:SetTextColor(color_whitey)
     backBtn:SetTall(MenuUnit(42))
     SetupAnimatedLabel(backBtn, "<- Return", 0.1, 15)
@@ -757,7 +885,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     local clearBtn = vgui.Create("DLabel", sidebar)
     clearBtn:Dock(BOTTOM)
     clearBtn:DockMargin(MenuUnit(15), MenuUnit(2), 0, MenuUnit(4))
-    clearBtn:SetFont("ZCity_Medium")
+    clearBtn:SetFont("FracLO_Button")
     clearBtn:SetTextColor(color_whitey)
     clearBtn:SetTall(MenuUnit(42))
     SetupAnimatedLabel(clearBtn, "Clear All", 0, 15)
@@ -980,9 +1108,14 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     local previewPanel = vgui.Create("DPanel", listsContainer)
     previewPanel.Paint = function(s, w, h)
-        draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 200))
-        surface.SetDrawColor(255, 255, 255, 55)
-        surface.DrawOutlinedRect(0, 0, w, h)
+        surface.SetDrawColor(0, 0, 0, 160)
+        surface.DrawRect(0, 0, w, h)
+        surface.SetDrawColor(235, 235, 235, 35)
+        surface.DrawOutlinedRect(0, 0, w, h, 1)
+        local t = MenuUnit(18)
+        surface.SetDrawColor(235, 235, 235, 200)
+        surface.DrawRect(0, 0, t, 2) surface.DrawRect(0, 0, 2, t)
+        surface.DrawRect(w - t, h - 2, t, 2) surface.DrawRect(w - 2, h - t, 2, t)
     end
 
     local lblPoints = vgui.Create("DLabel", previewPanel)
@@ -1055,9 +1188,95 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     local previewIconMat = nil
     local iconPanel = vgui.Create("DPanel", previewPanel)
     iconPanel:Dock(TOP)
-    iconPanel:SetTall(MenuUnit(200))
+    iconPanel:SetTall(MenuUnit(260))
     iconPanel:DockMargin(MenuUnit(10), MenuUnit(10), MenuUnit(10), 0)
+
+    -- turning 3D model of the weapon; the flat icon is only a fallback for
+    -- things with no model (attachments etc.)
+    local previewModel = vgui.Create("DModelPanel", iconPanel)
+    previewModel:Dock(FILL)
+    previewModel:SetFOV(30)
+    previewModel:SetAmbientLight(Color(60, 60, 60))
+    previewModel:SetDirectionalLight(BOX_TOP, Color(255, 255, 255))
+    previewModel:SetDirectionalLight(BOX_FRONT, Color(160, 160, 160))
+    previewModel:SetDirectionalLight(BOX_RIGHT, Color(90, 90, 90))
+    previewModel:SetVisible(false)
+    previewModel.yaw, previewModel.pitch, previewModel.yawV = 30, 12, 20
+    previewModel.dist, previewModel.center, previewModel.zoom = 60, Vector(), 1
+    function previewModel:LayoutEntity(ent)
+        if self.dragging then
+            local mx, my = gui.MousePos()
+            local dx, dy = mx - self.lastX, my - self.lastY
+            self.lastX, self.lastY = mx, my
+            self.yaw = self.yaw - dx * 0.45
+            self.pitch = math.Clamp(self.pitch + dy * 0.3, -60, 60)
+            self.yawV = -dx * 0.45 / math.max(FrameTime(), 0.001)
+        else
+            self.yawV = Lerp(FrameTime() * 2, self.yawV, 20)
+            self.yaw = self.yaw + self.yawV * FrameTime()
+        end
+        self.zoomL = LerpFT(0.15, self.zoomL or self.zoom, self.zoom)
+        local dir = Angle(self.pitch, self.yaw, 0):Forward()
+        self:SetLookAt(self.center)
+        self:SetCamPos(self.center + dir * self.dist * self.zoomL)
+        ent:SetAngles(angle_zero)
+    end
+    function previewModel:PreDrawModel(ent)
+        if hg.WeaponPreviewPreDraw then return hg.WeaponPreviewPreDraw(self, ent) end
+        return true
+    end
+    function previewModel:OnMousePressed(code)
+        if code ~= MOUSE_LEFT then return end
+        self.dragging = true
+        self.lastX, self.lastY = gui.MousePos()
+        self:MouseCapture(true)
+    end
+    function previewModel:OnMouseReleased()
+        self.dragging = false
+        self:MouseCapture(false)
+    end
+    function previewModel:OnMouseWheeled(delta)
+        self.zoom = math.Clamp(self.zoom - delta * 0.12, 0.45, 2)
+        return true
+    end
+
+    -- mdl, plus the held weapon's bodygroups / arm hiding (hg.WeaponHandModel)
+    local function SetPreviewModel(mdl, bodygroups, hideArms)
+        if not isstring(mdl) or mdl == "" or not util.IsValidModel(mdl) then
+            previewModel:SetVisible(false)
+            return false
+        end
+        local key = mdl .. "|" .. tostring(bodygroups) .. "|" .. tostring(hideArms)
+        if previewModel.key ~= key or not IsValid(previewModel.Entity) then
+            previewModel.key = key
+            previewModel:SetModel(mdl) -- fresh entity, so no leftover bone scales
+            local ent = previewModel.Entity
+            if IsValid(ent) then
+                if hg.SetupWeaponPreview then
+                    hg.SetupWeaponPreview(previewModel, mdl, bodygroups, hideArms)
+                else
+                    local mins, maxs = ent:GetRenderBounds()
+                    previewModel.center = (mins + maxs) * 0.5
+                    previewModel.dist = math.max((maxs - mins):Length(), 8) * 1.6
+                end
+                previewModel.yawV = 200 -- quick spin in on change
+                previewModel.zoom = 1
+            end
+        end
+        previewModel:SetVisible(true)
+        return true
+    end
+
     iconPanel.Paint = function(pnl, w, h)
+        -- soft light pooled under the model
+        if previewModel:IsVisible() then
+            for i = 12, 1, -1 do
+                local f = i / 12
+                surface.SetDrawColor(255, 255, 255, 5 * (1 - f) + 1)
+                surface.DrawRect(w / 2 - w * 0.35 * f, h * 0.8 - h * 0.1 * f, w * 0.7 * f, h * 0.2 * f)
+            end
+            return
+        end
         if not previewIconMat then return end
         surface.SetDrawColor(255, 255, 255, 255)
         surface.SetMaterial(previewIconMat)
@@ -1073,6 +1292,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     local function UpdatePreview(id, isSkill)
         previewIconMat = nil
+        previewModel:SetVisible(false)
 
         if isSkill then
             local info = config.skillsets[id]
@@ -1104,8 +1324,19 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             if not previewIconMat and isstring(swep.IconOverride) and swep.IconOverride ~= "" then
                 previewIconMat = Material(swep.IconOverride)
             end
-        elseif info.attachment and hg.attachmentsIcons and hg.attachmentsIcons[info.attachment] then
+            if hg.WeaponHandModel then
+                SetPreviewModel(hg.WeaponHandModel(id))
+            else
+                SetPreviewModel(swep.WorldModel)
+            end        elseif info.attachment and hg.attachmentsIcons and hg.attachmentsIcons[info.attachment] then
             previewIconMat = Material(hg.attachmentsIcons[info.attachment])
+        end
+
+        if not previewModel:IsVisible() and not swep and hg.WeaponHandModel then
+            SetPreviewModel(hg.WeaponHandModel(id)) -- armour
+        end
+        if not previewModel:IsVisible() and isstring(info.model) then
+            SetPreviewModel(info.model)
         end
 
         if not previewIconMat and isstring(info.icon) and info.icon ~= "" then
@@ -1126,7 +1357,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         if level < requiredLevel then return "LVL " .. requiredLevel, Color(120, 120, 120) end
 
         local balance = IsValid(ply) and ply:GetFracture() or 0
-        if balance >= price then return "BUY " .. FormatMoney(price), Color(235, 235, 235) end
+        if balance >= price then return "HOLD TO BUY " .. FormatMoney(price), Color(235, 235, 235) end
         return "NEED " .. FormatMoney(price), Color(110, 110, 110)
     end
 
@@ -1237,12 +1468,12 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             surface.DrawOutlinedRect(0, 0, w, h)
             draw.SimpleText("YES", TRAITOR_MENU_FONT, w / 2, h / 2, hot and Color(0, 0, 0) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
-        yes.DoClick = function()
-            if not IsValid(LocalPlayer()) then return end
-            surface.PlaySound(SOUND_SETTINGS_CLICK)
+        yes:SetText("")
+        -- early unlocks are bought by holding YES too
+        MakeHoldToBuy(yes, function() return IsValid(LocalPlayer()) end, function()
             XP.RequestPurchase(id, true)
             CloseEarlyUnlock()
-        end
+        end)
     end
 
     local function TryBuy(id, info)
@@ -1270,6 +1501,21 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         return true
     end
 
+    -- an item a press should start a hold-to-buy on: not owned, level reached, affordable
+    local function CanHoldBuy(id, info)
+        if not info or info.free or IsUnlockedItem(id, info) then return false end
+        local ply = LocalPlayer()
+        if not IsValid(ply) then return false end
+        if (ply:GetXPLevel() or 1) < (tonumber(info.requiredLevel) or 1) then return false end
+        return (ply:GetFracture() or 0) >= GetItemPrice(info)
+    end
+
+    local function HoldBuy(btn, id, info)
+        MakeHoldToBuy(btn, function() return CanHoldBuy(id, info) end, function()
+            if XP and XP.RequestPurchase then XP.RequestPurchase(id) end
+        end)
+    end
+
     UpdateUI = function()
         loadoutScroll:Clear()
         state.loadout = SanitizeLoadout(config, state.loadout, XP and XP.UnlocksReady)
@@ -1280,13 +1526,20 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         lblPoints:SetTextColor(Color(255, 255, 255))
 
         local function AddCategory(title)
-            local catLbl = vgui.Create("DLabel", loadoutScroll)
-            catLbl:SetText(title)
-            catLbl:SetFont(TRAITOR_MENU_FONT)
-            catLbl:SetTextColor(Color(220, 220, 220))
-            catLbl:Dock(TOP)
-            catLbl:DockMargin(0, MenuUnit(10), 0, MenuUnit(5))
-            catLbl:SizeToContentsY()
+            local cat = vgui.Create("DPanel", loadoutScroll)
+            cat:Dock(TOP)
+            cat:SetTall(MenuUnit(44))
+            cat:DockMargin(0, MenuUnit(14), 0, MenuUnit(4))
+            local sc = hg.FracScramble and hg.FracScramble(title) or { text = title }
+            if hg.FracScrambleStart then hg.FracScrambleStart(sc, 0.1, 0.5) end
+            cat.Paint = function(s, w, h)
+                local txt = hg.FracScrambleText and hg.FracScrambleText(sc) or title
+                draw.SimpleText(txt, TRAITOR_POINTS_FONT, 0, h / 2, Color(235, 235, 235), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                surface.SetFont(TRAITOR_POINTS_FONT)
+                local tw = surface.GetTextSize(title)
+                surface.SetDrawColor(235, 235, 235, 40)
+                surface.DrawRect(tw + MenuUnit(14), h / 2, w - tw - MenuUnit(14), 1)
+            end
         end
 
         if config.skillsets and next(config.skillsets) then
@@ -1300,17 +1553,13 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 btn:SetText("")
                 btn.Paint = function(s, w, h)
                     local isSelected = state.loadout.skillset == skillId
-                    local hot = s:IsHovered()
-                    local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
-                    local fg = isSelected and Color(0, 0, 0) or Color(245, 245, 245)
-                    draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                    surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 55))
-                    surface.DrawOutlinedRect(0, 0, w, h)
-                    draw.SimpleText(skillInfo.name .. " (" .. skillInfo.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false)
+                    draw.SimpleText(skillInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                     local accessText, accessColor = GetAccessState(skillId, skillInfo, isSelected)
-                    if isSelected then accessColor = Color(45, 45, 45) end
-                    draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                    if dark then accessColor = Color(60, 60, 60) end
+                    draw.SimpleText(skillInfo.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
                 end
+                HoldBuy(btn, skillId, skillInfo)
                 btn.OnCursorEntered = function()
                     UpdatePreview(skillId, true)
                 end
@@ -1343,20 +1592,14 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 local isSelected = table.HasValue(state.loadout.weapons, id)
                 local isUnlocked = IsUnlockedItem(id, info)
                 local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
-                local hot = s:IsHovered() and not isDisabled
-                local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
-                local fg = isSelected and Color(0, 0, 0) or (isDisabled and Color(120, 120, 120) or Color(245, 245, 245))
-                draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 55))
-                surface.DrawOutlinedRect(0, 0, w, h)
-                draw.SimpleText(info.name .. " (" .. info.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                if isDisabled then
-                    draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 150))
-                end
+                local fg, dark = PaintLoadoutRow(s, w, h, isSelected, isDisabled)
+                draw.SimpleText(info.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 local accessText, accessColor = GetAccessState(id, info, isSelected)
-                if isSelected then accessColor = Color(45, 45, 45) end
-                draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                if dark then accessColor = Color(60, 60, 60) end
+                if isDisabled then accessColor = Color(90, 90, 90) end
+                draw.SimpleText(info.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
             end
+            HoldBuy(btn, id, info)
             btn.OnCursorEntered = function()
                 UpdatePreview(id, false)
             end
@@ -1400,17 +1643,13 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                         addonBtn:SetText("")
                         addonBtn.Paint = function(s, w, h)
                             local isSelected = table.HasValue(state.loadout.weapons, addonKey)
-                            local hot = s:IsHovered()
-                            local bgColor = isSelected and Color(235, 235, 235, 240) or (hot and Color(48, 48, 48, 235) or Color(0, 0, 0, 190))
-                            local fg = isSelected and Color(0, 0, 0) or Color(235, 235, 235)
-                            draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                            surface.SetDrawColor(isSelected and Color(245, 245, 245) or Color(255, 255, 255, 45))
-                            surface.DrawOutlinedRect(0, 0, w, h)
-                            draw.SimpleText("↳ " .. addonInfo.name .. " (" .. addonInfo.cost .. " pts)", TRAITOR_MENU_FONT, MenuUnit(10), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                            local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false)
+                            draw.SimpleText("-  " .. addonInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                             local accessText, accessColor = GetAccessState(addonKey, addonInfo, isSelected)
-                            if isSelected then accessColor = Color(45, 45, 45) end
-                            draw.SimpleText(accessText, TRAITOR_MENU_FONT, w - MenuUnit(10), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                            if dark then accessColor = Color(60, 60, 60) end
+                            draw.SimpleText(addonInfo.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
                         end
+                        HoldBuy(addonBtn, addonKey, addonInfo)
                         addonBtn.OnCursorEntered = function()
                             UpdatePreview(addonKey, false)
                         end
@@ -1485,119 +1724,210 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
 end
 
+-- fonts for the role select screen (same serif as the settings menu)
+local function LoadoutFonts()
+    local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+    local function mk(name, size, weight)
+        surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, antialias = true, extended = true })
+    end
+    mk("FracLO_Title", 74, 500)
+    mk("FracLO_Head", 50, 500)
+    mk("FracLO_Card", 92, 500)
+    mk("FracLO_Body", 30, 400)
+    mk("FracLO_Small", 21, 400)
+    mk("FracLO_Button", 32, 400)
+    mk("FracLO_Huge", 150, 500)
+end
+LoadoutFonts()
+hook.Add("OnScreenSizeChanged", "FracLoadout_Fonts", LoadoutFonts)
+
+local function Scr(text)
+    local UI = hg.settingsUI
+    if not UI or not UI.NewScramble then return { text = text } end
+    return UI.NewScramble(text)
+end
+local function ScrStart(sc, delay, dur)
+    local UI = hg.settingsUI
+    if UI and UI.StartScramble and sc.chars ~= nil then UI.StartScramble(sc, delay, dur) end
+end
+local function ScrText(sc)
+    local UI = hg.settingsUI
+    if UI and UI.ScrambleText and sc.chars ~= nil then return UI.ScrambleText(sc) end
+    return sc.text
+end
+
+local function LUnit(n) return math.floor(n * ScrH() / 1080) end
+
 function hg.DrawLoadoutMenu(parentPanel)
+    local onBackground = IsValid(parentPanel:GetParent()) and parentPanel:GetParent().FracBackground
+    local openT = RealTime()
+    local w, h = parentPanel:GetSize()
+
+    -- layout: the screen splits into two tall halves, one per role, divided by a
+    -- crack down the middle; small heading on top, Return at the bottom centre
+    local topY = LUnit(190)
+    local botY = h - LUnit(150)
+
+    -- jagged crack between the halves (fixed shape per open)
+    local crack = {}
+    do
+        local y, x = topY - LUnit(40), w / 2
+        crack[1] = { x, y }
+        while y < botY + LUnit(40) do
+            y = y + LUnit(math.random(26, 60))
+            x = w / 2 + LUnit(math.random(-9, 9))
+            crack[#crack + 1] = { x, math.min(y, botY + LUnit(40)) }
+        end
+    end
+
+    local head = {
+        title = Scr("L O A D O U T"),
+        sub = Scr("CHOOSE A ROLE  -  SAVED PER ROLE"),
+    }
+    ScrStart(head.title, 0.05, 0.6)
+    ScrStart(head.sub, 0.25, 0.6)
+
+    local halves = {}
+
     parentPanel:SetAlpha(0)
-    parentPanel.Paint = function(self, w, h)
-        if hg.DrawBlur then hg.DrawBlur(self, 4) end
-
-        surface.SetDrawColor(7, 7, 7, 248)
-        surface.DrawRect(0, 0, w, h)
-
-        surface.SetDrawColor(255, 255, 255, 7)
-        for i = 1, 10 do
-            surface.DrawRect((w / 10) * i, 0, 1, h)
+    parentPanel.Paint = function(self, pw, ph)
+        if not onBackground then
+            if hg.DrawBlur then hg.DrawBlur(self, 4) end
+            surface.SetDrawColor(6, 6, 6, 245)
+            surface.DrawRect(0, 0, pw, ph)
         end
-        for i = 1, 7 do
-            surface.DrawRect(0, (h / 7) * i, w, 1)
+        local now = RealTime()
+        local a = math.Clamp((now - openT) / 0.4, 0, 1)
+
+        draw.SimpleText(ScrText(head.title), "FracLO_Body", pw / 2, LUnit(78), Color(235, 235, 235, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(ScrText(head.sub), "FracLO_Small", pw / 2, LUnit(116), Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+        -- crack draws itself downwards on open
+        local prog = math.Clamp((now - openT - 0.1) / 0.6, 0, 1)
+        local upto = prog * (#crack - 1)
+        surface.SetDrawColor(225, 225, 225, 110)
+        for i = 1, #crack - 1 do
+            if upto <= i - 1 then break end
+            local f = math.min(1, upto - (i - 1))
+            local p, q = crack[i], crack[i + 1]
+            surface.DrawLine(p[1], p[2], p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f)
         end
-
-        local margin = math.Clamp(math.floor(math.min(w, h) * 0.045), ScreenScale(14), ScreenScale(34))
-        surface.SetDrawColor(255, 255, 255, 55)
-        surface.DrawOutlinedRect(margin, margin, w - margin * 2, h - margin * 2, 1)
-
-        draw.SimpleText("LOADOUT", "ZCity_Medium", margin + ScreenScale(18), margin + ScreenScale(16), Color(245, 245, 245), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-        draw.SimpleText("SELECT A ROLE TO CONFIGURE", "ZCity_Tiny", margin + ScreenScale(18), margin + ScreenScale(42), Color(155, 155, 155), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-        draw.SimpleText("SAVED PER ROLE", "ZCity_Tiny", w - margin - ScreenScale(18), margin + ScreenScale(20), Color(155, 155, 155), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
     end
     parentPanel:AlphaTo(255, 0.15, 0)
-
-    local w, h = parentPanel:GetSize()
-    local margin = math.Clamp(math.floor(math.min(w, h) * 0.045), ScreenScale(14), ScreenScale(34))
-    local headerH = ScreenScale(74)
-    local footerH = ScreenScale(50)
-    local areaY = margin + headerH
-    local areaH = h - areaY - margin - footerH
-    local areaW = w - margin * 2
-    local gap = math.Clamp(math.floor(areaW * 0.025), ScreenScale(10), ScreenScale(26))
-    local cardW = math.min((areaW - gap) / 2, ScreenScale(420))
-    local cardH = math.min(areaH, ScreenScale(350))
-    local totalW = cardW * 2 + gap
-    local startX = margin + (areaW - totalW) / 2
-    local cardY = areaY + math.max(0, (areaH - cardH) / 2)
 
     local cards = {
         {
             roleId = "hero",
             title = "HERO",
             index = "01",
-            desc = "Configure the hero loadout.",
+            desc = "Protect the innocent.",
             points = tostring(RoleConfigs.hero.maxPoints) .. " POINTS",
-            features = {"WEAPONS", "ARMOR", "ATTACHMENTS"}
+            features = "WEAPONS  /  ARMOR  /  ATTACHMENTS"
         },
         {
             roleId = "traitor",
             title = "TRAITOR",
             index = "02",
-            desc = "Configure the traitor loadout.",
+            desc = "Kill them all, unseen.",
             points = tostring(RoleConfigs.traitor.maxPoints) .. " POINTS",
-            features = {"WEAPONS", "TOOLS", "POISONS"}
+            features = "WEAPONS  /  TOOLS  /  POISONS"
         }
     }
 
     for i, info in ipairs(cards) do
         local cardInfo = info
-        local card = vgui.Create("DButton", parentPanel)
-        card:SetPos(startX + (i - 1) * (cardW + gap), cardY)
-        card:SetSize(cardW, cardH)
-        card:SetText("")
-        card.Paint = function(self, cw, ch)
+        local sc = {
+            title = Scr(info.title),
+            desc = Scr(info.desc),
+            points = Scr(info.index .. "   /   " .. info.points),
+            feats = Scr(info.features),
+            go = Scr("CONFIGURE"),
+        }
+        local delay = 0.2 + (i - 1) * 0.15
+        ScrStart(sc.points, delay, 0.5)
+        ScrStart(sc.title, delay + 0.05, 0.7)
+        ScrStart(sc.desc, delay + 0.2, 0.6)
+        ScrStart(sc.feats, delay + 0.3, 0.6)
+
+        local hx = (i - 1) * (w / 2)
+        local half = vgui.Create("DButton", parentPanel)
+        half:SetPos(hx, topY)
+        half:SetSize(w / 2, botY - topY)
+        half:SetText("")
+        half:SetAlpha(0)
+        half:AlphaTo(255, 0.4, delay)
+        half.hov, half.dim = 0, 0
+        halves[i] = half
+        half.Think = function(self)
             local hot = self:IsHovered()
-            local bg = hot and Color(245, 245, 245, 245) or Color(0, 0, 0, 228)
-            local fg = hot and Color(0, 0, 0) or Color(245, 245, 245)
-            local sub = hot and Color(70, 70, 70) or Color(155, 155, 155)
+            local other = halves[3 - i]
+            self.hov = LerpFT(0.15, self.hov, hot and 1 or 0)
+            self.dim = LerpFT(0.15, self.dim, (IsValid(other) and other:IsHovered()) and 1 or 0)
+            if hot and not self.wasHot then
+                ScrStart(sc.title, 0, 0.35)
+                ScrStart(sc.go, 0, 0.35)
+            end
+            self.wasHot = hot
+        end
+        half.Paint = function(self, cw, ch)
+            local k, d = self.hov, self.dim
+            local rise = (1 - math.Clamp((RealTime() - openT - delay) / 0.6, 0, 1)) ^ 3 * LUnit(40)
+            local cx, cy = cw / 2, ch * 0.46 + rise - k * LUnit(14)
 
-            draw.RoundedBox(0, 0, 0, cw, ch, bg)
-            surface.SetDrawColor(fg)
-            surface.DrawOutlinedRect(0, 0, cw, ch, 1)
-
-            local pad = ScreenScale(18)
-            draw.SimpleText(cardInfo.index, "ZCity_Tiny", pad, pad, sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            draw.SimpleText(cardInfo.title, "ZCity_Big", pad, pad + ScreenScale(18), fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-
-            surface.SetDrawColor(hot and Color(0, 0, 0, 80) or Color(255, 255, 255, 40))
-            surface.DrawRect(pad, pad + ScreenScale(70), cw - pad * 2, 1)
-
-            draw.SimpleText(cardInfo.desc, "ZCity_Small", pad, pad + ScreenScale(86), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-
-            draw.SimpleText("INCLUDES", "ZCity_Tiny", pad, pad + ScreenScale(122), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            for fi, feature in ipairs(cardInfo.features) do
-                draw.SimpleText("- " .. feature, "ZCity_Tiny", pad, pad + ScreenScale(140) + (fi - 1) * ScreenScale(16), fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            -- soft light rising from the bottom of the hovered half
+            if k > 0.01 then
+                local bands = 24
+                for b = 0, bands - 1 do
+                    local f = b / bands
+                    surface.SetDrawColor(255, 255, 255, 16 * k * (1 - f))
+                    surface.DrawRect(0, ch - (b + 1) * ch / bands, cw, math.ceil(ch / bands))
+                end
             end
 
-            draw.SimpleText(cardInfo.points, "ZCity_Tiny", pad, ch - ScreenScale(48), sub, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            draw.SimpleText("CONFIGURE  >", "ZCity_Small", cw - pad, ch - ScreenScale(42), fg, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+            local v = Lerp(d, 238, 90)
+            local sub = Lerp(d, 140, 60)
+            draw.SimpleText(ScrText(sc.points), "FracLO_Small", cx, cy - LUnit(120), Color(sub, sub, sub), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(ScrText(sc.title), "FracLO_Huge", cx + 3, cy + 4, Color(0, 0, 0, 180), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(ScrText(sc.title), "FracLO_Huge", cx, cy, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(ScrText(sc.desc), "FracLO_Body", cx, cy + LUnit(100), Color(sub + 20, sub + 20, sub + 20), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(ScrText(sc.feats), "FracLO_Small", cx, cy + LUnit(150), Color(sub, sub, sub), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
-            surface.SetDrawColor(fg)
-            surface.DrawRect(0, 0, ScreenScale(10), 2)
-            surface.DrawRect(0, 0, 2, ScreenScale(10))
-            surface.DrawRect(cw - ScreenScale(10), ch - 2, ScreenScale(10), 2)
-            surface.DrawRect(cw - 2, ch - ScreenScale(10), 2, ScreenScale(10))
+            -- "configure" fades in under the hovered role with a line that grows from the centre
+            if k > 0.01 then
+                local gy = cy + LUnit(230)
+                draw.SimpleText(ScrText(sc.go), "FracLO_Button", cx, gy, Color(245, 245, 245, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                local lw = LUnit(200) * k
+                surface.SetDrawColor(245, 245, 245, 200 * k)
+                surface.DrawRect(cx - lw / 2, gy + LUnit(26), lw, 1)
+            end
+            return true
         end
-        card.DoClick = function()
+        half.DoClick = function()
             surface.PlaySound(SOUND_MENU_SELECT)
             OpenRoleEditor(parentPanel, cardInfo.roleId, parentPanel)
         end
     end
 
+    local back = Scr("RETURN")
+    ScrStart(back, 0.5, 0.4)
     local backBtn = vgui.Create("DButton", parentPanel)
-    backBtn:SetPos(margin + ScreenScale(4), h - margin - ScreenScale(30))
-    backBtn:SetSize(ScreenScale(150), ScreenScale(26))
+    backBtn:SetSize(LUnit(240), LUnit(56))
+    backBtn:SetPos(w / 2 - LUnit(120), h - LUnit(100))
     backBtn:SetText("")
-    backBtn.Paint = function(self, bw, bh)
+    backBtn.hov = 0
+    backBtn.Think = function(self)
         local hot = self:IsHovered()
-        surface.SetDrawColor(hot and Color(245, 245, 245) or Color(155, 155, 155))
-        surface.DrawOutlinedRect(0, 0, bw, bh, 1)
-        draw.SimpleText("<  RETURN", "ZCity_Tiny", bw / 2, bh / 2, hot and Color(245, 245, 245) or Color(155, 155, 155), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        self.hov = LerpFT(0.2, self.hov, hot and 1 or 0)
+        if hot and not self.wasHot then ScrStart(back, 0, 0.3) end
+        self.wasHot = hot
+    end
+    backBtn.Paint = function(self, bw, bh)
+        local v = Lerp(self.hov, 140, 245)
+        draw.SimpleText(ScrText(back), "FracLO_Small", bw / 2, bh / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        local lw = LUnit(90) * (0.35 + 0.65 * self.hov)
+        surface.SetDrawColor(v, v, v, 160)
+        surface.DrawRect(bw / 2 - lw / 2, bh / 2 + LUnit(18), lw, 1)
+        return true
     end
     backBtn.DoClick = function()
         surface.PlaySound(SOUND_SETTINGS_CLICK)
@@ -1605,5 +1935,88 @@ function hg.DrawLoadoutMenu(parentPanel)
     end
 end
 
-
 hg.DrawTraitorLoadout = hg.DrawLoadoutMenu
+
+-- The loadout as its own menu (like the settings menu): the pause menu closes
+-- while it's open and comes back when you leave it.
+--   hg.OpenLoadoutMenu({ fromPause = true })
+local LoadoutScreen
+function hg.OpenLoadoutMenu(opts)
+    opts = opts or {}
+    if IsValid(LoadoutScreen) then LoadoutScreen:Remove() end
+
+    local host = vgui.Create("EditablePanel")
+    host:SetPos(0, 0)
+    host:SetSize(ScrW(), ScrH())
+    host.FromPause = opts.fromPause and true or false
+    -- the settings menu's background: drifting lines, ink dust, click shockwaves
+    local UI = hg.settingsUI
+    if UI and UI.ApplyBackground then
+        UI.ApplyBackground(host)
+        host.FracBackground = true
+    end
+    host.OnMousePressed = nil -- no glass cracking on click here
+    host.Paint = function(self, w, h)
+        -- its own look: near-black with a faint glow from below, plus the drifting
+        -- dust and ink (no settings-menu scratch lines)
+        surface.SetDrawColor(4, 4, 4, 255)
+        surface.DrawRect(0, 0, w, h)
+        local bands = 60
+        for b = 0, bands - 1 do
+            local f = b / bands
+            surface.SetDrawColor(40, 40, 40, 255 * (1 - f) ^ 2.2)
+            surface.DrawRect(0, h - (b + 1) * h / bands * 0.6, w, math.ceil(h / bands * 0.6))
+        end
+        local now = RealTime()
+        if self.DrawSpecks and self.Decor then self:DrawSpecks(w, h, now) end
+        if self.DrawInk and self.Decor then self:DrawInk(now, now - (self.OpenTime or now)) end
+    end
+
+    -- leaving the card screen (its RETURN button) lands here via CloseToMainMenu
+    function host:ResetCurrentPanel()
+        self:Return()
+    end
+
+    function host:Return()
+        if self.Closing then return end
+        self.Closing = true
+        if hg.FracReturnCrack then hg.FracReturnCrack() end
+        self:SetMouseInputEnabled(false)
+        self:SetKeyboardInputEnabled(false)
+        self:AlphaTo(0, 0.12, 0, function()
+            if IsValid(self) then self:Remove() end
+        end)
+        if LoadoutScreen == self then LoadoutScreen = nil end
+        if self.FromPause and vgui.GetControlTable("ZMainMenu") then
+            MainMenu = vgui.Create("ZMainMenu") -- switches back to the main menu track
+            MainMenu:MakePopup()
+        elseif hg.settingsUI and hg.settingsUI.Music then
+            hg.settingsUI.Music.Stop()
+        end
+    end
+
+    local pp = vgui.Create("DPanel", host)
+    pp:SetPos(0, 0)
+    pp:SetSize(ScrW(), ScrH())
+    hg.DrawLoadoutMenu(pp)
+
+
+    host:SetAlpha(0)
+    host:AlphaTo(255, 0.15, 0)
+    host:MakePopup()
+    LoadoutScreen = host
+    if UI and UI.Music and UI.Music.Play then UI.Music.Play("loadout") end
+    return host
+end
+
+concommand.Add("hg_loadout", function()
+    hg.OpenLoadoutMenu()
+end)
+
+-- Escape while the loadout is open goes back instead of opening the pause menu on top
+hook.Add("OnShowZCityPause", "FracLoadoutMenu", function()
+    if IsValid(LoadoutScreen) then
+        LoadoutScreen:Return()
+        return false
+    end
+end)

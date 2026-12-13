@@ -50,7 +50,8 @@ hg.AddOptionPanel( "hg_weaponshotblur_enable", "switcher", {desc = "Enables blur
 hg.AddOptionPanel( "hg_weaponshotblur_mul", "slider", {desc = "Multiplicates the blur that happens when you are shooting the weapon",min = 0,max = 1,decimals = 3}, "other" )
 hg.AddOptionPanel( "hg_maxsmoketrails", "slider", {desc = "Max amount of smoke trail effects (lags after 10)",min = 0,max = 30,decimals = 0}, "optimization" )
 hg.AddOptionPanel( "hg_optimise_scopes", "slider", {desc = "Enable this if scoping makes your fps cry (1 - lowers quality of props around you, 2 - \"disables\" main render)",min = 0,max = 2,decimals = 0}, "optimization" )
-hg.AddOptionPanel( "zmeyka_face", "switcher", {desc = "Enables the happy face on the zmeyka (emote menu snake)"}, "ui" )
+hg.AddOptionPanel( "hg_pickup_feedback", "switcher", {desc = "Shows the popups on the right when you pick up or drop items"}, "ui" )
+-- (snake face option removed with the face) hg.AddOptionPanel( "zmeyka_face", "switcher", {desc = "Enables the happy face on the zmeyka (emote menu snake)"}, "ui" )
 
 -- Shown only to players who have unlocked the achievement.
 hg.AddOptionPanel( "hg_vgolovu_effect", "switcher", {desc = "Enable the v golovu headshot icon/sound"}, "vgolovu" )

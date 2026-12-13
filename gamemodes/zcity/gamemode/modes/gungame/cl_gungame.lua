@@ -88,7 +88,7 @@ net.Receive("gungame_start", function()
     deathInfo = nil
     if IsValid(endPanel) then endPanel:Remove() end
     endPanel = nil
-    chat.AddText(Color(255, 200, 120), "Get kills to move up the weapon list. Get a kill with the final weapon to win.")
+    chat.AddText(Color(235, 235, 235), "Get kills to move up the weapon list. Get a kill with the final weapon to win.")
     surface.PlaySound("buttons/button15.wav")
 end)
 
@@ -224,9 +224,9 @@ local function CreateEndPanel(winner, list)
     closeBtn.Paint = function(self, w, h)
         local hover = self:IsHovered()
         if hover then
-            draw.RoundedBox(2, 0, 0, w, h, Color(140, 30, 30, 220))
+            draw.RoundedBox(2, 0, 0, w, h, Color(129, 129, 129, 220))
         end
-        surface.SetDrawColor(hover and Color(255, 80, 80, 255) or Color(210, 45, 45, 255))
+        surface.SetDrawColor(hover and Color(235, 235, 235, 255) or Color(193, 193, 193, 255))
         local pad = 5
         for i = 0, 1 do
             surface.DrawLine(pad, pad + i, w - pad, h - pad + i)
@@ -290,16 +290,16 @@ local function CreateEndPanel(winner, list)
         for y = 0, math.ceil(h / sp) do
             surface.DrawRect(0, y * sp - oy + sp, w, 1)
         end
-        surface.SetDrawColor(255, 215, 90, 160)
+        surface.SetDrawColor(235, 235, 235, 160)
         surface.DrawOutlinedRect(0, 0, w, h, 1)
-        surface.SetDrawColor(255, 215, 90, 60)
+        surface.SetDrawColor(235, 235, 235, 60)
         surface.DrawOutlinedRect(1, 1, w - 2, h - 2, 1)
 
         if self.AnimState == 2 then
             draw.SimpleText("GUN GAME RESULTS", "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(10), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
             local winName = IsValid(winner) and winner:Nick() or "Nobody"
-            draw.SimpleText("Winner: " .. winName, "ZB_InterfaceMedium", w * 0.5, ScreenScale(22), Color(255, 225, 100), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText("Winner: " .. winName, "ZB_InterfaceMedium", w * 0.5, ScreenScale(22), Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
     end
 
@@ -505,7 +505,7 @@ local function DrawKillFeed()
         end
 
         local involved = IsValid(lp) and (e.killer == lp or e.victim == lp)
-        local col = involved and Color(255, 170, 60, alpha) or Color(255, 255, 255, alpha)
+        local col = involved and Color(235, 235, 235, alpha) or Color(255, 255, 255, alpha)
 
         draw.SimpleText(text, "ZB_InterfaceMedium", x + 1, y + (i - 1) * step + 1, Color(0, 0, 0, alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
         draw.SimpleText(text, "ZB_InterfaceMedium", x, y + (i - 1) * step, col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
@@ -550,18 +550,18 @@ function MODE:HUDPaint()
         local bg = Color(0, 0, 0, 150)
         local x = w * 0.3
         local y = ScreenScale(10)
-        local outline = Color(255, 140, 0, 200)
+        local outline = Color(235, 235, 235, 70)
 
-        draw.RoundedBox(8, x, y, w * 0.4, h, bg)
+        draw.RoundedBox(0, x, y, w * 0.4, h, bg)
 
         surface.SetDrawColor(outline)
-        surface.DrawOutlinedRect(x - 2, y - 2, w * 0.4 + 4, h + 4, 2)
+        surface.DrawOutlinedRect(x, y, w * 0.4, h, 1)
 
         draw.SimpleText(string.format("GUN GAME - LEVEL %d / %d", currentStage, stageTotal), "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(18), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         draw.SimpleText("Weapon: " .. WeaponName(currentWeapon), "ZB_InterfaceMedium", w * 0.5, ScreenScale(27), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
         local nextText = isFinalStage and "FINAL WEAPON - get a kill to WIN" or ("Next: " .. WeaponName(nextWeapon))
-        draw.SimpleText(nextText, "ZB_InterfaceMedium", w * 0.5, ScreenScale(36), isFinalStage and Color(255, 225, 100) or Color(180, 180, 180), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(nextText, "ZB_InterfaceMedium", w * 0.5, ScreenScale(36), isFinalStage and Color(235, 235, 235) or Color(180, 180, 180), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         draw.SimpleText("Kills: " .. tostring(kills or 0), "ZB_InterfaceMedium", w * 0.5, ScreenScale(45), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
 
@@ -581,7 +581,7 @@ function MODE:HUDPaint()
                 deathInfo.weapon,
                 deathInfo.headshot and " - headshot" or "")
         end
-        draw.SimpleText(text, "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScrH() * 0.62, Color(255, 90, 90), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(text, "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScrH() * 0.62, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
 
     DrawKillFeed()
