@@ -662,8 +662,39 @@ local IsValid = IsValid
 	end
 --//
 --\\ Render Override
+	local hg_shadow_debug = CLIENT and CreateClientConVar("hg_shadow_debug", "0", false, false, "Print which render passes reach the player body", 0, 1)
+	local shadowDebugSeen, shadowDebugNext = {}, 0
 	hg.renderOverride = function(self, ent, flags)
-		if bit.band(flags, STUDIO_RENDER) != STUDIO_RENDER then return end
+		if hg_shadow_debug and hg_shadow_debug:GetBool() and self == LocalPlayer() then
+			shadowDebugSeen[flags] = (shadowDebugSeen[flags] or 0) + 1
+			if RealTime() > shadowDebugNext then
+				shadowDebugNext = RealTime() + 2
+				local parts = {}
+				for f, n in pairs(shadowDebugSeen) do parts[#parts + 1] = string.format("0x%X x%d", f, n) end
+				print("[shadow debug] body draw passes (flags): " .. table.concat(parts, ", "))
+				shadowDebugSeen = {}
+			end
+		end
+
+		if bit.band(flags, STUDIO_RENDER) != STUDIO_RENDER then
+			-- Shadow passes (render-to-texture shadows, flashlight depth). These
+			-- used to return without drawing, so the body's shadow came out in
+			-- the raw animation pose: no TPIK arms, no melee swing, no weapon.
+			-- Pose and draw the body here too so the shadow matches what is on
+			-- screen. hg.InShadowPass keeps the first-person head hide off.
+			if !self.shouldTransmit then return end
+			ent = IsValid(ent) and ent or self
+			if ent:GetMaterial() == "NULL" then return end
+			hg.InShadowPass = true
+			local ok, err = pcall(function()
+				DrawPlayerRagdoll(ent, self)
+				ent:DrawModel(flags)
+				DrawAppearance(ent, self)
+			end)
+			hg.InShadowPass = nil
+			if not ok and hg_shadow_debug and hg_shadow_debug:GetBool() then print("[shadow debug] error: " .. tostring(err)) end
+			return
+		end
 		--if self == lply and !selfdraw then return end
 		--debug.Trace()
 		if !self.shouldTransmit then return end

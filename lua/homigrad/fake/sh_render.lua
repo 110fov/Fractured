@@ -340,7 +340,8 @@ end
 		-- that as first-person instead of "someone else is viewing", otherwise
 		-- the local player's own head is drawn at full scale for that frame.
 		local viewer = GetViewEntity()
-		local viewerIsOther = IsValid(viewer) and viewer ~= ply
+		-- Shadow passes draw the body as the world sees it (head included).
+		local viewerIsOther = hg.InShadowPass or (IsValid(viewer) and viewer ~= ply)
 		local thirdPersonView = hg_thirdperson:GetBool() or hg_gopro:GetBool() or viewerIsOther
 		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
