@@ -74,6 +74,14 @@ end
 -- hit entity. Never let one of those land on a player/ragdoll body.
 if oldDecalEx then
 	function util.DecalEx(material, ent, origin, normal, ...)
+		-- Burn marks (lua/homigrad/burn) are meant to sit on bodies. They have a proper
+		-- VertexLitGeneric $modelmaterial, so they are safe on the model-decal path.
+		local burnName = material
+		if material and material.GetName then burnName = material:GetName() end
+		if isstring(burnName) and string.find(string.lower(burnName), "decals/hgburn/", 1, true) then
+			return oldDecalEx(material, ent, origin, normal, ...)
+		end
+
 		if IsBody(ent) then return end
 
 		if IsValid(ent) and not ent:IsWorld() then
