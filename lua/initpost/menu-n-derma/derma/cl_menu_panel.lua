@@ -825,13 +825,15 @@ function PANEL:DrawSlogan(text, cx, cy, age, t)
 end
 
 ---------------------------------------------------------------------------
--- Disconnect: the menu charges up, cracks, and blows apart. The logo breaks
--- into tiles, every word bursts into spinning letters, glass and sparks fly,
--- the screen shakes, everything burns out to black, then we disconnect.
+-- Disconnect: a white flash wipes the menu away and fades into black, then a
+-- small "disconnecting" fades in and we leave.
 ---------------------------------------------------------------------------
 
-local EXPLODE_CHARGE = 0.85  -- cracks spreading before the blast
-local EXPLODE_TOTAL = 3.45   -- disconnect at this point
+local FLASH_IN = 0.06       -- flash reaches full white
+local FLASH_OUT = 0.7       -- white fades into black
+local IMPLODE_TOTAL = 2.0   -- disconnect at this point
+
+local function Smooth(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
 -- soft round light (stacked discs; the gradient texture is square)
 local function SoftGlow(x, y, r, a, col)
@@ -849,31 +851,9 @@ local function SoftGlow(x, y, r, a, col)
     end
 end
 
--- the menu as it looked the instant before the blast, for the glass pieces
-local function ShatterRT()
-    return GetRenderTarget("FracMenuShatter_" .. ScrW() .. "x" .. ScrH(), ScrW(), ScrH())
-end
-local ShatterMat
-local function ShatterMaterial()
-    local rt = ShatterRT()
-    if not ShatterMat then
-        ShatterMat = CreateMaterial("FracMenuShatterMat", "UnlitGeneric", { ["$basetexture"] = rt:GetName(), ["$vertexcolor"] = 1, ["$vertexalpha"] = 1 })
-    end
-    ShatterMat:SetTexture("$basetexture", rt)
-    return ShatterMat
-end
-
--- slow motion just after the blast, then back up to speed
-local function TimeScale(blast)
-    if blast < 0 then return 1 end
-    if blast < 0.4 then return 0.14 end
-    return math.min(1, 0.14 + (blast - 0.4) / 0.35)
-end
-
 function PANEL:Explode(btn)
     if self.Exploding then return end
-    local now = RealTime()
-    self.Exploding = now
+    self.Exploding = RealTime()
     self:SetKeyboardInputEnabled(false)
     self:SetMouseInputEnabled(false)
     StopMusic()
@@ -885,401 +865,45 @@ function PANEL:Explode(btn)
         ox, oy = bx + btn:GetWide() / 2, by + btn:GetTall() / 2
     end
     self.ExplodeX, self.ExplodeY = ox, oy
+    self.ExplodePush = nil
 
-    local pieces = {}
-    local function Fling(px, py, power)
-        local dx, dy = px - ox, py - oy
-        local d = math.max(math.sqrt(dx * dx + dy * dy), 1)
-        local f = power * (0.55 + 0.9 * math.min(1, SY(500) / d)) * math.Rand(0.7, 1.3)
-        local spread = math.Rand(-0.35, 0.35)
-        local nx, ny = dx / d, dy / d
-        nx, ny = nx * math.cos(spread) - ny * math.sin(spread), nx * math.sin(spread) + ny * math.cos(spread)
-        return nx * f, ny * f - SY(math.Rand(150, 420))
-    end
-
-    -- the whole screen becomes glass: rings of pieces around the blast point.
-    -- They show a snapshot of the menu taken at the moment of the blast.
-    local rings = { 0, 40, 110, 230, 400, 640, 960, 1400, 2100, 3000 }
-    local spokes = 16
-    local grid = {}
-    for k, r in ipairs(rings) do
-        grid[k] = {}
-        for j = 0, spokes - 1 do
-            local ang = (j / spokes) * math.pi * 2 + (k > 1 and math.Rand(-0.12, 0.12) or 0)
-            local rr = SY(r) * (k > 1 and math.Rand(0.85, 1.15) or 0)
-            grid[k][j] = { ox + math.cos(ang) * rr, oy + math.sin(ang) * rr }
-        end
-    end
-    local function Tri(p1, p2, p3, k)
-        local cx, cy = (p1[1] + p2[1] + p3[1]) / 3, (p1[2] + p2[2] + p3[2]) / 3
-        local dx, dy = cx - ox, cy - oy
-        local d = math.max(math.sqrt(dx * dx + dy * dy), 1)
-        local sp = SY(2600) / (1 + d / SY(260)) + SY(math.Rand(120, 380))
-        local spread = math.Rand(-0.3, 0.3)
-        local nx, ny = dx / d, dy / d
-        nx, ny = nx * math.cos(spread) - ny * math.sin(spread), nx * math.sin(spread) + ny * math.cos(spread)
-        pieces[#pieces + 1] = { kind = "pane", cx = cx, cy = cy,
-            pts = { { p1[1] - cx, p1[2] - cy }, { p2[1] - cx, p2[2] - cy }, { p3[1] - cx, p3[2] - cy } },
-            x = cx, y = cy, vx = nx * sp, vy = ny * sp - SY(math.Rand(60, 260)),
-            r = 0, vr = math.Rand(-200, 200) * (1 + 2 / k), s = 1, vs = math.Rand(-0.25, 0.05),
-            delay = (k - 2) * 0.035 + math.Rand(0, 0.04), life = 9 }
-    end
-    for k = 1, #rings - 1 do
-        for j = 0, spokes - 1 do
-            local j2 = (j + 1) % spokes
-            local a, b, c, d = grid[k][j], grid[k][j2], grid[k + 1][j2], grid[k + 1][j]
-            if k == 1 then
-                Tri(a, d, c, k + 1)
-            else
-                if math.random() < 0.5 then Tri(a, b, c, k + 1) Tri(a, c, d, k + 1)
-                else Tri(a, b, d, k + 1) Tri(b, c, d, k + 1) end
-            end
-        end
-    end
-    -- glass shards and sparks from the blast point
-    for i = 1, 70 do
-        local a = math.Rand(0, math.pi * 2)
-        local sp = SY(math.Rand(500, 2200))
-        local sz = SY(math.Rand(10, 60))
-        local pts = {}
-        local n = math.random(3, 4)
-        for k = 1, n do
-            local aa = (k / n) * math.pi * 2 + math.Rand(-0.4, 0.4)
-            pts[k] = { math.cos(aa) * sz * math.Rand(0.4, 1), math.sin(aa) * sz * math.Rand(0.4, 1) }
-        end
-        pieces[#pieces + 1] = { kind = "shard", pts = pts, x = ox, y = oy, vx = math.cos(a) * sp, vy = math.sin(a) * sp - SY(200),
-            r = math.Rand(0, 360), vr = math.Rand(-900, 900), s = 1, vs = 0, life = math.Rand(0.9, 1.8), a = math.random(60, 160) }
-    end
-    for i = 1, 260 do
-        local a = math.Rand(0, math.pi * 2)
-        local sp = SY(math.Rand(600, 3600))
-        pieces[#pieces + 1] = { kind = "spark", x = ox, y = oy, vx = math.cos(a) * sp, vy = math.sin(a) * sp, life = math.Rand(0.3, 1.3), r = 0, vr = 0, s = 1, vs = 0 }
-    end
-    -- embers: slow, glowing, drifting up long after the blast
-    for i = 1, 220 do
-        local a = math.Rand(0, math.pi * 2)
-        local sp = SY(math.Rand(80, 900))
-        pieces[#pieces + 1] = { kind = "ember", x = ox + math.Rand(-30, 30), y = oy + math.Rand(-30, 30), vx = math.cos(a) * sp, vy = math.sin(a) * sp - SY(150),
-            life = math.Rand(1.2, 2.6), r = 0, vr = 0, s = math.Rand(1, 3.2), vs = 0, ph = math.Rand(0, 6.28), hot = math.Rand(0, 1) }
-    end
-    -- lightning arcs out of the blast
-    self.ExplodeBolts = {}
-    for i = 1, 12 do
-        self.ExplodeBolts[i] = { a = (i / 12) * math.pi * 2 + math.Rand(-0.2, 0.2), len = SY(math.Rand(500, 1300)) }
-    end
-    self.ExplodePieces = pieces
-
-    -- cracks that run out of the button while it charges
-    local cracks = {}
-    for i = 1, 14 do
-        local a = (i / 14) * math.pi * 2 + math.Rand(-0.2, 0.2)
-        local len = SY(math.Rand(220, 900))
-        local pts = { { ox, oy } }
-        local x, y = ox, oy
-        for s = 1, 6 do
-            a = a + math.Rand(-0.25, 0.25)
-            x, y = x + math.cos(a) * len / 6, y + math.sin(a) * len / 6
-            pts[#pts + 1] = { x, y }
-        end
-        cracks[i] = { pts = pts, delay = math.Rand(0, 0.2) }
-    end
-    self.ExplodeCracks = cracks
-
-    -- sound: a rising crack, then the blast and glass
-    surface.PlaySound("physics/glass/glass_sheet_step1.wav")
     surface.PlaySound("ambient/energy/whiteflash.wav")
-    timer.Simple(EXPLODE_CHARGE * 0.3, function() surface.PlaySound("physics/glass/glass_impact_bullet1.wav") end)
-    timer.Simple(EXPLODE_CHARGE * 0.55, function() surface.PlaySound("physics/glass/glass_impact_bullet3.wav") end)
-    timer.Simple(EXPLODE_CHARGE * 0.78, function() surface.PlaySound("physics/glass/glass_impact_bullet4.wav") end)
-    timer.Simple(EXPLODE_CHARGE, function()
-        surface.PlaySound("ambient/energy/zap" .. math.random(1, 3) .. ".wav")
-        surface.PlaySound("ambient/energy/zap" .. math.random(5, 9) .. ".wav")
-    end)
-    timer.Simple(EXPLODE_CHARGE, function()
-        surface.PlaySound("ambient/explosions/explode_4.wav")
-        surface.PlaySound("ambient/explosions/explode_8.wav")
-        surface.PlaySound("physics/glass/glass_largesheet_break1.wav")
-        timer.Simple(0.25, function() surface.PlaySound("physics/glass/glass_largesheet_break" .. math.random(2, 3) .. ".wav") end)
-        timer.Simple(0.6, function() surface.PlaySound("physics/glass/glass_pottery_break" .. math.random(1, 4) .. ".wav") end)
-        surface.PlaySound("physics/glass/glass_sheet_break" .. math.random(1, 3) .. ".wav")
-        util.ScreenShake(LocalPlayer():GetPos(), 20, 40, 1.6, 500)
-    end)
-    -- the animation disconnects when it reaches the end (real time, so time
-    -- scale or a hitch can't cut it short); this is only a fallback in case the
-    -- menu stops drawing
+    -- the animation disconnects when it reaches the end; this is only a
+    -- fallback in case the menu stops drawing
     local menu = self
-    timer.Create("FracMenuDisconnectFallback", EXPLODE_TOTAL + 2, 1, function()
+    timer.Create("FracMenuDisconnectFallback", IMPLODE_TOTAL + 2, 1, function()
         if not (IsValid(menu) and menu.DidDisconnect) then RunConsoleCommand("disconnect") end
     end)
 end
 
 function PANEL:DrawExplosion(w, h, now)
     local age = now - self.Exploding
-    if age >= EXPLODE_TOTAL and not self.DidDisconnect then
+    if age >= IMPLODE_TOTAL and not self.DidDisconnect then
         self.DidDisconnect = true
         timer.Remove("FracMenuDisconnectFallback")
         RunConsoleCommand("disconnect")
     end
-    local dt = math.min(FrameTime(), 1 / 30)
-    local ox, oy = self.ExplodeX, self.ExplodeY
-    local blast = age - EXPLODE_CHARGE
+    if IsValid(self.Col) then self.Col:SetVisible(false) end
     local old = DisableClipping(true)
 
-    -- shake: builds during the charge, hardest at the blast, then settles
-    local shake = (blast < 0) and (age / EXPLODE_CHARGE) ^ 2 * SY(9) or SY(34) * math.exp(-blast * 3.0)
-    local sx, sy = math.Rand(-1, 1) * shake, math.Rand(-1, 1) * shake
-    local m = Matrix()
-    -- the whole view tilts and pushes in while it charges, and kicks at the blast
-    local kc = math.Clamp(age / EXPLODE_CHARGE, 0, 1)
-    local tilt = blast < 0 and math.sin(age * 9) * 2.2 * kc * kc or math.sin(blast * 30) * 3 * math.exp(-blast * 5)
-    local zoom = blast < 0 and (1 + 0.06 * kc * kc + 0.012 * math.sin(age * 40) * kc) or (1 + 0.08 * math.exp(-blast * 6))
-    m:Translate(Vector(w / 2 + sx, h / 2 + sy, 0))
-    m:Rotate(Angle(0, tilt, 0))
-    m:Scale(Vector(zoom, zoom, 1))
-    m:Translate(Vector(-w / 2, -h / 2, 0))
-    cam.PushModelMatrix(m, true)
-
-    -- cracks
-    for _, c in ipairs(self.ExplodeCracks or {}) do
-        local p = math.Clamp((age - c.delay) / (EXPLODE_CHARGE - c.delay), 0, 1)
-        local fadeC = blast > 0 and math.max(0, 1 - blast * 2.5) or 1
-        local n = #c.pts - 1
-        local total = p * n
-        for s = 1, n do
-            if total <= s - 1 then break end
-            local a, b = c.pts[s], c.pts[s + 1]
-            local f = math.min(1, total - (s - 1))
-            local x2, y2 = a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
-            surface.SetDrawColor(0, 0, 0, 160 * fadeC)
-            surface.DrawLine(a[1] + 1, a[2] + 1, x2 + 1, y2 + 1)
-            surface.SetDrawColor(255, 255, 255, 230 * fadeC * (1 - s / (n + 2)))
-            surface.DrawLine(a[1], a[2], x2, y2)
-        end
-    end
-
-    if blast < 0 then
-        -- the charge: the menu still sits there, trembling, the button glowing
-        local k = age / EXPLODE_CHARGE
-        local lg = self.lastLogo
-        if lg then self:DrawLogo(lg.cx + math.Rand(-1, 1) * SY(3) * k, lg.cy, lg.w, 10) end
-        for _, b in ipairs(self.Buttons or {}) do
-            if IsValid(b) then
-                local bx, by = b:LocalToScreen(0, 0)
-                local j = SY(3) * k
-                local pull = k ^ 3 * 0.35 -- sucked towards the button
-                local bcx, bcy = bx + b:GetWide() / 2, by + b:GetTall() / 2
-                bcx, bcy = Lerp(pull, bcx, ox), Lerp(pull, bcy, oy)
-                local tx, ty = bcx + math.Rand(-j, j), bcy + math.Rand(-j, j)
-                -- colour channels pull apart as it charges
-                local split = SY(6) * k * k
-                if split > 0.5 then
-                    draw.SimpleText(b.opt.Title, "FracMM_Button", tx - split, ty, Color(255, 40, 40, 150 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                    draw.SimpleText(b.opt.Title, "FracMM_Button", tx + split, ty, Color(40, 120, 255, 150 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                end
-                draw.SimpleText(b.opt.Title, "FracMM_Button", tx, ty, Color(225, 225, 225), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            end
-        end
-        -- rings rushing inwards into the button
-        for i = 0, 3 do
-            local f = (k * 1.6 + i * 0.25) % 1
-            local r = SY(700) * (1 - f) + SY(10)
-            local a = 200 * f * k
-            surface.SetDrawColor(255, 255, 255, a)
-            local segs = 64
-            for s = 0, segs - 1 do
-                local a1, a2 = s / segs * math.pi * 2, (s + 1) / segs * math.pi * 2
-                surface.DrawLine(ox + math.cos(a1) * r, oy + math.sin(a1) * r, ox + math.cos(a2) * r, oy + math.sin(a2) * r)
-            end
-        end
-        SoftGlow(ox, oy, SY(60 + 220 * k), 170 * k)
-        if IsValid(self.Col) then self.Col:SetVisible(false) end
-        self.ExplodePush = nil
-        cam.PopModelMatrix()
-        -- keep a snapshot of the screen for the glass to break
-        render.CopyRenderTargetToTexture(ShatterRT())
-        self.HasSnapshot = true
-        DisableClipping(old)
-        return
-    end
-
-    -- behind the glass there is nothing
+    -- the menu is gone at once: black underneath, a white flash over it that
+    -- fades out into the black
     surface.SetDrawColor(0, 0, 0, 255)
-    surface.DrawRect(-SY(400), -SY(400), w + SY(800), h + SY(800))
-
-    self.ExplodePush = math.min(blast * 1.2, 2)
-
-    -- pieces
-    local grav = SY(1500)
-    local ts = TimeScale(blast)
-    dt = dt * ts
-    self.ExplodeClock = (self.ExplodeClock or 0) + (self.lastExplodeFrame ~= now and dt or 0)
-    self.lastExplodeFrame = now
-    local clock = self.ExplodeClock
-    local mat = self.HasSnapshot and ShatterMaterial()
-    for _, p in ipairs(self.ExplodePieces or {}) do
-        local la = 1 - clock / p.life
-        if la <= 0 then continue end
-        if p.kind == "pane" then
-            local moving = clock > (p.delay or 0)
-            if moving and p.moved ~= now then
-                p.moved = now
-                p.vy = p.vy + grav * dt
-                p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
-                p.r = p.r + p.vr * dt
-                p.s = math.max(0.1, p.s + p.vs * dt)
-            end
-            if not mat then continue end
-            local cr, sr = math.cos(math.rad(p.r)), math.sin(math.rad(p.r))
-            local poly = {}
-            for i, v in ipairs(p.pts) do
-                local lx, ly = v[1] * p.s, v[2] * p.s
-                local px, py = p.x + lx * cr - ly * sr, p.y + lx * sr + ly * cr
-                local ux, uy = p.cx + v[1], p.cy + v[2]
-                poly[i] = { x = px, y = py, u = ux / w, v = uy / h }
-            end
-            -- keep the winding clockwise for DrawPoly
-            local cross = (poly[2].x - poly[1].x) * (poly[3].y - poly[1].y) - (poly[2].y - poly[1].y) * (poly[3].x - poly[1].x)
-            if cross < 0 then poly[2], poly[3] = poly[3], poly[2] end
-            local lit = moving and math.Clamp(1 - (clock - p.delay) * 0.9, 0.35, 1) or 1
-            surface.SetMaterial(mat)
-            surface.SetDrawColor(255 * lit, 255 * lit, 255 * lit, 255)
-            surface.DrawPoly(poly)
-            -- bright glass edges
-            if moving then
-                surface.SetDrawColor(255, 255, 255, 140 * math.max(0, 1 - (clock - p.delay) * 0.8))
-                for i = 1, 3 do
-                    local q, r2 = poly[i], poly[i % 3 + 1]
-                    surface.DrawLine(q.x, q.y, r2.x, r2.y)
-                end
-            end
-            continue
-        end
-        la = 1 - clock / p.life
-        if not p.moved or p.moved < now then
-            p.moved = now
-            p.vy = p.vy + grav * dt * ((p.kind == "spark" and 0.3) or (p.kind == "ember" and -0.12) or 1)
-            if p.kind == "ember" then
-                p.vx = p.vx * (1 - dt * 1.8) + math.sin(now * 3 + p.ph) * SY(40) * dt
-                p.vy = p.vy * (1 - dt * 1.2)
-            end
-            p.vx = p.vx * (1 - dt * 0.6)
-            p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
-            p.r = p.r + p.vr * dt
-            p.s = math.max(0.05, p.s + p.vs * dt)
-        end
-        if p.kind == "ember" then
-            local flick = 0.6 + 0.4 * math.sin(now * 14 + p.ph)
-            local g = Lerp(p.hot, 120, 230)
-            surface.SetDrawColor(255, g, Lerp(p.hot, 40, 170), 255 * la * flick)
-            surface.DrawRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s)
-            continue
-        end
-        if p.kind == "spark" then
-            local len = 0.025
-            surface.SetDrawColor(255, 240, 220, 255 * la)
-            surface.DrawLine(p.x, p.y, p.x - p.vx * len, p.y - p.vy * len)
-        else
-            local mm = Matrix()
-            mm:Translate(Vector(p.x, p.y, 0))
-            mm:Rotate(Angle(0, p.r, 0))
-            mm:Scale(Vector(p.s, p.s, 1))
-            cam.PushModelMatrix(mm, true)
-            if p.kind == "char" then
-                local c = p.col
-                draw.SimpleText(p.ch, p.font, 2, 2, Color(0, 0, 0, 150 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                draw.SimpleText(p.ch, p.font, 0, 0, Color(c.r, c.g, c.b, (c.a or 255) * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            elseif p.kind == "tile" then
-                if LogoMat and not LogoMat:IsError() then
-                    surface.SetMaterial(LogoMat)
-                    surface.SetDrawColor(255, 255, 255, 255 * math.min(1, la * 1.5))
-                    surface.DrawTexturedRectUV(-p.w / 2, -p.h / 2, p.w, p.h, p.u0, p.v0, p.u1, p.v1)
-                end
-            elseif p.kind == "shard" then
-                draw.NoTexture()
-                local poly = {}
-                for i, v in ipairs(p.pts) do poly[i] = { x = v[1], y = v[2] } end
-                surface.SetDrawColor(220, 230, 240, p.a * 0.35 * la)
-                surface.DrawPoly(poly)
-                surface.SetDrawColor(255, 255, 255, p.a * la)
-                for i = 1, #p.pts do
-                    local a, b = p.pts[i], p.pts[i % #p.pts + 1]
-                    surface.DrawLine(a[1], a[2], b[1], b[2])
-                end
-            end
-            cam.PopModelMatrix()
-        end
-    end
-
-    -- lightning: jagged arcs that flicker for a moment after the blast
-    if clock < 0.09 then
-        local la = 1 - clock / 0.09
-        for _, bo in ipairs(self.ExplodeBolts or {}) do
-            if math.random() < 0.8 then
-                local x, y = ox, oy
-                local a = bo.a
-                local n = 9
-                for s = 1, n do
-                    a = a + math.Rand(-0.5, 0.5)
-                    local nx, ny = x + math.cos(a) * bo.len / n, y + math.sin(a) * bo.len / n
-                    surface.SetDrawColor(170, 200, 255, 160 * la)
-                    surface.DrawLine(x - 1, y, nx - 1, ny)
-                    surface.DrawLine(x + 1, y, nx + 1, ny)
-                    surface.SetDrawColor(255, 255, 255, 255 * la)
-                    surface.DrawLine(x, y, nx, ny)
-                    if math.random() < 0.25 then
-                        local ba = a + math.Rand(-1, 1)
-                        surface.DrawLine(nx, ny, nx + math.cos(ba) * bo.len / 7, ny + math.sin(ba) * bo.len / 7)
-                    end
-                    x, y = nx, ny
-                end
-            end
-        end
-    end
-
-    -- shockwave rings
-    local cols = { { 255, 60, 60 }, { 255, 255, 255 }, { 70, 120, 255 } }
-    for i = 0, 2 do
-        local rb = clock - i * 0.05
-        if rb > 0 and rb < 0.9 then
-            local r = SY(80) + rb * SY(2600) * (1 - rb * 0.35)
-            local ra = 255 * (1 - rb / 0.9) * (i == 0 and 1 or 0.55)
-            local segs = 96
-            for ci, c in ipairs(cols) do
-                local rr = r + (ci - 2) * SY(5) * (1 + rb * 4)
-                surface.SetDrawColor(c[1], c[2], c[3], ra * (ci == 2 and 1 or 0.6))
-                for k2 = 0, segs - 1 do
-                    local a1, a2 = k2 / segs * math.pi * 2, (k2 + 1) / segs * math.pi * 2
-                    for th = 0, (i == 0 and ci == 2 and 2 or 0) do
-                        surface.DrawLine(ox + math.cos(a1) * (rr - th), oy + math.sin(a1) * (rr - th), ox + math.cos(a2) * (rr - th), oy + math.sin(a2) * (rr - th))
-                    end
-                end
-            end
-        end
-    end
-    cam.PopModelMatrix()
-
-    -- flash, then burn down to black
-    local flash = math.max(0, 1 - blast / 0.35)
-    if flash > 0 then
-        surface.SetDrawColor(255, 255, 255, 255 * flash * flash)
-        surface.DrawRect(0, 0, w, h)
-    end
-    -- a red after-image of the flash
-    local red = math.Clamp((blast - 0.12) / 0.1, 0, 1) * math.max(0, 1 - (blast - 0.22) / 0.6)
-    if red > 0 then
-        surface.SetDrawColor(180, 10, 10, 90 * red)
-        surface.DrawRect(0, 0, w, h)
-    end
-    local dark = math.Clamp((blast - 1.2) / 0.8, 0, 1)
-    surface.SetDrawColor(0, 0, 0, 255 * dark)
     surface.DrawRect(0, 0, w, h)
-    -- once it's burned out to black: the quiet "disconnecting", then we're gone
-    if dark > 0.6 then
-        local a = math.Clamp((dark - 0.6) / 0.3, 0, 1) * math.Clamp((EXPLODE_TOTAL - age) / 0.3, 0, 1)
-        draw.SimpleText("disconnecting", "FracMM_Splash", w / 2, h / 2, Color(160, 160, 160, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    end    DisableClipping(old)
-end
+    local flash = math.Clamp(age / FLASH_IN, 0, 1) * (1 - Smooth((age - FLASH_IN) / FLASH_OUT))
+    if flash > 0.003 then
+        surface.SetDrawColor(255, 255, 255, 255 * flash)
+        surface.DrawRect(0, 0, w, h)
+    end
 
+    -- the quiet "disconnecting", then we're gone
+    local textAt = FLASH_IN + FLASH_OUT * 0.6
+    local ta = math.Clamp((age - textAt) / 0.4, 0, 1) * math.Clamp((IMPLODE_TOTAL - age) / 0.3, 0, 1)
+    if ta > 0 then
+        draw.SimpleText("disconnecting", "FracMM_Splash", w / 2, h / 2, Color(160, 160, 160, 200 * ta), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    end
+    DisableClipping(old)
+end
 ---------------------------------------------------------------------------
 -- Main Menu: the words fall away and the screen goes black while the logo
 -- flies into the middle and lands. A crack runs out from its centre across the

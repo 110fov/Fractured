@@ -162,8 +162,20 @@ net.Receive("ZB_RockTheVote_vote", function(len, ply)
 
     votes[map] = (votes[map] or 0) + playerVoteWeight[playerIdx]
 
+    -- who picked what, after the totals (older clients just ignore it)
+    local list = {}
+    for idx, m in pairs(playervote) do
+        local p = Entity(idx)
+        if IsValid(p) and p:IsPlayer() then list[#list + 1] = { p, m } end
+    end
+    local count = math.min(#list, 255)
     net.Start("ZB_RockTheVote_voteCLreg")
         net.WriteTable(votes)
+        net.WriteUInt(count, 8)
+        for i = 1, count do
+            net.WriteEntity(list[i][1])
+            net.WriteString(list[i][2])
+        end
     net.Broadcast()
 end)
 

@@ -195,6 +195,7 @@ local function ModeTitle()
 end
 
 local lastRound
+local staleRole -- the role you had last round; it is only shown once a new one arrives
 hook.Add("PostDrawHUD", "FracRoundIntro", function()
 	local t = IntroTime()
 	if not t or Skipped() then return end
@@ -202,6 +203,7 @@ hook.Add("PostDrawHUD", "FracRoundIntro", function()
 	if lastRound ~= IntroStart() then
 		lastRound = IntroStart()
 		last = { lines = {} }
+		staleRole = IsValid(LocalPlayer()) and LocalPlayer().role or nil
 	end
 	local sw, sh = ScrW(), ScrH()
 	local lply = LocalPlayer()
@@ -227,7 +229,7 @@ hook.Add("PostDrawHUD", "FracRoundIntro", function()
 
 	local role = last.role
 	-- modes that hand out roles as a table (co-op, insurgency, ...)
-	if not role and IsValid(lply) and istable(lply.role) and isstring(lply.role.name) and lply.role.name ~= "" then
+	if not role and IsValid(lply) and istable(lply.role) and lply.role ~= staleRole and isstring(lply.role.name) and lply.role.name ~= "" then
 		role = lply.role.name
 		last.roleCol = IsColor(lply.role.color) and lply.role.color or last.roleCol
 	end

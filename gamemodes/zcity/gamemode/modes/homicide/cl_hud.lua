@@ -240,46 +240,61 @@ local traitor_panel = {
 }
 
 
+-- avatars are painted by hand inside the panel, so they sit in its draw order
+-- (over the weapon wheel's blur too) instead of floating as their own panels
 local function CreateAvatarPanel(steamid)
     if not steamid or steamid == "" then return nil end
-    
-    if traitor_panel.assistant_avatars[steamid] and IsValid(traitor_panel.assistant_avatars[steamid]) then
-        return traitor_panel.assistant_avatars[steamid]
-    end
-    
-
-    local avatar = vgui.Create("AvatarImage")
-    avatar:SetSize(traitor_panel.avatar_size, traitor_panel.avatar_size)
-    avatar:SetVisible(false) 
-    
+    local av = traitor_panel.assistant_avatars[steamid]
+    if IsValid(av) then return av end
+    av = vgui.Create("AvatarImage")
+    av:SetSize(traitor_panel.avatar_size, traitor_panel.avatar_size)
+    av:SetPaintedManually(true)
+    av:SetMouseInputEnabled(false)
     local ply = player.GetBySteamID(steamid)
-    if IsValid(ply) then
-        avatar:SetPlayer(ply, traitor_panel.avatar_size)
-    end
-    
-    traitor_panel.assistant_avatars[steamid] = avatar
-    return avatar
+    if IsValid(ply) then av:SetPlayer(ply, 64) end
+    traitor_panel.assistant_avatars[steamid] = av
+    return av
 end
 
+-- F4 pins the traitor panels open; otherwise they show while the wheel is open.
+-- Shared with other modes' traitor panels (Framed's targets).
+hg.FracTraitorPinned = hg.FracTraitorPinned or false
+hg.FracTraitorPanelOwners = hg.FracTraitorPanelOwners or {}
+
+-- more than one traitor: you either help someone or have someone helping you
+local function TraitorPanelApplies(ply)
+    if not IsValid(ply) or not ply.isTraitor or not ply:Alive() then return false end
+    if MODE.Type == "confusion" then return false end
+    if not ply.MainTraitor then return true end
+    for _, info in ipairs(MODE.TraitorsLocal or {}) do
+        if info and info[2] and not (ply.CurAppearance and info[2] == ply.CurAppearance.AName) then return true end
+    end
+    return false
+end
+hg.FracTraitorPanelOwners.homicide = function() return TraitorPanelApplies(LocalPlayer()) end
+
+local function AnyTraitorPanel()
+    for _, fn in pairs(hg.FracTraitorPanelOwners) do
+        local ok, yes = pcall(fn)
+        if ok and yes then return true end
+    end
+    return false
+end
 
 hook.Add("PlayerButtonDown", "TraitorPanelToggle", function(ply, btn)
     if ply ~= LocalPlayer() or btn ~= KEY_F4 then return end
-    if not LocalPlayer().isTraitor then return end 
-    
-
-    local current_time = CurTime()
-    if current_time - traitor_panel.last_toggle_time < traitor_panel.toggle_cooldown then
-        return
-    end
-    
-    traitor_panel.last_toggle_time = current_time
-    traitor_panel.visible = not traitor_panel.visible
-    surface.PlaySound(traitor_panel.visible and "buttons/button14.wav" or "buttons/lightswitch2.wav")
+    if not AnyTraitorPanel() then return end
+    local now = CurTime()
+    if now - traitor_panel.last_toggle_time < traitor_panel.toggle_cooldown then return end
+    traitor_panel.last_toggle_time = now
+    hg.FracTraitorPinned = not hg.FracTraitorPinned
+    surface.PlaySound(hg.FracTraitorPinned and "buttons/button14.wav" or "buttons/lightswitch2.wav")
 end)
 
-
-
-
+-- pinned or the wheel is open
+function hg.FracTraitorPanelShown()
+    return hg.FracTraitorPinned or (hg.FracWheelOpen and hg.FracWheelOpen()) or false
+end
 net.Receive("HMCD_UpdateTraitorAssistants", function()
     local count = net.ReadUInt(8)
     MODE.TraitorsLocal = {}
@@ -303,54 +318,25 @@ net.Receive("HMCD_TraitorDeathState", function()
     end
 end)
 
-hook.Add("HUDPaint", "DrawTraitorPanel", function()
+-- slide in / out; updated once a frame, drawn from HUDPaint or over the wheel
+hook.Add("Think", "FracTraitorPanelSlide", function()
     local ply = LocalPlayer()
-    if MODE.Type == "confusion" then
-        -- Confusion: no traitor panel - the traitor stays hidden until the
-        -- round-end reveal.
-        traitor_panel.visible = false
-
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
-            end
-        end
-
-        return
-    end
-    if not ply.isTraitor or not ply:Alive() then 
-        traitor_panel.visible = false 
-        traitor_panel.wasTraitor = false
-        
-       
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
-            end
-        end
-        
-        return 
-    end
-
-
-    -- open by itself whenever you become a traitor; F4 hides / shows it
     local W = TU(330)
     traitor_panel.width = W
-    if not traitor_panel.wasTraitor then
-        traitor_panel.wasTraitor = true
-        traitor_panel.visible = true
-        traitor_panel.smooth_toggle = W + TU(60)
+    local off = W + TU(60)
+    if not TraitorPanelApplies(ply) then
+        traitor_panel.smooth_toggle = off
+        return
     end
-    local target = traitor_panel.visible and 0 or W + TU(60)
-    traitor_panel.smooth_toggle = Lerp(math.min(1, FrameTime() * 9), traitor_panel.smooth_toggle, target)
+    local target = hg.FracTraitorPanelShown() and 0 or off
+    traitor_panel.smooth_toggle = Lerp(math.min(1, FrameTime() * 12), traitor_panel.smooth_toggle or off, target)
+end)
 
-    local function HideAvatars()
-        for _, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then avatar:SetVisible(false) end
-        end
-    end
-    HideAvatars()
-    if traitor_panel.smooth_toggle > W + TU(50) then return end
+local function DrawTraitorPanel()
+    local ply = LocalPlayer()
+    if not TraitorPanelApplies(ply) then return end
+    local W = traitor_panel.width
+    if (traitor_panel.smooth_toggle or W) > W + TU(50) then return end
 
     local is_main = ply.MainTraitor
 
@@ -411,7 +397,7 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
     local cy = y + pad
     -- heading
     draw.SimpleText(is_main and "THE ONE WHO PLANS IT" or "THE ONE WHO HELPS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-    draw.SimpleText("F4 TO HIDE", "FracTP_Cap", x + W - pad, cy, Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+    draw.SimpleText(hg.FracTraitorPinned and "F4 TO HIDE" or "F4 TO PIN", "FracTP_Cap", x + W - pad, cy, Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
     cy = cy + capH + TU(2)
     draw.SimpleText(is_main and "Main Traitor" or "Traitor's Assistant", "FracTP_Title", tx, cy, Color(245, 245, 245), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
     cy = cy + titleH + TU(14)
@@ -435,7 +421,7 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
         draw.SimpleText("YOUR ASSISTANTS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
         cy = cy + capH + TU(10)
         if #rows == 0 then
-            draw.SimpleText("you work alone", "FracTP_Name", tx, cy + rowH / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            draw.SimpleText("all of them are gone", "FracTP_Name", tx, cy + rowH / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
         for _, r in ipairs(rows) do
             local a = r.alpha
@@ -445,11 +431,13 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
             local avPly = r.steamID ~= "" and player.GetBySteamID(r.steamID)
             if IsValid(avPly) then
                 local avatar = CreateAvatarPanel(r.steamID)
-                if avatar then
+                if IsValid(avatar) then
                     avatar:SetPos(tx, ay)
                     avatar:SetSize(as, as)
-                    avatar:SetAlpha(a)
-                    avatar:SetVisible(true)
+                    local oldMul = surface.GetAlphaMultiplier()
+                    surface.SetAlphaMultiplier(oldMul * a / 255)
+                    avatar:PaintManual()
+                    surface.SetAlphaMultiplier(oldMul)
                 end
             end
             surface.SetDrawColor(255, 255, 255, 50 * a / 255)
@@ -473,19 +461,22 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
             cy = cy + rowH
         end
     end
-end)
+end
 
+-- on the HUD while pinned; over the wheel while it is open (the wheel blurs
+-- everything drawn before it, HUD included)
+hook.Add("HUDPaint", "DrawTraitorPanel", function()
+    if hg.FracWheelOpen and hg.FracWheelOpen() then return end
+    DrawTraitorPanel()
+end)
+hook.Add("FracRadialOverlay", "DrawTraitorPanel", function()
+    DrawTraitorPanel()
+end)
 hook.Add("PostPlayerDeath", "ClearTraitorPanel", function(ply)
     if ply == LocalPlayer() then
         traitor_panel.dead_anim = {}
-        traitor_panel.smooth_toggle = 0
-        traitor_panel.visible = false
-        
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
-            end
-        end
+        traitor_panel.smooth_toggle = traitor_panel.width + TU(60)
+        hg.FracTraitorPinned = false
     end
 end)
 

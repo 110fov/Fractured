@@ -824,6 +824,8 @@ local function CreateRadialMenu(options_arg, bAutoClose)
 				draw.SimpleText(string.upper(role), "FracRad_Role", cx, ty + RSY(56), Color(175, 175, 175, 255 * open), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			end
 		end
+		-- side panels that belong with the wheel (traitor info), drawn crisp over its blur
+		hook.Run("FracRadialOverlay", open)
 	end
 end
 
@@ -866,6 +868,10 @@ local function PressRadialMenu(mouseClick)
 end
 
 hg.CreateRadialMenu = CreateRadialMenu
+-- the wheel is open (and not on its way out)
+function hg.FracWheelOpen()
+	return IsValid(MENUPANELHUYHUY) and not MENUPANELHUYHUY.closeT
+end
 hg.PressRadialMenu = PressRadialMenu
 
 local firstTime = true

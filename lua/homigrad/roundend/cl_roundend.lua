@@ -452,7 +452,22 @@ end)
 -- a card, drawn centred on 0, 0 (call inside a pushed matrix)
 ---------------------------------------------------------------------------
 local REBlurMat = Material("pp/blurscreen")
-local RELightMat = Material("gui/center_gradient")
+-- a soft round light: stacked faint ellipses, each one step brighter in the
+-- middle (gui/center_gradient has hard square edges that showed as bands)
+local function SoftLight(cx, cy, rx, ry, peak)
+	draw.NoTexture()
+	local layers = math.max(1, math.floor(peak))
+	surface.SetDrawColor(255, 255, 255, 1)
+	for k = layers, 1, -1 do
+		local f = (k / layers) ^ 0.75
+		local p = {}
+		for s = 0, 63 do
+			local an = s / 64 * math.pi * 2
+			p[#p + 1] = { x = cx + math.cos(an) * rx * f, y = cy + math.sin(an) * ry * f }
+		end
+		surface.DrawPoly(p)
+	end
+end
 local REGradL = Material("vgui/gradient-l")
 
 -- broken glass across the screen: a few impacts, long nearly straight cracks
@@ -1715,12 +1730,8 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 			Marquee(word, h * 0.6, 1.65, U(38), 9)
 		end
 		-- a soft light where your card sits
-		surface.SetMaterial(RELightMat)
-		surface.SetDrawColor(255, 255, 255, 16)
-		surface.DrawTexturedRect(bigX - U(650), bigY - U(600), U(1300), U(1200))
-		surface.SetDrawColor(255, 255, 255, 8)
-		surface.DrawTexturedRect(rightX - U(700), U(120) - U(400), U(1400), U(800))
-		draw.NoTexture()
+		SoftLight(bigX, bigY, U(700), U(620), 16)
+		SoftLight(rightX, U(120), U(760), U(440), 8)
 
 		-- thin frame with corner ticks
 		local m, tick = U(22), U(26)

@@ -69,7 +69,18 @@ function MODE:CheckAlivePlayers()
 end
 
 function MODE:ShouldRoundEnd()
-	return (#zb:CheckAlive(true) <= 1)
+	-- nobody can swing during the 20s countdown, so nothing can be decided yet
+	if (zb.ROUND_START or 0) + 20 > CurTime() then return false end
+	local alive = zb:CheckAlive(true)
+	if #alive <= 1 and (zb.ROUND_START or 0) + 40 > CurTime() then
+		-- ended right after the countdown: say why in the server console
+		local who = {}
+		for _, ply in player.Iterator() do
+			who[#who + 1] = ply:Nick() .. (ply:Alive() and ((ply.organism and ply.organism.incapacitated) and " (incapacitated)" or " (alive)") or " (dead)")
+		end
+		print("[dm_melee] round over early, still fighting: " .. #alive .. "  |  " .. table.concat(who, ", "))
+	end
+	return #alive <= 1
 end
 
 -- Для понимания Все идет относительно позиции таблицы...
@@ -337,6 +348,7 @@ end
 hook.Add("Player Think","bober_melee",function(ply)
 	local rnd = CurrentRound()
 	if not rnd or rnd.name != "dm_melee" then return end
+	if zb.ROUND_STATE ~= 1 then return end
 	if (zb.ROUND_START or CurTime()) + 20 > CurTime() then return end
 	
 	local pos = zonepoint
