@@ -905,6 +905,239 @@ if CLIENT then
     concommand.Add("neckslash_reset", function() ForwardNeck("reset", {}) end)
     concommand.Add("neckslash_axes", function() ForwardNeck("axes", {}) end)
 
+    -- ---------- standing neck hold ----------
+    -- While the victim staggers on their feet (ZC_NeckStagger) the left hand is
+    -- held over the throat. The server version of this (HoldNeckStanding) was
+    -- never called: the server cannot read a player's animated arm (no
+    -- SetupBones there), so the hold is posed here, once per frame, on the
+    -- animated model. Kept in one table so the file stays under Lua's local limit.
+    do
+        local NH = {
+            start = setmetatable({}, { __mode = "k" }),
+            frame = setmetatable({}, { __mode = "k" }),
+            names = { "UpperArm", "Forearm", "Hand" },
+        }
+        function NH.Bones(ply)
+            local b = {}
+            for i, name in ipairs(NH.names) do
+                b[i] = ply:LookupBone("ValveBiped.Bip01_L_" .. name)
+                if not b[i] then return end
+            end
+            return b
+        end
+        function NH.Zero(ply, b)
+            for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end
+        end
+        function NH.Aim(angCur, dir)
+            local f = angCur:Forward()
+            local axis = f:Cross(dir)
+            if axis:LengthSqr() < 1e-6 then return angCur end
+            axis:Normalize()
+            local a = math.acos(math.Clamp(f:Dot(dir), -1, 1))
+            local u = angCur:Up()
+            local c, s = math.cos(a), math.sin(a)
+            u = u * c + axis:Cross(u) * s + axis * (axis:Dot(u) * (1 - c))
+            return dir:AngleEx(u)
+        end
+        function NH.Delta(cur, des)
+            local _, d = WorldToLocal(vector_origin, des, vector_origin, cur)
+            return d
+        end
+        function NH.Rot(ang)
+            local m = Matrix()
+            m:SetAngles(ang)
+            return m
+        end
+        function NH.Pose(ply, now)
+            local b = NH.Bones(ply)
+            if not b then return end
+            NH.Zero(ply, b)
+            ply:InvalidateBoneCache()
+            ply:SetupBones()
+            local m1, m2, m3 = ply:GetBoneMatrix(b[1]), ply:GetBoneMatrix(b[2]), ply:GetBoneMatrix(b[3])
+            local nb = ply:LookupBone(CFG.NECK_BONE)
+            local mn = nb and ply:GetBoneMatrix(nb)
+            if not (m1 and m2 and m3 and mn) then return end
+
+            local w = Smooth(((now - (NH.start[ply] or now)) - 0.15) / 0.5)
+            if w <= 0 then return end
+
+            local neck = mn:GetTranslation()
+            local ang = ply:GetAngles()
+            local fwd = Vector(ang:Forward().x, ang:Forward().y, 0)
+            if fwd:LengthSqr() < 0.01 then fwd = Vector(1, 0, 0) end
+            fwd:Normalize()
+            local right = Vector(ang:Right().x, ang:Right().y, 0)
+            if right:LengthSqr() < 0.01 then right = Vector(0, 1, 0) end
+            right:Normalize()
+            local tremble = Vector(math.sin(now * 8.3), math.cos(now * 7.1), math.sin(now * 9.7)) * 0.25
+            local target = neck + fwd * 4.5 - right * 1.5 + tremble
+
+            -- two-bone IK, elbow down and out to the left
+            local S, E0, W0 = m1:GetTranslation(), m2:GetTranslation(), m3:GetTranslation()
+            local L1, L2 = (E0 - S):Length(), (W0 - E0):Length()
+            if L1 < 1 or L2 < 1 then return end
+            local T = LerpVector(w, W0, target)
+            local to = T - S
+            local d = to:Length()
+            local maxReach = (L1 + L2) * 0.98
+            if d > maxReach then to = to:GetNormalized() * maxReach d = maxReach T = S + to end
+            if d < 1 then return end
+            local dir = to / d
+            local pole = right * -0.8 + Vector(0, 0, -1)
+            local pp = pole - dir * pole:Dot(dir)
+            if pp:LengthSqr() < 0.0001 then pp = Vector(0, 0, -1) end
+            pp:Normalize()
+            local a = (L1 * L1 - L2 * L2 + d * d) / (2 * d)
+            local h = math.sqrt(math.max(L1 * L1 - a * a, 0))
+            local E = LerpVector(w, E0, S + dir * a + pp * h)
+
+            local Ru = m1:GetAngles()
+            local Ud = NH.Aim(Ru, (E - S):GetNormalized())
+            ply:ManipulateBoneAngles(b[1], NH.Delta(Ru, Ud))
+            local Pu = NH.Rot(Ud) * NH.Rot(Ru):GetInverse()
+            local Rf = (Pu * NH.Rot(m2:GetAngles())):GetAngles()
+            local Fd = NH.Aim(Rf, (T - E):GetNormalized())
+            ply:ManipulateBoneAngles(b[2], NH.Delta(Rf, Fd))
+            local Pf = NH.Rot(Fd) * NH.Rot(Rf):GetInverse()
+            local Rh = (Pf * Pu * NH.Rot(m3:GetAngles())):GetAngles()
+            local hd = LerpVector(w, Rh:Forward(), (neck - target):GetNormalized()):GetNormalized()
+            ply:ManipulateBoneAngles(b[3], NH.Delta(Rh, NH.Aim(Rh, hd)))
+            ply:InvalidateBoneCache()
+        end
+        hook.Add("PrePlayerDraw", "ZC_NeckHoldStanding", function(ply)
+            local on = ply:GetNWBool("ZC_NeckStagger", false) and ply:Alive()
+            if not on then
+                if NH.start[ply] then
+                    NH.start[ply] = nil
+                    local b = NH.Bones(ply)
+                    if b then NH.Zero(ply, b) ply:InvalidateBoneCache() end
+                end
+                return
+            end
+            local f = FrameNumber()
+            if NH.frame[ply] == f then return end -- once per frame (shadows, mirrors)
+            NH.frame[ply] = f
+            local now = CurTime()
+            NH.start[ply] = NH.start[ply] or now
+            pcall(NH.Pose, ply, now)
+        end)
+    end
+
+    -- ---------- the cut on the throat ----------
+    -- A slit throat (ZC_NeckSlitAt, set by the server on any sharp neck cut)
+    -- gets a wound painted across the front of the neck: a short line of
+    -- blood decals with a run below it. Model decals stay on the body they are
+    -- painted on, so the player, their fake ragdoll and their corpse each get
+    -- their own once. z_blood has a VertexLitGeneric $modelmaterial, so it is
+    -- safe on the model decal path (like the burn decals); the decal guard
+    -- blocks blood DecalEx on bodies, so the saved engine function is used.
+    do
+        local ND = {
+            done = setmetatable({}, { __mode = "k" }), -- body -> slit time painted
+            mats = {},
+        }
+        function ND.Mat()
+            local path = "decals/z_blood" .. math.random(1, 10)
+            local m = ND.mats[path]
+            if m == nil then
+                m = Material(path)
+                if not m or m:IsError() then m = false end
+                ND.mats[path] = m
+            end
+            return m or nil
+        end
+        function ND.Stamp(body, at, d, size)
+            local decalEx = util.HG_RawDecalEx or util.DecalEx
+            local mat = ND.Mat()
+            if not (decalEx and mat) then return false end
+            local tr = util.TraceLine({
+                start = at + d * 10,
+                endpos = at - d * 6,
+                mask = MASK_SHOT,
+                ignoreworld = true,
+                filter = function(e) return e == body end,
+            })
+            if not tr.Hit or tr.Entity ~= body then return false end
+            decalEx(mat, body, tr.HitPos + tr.HitNormal, tr.HitNormal, Color(150, 20, 20, 255), size, size * 0.6)
+            return true
+        end
+        function ND.Paint(body)
+            local pos, face = NeckFront(body)
+            if not pos then return false end
+            local nb = body:LookupBone(CFG.NECK_BONE)
+            local hb = body:LookupBone("ValveBiped.Bip01_Head1")
+            local neck = nb and body:GetBonePosition(nb)
+            local head = hb and body:GetBonePosition(hb)
+            local axis = (neck and head and head:DistToSqr(neck) > 0.25) and (head - neck):GetNormalized() or Vector(0, 0, 1)
+            local side = axis:Cross(face)
+            if side:LengthSqr() < 0.01 then return false end
+            side:Normalize()
+            -- the cut: three overlapping marks across the throat
+            local hits = 0
+            for _, o in ipairs({ -2.4, 0, 2.4 }) do
+                if ND.Stamp(body, pos - axis * 1.5 + side * o, face, math.Rand(0.32, 0.42)) then hits = hits + 1 end
+            end
+            -- blood run down from it (these lower marks land on the collar /
+            -- shirt, which reads as the blood soaking down from the cut)
+            if hits > 0 then
+                ND.Stamp(body, pos - axis * 4.5 + side * math.Rand(-1, 1), face, math.Rand(0.3, 0.4))
+            end
+            -- the cut itself, on the skin of the throat: Neck1 sits at the base
+            -- of the neck, so the throat is a few units further up the neck
+            -- axis. Smaller marks, traced from just in front of the throat so
+            -- the chin does not catch them.
+            for _, o in ipairs({ -1.8, 0, 1.8 }) do
+                local at = pos + axis * 2.2 + side * o
+                local decalEx = util.HG_RawDecalEx or util.DecalEx
+                local mat = ND.Mat()
+                if decalEx and mat then
+                    local tr = util.TraceLine({
+                        start = at + face * 5 - axis * 1.5,
+                        endpos = at - face * 5 + axis * 0.5,
+                        mask = MASK_SHOT,
+                        ignoreworld = true,
+                        filter = function(e) return e == body end,
+                    })
+                    if tr.Hit and tr.Entity == body then
+                        local s = math.Rand(0.2, 0.26)
+                        decalEx(mat, body, tr.HitPos + tr.HitNormal, tr.HitNormal, Color(140, 15, 15, 255), s, s * 0.5)
+                        hits = hits + 1
+                    end
+                end
+            end
+            return hits > 0 -- nothing landed (body not set up yet): try again next check
+        end
+        function ND.Bodies(ply)
+            local list = {}
+            local fake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
+            if IsValid(fake) then list[#list + 1] = fake
+            elseif ply:Alive() then list[#list + 1] = ply end
+            local corpse = ply:GetNWEntity("RagdollDeath")
+            if IsValid(corpse) and corpse ~= fake then list[#list + 1] = corpse end
+            return list
+        end
+        timer.Create("ZC_NeckSlitDecal", 0.25, 0, function()
+            for _, ply in player.Iterator() do
+                local at = ply:GetNWFloat("ZC_NeckSlitAt", 0)
+                if at <= 0 then
+                    -- respawned: wash the old cut off the player model
+                    if ND.done[ply] then
+                        ND.done[ply] = nil
+                        ply:RemoveAllDecals()
+                    end
+                else
+                    for _, body in ipairs(ND.Bodies(ply)) do
+                        if ND.done[body] ~= at and not body:IsDormant() then
+                            local ok, painted = pcall(ND.Paint, body)
+                            if ok and painted then ND.done[body] = at end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
     return
 end
 
@@ -2772,8 +3005,12 @@ end
 -- Large cuts keep exactly the old bicycle/leg behaviour. Small cuts get the
 -- dedicated slow pedal. Everything in between picks one of these and commits
 -- to it, so the body has a readable "kind" of dying instead of a blur.
+-- Every one of these holds the neck and kicks. "swim" (no floor damping, a
+-- hand dragging the floor) slid the body across the map, "seizure" threw it
+-- around with no damping at all, and "arch"/"curl" lay still: they are no
+-- longer picked for an ordinary cut (the code for them stays).
 local POSTURES = {
-    "pedal", "curl", "seizure", "swim", "backclutch", "arch", "clutch",
+    "pedal", "pedal", "pedal", "backclutch", "clutch",
 }
 
 local function ApplyPosture(st, name)
@@ -2784,7 +3021,8 @@ local function ApplyPosture(st, name)
     st.archPosture = (name == "arch")
     st.clutchPosture = (name == "clutch")
     st.seizurePosture = (name == "seizure")
-    st.legsActive = (name == "pedal" or name == "swim" or name == "seizure")
+    st.legsActive = (name == "pedal" or name == "swim" or name == "seizure"
+        or name == "backclutch" or name == "clutch")
     st.postureStart = CurTime()
     if st.swimPosture then
         st.swimClutch = math.random(2)   -- one hand stays on the neck
@@ -2932,22 +3170,23 @@ local function DoFall(ply, bullet, sev)
         st.legsActive = false
     else
         local r = math.random()
+        -- A melee throat cut always ends in the same fight on the floor: both
+        -- hands clamped on the neck while the legs kick. (The old dice left
+        -- most cuts lying with still legs.) Small cuts kick weaker and slower
+        -- (their profile's kickRate) and keep their slow side-to-side rolls.
         if bullet then
             st.legsActive = r < CFG.PEDAL_BULLET
         elseif sev <= CFG.PEDAL_SMALL_MAX then
-            st.legsActive = false
-            st.gentle = true          -- small cut: slow rolls, no kicking
-        elseif sev <= CFG.PEDAL_MID_MAX then
-            st.legsActive = r < CFG.PEDAL_MID
-        elseif sev >= CFG.PEDAL_LARGE_MIN then
-            st.legsActive = true     -- large cut: frantic cycling every time
+            st.legsActive = true
+            st.gentle = true          -- small cut: slow rolls, gentle kicking
         else
-            st.legsActive = r < CFG.PEDAL_BIG
+            st.legsActive = true
         end
     end
 
     st.hedgehog = math.random() < st.profile.hedgehogChance
-    if sev >= CFG.PEDAL_LARGE_MIN and not bullet then st.hedgehog = false end
+    -- a melee cut never lies curled and still: it holds the neck and kicks
+    if not bullet then st.hedgehog = false end
     if st.hedgehog then st.legsActive = false end
     -- variation: some large-cut victims pump their legs down toward the floor
     st.pedalDown = st.profile.bicycle and math.random() < CFG.PEDAL_DOWN_CHANCE
@@ -3568,7 +3807,8 @@ local function Tick(ply)
         local since = now - st.otrubSince
 
         if since < CFG.WIGGLE_TIME then
-            PressSim(st, up, fwd, now, CFG.WIGGLE_FORCE)
+            -- turn a little, never push the body across the floor
+            PressSim(st, up, fwd, now, CFG.WIGGLE_FORCE, 0.2)
         else
             -- limp: come to a halt and STAY down
             if since < CFG.WIGGLE_TIME + CFG.HALT_TIME then
@@ -3670,10 +3910,10 @@ local function Tick(ply)
 
     -- cycling is gated by the pedalling dice, but a turn-kick opens it briefly.
     -- Small cuts never use the reflexive kick; they get the slow pedal below.
+    -- (lying on the back / clutching still kicks: hands on the neck, legs going)
     local legsGo = (st.legsActive or now < (st.turnKickUntil or 0))
         and not st.hedgehog and not st.smallCalm and not st.smallPedal
-        and not st.crawl and not st.archPosture and not st.backPosture
-        and not st.clutchPosture and not st.swimPosture
+        and not st.crawl and not st.archPosture and not st.swimPosture
 
     -- hand catch (sometimes they catch themselves)
     local weights = { 1, 1 }
@@ -4353,6 +4593,9 @@ local function ArteryRoll(ply)
         DebugPrint(ply, "[neckslash] dice skipped: " .. tostring(hit and hit.class) .. " is not sharp")
         return
     end
+    -- the throat is cut open whatever the artery dice say: clients paint the
+    -- wound on the neck (and on every body the player becomes until respawn)
+    ply:SetNWFloat("ZC_NeckSlitAt", CurTime())
     local has = ArteryCut(org)
 
     -- suicide: small weapons may miss the vital point (25% hit chance)
@@ -4479,6 +4722,7 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
         music = #VICTIM_MUSIC > 0 and VICTIM_MUSIC[math.random(#VICTIM_MUSIC)] or CFG.MUSIC_FILE,
     }
     local st = ply.ZC_Neck
+    if (ply:GetNWFloat("ZC_NeckSlitAt", 0)) <= 0 then ply:SetNWFloat("ZC_NeckSlitAt", now) end
     -- The cut takes the body over immediately: no brain posture or seizure may
     -- start (or keep running) between this line and the first tick.
     ClaimNeckPriority(ply, st)
@@ -4807,6 +5051,9 @@ hook.Add("PlayerSpawn", "ZC_NeckReset", function(ply)
     -- active neck cut. Real respawn/death paths still clear the state.
     if OverrideSpawn or (IsValid(ply) and ply.hg_fake_exiting) then return end
     Clear(ply)
+    -- a real respawn: the throat wound decal goes (Clear also runs on death,
+    -- where the corpse must keep it, so it is reset only here)
+    if IsValid(ply) then ply:SetNWFloat("ZC_NeckSlitAt", 0) end
 end)
 hook.Add("PostPlayerDeath", "ZC_NeckReset", Clear)
 hook.Add("PlayerDeath", "ZC_NeckReset", Clear)        -- first argument is the victim

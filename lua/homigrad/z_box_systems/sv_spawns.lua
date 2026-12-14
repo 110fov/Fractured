@@ -193,7 +193,6 @@ local Weapons = {
     "weapon_akm",
     "weapon_saiga12",
     "weapon_svd",
-    "weapon_sks",
     "weapon_ak74",
     "weapon_ak74u"
 }

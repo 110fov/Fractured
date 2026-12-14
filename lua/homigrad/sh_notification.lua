@@ -332,7 +332,18 @@ if CLIENT then
 
 	print("[thoughts] death thoughts use the base notification renderer v2")
 
+	-- any menu open: the pause menu or one of its screens (they play menu
+	-- music), the round-end cards, or the game's own menu
+	local function MenuOpen()
+		if gui.IsGameUIVisible() then return true end
+		if IsValid(MainMenu) or IsValid(hg.FracRoundEndPanel) then return true end
+		local M = hg.settingsUI and hg.settingsUI.Music
+		return M and M.current ~= nil or false
+	end
+
 	local function NotificationsDraw()
+		-- no thoughts on screen while a menu is open
+		if MenuOpen() then return end
 		time_spent = CurTime()
 		lply = LocalPlayer()
 		local org = lply.new_organism or lply.organism

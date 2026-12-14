@@ -266,8 +266,17 @@ hook.Add("Think", "Fake", function()
 		if hook_Run("CanControlFake",ply,ragdoll) ~= nil then
 			ply.lastFake = 0
 			ply:SetNetVar("lastFake",0)
-			if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
-			if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "control blocked by a CanControlFake hook (stun, neck/leg artery, euphoria, choke...)") end
+			-- a brief stun only pauses the wound clutch (the grip stays on);
+			-- anything else that takes control away resets it
+			local org = ply.organism
+			local stunLeft = org and (org.stun or 0) - CurTime() or 0
+			if stunLeft > 0 and stunLeft <= 1.5 and hg.PauseWoundClutch then
+				hg.PauseWoundClutch(ragdoll)
+				if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "short stun: grip paused, not released") end
+			else
+				if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
+				if hg.WoundClutchDebug then hg.WoundClutchDebug(ply, "control blocked by a CanControlFake hook (stun, neck/leg artery, euphoria, choke...)") end
+			end
 			continue
 		end
 

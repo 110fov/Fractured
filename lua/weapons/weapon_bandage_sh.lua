@@ -1631,7 +1631,22 @@ if CLIENT then
 	hook.Add("OnScreenSizeChanged", "FracBandage_Fonts", BandFonts)
 
 	local gradMat = Material("vgui/gradient-d")
-	local glowMat = Material("gui/center_gradient")
+
+	-- soft round light (stacked discs; the gradient texture is square)
+	local function SoftGlow(x, y, r, a, cr, cg, cb)
+		draw.NoTexture()
+		local steps = 12
+		for i = steps, 1, -1 do
+			local rr = r * i / steps
+			local poly = {}
+			for s = 0, 31 do
+				local ang = s / 32 * math.pi * 2
+				poly[#poly + 1] = { x = x + math.cos(ang) * rr, y = y + math.sin(ang) * rr }
+			end
+			surface.SetDrawColor(cr or 255, cg or 255, cb or 255, a / steps)
+			surface.DrawPoly(poly)
+		end
+	end
 
 	-- a ring segment between radii r1 < r2, angles in degrees (clockwise on screen)
 	local function Ring(cx, cy, r1, r2, a0, a1, segStep)
@@ -1693,9 +1708,7 @@ if CLIENT then
 		surface.SetDrawColor(0, 0, 0, 170 * intro)
 		surface.DrawTexturedRect(0, H * 0.55, W, H * 0.45)
 		surface.DrawTexturedRectRotated(W / 2, H * 0.225, W, H * 0.45, 180)
-		surface.SetMaterial(glowMat)
-		surface.SetDrawColor(255, 240, 225, 18 * intro)
-		surface.DrawTexturedRect(cx - size * 2.4, cy - size * 2.4, size * 4.8, size * 4.8)
+		SoftGlow(cx, cy, size * 2.2, 40 * intro, 255, 240, 225)
 
 		-- the limb
 		surface.SetDrawColor(255, 255, 255, 255 * intro)
@@ -1758,9 +1771,7 @@ if CLIENT then
 		local over = math.sqrt((mx - rx) ^ 2 + (my - ry) ^ 2) <= size * 0.45
 		self.MinigameGlow = Lerp(math.min(FrameTime() * 12, 1), self.MinigameGlow or 0, (self.MinigameDragging and 1) or (over and 0.6) or 0)
 		local rs = size * 0.45 * (1 + self.MinigameGlow * 0.08)
-		surface.SetMaterial(glowMat)
-		surface.SetDrawColor(255, 255, 255, (40 + 90 * self.MinigameGlow) * intro)
-		surface.DrawTexturedRect(rx - rs * 1.3, ry - rs * 1.3, rs * 2.6, rs * 2.6)
+		SoftGlow(rx, ry, rs * 1.1, (50 + 110 * self.MinigameGlow) * intro)
 		surface.SetMaterial(matRoll)
 		surface.SetDrawColor(0, 0, 0, 120)
 		surface.DrawTexturedRectRotated(rx + 3, ry + 4, rs, rs, self.MinigameRollRot or 0)

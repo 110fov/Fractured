@@ -35,7 +35,6 @@ local SLASHER_GUNS = {
     ["weapon_draco"] = true,
     ["weapon_mp5"] = true,
     ["weapon_mp7"] = true,
-    ["weapon_sks"] = true,
     ["weapon_ar15"] = true,
     ["weapon_vpo136"] = true,
     ["weapon_sr25"] = true,
@@ -252,7 +251,7 @@ function MODE:GiveEquipment()
                     inv["Weapons"]["hg_melee_belt"] = true
                     ply:SetNetVar("Inventory", inv)
 
-                    local derr = ply:Give("weapon_derringer")
+                    local derr = ply:Give("weapon_makarov")
                     if not IsValid(derr) then
                     end
                     local buck = ply:Give("weapon_buck200knife")

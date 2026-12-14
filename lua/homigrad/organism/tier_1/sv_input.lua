@@ -1402,13 +1402,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 					-- a standing player staggers first (sh_knockdown_stagger.lua)
 					if forceRag[2]:Length() > 7000 then
 						if hg.KnockdownStun then
-							hg.KnockdownStun(ply, 0.5, 2, 1)
+							hg.KnockdownStun(ply, 0.5, 2, 0.7)
 						else
 							hg.StunPlayer(ply, 0.5)
 							hg.LightStunPlayer(ply, 2)
 						end
 					elseif hg.KnockdownStun then
-						hg.KnockdownStun(ply, nil, 2, 0.5)
+						hg.KnockdownStun(ply, nil, 2, 0.4)
 					else
 						hg.LightStunPlayer(ply, 2)
 					end

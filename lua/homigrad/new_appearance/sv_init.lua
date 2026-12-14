@@ -137,6 +137,10 @@ function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
         net.Start("OnlyGet_Appearance")
         net.Send(Client)
         WearAppearance(Client,tAppearance)
+        -- remember what this spawn put on, so the client's fresh answer can
+        -- replace it if the cache was stale (see OnlyGet_Appearance below)
+        Client.hgCacheWorn = Client.CurAppearance
+        Client.hgCacheWornAt = CurTime()
         return
     end
 
@@ -176,7 +180,31 @@ net.Receive("OnlyGet_Appearance",function(len,client)
     -- Cache only. Modes may deliberately force a random/disguise appearance
     -- for a classless player (homicide disguised, slasher killer), so applying
     -- the client's normal appearance here would overwrite that disguise.
+    local old = client.CachedAppearance
     client.CachedAppearance = bValid and tAppearance or APmodule.GetRandomAppearance()
+
+    -- The spawn wears the cached copy first and asks the client at the same
+    -- time. If that copy was stale (an old or random one) the player wore the
+    -- wrong look for the whole round. Put the fresh one on, but only if the
+    -- body still wears exactly what that spawn applied: a disguise, a class
+    -- outfit or a mode's own look replaces CurAppearance and is left alone.
+    if bValid and IsValid(client) and client:Alive()
+        and client.hgCacheWorn ~= nil and client.CurAppearance == client.hgCacheWorn
+        and CurTime() - (client.hgCacheWornAt or -100) < 5
+        and not (old and util.TableToJSON(old) == util.TableToJSON(tAppearance))
+        -- classes (police, SWAT...) set their own model/outfit after the
+        -- appearance pass without replacing CurAppearance: never undo those
+        and (not client.PlayerClassName or client.PlayerClassName == "" or client.PlayerClassName == "none")
+        and (function()
+            local w = client.hgCacheWorn
+            local t = w and (APmodule.PlayerModels[1][w.AModel] or APmodule.PlayerModels[2][w.AModel])
+            local mdl = istable(t) and t.mdl or t
+            return isstring(mdl) and mdl == client:GetModel()
+        end)() then
+        client.hgCacheWorn = nil
+        local copy = table.Copy(tAppearance)
+        WearAppearance(client, copy)
+    end
 end)
 
 -- Ask joining players for their saved appearance while they are still loading

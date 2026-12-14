@@ -29,12 +29,29 @@ local cvLog = ConVarExists("hg_woundclutch_log") and GetConVar("hg_woundclutch_l
 local LOG_FILE = "zc_woundclutch_log.txt"
 local LOG_MAX = 400000
 
+-- Lines are buffered and written once a second in one append. Writing (and
+-- stat-ing) the file for every line hit the disk on the game thread several
+-- times per shot, which stuttered the server with many bots.
+local logBuf, logSize = {}, nil
+local function FlushLog()
+	if #logBuf == 0 then return end
+	local chunk = table.concat(logBuf)
+	logBuf = {}
+	if logSize == nil then logSize = file.Size(LOG_FILE, "DATA") or 0 end
+	if logSize + #chunk > LOG_MAX then
+		file.Write(LOG_FILE, "[log restarted: size cap]\n")
+		logSize = 26
+	end
+	file.Append(LOG_FILE, chunk)
+	logSize = logSize + #chunk
+end
+timer.Create("HG_WoundClutchLogFlush", 1, 0, FlushLog)
+hook.Add("ShutDown", "HG_WoundClutchLogFlush", FlushLog)
+
 local function LogLine(line)
 	if not cvLog:GetBool() then return end
-	if (file.Size(LOG_FILE, "DATA") or 0) > LOG_MAX then
-		file.Write(LOG_FILE, "[log restarted: size cap]\n")
-	end
-	file.Append(LOG_FILE, os.date("%H:%M:%S") .. string.format(" %.2f ", CurTime()) .. line .. "\n")
+	logBuf[#logBuf + 1] = os.date("%H:%M:%S") .. string.format(" %.2f ", CurTime()) .. line .. "\n"
+	if #logBuf >= 300 then FlushLog() end
 end
 hg.WoundClutchLog = LogLine
 
@@ -43,7 +60,12 @@ function hg.WoundClutchDebug(ply, msg, force)
 	ply.hgWCLastMsg, ply.hgWCLastMsgT = msg, CurTime() -- for hg_woundclutch_status
 	if not cvDebug:GetBool() and not cvLog:GetBool() then return end
 	local now = CurTime()
-	ply.hgWCDebugT = ply.hgWCDebugT or {}
+	-- (messages carry numbers: empty the throttle table now and then so it
+	-- doesn't grow for the whole session)
+	if not ply.hgWCDebugT or (ply.hgWCDebugReset or 0) < now then
+		ply.hgWCDebugT = {}
+		ply.hgWCDebugReset = now + 30
+	end
 	if not force and ply.hgWCDebugLast == msg and (ply.hgWCDebugT[msg] or 0) > now then return end
 	ply.hgWCDebugT[msg] = now + 2
 	ply.hgWCDebugLast = msg
@@ -55,13 +77,29 @@ local Debug = hg.WoundClutchDebug
 
 LogLine("[woundclutch] module loaded, version " .. hg.WoundClutchVersion)
 
--- who gets ragdolled, and whether the fake control loop is alive
+-- the code that ragdolled them (file:line, newest first), skipping the hook
+-- dispatch layers, so an unexpected instant knockdown names its source
+local function CallerTrace()
+	local out = {}
+	for lvl = 3, 20 do
+		local info = debug.getinfo(lvl, "Sl")
+		if not info then break end
+		local src = info.short_src or "?"
+		if src ~= "[C]" and not src:find("hook.lua", 1, true) and not src:find("hookguard", 1, true) then
+			out[#out + 1] = (src:match("([^/\\]+)$") or src) .. ":" .. tostring(info.currentline or 0)
+			if #out >= 5 then break end
+		end
+	end
+	return table.concat(out, " <- ")
+end
+
+-- who gets ragdolled, by what, and whether the fake control loop is alive
 hook.Add("Fake", "HG_WoundClutchLog", function(ply, rag)
 	if not IsValid(ply) then return end
 	local o = ply.organism
-	LogLine(string.format("[event] %s ragdolled, in fake table=%s, wounds=%d arterial=%d",
+	LogLine(string.format("[event] %s ragdolled, in fake table=%s, wounds=%d arterial=%d, by: %s",
 		ply:Nick(), tostring(hg.ragdollFake and hg.ragdollFake[ply] == rag),
-		#(o and o.wounds or {}), #(o and o.arterialwounds or {})))
+		#(o and o.wounds or {}), #(o and o.arterialwounds or {}), CallerTrace()))
 end)
 
 -- hg_woundclutch_status: type it in the console while ragdolled to see, right
@@ -117,12 +155,14 @@ local HAND_OFFSET = Vector(2, 0, 0) -- palm, in the hand bone's frame
 local DOUBLE_GRAB = 0.4
 local LOOSE_SPEED = 320            -- body speed that tears the grip off
 local REGRAB_SPEED = 140
-local CHECK_EVERY = { 5, 11 }
-local CHECK_CHANCE = 0.4
+local CHECK_EVERY = { 9, 16 }      -- (was 5-11 at 40%: the hands kept lifting)
+local CHECK_CHANCE = 0.2
 local CHECK_TIME = { 0.5, 0.9 }
 
 -- Seconds a fresh body must exist before hands may reach for a wound.
 local CLUTCH_DELAY = 0.8
+-- how often a body that is not holding a wound checks again
+local IDLE_RECHECK = 0.2
 
 local ANGLE_ZERO = Angle(0, 0, 0)
 local vecZero = Vector(0, 0, 0)
@@ -159,7 +199,10 @@ local HAND_SMOOTH = 0.14        -- seconds of hand-target smoothing
 local ELBOW_SMOOTH = 0.09       -- seconds of elbow-target smoothing
 local LOOSE_GRIP_SPEED = 60     -- u/s of body motion where the grip loosens
 local LOOSE_GRIP_RANGE = 160    -- u/s further before the grip is fully loose
-local MAX_WOUND_OFFSET = 48     -- corrupt local wound offsets are clamped here
+-- corrupt local wound offsets are clamped here. 48 let a bad offset put the
+-- target well outside the body: the hand reached into thin air, gave up and
+-- reached again (part of the "dancing"). A body is never thicker than this.
+local MAX_WOUND_OFFSET = 14
 
 local ARM = {
 	L = {
@@ -177,7 +220,7 @@ local ARM = {
 }
 local ARM_ORDER = { "L", "R" }
 
-local function Phys(rag, logical)
+local function PhysLookup(rag, logical)
 	local expected = PHYS_BONE_NAME[logical]
 	local bone = expected and rag:LookupBone(expected)
 	if expected and (not bone or bone < 0) then return nil end
@@ -200,6 +243,19 @@ local function Phys(rag, logical)
 	end
 
 	return nil
+end
+
+-- A ragdoll's physics objects never change, so each lookup (bone name ->
+-- phys object: 4-5 engine calls) is done once per body, not ~20x per tick.
+local function Phys(rag, logical)
+	local cache = rag.hgWCPhys
+	if not cache then cache = {} rag.hgWCPhys = cache end
+	local c = cache[logical]
+	if c and IsValid(c) then return c end
+	if c == false then return nil end
+	c = PhysLookup(rag, logical)
+	cache[logical] = c or false
+	return c
 end
 
 -- ComputeShadowControl persists on a physics object until it is replaced.
@@ -265,10 +321,101 @@ end
 -- Physics object index of a bone (constraints take indexes). Resolved from
 -- the bone, never by comparing PhysObj userdata.
 local function PhysIndexOfBone(rag, boneName)
+	local cache = rag.hgWCPIdx
+	if not cache then cache = {} rag.hgWCPIdx = cache end
+	local c = cache[boneName]
+	if c ~= nil then return c or nil end
 	local bone = rag:LookupBone(boneName)
-	if not bone or bone < 0 then return end
-	local num = rag:TranslateBoneToPhysBone(bone)
-	if num and num >= 0 and IsValid(rag:GetPhysicsObjectNum(num)) then return num end
+	local num = bone and bone >= 0 and rag:TranslateBoneToPhysBone(bone)
+	if not (num and num >= 0 and IsValid(rag:GetPhysicsObjectNum(num))) then num = nil end
+	cache[boneName] = num or false
+	return num
+end
+
+--\\ A shin or foot wound is far beyond arm's reach on a body lying flat, so
+-- the hands used to flail at it forever. A real person draws the hurt leg
+-- up: the knee is pulled toward the chest (the shin and foot follow on the
+-- joints) until the wound comes into reach. strength 0..1.
+local CURL_TIME = 2.5   -- seconds of drawing the leg up before giving up
+local function CurlLeg(rag, legSide, boneName, shoulder, strength, front)
+	local thighNum = PhysIndexOfBone(rag, "ValveBiped.Bip01_" .. legSide .. "_Thigh")
+	local calfNum = PhysIndexOfBone(rag, "ValveBiped.Bip01_" .. legSide .. "_Calf")
+	if not thighNum or not calfNum then return false end
+	local thigh, calf = rag:GetPhysicsObjectNum(thighNum), rag:GetPhysicsObjectNum(calfNum)
+	if not IsValid(thigh) or not IsValid(calf) then return false end
+
+	local hip, knee = thigh:GetPos(), calf:GetPos()
+	local thighLen = math.Clamp(hip:Distance(knee), 8, 30)
+	local up = shoulder - hip
+	if up:LengthSqr() < 1 then return false end
+	up:Normalize()
+
+	-- remembered so the leg is let go again once nothing drives it (a shadow
+	-- control would otherwise keep the knee hanging in the air)
+	rag.hgWCCurled = rag.hgWCCurled or {}
+	rag.hgWCCurled["leg" .. legSide] = {
+		t = CurTime(),
+		bones = { "ValveBiped.Bip01_" .. legSide .. "_Calf", "ValveBiped.Bip01_" .. legSide .. "_Foot" },
+	}
+
+	-- knee up and toward the chest, the way you hug a hurt shin. The knee is
+	-- raised out in FRONT of the body: aiming it straight along the spine put
+	-- it inside the belly, and the collision threw the whole ragdoll about.
+	-- Speeds are kept gentle for the same reason.
+	local kneeGoal = hip + up * thighLen * 0.9
+	if front then kneeGoal = hip + up * thighLen * 0.45 + front * thighLen * 0.75 end
+	DriveTo(calf, kneeGoal, 0.45, 45 + 65 * strength, 10)
+
+	-- a foot wound also brings the foot in, tucked near the hip
+	if boneName and boneName:find("Foot", 1, true) then
+		local footNum = PhysIndexOfBone(rag, "ValveBiped.Bip01_" .. legSide .. "_Foot")
+		local foot = footNum and rag:GetPhysicsObjectNum(footNum)
+		if IsValid(foot) then
+			local footGoal = hip + up * thighLen * 0.45
+			if front then footGoal = hip + up * thighLen * 0.1 + front * thighLen * 0.4 end
+			DriveTo(foot, footGoal, 0.5, 35 + 50 * strength, 8)
+		end
+	end
+	return true
+end
+
+--\\ An arm wound is held by the OTHER hand, but a forearm lying out at the
+-- side is beyond its reach. Like a real person, bring the hurt arm in: its
+-- hand is drawn onto the front of the chest (the elbow folds on the joint),
+-- which puts the forearm and upper arm in front of the good hand.
+local function CurlArm(rag, armSide, chestPoint, strength)
+	local a = ARM[armSide]
+	if not a then return false end
+	local fore, hand = Phys(rag, a.fore), Phys(rag, a.hand)
+	local upper = Phys(rag, a.upper)
+	if not IsValid(fore) or not IsValid(hand) or not IsValid(upper) then return false end
+
+	rag.hgWCCurled = rag.hgWCCurled or {}
+	rag.hgWCCurled["arm" .. armSide] = { t = CurTime(), bones = { a.foreBone, a.handBone } }
+
+	-- hand onto the chest, elbow halfway there so the arm folds, not swings
+	DriveTo(hand, chestPoint, 0.4, 45 + 55 * strength, 10)
+	DriveTo(fore, LerpVector(0.5, upper:GetPos(), chestPoint), 0.45, 30 + 30 * strength, 8)
+	return true
+end
+
+-- let go of curled limbs; onlyStale: just the ones not driven this tick
+local function ReleaseCurledLegs(rag, onlyStale)
+	local curled = rag.hgWCCurled
+	if not curled then return end
+	local now = CurTime()
+	for key, c in pairs(curled) do
+		if not onlyStale or c.t ~= now then
+			curled[key] = nil
+			local chain = {}
+			for _, boneName in ipairs(c.bones) do
+				local num = PhysIndexOfBone(rag, boneName)
+				if num then chain[#chain + 1] = rag:GetPhysicsObjectNum(num) end
+			end
+			ReleaseChain(chain)
+		end
+	end
+	if next(curled) == nil then rag.hgWCCurled = nil end
 end
 
 -- The finger curl is eased per side, so a side switch or release opens the
@@ -276,6 +423,15 @@ end
 -- so the easing steps aside for it.
 local function FingersTick(rag)
 	local now = CurTime()
+	-- fast path: open hands with nothing to ease (almost every body, every tick)
+	if (rag.hgWCFingerL or 0) == 0 and (rag.hgWCFingerR or 0) == 0
+		and (rag.hgWCFingerTargetL or 0) == 0 and (rag.hgWCFingerTargetR or 0) == 0 then
+		local last = rag.hgWoundClutchFingersNW
+		if last == nil or (last[1] == 0 and last[2] == 0) then
+			rag.hgWCFingerLastT = now
+			return
+		end
+	end
 	local dt = math.Clamp(now - (rag.hgWCFingerLastT or now), 0, 0.1)
 	rag.hgWCFingerLastT = now
 	local k = 1 - math.exp(-FINGER_EASE * dt)
@@ -305,9 +461,10 @@ local function FingersTick(rag)
 	-- every tick.
 	local L = math.Round((rag.hgWCFingerL or 0) * 100) / 100
 	local R = math.Round((rag.hgWCFingerR or 0) * 100) / 100
-	local v = Vector(L, R, 0)
 	local last = rag.hgWoundClutchFingersNW
-	if last == nil or v ~= last then
+	-- (a Vector holds 32-bit floats: compare with a tolerance, not ==)
+	if last == nil or math.abs(last[1] - L) > 0.001 or math.abs(last[2] - R) > 0.001 then
+		local v = Vector(L, R, 0)
 		rag.hgWoundClutchFingersNW = v
 		rag:SetNWVector("HG_WoundClutchFingers", v)
 	end
@@ -329,6 +486,7 @@ function hg.ResetWoundClutch(rag)
 	-- over an arm that another system now owns.
 	local state = rag.hgWC
 	rag.hgWC = nil
+	ReleaseCurledLegs(rag)
 	if state then
 		for _, side in ipairs(ARM_ORDER) do
 			if state.hands[side] then
@@ -357,6 +515,20 @@ function hg.ResetWoundClutch(rag)
 	-- the player was busy must still be picked up when they calm down.
 end
 
+--\\ A short stun (ZCity's pain stun hits every ~6s at high pain) used to
+-- reset the whole clutch, so the hands let go and had to reach again each
+-- time. A pause keeps the grip: welds/elastics and the hand assignments stay,
+-- only the motors are let go so nothing is pinned while the body is stunned.
+function hg.PauseWoundClutch(rag)
+	if not IsValid(rag) then return end
+	local state = rag.hgWC
+	if not state then return end
+	for _, side in ipairs(ARM_ORDER) do
+		if state.hands[side] then ReleaseHandChain(rag, side) end
+	end
+	ReleaseCurledLegs(rag)
+end
+
 local function ClearClutchState(rag)
 	if not IsValid(rag) then return end
 	hg.ResetWoundClutch(rag)
@@ -369,6 +541,72 @@ local function ClearClutchState(rag)
 	rag.hgWCSeen = nil
 	rag.hgWCNewWound = nil
 	rag.hgWCNewWoundAt = nil
+end
+
+--\\ Body safety. A hand welded to its own body closes a loop in the
+-- ragdoll's joints; a bullet or kick impulse into that loop can make the
+-- physics solver explode and fling the body out of the world (it "vanished"
+-- when shot on the ground). The grip now lets go on every hit (and grabs
+-- again a moment later), and a guard calms any body whose limbs fly apart.
+local function BreakGrip(rag, regrabIn)
+	local state = rag.hgWC
+	if state then
+		local now = CurTime()
+		for side, h in pairs(state.hands) do
+			if IsValid(h.weld) or IsValid(h.elastic) or IsValid(h.rope) then
+				RemoveCons(h)
+				ReleaseHandChain(rag, side)
+				h.phase = nil
+				h.retryAt = now + (regrabIn or 0.6)
+				-- knocked off: the arm goes slack until it grabs again (it
+				-- used to press toward the wound at full speed meanwhile)
+				h.resting = true
+			end
+		end
+	end
+	ReleaseCurledLegs(rag)
+end
+
+-- limbs moving wildly relative to the body are slowed to a sane speed; the
+-- body as a whole keeps its own motion (a real fall is untouched)
+local LIMB_CALM = 500
+local function CalmBody(rag)
+	local main = rag:GetPhysicsObject()
+	if not IsValid(main) then return end
+	local mv = main:GetVelocity()
+	if mv ~= mv or mv:LengthSqr() > 4000 * 4000 then mv = Vector(0, 0, 0) main:SetVelocity(mv) end
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		local p = rag:GetPhysicsObjectNum(i)
+		if IsValid(p) then
+			local rv = p:GetVelocity() - mv
+			local l = rv:Length()
+			if l ~= l then
+				p:SetVelocity(mv)
+			elseif l > LIMB_CALM then
+				p:SetVelocity(mv + rv * (LIMB_CALM / l))
+			end
+			local av = p:GetAngleVelocity()
+			if av:LengthSqr() > 1500 * 1500 then p:AddAngleVelocity(-av * 0.8) end
+		end
+	end
+end
+
+-- 0 fine, otherwise how badly the body is flying apart
+local function BodyBlowingUp(rag)
+	local main = rag:GetPhysicsObject()
+	if not IsValid(main) then return false end
+	local mp, mv = main:GetPos(), main:GetVelocity()
+	if mp ~= mp or mv ~= mv then return true end
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		local p = rag:GetPhysicsObjectNum(i)
+		if IsValid(p) and p ~= main then
+			local pos = p:GetPos()
+			if pos ~= pos then return true end
+			if pos:DistToSqr(mp) > 150 * 150 then return true end            -- torn apart
+			if (p:GetVelocity() - mv):LengthSqr() > 2500 * 2500 then return true end -- flung
+		end
+	end
+	return false
 end
 
 local function ClampReach(from, to, minLen, maxLen)
@@ -529,13 +767,20 @@ local function HandUsable(org, rag, side)
 	return IsValid(Phys(rag, a.upper)) and IsValid(Phys(rag, a.fore)) and IsValid(Phys(rag, a.hand))
 end
 
+-- true while this hand has marked this wound as out of its reach
+local function Unreachable(rag, wound, side)
+	local m = rag.hgWCUnreach and rag.hgWCUnreach[wound]
+	return m ~= nil and (m[side] or 0) > CurTime()
+end
+
 -- Prefer the hand opposite an arm wound, then the hand closest to the wound.
 local function ChooseHandFor(rag, entry, sides)
 	local best, bestScore
 	for _, side in ipairs(sides) do
 		local a = ARM[side]
 		local upper = Phys(rag, a.upper)
-		if IsValid(upper) then
+		-- (a hand that just found this wound out of reach takes another one)
+		if IsValid(upper) and entry.armSide ~= side and not Unreachable(rag, entry.wound, side) then
 			local score = -upper:GetPos():Distance(entry.press)
 			if entry.armSide then
 				if entry.armSide ~= side then
@@ -569,7 +814,12 @@ function hg.WoundClutch(rag, ply)
 
 	FingersTick(rag)
 
+	-- A body that is not holding anything (unconscious, no wound, busy...)
+	-- re-checks a few times a second instead of redoing every check each tick.
+	if (rag.hgWCIdleUntil or 0) > CurTime() then return end
+
 	local function Skip(reason)
+		rag.hgWCIdleUntil = CurTime() + IDLE_RECHECK
 		hg.ResetWoundClutch(rag)
 		Debug(ply, "not holding - " .. reason)
 	end
@@ -675,7 +925,8 @@ function hg.WoundClutch(rag, ply)
 	for _, side in ipairs(ARM_ORDER) do
 		local h = state.hands[side]
 		if h then
-			if not usable[side] or not byWound[h.wound] then
+			-- (a hand can't press a wound on its own arm: drop such a stale pick)
+			if not usable[side] or not byWound[h.wound] or byWound[h.wound].armSide == side then
 				RemoveCons(h)
 				ReleaseHandChain(rag, side)
 				state.hands[side] = nil
@@ -686,6 +937,9 @@ function hg.WoundClutch(rag, ply)
 	end
 
 	local function Assign(side, entry)
+		-- never the hand on the wounded arm itself: the other hand holds it,
+		-- and the hurt arm is drawn in to meet it (CurlArm)
+		if entry.armSide == side then return end
 		local h = state.hands[side]
 		if not h then
 			h = {}
@@ -706,6 +960,10 @@ function hg.WoundClutch(rag, ply)
 			h.elbowSmooth = nil
 			h.lengths = nil
 			h.perp = nil
+			h.alt = nil
+			h.resting = nil
+			h.gaveUp = nil
+			h.since = CurTime()
 		end
 		assigned[entry.wound] = side
 	end
@@ -731,8 +989,15 @@ function hg.WoundClutch(rag, ply)
 			local bestSide, bestScore
 			for _, s in ipairs(ARM_ORDER) do
 				local h = usable[s] and state.hands[s]
-				if h and h.wound then
-					local cur = byWound[h.wound]
+				local cur = h and h.wound and byWound[h.wound]
+				-- a hand stays on its wound for a while: every new bullet used
+				-- to pull a hand across the body, so under fire both hands
+				-- hopped from wound to wound like a dance. Only a fresh
+				-- arterial bleed takes a hand off an ordinary wound at once.
+				local settled = h and (CurTime() - (h.since or 0)) >= 4
+				local urgent = newEntry.arterial and not (cur and cur.arterial)
+				if h and h.wound and newEntry.armSide ~= s and (settled or urgent)
+				and not Unreachable(rag, newEntry.wound, s) then
 					local score = 0
 					if cur and cur.arterial then score = score + 1000 end
 					if cur then score = score + cur.score * 0.01 end
@@ -749,9 +1014,10 @@ function hg.WoundClutch(rag, ply)
 		end
 		if side then
 			Assign(side, newEntry)
-			rag.hgWCNewWound = nil
-			rag.hgWCNewWoundAt = nil
 		end
+		-- (no hand free to switch: it simply joins the list of wounds)
+		rag.hgWCNewWound = nil
+		rag.hgWCNewWoundAt = nil
 	elseif newEntry then
 		rag.hgWCNewWound = nil
 		rag.hgWCNewWoundAt = nil
@@ -786,7 +1052,8 @@ function hg.WoundClutch(rag, ply)
 			freeSide = side
 		end
 	end
-	if held and freeSide and byWound[held] and not byWound[held].armSide then
+	if held and freeSide and byWound[held] and not byWound[held].armSide
+		and not Unreachable(rag, held, freeSide) then
 		rag.hgWCDouble = rag.hgWCDouble or setmetatable({}, { __mode = "k" })
 		if rag.hgWCDouble[held] == nil then
 			rag.hgWCDouble[held] = math.random() < DOUBLE_GRAB
@@ -806,6 +1073,23 @@ function hg.WoundClutch(rag, ply)
 	local bodyRight = spineAng:Right()
 	local headId = rag:LookupBone("ValveBiped.Bip01_Head1")
 	local headPos = headId and rag:GetBonePosition(headId)
+
+	-- front of the chest, from the shoulders and head (works however the
+	-- body lies): where a hurt arm is drawn in to be held by the other hand
+	local chestPoint, chestFront
+	do
+		local uL, uR = Phys(rag, ARM.L.upper), Phys(rag, ARM.R.upper)
+		if IsValid(uL) and IsValid(uR) and headPos then
+			local up = headPos - spinePos
+			local front = (uL:GetPos() - uR:GetPos()):Cross(up)
+			if front:LengthSqr() > 0.01 and up:LengthSqr() > 0.01 then
+				front:Normalize()
+				up:Normalize()
+				chestPoint = spinePos + front * 7 + up * 3
+				chestFront = front
+			end
+		end
+	end
 
 	local main = rag:GetPhysicsObject()
 	local mainVel = IsValid(main) and main:GetVelocity():Length() or 0
@@ -962,13 +1246,17 @@ function hg.WoundClutch(rag, ply)
 		local function MotorPress()
 			DriveTo(upper, shoulder, 0.18, 60 + 60 * grip, 12)
 			DriveTo(fore, h.elbowSmooth, 0.20, 80 + 80 * grip, 14)
-			DriveTo(hand, h.handSmooth, 0.15, (120 + 220 * grip) * (0.4 + 0.6 * settle), 20)
+			DriveTo(hand, h.handSmooth, 0.18, (90 + 130 * grip) * (0.4 + 0.6 * settle), 18)
 			rag[fingerKey] = math.Clamp(grip * (0.25 + 0.55 * settle), 0, 0.8)
 		end
 
 		-- ===== Artagdoll grab: elastic -> weld =====
 		local handNum = PhysIndexOfBone(rag, a.handBone)
 		local woundNum = rag:TranslateBoneToPhysBone(entry.boneId)
+		-- an unreachable limb wound is held higher up the same limb instead
+		-- (thigh above a shin wound, upper arm above a forearm wound)
+		local alt = h.alt and h.alt.wound == entry.wound and h.alt or nil
+		if alt then woundNum = alt.num end
 		local woundPhys = woundNum and woundNum >= 0 and rag:GetPhysicsObjectNum(woundNum)
 		if not handNum or not IsValid(woundPhys)
 			or woundNum == handNum
@@ -1002,9 +1290,15 @@ function hg.WoundClutch(rag, ply)
 
 		if h.phase == nil then
 			if (h.retryAt or 0) > now then
-				MotorPress()
+				if h.resting then
+					ReleaseHandChain(rag, side)
+					rag[fingerKey] = 0.3
+				else
+					MotorPress()
+				end
 				continue
 			end
+			h.resting = nil
 			RemoveCons(h)
 			h.phase = "reach"
 			h.t0 = now
@@ -1015,7 +1309,9 @@ function hg.WoundClutch(rag, ply)
 
 		-- where the palm goes: the wound, refined onto the real skin surface
 		-- (Artagdoll traces from the damage point into the bone)
-		if not h.lpos then
+		if not h.lpos and alt then
+			h.lpos = alt.lpos
+		elseif not h.lpos then
 			local target = pressPos + pressOut * 0.35
 			if h.double then
 				local tan = pressOut:Cross(vecUp)
@@ -1034,14 +1330,79 @@ function hg.WoundClutch(rag, ply)
 		end
 		local goal = woundPhys:LocalToWorld(h.lpos)
 
+		-- Limbs are no longer pulled in to meet the hand (drawing the leg up /
+		-- the arm to the chest): motors on the legs and the hurt arm made the
+		-- whole body kick and dance. An unreachable limb wound is held higher
+		-- up the same limb instead (the out-of-reach branch below).
+		local curling = false
+
 		-- a weld the arm cannot reach would fold the body: press instead
 		if goal:Distance(shoulder) > total * 1.12 then
-			Debug(ply, side .. " hand: wound out of reach, pressing toward it")
 			RemoveCons(h)
+			if curling then
+				-- the leg is coming up to the hands: keep reaching for it
+				h.curlT0 = h.curlT0 or now
+				if now - h.curlT0 < CURL_TIME then
+					if h.phase ~= "curl" then
+						Debug(ply, side .. " hand: drawing the hurt " .. (entry.legSide and "leg" or "arm")
+						.. " in to reach " .. tostring(entry.boneName), true)
+					end
+					h.phase = "curl"
+					MotorPress()
+					continue
+				end
+				h.curlFails = (h.curlFails or 0) + 1
+			end
 			h.phase = nil
-			h.retryAt = now + 1
-			MotorPress()
+			h.curlT0 = nil
+			-- still out of reach: hold the limb higher up, where the hand gets to
+			-- (it used to retry the wound every 3s forever, jerking the arm)
+			local limbSide = entry.legSide or entry.armSide
+			if not alt and limbSide then
+				local isLeg = entry.legSide ~= nil
+				local nearNum = PhysIndexOfBone(rag, "ValveBiped.Bip01_" .. limbSide .. (isLeg and "_Thigh" or "_UpperArm"))
+				local farNum = PhysIndexOfBone(rag, "ValveBiped.Bip01_" .. limbSide .. (isLeg and "_Calf" or "_Forearm"))
+				local nearPhys = nearNum and rag:GetPhysicsObjectNum(nearNum)
+				local farPhys = farNum and rag:GetPhysicsObjectNum(farNum)
+				if IsValid(nearPhys) and IsValid(farPhys) then
+					local np, fp = nearPhys:GetPos(), farPhys:GetPos()
+					local lift = (chestFront or vecUp) * (isLeg and 3 or 2)
+					for f = 0.8, 0.15, -0.13 do
+						local pt = LerpVector(f, np, fp) + lift
+						if pt:Distance(shoulder) <= total * 1.02 then
+							h.alt = { wound = entry.wound, num = nearNum, lpos = nearPhys:WorldToLocal(pt) }
+							h.lpos = nil
+							h.retryAt = 0
+							h.resting = nil
+							Debug(ply, side .. " hand: " .. tostring(entry.boneName)
+								.. " out of reach, holding the " .. (isLeg and "thigh" or "upper arm") .. " above it", true)
+							break
+						end
+					end
+					if h.alt and h.alt.wound == entry.wound then
+						ReleaseHandChain(rag, side)
+						continue
+					end
+				end
+			end
+			-- nothing reachable: this hand lets that wound go (for 10s) and is
+			-- free to hold another one; with none it just rests
+			Debug(ply, side .. " hand: wound out of reach, letting it go")
+			rag.hgWCUnreach = rag.hgWCUnreach or setmetatable({}, { __mode = "k" })
+			local marks = rag.hgWCUnreach[entry.wound] or {}
+			rag.hgWCUnreach[entry.wound] = marks
+			marks[side] = now + 10
+			RemoveCons(h)
+			ReleaseHandChain(rag, side)
+			state.hands[side] = nil
+			rag[fingerKey] = 0.3
 			continue
+		end
+		h.curlT0 = nil
+		if h.phase == "curl" then
+			-- the wound came into reach: start the real reach from here
+			h.phase = "reach"
+			h.t0 = now
 		end
 
 		local palm = hand:LocalToWorld(HAND_OFFSET)
@@ -1055,9 +1416,12 @@ function hg.WoundClutch(rag, ply)
 			end
 			-- soft IK assist: the elastic does the pulling, this keeps the
 			-- elbow bending the right way while it does
-			DriveTo(upper, shoulder, 0.2, 60 + 40 * grip, 12)
-			DriveTo(fore, h.elbowSmooth, 0.2, 90 + 60 * grip, 14)
-			DriveTo(hand, goal, 0.12, 200 + 200 * grip, 30)
+			-- (eased over the first 0.3s: going from slack to full speed in one
+			-- tick snapped the arm, which read as flailing)
+			local ease = math.Clamp((now - h.t0) / 0.3, 0.3, 1)
+			DriveTo(upper, shoulder, 0.2, (50 + 30 * grip) * ease, 12)
+			DriveTo(fore, h.elbowSmooth, 0.22, (70 + 50 * grip) * ease, 14)
+			DriveTo(hand, goal, 0.16, (140 + 120 * grip) * ease, 24)
 			rag[fingerKey] = 0.35
 
 			local d = palm:Distance(goal)
@@ -1078,16 +1442,31 @@ function hg.WoundClutch(rag, ply)
 					h.elastic, h.rope = nil, nil
 					h.weld = w
 					h.phase = "hold"
+					h.gaveUp = nil
 					h.nextCheck = now + math.Rand(CHECK_EVERY[1], CHECK_EVERY[2])
 					Debug(ply, side .. " hand: holding " .. tostring(entry.boneName), true)
 				else
 					Debug(ply, side .. " hand: weld could not be created")
 				end
 			elseif el > GIVE_UP_AFTER then
-				Debug(ply, string.format("%s hand: gave up reaching (palm %.1f from wound), retrying", side, d), true)
 				RemoveCons(h)
 				h.phase = nil
+				h.gaveUp = (h.gaveUp or 0) + 1
+				if h.gaveUp >= 2 then
+					-- twice short of it: this hand leaves that wound for 10s
+					Debug(ply, string.format("%s hand: can't get onto the wound (palm %.1f from it), letting it go", side, d), true)
+					rag.hgWCUnreach = rag.hgWCUnreach or setmetatable({}, { __mode = "k" })
+					local marks = rag.hgWCUnreach[entry.wound] or {}
+					rag.hgWCUnreach[entry.wound] = marks
+					marks[side] = now + 10
+					ReleaseHandChain(rag, side)
+					state.hands[side] = nil
+					rag[fingerKey] = 0.3
+					continue
+				end
+				Debug(ply, string.format("%s hand: gave up reaching (palm %.1f from wound), retrying", side, d), true)
 				h.retryAt = now + 0.8
+				h.resting = true -- the arm drops for a moment, no full-speed press
 			end
 		elseif h.phase == "hold" then
 			if not IsValid(h.weld) then
@@ -1122,6 +1501,9 @@ function hg.WoundClutch(rag, ply)
 		end
 	end
 
+	-- a leg that was curled for a hand that let go / moved on is let go
+	ReleaseCurledLegs(rag, true)
+
 	if (ply.hgWCStatusT or 0) < CurTime() then
 		ply.hgWCStatusT = CurTime() + 3
 		local hL, hR = state.hands.L, state.hands.R
@@ -1131,6 +1513,7 @@ function hg.WoundClutch(rag, ply)
 	end
 
 	if not anyHeld then
+		rag.hgWCIdleUntil = CurTime() + IDLE_RECHECK
 		hg.ResetWoundClutch(rag)
 		return
 	end
@@ -1174,6 +1557,59 @@ hook.Add("PlayerDeath", "HG_WoundClutchReset", function(ply)
 
 	ClearClutchState(rag)
 	ClearClutchState(ply:GetNWEntity("RagdollDeath"))
+end)
+
+-- A hit knocks the hand off the wound before the impulse reaches a body
+-- that is welded to itself (see BreakGrip); it grabs again a moment later.
+hook.Add("EntityTakeDamage", "HG_WoundClutchHitRelease", function(ent, dmg)
+	if not (ent.hgWC or ent.hgWCDeathHoldUntil or ent.hgWCCurled) then return end
+	if not ent:IsRagdoll() then return end
+	if dmg:GetDamage() < 1 and dmg:GetDamageForce():LengthSqr() < 100 then return end
+	if ent.hgWCDeathHoldUntil then
+		-- a corpse still holding its wound just lets go
+		ent.hgWCDeathHoldUntil = nil
+		ClearClutchState(ent)
+		return
+	end
+	BreakGrip(ent, 0.6)
+	ent.hgWCIdleUntil = nil -- pick the (new) wound up again right away
+end)
+
+-- Every 0.1s: live fake bodies and fresh corpses whose limbs are flying apart
+-- are calmed before the physics can throw them out of the map.
+local guardFresh = setmetatable({}, { __mode = "k" }) -- [corpse] = watch until
+hook.Add("PlayerDeath", "HG_WoundClutchGuard", function(ply)
+	timer.Simple(0, function()
+		if not IsValid(ply) then return end
+		local corpse = ply:GetNWEntity("RagdollDeath")
+		if IsValid(corpse) then guardFresh[corpse] = CurTime() + 6 end
+	end)
+end)
+
+local function GuardBody(rag)
+	if not BodyBlowingUp(rag) then return end
+	BreakGrip(rag, 1.5)
+	if rag.hgWCDeathHoldUntil then rag.hgWCDeathHoldUntil = nil ClearClutchState(rag) end
+	CalmBody(rag)
+	if (rag.hgWCGuardLogT or 0) < CurTime() then
+		rag.hgWCGuardLogT = CurTime() + 2
+		local owner = hg.RagdollOwner and hg.RagdollOwner(rag)
+		LogLine("[guard] calmed a body flying apart" .. (IsValid(owner) and owner.Nick and (" (" .. owner:Nick() .. ")") or ""))
+	end
+end
+
+timer.Create("HG_WoundClutchGuard", 0.1, 0, function()
+	for _, rag in pairs(hg.ragdollFake or {}) do
+		if IsValid(rag) then GuardBody(rag) end
+	end
+	local now = CurTime()
+	for corpse, untilT in pairs(guardFresh) do
+		if not IsValid(corpse) or now > untilT then
+			guardFresh[corpse] = nil
+		else
+			GuardBody(corpse)
+		end
+	end
 end)
 
 -- clean up the grab constraints with the body

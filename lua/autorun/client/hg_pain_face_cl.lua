@@ -67,6 +67,8 @@ local ALIAS = {
 local KIND_EXPR = { "pain", "scream", "moan", "cough", "breath", "speech", "choke" }
 local KIND_JAW  = { 0.7, 1.0, 0.4, 0.85, 0.6, 0.5, 0.9 }
 
+local FACE_FAR_SQR = 1500 * 1500
+
 local function Smooth(x)
 	x = math.Clamp(x, 0, 1)
 	return x * x * (3 - 2 * x)
@@ -280,6 +282,15 @@ function Face.Apply(ply, ent, voice)
 	lastMood[ply] = mood
 	mood.pain, mood.out, mood.t = pain, out, now
 
+	-- faces are unreadable past this range: keep the mood (death faces use
+	-- it) but skip the ~20 flex writes per player per frame
+	if ply ~= LocalPlayer() and ent:GetPos():DistToSqr(EyePos()) > FACE_FAR_SQR then
+		if events[ply] and not events[ply].ch and now - events[ply].start > events[ply].dur then
+			events[ply] = nil
+		end
+		return true
+	end
+
 	local jaw, blinkHold = 0, 0
 	local blinkRate = 40
 
@@ -463,7 +474,7 @@ end
 hook.Add("Think", "HG_FaceDeath", function()
 	local now = CurTime()
 
-	for _, ply in ipairs(player.GetAll()) do
+	for _, ply in player.Iterator() do
 		if ply:Alive() then
 			deadSeen[ply] = nil
 			ply.hgFaceDeadSince = nil

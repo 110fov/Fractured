@@ -87,6 +87,20 @@ local SB_TAGS = {
 	["STEAM_0:1:27238774"] = "DEVELOPER",
 }
 
+-- same list keyed by 64-bit id, so it matches however the id is reported
+local SB_TAGS64 = {}
+for sid, tag in pairs(SB_TAGS) do
+	local ok, id64 = pcall(util.SteamIDTo64, sid)
+	if ok and id64 and id64 ~= "0" then SB_TAGS64[id64] = tag end
+end
+local function SBTag(ply)
+	local sid = ply:SteamID() or ""
+	local tag = SB_TAGS[sid] or SB_TAGS[(string.gsub(sid, "^STEAM_1:", "STEAM_0:"))]
+	if tag then return tag end
+	local id64 = ply:SteamID64()
+	return id64 and SB_TAGS64[id64] or nil
+end
+
 local function SBSpaced(text, font, x, y, col, align, sp)
 	surface.SetFont(font)
 	local total, chars = 0, {}
@@ -127,10 +141,12 @@ local function SBPingBars(x, y, ping, a)
 end
 
 local function SBRow(parent, ply, idx)
-	local row = vgui.Create("DButton", parent)
+	-- straight into the scroll panel's canvas (vgui.Create on the scroll panel
+	-- itself leaves the canvas at its default 24px, clipping every row)
+	local row = parent.Add and parent:Add("DButton") or vgui.Create("DButton", parent)
+	row:SetTall(SBU(58))
 	row:Dock(TOP)
 	row:DockMargin(0, 0, SBU(6), SBU(4))
-	row:SetTall(SBU(58))
 	row:SetText("")
 	row.hov, row.born, row.talk = 0, RealTime() + idx * 0.03, 0
 
@@ -171,12 +187,16 @@ local function SBRow(parent, ply, idx)
 	snd.DoClick = function(self) if IsValid(ply) then SBSoundMenu(self, ply) end end
 	ply.soundButton = snd
 
-	row.PerformLayout = function(self, w, h)
-		snd:SetPos(w - SBU(150), h / 2 - SBU(17))
+	local function PlaceSound(w, h)
+		local x, y = w - SBU(150), math.floor(h / 2 - SBU(17))
+		local sx, sy = snd:GetPos()
+		if sx ~= x or sy ~= y then snd:SetPos(x, y) end
 	end
+	row.PerformLayout = function(self, w, h) PlaceSound(w, h) end
 
 	row.Paint = function(self, w, h)
 		if not IsValid(ply) then return true end
+		PlaceSound(w, h) -- in case the first layout ran before the row had its width
 		local a = math.Clamp((RealTime() - self.born) / 0.25, 0, 1)
 		self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
 		self.talk = LerpFT(0.25, self.talk, ply:IsSpeaking() and 1 or 0)
@@ -208,10 +228,10 @@ local function SBRow(parent, ply, idx)
 		local v = Lerp(self.hov, 220, 255)
 		local name = ply:Name() or "?"
 		surface.SetFont("FracSB_Name")
-		local maxW = w - SBU(250) - (SB_TAGS[ply:SteamID()] and SBU(130) or 0) - (SBIsZCity() and 0 or SBU(110))
+		local maxW = w - SBU(250) - (SBTag(ply) and SBU(130) or 0) - (SBIsZCity() and 0 or SBU(110))
 		while #name > 3 and surface.GetTextSize(name) > maxW do name = string.sub(name, 1, -5) .. "..." end
 		local nameW = draw.SimpleText(name, "FracSB_Name", ax + as + SBU(16), h / 2 - SBU(2), Color(v, v, v, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-		local tag = SB_TAGS[ply:SteamID()]
+		local tag = SBTag(ply)
 		if tag then
 			surface.SetFont("FracSB_Kicker")
 			local tw, th = surface.GetTextSize(tag)
@@ -337,7 +357,8 @@ local function FracScoreboardShow()
 		bar:SetHideButtons(true)
 		bar.Paint = function(_, w, h) surface.SetDrawColor(255, 255, 255, 10) surface.DrawRect(0, 0, w, h) end
 		bar.btnGrip.Paint = function(_, w, h) surface.SetDrawColor(220, 220, 220, 120) surface.DrawRect(0, 0, w, h) end
-		sc.Rebuild = function(self)
+		-- not "Rebuild": that name is DScrollPanel's own canvas-sizing method
+		sc.RebuildRows = function(self)
 			self:Clear()
 			local n = 0
 			for _, ply in player.Iterator() do
@@ -346,8 +367,10 @@ local function FracScoreboardShow()
 				SBRow(self, ply, n)
 			end
 			self.count = n
+			self:InvalidateLayout()
+
 		end
-		sc:Rebuild()
+		sc:RebuildRows()
 		return sc
 	end
 	local plyCol = Column(left, false)
@@ -372,8 +395,8 @@ local function FracScoreboardShow()
 			local s = Signature()
 			if s ~= self.sig then
 				self.sig = s
-				plyCol:Rebuild()
-				specCol:Rebuild()
+				plyCol:RebuildRows()
+				specCol:RebuildRows()
 			end
 		end
 		self:SetAlpha(255 * self.k)

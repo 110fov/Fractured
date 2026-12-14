@@ -21,7 +21,14 @@ local NW_ON, NW_VEL = "HG_KDStagger", "HG_KDStaggerVel"
 -- The stagger owns the legs on both server and client (prediction): the
 -- player still looks around, but walks only where the stagger carries them.
 hook.Add("StartCommand", "HG_KnockdownStagger", function(ply, cmd)
-	if not ply:GetNWBool(NW_ON, false) or not ply:Alive() then return end
+	-- runs for every player's every command: the server checks a plain Lua
+	-- field (no networked-var lookup) and only staggering players go further
+	if SERVER then
+		if not ply.hgKDStagger then return end
+	elseif not ply:GetNWBool(NW_ON, false) then
+		return
+	end
+	if not ply:Alive() then return end
 	local v = ply:GetNWVector(NW_VEL, vector_origin)
 	local yaw = Angle(0, cmd:GetViewAngles().y, 0)
 	cmd:ClearMovement()
@@ -41,14 +48,14 @@ local CFG = {
 	HEAVY_DMG   = 70,            -- damage at which the stagger is at its shortest
 	INSTANT_DMG = 140,           -- one burst this big drops the player at once
 	LEN_LIGHT   = { 1.6, 2.6 },  -- seconds on the feet with almost no damage
-	LEN_HEAVY   = { 0.35, 0.6 }, -- ...with HEAVY_DMG or more
+	LEN_HEAVY   = { 0.8, 1.2 },  -- ...with HEAVY_DMG or more (0.35-0.6 was too quick to even see)
 	SHOVE       = { 35, 240 },   -- initial throw away from the hit, light..heavy (u/s)
 	WALK        = { 60, 28 },    -- lurching walk speed, light..heavy (u/s)
 	WANDER      = { 80, 25 },    -- how fast the heading drifts, light..heavy (deg/s)
 	TOPPLE      = { 70, 170 },   -- push over the feet when the legs go
 	AIR_GRACE   = 0.35,          -- off the ground this long ends the stagger
 	COOLDOWN    = 1.0,           -- no second stagger right after one
-	REHIT_DOWN  = 0.25,          -- hit again mid-stagger: down within this long
+	REHIT_DOWN  = 0.5,           -- hit again mid-stagger: down within this long
 	DAZED_LEN   = 1.3,           -- head hit: stagger lasts longer...
 	DAZED_WANDER = 1.8,          -- ...and the heading wanders much more
 	LIMP_WALK   = 0.75,          -- leg hit: slower lurch...
@@ -120,18 +127,55 @@ local function Clear(ply)
 end
 hg.ClearKnockdownStagger = Clear
 
+-- Stagger decisions go to the same data log as the wound clutch
+-- (garrysmod/data/zc_woundclutch_log.txt), so one test shows both.
+local function KLog(ply, msg)
+	if not hg.WoundClutchLog or not IsValid(ply) then return end
+	local key = msg
+	local now = CurTime()
+	local seen = ply.hgKDLogT
+	-- (messages carry numbers, so the throttle table is emptied now and then
+	-- instead of growing for the whole session)
+	if not seen or (ply.hgKDLogReset or 0) < now then
+		seen = {}
+		ply.hgKDLogT = seen
+		ply.hgKDLogReset = now + 30
+	end
+	if (seen[key] or 0) > now then return end
+	seen[key] = now + 1
+	hg.WoundClutchLog("[stagger] " .. ply:Nick() .. ": " .. msg)
+end
+
+-- Standing on something? OnGround() flickers off for a tick when a hit or
+-- the hurt flinch nudges the player, which used to cancel the stagger and
+-- drop them on the spot. A short trace under the feet is what counts.
+local groundTr = { mask = MASK_PLAYERSOLID, mins = Vector(-8, -8, 0), maxs = Vector(8, 8, 4) }
+local FEET_UP, FEET_DOWN = Vector(0, 0, 4), Vector(0, 0, 18)
+local function OnFeet(ply)
+	if ply:OnGround() then return true end
+	local pos = ply:GetPos()
+	groundTr.start = pos + FEET_UP
+	groundTr.endpos = pos - FEET_DOWN
+	groundTr.filter = ply
+	return util.TraceHull(groundTr).Hit
+end
+
+-- returns true, or false and the reason
 local function CanStagger(ply)
 	local org = ply.organism
-	if not org then return false end
-	if org.otrub or org.incapacitated or org.alive == false then return false end
-	if not org.canmove or not org.canmovehead then return false end
-	if (org.stun or 0) > CurTime() then return false end
-	if org.llegamputated or org.rlegamputated then return false end
-	if org.choking then return false end
-	if ply.ZC_Neck then return false end           -- the neck cut runs its own stagger
-	if (ply.hgKDCooldown or 0) > CurTime() then return false end
-	if ply:InVehicle() or ply:GetMoveType() ~= MOVETYPE_WALK then return false end
-	if ply:WaterLevel() >= 2 or not ply:OnGround() then return false end
+	if not org then return false, "no organism" end
+	if org.otrub then return false, "unconscious" end
+	if org.incapacitated or org.alive == false then return false, "incapacitated" end
+	if not org.canmove or not org.canmovehead then return false, "spine damage" end
+	if (org.stun or 0) > CurTime() then return false, "already stunned" end
+	if org.llegamputated or org.rlegamputated then return false, "leg amputated" end
+	if org.choking then return false, "choking" end
+	if ply.ZC_Neck then return false, "neck cut runs its own stagger" end
+	if (ply.hgKDCooldown or 0) > CurTime() then return false, "cooldown after a stagger" end
+	if ply:InVehicle() then return false, "in a vehicle" end
+	if ply:GetMoveType() ~= MOVETYPE_WALK then return false, "not walking (movetype " .. ply:GetMoveType() .. ")" end
+	if ply:WaterLevel() >= 2 then return false, "in water" end
+	if not OnFeet(ply) then return false, "in the air" end
 	return true
 end
 
@@ -177,6 +221,7 @@ local function Finish(ply)
 	if not IsValid(ply) or not ply:Alive() then return end
 	if IsValid(ply.FakeRagdoll) then ApplyPendingStun(ply, st) return end
 	ply.hgKDCooldown = CurTime() + CFG.COOLDOWN
+	KLog(ply, "legs gave out, going down")
 
 	-- keep only a little of the stagger speed: hg.Fake copies the player's
 	-- velocity onto every bone and a full-speed stagger would launch it
@@ -231,6 +276,8 @@ local function Start(ply, nofree, minHeavy)
 	ply.hgKDStagger = st
 	staggering[ply] = true
 	SetNW(ply, true)
+	KLog(ply, string.format("staggering %.2fs (damage %.0f, violence %.2f%s%s)", st.len, dmg, t,
+		limp and (limp > 0 and ", limping right" or ", limping left") or "", dazed and ", dazed" or ""))
 	-- (the visible flinch on the hit comes from sh_hurt_flinch.lua)
 end
 
@@ -252,7 +299,10 @@ function hg.KnockdownFake(ply, huyragdoll, no_freemove, force)
 	end
 
 	local dmg = RecentDamage(ply)
-	if dmg >= CFG.INSTANT_DMG or not CanStagger(ply) then
+	local ok, why = CanStagger(ply)
+	if dmg >= CFG.INSTANT_DMG then ok, why = false, string.format("%.0f damage at once, straight down", dmg) end
+	if not ok then
+		KLog(ply, "knockdown without stagger - " .. why)
 		return hg.Fake(ply, huyragdoll, no_freemove, force)
 	end
 
@@ -268,6 +318,11 @@ function hg.KnockdownStun(ply, stunTime, lightTime, minHeavy)
 	local function Instant()
 		if stunTime and hg.StunPlayer then hg.StunPlayer(ply, stunTime) end
 		if lightTime and hg.LightStunPlayer then hg.LightStunPlayer(ply, lightTime) end
+		-- a plain knockdown (hg.ForceDown: seizures) carries no stun
+		if not stunTime and not lightTime and IsValid(ply) and ply:IsPlayer()
+			and ply:Alive() and not IsValid(ply.FakeRagdoll) then
+			hg.Fake(ply)
+		end
 	end
 	if not cv:GetBool() or not IsValid(ply) or not ply:IsPlayer() or not ply:Alive()
 		or IsValid(ply.FakeRagdoll) then
@@ -295,7 +350,11 @@ function hg.KnockdownStun(ply, stunTime, lightTime, minHeavy)
 		return
 	end
 
-	if RecentDamage(ply) >= CFG.INSTANT_DMG or not CanStagger(ply) then
+	local dmg = RecentDamage(ply)
+	local ok, why = CanStagger(ply)
+	if dmg >= CFG.INSTANT_DMG then ok, why = false, string.format("%.0f damage at once, straight down", dmg) end
+	if not ok then
+		KLog(ply, "stun knockdown without stagger - " .. why)
 		return Instant()
 	end
 
@@ -323,7 +382,8 @@ hook.Add("Think", "HG_KnockdownStagger", function()
 		local org = ply.organism
 		if org and (org.otrub or not org.canmove) then Finish(ply) continue end
 
-		if ply:OnGround() then
+		local onFeet = OnFeet(ply)
+		if onFeet then
 			st.airSince = nil
 		else
 			st.airSince = st.airSince or now
@@ -373,7 +433,7 @@ hook.Add("Think", "HG_KnockdownStagger", function()
 		vel.z = 0
 		if vel:LengthSqr() > 1 then st.lastDir = vel:GetNormalized() end
 
-		if ply:OnGround() then
+		if onFeet then
 			local cur = ply:GetVelocity()
 			ply:SetVelocity(Vector(vel.x - cur.x, vel.y - cur.y, 0))
 		end
@@ -396,6 +456,47 @@ hook.Add("Think", "HG_KnockdownStagger", function()
 		end
 	end
 end)
+
+--\\ The stagger owns a staggering player. Any other ZCity knockdown that
+-- arrives meanwhile (stuns, seizures, pain, bone breaks, ...) does not
+-- ragdoll them on the spot: it is held until the legs give out, then the
+-- body goes down normally and that system carries on from the ragdoll.
+-- Only calls that hand over a ready ragdoll or pass force=true go through.
+function hg.IsStaggering(ply)
+	return IsValid(ply) and ply.hgKDStagger ~= nil
+end
+
+local function FakeGuard(ply, huyragdoll, no_freemove, force)
+	local real = hg.KDRealFake
+	-- seizures / posturing (hg.ForceDown) are left exactly as ZCity has them
+	if IsValid(ply) and ply.hgKDStagger and not IsValid(huyragdoll) and not force
+		and cv:GetBool() and ply:Alive()
+		and not (hg.IsForcedDown and hg.IsForcedDown(ply)) then
+		local st = ply.hgKDStagger
+		if not st.deferred then
+			st.deferred = true
+			local info = debug.getinfo(2, "Sl")
+			KLog(ply, "a knockdown during the stagger waits for it to end ("
+				.. (info and ((info.short_src or "?"):match("([^/\\]+)$") or "?") .. ":" .. tostring(info.currentline) or "?") .. ")")
+		end
+		return
+	end
+	return real(ply, huyragdoll, no_freemove, force)
+end
+
+-- hg.Fake is defined by homigrad/fake/sv_tier_0.lua (and redefined if that
+-- file is refreshed), so (re)install the guard whenever it is not in place.
+local function InstallFakeGuard()
+	if not isfunction(hg.Fake) or hg.Fake == FakeGuard then return end
+	if hg.Fake ~= hg.KDFakeGuard then
+		hg.KDRealFake = hg.Fake -- a fresh original (first load or file refresh)
+	end
+	hg.KDFakeGuard = FakeGuard
+	hg.Fake = FakeGuard
+end
+InstallFakeGuard()
+timer.Create("HG_KnockdownStaggerGuard", 1, 0, InstallFakeGuard)
+hook.Add("InitPostEntity", "HG_KnockdownStaggerGuard", InstallFakeGuard)
 
 -- something else ragdolled them mid-stagger: still owe them the impact's stun
 hook.Add("Fake", "HG_KnockdownStagger", function(ply)

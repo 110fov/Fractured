@@ -103,13 +103,35 @@ local function Sort(list)
 	return out
 end
 
+-- Every intro wrapper -> the function it wraps (kept across refreshes).
+hg.FracIntroInnerOf = hg.FracIntroInnerOf or setmetatable({}, { __mode = "k" })
+local introInnerOf = hg.FracIntroInnerOf
+
+-- Look through the HUD guard's error wrappers (cl_zc_hudguard.lua) and our
+-- own older wrappers down to the mode's real hook. Without this, the guard's
+-- wrapper around ours looked like a "new" hook every second and got wrapped
+-- again, so the call chain grew ~2 levels a second until a new round's intro
+-- overflowed the stack and crashed the game.
+local function Peel(fn)
+	local guardInner = ZC_HUDGUARD_INNER
+	local sawCurrent = false
+	for _ = 1, 256 do
+		if fn == hg.FracIntroWrapper then sawCurrent = true end
+		local nxt = (guardInner and guardInner[fn]) or introInnerOf[fn]
+		if not nxt or nxt == fn then break end
+		fn = nxt
+	end
+	return fn, sawCurrent
+end
+
 local WRAPPED
 local function Wrap()
 	local hooks = hook.GetTable().HUDPaint
 	local fn = hooks and hooks["zb_modehook_HUDPaint"]
-	if not fn or fn == WRAPPED then return end
-	-- after a refresh of this file the hook still holds the old wrapper: unwrap it
-	local inner = (fn == hg.FracIntroWrapper and hg.FracIntroInner) or fn
+	if not fn then return end
+	local inner, sawCurrent = Peel(fn)
+	-- already wrapping exactly this mode hook (possibly inside a guard): done
+	if sawCurrent and hg.FracIntroInner == inner then return end
 	hg.FracIntroInner = inner
 	WRAPPED = function(...)
 		local t = IntroTime()
@@ -132,15 +154,18 @@ local function Wrap()
 		end
 		local ok, a, b, c, d = pcall(inner, ...)
 		draw.SimpleText, draw.SimpleTextOutlined, draw.DrawText = realSimple, realOutlined, realDraw
-		local got = capture
+		local got = capture or {}
 		capture = nil
 		if #got > 0 then last = Sort(got) end
 		if not ok then ErrorNoHalt(tostring(a) .. "\n") return end
 		return a, b, c, d
 	end
+	introInnerOf[WRAPPED] = inner
 	hg.FracIntroWrapper = WRAPPED
 	hook.Add("HUDPaint", "zb_modehook_HUDPaint", WRAPPED)
 end
+-- this file (re)loaded: rebuild the wrapper once with this copy's code
+hg.FracIntroWrapper = nil
 Wrap()
 -- the loader re-adds its hook on refresh; keep wrapping it
 timer.Create("FracRoundIntro_Wrap", 1, 0, Wrap)

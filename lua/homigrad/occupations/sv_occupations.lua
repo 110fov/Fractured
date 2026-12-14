@@ -131,6 +131,15 @@ local function GiveEngineerKit(ply, tier)
 	end
 end
 
+local function SelectHands(ply)
+	if not IsValid(ply) or not ply:Alive() then return end
+	local hands = ply:GetWeapon("weapon_hands_sh")
+	if IsValid(hands) and ply:GetActiveWeapon() ~= hands then
+		ply:SetActiveWeapon(hands)
+		ply:SelectWeapon("weapon_hands_sh")
+	end
+end
+
 function O.ApplyLoadout(ply)
 	if not IsValid(ply) or not ply:Alive() or O.NoOccupation(ply) then return end
 
@@ -152,6 +161,13 @@ function O.ApplyLoadout(ply)
 
 	if tree == "cook" and tier >= 3 and hg.AddArmor then hg.AddArmor(ply, "helmet4") end
 	if tree == "engineer" then GiveEngineerKit(ply, tier) end
+
+	-- Give() auto-switches to the new item, so players spawned holding their
+	-- kit (a kitchen knife, a screwdriver...). Spawn with empty hands instead;
+	-- the kit stays in the inventory. Checked again next tick in case the
+	-- engine's auto-switch lands after Give returns.
+	SelectHands(ply)
+	timer.Simple(0, function() SelectHands(ply) end)
 end
 
 local function CanUnlock(ply, role, key)
@@ -244,7 +260,9 @@ hook.Add("PlayerSpawn", "hg_occ_loadout", function(ply)
 	-- new life: the player already has their kit and must keep it.
 	if not IsValid(ply) or IsFakeExit(ply) then return end
 
-	timer.Simple(0.2, function()
+	-- On a new round everyone spawns in the same tick; handing every kit out
+	-- in one later tick too spiked the server. Spread them 50ms apart.
+	timer.Simple(0.2 + (ply:EntIndex() % 20) * 0.05, function()
 		if not IsValid(ply) or IsFakeExit(ply) then return end
 		O.ApplyLoadout(ply)
 	end)
@@ -255,7 +273,8 @@ hook.Add("ShutDown", "hg_occ_save", function()
 	for _, ply in player.Iterator() do Save(ply) end
 end)
 
--- Traitors keep their unlocks but the shared helpers return zero power for them.
+-- The hero keeps their unlocks but the shared helpers return zero power for
+-- them. (Traitors keep their occupation as cover; see O.NoOccupation.)
 hook.Add("PlayerSpawn", "hg_occ_traitor_clear", function(ply)
 	if not IsValid(ply) or not O.NoOccupation(ply) then return end
 	ply.Profession = nil
@@ -271,14 +290,17 @@ hook.Add("Org Think", "hg_occ_huntsman", function(owner, org, timeValue)
 	org.stamina[1] = math.min(org.stamina[1] + (mul - 1) * timeValue * 24, org.stamina.max)
 end)
 
+local cvRun, cvWalk
 hook.Add("PlayerPostThink", "hg_occ_huntsman_speed", function(ply)
 	if not ply:Alive() then return end
 
 	local mul = O.HuntsmanSpeedMul(ply)
 	if mul <= 1 then return end
 
-	local run = GetConVar("hg_movement_runspeed")
-	local walk = GetConVar("hg_movement_walkspeed")
+	-- (looked up once, not twice per player per tick)
+	cvRun = cvRun or GetConVar("hg_movement_runspeed")
+	cvWalk = cvWalk or GetConVar("hg_movement_walkspeed")
+	local run, walk = cvRun, cvWalk
 	if not run or not walk then return end
 
 	local base = run:GetInt()

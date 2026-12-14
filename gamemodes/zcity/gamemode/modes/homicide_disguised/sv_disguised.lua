@@ -72,7 +72,8 @@ hook.Add("PlayerSpawn", "HMCD_Disguised_RandomAppearance", function(ply)
 
 		local app = hg.Appearance.GetRandomAppearance()
 		ply.CurAppearance = app
-		ply.CachedAppearance = app
+		-- (CachedAppearance stays the player's own saved appearance, so the
+		-- next normal round puts it back on)
 		-- Apply the model too: without it the body keeps the old model while
 		-- the new random name can be any sex (men with women names).
 		hg.Appearance.ForceApplyAppearance(ply, app)

@@ -37,7 +37,7 @@ MODE.DefaultWeaponPool = {
     "weapon_tomahawk"
 }
 
-MODE.FinalWeaponDefault = "weapon_derringer"
+MODE.FinalWeaponDefault = "weapon_revolver2"
 
 function MODE:GetWeaponPool()
     local pool = {}

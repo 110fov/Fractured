@@ -193,6 +193,21 @@ surface.CreateFont("TraitorPanelWords", {
 
 
 
+-- Fractured look for the traitor panel: serif type, black glass, thin rules
+local function TU(n) return math.floor(n * ScrH() / 1080) end
+local function TPFonts()
+    local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+    local function mk(n, s, w, it)
+        surface.CreateFont(n, { font = face, size = math.max(10, TU(s)), weight = w or 400, italic = it, antialias = true, extended = true })
+    end
+    mk("FracTP_Cap", 13, 600)
+    mk("FracTP_Title", 30, 600, true)
+    mk("FracTP_Word", 30, 500)
+    mk("FracTP_Name", 20, 400)
+end
+TPFonts()
+hook.Add("OnScreenSizeChanged", "FracTP_Fonts", TPFonts)
+
 local traitor_panel = {
     assistants = {},
     dead_anim = {}, 
@@ -259,10 +274,7 @@ hook.Add("PlayerButtonDown", "TraitorPanelToggle", function(ply, btn)
     
     traitor_panel.last_toggle_time = current_time
     traitor_panel.visible = not traitor_panel.visible
-    
-    if traitor_panel.visible then
-        surface.PlaySound("buttons/button14.wav")
-    end
+    surface.PlaySound(traitor_panel.visible and "buttons/button14.wav" or "buttons/lightswitch2.wav")
 end)
 
 
@@ -308,6 +320,7 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
     end
     if not ply.isTraitor or not ply:Alive() then 
         traitor_panel.visible = false 
+        traitor_panel.wasTraitor = false
         
        
         for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
@@ -320,176 +333,147 @@ hook.Add("HUDPaint", "DrawTraitorPanel", function()
     end
 
 
-    local target = traitor_panel.visible and 0 or traitor_panel.width + 40
-    traitor_panel.smooth_toggle = Lerp(FrameTime() * 10, traitor_panel.smooth_toggle, target)
-    
-    local is_main = ply.MainTraitor
-    local height = is_main and traitor_panel.height or traitor_panel.assist_height
-    local x = ScrW() - traitor_panel.width - 20 + traitor_panel.smooth_toggle
-    local y = ScrH() / 2 - (height / 2)
-    
-
-    if traitor_panel.smooth_toggle > traitor_panel.width + 30 then 
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
-            end
-        end
-        return 
+    -- open by itself whenever you become a traitor; F4 hides / shows it
+    local W = TU(330)
+    traitor_panel.width = W
+    if not traitor_panel.wasTraitor then
+        traitor_panel.wasTraitor = true
+        traitor_panel.visible = true
+        traitor_panel.smooth_toggle = W + TU(60)
     end
-    
+    local target = traitor_panel.visible and 0 or W + TU(60)
+    traitor_panel.smooth_toggle = Lerp(math.min(1, FrameTime() * 9), traitor_panel.smooth_toggle, target)
 
-    draw.RoundedBox(6, x, y, traitor_panel.width, height, traitor_panel.colors.bg)
-    surface.SetDrawColor(traitor_panel.colors.border_inner)
-    surface.DrawOutlinedRect(x + 3, y + 3, traitor_panel.width - 6, height - 6, 1)
-    surface.SetDrawColor(traitor_panel.colors.border)
-    surface.DrawOutlinedRect(x, y, traitor_panel.width, height, 2)
-    
+    local function HideAvatars()
+        for _, avatar in pairs(traitor_panel.assistant_avatars) do
+            if IsValid(avatar) then avatar:SetVisible(false) end
+        end
+    end
+    HideAvatars()
+    if traitor_panel.smooth_toggle > W + TU(50) then return end
 
-    local title = is_main and "MAIN TRAITOR" or "TRAITOR'S ASSISTANT"
-    draw.SimpleText(title, "TraitorPanelTitle", x + traitor_panel.width/2, y + 15, 
-                    traitor_panel.colors.title, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    
+    local is_main = ply.MainTraitor
 
-    surface.SetDrawColor(traitor_panel.colors.border)
-    surface.DrawLine(x + 15, y + 30, x + traitor_panel.width - 15, y + 30)
-    
-
-    draw.SimpleText("Press F4 to toggle panel", "TraitorPanelText", x + traitor_panel.width/2, y + 42, 
-                    Color(180, 180, 180, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    
-    local word_y = y + 65
-    draw.SimpleText("Secret Words:", "TraitorPanelText", x + traitor_panel.width/2, word_y, 
-                    Color(220, 220, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    
-    word_y = word_y + 25
-    local word1 = MODE.TraitorWord or "???"
-    
-    draw.SimpleText(word1, "TraitorPanelWords", x + traitor_panel.width/2, word_y, 
-                    traitor_panel.colors.words, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    
-    word_y = word_y + 30
-    local word2 = MODE.TraitorWordSecond or "???"
-    
-    draw.SimpleText(word2, "TraitorPanelWords", x + traitor_panel.width/2, word_y, 
-                    traitor_panel.colors.words, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    
+    -- the main traitor's accomplices (dead ones fade out)
+    local rows = {}
     if is_main then
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
-            end
-        end
-        
-        local assist_y = y + 150     
-        local has_assistants = false
         MODE.TraitorsLocal = MODE.TraitorsLocal or {}
-        
-        if #MODE.TraitorsLocal > (ply.MainTraitor and 1 or 0) then
-            has_assistants = true
+        for _, info in ipairs(MODE.TraitorsLocal) do
+            if not info or #info < 2 then continue end
+            if ply.CurAppearance and info[2] == ply.CurAppearance.AName then continue end
+            local name = info[2]
+            local found
+            for _, v in player.Iterator() do
+                if v.isTraitor and v.CurAppearance and v.CurAppearance.AName == name then found = v break end
+            end
+            local alive = traitor_panel.assistant_status_cache[name] ~= false
+            if found then
+                alive = found:Alive() and (not found.organism or not found.organism.incapacitated)
+                traitor_panel.assistant_status_cache[name] = alive
+            end
+            if not alive then
+                traitor_panel.dead_anim[name] = math.max((traitor_panel.dead_anim[name] or 255) - FrameTime() * 100 * traitor_panel.fade_speed, 0)
+                if traitor_panel.dead_anim[name] <= 0 then continue end
+            else
+                traitor_panel.dead_anim[name] = nil
+            end
+            rows[#rows + 1] = { name = name, color = info[1], steamID = info[3] or "", alive = alive, alpha = traitor_panel.dead_anim[name] or 255 }
         end
-        
-        if has_assistants then
-            draw.SimpleText("Your Assistants:", "TraitorPanelText", x + traitor_panel.width/2, assist_y, 
-                            Color(220, 220, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            
-            assist_y = assist_y + 25   
-            
-            for _, traitor_info in ipairs(MODE.TraitorsLocal) do
-                if not traitor_info or #traitor_info < 2 then continue end
-                
-                if ply.MainTraitor and ply.CurAppearance and traitor_info[2] == ply.CurAppearance.AName then
-                    continue
-                end
-                
-                local color = traitor_info[1]
-                local name = traitor_info[2]
-                local steamID = traitor_info[3] or ""
-                
-                local player_found = nil
-                for _, v in player.Iterator() do
-                    if v.isTraitor and v.CurAppearance and v.CurAppearance.AName == name then
-                        player_found = v
-                        break
-                    end
-                end
-                
-                local is_alive = true
-                if traitor_panel.assistant_status_cache[name] == false then
-                    is_alive = false
-                end
-                
-                if player_found then
-                    is_alive = player_found:Alive() and (not player_found.organism or not player_found.organism.incapacitated)
-                    traitor_panel.assistant_status_cache[name] = is_alive
-                end
-                
-                if not is_alive then
-                    traitor_panel.dead_anim[name] = traitor_panel.dead_anim[name] or 255
-                    traitor_panel.dead_anim[name] = math.max(traitor_panel.dead_anim[name] - FrameTime() * 100 * traitor_panel.fade_speed, 0)
-                    
-                    if traitor_panel.dead_anim[name] <= 0 then continue end
-                else
-                    traitor_panel.dead_anim[name] = nil
-                end
-                
-                local alpha = traitor_panel.dead_anim[name] or 255
-                local display_color = is_alive and color or Color(150, 150, 150)
-                display_color = Color(display_color.r, display_color.g, display_color.b, alpha)
-                
-                local status = is_alive and "" or " [DEAD]"
+    end
 
+    -- sizes
+    local pad = TU(20)
+    surface.SetFont("FracTP_Cap") local _, capH = surface.GetTextSize("A")
+    surface.SetFont("FracTP_Title") local _, titleH = surface.GetTextSize("A")
+    surface.SetFont("FracTP_Word") local _, wordH = surface.GetTextSize("A")
+    local rowH, as = TU(34), TU(26)
+    local H = pad + capH + TU(2) + titleH + TU(14) + TU(14) + capH + TU(8) + wordH * 2 + TU(4)
+    if is_main then H = H + TU(18) + capH + TU(10) + math.max(1, #rows) * rowH end
+    H = H + pad
+    local x = math.floor(ScrW() - W - TU(24) + traitor_panel.smooth_toggle)
+    local y = math.floor(ScrH() / 2 - H / 2)
 
-                local display_name = name
-                if #name > 20 then
-                    display_name = string.sub(name, 1, 18) .. ".."
-                end
-                
+    -- black glass, a red edge, hairlines
+    for i = 3, 1, -1 do
+        surface.SetDrawColor(0, 0, 0, 35)
+        surface.DrawRect(x - i * 2, y + i * 3, W + i * 4, H)
+    end
+    surface.SetDrawColor(8, 8, 9, 228)
+    surface.DrawRect(x, y, W, H)
+    surface.SetDrawColor(255, 255, 255, 22)
+    surface.DrawOutlinedRect(x, y, W, H, 1)
+    surface.SetDrawColor(255, 255, 255, 170)
+    surface.DrawRect(x, y, W, 1)
+    surface.SetDrawColor(150, 22, 22, 255)
+    surface.DrawRect(x, y, TU(3), H)
 
-                if steamID and steamID ~= "" then
-                    local avatar_player = player.GetBySteamID(steamID)
-                    
-                    if IsValid(avatar_player) then
-                        local avatar = CreateAvatarPanel(steamID)
-                        
-                        if avatar then
-                            avatar:SetPos(x + 15, assist_y - traitor_panel.avatar_size/2)
-                            avatar:SetSize(traitor_panel.avatar_size, traitor_panel.avatar_size)
-                            avatar:SetAlpha(alpha)
-                            avatar:SetVisible(true)
-                            
-                            surface.SetDrawColor(50, 50, 50, alpha)
-                            surface.DrawOutlinedRect(x + 15, assist_y - traitor_panel.avatar_size/2, 
-                                                     traitor_panel.avatar_size, traitor_panel.avatar_size, 1)
-                        end
-                    end
-                end
-                
-                draw.SimpleText(display_name..status, "TraitorPanelText", x + traitor_panel.left_padding, assist_y, 
-                                display_color, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                
-                assist_y = assist_y + 25   
-                
+    local tx = x + pad
+    local cy = y + pad
+    -- heading
+    draw.SimpleText(is_main and "THE ONE WHO PLANS IT" or "THE ONE WHO HELPS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    draw.SimpleText("F4 TO HIDE", "FracTP_Cap", x + W - pad, cy, Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+    cy = cy + capH + TU(2)
+    draw.SimpleText(is_main and "Main Traitor" or "Traitor's Assistant", "FracTP_Title", tx, cy, Color(245, 245, 245), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    cy = cy + titleH + TU(14)
+    surface.SetDrawColor(255, 255, 255, 40)
+    surface.DrawRect(tx, cy, W - pad * 2, 1)
+    cy = cy + TU(14)
 
-                if assist_y > y + height - 30 then
-                    break
+    -- the secret words
+    draw.SimpleText("SECRET WORDS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    cy = cy + capH + TU(8)
+    for _, word in ipairs({ MODE.TraitorWord or "???", MODE.TraitorWordSecond or "???" }) do
+        surface.SetDrawColor(170, 30, 30, 255)
+        surface.DrawRect(tx, cy + math.floor(wordH / 2), TU(10), 2)
+        draw.SimpleText(word, "FracTP_Word", tx + TU(20), cy, Color(240, 225, 225), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        cy = cy + wordH
+    end
+
+    -- accomplices
+    if is_main then
+        cy = cy + TU(18)
+        draw.SimpleText("YOUR ASSISTANTS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        cy = cy + capH + TU(10)
+        if #rows == 0 then
+            draw.SimpleText("you work alone", "FracTP_Name", tx, cy + rowH / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        end
+        for _, r in ipairs(rows) do
+            local a = r.alpha
+            local ay = math.floor(cy + (rowH - as) / 2)
+            surface.SetDrawColor(30, 30, 32, a)
+            surface.DrawRect(tx, ay, as, as)
+            local avPly = r.steamID ~= "" and player.GetBySteamID(r.steamID)
+            if IsValid(avPly) then
+                local avatar = CreateAvatarPanel(r.steamID)
+                if avatar then
+                    avatar:SetPos(tx, ay)
+                    avatar:SetSize(as, as)
+                    avatar:SetAlpha(a)
+                    avatar:SetVisible(true)
                 end
             end
-        else
-
-            draw.SimpleText("No assistants available", "TraitorPanelText", x + traitor_panel.width/2, assist_y, 
-                            Color(150, 150, 150), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        end
-    else
-
-        for steamid, avatar in pairs(traitor_panel.assistant_avatars) do
-            if IsValid(avatar) then
-                avatar:SetVisible(false)
+            surface.SetDrawColor(255, 255, 255, 50 * a / 255)
+            surface.DrawOutlinedRect(tx - 1, ay - 1, as + 2, as + 2, 1)
+            -- their colour, so you can spot them
+            local c = r.alive and (r.color or color_white) or Color(120, 120, 120)
+            surface.SetDrawColor(c.r, c.g, c.b, a)
+            surface.DrawRect(tx + as + TU(10), ay + TU(4), TU(3), as - TU(8))
+            local nx = tx + as + TU(22)
+            local name = r.name
+            if #name > 20 then name = string.sub(name, 1, 18) .. ".." end
+            local v = r.alive and 235 or 130
+            draw.SimpleText(name, "FracTP_Name", nx, cy + rowH / 2, Color(v, v, v, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            if not r.alive then
+                surface.SetFont("FracTP_Name")
+                local nw = surface.GetTextSize(name)
+                surface.SetDrawColor(170, 30, 30, a)
+                surface.DrawRect(nx - TU(2), math.floor(cy + rowH / 2), nw + TU(4), 1)
+                draw.SimpleText("DEAD", "FracTP_Cap", x + W - pad, cy + rowH / 2, Color(170, 40, 40, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
             end
+            cy = cy + rowH
         end
     end
 end)
-
 
 hook.Add("PostPlayerDeath", "ClearTraitorPanel", function(ply)
     if ply == LocalPlayer() then

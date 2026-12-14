@@ -249,8 +249,7 @@ local function BuildLeft(frame, x, y, w, h)
 	foot:SetMouseInputEnabled(false)
 	foot.Paint = function(self, fw, fh)
 		local n = O.CountToggled(ply)
-		local text = O.IsTraitor(ply) and "TRAITORS HAVE NO OCCUPATION"
-			or (O.IsHero(ply) and "THE HERO HAS NO OCCUPATION THIS ROUND")
+		local text = (O.IsHero(ply) and "THE HERO HAS NO OCCUPATION THIS ROUND")
 			or (n > 0 and (n .. " ACTIVE   /   " .. math.Round(100 / n) .. "% POWER EACH") or "NO ABILITIES ON")
 		draw.SimpleText(text, "FracSK_Label", 0, 0, C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	end

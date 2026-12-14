@@ -35,7 +35,12 @@ local function ModeTitle()
 end
 
 local function Reset()
-	for k in pairs(R) do R[k] = {} end
+	-- only the per-round tables; plain values (the nextRoleScan timestamp) are
+	-- cleared, not turned into tables ("attempt to compare number with table"
+	-- every tick, which also stopped the traitor/hero role scan)
+	for k, v in pairs(R) do
+		if istable(v) then R[k] = {} else R[k] = nil end
+	end
 end
 
 -- reset when a round goes live; remember roles while it runs (EndRound clears

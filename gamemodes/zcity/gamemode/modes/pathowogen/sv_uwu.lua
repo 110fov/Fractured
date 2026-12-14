@@ -764,7 +764,6 @@ MODE.LootTable = {
 		{3,"ent_armor_helmet1"},
 
 		{2,"weapon_mp7"},
-		{2,"weapon_sks"},
 		{2,"weapon_ar15"},
 
 		{2,"ent_armor_vest4"},

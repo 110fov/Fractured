@@ -389,7 +389,7 @@ function MODE:EndRound()
     if timer.Exists("brawl_top3_announce") then timer.Remove("brawl_top3_announce") end
     local ranks = {}
     for ply, pr in pairs(MODE.PlayerProgress) do
-        ranks[#ranks + 1] = { ply = ply, kills = pr.kills }
+        ranks[#ranks + 1] = { ply = ply, kills = pr.kills, stage = pr.stage }
     end
     table.sort(ranks, function(a, b) return (a.kills or 0) > (b.kills or 0) end)
     MODE._leaderboard = ranks
@@ -409,6 +409,11 @@ function MODE:EndRound()
             for i = 1, #top do
                 net.WriteString(top[i].name)
                 net.WriteUInt(top[i].kills, 16)
+            end
+            -- extra for the round-end leaderboard (old readers just ignore it)
+            for i = 1, #top do
+                net.WriteEntity(IsValid(ranks[i].ply) and ranks[i].ply or NULL)
+                net.WriteUInt(math.Clamp(ranks[i].stage or 0, 0, 4095), 12)
             end
         net.Broadcast()
         net.Start("brawl_round_end") net.Broadcast()

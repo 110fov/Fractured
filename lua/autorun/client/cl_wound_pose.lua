@@ -39,12 +39,31 @@ local function LerpAng(t, a, b)
 	return Angle(a.p + (b.p - a.p) * t, a.y + (b.y - a.y) * t, a.r + (b.r - a.r) * t)
 end
 
+-- finger bone ids per model and side, looked up once instead of 30 string
+-- builds + bone lookups per body per frame
+local boneIds = {}
+local function FingerIds(rag, side)
+	local mdl = rag:GetModel() or ""
+	local m = boneIds[mdl]
+	if not m then m = {} boneIds[mdl] = m end
+	local ids = m[side]
+	if not ids then
+		ids = {}
+		for name in pairs(FLAT) do
+			ids[name] = rag:LookupBone("ValveBiped.Bip01_" .. side .. "_" .. name) or false
+		end
+		m[side] = ids
+	end
+	return ids
+end
+
 local function ApplyGrip(rag, side, amount, alive, now)
 	amount = math.Clamp(amount, 0, 1.2)
 	local press = math.Clamp(amount / 0.8, 0, 1)            -- open -> flat -> tense
 	local clench = math.Clamp((amount - 0.8) / 0.4, 0, 1)   -- tense -> fist
+	local ids = FingerIds(rag, side)
 	for name, flat in pairs(FLAT) do
-		local id = rag:LookupBone("ValveBiped.Bip01_" .. side .. "_" .. name)
+		local id = ids[name]
 		if id then
 			if amount <= 0.01 then
 				rag:ManipulateBoneAngles(id, ZERO_ANGLE)
@@ -68,9 +87,14 @@ local function ApplyGrip(rag, side, amount, alive, now)
 	end
 end
 
+-- fingers are too small to see past this range: a living grip there is only
+-- re-posed when its synced value changes (no per-frame tremble)
+local NEAR_SQR = 1200 * 1200
+
 hook.Add("Think", "HG_WoundClutchFingers", function()
 	local now = CurTime()
-	for _, ply in ipairs(player.GetAll()) do
+	local eye = EyePos()
+	for _, ply in player.Iterator() do
 		local rag = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
 		if not IsValid(rag) and not ply:Alive() then
 			-- a corpse can still be holding its wound for a moment
@@ -82,9 +106,10 @@ hook.Add("Think", "HG_WoundClutchFingers", function()
 		local last = rag.hgWCFingers
 		local alive = ply:Alive()
 		if v[1] > 0.005 or v[2] > 0.005 then
-			-- living hands tremble, so they are re-posed every frame;
-			-- a dead grip only when the synced value changes
-			if alive or last == nil or v ~= last then
+			-- living hands tremble, so nearby ones are re-posed every frame;
+			-- a dead or far grip only when the synced value changes
+			local tremble = alive and rag:GetPos():DistToSqr(eye) < NEAR_SQR
+			if tremble or last == nil or v ~= last then
 				ApplyGrip(rag, "L", v[1], alive, now)
 				ApplyGrip(rag, "R", v[2], alive, now)
 				rag.hgWCFingers = v

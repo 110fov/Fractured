@@ -76,7 +76,6 @@ MC.ClassMaterials = {
 	weapon_hg_bottlebroken = "glass",
 	weapon_hg_glassshard = "glass",
 	weapon_hg_glassshard_taped = "glass",
-	weapon_hg_banka = "glass",
 	weapon_hg_mug = "glass",
 }
 

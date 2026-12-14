@@ -38,6 +38,17 @@ local function playerOwner(org)
 	return IsValid(owner) and owner:IsPlayer() and owner
 end
 
+-- Bone knockdowns (broken/dislocated leg, jaw, skull) stagger a standing
+-- player before they go down (sh_knockdown_stagger.lua). heavy 0..1 = how violent.
+local function KnockdownLight(ply, time, heavy)
+	if not IsValid(ply) then return end
+	if hg.KnockdownStun then
+		hg.KnockdownStun(ply, nil, time, heavy)
+	else
+		hg.LightStunPlayer(ply, time)
+	end
+end
+
 local function hasNewThoughts(org)
 	local owner = playerOwner(org)
 	return owner and owner:GetInfoNum("hg_newthoughts", 1) > 0
@@ -859,7 +870,7 @@ local function legs(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		org.immobilization = org.immobilization + dmg * 25
 		org.fearadd = org.fearadd + 0.5
 
-		timer.Simple(0, function() local p = playerOwner(org) if p then hg.LightStunPlayer(p,2) end end)
+		timer.Simple(0, function() KnockdownLight(playerOwner(org), 2, 0.6) end)
 		org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
 		//broken
 	else
@@ -872,7 +883,7 @@ local function legs(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 		org.immobilization = org.immobilization + dmg * 10
 		org.fearadd = org.fearadd + 0.5
 
-		timer.Simple(0, function() local p = playerOwner(org) if p then hg.LightStunPlayer(p,2) end end)
+		timer.Simple(0, function() KnockdownLight(playerOwner(org), 2, 0.35) end)
 		org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
 		//dislocated
 	end
@@ -1368,7 +1379,7 @@ end)
 	end
 
 	if dmg > 0.2 then
-		if org.isPly then timer.Simple(0, function() hg.LightStunPlayer(org.owner,1 + dmg) end) end
+		if org.isPly then timer.Simple(0, function() KnockdownLight(org.owner, 1 + dmg, math.Clamp(dmg, 0.3, 1)) end) end
 	end
 
 	return result,vecrand
@@ -1496,7 +1507,7 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 	if dmg > 0.4 then
 		if org.isPly then
 			timer.Simple(0, function()
-				hg.LightStunPlayer(org.owner,1 + dmg)
+				KnockdownLight(org.owner, 1 + dmg, math.Clamp(dmg, 0.3, 1))
 			end)
 		end
 	end
@@ -1962,7 +1973,7 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 	if dmg > 0.4 then
 		if org.isPly then
 			timer.Simple(0, function()
-				hg.LightStunPlayer(org.owner,1 + dmg)
+				KnockdownLight(org.owner, 1 + dmg, math.Clamp(dmg, 0.3, 1))
 			end)
 		end
 	end

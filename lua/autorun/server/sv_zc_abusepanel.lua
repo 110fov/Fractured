@@ -5,6 +5,48 @@
 
 util.AddNetworkString("zc_abuse_action")
 util.AddNetworkString("zc_abuse_modes")
+util.AddNetworkString("frac_announce")
+
+-- the banner across the top of everyone's screen (cl_zc_abusepanel draws it)
+local function FracAnnounce(ply, text, noChat)
+	text = string.sub(string.Trim(text or ""), 1, 200)
+	if text == "" then return end
+	local name = IsValid(ply) and ply:Nick() or "Server"
+	net.Start("frac_announce")
+		net.WriteEntity(IsValid(ply) and ply or NULL)
+		net.WriteString(IsValid(ply) and (ply:SteamID64() or "") or "")
+		net.WriteString(name)
+		net.WriteString(text)
+	net.Broadcast()
+	if not noChat then PrintMessage(HUD_PRINTTALK, "[Announcement] " .. name .. ": " .. text) end
+end
+hg = hg or {}
+hg.FracAnnounce = FracAnnounce
+
+-- ulx csay shows the same banner instead of plain centre text. ULib tells us
+-- who ran the command just before ulx.csay calls ULib.csay for everyone.
+local csayBy
+hook.Add("ULibCommandCalled", "FracAnnounce_Csay", function(ply, cmd)
+	if cmd == "ulx csay" then csayBy = { ply = ply, t = CurTime() } end
+end)
+local function WrapCsay()
+	if not ULib or not ULib.csay or ULib.FracCsayWrapped then return end
+	ULib.FracCsayWrapped = true
+	local orig = ULib.csay
+	ULib.csay = function(ply, msg, color, duration, fade, ...)
+		if ply == nil and isstring(msg) and csayBy and CurTime() - csayBy.t < 1 then
+			local by = csayBy.ply
+			csayBy = nil
+			FracAnnounce(by, msg, true) -- ulx already logs it in chat
+			return
+		end
+		return orig(ply, msg, color, duration, fade, ...)
+	end
+end
+WrapCsay()
+hook.Add("Initialize", "FracAnnounce_WrapCsay", WrapCsay)
+hook.Add("InitPostEntity", "FracAnnounce_WrapCsay", WrapCsay)
+timer.Simple(5, WrapCsay)
 
 local EXTRA_GROUPS = {owner = true, founder = true, developer = true, superadmin = true}
 
@@ -586,8 +628,7 @@ local ROUND = {
 	announce = function(ply, arg)
 		arg = string.sub(string.Trim(arg or ""), 1, 200)
 		if arg == "" then return end
-		PrintMessage(HUD_PRINTCENTER, arg)
-		PrintMessage(HUD_PRINTTALK, "[Announcement] " .. arg)
+		FracAnnounce(ply, arg) -- a banner across the top of everyone's screen
 		return "announced: " .. arg
 	end,
 }

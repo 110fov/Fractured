@@ -110,14 +110,22 @@ net.Receive("brawl_final", function()
 end)
 
 net.Receive("brawl_end", function()
-    if not IsBrawlRound() then return end
+    -- no IsBrawlRound() check: by the time the results arrive (2s after the
+    -- round ends) the next round may already be chosen, which dropped them
     local winner = net.ReadEntity()
     local count = net.ReadUInt(7)
     local list = {}
     for i = 1, count do
         list[i] = { name = net.ReadString(), kills = net.ReadUInt(16) }
     end
+    if (net.BytesLeft and net.BytesLeft() or 0) > 0 then
+        for i = 1, count do
+            list[i].ply = net.ReadEntity()
+            list[i].stage = net.ReadUInt(12)
+        end
+    end
     surface.PlaySound("buttons/button15.wav")
+    if hg and hg.FracRoundEndBoard then hg.FracRoundEndBoard("brawl", winner, list) return end
     CreateEndPanel(winner, list)
 end)
 

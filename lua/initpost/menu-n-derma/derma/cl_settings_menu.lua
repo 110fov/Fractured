@@ -1572,11 +1572,23 @@ local Music = UI.Music
 Music.fading = Music.fading or {} -- old channels still fading out after their track was restarted
 
 Music.Volume = 0.6 -- 0..1, multiplied by the game's music volume
-Music.FadeIn = 0.45 -- volume per second (higher = faster)
-Music.FadeOut = 0.9
+-- Transitions: each track's fade is a 0..1 progress shaped by an equal-power
+-- curve, so a crossfade never dips in loudness. The track being left winds
+-- down like a tape stopping (pitch and speed sag as it fades); the one coming
+-- in spins up to speed from slightly slow.
+Music.FadeIn = 0.8  -- progress per second (higher = faster): ~1.25s
+Music.FadeOut = 1.1 -- ~0.9s, the length of the tape stop
 Music.FadeInFor = { -- per-track fade-in speed, overrides FadeIn
-	main = 0.12,     -- main menu: slow fade in (~5s)
+	main = 0.2,      -- main menu: slow fade in (~5s)
 }
+Music.SpinUp = 2.2      -- how fast an incoming track reaches full speed
+Music.SpinFrom = 0.86   -- playback rate it starts at
+Music.StopTo = 0.42     -- playback rate the outgoing track sags to
+
+local function FadeCurve(p) return math.sin(math.Clamp(p, 0, 1) * math.pi / 2) end
+local function SetRate(ch, r)
+	if ch.SetPlaybackRate then ch:SetPlaybackRate(r) end
+end
 Music.Tracks = {
 	main     = "sound/fractured/music/main_menu.mp3",
 	settings = "sound/fractured/music/settings_menu.mp3",
@@ -1585,6 +1597,7 @@ Music.Tracks = {
 	discoveries = "sound/fractured/music/discoveries_menu.mp3",
 	credits     = "sound/fractured/music/credits_menu.mp3",
 	appearance  = "sound/fractured/music/appearance_menu.mp3",
+	discord     = "sound/fractured/music/discord_menu.mp3",
 	roundend    = "sound/fractured/music/round_end.mp3",
 }
 
@@ -1706,10 +1719,25 @@ if not sound.FracRawPlayFile then
 	end
 end
 
+---------------------------------------------------------------------------
+-- Game sounds (footsteps, gunfire, doors...) aren't streams, so they're
+-- lowered as they're played instead, by the same amount as the music duck.
+-- (GMod blocks Lua from changing volume_sfx, so that can't be used.)
+---------------------------------------------------------------------------
+hook.Add("EntityEmitSound", "FracSettings_MenuDuck", function(data)
+	local duck = Music.duck or 1
+	if duck >= 1 then return end
+	data.Volume = (data.Volume or 1) * duck
+	if data.Volume <= 0.02 then return false end
+	return true
+end)
+
+-- an earlier version lowered volume_sfx and saved it here; clear that out
+cookie.Delete("frac_menu_sfxvol")
 hook.Add("Think", "FracSettings_Music", function()
 	local dt = RealFrameTime()
 
-	-- duck the in-game music while a menu track plays
+	-- duck the in-game music (and, through the hook above, game sounds) while a menu track plays
 	local duckTarget = Music.current and 0 or 1
 	if Music.duck ~= duckTarget then
 		Music.duck = math.Approach(Music.duck, duckTarget, dt * Music.DuckSpeed)
@@ -1733,20 +1761,31 @@ hook.Add("Think", "FracSettings_Music", function()
 					ch:Play()
 				end
 			end
-			local target = on and MusicTarget() or 0
+			-- c.vol is the fade progress (0..1); loudness follows the curve
 			local speed = on and (Music.FadeInFor[name] or Music.FadeIn) or Music.FadeOut
-			c.vol = math.Approach(c.vol or 0, target, dt * speed)
-			ch:SetVolume(c.vol)
+			c.vol = math.Approach(math.min(c.vol or 0, 1), on and 1 or 0, dt * speed)
+			ch:SetVolume(MusicTarget() * FadeCurve(c.vol))
+			if on then
+				-- spin up from slightly slow (round-end music just plays)
+				c.spin = math.Approach(c.spin or (name == "roundend" and 1 or 0), 1, dt * Music.SpinUp)
+				SetRate(ch, 1 - (1 - Music.SpinFrom) * (1 - c.spin) ^ 2)
+			else
+				-- tape stop: speed sags as it fades
+				c.spin = 0
+				SetRate(ch, Music.StopTo + (1 - Music.StopTo) * c.vol ^ 0.6)
+			end
 			if not on and c.vol <= 0 and ch:GetState() == GMOD_CHANNEL_PLAYING then
 				ch:Pause()
+				SetRate(ch, 1)
 			end
 		end
 	end
 	for i = #Music.fading, 1, -1 do
 		local c = Music.fading[i]
 		if IsValid(c.chan) then
-			c.vol = math.Approach(c.vol or 0, 0, dt * Music.FadeOut)
-			c.chan:SetVolume(c.vol)
+			c.vol = math.Approach(math.min(c.vol or 0, 1), 0, dt * Music.FadeOut)
+			c.chan:SetVolume(MusicTarget() * FadeCurve(c.vol))
+			SetRate(c.chan, Music.StopTo + (1 - Music.StopTo) * c.vol ^ 0.6)
 			if c.vol <= 0 then c.chan:Stop() table.remove(Music.fading, i) end
 		else
 			table.remove(Music.fading, i)

@@ -434,8 +434,12 @@ net.Receive("gungame_end", function()
     for i = 1, count do
         list[i] = { name = net.ReadString(), kills = net.ReadUInt(16), ply = net.ReadEntity() }
     end
+    if (net.BytesLeft and net.BytesLeft() or 0) > 0 then
+        for i = 1, count do list[i].stage = net.ReadUInt(12) end
+    end
     -- delay the win sound ~1.5s so it hits once the slide-out animation is done
     timer.Simple(1.5, PlayWinSound)
+    if hg and hg.FracRoundEndBoard then hg.FracRoundEndBoard("gungame", winner, list) return end
     CreateEndPanel(winner, list)
 end)
 

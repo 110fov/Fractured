@@ -123,7 +123,6 @@ MODE.LootTable = {
 		{3,"weapon_m16a2"},
 
 		{2,"weapon_mp7"},
-		{2,"weapon_sks"},
 		{2,"weapon_ar15"},
 		{2,"weapon_ac556"},
 
@@ -1764,9 +1763,11 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 -- round. The model MUST be applied too (no noModelChange flag):
                 -- otherwise the body keeps the old model while the new random
                 -- name can be any sex - men with women names and vice versa.
+                -- CachedAppearance is the player's OWN saved appearance (sent
+                -- by their client); overwriting it with this random one made
+                -- them keep wearing a stranger's look in the following rounds.
                 local app = hg.Appearance.GetRandomAppearance()
                 current_ply.CurAppearance = app
-                current_ply.CachedAppearance = app
                 hg.Appearance.ForceApplyAppearance(current_ply, app)
             end
 

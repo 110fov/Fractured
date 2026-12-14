@@ -106,7 +106,6 @@ DEFENSE_LOOTTABLE = {
 		{5,"ent_armor_helmet1"},
 
 		{5,"weapon_mp7"},
-		{5,"weapon_sks"},
 
 		{5,"ent_armor_vest4"},
 

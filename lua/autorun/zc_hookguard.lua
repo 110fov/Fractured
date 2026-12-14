@@ -60,19 +60,148 @@ end
 -- returned true and stopped the database connect and map spawn points loading).
 local NO_RETURN = { InitPostEntity = true, PostCleanupMap = true, Initialize = true, ZB_StartRound = true, ZB_EndRound = true }
 
+-- ---------------------------------------------------------------------------
+-- Round-start profiler. For a few seconds after a round starts (or after
+-- zc_profile_now) every guarded hook, every timer.Simple callback created in
+-- that window and every net message is timed. The slowest ones and the worst
+-- frames are written to garrysmod/data/zc_roundstart_profile_sv.txt / _cl.txt.
+-- Outside that window it costs one boolean check per hook call.
+-- ---------------------------------------------------------------------------
+ZC_PROF = ZC_PROF or { on = false }
+local P = ZC_PROF
+local PROF_LOG = SERVER and "zc_roundstart_profile_sv.txt" or "zc_roundstart_profile_cl.txt"
+local PROF_LEN = 7
+
+function P.Add(key, dt)
+	local acc = P.acc
+	if not acc then return end
+	acc[key] = (acc[key] or 0) + dt
+	P.calls[key] = (P.calls[key] or 0) + 1
+	if dt > (P.peak[key] or 0) then P.peak[key] = dt end
+end
+
+local rawSimple
+function P.Start(reason)
+	local now = SysTime()
+	if P.on then P.untilT = now + PROF_LEN return end
+	P.on, P.untilT, P.reason, P.t0 = true, now + PROF_LEN, reason, now
+	P.acc, P.calls, P.peak, P.frames, P.lastFrame = {}, {}, {}, {}, now
+
+	-- timers made during the window (ZCity sets up a lot of a round in them)
+	rawSimple = rawSimple or timer.Simple
+	timer.Simple = function(delay, fn, ...)
+		if not P.on or not isfunction(fn) then return rawSimple(delay, fn, ...) end
+		local info = debug.getinfo(fn, "S")
+		local key = "timer / " .. ((info and info.short_src or "?"):match("[^/\\]+$") or "?") .. ":" .. tostring(info and info.linedefined or 0)
+		return rawSimple(delay, function(...)
+			local s = SysTime()
+			local ok, err = pcall(fn, ...)
+			P.Add(key, SysTime() - s)
+			if not ok then error(err, 0) end
+		end, ...)
+	end
+
+	-- net messages
+	P.netOrig = {}
+	for name, fn in pairs(net.Receivers) do
+		if isfunction(fn) then
+			P.netOrig[name] = fn
+			local key = "net / " .. name
+			net.Receivers[name] = function(...)
+				local s = SysTime()
+				local ok, err = pcall(fn, ...)
+				P.Add(key, SysTime() - s)
+				if not ok then error(err, 0) end
+			end
+		end
+	end
+end
+
+local function Fmt(v) return string.format("%7.2f ms", v * 1000) end
+
+function P.Finish()
+	P.on = false
+	if rawSimple then timer.Simple = rawSimple end
+	for name, fn in pairs(P.netOrig or {}) do net.Receivers[name] = fn end
+	P.netOrig = nil
+
+	local rows = {}
+	for k, v in pairs(P.acc or {}) do rows[#rows + 1] = { k = k, v = v } end
+	table.sort(rows, function(a, b) return a.v > b.v end)
+	local out = { string.format("\n==== %s  %s, %ds window (%s) ====",
+		os.date("%Y-%m-%d %H:%M:%S"), SERVER and "SERVER" or "CLIENT", PROF_LEN, tostring(P.reason)) }
+	out[#out + 1] = "-- slowest frames/ticks (time since the previous one):"
+	table.sort(P.frames, function(a, b) return a.d > b.d end)
+	for i = 1, math.min(8, #P.frames) do
+		out[#out + 1] = string.format("  %s at +%.2fs", Fmt(P.frames[i].d), P.frames[i].at)
+	end
+	out[#out + 1] = "-- hooks / timers / net messages by total time (total, worst single call, calls):"
+	for i = 1, math.min(30, #rows) do
+		local r = rows[i]
+		out[#out + 1] = string.format("  %s  %s  x%-5d %s", Fmt(r.v), Fmt(P.peak[r.k] or 0), P.calls[r.k] or 0, r.k)
+	end
+	local text = table.concat(out, "\n") .. "\n"
+	if (file.Size(PROF_LOG, "DATA") or 0) > 300000 then file.Write(PROF_LOG, "") end
+	file.Append(PROF_LOG, text)
+	P.acc, P.calls, P.peak, P.frames = nil, nil, nil, nil
+end
+
+-- frame/tick spikes and the end of the window
+hook.Add("Think", "zc_profiler", function()
+	if not P.on then return end
+	local now = SysTime()
+	local d = now - (P.lastFrame or now)
+	P.lastFrame = now
+	if d > 0.025 then P.frames[#P.frames + 1] = { d = d, at = now - P.t0 } end
+	if now > P.untilT then P.Finish() end
+end)
+
+if SERVER then
+	hook.Add("ZB_PreRoundStart", "zc_profiler", function() P.Start("round start") end)
+	hook.Add("ZB_StartRound", "zc_profiler", function() P.Start("round start") end)
+end
+hook.Add("PreCleanupMap", "zc_profiler", function() P.Start("map cleanup / new round") end)
+hook.Add("PostCleanupMap", "zc_profiler", function() P.Start("map cleanup / new round") end)
+if CLIENT then
+	-- the client sees a new round as a new round start time
+	local lastStart
+	timer.Create("zc_profiler_watch", 0.2, 0, function()
+		local s = zb and zb.ROUND_START
+		if s and s ~= lastStart then
+			if lastStart ~= nil then P.Start("round start") end
+			lastStart = s
+		end
+	end)
+end
+concommand.Add(SERVER and "zc_profile_now_sv" or "zc_profile_now", function(ply)
+	if SERVER and IsValid(ply) and not ply:IsAdmin() then return end
+	P.Start("manual")
+end)
+
+-- No table per call: {xpcall(...)} + unpack allocated garbage on every hook
+-- call (every Think hook, every tick), which the garbage collector then had
+-- to clear in pauses.
 local function Wrap(event, id, fn)
 	local dropReturn = NO_RETURN[event]
-	local wrapper = function(...)
-		local res = {xpcall(fn, debug.traceback, ...)}
-		if not res[1] then
-			Report(event, id, res[2])
+	local key = event .. " / " .. tostring(id)
+	local function pass(ok, ...)
+		if not ok then
+			Report(event, id, (...))
 			return
 		end
 		if dropReturn then
-			if res[2] ~= nil then Report(event, id, "returned " .. tostring(res[2]) .. " (ignored so later hooks still run)") end
+			if (...) ~= nil then Report(event, id, "returned " .. tostring((...)) .. " (ignored so later hooks still run)") end
 			return
 		end
-		return unpack(res, 2, table.maxn(res))
+		return ...
+	end
+	local function timed(s, ...)
+		P.Add(key, SysTime() - s)
+		return pass(...)
+	end
+	local wrapper = function(...)
+		if P.on then return timed(SysTime(), xpcall(fn, debug.traceback, ...)) end
+		return pass(xpcall(fn, debug.traceback, ...))
 	end
 	wrappers[wrapper] = true
 	return wrapper

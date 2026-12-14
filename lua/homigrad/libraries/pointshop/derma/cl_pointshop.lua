@@ -6,7 +6,7 @@ local function AltDonate()
         "We are sorry about that, but for now donation only through sadsalat",
         "Sorry...",
         "Discord",
-        function() gui.OpenURL("https://discord.gg/475EmEdTgH") end,
+        function() gui.OpenURL(DISCORD_URL or "https://discord.gg/XT4A8RMyJN") end,
         "Close"
     )
 end

@@ -179,9 +179,12 @@ function O.IsHero(ply)
 	return IsValid(ply) and ply.isGunner == true
 end
 
--- no occupation kit or abilities this life
+-- no occupation kit or abilities this life.
+-- Traitors DO keep their occupation: its kit is their cover. Leaving them
+-- without one gave them away, since every innocent visibly carried theirs
+-- (the cook's pot helmet, the doctor's medkit...).
 function O.NoOccupation(ply)
-	return O.IsTraitor(ply) or O.IsHero(ply)
+	return O.IsHero(ply)
 end
 
 function O.Owned(ply, role, node)

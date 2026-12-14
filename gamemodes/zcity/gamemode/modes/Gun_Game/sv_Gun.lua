@@ -13,7 +13,7 @@ if not MODE.GetWeaponList then
     print("[GUNGAME] WARNING: shared file not loaded into MODE, using fallback config.")
     MODE.WeaponList = MODE.WeaponList or {
         "weapon_glock17", "weapon_mp5", "weapon_m4a1", "weapon_ak74",
-        "weapon_remington870", "weapon_deagle", "weapon_derringer",
+        "weapon_remington870", "weapon_deagle",
     }
     if MODE.ShuffleWeapons == nil then MODE.ShuffleWeapons = true end
     MODE.KillsPerStage = MODE.KillsPerStage or 1
@@ -36,7 +36,7 @@ if not MODE.GetWeaponList then
                 print("[GUNGAME] Weapon class not found, skipping: " .. tostring(cls))
             end
         end
-        if #list == 0 then list = { "weapon_derringer" } end
+        if #list == 0 then list = { "weapon_glock17" } end
         return list
     end
 
@@ -498,6 +498,10 @@ function MODE:EndRound()
                 net.WriteString(top[i].name)
                 net.WriteUInt(top[i].kills, 16)
                 net.WriteEntity(IsValid(top[i].ply) and top[i].ply or NULL)
+            end
+            -- extra for the round-end leaderboard (old readers just ignore it)
+            for i = 1, #top do
+                net.WriteUInt(math.Clamp(ranks[i].stage or 0, 0, 4095), 12)
             end
         net.Broadcast()
         net.Start("gungame_round_end") net.Broadcast()

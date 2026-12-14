@@ -709,3 +709,146 @@ end)
 concommand.Add("zc_abuse", function(ply)
 	if HasAccess(ply) then OpenPanel() end
 end)
+
+---------------------------------------------------------------------------
+-- Announcements: a banner that drops in at the top of the screen with the
+-- sender's Steam picture and name, the message decoding in, then lifts away.
+---------------------------------------------------------------------------
+do
+	local function AU(n) return math.floor(n * ScrH() / 1080) end
+	local function AnnFonts()
+		local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		surface.CreateFont("FracAnn_Cap", { font = face, size = math.max(10, AU(14)), weight = 600, antialias = true, extended = true })
+		surface.CreateFont("FracAnn_Name", { font = face, size = math.max(12, AU(22)), weight = 600, antialias = true, extended = true })
+		surface.CreateFont("FracAnn_Text", { font = face, size = math.max(14, AU(30)), weight = 400, antialias = true, extended = true })
+	end
+	AnnFonts()
+	hook.Add("OnScreenSizeChanged", "FracAnnounce_Fonts", AnnFonts)
+
+	local queue, cur, avatar = {}, nil, nil
+
+	net.Receive("frac_announce", function()
+		local ply = net.ReadEntity()
+		local id64 = net.ReadString()
+		local name = net.ReadString()
+		local text = net.ReadString()
+		queue[#queue + 1] = { ply = ply, id64 = id64, name = name, text = text }
+	end)
+
+	local function Wrap(text, font, maxW)
+		surface.SetFont(font)
+		local lines, line = {}, ""
+		for word in string.gmatch(text, "%S+") do
+			local try = line == "" and word or (line .. " " .. word)
+			if surface.GetTextSize(try) > maxW and line ~= "" then
+				lines[#lines + 1] = line
+				line = word
+			else
+				line = try
+			end
+		end
+		if line ~= "" then lines[#lines + 1] = line end
+		return lines
+	end
+	local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+
+	local function Begin(a)
+		a.start = RealTime()
+		a.dur = math.Clamp(4.5 + #a.text * 0.05, 5, 14)
+		local maxW = AU(760)
+		a.lines = Wrap(a.text, "FracAnn_Text", maxW)
+		a.sc = {}
+		for i, l in ipairs(a.lines) do
+			if hg and hg.FracScramble then
+				a.sc[i] = hg.FracScramble(l)
+				if hg.FracScrambleStart then hg.FracScrambleStart(a.sc[i], 0.35 + i * 0.12, 0.6) end
+			end
+		end
+		surface.SetFont("FracAnn_Text")
+		local tw = 0
+		for _, l in ipairs(a.lines) do tw = math.max(tw, (surface.GetTextSize(l))) end
+		surface.SetFont("FracAnn_Name")
+		tw = math.max(tw, (surface.GetTextSize(a.name)) + AU(140))
+		a.textW = tw
+		if not IsValid(avatar) then
+			avatar = vgui.Create("AvatarImage")
+			avatar:SetPaintedManually(true)
+			avatar:SetMouseInputEnabled(false)
+		end
+		avatar:SetSize(AU(72), AU(72))
+		if IsValid(a.ply) and a.ply:IsPlayer() then avatar:SetPlayer(a.ply, 128)
+		elseif a.id64 ~= "" then avatar:SetSteamID(a.id64, 128) end
+		surface.PlaySound("buttons/button17.wav")
+	end
+
+	hook.Add("DrawOverlay", "FracAnnounce_Draw", function()
+		local now = RealTime()
+		if not cur and #queue > 0 then
+			cur = table.remove(queue, 1)
+			Begin(cur)
+		end
+		if not cur then return end
+		local t = now - cur.start
+		if t > cur.dur + 0.55 then cur = nil return end
+		local k = Ease(t / 0.45) * (1 - Ease((t - cur.dur) / 0.5))
+
+		local sw = ScrW()
+		local pad, as = AU(18), AU(72)
+		surface.SetFont("FracAnn_Cap")
+		local _, capH = surface.GetTextSize("A")
+		surface.SetFont("FracAnn_Name")
+		local _, nameH = surface.GetTextSize("A")
+		surface.SetFont("FracAnn_Text")
+		local _, lh = surface.GetTextSize("A")
+		local textH = capH + nameH + AU(10) + #cur.lines * lh
+		local bw = math.Clamp(cur.textW + as + pad * 3, AU(520), AU(980))
+		local bh = math.max(as, textH) + pad * 2
+		local x = math.floor(sw / 2 - bw / 2)
+		local y = math.floor(AU(22) - (1 - k) * (bh + AU(40)))
+
+		-- shadow, panel, rules growing out from the middle
+		for i = 3, 1, -1 do
+			surface.SetDrawColor(0, 0, 0, 40 * k)
+			surface.DrawRect(x - i * 2, y + i * 3, bw + i * 4, bh)
+		end
+		surface.SetDrawColor(8, 8, 9, 235 * k)
+		surface.DrawRect(x, y, bw, bh)
+		local rw = bw * Ease(t / 0.7)
+		surface.SetDrawColor(240, 240, 240, 200 * k)
+		surface.DrawRect(math.floor(sw / 2 - rw / 2), y, math.floor(rw), 1)
+		surface.SetDrawColor(240, 240, 240, 60 * k)
+		surface.DrawRect(math.floor(sw / 2 - rw / 2), y + bh - 1, math.floor(rw), 1)
+		-- time left, burning down along the bottom
+		local left = math.Clamp(1 - t / cur.dur, 0, 1)
+		surface.SetDrawColor(240, 240, 240, 140 * k)
+		surface.DrawRect(x, y + bh - 2, math.floor(bw * left), 1)
+
+		-- the sender's picture
+		local ax, ay = x + pad, y + math.floor((bh - as) / 2)
+		if IsValid(avatar) then
+			avatar:SetPos(ax, ay)
+			avatar:SetAlpha(255 * k)
+			avatar:PaintManual()
+		end
+		surface.SetDrawColor(240, 240, 240, 120 * k)
+		surface.DrawOutlinedRect(ax - 1, ay - 1, as + 2, as + 2, 1)
+
+		-- who, then what they said
+		local tx = ax + as + pad
+		local ty = y + math.floor((bh - textH) / 2)
+		draw.SimpleText("ANNOUNCEMENT", "FracAnn_Cap", tx, ty, Color(140, 140, 140, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		surface.SetFont("FracAnn_Cap")
+		local cw = surface.GetTextSize("ANNOUNCEMENT")
+		surface.SetDrawColor(140, 140, 140, 120 * k)
+		surface.DrawRect(tx + cw + AU(10), ty + math.floor(capH / 2), math.max(0, (x + bw - pad) - (tx + cw + AU(10))), 1)
+		ty = ty + capH
+		draw.SimpleText(cur.name, "FracAnn_Name", tx, ty, Color(235, 235, 235, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		ty = ty + nameH + AU(10)
+		for i, l in ipairs(cur.lines) do
+			local s = cur.sc[i] and hg.FracScrambleText and hg.FracScrambleText(cur.sc[i]) or l
+			draw.SimpleText(s, "FracAnn_Text", tx + 1, ty + 2, Color(0, 0, 0, 200 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(s, "FracAnn_Text", tx, ty, Color(250, 250, 250, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			ty = ty + lh
+		end
+	end)
+end
