@@ -360,7 +360,11 @@ hg.Accessories = {
         fempos = {Vector(-1,-0.8,0),Angle(180,105,90),1.05},
         skin = 0,
         norender = true,
-        disallowinappearance = true,
+        -- selectable in the face-accessory menu; it used to be hidden there and
+        -- stripped from saved looks by the server (sv_init disallow check)
+        placement = "face",
+        norandom = true, -- never rolled onto random appearances
+        vpos = Vector(0, 0, 63),
         bonemerge = true,
         name = "Arctic Balaclava"
     },
@@ -373,7 +377,9 @@ hg.Accessories = {
         fempos = {Vector(-0.6,-0.6,0),Angle(180,100,90),0.95},
         skin = 0,
         norender = true,
-        disallowinappearance = true,
+        placement = "face", -- see arctic_balaclava
+        norandom = true,
+        vpos = Vector(0, 0, 63),
         bonemerge = true,
         name = "Phoenix Balaclava"
     },

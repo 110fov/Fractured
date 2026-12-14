@@ -61,6 +61,15 @@ local function ApplyLook(ent, tbl, viewer)
 		return
 	end
 	local c = tbl.AColor or Color(255, 255, 255)
+	-- this runs every frame: only redo the materials/bodygroups when something
+	-- in the look actually changed (re-dressing every frame was a big part of
+	-- the menu lag, worst while hovering through a picker)
+	local parts = { tMdl.mdl, c.r, c.g, c.b, tostring(tbl.AFacemap) }
+	for k, v in pairs(tbl.AClothes or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+	for k, v in pairs(tbl.ABodygroups or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+	local key = table.concat(parts, "|")
+	if ent.fracLookKey == key then return end
+	ent.fracLookKey = key
 	ent:SetNWVector("PlayerColor", Vector(c.r / 255, c.g / 255, c.b / 255))
 	ent:SetSubMaterial()
 	local sex = tMdl.sex and 2 or 1
@@ -574,12 +583,28 @@ function hg.BuildFracAppearance(scr)
 			table.insert(opts, 1, "none")
 			-- the 3D previews are built a couple per frame instead of all at once:
 			-- loading every model in one frame is what froze the game
+			-- Only tiles that are actually on screen get a preview, built one per
+			-- frame (each new model is a disk load), and previews scrolled out of
+			-- view stop rendering: a full 3D render per accessory every frame was
+			-- what made these pickers lag.
 			local pending = {}
+			local function OnScreen(cell)
+				local _, cy = cell:LocalToScreen(0, 0)
+				local _, sy = scroll:LocalToScreen(0, 0)
+				return cy + cell:GetTall() >= sy and cy <= sy + scroll:GetTall()
+			end
 			grid.Think = function()
-				for _ = 1, 2 do
-					local job = table.remove(pending, 1)
-					if not job then break end
-					if IsValid(job.cell) then job.build() end
+				for i = 1, #pending do
+					local job = pending[i]
+					if not IsValid(job.cell) then
+						table.remove(pending, i)
+						break
+					end
+					if OnScreen(job.cell) then
+						table.remove(pending, i)
+						job.build()
+						break
+					end
 				end
 			end
 			for _, key in ipairs(opts) do
@@ -615,6 +640,11 @@ function hg.BuildFracAppearance(scr)
 						end
 					end
 					function mp:PostDrawModel() render.SetColorModulation(1, 1, 1) end
+					local basePaint = mp.Paint
+					function mp:Paint(w, h)
+						if not OnScreen(cell) then return end
+						return basePaint(self, w, h)
+					end
 					end }
 				end
 				cell.Paint = function(self, w, h)

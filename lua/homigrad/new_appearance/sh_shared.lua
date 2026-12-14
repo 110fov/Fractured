@@ -455,7 +455,7 @@ function hg.Appearance.GetRandomAppearance()
 			if hg.Accessories[name].placement == data.placement then k = "none" end
 		end
 
-		if data.disallowinappearance then k = "none" end
+		if data.disallowinappearance or data.norandom then k = "none" end
 		randomAppearance.AAttachments[i] = k
 	end
 
