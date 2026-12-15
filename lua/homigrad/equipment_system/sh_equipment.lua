@@ -111,7 +111,13 @@ if CLIENT then
 
         local gp = false
         local view = render.GetViewSetup()
-        cam.Start3D(view.origin,view.angles,view.fov + fFov,nil,nil,nil,nil,1,10)
+        -- The overlay is tuned for the default FOV. Take the player's extra FOV
+        -- (hg_fov above 75) back out, so a high FOV doesn't spread the helmet
+        -- across the screen; zoom and other view changes still carry through.
+        local cvFov = GetConVar("hg_fov")
+        local extra = cvFov and math.max(0, cvFov:GetFloat() - 75) or 0
+        local overlayFov = math.max(view.fov - extra, 30) + fFov
+        cam.Start3D(view.origin,view.angles,overlayFov,nil,nil,nil,nil,1,10)
             --cam.IgnoreZ(true)
             local viewpunching = GetViewPunchAngles() / 2
             viewpunching.r = 0
