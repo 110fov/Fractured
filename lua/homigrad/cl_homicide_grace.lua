@@ -26,6 +26,15 @@ if CLIENT then
 
     -- zb.ROUND_STATE goes 3 -> 0 -> 1 around a round start and arrives over the
     -- RoundInfo net message, so the transition is what the client reliably sees.
+    -- Only homicide and the modes built on it (base "hmcd") get the grace.
+    local function IsHomicideMode()
+        local name = zb and zb.CROUND
+        if not name or name == "" then return false end
+        if name == "hmcd" then return true end
+        local mode = zb.modes and zb.modes[name]
+        return mode ~= nil and mode.base == "hmcd"
+    end
+
     local function TrackRound()
         local state = (zb and zb.ROUND_STATE) or 0
 
@@ -34,8 +43,10 @@ if CLIENT then
             -- the middle of a round would get locked out for no reason).
             lastState = state
         elseif state == 1 and lastState ~= 1 then
-            graceUntil = CurTime() + GRACE
+            graceUntil = IsHomicideMode() and (CurTime() + GRACE) or 0
         end
+        -- switched away from homicide mid-grace: drop it
+        if graceUntil > 0 and state == 1 and not IsHomicideMode() then graceUntil = 0 end
 
         lastState = state
     end

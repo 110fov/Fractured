@@ -249,7 +249,12 @@ net.Receive("HG_IndianWarStart", function()
 	-- The round transition fades the screen to black. The green intro is
 	-- meant to replace that fade, so clear it as soon as the intro begins.
 	if zb then zb.fade = 0 end
-	if not IsValid(station) then StartIndianMusic() end
+	if not IsValid(station) then
+		StartIndianMusic()
+	else
+		-- already going since the intermission: keep it loud through the intro
+		stationStart = CurTime()
+	end
 end)
 
 -- If this client missed the dm_start broadcast (joined late, loaded slowly or
@@ -271,14 +276,16 @@ hook.Add("Think", "HG_IndianWarMusic", function()
 		StopIndianMusic()
 		return
 	end
-	if zb and zb.ROUND_STATE and zb.ROUND_STATE ~= 1 then
+	-- the intro now starts during the intermission (state 0), so the music
+	-- plays from there too; only the round end stops it
+	if zb and zb.ROUND_STATE and zb.ROUND_STATE ~= 1 and zb.ROUND_STATE ~= 0 then
 		StopIndianMusic()
 		return
 	end
 
 	if not IsValid(station) then
 		if not stationLoading and CurTime() >= stationRetryAt
-			and (not zb or zb.ROUND_STATE == 1) then
+			and (not zb or zb.ROUND_STATE == 1 or zb.ROUND_STATE == 0) then
 			StartIndianMusic()
 		end
 		return
@@ -447,10 +454,10 @@ local function Loud(text, font, x, y, col, outline, shadow, rot)
 	local m = Matrix()
 	m:Translate(Vector(x, y, 0))
 	m:Rotate(Angle(0, rot or 0, 0))
-	cam.PushModelMatrix(m, true)
+	surface.DisableClipping(true) cam.PushModelMatrix(m, true)
 		draw.SimpleTextOutlined(text, font, shadow, shadow, Color(0, 0, 0, col.a * 0.55), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, outline, Color(0, 0, 0, col.a * 0.55))
 		draw.SimpleTextOutlined(text, font, 0, 0, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, outline, Color(INK.r, INK.g, INK.b, col.a))
-	cam.PopModelMatrix()
+	cam.PopModelMatrix() surface.DisableClipping(false)
 end
 
 -- the intro field: saffron sky to green ground, sun rays turning
@@ -476,7 +483,35 @@ local function IntroField(w, h, a, now)
 	end
 end
 
-function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
+-- the intro card: sunrise field, bunting, marigolds, the title slammed in
+local function DrawIntro(w, h, age, a, now, bounce)
+	IntroField(w, h, a, now)
+	Bunting(h * 0.04, w, now * 1.6, 255 * a)
+	local slam = math.Clamp(age / 0.35, 0, 1)
+	local sc = 1 + (1 - slam) ^ 2 * 2.5
+	Marigold(w * 0.16, h * 0.42, h * 0.1, now * 0.8, 255 * a)
+	Marigold(w * 0.84, h * 0.42, h * 0.1, -now * 0.8, 255 * a)
+	Marigold(w * 0.1, h * 0.8, h * 0.06, now * 1.2, 230 * a)
+	Marigold(w * 0.9, h * 0.8, h * 0.06, -now * 1.2, 230 * a)
+
+	local m = Matrix()
+	m:Translate(Vector(w / 2, h * 0.42 - bounce, 0))
+	m:Scale(Vector(sc, sc, 1))
+	surface.DisableClipping(true) cam.PushModelMatrix(m, true)
+		Loud("INDIAN WAR", "ZB_IndianWarIntroTitle", 0, 0, Color(255, 236, 120, 255 * a * slam), 4, 9, math.sin(now * 3) * 2.5)
+	cam.PopModelMatrix() surface.DisableClipping(false)
+	if age > 0.5 then
+		local pa = math.Clamp((age - 0.5) / 0.3, 0, 1) * a
+		Loud("keel dem all bradarrr!!", "ZB_IndianWarIntroPhrase", w / 2, h * 0.58, Color(255, 255, 255, 255 * pa), 3, 5, -3 + math.sin(now * 5) * 2)
+	end
+	if age > 1.1 then
+		local ka = math.Clamp((age - 1.1) / 0.3, 0, 1) * a
+		Loud("throw poop. win war. simple.", "ZB_IndianWarKicker", w / 2, h * 0.68, Color(INK.r, INK.g, INK.b, 230 * ka), 0, 0, 0)
+	end
+end
+
+function MODE:HUDPaint()
+	local w, h = ScrW(), ScrH()
 
 	-- Never paint the mode header over the intermission/black screen. The
 	-- round-state check keeps "INDIAN WAR" from lingering after the round.
@@ -485,8 +520,14 @@ function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 		-- The round system fades to black during intermission. If Indian War
 		-- is the next round, replace that black screen with the same green
 		-- field the intro uses, so there is no dead black pre-intro frame.
+		-- The intro starts here already, so the intermission isn't an empty
+		-- field; the real round start just carries it on.
 		if zb.ROUND_STATE == 0 then
-			IntroField(w, h, 1, CurTime())
+			local now = CurTime()
+			self._iwPreStart = self._iwPreStart or now
+			DrawIntro(w, h, now - self._iwPreStart, 1, now, math.abs(math.sin(now * 4.3)) * 4)
+		else
+			self._iwPreStart = nil
 		end
 		return
 	end
@@ -502,15 +543,17 @@ function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 	if introRemaining <= 0 then
 		-- Never draw the normal in-round header over the round-transition
 		-- black fade. Wait for HG_IndianWarStart to replace it with green.
+		local function HoldIntro() if self._iwPreStart then local n = CurTime() DrawIntro(w, h, n - self._iwPreStart, 1, n, 0) end end
 		if zb and (zb.fade or 0) > 0.01 then
 			self._introWaitUntil = nil
+			HoldIntro()
 			return
 		end
 
 		if introStart <= 0 then
 			-- RoundInfo state 1 can arrive a frame before the intro event.
 			self._introWaitUntil = self._introWaitUntil or (CurTime() + 1.5)
-			if CurTime() < self._introWaitUntil then return end
+			if CurTime() < self._introWaitUntil then HoldIntro() return end
 
 			-- Late join or missed event: keep the persistent kill HUD, but
 			-- never replay the intro for someone who joined mid-round.
@@ -522,6 +565,7 @@ function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 	introRemaining = introStart > 0 and (introStart + introDuration - CurTime()) or 0
 	local introActive = introRemaining > 0
 	local introAlpha = math.Clamp(introRemaining / fadeDuration, 0, 1)
+	if not introActive then self._iwPreStart = nil end
 
 	local now = CurTime()
 	if not introActive then DrawIndianZoneFog() end
@@ -530,32 +574,10 @@ function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 	local bounce = math.abs(math.sin(now * 4.3)) * (4 + energy * 8)
 
 	if introActive then
-		-- the intro: sunrise field, bunting, marigolds, the title slammed in
-		IntroField(w, h, introAlpha, now)
-		local age = now - introStart
-		local a = introAlpha
-		Bunting(h * 0.04, w, now * 1.6, 255 * a)
-		local slam = math.Clamp(age / 0.35, 0, 1)
-		local sc = 1 + (1 - slam) ^ 2 * 2.5
-		Marigold(w * 0.16, h * 0.42, h * 0.1, now * 0.8, 255 * a)
-		Marigold(w * 0.84, h * 0.42, h * 0.1, -now * 0.8, 255 * a)
-		Marigold(w * 0.1, h * 0.8, h * 0.06, now * 1.2, 230 * a)
-		Marigold(w * 0.9, h * 0.8, h * 0.06, -now * 1.2, 230 * a)
-
-		local m = Matrix()
-		m:Translate(Vector(w / 2, h * 0.42 - bounce, 0))
-		m:Scale(Vector(sc, sc, 1))
-		cam.PushModelMatrix(m, true)
-			Loud("INDIAN WAR", "ZB_IndianWarIntroTitle", 0, 0, Color(255, 236, 120, 255 * a * slam), 4, 9, math.sin(now * 3) * 2.5)
-		cam.PopModelMatrix()
-		if age > 0.5 then
-			local pa = math.Clamp((age - 0.5) / 0.3, 0, 1) * a
-			Loud("keel dem all bradarrr!!", "ZB_IndianWarIntroPhrase", w / 2, h * 0.58, Color(255, 255, 255, 255 * pa), 3, 5, -3 + math.sin(now * 5) * 2)
-		end
-		if age > 1.1 then
-			local ka = math.Clamp((age - 1.1) / 0.3, 0, 1) * a
-			Loud("throw poop. win war. simple.", "ZB_IndianWarKicker", w / 2, h * 0.68, Color(INK.r, INK.g, INK.b, 230 * ka), 0, 0, 0)
-		end
+		-- carry on from the intermission's intro instead of slamming it twice
+		local from = introStart
+		if self._iwPreStart and introStart - self._iwPreStart < 20 then from = math.min(introStart, self._iwPreStart) end
+		DrawIntro(w, h, now - from, introAlpha, now, bounce)
 		return
 	end
 
@@ -588,12 +610,12 @@ function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 	m:Translate(Vector(cx, tagY + tagH / 2, 0))
 	m:Rotate(Angle(0, math.sin(now * 1.7) * 3, 0))
 	m:Scale(Vector(1 + pop * 0.35, 1 + pop * 0.35, 1))
-	cam.PushModelMatrix(m, true)
+	surface.DisableClipping(true) cam.PushModelMatrix(m, true)
 		draw.RoundedBox(8, -tagW / 2 + 3, -tagH / 2 + 4, tagW, tagH, Color(0, 0, 0, 110))
 		draw.RoundedBox(8, -tagW / 2, -tagH / 2, tagW, tagH, PINK)
 		draw.SimpleText("JEETS KILLED", "ZB_IndianWarKillsLabel", 0, -tagH * 0.27, CREAM, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		Loud(tostring(kills), "ZB_IndianWarKills", 0, tagH * 0.14, Color(255, 240, 120), 2, 3, 0)
-	cam.PopModelMatrix()
+	cam.PopModelMatrix() surface.DisableClipping(false)
 	if pop > 0 then
 		Loud("+1 !!", "ZB_IndianWarHudPhrase", cx + tagW * 0.75, tagY - pop * h * 0.03, Color(255, 255, 255, 255 * pop), 2, 2, 12)
 	end
