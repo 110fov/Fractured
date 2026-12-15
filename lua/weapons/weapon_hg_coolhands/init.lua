@@ -303,8 +303,9 @@ function SWEP:ApplyForce()
 							ply:ChatPrint("You notice "..org.slashwounds.." slashes on this body.")
 						end
 
-						if org.bruises > 0 then
-							ply:ChatPrint("You notice "..org.bruises.." bruises on this body.")
+						local nBruises = math.Round(org.bruises or 0)
+						if nBruises > 0 then
+							ply:ChatPrint("You notice "..nBruises..(nBruises == 1 and " bruise" or " bruises").." on this body.")
 						end
 
 						if org.burns > 0 then

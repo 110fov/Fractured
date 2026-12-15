@@ -10,10 +10,13 @@ zb.BlockedModes.pathowogen = true
 zb.BlockedModes.strange = true
 zb.BlockedModes.zombie = true
 zb.BlockedModes.tension = true
+-- Fear: taken out of the queue for now (still forceable by an admin).
+zb.BlockedModes.fear = true
+zb.BlockedModes.standard2 = true -- fear's own round key (sv_fear.lua)
 -- Active Shooter: was picked by the random rotation and soft-locked the game
 -- (everyone stuck in spectator, the round could not be force-ended).
 zb.BlockedModes.shooter = true
-if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/shooter blocked, indian_war rare") end
+if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])
