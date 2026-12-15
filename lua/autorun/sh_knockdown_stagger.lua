@@ -42,6 +42,11 @@ if CLIENT then return end
 local cv = ConVarExists("hg_knockdown_stagger") and GetConVar("hg_knockdown_stagger")
 	or CreateConVar("hg_knockdown_stagger", "1", FCVAR_ARCHIVE,
 		"Stagger on the feet before a damage knockdown: 0 off, 1 on", 0, 1)
+-- TEMPORARILY DISABLED: see hg_stumble.lua. Off until "hg_stumble_enable 1";
+-- while off, damage knockdowns just ragdoll on the spot.
+local cvEnable = GetConVar("hg_stumble_enable") or CreateConVar("hg_stumble_enable", "0", FCVAR_NONE, "", 0, 1)
+local cvRagdoll = CreateConVar("hg_knockdown_stagger_ragdoll", "1", FCVAR_ARCHIVE,
+	"1: a damage knockdown drops into fake at once and the ragdoll stumbles; 0: the old stagger on the feet first", 0, 1)
 
 local CFG = {
 	WINDOW      = 1.5,           -- damage within this many seconds shapes the stagger
@@ -215,28 +220,37 @@ local function ApplyPendingStun(ply, st)
 end
 
 -- the legs give out: go down for real
-local function Finish(ply)
+--   launch: velocity to fall with (ragdoll stumble), instead of the old slowdown
+local function Finish(ply, launch)
 	local st = ply.hgKDStagger
 	Clear(ply)
 	if not IsValid(ply) or not ply:Alive() then return end
 	if IsValid(ply.FakeRagdoll) then ApplyPendingStun(ply, st) return end
 	ply.hgKDCooldown = CurTime() + CFG.COOLDOWN
-	KLog(ply, "legs gave out, going down")
+	KLog(ply, launch and "going down stumbling (ragdoll)" or "legs gave out, going down")
 
-	-- keep only a little of the stagger speed: hg.Fake copies the player's
-	-- velocity onto every bone and a full-speed stagger would launch it
 	local v = ply:GetVelocity()
-	ply:SetVelocity(Vector(v.x * 0.35, v.y * 0.35, math.min(v.z, 0)) - v)
+	if launch then
+		-- hg.Fake copies this onto every bone; hg_stumble.lua then sees a moving
+		-- body and steps its legs under the momentum until it falls
+		ply:SetVelocity(Vector(launch.x, launch.y, math.min(v.z, 0)) - v)
+	else
+		-- keep only a little of the stagger speed: hg.Fake copies the player's
+		-- velocity onto every bone and a full-speed stagger would launch it
+		ply:SetVelocity(Vector(v.x * 0.35, v.y * 0.35, math.min(v.z, 0)) - v)
+	end
 
 	hg.Fake(ply, nil, st and st.nofree)
 	ApplyPendingStun(ply, st)
 
-	if st and st.lastDir then
+	-- (no extra topple for a ragdoll stumble: shoving the chest down would end
+	-- the leg stepping before it starts)
+	if not launch and st and st.lastDir then
 		Topple(ply, st.lastDir, st.topple)
 	end
 end
 
-local function Start(ply, nofree, minHeavy)
+local function Start(ply, nofree, minHeavy, stunTime, lightTime)
 	local dmg, hitDir, kd = RecentDamage(ply)
 	local t = math.max(math.Clamp(dmg / CFG.HEAVY_DMG, 0, 1), minHeavy or 0)
 	local now = CurTime()
@@ -273,6 +287,23 @@ local function Start(ply, nofree, minHeavy)
 		lastT = now,
 	}
 	st.untilT = now + st.len
+	st.stun, st.light = stunTime, lightTime
+
+	-- Stumble in fake: go down at once, carried along the hit / stagger
+	-- heading, and let the ragdoll's legs stumble (hg_stumble.lua) instead of
+	-- walking around on the feet first.
+	if cvRagdoll:GetBool() then
+		local push = st.hitDir * st.shove + Angle(0, heading, 0):Forward() * st.walk
+		push.z = 0
+		local spd = math.Clamp(push:Length(), 90, 200)
+		if push:LengthSqr() < 1 then push = Angle(0, heading, 0):Forward() end
+		push:Normalize()
+		ply.hgKDStagger = st
+		KLog(ply, string.format("stumble in fake (damage %.0f, speed %.0f)", dmg, spd))
+		Finish(ply, push * spd)
+		return
+	end
+
 	ply.hgKDStagger = st
 	staggering[ply] = true
 	SetNW(ply, true)
@@ -283,7 +314,7 @@ end
 
 --\\ Called by ZCity's damage knockdown paths instead of hg.Fake.
 function hg.KnockdownFake(ply, huyragdoll, no_freemove, force)
-	if not cv:GetBool() or not IsValid(ply) or not ply:IsPlayer()
+	if not cvEnable:GetBool() or not cv:GetBool() or not IsValid(ply) or not ply:IsPlayer()
 		or IsValid(huyragdoll) or force then
 		return hg.Fake(ply, huyragdoll, no_freemove, force)
 	end
@@ -324,7 +355,7 @@ function hg.KnockdownStun(ply, stunTime, lightTime, minHeavy)
 			hg.Fake(ply)
 		end
 	end
-	if not cv:GetBool() or not IsValid(ply) or not ply:IsPlayer() or not ply:Alive()
+	if not cvEnable:GetBool() or not cv:GetBool() or not IsValid(ply) or not ply:IsPlayer() or not ply:Alive()
 		or IsValid(ply.FakeRagdoll) then
 		return Instant()
 	end
@@ -358,7 +389,7 @@ function hg.KnockdownStun(ply, stunTime, lightTime, minHeavy)
 		return Instant()
 	end
 
-	Start(ply, not stunTime, minHeavy)
+	Start(ply, not stunTime, minHeavy, stunTime, lightTime)
 	st = ply.hgKDStagger
 	if st then
 		st.stun = stunTime

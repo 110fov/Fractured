@@ -1,7 +1,7 @@
 -- "addons\\homigrad-weapons\\lua\\weapons\\weapon_px4beretta.lua"
 -- Retrieved by https://github.com/lewisclark/glua-steal
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 SWEP.PrintName = "10MM Pistol"
 SWEP.Author = "Colt"

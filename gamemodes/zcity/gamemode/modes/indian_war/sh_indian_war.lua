@@ -15,6 +15,17 @@ MODE.ZoneTimeToShrink = 120
 MODE.FadeScreenTime = 1.5
 MODE.DefaultRoundStartTime = 6
 
+-- The zone's current radius. Indian War has its own MODE table, so the
+-- deathmatch version wasn't there: the client fell back to a sphere 2048 units
+-- too big (you were always "inside" it, so it never drew) and the server never
+-- shrank the gas. Same formula as deathmatch, with this mode's shrink time.
+function MODE.GetZoneRadius()
+	if not zonedistance or not isnumber(zonedistance) then return 0xFFFFFFFF end
+	local dist = zonedistance + 2048
+	local shrink = MODE.ZoneTimeToShrink or 120
+	return dist * math.max(((zb.ROUND_START or CurTime()) + shrink - CurTime()) / shrink, 0.025)
+end
+
 function MODE:AfterBaseInheritance()
 	self.BaseClass = zb.modes[MODE.base]
 end

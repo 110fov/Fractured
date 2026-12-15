@@ -67,10 +67,18 @@ end)
 
 local function WeaponName(wep)
 	if not IsValid(wep) or not wep.IsWeapon or not wep:IsWeapon() then return nil end
+	local class = wep:GetClass()
 	local name = wep.PrintName
-	if not name or name == "" then name = wep:GetClass() end
-	if string.sub(name, 1, 1) == "#" then name = language and language.GetPhrase and language.GetPhrase(string.sub(name, 2)) or string.sub(name, 2) end
-	return name, wep:GetClass()
+	if isstring(name) and string.sub(name, 1, 1) == "#" then name = language and language.GetPhrase and language.GetPhrase(string.sub(name, 2)) or string.sub(name, 2) end
+	-- weapons that never set a name inherit their base's ("Scripted Weapon",
+	-- "tpik base", "... Base"): make one from the class instead
+	local low = string.lower(isstring(name) and name or "")
+	if low == "" or low == "scripted weapon" or string.find(low, "base", 1, true) or low == class then
+		local c = string.lower(class)
+		c = c:gsub("^weapon_", ""):gsub("^hg_", ""):gsub("^tpik_", ""):gsub("_tpik$", ""):gsub("_sh$", ""):gsub("_", " ")
+		name = c ~= "" and string.gsub(c, "(%a)([%w']*)", function(a, b) return string.upper(a) .. b end) or class
+	end
+	return name, class
 end
 
 local function RecordKill(victim, fallback)

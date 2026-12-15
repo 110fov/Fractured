@@ -13,8 +13,12 @@
 -- You're always kept in first person while dead (hg.ForceFirstPersonDeath is
 -- read by fake/cl_fake.lua, fake/sh_render.lua and new_appearance/cl_init.lua).
 -- hg_death_shatter 0 turns the sequence off.
+-- hg_death_style picks the look (Settings > Gameplay > Death screen):
+--   0  cracked glass: crack, light, white, black, back. No text.
+--   1  text: no glass; sight closes, fades to black, the name is crossed out.
 
 local cvar = CreateClientConVar("hg_death_shatter", "1", true, false, "Cinematic death sequence", 0, 1)
+local styleCvar = CreateClientConVar("hg_death_style", "0", true, false, "Death screen: 0 = cracked glass, 1 = text", 0, 1)
 
 hg.ForceFirstPersonDeath = true
 function hg.FirstPersonDead()
@@ -66,6 +70,11 @@ local function ScreenMat()
 end
 
 local S -- the running sequence
+
+-- when the view comes back to the dead eyes; glass mode has no text, so it
+-- comes back right after the black instead of waiting out the text
+local function BackAt() return (S and S.glass) and (T_DARK + 0.4) or T_BACK end
+local function BackEnd() return BackAt() + (T_BACK_END - T_BACK) end
 
 ---------------------------------------------------------------------------
 -- the fracture: hairline cracks out of one impact point; the cells between
@@ -177,8 +186,9 @@ local function Start()
 		lived = TimeLived(),
 		verdict = VERDICTS[math.random(#VERDICTS)],
 		seed = math.random(1, 100000),
+		glass = styleCvar:GetInt() ~= 1,
 	}
-	surface.PlaySound("physics/glass/glass_impact_bullet" .. math.random(1, 4) .. ".wav")
+	if S.glass then surface.PlaySound("physics/glass/glass_impact_bullet" .. math.random(1, 4) .. ".wav") end
 	surface.PlaySound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav")
 	S.ring = CreateSound(lp, "tinnituslong.wav")
 	if S.ring then
@@ -206,7 +216,7 @@ local function WrapDeathCam()
 	end
 end
 function hg.FracShatterActive()
-	return S ~= nil and RealTime() - S.start < T_BACK_END
+	return S ~= nil and RealTime() - S.start < BackEnd()
 end
 WrapDeathCam()
 hook.Add("InitPostEntity", "FracDeathShatter_Cam", WrapDeathCam)
@@ -217,7 +227,7 @@ local function Age()
 	local lp = LocalPlayer()
 	local t = RealTime() - S.start
 	-- alive again, or the camera has left your body (spectating): done
-	local leftBody = t > T_BACK and not IsValid(follow)
+	local leftBody = t > BackAt() and not IsValid(follow)
 	if (IsValid(lp) and lp:Alive() and t > 0.5) or leftBody then
 		StopSounds()
 		S = nil
@@ -248,7 +258,7 @@ hook.Add("Think", "FracDeathShatter_Sounds", function()
 			surface.PlaySound("heartbeat/heartbeat_single.wav")
 		end
 	end
-	if not S.lightDone and t >= T_LIGHT then
+	if S.glass and not S.lightDone and t >= T_LIGHT then
 		S.lightDone = true
 		surface.PlaySound("ambient/energy/whiteflash.wav")
 	end
@@ -265,12 +275,13 @@ hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
 	local t = Age()
 	if not t then return end
 	local w, h = ScrW(), ScrH()
-	local back = Smooth((t - T_BACK) / (T_BACK_END - T_BACK))
+	local tBack = BackAt()
+	local back = Smooth((t - tBack) / (BackEnd() - tBack))
 	local drain = Smooth(t / 2.6)
 
 	-- colour drains away; once you're looking out of the dead eyes it stays grey
 	local sat = Lerp(drain, 1, 0.04)
-	if t > T_BACK then sat = Lerp(back, 0.04, 0.16) end
+	if t > tBack then sat = Lerp(back, 0.04, 0.16) end
 	DrawColorModify({
 		["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0, ["$pp_colour_addb"] = 0,
 		["$pp_colour_brightness"] = Lerp(drain, 0, -0.06) + BeatPulse(t) * 0.05,
@@ -286,7 +297,7 @@ hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
 
 	-- colour split: strong on the hit, settles, kicks again with each beat
 	local split = (1 - Ease(t / 0.7)) * h * 0.012 + BeatPulse(t) * h * 0.004
-	if t > T_BACK then split = h * 0.0015 end
+	if t > tBack then split = h * 0.0015 end
 	if split > 0.5 then
 		render.UpdateScreenEffectTexture()
 		cam.Start2D()
@@ -303,6 +314,8 @@ hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
 			render.OverrideBlend(false)
 		cam.End2D()
 	end
+
+	if not S.glass then return end
 
 	-- the cracked glass bends the world slightly, cell by cell
 	local grow = Ease(t / 0.18)
@@ -733,14 +746,16 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	local w, h = ScrW(), ScrH()
 	local diag = math.sqrt(w * w + h * h)
 	local C = S.crack
-	local back = Smooth((t - T_BACK) / (T_BACK_END - T_BACK))
+	local tBack = BackAt()
+	local back = Smooth((t - tBack) / (BackEnd() - tBack))
 
 	cam.Start2D()
 	draw.NoTexture()
 
 	-- hairline cracks: grow out of the impact, bright edge with a dark shadow
-	local lineA = t < T_BACK and 1 or Lerp(back, 0, 0.25)
-	if t >= T_DARK and t < T_BACK then lineA = 0 end
+	local lineA = t < tBack and 1 or Lerp(back, 0, 0.25)
+	if t >= T_DARK and t < tBack then lineA = 0 end
+	if not S.glass then lineA = 0 end
 	if lineA > 0 then
 		for _, ln in ipairs(C.lines) do
 			local prog = Ease((t - ln.delay) / (ln.spoke and 0.2 or 0.12))
@@ -775,9 +790,15 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	local r = Lerp(close, diag * 0.75, 0)
 	r = r + BeatPulse(t) * h * 0.06 * (1 - close)
 	local soft = Lerp(close, h * 0.55, h * 0.3)
-	if t < T_BACK then
+	if t < tBack then
 		if t < T_FLOOD then Tunnel(w / 2, h / 2, r, soft, 255, diag) end
-		if t >= T_LIGHT and t < T_DARK then DrawLight(C, t, w, h) end
+		if S.glass then
+			if t >= T_LIGHT and t < T_DARK then DrawLight(C, t, w, h) end
+		elseif t >= T_LIGHT and t < T_DARK then
+			-- text style: no light, sight just sinks into black
+			surface.SetDrawColor(0, 0, 0, 255 * Smooth((t - T_LIGHT) / (T_DARK - T_LIGHT)))
+			surface.DrawRect(0, 0, w, h)
+		end
 		if t >= T_DARK then
 			surface.SetDrawColor(0, 0, 0, 255)
 			surface.DrawRect(0, 0, w, h)
@@ -797,7 +818,7 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	end
 
 	-- name in the dark, crossed out, then torn away and the verdict scrawled in its place
-	if t > T_TEXT_IN and t < T_TEXT_OUT + 0.6 then
+	if not S.glass and t > T_TEXT_IN and t < T_TEXT_OUT + 0.6 then
 		local a = Smooth((t - T_TEXT_IN) / 0.9) * (1 - Smooth((t - T_TEXT_OUT) / 0.6))
 		local y = h * 0.47
 		local drift = (t - T_TEXT_IN) * h * 0.003
@@ -825,7 +846,7 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	end
 
 	-- film grain over the whole thing
-	local grain = t < T_BACK and 18 or 10
+	local grain = t < tBack and 18 or 10
 	for i = 1, 140 do
 		local v = math.random(0, 1) * 255
 		surface.SetDrawColor(v, v, v, math.random(4, grain))

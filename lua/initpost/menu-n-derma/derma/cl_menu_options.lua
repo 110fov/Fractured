@@ -16,8 +16,9 @@ function hg.settings:Add( t )
         t.category, t.convar, t.title or t.convar,
         typ == "float" or (t.decimals or 0) > 0,
         typ == "string",
-        typ == "float" and "int" or typ, -- old panel has no "float"
+        (typ == "float" or typ == "choice") and "int" or typ, -- old panel has no "float"/"choice"
     }
+    data.choices = t.choices
     data.title = t.title
     data.desc = t.desc
     data.type = typ
@@ -78,6 +79,10 @@ hg.settings:AddOpt("Gameplay","hg_newthoughts", "New thoughts")
 hg.settings:AddOpt("Gameplay","hg_hints", "Show hints")
 hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")
 hg.settings:AddOpt("Gameplay","hg_deathfadeout", "Death fade out")
+-- hg_death_style is created in homigrad/hud/cl_death_shatter.lua
+hg.settings:Add({ category = "UI", convar = "hg_death_style", title = "Death screen",
+    desc = "Cracked glass: your vision shatters and floods with light. Text: fade to black, your name gets crossed out.",
+    type = "choice", min = 0, max = 1, choices = { { 0, "Cracked glass" }, { 1, "Text" } } })
 --hg_gary
 --hg_deathfadeout
 if not game.IsDedicated() then
@@ -121,6 +126,11 @@ hg.settings:AddOpt("Blood","hg_blood_sprites", "Blood Sprites (DISABLED FOR EVER
 hg.settings:AddOpt("Blood","hg_old_blood", "Old blood")
 
 hg.settings:AddOpt("UI","hg_font", "Set Custom Font", false, true)
+-- hg_roundend_cardstyle is read by homigrad/roundend/cl_roundend.lua
+CreateClientConVar("hg_roundend_cardstyle", "0", true, false, "Round-end card look: 0 = polaroid, 1 = classic, 2 = card", 0, 2)
+hg.settings:Add({ category = "UI", convar = "hg_roundend_cardstyle", title = "Round end cards",
+    desc = "Polaroid: instant photos with the name written in marker. Classic: the paper cards with a form of stats. Card: a black playing card with your numbers.",
+    type = "choice", min = 0, max = 2, choices = { { 0, "Polaroid" }, { 1, "Classic" }, { 2, "Card" } } })
 
 hg.settings:AddOpt("Weapons","hg_weaponshotblur_enable", "Shooting Blur")
 hg.settings:AddOpt("Weapons","hg_dynamic_mags", "Dynamic Ammo Inspect")

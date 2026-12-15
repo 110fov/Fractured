@@ -6,7 +6,7 @@ SWEP.Base = "weapon_tpik1_base"
 SWEP.PrintName = "Death Note"
 SWEP.Category = "ZCity Anims items"
 SWEP.Instructions = "Death Note"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 
 SWEP.Slot = 1

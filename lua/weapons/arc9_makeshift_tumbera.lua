@@ -10,7 +10,7 @@ resource.AddFile("sound/tumbera_reloading.wav")
 
 
 SWEP.Base = "arc9_eft_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.Category = "ARC9 - Makeshift Weapons"
 SWEP.SubCategory = "Slot 4"
 SWEP.Credits = {

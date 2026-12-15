@@ -439,6 +439,7 @@ local function Send(ply, key, text, s, opts)
 	end
 
 	if not ply:Alive() then return false end
+	do return false end -- thoughts silenced for now (to be remade)
 	local org = ply.organism
 	if org and org.otrub then return false end
 

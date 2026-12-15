@@ -11,7 +11,7 @@
 -- they are left alone.
 
 local INTRO_END = 8.5 -- seconds after the round starts
-local SKIP = { hmcd = true, slasher = true, gwars = true } -- these have their own Fractured intro
+local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true } -- these have their own intro
 
 local function U(n) return math.floor(n * ScrH() / 1080) end
 local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end

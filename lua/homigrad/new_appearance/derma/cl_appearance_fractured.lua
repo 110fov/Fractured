@@ -89,6 +89,7 @@ local function ApplyLook(ent, tbl, viewer)
 	end
 	tbl.ABodygroups = tbl.ABodygroups or {}
 	for k, v in SortedPairs(ent:GetBodyGroups()) do
+		if AP.Bodygroups[v.name] then ent:SetBodygroup(k - 1, 0) end -- reset first, so "None" never keeps the last preview
 		local want = tbl.ABodygroups[v.name]
 		if not want then continue end
 		local group = AP.Bodygroups[v.name] and AP.Bodygroups[v.name][sex] and AP.Bodygroups[v.name][sex][want]
@@ -128,7 +129,13 @@ function hg.BuildFracAppearance(scr)
 		return {
 			id = id, label = label, side = 1, bone = bone, off = off, focus = focus, kind = "acc",
 			get = function() return tbl.AAttachments[idx] end,
-			set = function(v) tbl.AAttachments[idx] = v end,
+			set = function(v)
+				-- no gaps: accessories are walked with ipairs, so a hole hides later slots
+				for i = 1, idx - 1 do
+					if tbl.AAttachments[i] == nil then tbl.AAttachments[i] = "none" end
+				end
+				tbl.AAttachments[idx] = v
+			end,
 			show = function() return AccName(tbl.AAttachments[idx]) end,
 			options = function()
 				local out = {}
@@ -156,7 +163,9 @@ function hg.BuildFracAppearance(scr)
 
 	local slots = {
 		AccSlot("hat", "HEADWEAR", 1, { head = true, ears = true }, "ValveBiped.Bip01_Head1", "Head", Vector(0, 0, 4.5)),
-		AccSlot("face", "FACE ACCESSORY", 2, { face = true }, "ValveBiped.Bip01_Head1", "Face", Vector(4.5, 0, -1)),
+		AccSlot("face", "FACE ACCESSORY 1", 2, { face = true }, "ValveBiped.Bip01_Head1", "Face", Vector(4.5, 0, -1)),
+		-- second face slot lives at index 4 so saved looks keep slots 1-3 as they were
+		AccSlot("face2", "FACE ACCESSORY 2", 4, { face = true }, "ValveBiped.Bip01_Head1", "Face", Vector(4.5, 0, -3)),
 		{
 			id = "facemap", label = "FACE", side = 1, noLine = true, bone = "ValveBiped.Bip01_Head1", off = Vector(4, 0, -2), focus = "Face", kind = "list",
 			get = function() return tbl.AFacemap end,

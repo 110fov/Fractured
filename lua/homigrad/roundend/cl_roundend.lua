@@ -56,6 +56,20 @@ local function REFonts()
 	mk("FracRE_M_Tag", 14, 600)
 	mk("FracRE_M_Label", 11, 600)
 	mk("FracRE_M_Stamp", 19, 800)
+	-- polaroids: the name written on the white strip
+	mk("FracRE_L_Hand", 50, 400, true)
+	mk("FracRE_M_Hand", 29, 400, true)
+	-- marker on the polaroid strip (Segoe Script ships with Windows; falls back to the serif)
+	local function script(name, size)
+		surface.CreateFont(name, { font = system.IsWindows() and "Segoe Script" or face, size = math.max(10, math.floor(size * ScrH() / 1080)), weight = 600, italic = not system.IsWindows(), antialias = true, extended = true })
+	end
+	script("FracRE_L_Script", 46)
+	script("FracRE_M_Script", 26)
+	script("FracRE_L_ScriptS", 22)
+	script("FracRE_M_ScriptS", 14)
+	-- the card style's big numbers
+	mk("FracRE_L_CardNum", 44, 700)
+	mk("FracRE_M_CardNum", 24, 700)
 end
 REFonts()
 hook.Add("OnScreenSizeChanged", "FracRoundEnd_Fonts", REFonts)
@@ -470,7 +484,41 @@ local function SoftLight(cx, cy, rx, ry, peak)
 end
 local REGradL = Material("vgui/gradient-l")
 
--- broken glass across the screen: a few impacts, long nearly straight cracks
+-- the round end's background: lit grey at the left edge, easing to black.
+-- Each screen column gets its own shade; the fraction between two shades is
+-- spread over neighbouring columns (and two rows of the pattern) so the eye
+-- sees a smooth ramp instead of 8-bit steps.
+local GLOW_BASE, GLOW_PEAK, GLOW_END = 6, 62, 0.62 -- black level, extra light at the edge, where it's gone (of the width)
+local DITHER = { 0, 0.5, 0.25, 0.75 } -- ordered dither over every 4 columns
+local glowCols, glowW
+local function DrawLeftGlow(w, h)
+	if glowW ~= w then
+		glowW, glowCols = w, {}
+		local last = math.ceil(w * GLOW_END)
+		for x = 0, last do
+			local k = 1 - x / last
+			k = k * k * (3 - 2 * k) -- smoothstep: no hard start, no hard end
+			k = k ^ 1.35
+			local v = GLOW_BASE + GLOW_PEAK * k
+			local b = math.floor(v)
+			glowCols[x] = (v - b) > DITHER[x % 4 + 1] and b + 1 or b
+		end
+	end
+	surface.SetDrawColor(GLOW_BASE, GLOW_BASE, GLOW_BASE, 255)
+	surface.DrawRect(0, 0, w, h)
+	-- runs of equal shade become one rect
+	local x, n = 0, #glowCols
+	while x <= n do
+		local c = glowCols[x]
+		local x2 = x
+		while x2 + 1 <= n and glowCols[x2 + 1] == c do x2 = x2 + 1 end
+		if c > GLOW_BASE then
+			surface.SetDrawColor(c, c, c, 255)
+			surface.DrawRect(x, 0, x2 - x + 1, h)
+		end
+		x = x2 + 1
+	end
+end-- broken glass across the screen: a few impacts, long nearly straight cracks
 -- running out from each (glass breaks in straight lines), one or two broken
 -- rings of short straight segments close to the impact, a few straight side
 -- cracks, and faint shards catching the light. Every line keeps its distance
@@ -553,6 +601,11 @@ local function ScreenCracks(w, h)
 	return out
 end
 local PAPER = Color(238, 235, 226)
+-- 0 = polaroid photos (default), 1 = the classic paper cards
+local cvCardStyle = CreateClientConVar("hg_roundend_cardstyle", "0", true, false, "Round-end card look: 0 = polaroid, 1 = classic, 2 = card", 0, 2)
+local function Polaroid() return cvCardStyle:GetInt() == 0 end
+local function CardStyle() return cvCardStyle:GetInt() == 2 end
+local POL_WHITE = Color(247, 246, 241)
 local INK = Color(22, 21, 20)
 local INK_SOFT = Color(100, 96, 90)
 
@@ -977,6 +1030,336 @@ local function SheenAt(w, h, x1, x2)
 	surface.DrawLine(x1 + dx * t0, h * (1 - t0), x1 + dx * t1, h * (1 - t1))
 end
 
+-- polaroid: bright white card, a touch warmer towards the bottom, faint grain
+local function PolaroidPaper(card, w, h)
+	surface.SetDrawColor(POL_WHITE)
+	surface.DrawRect(0, 0, w, h)
+	for i = 0, 7 do
+		surface.SetDrawColor(70, 58, 36, i * 1.1)
+		surface.DrawRect(0, h * 0.6 + i * h * 0.05, w, math.ceil(h * 0.05))
+	end
+	for _, g in ipairs(card.grain or {}) do
+		if g[4] then surface.SetDrawColor(90, 75, 50, g[3] * 0.6) else surface.SetDrawColor(255, 255, 255, g[3] * 2) end
+		surface.DrawRect(g[1] * w, g[2] * h, 1, 1)
+	end
+	surface.SetDrawColor(0, 0, 0, 34)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
+end
+
+-- polaroid: the print itself, a little warm and faded, set into the card
+local function PolaroidPhoto(card, pic, s, px, py, pw, ph)
+	surface.SetDrawColor(18, 17, 16, 255)
+	surface.DrawRect(px, py, pw, ph)
+	if pic then
+		surface.SetMaterial(pic)
+		surface.SetDrawColor(255, 255, 255, 255)
+		surface.DrawTexturedRect(px, py, pw, ph)
+		draw.NoTexture()
+	end
+	-- instant film: warm cast, lifted blacks
+	surface.SetDrawColor(255, 205, 150, 16)
+	surface.DrawRect(px, py, pw, ph)
+	surface.SetDrawColor(235, 230, 220, 10)
+	surface.DrawRect(px, py, pw, ph)
+	if s and not s.alive and not BoardMode() then
+		surface.SetDrawColor(0, 0, 0, 95)
+		surface.DrawRect(px, py, pw, ph)
+		surface.SetDrawColor(235, 235, 235, 140)
+		for _, ln in ipairs(card.cracks) do
+			for i = 1, #ln - 1 do
+				surface.DrawLine(px + ln[i][1] * pw, py + ln[i][2] * ph, px + ln[i + 1][1] * pw, py + ln[i + 1][2] * ph)
+			end
+		end
+	end
+	-- the film's own dark edge
+	for i = 0, 4 do
+		surface.SetDrawColor(0, 0, 0, 55 * (1 - i / 5))
+		surface.DrawOutlinedRect(px + i, py + i, pw - i * 2, ph - i * 2, 1)
+	end
+	surface.SetDrawColor(0, 0, 0, 70)
+	surface.DrawOutlinedRect(px - 1, py - 1, pw + 2, ph + 2, 1)
+end
+
+-- the polaroid card in the stack / your card
+-- the polaroid card in the stack / your card: a real instant print.
+-- Square photo, an even white border on three sides, a deep strip below
+-- with the name written on it in marker. No tape, no forms, no boxes.
+local function DrawFrontPolaroid(card, w, h, now)
+	local ply = card.ply
+	local s = StatsOf(ply)
+	local L = card.size == "L"
+	local hand = L and "FracRE_L_Script" or "FracRE_M_Script"
+	local small = L and "FracRE_L_ScriptS" or "FracRE_M_ScriptS"
+
+	-- the white frame: slightly creamy, a faint emboss along the edges
+	surface.SetDrawColor(244, 242, 235, 255)
+	surface.DrawRect(0, 0, w, h)
+	for i = 0, 7 do
+		surface.SetDrawColor(80, 66, 40, i * 0.9)
+		surface.DrawRect(0, h * 0.62 + i * h * 0.048, w, math.ceil(h * 0.048))
+	end
+	for _, g in ipairs(card.grain or {}) do
+		surface.SetDrawColor(110, 95, 70, g[3] * 0.35)
+		surface.DrawRect(g[1] * w, g[2] * h, 1, 1)
+	end
+	surface.SetDrawColor(255, 255, 255, 120)
+	surface.DrawRect(1, 1, w - 2, 1)
+	surface.DrawRect(1, 1, 1, h - 2)
+	surface.SetDrawColor(0, 0, 0, 40)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
+	surface.SetDrawColor(0, 0, 0, 14)
+	surface.DrawRect(w - 2, 1, 1, h - 2)
+	surface.DrawRect(1, h - 2, w - 2, 1)
+
+	-- the print: square, set in by a thin border all round, the strip below
+	local b = math.floor(w * 0.06)
+	local pw = w - b * 2
+	local ph = math.min(pw, math.floor(h * 0.7))
+	local px, py = b, b
+	PolaroidPhoto(card, card.avatar or card.portrait, s, px, py, pw, ph)
+	-- vignette and a faint static gloss across the film
+	for i = 0, 9 do
+		surface.SetDrawColor(0, 0, 0, 7)
+		surface.DrawOutlinedRect(px + i * 2, py + i * 2, pw - i * 4, ph - i * 4, 2)
+	end
+	surface.SetDrawColor(255, 255, 255, 10)
+	for i = 0, math.floor(pw * 0.25) do
+		local x1 = px + pw * 0.35 + i
+		surface.DrawLine(x1, py, x1 - ph * 0.45, py + ph)
+	end
+
+	-- the strip
+	local top = py + ph
+	local stripH = h - top
+	local name = Fit(s and s.name or NameOf(ply), hand, pw * 0.96)
+	local ink = Color(28, 30, 52, 235)
+	surface.SetFont(hand)
+	local nw, nh = surface.GetTextSize(name)
+	local ny = top + stripH * 0.42
+	-- written a touch crooked, per card
+	local m = Matrix()
+	m:Translate(Vector(w / 2, ny, 0))
+	m:Rotate(Angle(0, ((card.slot % 5) - 2) * 0.9, 0))
+	cam.PushModelMatrix(m, true)
+		draw.SimpleText(name, hand, 0, 0, ink, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- a traitor's name is underlined twice in red
+		if s and s.traitor then
+			surface.SetDrawColor(150, 26, 26, 210)
+			surface.DrawRect(-nw / 2, nh * 0.42, nw, 2)
+			surface.DrawRect(-nw / 2 + nw * 0.06, nh * 0.42 + 5, nw * 0.86, 1)
+		end
+	cam.PopModelMatrix()
+
+	-- a short line underneath, in the same pen, smaller
+	if s then
+		local bits = {}
+		bits[#bits + 1] = s.kills .. (s.kills == 1 and " kill" or " kills")
+		if not BoardMode() then bits[#bits + 1] = s.alive and "made it" or (s.suicide and "by their own hand" or "didn't make it") end
+		if s.traitor then bits[#bits + 1] = "traitor" elseif card.mvp then bits[#bits + 1] = "mvp" end
+		draw.SimpleText(Fit(table.concat(bits, " - "), small, pw), small, w / 2, ny + nh * 0.62, Color(ink.r, ink.g, ink.b, 190), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	end
+	-- the date-stamp in the corner: the round's length
+	if RE.duration then
+		local sec = math.max(0, math.floor(RE.duration))
+		draw.SimpleText(string.format("%d:%02d", math.floor(sec / 60), sec % 60), "FracRE_M_Label", w - b, h - b * 0.6, Color(120, 112, 100, 160), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+	end
+
+	-- dead: a marker cross in the photo's corner, not a stamp
+	if s and not s.alive and not BoardMode() then
+		local cs = pw * 0.12
+		local cx, cy = px + pw - cs * 1.2, py + cs * 1.2
+		surface.SetDrawColor(150, 26, 26, 220)
+		for k = -1, 1 do
+			surface.DrawLine(cx - cs / 2 + k, cy - cs / 2, cx + cs / 2 + k, cy + cs / 2)
+			surface.DrawLine(cx + cs / 2 + k, cy - cs / 2, cx - cs / 2 + k, cy + cs / 2)
+		end
+	end
+
+	-- hover gloss
+	local hk = math.Clamp(card.hov or 0, 0, 1)
+	if hk > 0.02 then
+		local cx2 = ((card.hoverU or 0.5) * 1.4 - 0.2) * w
+		local band = math.floor(w * 0.22)
+		for i = -band, band do
+			local f = 1 - math.abs(i) / band
+			surface.SetDrawColor(255, 255, 255, 22 * f * f * hk)
+			SheenAt(w, h, cx2 + i - h * 0.25, cx2 + i + h * 0.25)
+		end
+	end
+	if card.mvp and card.flipDoneAt then
+		local k = (now - card.flipDoneAt - 0.1) / 0.7
+		if k > 0 and k < 1 then
+			local sx = (w + h) * k - h
+			local band = math.floor(w * 0.1)
+			for i = 0, band do
+				surface.SetDrawColor(255, 255, 255, 70 * (1 - math.abs(i - band / 2) / (band / 2)))
+				SheenAt(w, h, sx + i, sx + i + h * 0.5)
+			end
+		end
+	end
+end
+
+-- the "card" style: a proper playing card. Black face, rounded corners, a
+-- framed picture window, the name on a banner, big numbers in boxes.
+local function CardRounded(x, y, w, h, r, col)
+	draw.RoundedBox(math.floor(r), math.floor(x), math.floor(y), math.ceil(w), math.ceil(h), col)
+end
+local function DrawFrontCard(card, w, h, now)
+	local ply = card.ply
+	local s = StatsOf(ply)
+	local L = card.size == "L"
+	local F = L and { name = "FracRE_L_Name", nick = "FracRE_L_Nick", tag = "FracRE_L_Tag", label = "FracRE_L_Label", num = "FracRE_L_CardNum" }
+		or { name = "FracRE_M_Name", nick = "FracRE_M_Nick", tag = "FracRE_M_Tag", label = "FracRE_M_Label", num = "FracRE_M_CardNum" }
+	local r = math.max(4, w * 0.055)
+	local traitor = s and s.traitor
+	local accent = traitor and Color(150, 28, 28) or Color(235, 235, 235)
+
+	-- body: white edge, black face, a fine inner rule
+	CardRounded(0, 0, w, h, r, Color(236, 234, 228))
+	local e = math.max(3, math.floor(w * 0.035))
+	CardRounded(e, e, w - e * 2, h - e * 2, r * 0.7, Color(14, 14, 15))
+	local i1 = e + math.max(3, math.floor(w * 0.02))
+	surface.SetDrawColor(accent.r, accent.g, accent.b, 70)
+	surface.DrawOutlinedRect(i1, i1, w - i1 * 2, h - i1 * 2, 1)
+	-- faint diagonal pattern on the face
+	surface.SetDrawColor(255, 255, 255, 5)
+	for x = -h, w, math.max(6, math.floor(w * 0.03)) do
+		SheenAt(w, h, x, x + h * 0.6)
+	end
+
+	local pad = i1 + math.floor(w * 0.04)
+	local iw = w - pad * 2
+
+	-- header: name, the role's initial in a diamond at the right
+	surface.SetFont(F.name)
+	local _, nh = surface.GetTextSize("A")
+	local hy = pad
+	local dia = nh * 0.38
+	local dx, dy = w - pad - dia, hy + nh / 2
+	draw.NoTexture()
+	surface.SetDrawColor(accent.r, accent.g, accent.b, 255)
+	surface.DrawPoly({ { x = dx, y = dy - dia }, { x = dx + dia, y = dy }, { x = dx, y = dy + dia }, { x = dx - dia, y = dy } })
+	local role = s and (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander")) or ""
+	draw.SimpleText(string.sub(role, 1, 1), F.label, dx, dy, traitor and Color(240, 240, 240) or Color(14, 14, 15), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(Fit(s and s.name or NameOf(ply), F.name, iw - dia * 3), F.name, pad, hy, Color(242, 242, 242), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+	-- the picture window
+	local wy = hy + nh * 1.1
+	local wh = math.floor(math.min(iw, h * 0.5))
+	surface.SetDrawColor(30, 30, 32, 255)
+	surface.DrawRect(pad, wy, iw, wh)
+	local pic = card.avatar or card.portrait
+	if pic then
+		surface.SetMaterial(pic)
+		surface.SetDrawColor(255, 255, 255, 255)
+		-- cover-crop the square picture into the window
+		local u0 = (1 - math.min(1, iw / wh)) / 2
+		local v0 = (1 - math.min(1, wh / iw)) / 2
+		surface.DrawTexturedRectUV(pad, wy, iw, wh, u0, v0, 1 - u0, 1 - v0)
+		draw.NoTexture()
+	end
+	if s and not s.alive and not BoardMode() then
+		surface.SetDrawColor(0, 0, 0, 120)
+		surface.DrawRect(pad, wy, iw, wh)
+		surface.SetDrawColor(230, 230, 230, 130)
+		for _, ln in ipairs(card.cracks) do
+			for i = 1, #ln - 1 do
+				surface.DrawLine(pad + ln[i][1] * iw, wy + ln[i][2] * wh, pad + ln[i + 1][1] * iw, wy + ln[i + 1][2] * wh)
+			end
+		end
+	end
+	for i = 0, 3 do
+		surface.SetDrawColor(0, 0, 0, 90 * (1 - i / 4))
+		surface.DrawOutlinedRect(pad + i, wy + i, iw - i * 2, wh - i * 2, 1)
+	end
+	surface.SetDrawColor(accent.r, accent.g, accent.b, 200)
+	surface.DrawOutlinedRect(pad - 2, wy - 2, iw + 4, wh + 4, 1)
+	if card.mvp then
+		surface.SetFont(F.tag)
+		local tw, th = surface.GetTextSize("MVP")
+		local tp = math.floor(pad * 0.25)
+		surface.SetDrawColor(240, 240, 240, 255)
+		surface.DrawRect(pad + tp, wy + tp, tw + tp * 2, th + tp * 0.6)
+		draw.SimpleText("MVP", F.tag, pad + tp * 2, wy + tp * 1.3, Color(14, 14, 15), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	end
+
+	-- the type line: role and fate, between rules
+	local ty = wy + wh + pad * 0.45
+	surface.SetFont(F.label)
+	local _, lh = surface.GetTextSize("A")
+	local typeLine = string.upper(role)
+	if s and not BoardMode() then typeLine = typeLine .. "   /   " .. (s.alive and "SURVIVED" or (s.suicide and "SUICIDE" or "DECEASED")) end
+	draw.SimpleText(Fit(typeLine, F.label, iw), F.label, w / 2, ty, Color(200, 200, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	surface.SetDrawColor(255, 255, 255, 40)
+	surface.DrawRect(pad, ty + lh + pad * 0.3, iw, 1)
+	ty = ty + lh + pad * 0.7
+
+	-- three numbers in boxes
+	if s then
+		local cells = {
+			{ "KILLS", tostring(s.kills) },
+			{ "ACC", s.shots > 0 and string.format("%.0f%%", s.hits / s.shots * 100) or "-" },
+			{ "DMG", tostring(math.Round(s.dealt or 0)) },
+		}
+		surface.SetFont(F.num)
+		local _, vh = surface.GetTextSize("0")
+		local gap = math.floor(pad * 0.35)
+		local cw = (iw - gap * 2) / 3
+		local ch = vh + lh + pad * 0.5
+		if ty + ch < h - pad - lh * 1.4 then
+			for i, c in ipairs(cells) do
+				local cx = pad + (i - 1) * (cw + gap)
+				surface.SetDrawColor(255, 255, 255, 14)
+				surface.DrawRect(cx, ty, cw, ch)
+				surface.SetDrawColor(255, 255, 255, 45)
+				surface.DrawOutlinedRect(cx, ty, cw, ch, 1)
+				draw.SimpleText(Fit(c[2], F.num, cw - 4), F.num, cx + cw / 2, ty + pad * 0.15, Color(245, 245, 245), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+				draw.SimpleText(c[1], F.label, cx + cw / 2, ty + ch - pad * 0.15, Color(150, 150, 150), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+			end
+			ty = ty + ch + pad * 0.4
+		end
+		-- flavour text: the weapon, or who did it
+		local flavour
+		if not s.alive and s.killedBy ~= "" and not BoardMode() then flavour = "Killed by " .. s.killedBy
+		elseif s.favName ~= "" then flavour = "Carried " .. s.favName end
+		if flavour and ty + lh < h - pad - lh * 1.4 then
+			draw.SimpleText(Fit(flavour, F.nick, iw), F.nick, w / 2, ty, Color(170, 170, 170), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		end
+	end
+
+	-- footer: steam name left, round length right
+	local fy = h - pad * 0.85
+	local nick = s and s.nick or (IsValid(ply) and ply:Nick()) or ""
+	draw.SimpleText(Fit(nick, F.label, iw * 0.7), F.label, pad, fy, Color(120, 120, 120), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+	if RE.duration then
+		local sec = math.max(0, math.floor(RE.duration))
+		draw.SimpleText(string.format("%d:%02d", math.floor(sec / 60), sec % 60), F.label, w - pad, fy, Color(120, 120, 120), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+	end
+
+	-- foil: the light follows the cursor, the MVP card gets one pass
+	local hk = math.Clamp(card.hov or 0, 0, 1)
+	if hk > 0.02 then
+		local cx2 = ((card.hoverU or 0.5) * 1.4 - 0.2) * w
+		local band = math.floor(w * 0.22)
+		for i = -band, band do
+			local f = 1 - math.abs(i) / band
+			surface.SetDrawColor(255, 255, 255, 18 * f * f * hk)
+			SheenAt(w, h, cx2 + i - h * 0.25, cx2 + i + h * 0.25)
+		end
+	end
+	if card.mvp and card.flipDoneAt then
+		local k = (now - card.flipDoneAt - 0.1) / 0.7
+		if k > 0 and k < 1 then
+			local sx = (w + h) * k - h
+			local band = math.floor(w * 0.1)
+			for i = 0, band do
+				surface.SetDrawColor(255, 255, 255, 60 * (1 - math.abs(i - band / 2) / (band / 2)))
+				SheenAt(w, h, sx + i, sx + i + h * 0.5)
+			end
+		end
+	end
+end
+
 -- black paper corners holding a photo into an album page
 local function PhotoCorners(x, y, s, sz)
 	draw.NoTexture()
@@ -1001,8 +1384,17 @@ local function DrawPhoto(card, w, h)
 	local ply = card.ply
 	local s = StatsOf(ply)
 	local pad = math.floor(w * 0.055)
+	if CardStyle() then
+		local sz = card.size
+		card.size = "L"
+		DrawFrontCard(card, w, h, RealTime())
+		card.size = sz
+		return
+	end
+	local pol = Polaroid()
 
 	-- paper, a touch darker towards the bottom, grain, a hairline inset
+	if pol then PolaroidPaper(card, w, h) else
 	surface.SetDrawColor(PAPER)
 	surface.DrawRect(0, 0, w, h)
 	for i = 0, 9 do
@@ -1017,15 +1409,18 @@ local function DrawPhoto(card, w, h)
 	surface.DrawOutlinedRect(0, 0, w, h, 1)
 	surface.SetDrawColor(0, 0, 0, 16)
 	surface.DrawOutlinedRect(pad * 0.35, pad * 0.35, w - pad * 0.7, h - pad * 0.7, 1)
+	end
 
-	-- the photo, held in by corners
+	-- the photo, held in by corners (a polaroid: an even white border round it)
 	local pw = math.min(w - pad * 2, math.floor(h * 0.5))
 	local px, py = math.floor((w - pw) / 2), pad
-	surface.SetDrawColor(20, 20, 22, 255)
-	surface.DrawRect(px, py, pw, pw)
+	if pol then py = math.min(px, math.floor(pad * 1.4)) end
 	local pic
 	if card.showLook then pic = card.full or card.portrait or card.avatar
 	else pic = card.avatar or card.portrait end
+	if pol then PolaroidPhoto(card, pic, s, px, py, pw, pw) else
+	surface.SetDrawColor(20, 20, 22, 255)
+	surface.DrawRect(px, py, pw, pw)
 	if pic then
 		surface.SetMaterial(pic)
 		surface.SetDrawColor(255, 255, 255, 255)
@@ -1047,6 +1442,7 @@ local function DrawPhoto(card, w, h)
 		surface.DrawOutlinedRect(px + i, py + i, pw - i * 2, pw - i * 2, 1)
 	end
 	PhotoCorners(px, py, pw, math.floor(pw * 0.075))
+	end
 
 	-- role tag on the photo
 	local role = s and (s.traitor and "TRAITOR" or (s.gunner and "HERO" or nil))
@@ -1063,13 +1459,14 @@ local function DrawPhoto(card, w, h)
 
 	-- name, with short rules either side, and the Steam name in italics
 	local ty = py + pw + pad * 0.6
-	local name = Fit(s and s.name or NameOf(ply), "FracRE_L_Name", w - pad * 4)
-	draw.SimpleText(name, "FracRE_L_Name", w / 2, ty, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-	surface.SetFont("FracRE_L_Name")
+	local nameFont = pol and "FracRE_L_Hand" or "FracRE_L_Name"
+	local name = Fit(s and s.name or NameOf(ply), nameFont, w - pad * 4)
+	draw.SimpleText(name, nameFont, w / 2, ty, pol and Color(30, 32, 48) or INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	surface.SetFont(nameFont)
 	local nw, nh = surface.GetTextSize(name)
 	local ry = math.floor(ty + nh * 0.55)
 	local rl = math.min(pad * 1.6, (w - nw) / 2 - pad * 1.2)
-	if rl > 4 then
+	if rl > 4 and not pol then
 		surface.SetDrawColor(0, 0, 0, 70)
 		surface.DrawRect(w / 2 - nw / 2 - pad * 0.5 - rl, ry, rl, 1)
 		surface.DrawRect(w / 2 + nw / 2 + pad * 0.5, ry, rl, 1)
@@ -1137,7 +1534,7 @@ local function DrawPhoto(card, w, h)
 	end
 
 	-- tape holding it up
-	Tape(w / 2 + ((card.slot % 3) - 1) * w * 0.05, 0, w * 0.3, h * 0.04, ((card.slot % 5) - 2) * 1.4)
+	if not pol then Tape(w / 2 + ((card.slot % 3) - 1) * w * 0.05, 0, w * 0.3, h * 0.04, ((card.slot % 5) - 2) * 1.4) end
 
 	-- hovering: a soft light slides across with the cursor
 	local hk = math.Clamp(card.hov or 0, 0, 1)
@@ -1200,12 +1597,17 @@ local function HoverSpring(c, target)
 	c.hov = c.hov + c.hovV * dt
 end
 
+-- the front in whichever look the player picked
+local function DrawFrontStyled(c, w, h, now)
+	if Polaroid() then DrawFrontPolaroid(c, w, h, now) elseif CardStyle() then DrawFrontCard(c, w, h, now) else DrawFront(c, w, h, now) end
+end
+
 -- draws a card at x, y with rotation / scale; flip 0..1 (0.5 = edge-on)
 local function DrawCard(card, x, y, w, h, rot, scale, flip, now, shadow)
 	local sx = math.abs(math.cos(flip * math.pi)) * (card.turn or 1)
 	local lift = scale * (1 + math.sin(flip * math.pi) * 0.06)
 	card.dX, card.dY, card.dW, card.dH, card.dRot = x, y, w * scale, h * scale, rot
-	DrawCardRaw(card, x, y, w, h, rot, sx, lift, flip >= 0.5 and function(c, cw, ch) DrawFront(c, cw, ch, now) end or DrawBack, shadow)
+	DrawCardRaw(card, x, y, w, h, rot, sx, lift, flip >= 0.5 and function(c, cw, ch) DrawFrontStyled(c, cw, ch, now) end or DrawBack, shadow)
 end
 
 ---------------------------------------------------------------------------
@@ -1345,7 +1747,40 @@ local function CloseScreen(pnl, instant)
 	pnl:AlphaTo(0, 0.4, 0, function() if IsValid(pnl) then pnl:Remove() end end)
 end
 
+-- the round doesn't cut straight to the screen: a beat to see the last death,
+-- the world fades to black, then the screen fades up out of the black
+local OpenRoundEndNow
+local RE_HOLD, RE_FADE, RE_REVEAL = 1.1, 0.8, 0.7
+local reTransition
+hook.Add("HUDPaint", "FracRoundEndTransition", function()
+	local tr = reTransition
+	if not tr then return end
+	local now = RealTime()
+	local k
+	if now < tr.fadeAt then k = 0
+	elseif now < tr.openAt then k = (now - tr.fadeAt) / RE_FADE
+	else k = 1 end
+	k = k * k * (3 - 2 * k)
+	surface.SetDrawColor(0, 0, 0, 255 * k)
+	surface.DrawRect(0, 0, ScrW(), ScrH())
+	if now >= tr.openAt and not tr.opened then
+		tr.opened = true
+		OpenRoundEndNow(tr.traitors, tr.gunners)
+	end
+	-- the screen is fully up: the black can go
+	if tr.opened and now >= tr.openAt + RE_REVEAL + 0.1 then reTransition = nil end
+end)
+
 function hg.OpenRoundEndScreen(traitors, gunners)
+	if reTransition and not reTransition.opened then
+		reTransition.traitors, reTransition.gunners = traitors, gunners
+		return
+	end
+	local now = RealTime()
+	reTransition = { traitors = traitors, gunners = gunners, fadeAt = now + RE_HOLD, openAt = now + RE_HOLD + RE_FADE }
+end
+
+OpenRoundEndNow = function(traitors, gunners)
 	traitors = traitors or {}
 	if IsValid(hg.FracRoundEndPanel) then hg.FracRoundEndPanel:Remove() end
 
@@ -1632,7 +2067,7 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 	pnl.Paint = function(self, w, h)
 		local now = RealTime()
 		local age = now - self.OpenTime
-		local a = Ease(age / 0.6)
+		local a = Ease(age / RE_REVEAL)
 		-- darken the world: lighter at the top, black at the bottom
 		-- the backdrop: the menus' grey-to-black with drifting specks and scratch
 		-- lines, the round's name huge and faint behind the cards, a light over
@@ -1652,20 +2087,10 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 		end
 		surface.SetAlphaMultiplier(a)
 		draw.NoTexture()
-		-- grey to black, darker at the sides (the menus' look, minus the lines)
-		local bands = 160
-		local bh = math.ceil(h / bands)
-		for i = 0, bands - 1 do
-			local c = 70 * (1 - i / (bands - 1)) ^ 1.6 + 6
-			surface.SetDrawColor(c, c, c, 255)
-			surface.DrawRect(0, i * bh, w, bh)
-		end
-		local vw = math.Round(w * 0.2)
-		surface.SetMaterial(REGradL)
-		surface.SetDrawColor(0, 0, 0, 170)
-		surface.DrawTexturedRect(0, 0, vw, h)
-		surface.DrawTexturedRectUV(w - vw, 0, vw, h, 1, 0, 0, 1)
-		draw.NoTexture()
+		-- grey light on the left that eases out to black before the middle.
+		-- Worked out per pixel column with a fine ordered dither, so the steps
+		-- between shades never line up into visible bands.
+		DrawLeftGlow(w, h)
 		if self.DrawSpecks and self.Decor then self:DrawSpecks(w, h, now) end
 
 		-- the screen is cracked: spreads out from where it was hit as it opens
@@ -1729,9 +2154,6 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 		else
 			Marquee(word, h * 0.6, 1.65, U(38), 9)
 		end
-		-- a soft light where your card sits
-		SoftLight(bigX, bigY, U(700), U(620), 16)
-		SoftLight(rightX, U(120), U(760), U(440), 8)
 
 		-- thin frame with corner ticks
 		local m, tick = U(22), U(26)
@@ -2011,7 +2433,7 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 			local sx = math.abs(math.cos(e * math.pi))
 			local lift = (1 + math.sin(e * math.pi) * 0.08) * (1 + hk * 0.015)
 			cy = cy - hk * U(6)
-			local face = e < 0.5 and function(c, fw, fh) DrawFront(c, fw, fh, now) end or DrawPhoto
+			local face = e < 0.5 and function(c, fw, fh) DrawFrontStyled(c, fw, fh, now) end or DrawPhoto
 			DrawCardRaw(zc, cx, cy, cw, ch, rot, sx, lift, face)
 			if e > 0.95 then
 				local ha = math.Clamp((e - 0.95) * 20, 0, 1)

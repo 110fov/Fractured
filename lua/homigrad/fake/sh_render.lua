@@ -345,7 +345,9 @@ end
 		-- Shadow passes draw the body as the world sees it (head included).
 		local viewerIsOther = hg.InShadowPass or (IsValid(viewer) and viewer ~= ply)
 		local thirdPersonView = hg_thirdperson:GetBool() or hg_gopro:GetBool() or viewerIsOther
-		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
+		-- a blood fountain alone (a headshot / neck wound) used to hide the head
+		-- too; only a body that really lost its head may be drawn headless
+		local wawanted = viewerIsOther and !(fountains[ent] and headGone) and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
 		-- Previously the first-person hide scale stayed on the head bone and
 		-- was re-applied every frame, leaving an invisible head on the ragdoll.

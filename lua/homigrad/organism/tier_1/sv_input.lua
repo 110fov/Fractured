@@ -263,10 +263,18 @@ function hg.organism.AmputateLimb(org, limb)
 		-- frame, which was the most expensive gore event in the game.
 		SpawnMeatGore(ent, bonePos, math.random(6, 8))
 
+		-- out of the stump: away from the body's centre
+		local center0 = (IsValid(ent) and ent:WorldSpaceCenter()) or org.owner:GetPos()
+		local stumpDir = bonePos - center0
+		stumpDir = stumpDir:LengthSqr() > 0.01 and stumpDir:GetNormalized() or Vector(0, 0, 1)
+
+		-- a spray of small nuggets out of the stump
+		if hg.SpawnNuggets then hg.SpawnNuggets(ent, bonePos, math.random(8, 12), stumpDir, 0.8) end
+
 		for i = 1, 3 do
 			local fx = EffectData()
-			fx:SetOrigin(bonePos + VectorRand(-5, 5))
-			fx:SetNormal(VectorRand(-1, 1):GetNormalized())
+			fx:SetOrigin(bonePos + stumpDir * (i * 3))
+			fx:SetNormal((stumpDir + VectorRand(-0.3, 0.3)):GetNormalized())
 			fx:SetScale(math.Rand(0.8, 1.5))
 			fx:SetMagnitude(1)
 			util.Effect("BloodImpact", fx, true, true)
@@ -1173,7 +1181,7 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			-- arterial column (and its particle/decal cost).
 			net.Start("hg_bloodimpact")
 				net.WriteVector(dmgPos)
-				net.WriteVector(-squirtDir * 0.8 + Vector(0, 0, 0.6))
+				net.WriteVector(-(-squirtDir * 0.8 + Vector(0, 0, 0.6))) -- client flips it: out and up
 				net.WriteFloat(1.2)
 				net.WriteInt(2, 8)
 			net.Broadcast()

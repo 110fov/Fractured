@@ -236,9 +236,24 @@ local VirtualItems = {
             local physbone = ent:TranslateBoneToPhysBone(bon)
             local physbonetorso = ent:TranslateBoneToPhysBone(ent:LookupBone("ValveBiped.Bip01_Spine2"))
 
-            local cons = constraint.Weld(wep, ent, 0, physbone, 600, true, false)
+            -- Dead: the gun falls out of the hand instead of being welded to the
+            -- corpse (it used to end up stuck to the body, often down by the legs).
+            -- Knocked out: it stays in the hand like before.
+            local dead = !ply:Alive() or ent == ply:GetNWEntity("RagdollDeath")
+            local cons = !dead and constraint.Weld(wep, ent, 0, physbone, 600, true, false) or nil
+            if dead then
+                wep:SetPos(handpos)
+                local wphys = wep:GetPhysicsObject()
+                if IsValid(wphys) then
+                    wphys:Wake()
+                    wphys:SetVelocity(VectorRand() * 40 + vector_up * 30)
+                end
+                timer.Simple(0, function()
+                    if IsValid(wep) and IsValid(ent) then constraint.NoCollide(wep, ent, 0, 0) end
+                end)
+            end
 
-            if math.random(1, 10) <= 2 then
+            if !dead and math.random(1, 10) <= 2 then
                 timer.Simple(4, function()
                     timer.Simple(0, function()
                         constraint.NoCollide(wep, ent, 0, 0)

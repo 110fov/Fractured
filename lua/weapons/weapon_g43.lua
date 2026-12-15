@@ -1,5 +1,5 @@
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 SWEP.PrintName = "Gewehr 43"
 SWEP.Author = "Germany"

@@ -203,7 +203,7 @@ function hg.SpawnFullBodyGibs(pos, vel)
 	for i = 1, 2 do
 		net.Start("hg_bloodimpact")
 		net.WriteVector(pos + VectorRand(-6, 6))
-		net.WriteVector(VectorRand(-0.5, 0.5) + vector_up * math.Rand(0.4, 0.9))
+		net.WriteVector(-(VectorRand(-0.5, 0.5) + vector_up * math.Rand(0.4, 0.9))) -- client flips it
 		net.WriteFloat(math.Rand(2.0, 3.0))
 		net.WriteInt(math.random(4, 6), 8)
 		net.Broadcast()

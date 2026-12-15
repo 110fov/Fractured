@@ -24,7 +24,18 @@ local gibRemoveTime = 60 --120
 -- hundreds of tiny props littering the map (performance)
 -- (declared at the top: the gib functions below reference it, so a later
 -- local would be out of scope for them)
-local HEAD_BIT_LIFETIME = 5
+local HEAD_BIT_LIFETIME = 40 -- was 5: the bits vanished before anyone saw them
+local HEAD_BIT_SHRINK = 4    -- they keep full size, then shrink away over the last few seconds
+
+-- full size for the lifetime, shrink at the end, then remove
+local function FadeBit(ent, life)
+	life = life or HEAD_BIT_LIFETIME
+	ent:DrawShadow(false)
+	timer.Simple(math.max(life - HEAD_BIT_SHRINK, 0), function()
+		if IsValid(ent) then ent:SetModelScale(0, HEAD_BIT_SHRINK) end
+	end)
+	SafeRemoveEntityDelayed(ent, life)
+end
 
 -- ---------------------------------------------------------------------------
 -- gore models
@@ -173,7 +184,8 @@ function hg.SpawnBloodCloud(pos, dir, scale, bursts)
 	for i = 1, bursts do
 		net.Start("hg_bloodimpact")
 		net.WriteVector(pos)
-		net.WriteVector(d * 0.8 + vector_up * math.Rand(0.4, 1.0) + VectorRand(-0.35, 0.35))
+		-- (the client sprays opposite to the vector it gets, so send it negated)
+		net.WriteVector(-(d * 0.8 + vector_up * math.Rand(0.4, 1.0) + VectorRand(-0.35, 0.35)))
 		net.WriteFloat(math.Rand(1.8, 2.8) * scale)
 		net.WriteInt(2, 8)
 		net.Broadcast()
@@ -383,6 +395,38 @@ function SpawnMeatGore(mainent, pos, count, force, scale)
 	end
 end
 
+-- small meat nuggets thrown out of a wound along dir (decapitation, amputation)
+local nuggets, MAX_NUGGETS = {}, 80
+function SpawnNuggets(mainent, pos, count, dir, power)
+	dir = (isvector(dir) and dir:LengthSqr() > 0.0001) and dir:GetNormalized() or vector_up
+	power = power or 1
+	local baseVel = IsValid(mainent) and mainent:GetVelocity() or vecZero
+	for i = 1, count do
+		for j = #nuggets, 1, -1 do
+			if not IsValid(nuggets[j]) then table.remove(nuggets, j) end
+		end
+		while #nuggets >= MAX_NUGGETS do
+			local old = table.remove(nuggets, 1)
+			if IsValid(old) then old:Remove() end
+		end
+
+		local ent = newProp(meatModels[math.random(#meatModels)], pos + VectorRand(-2, 2), math.Rand(0.3, 0.55))
+		if hasFleshMat and not hasGoreBits then ent:SetSubMaterial(0, mat) end
+		local phys = ent:GetPhysicsObject()
+		if IsValid(phys) then
+			-- a cone around the wound direction, not a random puff
+			local cone = (dir + VectorRand(-0.45, 0.45)):GetNormalized()
+			phys:SetVelocity(baseVel + cone * math.Rand(120, 300) * power + vector_up * math.Rand(30, 110))
+			phys:AddAngleVelocity(VectorRand(-300, 300))
+		end
+		ent:AddCallback("PhysicsCollide", PhysCallback)
+		if i <= 4 then hg.MakeGibBloodTrail(ent) end -- trails on a few, not all (perf)
+		FadeBit(ent)
+		nuggets[#nuggets + 1] = ent
+	end
+end
+hg.SpawnNuggets = SpawnNuggets
+
 -- spawn the matching severed limb as a physics prop, right where the limb was
 function hg.SpawnLimbGib(ent, limb, pos)
 	local models = goreLimbs[limb]
@@ -459,8 +503,8 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 		-- gib pass already produces the full severed head set; keeping the
 		-- add-on layer small avoids 15-20 physics props per decapitation.
 		if goreHeads then
-			for i = 1, 6 do
-				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.4, 0.75))
+			for i = 1, 10 do
+				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.35, 0.75))
 				local cphys = chunk:GetPhysicsObject()
 				if IsValid(cphys) then
 					cphys:SetVelocity(baseVel + dir * math.Rand(160, 320) + vector_up * math.Rand(30, 90) + VectorRand(-90, 90))
@@ -469,16 +513,13 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 				chunk:AddCallback("PhysicsCollide", PhysCallback)
 				hg.MakeGibBloodTrail(chunk)
 
-				-- small head gib: always despawn quickly (performance)
-				chunk:DrawShadow(false)
-				chunk:SetModelScale(0, HEAD_BIT_LIFETIME)
-				SafeRemoveEntityDelayed(chunk, HEAD_BIT_LIFETIME)
+				FadeBit(chunk)
 			end
 
-			-- one eye pops out too; the gore pack has no standalone eyeball
+			-- the eyes pop out too; the gore pack has no standalone eyeball
 			-- model (they're baked into the head meshes), so a small tinted
 			-- meatbit reads as an eyeball
-			do
+			for _ = 1, 2 do
 				local eye = newProp(meatModels[1], headPos + VectorRand(-4, 4), 0.35)
 				eye:SetColor(Color(232, 226, 214, 255))
 				local ephys = eye:GetPhysicsObject()
@@ -489,15 +530,13 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 				eye:AddCallback("PhysicsCollide", PhysCallback)
 				hg.MakeGibBloodTrail(eye)
 
-				-- small head gib: always despawn quickly (performance)
-				eye:DrawShadow(false)
-				eye:SetModelScale(0, HEAD_BIT_LIFETIME)
-				SafeRemoveEntityDelayed(eye, HEAD_BIT_LIFETIME)
+				FadeBit(eye)
 			end
 		end
 
-		-- meaty splash that matches the stock head gib size
-		SpawnMeatGore(rag, headPos, math.random(4, 5), force, 1)
+		-- meaty splash: big chunks plus a spray of small nuggets out of the neck
+		SpawnMeatGore(rag, headPos, math.random(5, 7), force, 1)
+		SpawnNuggets(rag, headPos, math.random(10, 14), dir, 1)
 	end)
 
 	-- Gib_Input (gib/init_sv.lua) already threw the decapitation cloud this tick
@@ -625,11 +664,8 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 		hg.MakeGibBloodTrail(bitEnt)
 		trackHeadBit(bitEnt)
 
-		-- always despawn quickly (performance): the old rule only removed bits
-		-- outside the hmcd gamemode, so they piled up forever here
-		bitEnt:DrawShadow(false)
-		bitEnt:SetModelScale(0, HEAD_BIT_LIFETIME)
-		SafeRemoveEntityDelayed(bitEnt, HEAD_BIT_LIFETIME)
+		-- despawn after a while (capped at 48 by trackHeadBit too)
+		FadeBit(bitEnt)
 	end
 
 	-- A burst of tiny bits should still read as a head hit: add the same
@@ -638,7 +674,7 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 	local sprayDir = outDir
 	net.Start("hg_bloodimpact")
 		net.WriteVector(pos)
-		net.WriteVector(sprayDir * 0.7 + vector_up * 0.5)
+		net.WriteVector(-(sprayDir * 0.7 + vector_up * 0.5)) -- client flips it
 		net.WriteFloat(1.2)
 		net.WriteInt(1, 8)
 	net.Broadcast()

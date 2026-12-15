@@ -3,7 +3,7 @@ SWEP.Base = "weapon_traitor_ied"
 SWEP.PrintName = "Shitty IED"
 SWEP.Instructions = "A poorly made C4 explosive stuffed in a cardboard box. The detonator is a cracked old nokia phone and most of the charge is just filler. It's less than half as strong as a proper IED, but it's cheap. LMB to place in an object, RMB to simply place the bomb. LMB to activate it after it's put."
 SWEP.Category = "Weapons - Explosive"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 
 SWEP.BlastDis = 12 * 0.43

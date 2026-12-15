@@ -21,6 +21,10 @@
 -- Neck cuts, euphoria postures/stiffening and spasms keep priority: the stumble
 -- never starts (and stops) on a body one of them owns.
 
+-- TEMPORARILY DISABLED: stumbling (this file and the knockdown stagger in
+-- sh_knockdown_stagger.lua) is off until "hg_stumble_enable 1" is typed in the
+-- server console. Not saved, no description, so it stays out of sight.
+local cvEnable = GetConVar("hg_stumble_enable") or CreateConVar("hg_stumble_enable", "0", FCVAR_NONE, "", 0, 1)
 local cvOn = CreateConVar("hg_stumble", "1", FCVAR_ARCHIVE, "Fedhoria-style leg stumble when a moving player is ragdolled: 0 off, 1 on", 0, 1)
 local cvTime = CreateConVar("hg_stumble_time", "2", FCVAR_ARCHIVE, "How long the stumble lasts (seconds, fades out)", 0, 10)
 local cvMinSpeed = CreateConVar("hg_stumble_minspeed", "60", FCVAR_ARCHIVE, "Minimum body speed for a stumble to start", 0, 1000)
@@ -498,6 +502,7 @@ end)
 
 local modelOk
 local function StartStumble(ply, rag)
+	if not cvEnable:GetBool() then return end
 	if not cvOn:GetBool() or cvTime:GetFloat() <= 0 then return end
 	if IsValid(rag.hgStumble) or rag.hgStumbleDone then return end
 	if modelOk == nil then modelOk = util.IsValidModel(MODEL) end

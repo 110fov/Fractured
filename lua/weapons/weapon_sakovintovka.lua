@@ -1,5 +1,5 @@
 SWEP.Base = "weapon_m4super"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 SWEP.PrintName = "Sako 85"
 SWEP.Author = "Sako"

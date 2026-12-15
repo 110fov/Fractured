@@ -971,7 +971,10 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 								hg.addBloodPart2(pos, VectorRand(-5, 5), nil, nil, nil, nil, true, nil, ent)
 							end
 						else
-							hg.addBloodPart(pos, VectorRand(-15, 15), nil, size, size, false, nil, ent)
+							-- a wound drips: mostly down, a little out of the wound,
+							-- carried with the body so it trails behind a moving victim
+							local outw = ang:Forward() * math.Rand(1, 4)
+							hg.addBloodPart(pos, outw + Vector(math.Rand(-2, 2), math.Rand(-2, 2), math.Rand(-14, -4)) + ent:GetVelocity() * 0.6, nil, size, size, false, nil, ent)
 						end
 
 						wound[5] = time + (water and 2 or (math.Rand(0, 1) * (!hg_old_blood:GetBool() and 0.5 or 1) / wound[1] * 15))
@@ -1055,7 +1058,20 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 									+ VectorRand(-4, 4), nil, size, size, true, nil, ent)
 							end
 						else
-							hg.addBloodPart(pos, VectorRand(-1, 1) * (org.pulse or 70) / 70 + dir * 5 * (math.abs(math.sin(CurTime() * 2) + math.cos(CurTime() * (5 + i * 2)) + math.sin(CurTime() * (1 + i))) * 0.6 + math.sin(CurTime() * 2) + 4) * 0.1 + dir:Angle():Right() * 25 * math.sin(CurTime() * 2) * math.cos(CurTime() * 4) + ang:Up() * 25 * math.sin(CurTime() * 3) * math.cos(CurTime() * 1) + VectorRand(-1, 1) * (org.pulse or 70) / 70, nil, size, size, true, nil, ent)
+							-- Jet straight out of the wound, surging on each heartbeat and
+							-- easing between beats, aimed with only a slow small drift
+							-- (the old ±25 wobble threw it all over the place). The body's
+							-- own movement is carried, so a moving victim leaves a trail
+							-- that starts at the wound.
+							local pulse = org.pulse or 70
+							local beat = (CurTime() * pulse / 60 + i * 0.37) % 1
+							local surge = beat < 0.22 and (1 - beat / 0.22) or 0
+							local out = dir:GetNormalized()
+							local dang = out:Angle()
+							local t = CurTime()
+							local aim = (out + dang:Right() * math.sin(t * 1.3 + i) * 0.06 + dang:Up() * math.cos(t * 0.9 + i) * 0.06):GetNormalized()
+							local speed = len * 2.5 * (0.3 + 0.9 * surge)
+							hg.addBloodPart(pos, aim * speed + VectorRand(-1, 1) * (1 + speed * 0.04) + ent:GetVelocity() * 0.6, nil, size, size, true, nil, ent)
 						end
 
 						wound[5] = time + (water and 2 or (wrist and (60 / math.max(org.pulse or 70, 20)) or (0.5 * 1 / hg_blood_fps:GetInt())))

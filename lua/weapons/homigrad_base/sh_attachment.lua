@@ -797,138 +797,217 @@ if CLIENT then
 	local mat = Material("homigrad/vgui/gradient_left.png")
 	local clr_blackalpha = Color(0, 0, 0, 100)
 
+	-- Fractured equipment menu: black glass, serif type, hairlines
+	local function EqFonts()
+		local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		local function mk(name, size, weight, italic)
+			surface.CreateFont(name, { font = face, size = math.max(11, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+		end
+		mk("FracEq_Title", 44, 500)
+		mk("FracEq_Sub", 20, 400, true)
+		mk("FracEq_Head", 15, 600)
+		mk("FracEq_Item", 23, 400)
+		mk("FracEq_Small", 14, 600)
+	end
+	EqFonts()
+	hook.Add("OnScreenSizeChanged", "FracEq_Fonts", EqFonts)
+	local function U(n) return math.floor(n * ScrH() / 1080) end
+	local function EOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+
 	CreateMenu = function()
 		if IsValid(hg.attachmentsMenuPanel) then
 			hg.attachmentsMenuPanel:Remove()
 			hg.attachmentsMenuPanel = nil
 		end
-	
-		local tblcpy = refreshtbl()
 
-		local frame = vgui.Create( "ZFrame" )
+		local W, H = U(560), U(640)
+		local frame = vgui.Create("EditablePanel")
 		hg.attachmentsMenuPanel = frame
-		frame:SetTitle("")
-		frame:SetSize( ScrW() / 3, ScrH() / 2 )
-		frame:SetPos( ScrW() * 0.5 - frame:GetWide() * 0.5,ScrH() + 500 )
+		frame:SetSize(W, H)
+		frame:Center()
 		frame:MakePopup()
 		frame:SetKeyboardInputEnabled(false)
+		frame.born = RealTime()
+		local pad = U(28)
 
-		frame:SetAlpha(0)
-	
-		frame:MoveTo(frame:GetX(), ScrH() / 2 - frame:GetTall() / 2, 0.5, 0, 0.3, function() end)
-		frame:AlphaTo( 255, 0.2, 0.1, nil )
+		local wep = IsValid(lply) and lply:GetActiveWeapon()
+		local wepName = IsValid(wep) and ((isstring(wep.PrintName) and wep.PrintName ~= "" and wep.PrintName ~= "Scripted Weapon") and wep.PrintName or string.NiceName((wep:GetClass():gsub("^weapon_", "")))) or "No weapon"
+		if isstring(wepName) and string.sub(wepName, 1, 1) == "#" then wepName = language.GetPhrase(string.sub(wepName, 2)) end
 
-		function frame:First()
-		end 
-
-		local lbl = vgui.Create("DLabel", frame)
-		lbl:SetText( "" )
-		lbl:SetFont("ZCity_Tiny")
-		lbl:SetSize(0, ScreenScaleH(15))
-		lbl:Dock(BOTTOM)
-		lbl:DockMargin(10,0,0,10)
-
-		lbl.Paint = function(self, w, h)
-			draw.SimpleText("LMB - Add attachment | RMB - remove attachment", "ZCity_Tiny", w * 0.5, h * 0.5, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		frame.Paint = function(self, w, h)
+			local k = EOut((RealTime() - self.born) / 0.25)
+			self:SetAlpha(255 * k)
+			-- blur what's behind, then dark glass
+			local x, y = self:LocalToScreen(0, 0)
+			surface.SetMaterial(blurMat)
+			surface.SetDrawColor(255, 255, 255, 255)
+			for i = 1, 3 do
+				blurMat:SetFloat("$blur", i * 2)
+				blurMat:Recompute()
+				render.UpdateScreenEffectTexture()
+				surface.DrawTexturedRect(-x, -y, ScrW(), ScrH())
+			end
+			surface.SetDrawColor(8, 8, 9, 225)
+			surface.DrawRect(0, 0, w, h)
+			surface.SetDrawColor(255, 255, 255, 30)
+			surface.DrawOutlinedRect(0, 0, w, h, 1)
+			-- corner ticks
+			local tk = U(14)
+			surface.SetDrawColor(255, 255, 255, 140)
+			surface.DrawRect(0, 0, tk, 1) surface.DrawRect(0, 0, 1, tk)
+			surface.DrawRect(w - tk, h - 1, tk, 1) surface.DrawRect(w - 1, h - tk, 1, tk)
+			-- header
+			draw.SimpleText("EQUIPMENT", "FracEq_Title", pad, pad, Color(240, 240, 240), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(string.upper(tostring(wepName)), "FracEq_Sub", pad + 2, pad + U(50), Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			surface.SetDrawColor(255, 255, 255, 40)
+			surface.DrawRect(pad, pad + U(84), w - pad * 2, 1)
+			-- footer
+			surface.DrawRect(pad, h - pad - U(26), w - pad * 2, 1)
+			draw.SimpleText("CLICK  FIT        RIGHT CLICK  TAKE OFF", "FracEq_Small", pad, h - pad, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		end
 
-		local scroll = vgui.Create("DScrollPanel",frame)
-		scroll:Dock(FILL)
-		frame.scroll = scroll
-	
-		local sbar = scroll:GetVBar()
-		sbar:SetHideButtons(true)
-
-		function sbar:Paint(w, h)
-			draw.RoundedBox(0, 0, 0, w, h, clr_blackalpha)
+		local close = vgui.Create("DButton", frame)
+		close:SetText("")
+		close:SetSize(U(30), U(30))
+		close:SetPos(W - pad - U(30) + U(6), pad - U(4))
+		close.Paint = function(self, w, h)
+			local c = self:IsHovered() and 255 or 140
+			surface.SetDrawColor(c, c, c, 255)
+			local m = U(9)
+			for o = 0, 1 do
+				surface.DrawLine(m + o, m, w - m + o, h - m)
+				surface.DrawLine(w - m + o, m, m + o, h - m)
+			end
+		end
+		close.DoClick = function()
+			surface.PlaySound("buttons/lightswitch2.wav")
+			frame:Remove()
 		end
 
-		function sbar.btnGrip:Paint(w, h)
-			self.lerpcolor = Lerp(FrameTime() * 10, self.lerpcolor or 0.2,(self:IsHovered() and 1 or 0.2))
-			draw.RoundedBox(0, 0, 0, w, h, Color(100 * self.lerpcolor, 10, 10))
+		local scroll
+		local function Section(text)
+			local p = vgui.Create("DPanel")
+			p:SetTall(U(34))
+			p:Dock(TOP)
+			p.Paint = function(self, w, h)
+				draw.SimpleText(text, "FracEq_Head", 0, h - U(8), Color(120, 120, 120), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+				surface.SetDrawColor(255, 255, 255, 18)
+				surface.DrawRect(0, h - 1, w, 1)
+			end
+			scroll:AddItem(p)
 		end
 
-		scroll.Think = function()
-			//tblcpy = refreshtbl()
+		local function Row(v, idx)
+			local on = v[2]
+			local name = hg.attachmentslaunguage[v[1]]
+			local row = vgui.Create("DButton")
+			row:SetText("")
+			row:SetTall(U(58))
+			row:Dock(TOP)
+			row.born = RealTime() + idx * 0.03
+			row.hov = 0
+			row.Paint = function(self, w, h)
+				local a = EOut((RealTime() - self.born) / 0.25)
+				self.hov = Lerp(FrameTime() * 14, self.hov, self:IsHovered() and 1 or 0)
+				local hv = self.hov
+				if hv > 0.01 then
+					surface.SetDrawColor(255, 255, 255, 14 * hv)
+					surface.DrawRect(0, 0, w, h)
+				end
+				if on then
+					surface.SetDrawColor(240, 240, 240, 220 * a)
+					surface.DrawRect(0, U(10), 2, h - U(20))
+				end
+				local tx = U(14) + U(42) + U(14)
+				draw.SimpleText(name, "FracEq_Item", tx + hv * U(4), h / 2 - U(2), Color(on and 245 or 200, on and 245 or 200, on and 245 or 200, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+				draw.SimpleText(on and "FITTED" or "IN YOUR POCKETS", "FracEq_Small", tx + hv * U(4), h / 2 + U(3), Color(110, 110, 110, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+				surface.SetDrawColor(255, 255, 255, 12)
+				surface.DrawRect(0, h - 1, w, 1)
+			end
+
+			local img = vgui.Create("DImage", row)
+			img:SetSize(U(42), U(42))
+			img:SetPos(U(14), U(8))
+			img:SetMouseInputEnabled(false)
+			if hg.attachmentsIcons[v[1]] then img:SetImage(hg.attachmentsIcons[v[1]]) end
+
+			local dropB = vgui.Create("DButton", row)
+			dropB:SetText("")
+			dropB:Dock(RIGHT)
+			dropB:SetWide(U(78))
+			dropB:DockMargin(0, U(14), U(6), U(14))
+			dropB.Paint = function(self, w, h)
+				local hv = self:IsHovered()
+				surface.SetDrawColor(255, 255, 255, hv and 200 or 45)
+				surface.DrawOutlinedRect(0, 0, w, h, 1)
+				if hv then surface.SetDrawColor(255, 255, 255, 230) surface.DrawRect(0, 0, w, h) end
+				draw.SimpleText("DROP", "FracEq_Small", w / 2, h / 2, hv and Color(10, 10, 10) or Color(170, 170, 170), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			end
+			dropB.DoClick = function()
+				surface.PlaySound("buttons/lightswitch2.wav")
+				dropAttachment(v[1])
+			end
+
+			row.DoClick = function()
+				if on then return end
+				surface.PlaySound("buttons/lightswitch2.wav")
+				addAttachment(v[1])
+			end
+			row.DoRightClick = function()
+				if not on then return end
+				surface.PlaySound("buttons/lightswitch2.wav")
+				removeAttachment(v[1])
+			end
+			scroll:AddItem(row)
 		end
 
 		function frame:RefreshTbl()
-			tblcpy = refreshtbl()
-
-			if IsValid(scroll) then
-				scroll:Remove()
-			end
-
+			local list = refreshtbl() or {}
+			if IsValid(scroll) then scroll:Remove() end
 			scroll = vgui.Create("DScrollPanel", frame)
-			scroll:Dock(FILL)
+			scroll:SetPos(pad, pad + U(96))
+			scroll:SetSize(W - pad * 2, H - pad * 2 - U(96) - U(34))
 			frame.scroll = scroll
-			
-			table.sort(tblcpy, function(a, b) return ((string.byte(a[1][1], 1, 1) + (a[2] and 9999 or 0)) > (string.byte(b[1][1], 1, 1) + (b[2] and 9999 or 0))) end)
-			for k, v in pairs(tblcpy) do
-				if !hg.attachmentslaunguage[v[1]] then continue end
-				local but = vgui.Create("DButton")
-				but:SetText( hg.attachmentslaunguage[v[1]]..(v[2] and " - on the weapon" or "") )
-				but:SetFont("ZCity_Tiny")
-				but:Dock( TOP )
-				but:DockMargin( 0, 0, 0, 5 )
-				but:SetSize(0, ScreenScaleH(20))
+			local sbar = scroll:GetVBar()
+			sbar:SetHideButtons(true)
+			sbar:SetWide(U(4))
+			sbar.Paint = function(_, w, h) surface.SetDrawColor(255, 255, 255, 12) surface.DrawRect(0, 0, w, h) end
+			sbar.btnGrip.Paint = function(s, w, h) surface.SetDrawColor(255, 255, 255, s:IsHovered() and 160 or 70) surface.DrawRect(0, 0, w, h) end
 
-				local but2 = vgui.Create("DButton", but)
-				but2:SetText( "Drop" )
-				but2:SetFont("ZCity_SuperTiny")
-				but2:Dock( RIGHT )
+			local fitted, loose = {}, {}
+			for _, v in ipairs(list) do
+				if hg.attachmentslaunguage[v[1]] then
+					if v[2] then fitted[#fitted + 1] = v else loose[#loose + 1] = v end
+				end
+			end
+			local byName = function(a, b) return hg.attachmentslaunguage[a[1]] < hg.attachmentslaunguage[b[1]] end
+			table.sort(fitted, byName)
+			table.sort(loose, byName)
 
-				but2.Paint = function(self, w, h)
-					surface.SetDrawColor(50, 0, 0, 125)
-					surface.DrawRect(0, 0, w, h)
+			if #fitted == 0 and #loose == 0 then
+				local p = vgui.Create("DPanel")
+				p:SetTall(U(120))
+				p:Dock(TOP)
+				p.Paint = function(self, w, h)
+					draw.SimpleText("Nothing to fit.", "FracEq_Item", w / 2, h / 2 - U(6), Color(170, 170, 170), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+					draw.SimpleText("Pick up scopes, grips and the like to see them here.", "FracEq_Sub", w / 2, h / 2 + U(4), Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 				end
-
-				but2.DoClick = function()
-					dropAttachment(v[1])
-				end
-
-				but.Paint = function(self, w, h)
-					surface.SetMaterial(mat)
-					local typea = string.byte(v[1], 1, 1) - 100
-					surface.SetDrawColor(v[2] and 50 or 100, v[2] and 0 or typea * 9, 0, 255)
-					surface.DrawTexturedRect(0, 0, w, h)
-				end
-	
-				local img = vgui.Create("DImage", but)
-				img:SetSize(ScreenScaleH(20), ScreenScaleH(20))
-				img:Dock(LEFT)
-				img:DockMargin( 5, 0, 0, 0 )
-				if hg.attachmentsIcons[v[1]] then
-					img:SetImage( hg.attachmentsIcons[v[1]] )
-				end
-
-				/*but.Think = function()
-					if !hg.attachmentslaunguage[tblcpy[k][1]] then return end
-	
-					img:SetImage( hg.attachmentsIcons[tblcpy[k][1]] )
-	
-					but:SetText( hg.attachmentslaunguage[tblcpy[k][1]]..(tblcpy[k][2] and " - on the weapon" or "") )
-				end*/
-	
-				but.DoClick = function()
-					if v[2] then return end
-	
-					addAttachment(v[1])
-				end
-	
-				but.DoRightClick = function()
-					if !v[2] then return end
-	
-					removeAttachment(v[1])
-				end
-	
-				scroll:AddItem(but)
+				scroll:AddItem(p)
+				return
+			end
+			local n = 0
+			if #fitted > 0 then
+				Section("ON THE WEAPON")
+				for _, v in ipairs(fitted) do n = n + 1 Row(v, n) end
+			end
+			if #loose > 0 then
+				Section("IN YOUR POCKETS")
+				for _, v in ipairs(loose) do n = n + 1 Row(v, n) end
 			end
 		end
 
 		frame:RefreshTbl()
 	end
-
 	concommand.Add("hg_get_attachments", function(ply, cmd, args)
 		CreateMenu()
 	end)

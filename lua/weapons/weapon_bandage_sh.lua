@@ -215,11 +215,6 @@ function SWEP:PrimaryAttack()
 		local owner = self:GetOwner()
 		local org = owner and owner.organism
 		if not self:NeedsBandage(org, owner) then
-			-- Nothing to bandage; show a hint instead of a silent no-op
-			if CLIENT and IsFirstTimePredicted() then
-				self.NoBandageHint = CurTime() + 1.5
-				self.NoBandageText = "Nothing to bandage"
-			end
 			return
 		end
 		if CLIENT and IsFirstTimePredicted() then
@@ -253,15 +248,51 @@ if CLIENT then
 	SWEP.ofsV = Vector(10,-2,1)
 	SWEP.ofsA = Angle(-90,-40,270)
 	local vector_one = Vector(1,1,1)
+	-- Fractured: medical supplies left, as thin lines under the crosshair
+	local function MedFonts()
+		local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		surface.CreateFont("FracMed_Label", { font = face, size = math.max(11, math.floor(15 * ScrH() / 1080)), weight = 600, antialias = true, extended = true })
+		surface.CreateFont("FracMed_Val", { font = face, size = math.max(12, math.floor(22 * ScrH() / 1080)), weight = 500, italic = true, antialias = true, extended = true })
+	end
+	MedFonts()
+	hook.Add("OnScreenSizeChanged", "FracMed_Fonts", MedFonts)
+	local function FracMedStats(self)
+		local W, H = ScrW(), ScrH()
+		local bw = math.floor(W * 0.16)
+		local x0 = math.floor(W / 2 - bw / 2)
+		local y = math.floor(H * 0.74)
+		self.fracMedShown = self.fracMedShown or {}
+		for i, val in ipairs(self.modeValues) do
+			if not val or not self.modeValuesdef or not self.modeValuesdef[i] or not self.modeValuesdef[i][1] then continue end
+			local k = math.Clamp(val / self.modeValuesdef[i][1], 0, 1)
+			local shown = Lerp(math.min(FrameTime() * 8, 1), self.fracMedShown[i] or k, k)
+			self.fracMedShown[i] = shown
+			local active = i == self.mode
+			local a = active and 255 or 120
+			local label = string.upper(string.NiceName(tostring(self.modeNames[i] or "")))
+			draw.SimpleText(label, "FracMed_Label", x0 + 1, y + 1, Color(0, 0, 0, a * 0.8), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+			draw.SimpleText(label, "FracMed_Label", x0, y, Color(235, 235, 235, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+			local pct = math.Round(k * 100) .. "%"
+			draw.SimpleText(pct, "FracMed_Val", x0 + bw + 1, y + 2, Color(0, 0, 0, a * 0.8), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+			draw.SimpleText(pct, "FracMed_Val", x0 + bw, y + 1, Color(245, 245, 245, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+			local ly = y + math.floor(H * 0.006)
+			surface.SetDrawColor(0, 0, 0, a * 0.5)
+			surface.DrawRect(x0, ly + 1, bw, 2)
+			surface.SetDrawColor(255, 255, 255, a * 0.18)
+			surface.DrawRect(x0, ly, bw, 1)
+			surface.SetDrawColor(255, 255, 255, a)
+			surface.DrawRect(x0, ly - 1, math.floor(bw * shown), 2)
+			if active then
+				surface.DrawRect(x0 + math.floor(bw * shown) - 1, ly - 4, 1, 8)
+			end
+			y = y + math.floor(H * 0.045)
+		end
+	end
 	function SWEP:DrawHUD()
 		if self.UseMinigame then
 			self:MinigameThink()
 			if self.MinigameActive then
 				self:DrawMinigame()
-			elseif self.NoBandageHint and CurTime() < self.NoBandageHint then
-				-- brief feedback when an attack landed with nothing to bandage
-				local alpha = math.Clamp((self.NoBandageHint - CurTime()) / 0.4, 0, 1)
-				draw.SimpleTextOutlined(self.NoBandageText or "Nothing to bandage", "ZCity_Small", ScrW() / 2, ScrH() / 2 + ScreenScale(30), Color(255, 255, 255, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 200 * alpha))
 			end
 		end
 
@@ -294,42 +325,7 @@ if CLIENT then
 		local p,a = mdl:GetPos(), mdl:GetAngles()
 		local pos,ang = LocalToWorld(self.ofsV,self.ofsA,p,a)
 		if self.showstats and self.modeValues and istable(self.modeValues) then
-			//cam.Start3D()
-				//cam.Start3D2D(pos,ang,0.01)
-				render.PushFilterMag( TEXFILTER.LINEAR )
-				render.PushFilterMin( TEXFILTER.LINEAR )
-				local m = Matrix()
-				m:Translate( Vector(  ScrW() / 2-ScreenScale(60), ScrH() / 2 + ScreenScaleH(125), 0 ) )
-				m:Scale( vector_one * 0.5 )
-
-				cam.PushModelMatrix( m, true )
-					for i, val in ipairs(self.modeValues) do
-						if not isnumber(i) or not val or not self.modeValuesdef or not self.modeValuesdef[i][1] then continue end
-						local val = math.Round(val / self.modeValuesdef[i][1] * 100)
-						local x,y = 0, i * ScrH() / 20
-						local reveal = 1//math.Clamp(lply:EyeAngles()[1] / 90 - 0.25, 0, 1) * 4 / 3
-						colBrown.a = reveal * 185
-						draw.RoundedBox(2,x,y,x + ScreenScale(210) + ScrW() / 10,ScrH() / 25 + (#self.modeValues > 0 and 0 or 0),colBrown)
-						surface.SetFont("ZCity_Small")
-						surface.SetTextPos(x,y)
-						surface.SetTextColor(255,255,255,255 * reveal)
-						local txt = string.NiceName(tostring(self.modeNames[i]))
-						local w, h = surface.GetTextSize(txt)
-						--surface.DrawText(tostring(self.modeNames[i]))
-						colBrown.a = reveal * 255
-						draw.SimpleTextOutlined(txt, "ZCity_Small", x, y, Color(255,i == self.mode and 0 or 255,i == self.mode and 0 or 255, 255 * reveal), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 1.5, colBrown)
-					
-						surface.SetDrawColor(0,100,0,255 * reveal)
-						surface.DrawRect(x + ScreenScale(210),y,ScrW() / 10 * val / 100,ScrH() / 25)
-						surface.SetDrawColor(0,0,0,255 * reveal)
-						surface.DrawOutlinedRect(x + ScreenScale(210),y,ScrW() / 10,ScrH() / 25, 4)
-					end
-				cam.PopModelMatrix()
-
-				render.PopFilterMag()
-				render.PopFilterMin()
-				//cam.End3D2D()
-			//cam.End3D()
+			FracMedStats(self)
 		end
 	end
 end
@@ -409,8 +405,11 @@ function SWEP:SecondaryAttack()
 			local ent = Tr and Tr.Entity
 			local org = IsValid(ent) and ent.organism or nil
 			if not self:NeedsBandage(org, ent) then
-				self.NoBandageHint = CurTime() + 1.5
-				self.NoBandageText = "They don't need a bandage"
+				-- only when you're actually looking at someone, through the usual notifications
+				if IsValid(ent) and (ent:IsPlayer() or ent:IsRagdoll()) and (self.NoBandageNext or 0) < CurTime() then
+					self.NoBandageNext = CurTime() + 2
+					if owner.Notify then owner:Notify("They don't need a bandage", 2) end
+				end
 				return
 			end
 			self:StartMinigame(2)

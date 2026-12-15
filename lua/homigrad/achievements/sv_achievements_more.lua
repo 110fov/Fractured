@@ -132,25 +132,37 @@ local function Playing(ply)
 end
 
 local roundStart = 0
+-- who took part in the current round and which mode it was; the gamemode
+-- achievements (and round counts) are only handed out once the round ends
+local roundPlayers, roundKey = {}, nil
 
 hook.Add("ZB_StartRound", "hg_ach_more_start", function()
 	roundStart = CurTime()
+	roundPlayers, roundKey = {}, nil
 	-- give the mode a moment to pick its type and spawn everyone
 	timer.Simple(2, function()
-		local key = CurrentKey()
+		roundKey = CurrentKey()
 		for _, ply in player.Iterator() do
-			if not Playing(ply) then continue end
-			Add(ply, "regular")
-			Add(ply, "veteran")
-			if key then
-				Add(ply, "play_" .. key)
-				local info = A.GetAchievementInfo("tourist")
-				if info then
-					A.SetPlayerAchievement(ply, "tourist", math.min(CountModesPlayed(ply), info.needed_value))
-				end
-			end
+			if Playing(ply) then roundPlayers[ply] = true end
 		end
 	end)
+end)
+
+hook.Add("ZB_EndRound", "hg_ach_more_played", function()
+	local key = roundKey
+	for ply in pairs(roundPlayers) do
+		if not IsValid(ply) then continue end
+		Add(ply, "regular")
+		Add(ply, "veteran")
+		if key then
+			Add(ply, "play_" .. key)
+			local info = A.GetAchievementInfo("tourist")
+			if info then
+				A.SetPlayerAchievement(ply, "tourist", math.min(CountModesPlayed(ply), info.needed_value))
+			end
+		end
+	end
+	roundPlayers, roundKey = {}, nil
 end)
 
 hook.Add("ZB_EndRound", "hg_ach_more_indianwar", function()

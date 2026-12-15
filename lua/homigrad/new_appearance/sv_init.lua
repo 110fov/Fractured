@@ -93,6 +93,7 @@ local function ForceApplyAppearance(ply, tbl, noModelChange)
     tbl.ABodygroups = tbl.ABodygroups or {}
     for k, v in ipairs(bodygroups) do
         if !v.name then continue end
+        if hg.Appearance.Bodygroups[v.name] then ply:SetBodygroup(k-1, 0) end -- reset first, so "None" really takes them off
         if !tbl.ABodygroups[v.name] then continue end
         if !hg.Appearance.Bodygroups[v.name] then continue end
         --PrintTable(hg.Appearance.Bodygroups[v.name][tMdl.sex and 2 or 1])

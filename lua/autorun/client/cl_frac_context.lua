@@ -7,6 +7,7 @@ net.Receive("HGDeathThought", function()
 	local msg = net.ReadString()
 	local clr = net.ReadColor()
 
+	do return end -- thoughts silenced for now (to be remade)
 	if not msg or msg == "" then return end
 	if hg and hg.CreateDeathThought then
 		hg.CreateDeathThought(msg, clr)

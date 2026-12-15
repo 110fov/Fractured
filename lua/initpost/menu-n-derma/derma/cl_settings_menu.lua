@@ -131,6 +131,7 @@ function UI.CollectOptions(categoryName)
 			min      = data.min,
 			max      = data.max,
 			order    = data.order or 0,
+			choices  = data.choices,
 		}
 	end
 
@@ -634,6 +635,47 @@ UI.RegisterControl("int", BuildSlider)
 UI.RegisterControl("float", function(row, opt)
 	if (opt.decimals or 0) == 0 then opt.decimals = 2 end
 	return BuildSlider(row, opt)
+end)
+
+-- pick one of a few named values: opt.choices = { {value, "Label"}, ... }
+UI.RegisterControl("choice", function(row, opt)
+	local choices = opt.choices or {}
+	local p = vgui.Create("DPanel", row)
+	local segW = SX(150)
+	p:SetSize(segW * math.max(#choices, 1), SY(30))
+	p.Paint = nil
+
+	for i, c in ipairs(choices) do
+		local b = vgui.Create("DButton", p)
+		b:SetText("")
+		b:SetPos((i - 1) * segW, 0)
+		b:SetSize(segW, SY(30))
+
+		function b:Paint(w, h)
+			local on = opt.cvar:GetString() == tostring(c[1])
+			local k = row.hov or 0 -- row turns white on hover, so go dark with it
+			local hov = self:IsHovered() and 14 or 0
+			if on then
+				local bg = Lerp(k, 150, 40) + hov
+				surface.SetDrawColor(bg, bg, bg, 235)
+				surface.DrawRect(0, 0, w, h)
+			end
+			local oc = Lerp(k, 255, 0)
+			surface.SetDrawColor(oc, oc, oc, on and 70 or 30)
+			surface.DrawOutlinedRect(0, 0, w, h)
+			local tc = on and Lerp(k, 250, 245) or Lerp(k, 180, 60)
+			draw.SimpleText(c[2], "FracSet_Input", w / 2, h / 2, Color(tc, tc, tc, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+
+		function b:DoClick()
+			if opt.cvar:GetString() == tostring(c[1]) then return end
+			UI.SetValue(opt, c[1])
+			surface.PlaySound("buttons/lightswitch2.wav")
+			if row.Decode then row:Decode(0) end
+		end
+	end
+
+	return p
 end)
 
 UI.RegisterControl("string", function(row, opt)

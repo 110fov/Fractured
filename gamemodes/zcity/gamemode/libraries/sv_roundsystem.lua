@@ -514,11 +514,27 @@ function zb.GetChance(name, addtbl)
 
 	local newtbl = tbl.Types and tbl.Types[name] or tbl
 
+	local chance
 	if newtbl.ChanceFunction then
-		local ok, chance = SafeCall("ChanceFunction " .. tostring(name), newtbl.ChanceFunction, newtbl, addtbl or {})
-		if ok and isnumber(chance) then return chance end
+		local ok, c = SafeCall("ChanceFunction " .. tostring(name), newtbl.ChanceFunction, newtbl, addtbl or {})
+		if ok and isnumber(c) then chance = c end
 	end
-	return (zb.ModesChances and zb.ModesChances[name]) or newtbl.Chance or 0.1
+	chance = chance or (zb.ModesChances and zb.ModesChances[name]) or newtbl.Chance or 0.1
+
+	-- Homicide and its submodes come up far more often than everything else.
+	if zb.IsHomicideFamily(name, mode, tbl) then chance = chance * zb.HomicideWeight end
+	return chance
+end
+
+-- how much more likely a Homicide-family mode is than its own chance says
+zb.HomicideWeight = 5
+zb.HomicideSubmodes = {
+	confusion = true, disguised = true, framed = true, meleecity = true,
+	tension = true, fractured = true, fear = true,
+}
+function zb.IsHomicideFamily(name, mode, tbl)
+	if mode == "hmcd" or name == "hmcd" then return true end -- Homicide and all its types
+	return zb.HomicideSubmodes[name] or zb.HomicideSubmodes[mode] or false
 end
 
 function zb.GetModesChances()

@@ -1,5 +1,5 @@
 SWEP.Base = "weapon_revolver2"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 SWEP.PrintName = "Chiappa Rhino"
 SWEP.Author = "	Chiappa Firearms"

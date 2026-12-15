@@ -18,18 +18,19 @@ if CLIENT then
     local ambientSadSound = nil
     local ambientSadVolume = 0
 
-    -- Receive emotional thought from server - now using notify
+    -- Emotional thoughts used to pop up as light-bulb notifications; those
+    -- popups are removed. The message is still read so the net stream stays in step.
     net.Receive("emotion_thought", function()
-        local thoughtText = net.ReadString()
-        local shakeIntensity = net.ReadFloat()
-        local duration = net.ReadUInt(8)
-        notification.AddLegacy(thoughtText, NOTIFY_GENERIC, math.Clamp(duration or 5, 3, 10))
+        net.ReadString()
+        net.ReadFloat()
+        net.ReadUInt(8)
     end)
 
     -- Receive ambient sound control from server
     net.Receive("emotion_ambient", function()
         local shouldPlay = net.ReadBool()
-        
+        do return end -- emotions silenced for now (to be remade)
+
         if shouldPlay and not ambientSadSound then
             -- Create ambient sound
             ambientSadSound = CreateSound(LocalPlayer(), "scav/despair.ogg")
@@ -129,7 +130,8 @@ if CLIENT then
     net.Receive("emotion_music", function()
         local shouldPlay = net.ReadBool()
         local ply = LocalPlayer()
-        
+        do return end -- emotions silenced for now (to be remade)
+
         if shouldPlay and not emotionalMusicSound then
             -- Stop dynamic music and save its state
             if hg.DynaMusic and hg.DynaMusic.Stop then

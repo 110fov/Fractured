@@ -9,27 +9,23 @@ if language and language.Add then
 	language.Add("HL2_Bugbait_desc", "A warm handful of poop. Throw it at people.")
 end
 
-surface.CreateFont("ZB_IndianWarIntroTitle", {
-	font = "Bahnschrift",
-	size = ScreenScale(60),
-	weight = 500,
-	antialias = true
-})
-
-surface.CreateFont("ZB_IndianWarIntroPhrase", {
-	font = "Bahnschrift",
-	size = ScreenScale(30),
-	weight = 500,
-	antialias = true
-})
-
-surface.CreateFont("ZB_IndianWarKills", {
-	font = "Bahnschrift",
-	size = ScreenScale(23),
-	weight = 500,
-	antialias = true
-})
-
+-- Fonts: a fat poster face for the title, a hand-painted-sign silly face for
+-- the shouting (Comic Sans ships with Windows; others fall back to defaults)
+local function IWFonts()
+	local s = ScrH() / 1080
+	local function mk(name, font, size, weight, italic)
+		surface.CreateFont(name, { font = font, size = math.max(12, math.floor(size * s)), weight = weight, italic = italic, antialias = true, extended = true })
+	end
+	mk("ZB_IndianWarIntroTitle", "Impact", 190, 400)
+	mk("ZB_IndianWarIntroPhrase", "Comic Sans MS", 64, 700, true)
+	mk("ZB_IndianWarKicker", "Comic Sans MS", 28, 700)
+	mk("ZB_IndianWarHudTitle", "Impact", 46, 400)
+	mk("ZB_IndianWarHudPhrase", "Comic Sans MS", 22, 700, true)
+	mk("ZB_IndianWarKills", "Impact", 58, 400)
+	mk("ZB_IndianWarKillsLabel", "Comic Sans MS", 20, 700)
+end
+IWFonts()
+hook.Add("OnScreenSizeChanged", "IndianWar_Fonts", IWFonts)
 -- Rename both possible bugbait classes on the client too, so the weapon
 -- selector and pickup prompt show "Poop" instead of the HL2 name.
 local function RenamePoop()
@@ -357,11 +353,18 @@ function MODE:PostDrawTranslucentRenderables(bDepth, bSkybox, isDraw3DSkybox)
 	-- Only draw the boundary from outside. When the camera is inside the zone,
 	-- any sphere shell can end up tinting the whole viewport; the HUD haze
 	-- already handles the inside cue. Two close shells soften the edge.
+	-- The gas wall, seen from both sides: from inside it's drawn inside-out
+	-- (negative radius, like deathmatch) so you can see where it is.
 	local lply = LocalPlayer()
-	if IsValid(lply) and lply:GetPos():Distance(ZonePos) > radius then
-		render.SetColorMaterial()
-		render.DrawSphere(ZonePos, radius, 64, 64, Color(120, 166, 82, 26))
-		render.DrawSphere(ZonePos, radius * 1.01, 64, 64, Color(120, 166, 82, 12))
+	if not IsValid(lply) then return end
+	local pulse = 0.85 + 0.15 * math.sin(CurTime() * 1.3)
+	render.SetColorMaterial()
+	if EyePos():Distance(ZonePos) > radius then
+		render.DrawSphere(ZonePos, radius, 64, 64, Color(105, 170, 60, 70 * pulse))
+		render.DrawSphere(ZonePos, radius * 1.01, 64, 64, Color(140, 190, 70, 30 * pulse))
+	else
+		render.DrawSphere(ZonePos, -radius, 64, 64, Color(105, 170, 60, 60 * pulse))
+		render.DrawSphere(ZonePos, -radius * 0.99, 64, 64, Color(140, 190, 70, 25 * pulse))
 	end
 end
 
@@ -385,8 +388,95 @@ end
 function MODE:RenderScreenspaceEffects()
 end
 
-function MODE:HUDPaint()
-	local w, h = ScrW(), ScrH()
+-- ---------------------------------------------------------------------------
+-- look: saffron, white and green, marigolds, bunting. Loud on purpose.
+-- ---------------------------------------------------------------------------
+local SAFFRON = Color(255, 140, 30)
+local LEAF = Color(28, 120, 56)
+local PINK = Color(236, 64, 140)
+local CREAM = Color(255, 246, 224)
+local INK = Color(40, 18, 8)
+
+local function Poly(cx, cy, r, n, rot)
+	local p = {}
+	for i = 0, n - 1 do
+		local a = rot + i / n * math.pi * 2
+		p[#p + 1] = { x = cx + math.cos(a) * r, y = cy + math.sin(a) * r }
+	end
+	return p
+end
+
+-- a marigold: rings of petals around a dark centre
+local function Marigold(cx, cy, r, rot, alpha)
+	draw.NoTexture()
+	for ring = 3, 1, -1 do
+		local rr = r * ring / 3
+		local col = ring == 3 and Color(230, 110, 10, alpha) or (ring == 2 and Color(255, 150, 25, alpha) or Color(255, 190, 40, alpha))
+		surface.SetDrawColor(col)
+		for k = 0, 9 do
+			local a = rot * (ring % 2 == 0 and -1 or 1) + k / 10 * math.pi * 2 + ring
+			surface.DrawPoly(Poly(cx + math.cos(a) * rr * 0.55, cy + math.sin(a) * rr * 0.55, rr * 0.42, 8, a))
+		end
+	end
+	surface.SetDrawColor(120, 50, 10, alpha)
+	surface.DrawPoly(Poly(cx, cy, r * 0.18, 12, 0))
+end
+
+-- a string of little flags across the top, swaying
+local function Bunting(y, w, sway, alpha)
+	local cols = { SAFFRON, CREAM, LEAF, PINK }
+	local step = math.max(48, math.floor(w / 26))
+	surface.SetDrawColor(60, 30, 10, alpha)
+	for x = 0, w, 4 do
+		surface.DrawRect(x, y + math.sin(x / w * math.pi) * 18 + math.sin(x * 0.01 + sway) * 2, 4, 2)
+	end
+	draw.NoTexture()
+	local n = 0
+	for x = step / 2, w, step do
+		n = n + 1
+		local yy = y + math.sin(x / w * math.pi) * 18 + math.sin(x * 0.01 + sway) * 2
+		local c = cols[n % #cols + 1]
+		local wob = math.sin(sway * 2 + n) * 5
+		surface.SetDrawColor(c.r, c.g, c.b, alpha)
+		surface.DrawPoly({ { x = x - step * 0.36, y = yy }, { x = x + step * 0.36, y = yy }, { x = x + wob, y = yy + step * 0.62 } })
+	end
+end
+
+-- text with a fat drop shadow and a dark outline, wobbling
+local function Loud(text, font, x, y, col, outline, shadow, rot)
+	local m = Matrix()
+	m:Translate(Vector(x, y, 0))
+	m:Rotate(Angle(0, rot or 0, 0))
+	cam.PushModelMatrix(m, true)
+		draw.SimpleTextOutlined(text, font, shadow, shadow, Color(0, 0, 0, col.a * 0.55), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, outline, Color(0, 0, 0, col.a * 0.55))
+		draw.SimpleTextOutlined(text, font, 0, 0, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, outline, Color(INK.r, INK.g, INK.b, col.a))
+	cam.PopModelMatrix()
+end
+
+-- the intro field: saffron sky to green ground, sun rays turning
+local function IntroField(w, h, a, now)
+	surface.SetDrawColor(255, 150, 40, 255 * a)
+	surface.DrawRect(0, 0, w, h)
+	local bands = 48
+	for i = 0, bands - 1 do
+		local k = i / (bands - 1)
+		local r = Lerp(k, 255, 22)
+		local g = Lerp(k, 150, 110)
+		local b = Lerp(k, 40, 50)
+		surface.SetDrawColor(r, g, b, 255 * a)
+		surface.DrawRect(0, math.floor(h * i / bands), w, math.ceil(h / bands) + 1)
+	end
+	draw.NoTexture()
+	local cx, cy = w / 2, h * 0.42
+	local R = math.max(w, h)
+	for i = 0, 15 do
+		local a0 = now * 0.15 + i / 16 * math.pi * 2
+		surface.SetDrawColor(255, 240, 200, 22 * a)
+		surface.DrawPoly({ { x = cx, y = cy }, { x = cx + math.cos(a0) * R, y = cy + math.sin(a0) * R }, { x = cx + math.cos(a0 + 0.13) * R, y = cy + math.sin(a0 + 0.13) * R } })
+	end
+end
+
+function MODE:HUDPaint()	local w, h = ScrW(), ScrH()
 
 	-- Never paint the mode header over the intermission/black screen. The
 	-- round-state check keeps "INDIAN WAR" from lingering after the round.
@@ -396,8 +486,7 @@ function MODE:HUDPaint()
 		-- is the next round, replace that black screen with the same green
 		-- field the intro uses, so there is no dead black pre-intro frame.
 		if zb.ROUND_STATE == 0 then
-			surface.SetDrawColor(22, 78, 40, 255)
-			surface.DrawRect(0, 0, w, h)
+			IntroField(w, h, 1, CurTime())
 		end
 		return
 	end
@@ -434,57 +523,81 @@ function MODE:HUDPaint()
 	local introActive = introRemaining > 0
 	local introAlpha = math.Clamp(introRemaining / fadeDuration, 0, 1)
 
-	if introActive then
-		-- Green Indian War intro field. The old green gas puffs and black
-		-- blackout are gone; the text sits directly on this field.
-		surface.SetDrawColor(22, 78, 40, 255 * introAlpha)
-		surface.DrawRect(0, 0, w, h)
-	else
-		DrawIndianZoneFog()
-	end
+	local now = CurTime()
+	if not introActive then DrawIndianZoneFog() end
 
 	local energy = IndianMusicEnergy()
-	local vibration = 1.3 + energy * 3.2
-	local ox = math.sin(CurTime() * 37) * vibration
-	local oy = math.cos(CurTime() * 31) * vibration * 0.65
+	local bounce = math.abs(math.sin(now * 4.3)) * (4 + energy * 8)
 
-	local titleFont = introActive and "ZB_IndianWarIntroTitle" or "ZB_HomicideMediumLarge"
-	local phraseFont = introActive and "ZB_IndianWarIntroPhrase" or "ZB_HomicideMedium"
-	local titleY = introActive and (h * 0.40) or (h * 0.075)
-	local phraseY = introActive and (h * 0.52) or (h * 0.125)
-	local killY = h * 0.17
+	if introActive then
+		-- the intro: sunrise field, bunting, marigolds, the title slammed in
+		IntroField(w, h, introAlpha, now)
+		local age = now - introStart
+		local a = introAlpha
+		Bunting(h * 0.04, w, now * 1.6, 255 * a)
+		local slam = math.Clamp(age / 0.35, 0, 1)
+		local sc = 1 + (1 - slam) ^ 2 * 2.5
+		Marigold(w * 0.16, h * 0.42, h * 0.1, now * 0.8, 255 * a)
+		Marigold(w * 0.84, h * 0.42, h * 0.1, -now * 0.8, 255 * a)
+		Marigold(w * 0.1, h * 0.8, h * 0.06, now * 1.2, 230 * a)
+		Marigold(w * 0.9, h * 0.8, h * 0.06, -now * 1.2, 230 * a)
 
-	local titleColor = Color(
-		math.Clamp(230 + energy * 25, 0, 255),
-		math.Clamp(175 + energy * 40, 0, 255),
-		math.Clamp(65 + energy * 30, 0, 255),
-		255
-	)
-	local phraseColor = Color(
-		math.Clamp(235 + energy * 20, 0, 255),
-		math.Clamp(210 + energy * 25, 0, 255),
-		math.Clamp(120 + energy * 25, 0, 255),
-		255
-	)
+		local m = Matrix()
+		m:Translate(Vector(w / 2, h * 0.42 - bounce, 0))
+		m:Scale(Vector(sc, sc, 1))
+		cam.PushModelMatrix(m, true)
+			Loud("INDIAN WAR", "ZB_IndianWarIntroTitle", 0, 0, Color(255, 236, 120, 255 * a * slam), 4, 9, math.sin(now * 3) * 2.5)
+		cam.PopModelMatrix()
+		if age > 0.5 then
+			local pa = math.Clamp((age - 0.5) / 0.3, 0, 1) * a
+			Loud("keel dem all bradarrr!!", "ZB_IndianWarIntroPhrase", w / 2, h * 0.58, Color(255, 255, 255, 255 * pa), 3, 5, -3 + math.sin(now * 5) * 2)
+		end
+		if age > 1.1 then
+			local ka = math.Clamp((age - 1.1) / 0.3, 0, 1) * a
+			Loud("throw poop. win war. simple.", "ZB_IndianWarKicker", w / 2, h * 0.68, Color(INK.r, INK.g, INK.b, 230 * ka), 0, 0, 0)
+		end
+		return
+	end
 
-	draw.SimpleTextOutlined("INDIAN WAR", titleFont,
-		w / 2 + ox, titleY + oy, titleColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER,
-		2 + energy * 2.5, Color(20, 45, 24, 220))
-	draw.SimpleTextOutlined("keel dem all bradarrr!!", phraseFont,
-		w / 2 - ox * 0.6, phraseY + oy * 0.8, phraseColor,
-		TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1 + energy * 1.5,
-		Color(20, 45, 24, 220))
+	-- in the round: a little painted sign up top with your tally hanging off it
+	local cx, sy = w / 2, h * 0.02
+	surface.SetFont("ZB_IndianWarHudTitle")
+	local tw, th = surface.GetTextSize("INDIAN WAR")
+	local pw, ph = tw + h * 0.09, th + h * 0.018
+	local px = cx - pw / 2
+	draw.RoundedBox(10, px + 4, sy + 5, pw, ph, Color(0, 0, 0, 110))
+	draw.RoundedBox(10, px, sy, pw, ph, SAFFRON)
+	draw.RoundedBox(8, px + 4, sy + 4, pw - 8, ph - 8, Color(255, 176, 60))
+	surface.SetDrawColor(LEAF)
+	surface.DrawRect(px + 10, sy + ph - 10, pw - 20, 4)
+	Marigold(px, sy + ph / 2, ph * 0.42, now * 0.9, 255)
+	Marigold(px + pw, sy + ph / 2, ph * 0.42, -now * 0.9, 255)
+	Loud("INDIAN WAR", "ZB_IndianWarHudTitle", cx, sy + ph / 2 - 2, Color(255, 250, 230), 2, 3, math.sin(now * 2.2) * 1.2)
 
-	if not introActive then
-		local lply = LocalPlayer()
-		local kills = IsValid(lply) and lply:GetNWInt("IndianWarKills", 0) or 0
-		draw.SimpleTextOutlined("Jeets killed " .. tostring(kills), "ZB_IndianWarKills",
-			w / 2, killY + oy * 0.5, phraseColor,
-			TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1 + energy,
-			Color(20, 45, 24, 220))
+	-- the tally: a pink tag on two strings, it jumps when you get one
+	local lply = LocalPlayer()
+	local kills = IsValid(lply) and lply:GetNWInt("IndianWarKills", 0) or 0
+	if kills ~= (self._iwLastKills or 0) then self._iwLastKills, self._iwKillAt = kills, now end
+	local pop = self._iwKillAt and math.max(0, 1 - (now - self._iwKillAt) / 0.5) or 0
+	local tagY = sy + ph + h * 0.035 + math.sin(now * 2) * 2
+	local tagW, tagH = h * 0.16, h * 0.085
+	surface.SetDrawColor(60, 30, 10, 255)
+	surface.DrawLine(cx - tagW * 0.3, sy + ph - 2, cx - tagW * 0.3, tagY)
+	surface.DrawLine(cx + tagW * 0.3, sy + ph - 2, cx + tagW * 0.3, tagY)
+	local m = Matrix()
+	m:Translate(Vector(cx, tagY + tagH / 2, 0))
+	m:Rotate(Angle(0, math.sin(now * 1.7) * 3, 0))
+	m:Scale(Vector(1 + pop * 0.35, 1 + pop * 0.35, 1))
+	cam.PushModelMatrix(m, true)
+		draw.RoundedBox(8, -tagW / 2 + 3, -tagH / 2 + 4, tagW, tagH, Color(0, 0, 0, 110))
+		draw.RoundedBox(8, -tagW / 2, -tagH / 2, tagW, tagH, PINK)
+		draw.SimpleText("JEETS KILLED", "ZB_IndianWarKillsLabel", 0, -tagH * 0.27, CREAM, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		Loud(tostring(kills), "ZB_IndianWarKills", 0, tagH * 0.14, Color(255, 240, 120), 2, 3, 0)
+	cam.PopModelMatrix()
+	if pop > 0 then
+		Loud("+1 !!", "ZB_IndianWarHudPhrase", cx + tagW * 0.75, tagY - pop * h * 0.03, Color(255, 255, 255, 255 * pop), 2, 2, 12)
 	end
 end
-
 print("[indian_war] client v5 zone fog loaded")
 
 
