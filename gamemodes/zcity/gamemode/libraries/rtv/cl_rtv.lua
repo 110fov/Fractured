@@ -123,8 +123,128 @@ local function MapIcon(map)
     return found or nil
 end
 
+---------------------------------------------------------------------------
+-- Workshop pictures: every map that came from the workshop shows the
+-- images off its workshop page, fading from one to the next. They're
+-- downloaded once and kept in data/fractured_rtv, so later votes are instant.
+---------------------------------------------------------------------------
+
+local WS_DIR = "fractured_rtv"
+local WS_MAX = 6          -- pictures per map
+local mapToWsid           -- map name -> workshop id, built on first use
+local wsSlides = {}       -- wsid -> list of materials, filled as they arrive
+local wsState = {}        -- wsid -> "busy" / "done"
+
+local function BuildMapIndex()
+    mapToWsid = {}
+    for _, a in ipairs(engine.GetAddons() or {}) do
+        if a.mounted and a.wsid and a.title then
+            local found = file.Find("maps/*.bsp", a.title) or {}
+            for _, f in ipairs(found) do
+                mapToWsid[string.lower(string.StripExtension(f))] = tostring(a.wsid)
+            end
+        end
+    end
+end
+
+local function AddSlide(wsid, path)
+    local mat = Material("../data/" .. path, "smooth mips")
+    if not mat or mat:IsError() or mat:Width() <= 8 then return end
+    local list = wsSlides[wsid] or {}
+    list[#list + 1] = mat
+    wsSlides[wsid] = list
+end
+
+-- what kind of picture the bytes are (Material only takes png and jpg)
+local function ImgExt(body)
+    if not body or #body < 8 then return end
+    if body:sub(2, 4) == "PNG" then return "png" end
+    if body:byte(1) == 0xFF and body:byte(2) == 0xD8 then return "jpg" end
+end
+
+local function DownloadSlides(wsid, urls)
+    local n = math.min(#urls, WS_MAX)
+    if n == 0 then wsState[wsid] = "done" return end
+    local saved, left = {}, n
+    local function finish()
+        left = left - 1
+        if left > 0 then return end
+        local list = {}
+        for i = 1, n do if saved[i] then list[#list + 1] = saved[i] end end
+        file.Write(WS_DIR .. "/" .. wsid .. ".json", util.TableToJSON(list))
+        wsState[wsid] = "done"
+    end
+    for i = 1, n do
+        -- ask Steam for a screen-sized copy instead of the full upload
+        local url = urls[i] .. "?imw=1280&imh=720&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false"
+        http.Fetch(url, function(body)
+            local ext = ImgExt(body)
+            if ext then
+                local path = WS_DIR .. "/" .. wsid .. "_" .. i .. "." .. ext
+                file.Write(path, body)
+                saved[i] = path
+                AddSlide(wsid, path)
+            end
+            finish()
+        end, finish)
+    end
+end
+
+-- the workshop page: the main picture first, then the screenshots
+local function ScrapePage(html)
+    local urls, seen = {}, {}
+    local function add(u)
+        u = u and string.match(u, "^(https://[%w%.%-]+/ugc/[%w]+/[%w]+/)")
+        if u and not seen[u] then seen[u] = true urls[#urls + 1] = u end
+    end
+    for u in string.gmatch(html, 'id="previewImageMain"[^>]-src="([^"]+)"') do add(u) end
+    for u in string.gmatch(html, 'id="previewImage"[^>]-src="([^"]+)"') do add(u) end
+    for u in string.gmatch(html, "ShowEnlargedImagePreview%(%s*'([^']+)'") do add(u) end
+    return urls
+end
+
+local function FetchWorkshop(wsid)
+    if wsState[wsid] then return end
+    wsState[wsid] = "busy"
+    file.CreateDir(WS_DIR)
+
+    -- already downloaded on an earlier vote
+    local cached = file.Read(WS_DIR .. "/" .. wsid .. ".json", "DATA")
+    local list = cached and util.JSONToTable(cached)
+    if list and #list > 0 then
+        for _, path in ipairs(list) do
+            if file.Exists(path, "DATA") then AddSlide(wsid, path) end
+        end
+        if wsSlides[wsid] and #wsSlides[wsid] > 0 then wsState[wsid] = "done" return end
+    end
+
+    http.Fetch("https://steamcommunity.com/sharedfiles/filedetails/?id=" .. wsid, function(html)
+        local urls = ScrapePage(html or "")
+        if #urls > 0 then DownloadSlides(wsid, urls) return end
+        -- the page gave nothing usable: fall back to the addon's one preview
+        steamworks.FileInfo(wsid, function(info)
+            local u = info and info.previewurl
+            if u and u ~= "" then
+                DownloadSlides(wsid, { string.match(u, "^([^%?]+)") or u })
+            else
+                wsState[wsid] = "done"
+            end
+        end)
+    end, function() wsState[wsid] = "done" end)
+end
+
+-- the pictures for a map (may be empty for a while, they fill in as they load)
+local function MapSlides(map)
+    if map == "random" then return end
+    if not mapToWsid then BuildMapIndex() end
+    local wsid = mapToWsid[string.lower(map)]
+    if not wsid then return end
+    FetchWorkshop(wsid)
+    return wsSlides[wsid]
+end
+
 -- draw a picture filling the box, cropped to keep its proportions; zoom > 1 pushes in
-local function DrawCover(mat, x, y, w, h, zoom, r, g, b)
+local function DrawCover(mat, x, y, w, h, zoom, r, g, b, a)
     local mw, mh = mat:Width(), mat:Height()
     if mw <= 0 or mh <= 0 then mw, mh = 1, 1 end
     local boxR, imgR = w / h, mw / mh
@@ -133,7 +253,7 @@ local function DrawCover(mat, x, y, w, h, zoom, r, g, b)
     uw, vh = uw / zoom, vh / zoom
     local u0, v0 = (1 - uw) / 2, (1 - vh) / 2
     surface.SetMaterial(mat)
-    surface.SetDrawColor(r, g, b, 255)
+    surface.SetDrawColor(r, g, b, a or 255)
     surface.DrawTexturedRectUV(x, y, w, h, u0, v0, u0 + uw, v0 + vh)
     draw.NoTexture()
 end
@@ -218,6 +338,8 @@ local function MakeCard(parent, map, order)
     c.name = DisplayName(map)
     c.kind = Kind(map)
     c.icon = MapIcon(map)
+    c.order = order
+    MapSlides(map) -- start the download now
     c.born = RealTime() + 0.15 + order * 0.04
     c.hov = 0
     c.pct = 0
@@ -292,8 +414,26 @@ local function MakeCard(parent, map, order)
         -- the picture, pushing in a little on hover
         surface.SetDrawColor(14, 14, 14, 255)
         surface.DrawRect(0, 0, w, h)
-        if self.icon then
-            local lit = 150 + 105 * math.max(hov, win and 1 or 0)
+        local slides = MapSlides(self.map)
+        local lit = 150 + 105 * math.max(hov, win and 1 or 0)
+        if slides and #slides > 0 then
+            -- each picture holds, then fades into the next while slowly pushing in.
+            -- the cards are offset so they don't all change at once.
+            local HOLD, FADE = 4.5, 1.2
+            local period = HOLD + FADE
+            local tt = now + (self.order or 0) * 1.3
+            local idx = math.floor(tt / period)
+            local into = tt - idx * period
+            local cur = slides[idx % #slides + 1]
+            local zoom = 1.02 + 0.06 * (into / period) + 0.05 * hov
+            DrawCover(cur, 0, 0, w, h, zoom, lit, lit, lit)
+            if #slides > 1 and into > HOLD then
+                local k = (into - HOLD) / FADE
+                k = k * k * (3 - 2 * k)
+                local nxt = slides[(idx + 1) % #slides + 1]
+                DrawCover(nxt, 0, 0, w, h, 1.02 + 0.05 * hov, lit, lit, lit, 255 * k)
+            end
+        elseif self.icon then
             DrawCover(self.icon, 0, 0, w, h, 1 + 0.06 * hov, lit, lit, lit)
         elseif self.map == "random" then
             -- the question mark, slowly breathing
@@ -437,8 +577,12 @@ function zb.RTVMenu()
     system.FlashWindow()
     PlaySnd("open")
 
+    -- the vote takes over from the round-end screen
+    if hg and hg.CancelRoundEndScreen then hg.CancelRoundEndScreen() end
+
     local fr = vgui.Create("EditablePanel")
     Menu = fr
+    zb.RTVMenuPanel = fr
     fr:SetSize(ScrW(), ScrH())
     fr:MakePopup()
     fr:SetKeyboardInputEnabled(false)

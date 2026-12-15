@@ -1771,7 +1771,18 @@ hook.Add("HUDPaint", "FracRoundEndTransition", function()
 	if tr.opened and now >= tr.openAt + RE_REVEAL + 0.1 then reTransition = nil end
 end)
 
+-- the map vote wins over this screen: while it's up the round end stays shut
+local function RTVUp()
+	return zb and IsValid(zb.RTVMenuPanel)
+end
+
+function hg.CancelRoundEndScreen()
+	reTransition = nil
+	if IsValid(hg.FracRoundEndPanel) then CloseScreen(hg.FracRoundEndPanel, true) end
+end
+
 function hg.OpenRoundEndScreen(traitors, gunners)
+	if RTVUp() then return end
 	if reTransition and not reTransition.opened then
 		reTransition.traitors, reTransition.gunners = traitors, gunners
 		return
@@ -1781,6 +1792,7 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 end
 
 OpenRoundEndNow = function(traitors, gunners)
+	if RTVUp() then reTransition = nil return end
 	traitors = traitors or {}
 	if IsValid(hg.FracRoundEndPanel) then hg.FracRoundEndPanel:Remove() end
 
