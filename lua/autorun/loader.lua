@@ -6,6 +6,10 @@ hg.GitHub_ReposName = "Z-City" -- please add your real git fork!
 local hg_loadcontent = CreateConVar("hg_loadcontent", 1, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Toggle loading content to clients using 'resource.AddWorkshop' (need server restart to apply)")
 if SERVER and hg_loadcontent:GetBool() then
 	resource.AddWorkshop("3657897364") -- main content addon
+	-- Fractured content ("fracture compact"): menu music, card sounds, screen
+	-- blood, logos and the rest of the newer content. Without this, players
+	-- who join never get those files (BASS_ERROR_FILEOPEN on the menu music).
+	resource.AddWorkshop("3849239168")
 	resource.AddWorkshop("3257937532") -- distac content
 	resource.AddWorkshop("2143558752") -- xdReanims base (animation base models)
 	resource.AddWorkshop("2916561591") -- wOS DynaBase (m_wos base + pointer models)
