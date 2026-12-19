@@ -599,6 +599,9 @@ hg.GetClosestPhysBone = GetClosestPhysBone
 -- shadow control, so its per-bone physics objects can sit somewhere other than
 -- the visible body, which used to resolve a headshot as a left leg hit and
 -- amputate the wrong limb.
+-- fractured: util.IntersectRayWithOBB takes (start, DELTA, boxOrigin, boxAng, mins, maxs).
+-- The inside-test used to pass a world position as the delta and the box centre as
+-- the origin (offset applied twice), so a headshot could count as 'inside' a leg box.
 local function GetClosestHitBoxGroup(target, pos, dir)
 	if not IsValid(target) or not pos then return end
 
@@ -631,7 +634,7 @@ local function GetClosestHitBoxGroup(target, pos, dir)
 						-- end ahead of it through the body)
 						local inside = false
 						if rayDir then
-							inside = util.IntersectRayWithOBB(pos - rayDir * 12, pos + rayDir * 12, center, ang, mins, maxs) ~= nil
+							inside = util.IntersectRayWithOBB(pos - rayDir * 12, rayDir * 24, matrix:GetTranslation(), ang, mins, maxs) ~= nil -- (start, DELTA, bone origin): see note above GetClosestHitBoxGroup
 						end
 
 						if inside then
@@ -1148,7 +1151,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	-- hard-hit head gibs: spawn instantly on the hit (they used to go through
 	-- the delayed dmgstack timer, so bits popped out a second late)
-	if hitgroup == HITGROUP_HEAD and hg.SpawnHeadShotBits then
+	-- fractured: removed by request (hg_head_nuggets 1 brings them back)
+	if hitgroup == HITGROUP_HEAD and hg.SpawnHeadShotBits and hg.HeadNuggetsEnabled and hg.HeadNuggetsEnabled() then
 		local headRag = ent:IsRagdoll() and ent or nil
 		if not IsValid(headRag) and IsValid(ply) then
 			headRag = ply:GetNWEntity("RagdollDeath", ply.FakeRagdoll)
@@ -1978,8 +1982,7 @@ local function velocityDamage(ent, data)
 	local getupOwner = hg.RagdollOwner and hg.RagdollOwner(ent) or nil
 	if IsValid(getupOwner) then
 		if IsValid(getupOwner.GetupAnim)
-			or getupOwner.GetupRaising
-			or (getupOwner.GetupKnockdownUntil or 0) > CurTime() then
+			or getupOwner.GetupRaising then
 			return
 		end
 	end
@@ -2007,6 +2010,18 @@ local function velocityDamage(ent, data)
 	if !ent.organism then return end
 	if dmg * 20 < 0.1 then return end
 	dmg = dmg * 1.5
+
+	-- Falls: the linear formula above barely changes between a 3 m and a
+	-- 30 m drop, so faked players survived anything. Hitting the world (or
+	-- something heavy and static) fast scales with the square of the speed,
+	-- like the energy of the impact: a short drop still only bruises, a
+	-- rooftop breaks legs and ribs, a real height kills.
+	local hitEnt = data.HitEntity
+	local hard = hitEnt:IsWorld() or (IsValid(data.HitObject) and (not data.HitObject:IsMoveable() or data.HitObject:GetMass() > 300))
+	if hard and speed > 600 then
+		local over = (speed - 600) / 250
+		dmg = dmg * (1 + over * over)
+	end
 
 	dmg = math.min(dmg, 5)
 
@@ -2225,8 +2240,12 @@ hook.Add("Ragdoll Collide", "organism", function(ragdoll, data)
 	-- Each collision used to run the full damage/hook chain, which spiked the
 	-- server and produced the collision Lua errors. 20 Hz per body is plenty.
 	local now = CurTime()
-	if (ragdoll.hgVelDamageNext or 0) > now then return end
-	ragdoll.hgVelDamageNext = now + 0.05
+	-- (the other body parts of one landing bypass the throttle, once each:
+	-- see the landing window in sv_tier_0's PhysicsCollide callback)
+	if not data.hgLandingPart then
+		if (ragdoll.hgVelDamageNext or 0) > now then return end
+		ragdoll.hgVelDamageNext = now + 0.05
+	end
 
 	velocityDamage(ragdoll, data)
 	--if data.Speed < 250 then return end
@@ -2303,7 +2322,8 @@ function hg.VehicleHitFunc(ent, tr, bullet, details)
 
 		local pos, ang = LocalToWorld(lpos, lang, ent:GetPos(), ent:GetAngles())
 
-		local hitpos, hitnormal, frac = util.IntersectRayWithOBB(tr.HitPos, tr.HitPos + tr.Normal * 1000, pos, ang, mins, maxs)
+		-- (start, DELTA): the second argument is relative, as in stock Z-City
+		local hitpos, hitnormal, frac = util.IntersectRayWithOBB(tr.HitPos, tr.Normal * 1000, pos, ang, mins, maxs)
 		
 		debugoverlay.BoxAngles(pos, mins, maxs, ang, 1, color_white)
 		debugoverlay.Line(tr.HitPos, tr.HitPos + tr.Normal * 1000, 1, color_white, true)

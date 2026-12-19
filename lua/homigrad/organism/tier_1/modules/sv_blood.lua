@@ -116,7 +116,10 @@ module[2] = function(owner, org, mulTime)
 		org.internalBleed = org.internalBleed + mulTime / 30
 	end
 
-	if org.arteria == 1 then
+	-- fractured: during a neck cut (sh_neck_slash) the bleed-out decides when
+	-- they pass out. This oxygen drain emptied o2 in ~5 s, forcing an
+	-- instant knockout plus low-oxygen brain damage before any suffering.
+	if org.arteria == 1 and not org.hgNeckSlashActive then
 		org.o2[1] = math.max(org.o2[1] - mulTime * 5,0)
 	end
 
@@ -188,7 +191,11 @@ module[2] = function(owner, org, mulTime)
 
 			local pos, ang = ent:GetBonePosition(bone)
 			wound[5] = time
-			org.blood = max(org.blood - wound[1] * mulTime * 4.5 * math.max(org.pulse, 20) / 80, 1)
+			-- fractured: sh_neck_slash drains the carotid itself while its
+			-- effect runs; draining here too doubled the bleed-out speed.
+			if not (kind == "arteria" and org.hgNeckSlashActive) then
+				org.blood = max(org.blood - wound[1] * mulTime * 4.5 * math.max(org.pulse, 20) / 80, 1)
+			end
 			if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
 				local dir = wound[6]
 				local len = dir:Length()

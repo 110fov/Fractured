@@ -53,6 +53,8 @@ net.Receive("HG_XPAdminSend", function()
 		end
 	end
 	adminChunks = {}
+	XP.AdminRows = adminRows
+	hook.Run("HG_XPAdminRows", adminRows) -- the F6 stats window (cl_zc_abuse_sub.lua)
 
 	if IsValid(statsFrame) and statsFrame.RefreshRows then
 		statsFrame:RefreshRows()
@@ -63,12 +65,14 @@ end)
 net.Receive("HG_XPAdminSaveResult", function()
 	local ok = net.ReadBool()
 	local message = net.ReadString()
+	hook.Run("HG_XPAdminSaved", ok, message)
 
 	chat.AddText(ok and Color(80, 200, 80) or Color(255, 80, 80), "[XP] " .. (message or ""))
 end)
 
 net.Receive("HG_XPAdminKarma", function()
 	local karma = util.JSONToTable(net.ReadString()) or {}
+	hook.Run("HG_XPAdminKarma", karma)
 
 	if IsValid(statsFrame) and statsFrame.ApplyKarma then
 		statsFrame:ApplyKarma(karma)

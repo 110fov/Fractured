@@ -36,7 +36,7 @@ local function SBSoundMenu(btn, ply)
 	function slider:Paint(w, h)
 		surface.SetDrawColor(0, 0, 0, 255) surface.DrawRect(0, 0, w, h)
 		surface.SetDrawColor(235, 235, 235, 255) surface.DrawRect(0, 0, w * self:GetSlideX(), h)
-		draw.SimpleText(math.Round(100 * self:GetSlideX()) .. "%", "DermaDefault", w / 2, h / 2, Color(120, 120, 120), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(math.Round(100 * self:GetSlideX()) .. "%", "FracSB_Sub", w / 2, h / 2, Color(120, 120, 120), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 	function slider.Knob.Paint() end
 	menu:AddPanel(slider)

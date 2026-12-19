@@ -17,7 +17,7 @@ MODE.LootSpawn = true
 MODE.LootOnTime = true
 MODE.LootDivTime = 200
 MODE.GuiltDisabled = true
-MODE.Chance = 0.04
+MODE.Chance = 0.04 -- fractured: mcity had 0 (never picked at random)
 
 MODE.BehindWindow = 4
 MODE.BehindCheckInterval = 3
@@ -45,7 +45,7 @@ MODE.Type = "standard"
 MODE.ActiveDrags = {}
 MODE.NoTargetUntil = {}
 
-MODE.ValidTypes = {"standard"}
+MODE.ValidTypes = {"standard", "soe", "gunfreezone"}
 
 -- Network strings
 util.AddNetworkString("HorrorEntity_StartAmbience")
@@ -2162,11 +2162,11 @@ hook.Add("Should Fake Up", "Strange_BlockFakeUpWhenDragged", function(ply)
     end
 end)
 function MODE:GetLootTable()
+    -- fractured fix (kept over mcity's version): hmcd.LootTable is a list of
+    -- tiers ({weight, {items}}); GenerateLoot wants one tier's item list.
+    -- Returning the whole table made it treat a tier as an item name.
     local source = zb and zb.modes and zb.modes["hmcd"] and zb.modes["hmcd"].LootTable
     if not source then return nil end
-    -- hmcd.LootTable is a list of tiers ({weight, {items}}). GenerateLoot
-    -- expects the inner item list, so pick a tier here instead of returning
-    -- the whole table (which made GenerateLoot treat a tier as an item name).
     local _, tier = hg.WeightedRandomSelect(source)
     return tier
 end

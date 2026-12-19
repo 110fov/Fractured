@@ -52,6 +52,7 @@ MODE.LootTable = {
 	}},
 	{20,{
 		{12,"weapon_hammer"},
+		{8,"ent_ammo_nails"}, -- for the hammer (barricading)
 		{6,"weapon_brick"},
 		{10,"weapon_pocketknife"},
 
@@ -147,6 +148,7 @@ MODE.LootTableStandard = {
 	}},
 	{35, {
 		{1,"weapon_hammer"},
+		{0.7,"ent_ammo_nails"}, -- for the hammer (barricading)
 		{1,"weapon_brick"},
 		{1,"weapon_pocketknife"},
 		{0.32,"weapon_bat"},
@@ -771,6 +773,13 @@ function MODE:Intermission()
 		-- Deception assigns no real traitor: everyone is told they are
 		-- the traitor and the "traitor" is pure paranoia.
 		traitors_needed = 0
+	end
+	-- fractured: a round type can set its own traitor count (Undercover Cop: 1, or 2 from 8 players)
+	do
+		local ti = self.Types and self.Types[self.Type]
+		if ti and ti.TraitorCount and player_count > 1 then
+			traitors_needed = math.Clamp(tonumber(ti.TraitorCount(player_count)) or 1, 0, player_count - 1)
+		end
 	end
 	-- Confusion DOES assign real traitors: everyone gets the identical
 	-- round-start text, and only the round-end reveal says who actually
@@ -1771,6 +1780,12 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 hg.Appearance.ForceApplyAppearance(current_ply, app)
             end
 
+            -- fractured: a round type can dress everyone itself (See No Evil: one shared look)
+            if MODE.Types and MODE.Types[MODE.Type] and MODE.Types[MODE.Type].SpawnAppearance then
+                local appOk2, appErr2 = pcall(MODE.Types[MODE.Type].SpawnAppearance, current_ply)
+                if not appOk2 then ErrorNoHalt("[zcity] SpawnAppearance failed: " .. tostring(appErr2) .. "\n") end
+            end
+
             local spawnOk, spawnErr = pcall(current_ply.Spawn, current_ply)
             if not spawnOk then
                 ErrorNoHalt("[zcity] Player Spawn failed for " .. tostring(current_ply) .. ": " .. tostring(spawnErr) .. "\n")
@@ -1827,7 +1842,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 -- type, not just standard. Types where nobody is really a traitor
                 -- (deception / confusion / tension) still hand out nothing, and in
                 -- melee city the traitor spawns with nothing like everyone else.
-                local noTraitorTypes = { deception = true, confusion = true, tension = true, meleecity = true }
+                -- Undercover Cop: no loadouts, every cop gets the round's own kit (TraitorLoot)
+                local noTraitorTypes = { deception = true, confusion = true, tension = true, meleecity = true, undercover = true, hitman = true }
                 local gaveLoadout = false
                 if current_ply.isTraitor and current_ply.MainTraitor and not noTraitorTypes[MODE.Type] then
                     local info = MODE.SubRoles and MODE.SubRoles["traitor_custom"]
@@ -1847,6 +1863,11 @@ function MODE.SpawnPlayers(spawn_with_subroles)
 
                     if(current_ply.isGunner and typeTbl.GunManLoot)then
                         typeTbl.GunManLoot(current_ply)
+                    end
+
+                    -- fractured: items every player gets this round type (Undercover Cop: pocket knife)
+                    if typeTbl.EveryoneLoot then
+                        typeTbl.EveryoneLoot(current_ply)
                     end
                 end
             end
@@ -2064,4 +2085,63 @@ hook.Add("PlayerDeath", "HMCD_UpdateTraitorsList", function(ply)
 			end
 		end)
 	end)
+end)
+
+-- fractured: every traitor (main and assistants) knows the whole team.
+-- HMCD_TraitorTeam: count, then per traitor color, name, steamid, main flag.
+-- Sent to each traitor shortly after spawning and again after a traitor dies
+-- (debounced, so a round start sends once, not once per player).
+-- Confusion keeps its traitor hidden, so nothing is sent there.
+util.AddNetworkString("HMCD_TraitorTeam")
+
+local function HomicideRoundActive()
+	local r = CurrentRound and CurrentRound()
+	if not istable(r) then return false end
+	return zb.IsHomicideFamily and zb.IsHomicideFamily(r.name, r.base) or false
+end
+
+function MODE.SendTraitorTeam()
+	if MODE.Type == "confusion" or not HomicideRoundActive() then return end
+	local list, recipients = {}, {}
+	for _, ply in player.Iterator() do
+		if ply.isTraitor then
+			recipients[#recipients + 1] = ply
+			local app = ply.CurAppearance
+			if app then
+				local col = app.AColor or color_white
+				if not IsColor(col) then col = Color(col.r or 255, col.g or 255, col.b or 255) end
+				list[#list + 1] = { col, app.AName or ply:Nick(), ply:SteamID() or "", ply.MainTraitor == true }
+			end
+		end
+	end
+	if #recipients == 0 then return end
+	net.Start("HMCD_TraitorTeam")
+		net.WriteUInt(math.min(#list, 255), 8)
+		for i = 1, math.min(#list, 255) do
+			local t = list[i]
+			net.WriteColor(t[1], false)
+			net.WriteString(t[2])
+			net.WriteString(t[3])
+			net.WriteBool(t[4])
+		end
+	net.Send(recipients)
+end
+
+function MODE.SendTraitorTeamSoon(delay)
+	timer.Create("HMCD_TraitorTeam", delay or 1, 1, MODE.SendTraitorTeam)
+end
+
+-- a round's spawns happen in one loop: this fires once, just after the last
+-- (the client keeps a fresh team through its staggered HMCD_RoundStart)
+hook.Add("PlayerSpawn", "HMCD_TraitorTeam", function()
+	if OverrideSpawn or not HomicideRoundActive() then return end
+	MODE.SendTraitorTeamSoon(0.6)
+end)
+hook.Add("PlayerDeath", "HMCD_TraitorTeam", function(ply)
+	if ply.isTraitor then MODE.SendTraitorTeamSoon(0.6) end
+end)
+
+concommand.Add("hmcd_traitorteam_resend", function(ply)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	MODE.SendTraitorTeam()
 end)

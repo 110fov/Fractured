@@ -198,6 +198,112 @@ function XP.SanitizeForPlayer(ply, roleId, rawLoadout)
 	end)
 end
 
+-- Randomised loadout (the Randomise button in the traitor / hero loadout
+-- editor). Rolled on the server from what the player owns / has the level for,
+-- never over the role's points limit, respecting exclusions (one hero gun, one
+-- helmet...). Traitor: half the time no skillset, otherwise a random owned one
+-- (never Damned - that's "start with nothing"). Attachments only for a gun
+-- that was rolled.
+local function CanUseForRandom(ply, roleId, id)
+	local entry = XP.GetUnlockEntry(id, roleId)
+	if not entry then return false end
+	if entry.free then
+		local requiredLevel = tonumber(entry.requiredLevel) or 1
+		return requiredLevel <= 1 or ply:GetXPLevel() >= requiredLevel
+	end
+	return XP.PlayerOwns(ply, id)
+end
+
+local function Shuffled(t)
+	for i = #t, 2, -1 do
+		local j = math.random(i)
+		t[i], t[j] = t[j], t[i]
+	end
+	return t
+end
+
+function XP.RandomLoadout(ply, roleId)
+	local config = XP.Loadouts[roleId]
+	if not config or not IsValid(ply) then return end
+
+	local out = {weapons = {}}
+	local total = 0
+	local maxP = tonumber(config.maxPoints) or 0
+
+	if config.skillsets then
+		out.skillset = "none"
+		if math.random() < 0.5 then
+			local pool = {}
+			for id, entry in pairs(config.skillsets) do
+				local cost = tonumber(entry.points) or 0
+				if id ~= "none" and id ~= "damned" and cost <= maxP and CanUseForRandom(ply, roleId, id) then
+					pool[#pool + 1] = id
+				end
+			end
+			if #pool > 0 then
+				out.skillset = pool[math.random(#pool)]
+				total = tonumber(config.skillsets[out.skillset].points) or 0
+			end
+		end
+	end
+
+	local used = {}
+	local function Conflicts(id)
+		local ex = config.exclusions and config.exclusions[id]
+		for _, sel in ipairs(out.weapons) do
+			if ex and ex[sel] then return true end
+			local sex = config.exclusions and config.exclusions[sel]
+			if sex and sex[id] then return true end
+		end
+		return false
+	end
+	local function TryAdd(id, entry)
+		if used[id] or not entry then return false end
+		local cost = tonumber(entry.points) or 0
+		if total + cost > maxP or Conflicts(id) or not CanUseForRandom(ply, roleId, id) then return false end
+		used[id] = true
+		out.weapons[#out.weapons + 1] = id
+		total = total + cost
+		return true
+	end
+
+	local ids = {}
+	for id in pairs(config.items or {}) do ids[#ids + 1] = id end
+	Shuffled(ids)
+
+	-- the hero needs a gun: roll one first so armour can't eat all the points
+	if roleId == "hero" then
+		for _, id in ipairs(ids) do
+			local isGun = config.exclusions and config.exclusions[id] and not string.StartWith(id, "ent_armor_")
+			if isGun and TryAdd(id, config.items[id]) then break end
+		end
+	end
+
+	for _, id in ipairs(ids) do TryAdd(id, config.items[id]) end
+
+	local addonIds = {}
+	for id, entry in pairs(config.addons or {}) do
+		if entry.parent and used[entry.parent] then addonIds[#addonIds + 1] = id end
+	end
+	for _, id in ipairs(Shuffled(addonIds)) do
+		if math.random() < 0.6 then TryAdd(id, config.addons[id]) end
+	end
+
+	-- the radio costs 0 points: only hand it out if it's owned (TryAdd checked)
+	return out
+end
+
+concommand.Add("loadout_random_test", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() and not game.SinglePlayer() then return end
+	local target = IsValid(ply) and ply or player.GetAll()[1]
+	if not IsValid(target) then print("no player") return end
+	local roleId = args[1] == "hero" and "hero" or "traitor"
+	local l = XP.RandomLoadout(target, roleId)
+	local line = roleId .. " (" .. XP.GetLoadoutPoints(roleId, l) .. "/" .. XP.Loadouts[roleId].maxPoints .. " pts): "
+		.. (l.skillset and ("[" .. l.skillset .. "] ") or "") .. table.concat(l.weapons, ", ")
+	if IsValid(ply) then ply:ChatPrint(line) else print(line) end
+end)
+
 function XP.GetData(ply)
 	local key = keyOf(ply)
 	if not XP.Data[key] then

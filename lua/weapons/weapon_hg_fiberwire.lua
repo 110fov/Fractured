@@ -469,10 +469,13 @@ function SWEP:CustomThink()
     hg.ShadowControl(rag, 10, 0.2, nil, nil, nil, targetPos, 800, 200)
 
     -- Gentle pull for upper spine to reduce wobble
-    local spinePos = targetPos - fwd * 8
-    -- gentle spine follow; higher arrival time to reduce shove
-    hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, spinePos, 500, 120)
-    hg.ShadowControl(rag, 2, 0.2, nil, nil, nil, spinePos, 500, 120)
+    -- Only ONE spine bone is held, below and in front of the head: pinning
+    -- Spine1 and Spine2 to the same point made them fight and spin the body.
+    local flatFwd = Vector(fwd.x, fwd.y, 0)
+    if flatFwd:LengthSqr() < 0.01 then flatFwd = owner:GetAngles():Forward() end
+    flatFwd:Normalize()
+    local spinePos = targetPos - flatFwd * 4 - Vector(0, 0, 9)
+    hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, spinePos, 420, 140)
 
     -- The victim's hands are driven by the choke-struggle overlay (pedalling +
     -- frantic neck prying); the strangle weapon must not pin them back here.

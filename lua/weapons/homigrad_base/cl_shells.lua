@@ -258,10 +258,20 @@ function hg.addBulletHoleEffect(pos)
 	end
 end
 
-hook.Add("PostCleanupMap","cleanupshells",function()
+local function ClearShells()
     for k,v in ipairs(hg_shelles) do
-        --print("huy")
-        v:Remove()
+        if IsValid(v) then v:Remove() end
     end
     hg_shelles = {}
+end
+hook.Add("PostCleanupMap","cleanupshells",ClearShells)
+
+-- fractured: in homicide shells/mags stay on the floor as evidence, but the
+-- client doesn't always get PostCleanupMap, so they lived on into the next
+-- round. Clear them whenever a new round starts (round state enters 1).
+local lastShellRoundState = -1
+hook.Add("Think","cleanupshells_newround",function()
+    local state = zb and zb.ROUND_STATE or 0
+    if state == 1 and lastShellRoundState ~= 1 and lastShellRoundState ~= -1 then ClearShells() end
+    lastShellRoundState = state
 end)

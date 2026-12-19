@@ -480,18 +480,23 @@ function hg.ChokeStruggle(rag, ply)
 	phase = phase + dt * rate * math.pi * 2
 	rag.chokeStrugglePhase = phase
 
-	-- Body facing comes from the hidden player's yaw so the knees keep bending
-	-- forward; the hands pry toward the strangler.
-	local bodyForward = Angle(0, ply:EyeAngles().y, 0):Forward()
-	local bodyRight = bodyForward:Cross(vector_up)
-
 	local toStrangler = strangler:GetPos() + strangler:OBBCenter() - pelvisPos
 	toStrangler.z = 0
-	if toStrangler:LengthSqr() < 1 then
-		toStrangler = bodyForward
+	local haveDir = toStrangler:LengthSqr() >= 1
+	if haveDir then toStrangler:Normalize() end
+
+	-- Body facing: AWAY from the strangler (a choke is applied from behind).
+	-- It used to follow the victim's own mouse-look yaw: the legs then kicked
+	-- toward wherever the victim looked, which pushed the whole body around
+	-- in circles (the spin), since the view never turns with the body.
+	local bodyForward
+	if haveDir then
+		bodyForward = -toStrangler
 	else
-		toStrangler:Normalize()
+		bodyForward = Angle(0, strangler:EyeAngles().y, 0):Forward()
+		toStrangler = -bodyForward
 	end
+	local bodyRight = bodyForward:Cross(vector_up)
 
 	-- Legs: knees are held up in a tuck and the feet pedal underneath. The
 	-- chosen leg snaps out toward the strangler for a moment on each E kick.
@@ -725,7 +730,33 @@ hook.Add("Think", "ChokeStruggleDrive", function()
 			end
 		end
 		if hg.ChokeStruggle then hg.ChokeStruggle(rag, ply) end
+		hg.ChokeAntiSpin(rag, dt)
 	end
 end)
+
+-- The strangler holds the head; nothing held the body's rotation, so any
+-- leftover torque (a kick, the struggle, the grip pulling) span the victim
+-- around the held head. Bleed off the torso's spin and its drift away from
+-- the strangler every frame while the choke lasts. The limbs keep moving.
+local ANTISPIN_BONES = {
+	"ValveBiped.Bip01_Pelvis", "ValveBiped.Bip01_Spine", "ValveBiped.Bip01_Spine1",
+	"ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Neck1", "ValveBiped.Bip01_Head1",
+}
+function hg.ChokeAntiSpin(rag, dt)
+	if not IsValid(rag) then return end
+	local k = 1 - math.exp(-math.max(dt, 0) * 14)
+	if k <= 0 then return end
+	local strangler = rag.Strangler
+	local base = IsValid(strangler) and strangler:GetVelocity() or vector_origin
+	for _, name in ipairs(ANTISPIN_BONES) do
+		local phys = ChokeBonePhys(rag, name)
+		if IsValid(phys) then
+			phys:AddAngleVelocity(-phys:GetAngleVelocity() * k)
+			local v = phys:GetVelocity()
+			local rel = Vector(v.x - base.x, v.y - base.y, 0)
+			phys:AddVelocity(-rel * k * 0.6)
+		end
+	end
+end
 
 print("[choke] standing lock, slow oxygen, no-spin controls v2 loaded")

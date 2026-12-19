@@ -145,16 +145,74 @@ local function BuildCrack()
 		for i = 1, spokes do
 			if math.random() < (j == 1 and 0.95 or 0.55) then
 				local n = i % spokes + 1
-				lines[#lines + 1] = { pts = { pts[j][i], pts[j][n] }, delay = 0.04 + j * 0.03 }
+				-- the arc bows slightly instead of running dead straight
+				local a, b = pts[j][i], pts[j][n]
+				local mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
+				local dx, dy = mx - cx, my - cy
+				local dl = math.max(math.sqrt(dx * dx + dy * dy), 1)
+				local bow = math.Rand(-0.04, 0.08) * dl
+				local m = { x = mx + dx / dl * bow, y = my + dy / dl * bow }
+				lines[#lines + 1] = { pts = { a, m, b }, delay = 0.04 + j * 0.03 }
 			end
 		end
 	end
-	return { cx = cx, cy = cy, cells = cells, lines = lines, diag = diag }
+	-- fine branches forking off the spokes, the way real glass splinters
+	for i = 1, spokes do
+		local sp = lines[i].pts
+		for _ = 1, math.random(1, 3) do
+			local s = math.random(2, #sp - 1)
+			local a, b = sp[s], sp[s + 1]
+			local f = math.Rand(0.15, 0.85)
+			local ox, oy = Lerp(f, a.x, b.x), Lerp(f, a.y, b.y)
+			local base2 = math.atan2(b.y - a.y, b.x - a.x)
+			local ang = base2 + (math.random(2) == 1 and 1 or -1) * math.Rand(0.35, 0.9)
+			local len = h * math.Rand(0.025, 0.09) * (1 + s * 0.25)
+			local kx, ky = ox + math.cos(ang) * len * 0.5, oy + math.sin(ang) * len * 0.5
+			local ang2 = ang + math.Rand(-0.25, 0.25)
+			lines[#lines + 1] = {
+				pts = { { x = ox, y = oy }, { x = kx, y = ky }, { x = kx + math.cos(ang2) * len * 0.5, y = ky + math.sin(ang2) * len * 0.5 } },
+				branch = true, delay = 0.06 + s * 0.035,
+			}
+		end
+	end
+	-- crushed glass right at the impact: a dense knot of tiny splinters
+	local chips = {}
+	for k = 1, 18 do
+		local ang = math.Rand(0, math.pi * 2)
+		local r1 = h * math.Rand(0, 0.006)
+		local r2 = r1 + h * math.Rand(0.004, 0.018)
+		chips[k] = { cx + math.cos(ang) * r1, cy + math.sin(ang) * r1, cx + math.cos(ang) * r2, cy + math.sin(ang) * r2 }
+	end
+	return { cx = cx, cy = cy, cells = cells, lines = lines, diag = diag, chips = chips }
 end
 
 local function Rot(x, y, cx, cy, c, s)
 	local dx, dy = x - cx, y - cy
 	return cx + dx * c - dy * s, cy + dx * s + dy * c
+end
+
+-- one crack segment: a soft dark groove, a thin bright edge where the broken
+-- glass catches the light on one side, and a faint shadow on the other
+local function CrackSeg(ax, ay, bx, by, wid, a)
+	local dx, dy = bx - ax, by - ay
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 0.5 or a <= 0 then return end
+	local nx, ny = -dy / len, dx / len
+	if wid > 1.3 then
+		local hw = wid * 0.5
+		local q = {
+			{ x = ax + nx * hw, y = ay + ny * hw }, { x = bx + nx * hw * 0.8, y = by + ny * hw * 0.8 },
+			{ x = bx - nx * hw * 0.8, y = by - ny * hw * 0.8 }, { x = ax - nx * hw, y = ay - ny * hw },
+		}
+		surface.SetDrawColor(20, 22, 26, 70 * a)
+		surface.DrawPoly(q)
+		surface.DrawPoly({ q[4], q[3], q[2], q[1] })
+	end
+	local o = math.max(wid * 0.5, 0.6)
+	surface.SetDrawColor(0, 0, 0, 90 * a)
+	surface.DrawLine(ax - nx * o, ay - ny * o + 1, bx - nx * o, by - ny * o + 1)
+	surface.SetDrawColor(240, 244, 250, 215 * a)
+	surface.DrawLine(ax + nx * o * 0.4, ay + ny * o * 0.4, bx + nx * o * 0.4, by + ny * o * 0.4)
 end
 
 ---------------------------------------------------------------------------
@@ -508,11 +566,9 @@ local function DrawLight(C, t, w, h)
 				if grow > 0 then
 					local reach = C.diag * 1.1 * grow
 					local wide = h * (0.035 + 0.16 * bk) * (0.75 + 0.5 * ((i * 0.37) % 1))
-					local fr = 0.012 + 0.01 * bk
-					Cone(cx, cy, math.cos(ang - fr), math.sin(ang - fr), reach, wide, 110 * hum, 255, 40, 40, 5)
-					Cone(cx, cy, math.cos(ang), math.sin(ang), reach, wide, 110 * hum, 40, 255, 40, 5)
-					Cone(cx, cy, math.cos(ang + fr), math.sin(ang + fr), reach, wide, 110 * hum, 60, 60, 255, 5)
-					Cone(cx, cy, math.cos(ang), math.sin(ang), reach * 0.9, wide * 0.18, 230 * hum, 255, 255, 255, 4)
+					-- soft warm shaft with a brighter thin core (no rainbow fringing)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach, wide, 120 * hum, 255, 246, 232, 7)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach * 0.9, wide * 0.16, 200 * hum, 255, 255, 255, 5)
 				end
 			end
 		end
@@ -526,34 +582,11 @@ local function DrawLight(C, t, w, h)
 			end
 		end
 
-		-- 6. shockwave ring off the break
-		local sp = (lt - LEAK) / 0.55
-		if sp < 1 then
-			local rad = Ease(sp) * C.diag * 0.7
-			Ring(cx, cy, rad, 4, 160 * (1 - sp))
-			Ring(cx, cy, rad * 0.82, 2, 70 * (1 - sp))
-		end
-
-		-- 7. sparks / glass dust thrown out of the light
-		for _, s in ipairs(L.sparks) do
-			local age = lt - LEAK - s.born
-			if age > 0 and age < s.life then
-				local f = age / s.life
-				local dist = Ease(f) * s.speed * h * 0.6 + h * 0.03
-				local dx, dy = math.cos(s.ang), math.sin(s.ang)
-				local x, y = cx + dx * dist, cy + dy * dist
-				local tail = h * 0.04 * s.speed * (1 - f)
-				surface.SetDrawColor(255, 250, 235, 255 * (1 - f))
-				for o = 0, s.size - 1 do
-					surface.DrawLine(x - dx * tail, y - dy * tail + o, x, y + o)
-				end
-			end
-		end
-
-		-- 8. anamorphic flare: a long horizontal streak through the core
-		local fl = Ease((lt - LEAK) / 0.25)
-		Glow(cx, cy, w * (0.6 + 1.6 * bk) * fl, h * (0.025 + 0.03 * bk), 200, 220, 255, 220 * fl)
-		Glow(cx, cy, w * (0.3 + 0.8 * bk) * fl, h * 0.012, 255, 255, 255, 255 * fl)
+		-- (6-8. the old shockwave ring, spark spray and blue anamorphic streak
+		-- were cut: they made the light read as a stock effect. A faint warm
+		-- haze around the core replaces them.)
+		local fl = Ease((lt - LEAK) / 0.35)
+		Glow(cx, cy, w * (0.5 + 0.9 * bk) * fl, h * (0.18 + 0.4 * bk) * fl, 255, 236, 210, 70 * fl)
 
 		-- 9. the light swallowing the screen from the impact point outwards
 		local swallow = Ease((lt - (FLOOD_AT - 0.35)) / 0.35)
@@ -757,31 +790,45 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	if t >= T_DARK and t < tBack then lineA = 0 end
 	if not S.glass then lineA = 0 end
 	if lineA > 0 then
+		-- a single glint of light running out along the cracks after the hit
+		local glint = (t - 0.25) / 0.7
+		local glintR = glint > 0 and glint < 1 and Ease(glint) * C.diag * 0.6 or -1
 		for _, ln in ipairs(C.lines) do
 			local prog = Ease((t - ln.delay) / (ln.spoke and 0.2 or 0.12))
 			if prog > 0 then
 				local pts = ln.pts
 				local total = prog * (#pts - 1)
+				local kind = ln.spoke and 1 or (ln.branch and 0.55 or 0.75)
 				for s = 1, #pts - 1 do
 					if total <= s - 1 then break end
 					local a, b = pts[s], pts[s + 1]
 					local frac = math.min(1, total - (s - 1))
 					local x2, y2 = a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac
-					local d = math.sqrt((a.x - C.cx) ^ 2 + (a.y - C.cy) ^ 2) / C.diag
-					local fade = math.Clamp(1 - d * 1.6, 0.25, 1) * lineA
-					surface.SetDrawColor(0, 0, 0, 120 * fade)
-					surface.DrawLine(a.x + 1, a.y + 1, x2 + 1, y2 + 1)
-					surface.SetDrawColor(235, 238, 242, 200 * fade)
-					surface.DrawLine(a.x, a.y, x2, y2)
+					local dist = math.sqrt((a.x - C.cx) ^ 2 + (a.y - C.cy) ^ 2)
+					local d = dist / C.diag
+					local fade = math.Clamp(1 - d * 1.5, 0.2, 1) * lineA * kind
+					-- tapered: wide and bright near the impact, a hair at the ends
+					local wid = Lerp(math.Clamp(d * 2.2, 0, 1), 2.6, 0.7) * kind
+					CrackSeg(a.x, a.y, x2, y2, wid, fade)
+					if glintR > 0 then
+						local gd = math.abs(dist - glintR) / (h * 0.06)
+						if gd < 1 then
+							surface.SetDrawColor(255, 255, 255, 170 * (1 - gd) * lineA * kind)
+							surface.DrawLine(a.x, a.y, x2, y2)
+						end
+					end
 				end
 			end
 		end
-		-- the crushed spot where it hit
-		local ia = 160 * lineA * Ease(t / 0.1)
-		for i = 1, 10 do
-			local r = h * 0.004 * i
-			surface.SetDrawColor(255, 255, 255, ia * (1 - i / 10) * 0.35)
-			surface.DrawRect(C.cx - r / 2, C.cy - r / 2, r, r)
+		-- the crushed spot where it hit: a soft pale bloom and a knot of splinters
+		local ia = lineA * Ease(t / 0.1)
+		surface.SetMaterial(glowMat)
+		surface.SetDrawColor(230, 236, 245, 40 * ia)
+		surface.DrawTexturedRect(C.cx - h * 0.035, C.cy - h * 0.035, h * 0.07, h * 0.07)
+		draw.NoTexture()
+		for _, c in ipairs(C.chips) do
+			surface.SetDrawColor(245, 248, 252, 150 * ia)
+			surface.DrawLine(c[1], c[2], c[3], c[4])
 		end
 	end
 
@@ -846,11 +893,20 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	end
 
 	-- film grain over the whole thing
-	local grain = t < tBack and 18 or 10
-	for i = 1, 140 do
-		local v = math.random(0, 1) * 255
-		surface.SetDrawColor(v, v, v, math.random(4, grain))
-		surface.DrawRect(math.random(0, w), math.random(0, h), 2, 2)
+	-- fine grain, refreshed at film rate (24/s) instead of every frame so it
+	-- reads as grain rather than static
+	local grain = t < tBack and 12 or 7
+	local gf = math.floor(RealTime() * 24)
+	if S.grainFrame ~= gf then
+		S.grainFrame = gf
+		S.grain = S.grain or {}
+		for i = 1, 90 do
+			S.grain[i] = { math.random(0, w), math.random(0, h), math.random(0, 1) * 255, math.random(3, grain) }
+		end
+	end
+	for _, g in ipairs(S.grain) do
+		surface.SetDrawColor(g[3], g[3], g[3], g[4])
+		surface.DrawRect(g[1], g[2], 1, 1)
 	end
 	cam.End2D()
 end)

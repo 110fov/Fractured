@@ -184,7 +184,8 @@ local function PlayGibFleshSound(pos, speed)
 	if gibSndBudget >= 3 then return end
 	gibSndBudget = gibSndBudget + 1
 
-	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 110), 0.8)
+	-- "flesh1-10.wav" does not exist, so this was silent (sv_headgib_sound.lua)
+	if hg.GibChunkSound then hg.GibChunkSound(pos) end
 end
 
 -- Stuck head gibs drip for a short while and then release themselves. This
@@ -334,18 +335,8 @@ function Gib_Input(rag, bone, force, quiet)
 	local phys_obj = rag:GetPhysicsObjectNum(phys_bone)
 	
 	if (not gibRemove[phys_bone]) and (bone == headBone) then
-		if not quiet then
-			timer.Simple(0.05,function()
-				if not IsValid(rag) then return end
-
-				rag:EmitSound("physics/flesh/flesh_bloody_break.wav", 90, 75, 2)
-			end)
-
-			-- the rest of the stock gib sounds were commented out, leaving the
-			-- head gib nearly silent; player/headshot1-2.wav does not exist
-			-- anywhere, so only the squishy impact + bone break are restored
-			rag:EmitSound("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", 90, 75, 2)
-			rag:EmitSound("physics/body/body_medium_break" .. math.random(2, 4) .. ".wav", 85, 100, 1)
+		if not quiet and hg.HeadGibSound then
+			hg.HeadGibSound(rag)
 		end
 
 		Gib_RemoveBone(rag, bone, phys_bone)

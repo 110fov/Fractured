@@ -28,6 +28,30 @@ local function IsPainSound(name)
 	return false
 end
 
+-- With the throat cut there is no voice at all: on top of the pain list,
+-- every vocal sound is silenced (agony screams from sv_pain, coughs, sneezes,
+-- burps, hunger groans, crying, phrases, breathing, agonal gasps...).
+local VOCAL = {
+	"agony", "agonal", "breath", "cough", "sneeze", "burp", "hungry", "stomach",
+	"cry", "sob", "gasp", "moan", "groan", "whimper", "wheez", "choke", "yell",
+	"vo/", "/voice/", "zcitysnd/male", "zcitysnd/female", "homigrad/player/",
+	"male_", "female_", "vomit/",
+}
+local NOT_VOCAL = { "weapons/", "physics/", "player/footsteps", "footstep", "items/", "ambient/" }
+
+local function IsVocalSound(data)
+	local name = string.lower(data.SoundName or "")
+	if name == "" or string.find(name, "neckslash/", 1, true) then return false end
+	for _, p in ipairs(NOT_VOCAL) do
+		if string.find(name, p, 1, true) then return false end
+	end
+	if data.Channel == CHAN_VOICE then return true end
+	for _, p in ipairs(VOCAL) do
+		if string.find(name, p, 1, true) then return true end
+	end
+	return false
+end
+
 local function OwnerOf(ent)
 	if not IsValid(ent) then return nil end
 	if ent:IsPlayer() then return ent end
@@ -39,8 +63,13 @@ local function OwnerOf(ent)
 end
 
 local function NeckSlashed(ply)
+	if ply.ZC_Neck then return true end
 	local org = ply.organism
-	return ply.ZC_Neck or (org and (org.hgNeckSlashActive or org.hgNeckSlashAt)) and true or false
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	-- the release stamp only covers the hand-over to death: a survivor (or a
+	-- respawn with the same organism table) gets their voice back
+	return org.hgNeckSlashAt ~= nil and CurTime() - org.hgNeckSlashAt < 3
 end
 
 local function Silenced(ply)
@@ -65,7 +94,9 @@ end
 
 hook.Add("EntityEmitSound", "HG_VoiceCutoff", function(data)
 	local ply = OwnerOf(data.Entity)
-	if not ply or not IsPainSound(data.SoundName) then return end
+	if not ply then return end
+	if NeckSlashed(ply) and IsVocalSound(data) then return false end
+	if not IsPainSound(data.SoundName) then return end
 	if Silenced(ply) then return false end
 
 	-- one voice at a time: a scream still playing blocks the next one

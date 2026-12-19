@@ -242,6 +242,29 @@ function hg.Ragdoll_Create(ply)
 		local engineDelta = data.DeltaTime
 		ragdoll.hgLastExtCollide = now
 		data.DeltaTime = last and math.min(now - last, 3) or 1
+
+		-- One landing = many contacts: a hand or foot touches first, then the
+		-- torso, spine and head a few hundredths of a second later. Those later
+		-- contacts used to see a tiny delta (measured from the first one) and
+		-- were skipped, so only the first limb ever took fall damage. Every
+		-- other body part that lands within the window shares the landing's
+		-- delta, once per part.
+		local land = ragdoll.hgLanding
+		local idx = -1
+		if IsValid(data.PhysObject) then
+			for pi = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+				if ragdoll:GetPhysicsObjectNum(pi) == data.PhysObject then idx = pi break end
+			end
+		end
+		if land and now - land.at < 0.4 then
+			if not land.parts[idx] then
+				land.parts[idx] = true
+				data.DeltaTime = land.delta
+				data.hgLandingPart = true
+			end
+		elseif data.DeltaTime >= 0.25 and (data.OurOldVelocity - data.TheirOldVelocity):Length() > 350 then
+			ragdoll.hgLanding = { at = now, delta = data.DeltaTime, parts = { [idx] = true } }
+		end
 		if hg.FallDamageDebug and hg.FallDamageDebug:GetBool() then
 			local spd = (data.OurOldVelocity - data.TheirOldVelocity):Length()
 			if spd > 300 then
@@ -866,8 +889,7 @@ local tr = {
 
 hook.Add("Should Fake Up","speedhuy",function(ply)
 	if IsValid(ply.FakeRagdoll) then
-		-- A moving body may still be able to start the getup; the animation's
-		-- own void/stuck checks will cancel it if it slides somewhere unsafe.
+		if ply.FakeRagdoll:GetVelocity():Length() > 200 then return false end
 		if (ply.organism.stun - CurTime()) > 0 then return false end
 		if (ply.organism.lightstun - CurTime()) > 0 then return false end
 		if bit.band(ply.FakeRagdoll:GetFlags(),FL_DISSOLVING) == FL_DISSOLVING then return false end
@@ -895,10 +917,6 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	
 	if !IsValid(ragdoll) then return end
 
-	-- A hit during the getup animation puts the player back down. Do not allow
-	-- the toggle/instant fallback path to bypass that knockdown window.
-	if not forced and (ply.GetupKnockdownUntil or 0) > CurTime() then return false end
-
 	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
 
 	if ragdoll.welds then
@@ -925,11 +943,6 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 	if not forced and (not IsValid(ply.FakeRagdoll) or not ply:Alive() or hook_Run("Should Fake Up", ply) ~= nil) then return false end
 	ply.fakecd = CurTime() + 2
-
-	-- Give the client a reliable window for blending the final ragdoll pose
-	-- into the standing player. Relying only on ragdoll-index changes missed
-	-- some fake exits and produced a one-frame pop.
-	if ply.SetNWFloat then ply:SetNWFloat("GetupBlend", CurTime() + 0.5) end
 
 	if ply:InVehicle() then
 		return
@@ -1006,25 +1019,14 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	ply:SetHealth(hp)
 	ply:SetArmor(armor)
 	ply:SetEyeAngles(ang)
-	if IsValid(ragdoll) then
-		-- Match the body yaw to the final animation frame instead of letting
-		-- Spawn reset it and snapping the model around during the handoff.
-		-- The ragdoll's entity angles stay at the pose it was created in, so
-		-- use the pelvis bone (which SnapToGhost just refreshed) for the
-		-- getup handoff. Otherwise the player snaps back to the old lying yaw.
-		local pelvisBone = ragdoll.LookupBone and ragdoll:LookupBone("ValveBiped.Bip01_Pelvis")
-		local pelvisMatrix = pelvisBone and pelvisBone >= 0 and ragdoll:GetBoneMatrix(pelvisBone)
-		local yaw = ragdoll:GetAngles().yaw
-		-- Only trust the pelvis yaw once the body is actually upright. A
-		-- lying ragdoll's pelvis matrix points sideways and would rotate a
-		-- normal instant fake-up the wrong way.
-		if pelvisMatrix then
-			local pelvisPos = pelvisMatrix:GetTranslation()
-			if pelvisPos.z > ragdoll:GetPos().z + 20 then
-				yaw = pelvisMatrix:GetAngles().yaw
-			end
-		end
-		ply:SetAngles(Angle(0, yaw, 0))
+	-- After the stand-up animation (sv_getup.lua) the body is upright and
+	-- facing somewhere specific: turn the player that way so the handoff
+	-- does not spin the model. A normal fake-up never sets this (stock).
+	local faceYaw = ply.hgGetupFaceYaw
+	ply.hgGetupFaceYaw = nil
+	if faceYaw then
+		ply:SetAngles(Angle(0, faceYaw, 0))
+		ply:SetEyeAngles(Angle(ang.p, faceYaw, 0))
 	end
 	if IsValid(wep) then ply:SelectWeapon(wep:GetClass()) else ply:SelectWeapon("weapon_hands_sh") end
 	

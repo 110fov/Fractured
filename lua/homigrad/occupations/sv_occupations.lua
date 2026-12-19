@@ -268,6 +268,25 @@ hook.Add("PlayerSpawn", "hg_occ_loadout", function(ply)
 	end)
 end)
 
+-- Homicide: everyone spawns with their hands out, never a loadout item.
+-- Every Give() auto-selects the new weapon two ticks later (sh_utility
+-- "pickupHuy") unless wep.DontEquipInstantly is set. Kits arrive on timers
+-- (this file 0.2s+, traitor attachments, mode extras), after the spawn's own
+-- noSound guard has ended, so for a short window after a real spawn every
+-- new weapon except the hands is flagged. The flag is set here, synchronously;
+-- pickupHuy reads it a tick later, so hook order does not matter.
+local SPAWN_HANDS_WINDOW = 3
+hook.Add("PlayerSpawn", "hg_hmcd_spawnhands", function(ply)
+	if not IsValid(ply) or IsFakeExit(ply) then return end
+	ply.hgSpawnHandsUntil = CurTime() + SPAWN_HANDS_WINDOW
+end)
+hook.Add("WeaponEquip", "hg_hmcd_spawnhands", function(wep, ply)
+	if not IsValid(ply) or not IsValid(wep) then return end
+	if (ply.hgSpawnHandsUntil or 0) < CurTime() then return end
+	if wep:GetClass() == "weapon_hands_sh" or not IsHomicideRound() then return end
+	wep.DontEquipInstantly = true
+end)
+
 hook.Add("PlayerDisconnected", "hg_occ_save", Save)
 hook.Add("ShutDown", "hg_occ_save", function()
 	for _, ply in player.Iterator() do Save(ply) end

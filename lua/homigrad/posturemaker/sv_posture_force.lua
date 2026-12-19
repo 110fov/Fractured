@@ -779,6 +779,28 @@ hook.Add("RagdollDeath", "hg_posture_death", function(ply, rag)
 	end)
 end)
 
+-- For other systems that own the body (the neck cut's heavy-calibre death):
+-- drive a brain posture directly, bypassing the NeckCutOwns gates, and lock it
+-- for `duration` seconds the same way a postured corpse is locked.
+--   variant 2 = decorticate (arms flexed to the chest), 3 = decerebrate
+hg.DriveBrainPosture = DrivePose
+hg.ClearBrainPostureRag = ClearRagdollCache
+function hg.LockBrainPosture(rag, variant, duration)
+	if not IsValid(rag) or not rag:IsRagdoll() then return false end
+	variant = (variant == 3) and 3 or 2
+	duration = math.max(tonumber(duration) or 6, 1)
+	DrivePose(rag, variant, 1, true)
+	timer.Simple(0.8, function()
+		if IsValid(rag) and hg.Euphoria and hg.Euphoria.Stiffen then
+			hg.Euphoria.Stiffen(rag, math.max(duration - 0.8, 1), 0, POSTURE_STIFF_BONES)
+		end
+	end)
+	timer.Simple(duration, function()
+		if IsValid(rag) then ClearRagdollCache(rag) end
+	end)
+	return true
+end
+
 concommand.Add("hg_posture_force", function(ply, cmd, args)
 	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if not ply:IsSuperAdmin() then return end

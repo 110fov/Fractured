@@ -32,6 +32,7 @@ MH.ByWeapon = {
 	["weapon_hammer"] = { "Hammer" },
 	["weapon_hatchet"] = { "Hammer", "IceAxe" },
 	["weapon_hg_axe"] = { "Hammer" },
+	["weapon_hg_fireaxe"] = { "Hammer" }, -- fractured: Hide and Seek seeker melee choice
 	["weapon_hg_bottlebroken"] = { "Knife" },
 	["weapon_hg_crowbar"] = { "Crowbar" },
 	["weapon_hg_crowbar_gordon"] = { "Crowbar" },

@@ -125,7 +125,9 @@ input_list.intestines = function(org, bone, dmg, dmgInfo)
 	return result
 end
 
-input_list.brain = function(org, bone, dmg, dmgInfo)
+input_list.brain = function(org, bone, dmg, dmgInfo, boneindex, dir, hit)
+	-- fractured: a cut/stab on the throat is not a brain hit (sh_neck_slash)
+	if hg.IsNeckSlashHit and hg.IsNeckSlashHit(org, dmgInfo, hit) then return 0 end
 	if dmgInfo:IsDamageType(DMG_BLAST) then dmg = dmg / 50 end
 	local oldDmg = org.brain
 	local result = damageOrgan(org, dmg * 1, dmgInfo, "brain")
@@ -383,7 +385,7 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
 	-- when a single wrist was stabbed. Blunt hits (kicks are DMG_CLUB) must not
 	-- cut arteries either, so only bullets/buckshot may open limb arteries
 	-- through the trace. The carotid is bullet-only as well (checked above).
-	if not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT)
+	if not force and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT)
 		and (artery == "larmartery" or artery == "rarmartery"
 			or artery == "lwristartery" or artery == "rwristartery"
 			or artery == "llegartery" or artery == "rlegartery"
@@ -400,6 +402,15 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
 		local ownerOrg = IsValid(org.owner) and org.owner.organism
 		if not opened and ownerOrg then
 			opened = ownerOrg.headOpened or (ownerOrg.skull or 0) >= 1
+		end
+		-- a bullet that really went through the neck (between collar and jaw)
+		-- opens it regardless: that is exactly where the carotid runs
+		if not opened and hg.IsNeckHit and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then
+			local body = IsValid(org.owner) and (hg.GetCurrentCharacter and hg.GetCurrentCharacter(org.owner) or org.owner)
+			if IsValid(body) then
+				opened = (isvector(hit) and hg.IsNeckHit(body, hit))
+					or hg.IsNeckHit(body, dmgInfo:GetDamagePosition()) or false
+			end
 		end
 		if not opened then return 0 end
 	end
@@ -430,12 +441,13 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
 	local owner = org.owner
 	if artery == "arteria" and IsValid(owner) and owner:IsPlayer() and owner:Alive() then
 		-- A surviving carotid hit is catastrophic but not an instant death.
-		-- Keep the brain below the 0.7 brain-death threshold while making the
-		-- player severely disoriented and unable to reliably stand.
+		-- fractured: it no longer fakes brain damage (0.62) or caps
+		-- consciousness (0.55). Both tripped ZCity's knockout on the next tick,
+		-- so the victim dropped unconscious at once instead of suffering. The
+		-- blood loss does the knocking out now, on the neck-cut timing
+		-- (sh_neck_slash PASS_OUT_BLOOD). Only a light daze from the shock.
 		org.headArteryPopped = true
-		org.brain = math.max(tonumber(org.brain) or 0, 0.62)
-		org.disorientation = math.max(tonumber(org.disorientation) or 0, 5.5)
-		org.consciousness = math.min(tonumber(org.consciousness) or 1, 0.55)
+		org.disorientation = math.max(tonumber(org.disorientation) or 0, 1.5)
 		owner.HG_HeadArteryPopped = true
 		owner:SetNWBool("HG_HeadArteryPopped", true)
 
@@ -456,6 +468,8 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
 					timer.Remove(timerID)
 					return
 				end
+				-- no gasping once they're out (or the heart has stopped)
+				if org2.otrub or org2.heartstop or not org2.alive then return end
 				local body2 = hg.GetCurrentCharacter and hg.GetCurrentCharacter(owner) or owner
 				if IsValid(body2) then
 					body2:EmitSound("agonal/agonal.mp3", 60, math.random(92, 100), 0.75, CHAN_VOICE)
@@ -471,7 +485,10 @@ local function hitArtery(artery, org, dmg, dmgInfo, boneindex, dir, hit, force)
 	end
 	local bonea = owner:LookupBone(boneindex)
 	local localPos, localAng, dir2 = getlocalshit(owner, bonea, dmgInfo, dir, hit)
-	table.insert(org.arterialwounds, {arterySize[artery], localPos, localAng, boneindex, CurTime(), dir2 * 100, artery, CurTime()})
+	if not dir2 then return 0 end -- no such bone on this model
+	-- the ankle artery is small and low pressure: a short spurt, not a jet
+	local spray = (artery == "lfibularartery" or artery == "rfibularartery") and 32 or 100
+	table.insert(org.arterialwounds, {arterySize[artery], localPos, localAng, boneindex, CurTime(), dir2 * spray, artery, CurTime()})
 	owner:SetNetVar("arterialwounds", org.arterialwounds)
 	--if IsValid(owner:GetNWEntity("RagdollDeath")) then owner:GetNWEntity("RagdollDeath"):SetNetVar("wounds",org.arterialwounds) end
 	return 0
@@ -506,8 +523,30 @@ input_list.rwristartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit)
 input_list.lwristartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("lwristartery", org, dmg, dmgInfo, boneindex, dir, hit) end
 input_list.rlegartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("rlegartery", org, dmg, dmgInfo, boneindex, dir, hit) end
 input_list.llegartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("llegartery", org, dmg, dmgInfo, boneindex, dir, hit) end
-input_list.lfibularartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("lfibularartery", org, dmg, dmgInfo, "ValveBiped.Bip01_L_Calf", dir, hit) end
-input_list.rfibularartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return hitArtery("rfibularartery", org, dmg, dmgInfo, "ValveBiped.Bip01_R_Calf", dir, hit) end
+-- The ankle (fibular/peroneal) artery is opened only by the single 1-in-14
+-- roll on ankle hits in sh_leg_artery.lua (hg.organism.ForceFibular below).
+-- A trace through its little box must not open it a second way.
+input_list.lfibularartery = function() return 1 end
+input_list.rfibularartery = function() return 1 end
+
+-- side: "lleg" / "rleg". Trusted: the caller already rolled the chance.
+function hg.organism.ForceFibular(org, side, attacker, pos, dir)
+	if not org or not IsValid(org.owner) then return false end
+	local artery = side == "lleg" and "lfibularartery" or "rfibularartery"
+	if (org[artery] or 0) >= 1 then return false end
+	local boneName = side == "lleg" and "ValveBiped.Bip01_L_Calf" or "ValveBiped.Bip01_R_Calf"
+	local owner = org.owner
+	local dmg = DamageInfo()
+	dmg:SetDamage(5)
+	dmg:SetDamageType(DMG_SLASH)
+	dmg:SetDamageForce(vector_origin)
+	dmg:SetAttacker(IsValid(attacker) and attacker or owner)
+	dmg:SetInflictor(owner)
+	if isvector(pos) then dmg:SetDamagePosition(pos) end
+	if not isvector(dir) or dir:IsZero() then dir = Vector(0, 0, -1) end
+	hitArtery(artery, org, 5, dmg, boneName, dir, isvector(pos) and pos or false, true)
+	return (org[artery] or 0) >= 1
+end
 input_list.spineartery = function(org, bone, dmg, dmgInfo, boneindex, dir, hit) return 0 end--hitArtery("spineartery", org, dmg, dmgInfo, boneindex, dir, hit) end
 input_list.lungsL = function(org, bone, dmg, dmgInfo)
 	local prot = math.max(0.3 - org.lungsL[1],0)

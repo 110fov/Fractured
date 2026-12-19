@@ -1152,7 +1152,16 @@ function hg.BasicHudHint(ent, trace)
 	local x, y = trace.HitPos:ToScreen().x, trace.HitPos:ToScreen().y
 	y = y + 145 + -45
 
-	draw.RoundedBox(2, x - hint:GetWidth() / 2 - 2.5, y - 2.5, hint:GetWidth() + 5, hint:GetHeight() + 5, HintBackgroundColor)
+	-- Fractured hint plate: dark glass, hairline, small light accent on the left
+	local f = HintBackgroundColor.a / 200
+	local bx, by = x - hint:GetWidth() / 2 - 8, y - 5
+	local bw, bh = hint:GetWidth() + 16, hint:GetHeight() + 10
+	surface.SetDrawColor(8, 8, 9, 215 * f)
+	surface.DrawRect(bx, by, bw, bh)
+	surface.SetDrawColor(255, 255, 255, 30 * f)
+	surface.DrawOutlinedRect(bx, by, bw, bh, 1)
+	surface.SetDrawColor(235, 235, 235, 190 * f)
+	surface.DrawRect(bx, by + 3, 2, bh - 6)
 	
 	hint:Draw(x, y, TEXT_ALIGN_CENTER, nil, 175 * (HintBackgroundColor.a / 200), TEXT_ALIGN_CENTER)
 

@@ -935,7 +935,8 @@ if CLIENT then
 	local color_bg = Color(0,0,0,150)
 	local ammoLongCheck = 0
 	SWEP.DrawAmmoMetods = {
-		["Default"] = function(self,texture)
+		-- the original bullets HUD, kept for reference / per-weapon use
+		["Legacy"] = function(self,texture)
 			local clipsize = self:GetMaxClip1() + (self.OpenBolt and 0 or 1)
 			local clip = self:Clip1()
 			local owner = self:GetOwner()
@@ -1028,6 +1029,134 @@ if CLIENT then
 			--draw.SimpleText("lastShoot: "..lastShoot,"Default",0,0)
 		end
 	}
+
+	---------------------------------------------------------------------------
+	-- Fractured ammo panel (inspect / reload / low ammo). Same visibility rules
+	-- as the old HUD and the same realism: no exact count, just the next rounds
+	-- as bullets and a rough fill level. Adds the ammo name and, while
+	-- reloading, a bar with the time left.
+	---------------------------------------------------------------------------
+	local function AU(n) return math.floor(n * ScrH() / 1080) end
+	local function AmmoFonts()
+		local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		surface.CreateFont("FracAmmo_Big", { font = face, size = AU(30), weight = 500, antialias = true, extended = true })
+		surface.CreateFont("FracAmmo_Small", { font = face, size = AU(15), weight = 600, antialias = true, extended = true })
+		surface.CreateFont("FracAmmo_Status", { font = face, size = AU(19), weight = 400, italic = true, antialias = true, extended = true })
+	end
+	AmmoFonts()
+	hook.Add("OnScreenSizeChanged", "FracAmmo_Fonts", AmmoFonts)
+
+	local ammoGrad = Material("vgui/gradient-l")
+	local fracShown, fracLong, fracKick = 0, 0, 0
+	local fracShowUntil = 0
+	local fracBulletCol = Color(230, 230, 230, 255)
+	local fracShadowCol = Color(0, 0, 0, 255)
+
+	local function AmmoName(self)
+		local name = game.GetAmmoName(self:GetPrimaryAmmoType() or -1) or self.Primary.Ammo or ""
+		if string.sub(name, 1, 1) == "#" then name = language.GetPhrase(string.sub(name, 2)) end
+		return string.upper(name)
+	end
+
+	local function FillText(clip, clipsize, openBolt)
+		if clip <= 0 then return "Empty" end
+		if clip > clipsize - (openBolt and 0 or 1) - 1 then return "Full" end
+		if clip > clipsize / 1.5 then return "Nearly full" end
+		if clip > clipsize / 3.5 then return "About half" end
+		return "Almost empty"
+	end
+
+	SWEP.DrawAmmoMetods["Default"] = function(self, texture)
+		local now = CurTime()
+		local clipsize = self:GetMaxClip1() + (self.OpenBolt and 0 or 1)
+		local clip = self:Clip1()
+		local owner = self:GetOwner()
+		local shoot = now - self:LastShootTime()
+		local ammo = owner:GetAmmoCount(self:GetPrimaryAmmoType())
+		local magCount = self.AnimInsert and ammo or math.ceil(ammo / math.max(clipsize, 1))
+		self.hudinspect = self.hudinspect or 0
+
+		local reloading = self.reload and self.reload > now
+		local reloadDur = math.max(self.StaminaReloadTime or self.ReloadTime or 1, 0.05)
+
+		-- same triggers as before, plus a reload in progress
+		lastShoot = LerpFT(0.5, lastShoot, shoot > 0 and 1 or 0)
+		lastShootFor = lastShoot -- kept: the old global, in case anything reads it
+		local holdR = self:KeyDown(IN_RELOAD)
+		if self.hudinspect > now or holdR or reloading or (clip < clipsize / 3 and lastShoot < 0.9 and dynamicmags:GetBool()) then
+			fracShowUntil = now + 1
+		end
+		fracShown = LerpFT((fracShowUntil > now) and 0.2 or 0.1, fracShown, fracShowUntil > now and 1 or 0)
+		fracLong = LerpFT(0.08, fracLong, (holdR or self.hudinspect > now) and 1 or 0)
+		fracKick = LerpFT(0.25, fracKick, 0)
+		if shoot < 0.03 then fracKick = 1 end
+		if fracShown < 0.01 then return end
+
+		local a = fracShown
+		local sw, sh = ScrW(), ScrH()
+		local w = AU(300)
+		local h = AU(92) + (reloading and AU(30) or 0)
+		local x = sw - w - AU(70) + (1 - math.ease.OutExpo(a)) * AU(80)
+		local y = sh * 0.78 - AU(40)
+
+		-- panel: dark fade from the right, thin hairline, side accent
+		surface.SetMaterial(ammoGrad)
+		surface.SetDrawColor(0, 0, 0, 190 * a)
+		surface.DrawTexturedRectUV(x, y, w, h, 1, 0, 0, 1)
+		draw.NoTexture()
+		surface.SetDrawColor(255, 255, 255, 20 * a)
+		surface.DrawRect(x + AU(14), y + AU(56), w - AU(14), 1)
+		surface.SetDrawColor(235, 235, 235, 200 * a)
+		surface.DrawRect(x + w - 2, y + AU(10), 2, h - AU(20))
+
+		-- next rounds, chambered one first (rightmost), older ones fade out left
+		local shown = math.min(clip, 8)
+		local size = AU(46)
+		local step = AU(19)
+		local bx = x + w - AU(24) - size / 2 - fracKick * AU(6)
+		local by = y + AU(52)
+		for i = 1, shown do
+			local cx = bx - (i - 1) * step
+			local fade = (i == 1) and 1 or math.max(0.25, 1 - (i - 1) * 0.11)
+			fracShadowCol.a = 180 * a * fade
+			DrawBullet(texture, cx + 2, by + 2, size, fracShadowCol)
+			local v = (i == 1) and 245 or 200
+			fracBulletCol.r, fracBulletCol.g, fracBulletCol.b, fracBulletCol.a = v, v, v, 235 * a * fade
+			DrawBullet(texture, cx, by, size, fracBulletCol)
+		end
+		if shown > 0 then
+			-- tick under the chambered round
+			surface.SetDrawColor(235, 235, 235, 200 * a)
+			surface.DrawRect(bx - AU(7), by + AU(3), AU(14), 1)
+		end
+
+		-- spare magazines / loose rounds
+		if magCount > 0 then
+			draw.SimpleText("+" .. magCount, "FracAmmo_Big", x + AU(16) + 1, y + AU(30) + 1, Color(0, 0, 0, 200 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			draw.SimpleText("+" .. magCount, "FracAmmo_Big", x + AU(16), y + AU(30), Color(235, 235, 235, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			draw.SimpleText(self.AnimInsert and "LOOSE" or (magCount == 1 and "MAG" or "MAGS"), "FracAmmo_Small", x + AU(16), y + AU(46), Color(120, 120, 120, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		end
+
+		-- ammo name, and the rough fill level while inspecting / holding R
+		draw.SimpleText(AmmoName(self), "FracAmmo_Small", x + w - AU(14), y + AU(64), Color(160, 160, 160, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		if fracLong > 0.02 then
+			draw.SimpleText(FillText(clip, clipsize, self.OpenBolt), "FracAmmo_Status", x + AU(16), y + AU(62), Color(225, 225, 225, 230 * a * fracLong), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		end
+
+		-- reload timer
+		if reloading then
+			local left = math.max(self.reload - now, 0)
+			local frac = 1 - math.Clamp(left / reloadDur, 0, 1)
+			local ry = y + AU(96)
+			local rw = w - AU(30)
+			surface.SetDrawColor(255, 255, 255, 18 * a)
+			surface.DrawRect(x + AU(16), ry, rw, AU(3))
+			surface.SetDrawColor(235, 235, 235, 220 * a)
+			surface.DrawRect(x + AU(16), ry, rw * frac, AU(3))
+			draw.SimpleText("RELOADING", "FracAmmo_Small", x + AU(16), ry + AU(8), Color(140, 140, 140, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(string.format("%.1fs", left), "FracAmmo_Small", x + AU(16) + rw, ry + AU(8), Color(225, 225, 225, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		end
+	end
 
 	SWEP.AmmoDrawMetod = "Default"
 

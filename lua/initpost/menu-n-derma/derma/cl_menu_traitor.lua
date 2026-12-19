@@ -39,7 +39,26 @@ end
 
 -- one row in the loadout lists: smoked glass that fills white on hover, solid
 -- white when equipped, a thin line under it; returns the text colour to use
-local function PaintLoadoutRow(s, w, h, isSelected, isDisabled)
+local RANDOM_BLUE = Color(70, 130, 220)
+
+local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
+    if isRandom ~= nil then
+        -- randomised loadout: every owned item is a blue "might roll" row
+        local hot = s:IsHovered()
+        s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
+        surface.SetDrawColor(0, 0, 0, 150)
+        surface.DrawRect(0, 0, w, h)
+        if isRandom then
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 60 + 40 * s.hovK)
+            surface.DrawRect(0, 0, w, h)
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230)
+            surface.DrawRect(0, 0, 3, h)
+        end
+        surface.SetDrawColor(255, 255, 255, 28)
+        surface.DrawRect(0, h - 1, w, 1)
+        local v = isRandom and 238 or 110
+        return Color(v, v, v), false
+    end
     local hot = s:IsHovered() and not isDisabled
     s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
     s.selK = LerpFT(0.25, s.selK or 0, isSelected and 1 or 0)
@@ -282,6 +301,7 @@ local RoleConfigs = {
             ["weapon_hg_shuriken"] = {cost = 1, name = "Shuriken"},
             ["weapon_hg_smokenade_tpik"] = {cost = 2, name = "Smoke Grenade"},
             ["weapon_hg_beartrap"] = {cost = 5, name = "Beartrap", desc = "Deployable steel trap that clamps down on anyone who steps on it, immobilizing them."},
+            ["weapon_hg_faultywiring"] = {cost = 4, price = 4500, requiredLevel = 6, name = "Faulty Wiring", desc = "Rig a metal melee weapon lying on the ground. Whoever picks it up is electrocuted, and if it kills them it stays live in their hand."},
             ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, requiredLevel = 10, name = "Impact Grenade", desc = "Explodes on contact."},
             ["weapon_hg_throwingknife"] = {cost = 2, price = 350, name = "Throwing Knife", desc = "Silent throwable blade."},
             ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
@@ -575,6 +595,12 @@ local function SanitizeLoadout(config, rawLoadout, enforceOwnership)
 
     if type(rawLoadout) ~= "table" then
         rawLoadout = {}
+    end
+
+    -- "random": the server rolls a fresh loadout from owned items every round;
+    -- the hand-picked one is kept underneath for when it's switched off
+    if rawLoadout.random == true then
+        normalizedLoadout.random = true
     end
 
     if config.skillsets and type(rawLoadout.skillset) == "string" and config.skillsets[rawLoadout.skillset] then
@@ -895,7 +921,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     function clearBtn:DoClick()
         surface.PlaySound(SOUND_SETTINGS_CLICK)
-        local emptyLoadout = {weapons = {}}
+        local emptyLoadout = {weapons = {}, random = state.loadout.random}
         if config.skillsets then
             emptyLoadout.skillset = "none"
         end
@@ -907,6 +933,45 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
     clearBtn.Think = ThinkAnimatedLabel
     clearBtn.Paint = PaintAnimatedLabel
+
+    -- Randomise: each round you spawn with random owned items within the points
+    local randomBtn = vgui.Create("DLabel", sidebar)
+    randomBtn:Dock(BOTTOM)
+    randomBtn:DockMargin(MenuUnit(15), MenuUnit(2), 0, MenuUnit(4))
+    randomBtn:SetFont("FracLO_Button")
+    randomBtn:SetTextColor(color_whitey)
+    randomBtn:SetTall(MenuUnit(42))
+    local function RandomLabel() return state.loadout.random and "Randomise: ON" or "Randomise: OFF" end
+    SetupAnimatedLabel(randomBtn, RandomLabel(), 0, 15)
+    function randomBtn:DoClick()
+        surface.PlaySound(SOUND_SETTINGS_CLICK)
+        state.loadout.random = (not state.loadout.random) or nil
+        SaveLoadout(roleId)
+        self.LabelText = RandomLabel()
+        self.OpenTime = CurTime()
+        self.QuietDecode = true
+        if UpdateUI then UpdateUI() end
+    end
+    randomBtn.Think = function(self)
+        -- presets replace the loadout (and switch random off); follow them
+        local want = RandomLabel()
+        if self.LabelText ~= want then
+            self.LabelText = want
+            self.OpenTime = CurTime()
+            self.QuietDecode = true
+        end
+        ThinkAnimatedLabel(self)
+    end
+    randomBtn.Paint = function(self, w, h)
+        PaintAnimatedLabel(self, w, h)
+        if state.loadout.random then
+            surface.SetFont(self:GetFont())
+            local tw = surface.GetTextSize(self:GetText())
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230)
+            surface.DrawRect(tw + MenuUnit(10), h / 2 - MenuUnit(4), MenuUnit(8), MenuUnit(8))
+        end
+        return true
+    end
 
     if config.presetFile then
         local presetsScroll = vgui.Create("DScrollPanel", sidebar)
@@ -1084,6 +1149,42 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         unlockHint:SetWrap(true)
         unlockHint:SetText("Buy an item once with Fracture$ to unlock it forever. Points still limit what you can equip each round.")
         unlockHint:SizeToContentsY()
+
+        -- fractured polish: the rest of this column used to be empty
+        local stats = vgui.Create("DPanel", unlockInfo)
+        stats:Dock(TOP)
+        stats:DockMargin(0, MenuUnit(24), 0, 0)
+        stats:SetTall(MenuUnit(190))
+        stats.Paint = function(s, w, h)
+            local ply = LocalPlayer()
+            local lvl = IsValid(ply) and ply.GetXPLevel and ply:GetXPLevel() or 1
+            local bal = IsValid(ply) and ply.GetFracture and ply:GetFracture() or 0
+            local owned, total = 0, 0
+            for id, info in pairs(config.items or {}) do
+                total = total + 1
+                if IsUnlockedItem(id, info) then owned = owned + 1 end
+            end
+            local rows = {
+                { "LEVEL", tostring(lvl) },
+                { "BALANCE", FormatMoney(bal) },
+                { "UNLOCKED", owned .. " / " .. total },
+                { "POINTS USED", GetLoadoutPoints(config, state.loadout) .. " / " .. (config.maxPoints or 0) },
+            }
+            local rh = MenuUnit(44)
+            for i, r in ipairs(rows) do
+                local y = (i - 1) * rh
+                surface.SetDrawColor(255, 255, 255, 18)
+                surface.DrawRect(0, y + rh - 1, w, 1)
+                draw.SimpleText(r[1], TRAITOR_MENU_FONT, 0, y + rh / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                draw.SimpleText(r[2], TRAITOR_MENU_FONT, w, y + rh / 2, Color(225, 225, 225), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            end
+            -- unlock progress
+            local frac = total > 0 and owned / total or 0
+            surface.SetDrawColor(255, 255, 255, 16)
+            surface.DrawRect(0, h - MenuUnit(6), w, MenuUnit(3))
+            surface.SetDrawColor(235, 235, 235, 200)
+            surface.DrawRect(0, h - MenuUnit(6), w * frac, MenuUnit(3))
+        end
     end
 
     local contentPanel = vgui.Create("DPanel", editorPanel)
@@ -1168,14 +1269,147 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         lblPoints:SetAlpha(previewPanel:GetAlpha())
     end
 
+    -- fractured polish: the preview used to be a name, a model and a lot of
+    -- empty space. It now also shows a meta line (cost, price, level, status),
+    -- a segmented points bar and the equipped items as chips.
+    local hover = { id = nil, info = nil, skill = false }
+    local AccessStateFn -- set once GetAccessState exists (defined further down)
+
+    local function EquippedList()
+        local out = {}
+        local lo = state.loadout or {}
+        if config.skillsets and lo.skillset and config.skillsets[lo.skillset] then
+            local si = config.skillsets[lo.skillset]
+            out[#out + 1] = { name = si.name, cost = si.cost or 0 }
+        end
+        for _, wid in ipairs(lo.weapons or {}) do
+            local wi = config.items[wid] or config.addons[wid]
+            if wi then out[#out + 1] = { name = wi.name or wid, cost = wi.cost or 0 } end
+        end
+        return out
+    end
+
+    local summary = vgui.Create("DPanel", previewPanel)
+    summary:Dock(BOTTOM)
+    summary:DockMargin(MenuUnit(14), 0, MenuUnit(14), MenuUnit(6))
+    summary:SetTall(MenuUnit(132))
+    summary.Paint = function(s, w, h)
+        local maxP = config.maxPoints or 0
+        if state.loadout.random then
+            surface.SetDrawColor(235, 235, 235, 30)
+            surface.DrawRect(0, 0, w, 1)
+            draw.SimpleText("POINTS", TRAITOR_MENU_FONT, 0, MenuUnit(10), Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText("RANDOM  /  " .. maxP, TRAITOR_MENU_FONT, w, MenuUnit(10), RANDOM_BLUE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 120)
+            surface.DrawRect(0, MenuUnit(36), w, MenuUnit(8))
+            draw.SimpleText("Rolled from your owned items every round.", TRAITOR_MENU_FONT, 0, MenuUnit(56), Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            return
+        end
+        local used = GetLoadoutPoints(config, state.loadout)
+        -- what the hovered item would add (or free up, if already equipped)
+        local add = 0
+        if hover.info and not hover.skill then
+            local equipped = table.HasValue(state.loadout.weapons or {}, hover.id)
+            add = equipped and -(hover.info.cost or 0) or (hover.info.cost or 0)
+        end
+        surface.SetDrawColor(235, 235, 235, 30)
+        surface.DrawRect(0, 0, w, 1)
+        draw.SimpleText("POINTS", TRAITOR_MENU_FONT, 0, MenuUnit(10), Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        local over = add > 0 and used + add > maxP
+        draw.SimpleText(used .. (add ~= 0 and ((add > 0 and "  +" or "  ") .. add) or "") .. "  /  " .. maxP, TRAITOR_MENU_FONT,
+            w, MenuUnit(10), over and Color(150, 90, 90) or Color(200, 200, 200), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        -- one segment per point
+        if maxP > 0 then
+            local by, bh = MenuUnit(36), MenuUnit(8)
+            local gap = math.max(1, MenuUnit(maxP > 30 and 1 or 3))
+            local segW = (w - gap * (maxP - 1)) / maxP
+            for i = 1, maxP do
+                local x = (i - 1) * (segW + gap)
+                local filled = i <= used
+                local preview = (add > 0 and i > used and i <= used + add) or (add < 0 and i <= used and i > used + add)
+                if filled and not (add < 0 and preview) then
+                    surface.SetDrawColor(235, 235, 235, 220)
+                    surface.DrawRect(x, by, segW, bh)
+                elseif preview then
+                    surface.SetDrawColor(235, 235, 235, over and 40 or 90)
+                    surface.DrawOutlinedRect(x, by, segW, bh, 1)
+                else
+                    surface.SetDrawColor(255, 255, 255, 16)
+                    surface.DrawRect(x, by, segW, bh)
+                end
+            end
+        end
+        -- equipped chips
+        local list = EquippedList()
+        draw.SimpleText("EQUIPPED", TRAITOR_MENU_FONT, 0, MenuUnit(56), Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        if #list == 0 then
+            draw.SimpleText("nothing yet", TRAITOR_MENU_FONT, 0, MenuUnit(82), Color(90, 90, 90), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            return
+        end
+        surface.SetFont(TRAITOR_MENU_FONT)
+        local x, y = 0, MenuUnit(80)
+        local padX, chipH = MenuUnit(8), MenuUnit(22)
+        for _, it in ipairs(list) do
+            local label = it.name
+            local tw = surface.GetTextSize(label)
+            local cw = tw + padX * 2
+            if x + cw > w then
+                x = 0
+                y = y + chipH + MenuUnit(4)
+                if y + chipH > h then break end
+            end
+            surface.SetDrawColor(255, 255, 255, 14)
+            surface.DrawRect(x, y, cw, chipH)
+            surface.SetDrawColor(255, 255, 255, 40)
+            surface.DrawOutlinedRect(x, y, cw, chipH, 1)
+            draw.SimpleText(label, TRAITOR_MENU_FONT, x + padX, y + chipH / 2, Color(215, 215, 215), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            x = x + cw + MenuUnit(4)
+        end
+    end
+
     local lblPreviewName = vgui.Create("DLabel", previewPanel)
     lblPreviewName:Dock(TOP)
     lblPreviewName:DockMargin(0, MenuUnit(10), 0, 0)
     lblPreviewName:SetFont(TRAITOR_MENU_FONT)
     lblPreviewName:SetTextColor(Color(255, 255, 255))
     lblPreviewName:SetContentAlignment(5)
-    lblPreviewName:SetText("Hover over an item")
+    lblPreviewName:SetText("NOTHING SELECTED")
     lblPreviewName:SizeToContentsY()
+
+    -- cost / price / level / status under the name
+    local meta = vgui.Create("DPanel", previewPanel)
+    meta:Dock(TOP)
+    meta:SetTall(MenuUnit(30))
+    meta:DockMargin(MenuUnit(14), MenuUnit(4), MenuUnit(14), 0)
+    meta.Paint = function(s, w, h)
+        local info = hover.info
+        if not info then
+            draw.SimpleText("hover an item  ·  click to equip  ·  hold to buy", TRAITOR_MENU_FONT, w / 2, h / 2, Color(100, 100, 100), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            return
+        end
+        local parts = { (info.cost or 0) .. " PTS", info.free and "FREE" or FormatMoney(GetItemPrice(info)) }
+        local lvl = tonumber(info.requiredLevel)
+        if lvl and lvl > 1 then parts[#parts + 1] = "LVL " .. lvl end
+        local status, scol
+        if AccessStateFn then
+            local sel = hover.skill and (state.loadout.skillset == hover.id) or table.HasValue(state.loadout.weapons or {}, hover.id)
+            status, scol = AccessStateFn(hover.id, info, sel)
+        end
+        surface.SetFont(TRAITOR_MENU_FONT)
+        local left = table.concat(parts, "   ·   ")
+        local lw = surface.GetTextSize(left)
+        local sw2 = status and (surface.GetTextSize(status) + MenuUnit(16)) or 0
+        local total = lw + (status and (MenuUnit(14) + sw2) or 0)
+        local x = w / 2 - total / 2
+        draw.SimpleText(left, TRAITOR_MENU_FONT, x, h / 2, Color(170, 170, 170), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        if status then
+            local cx = x + lw + MenuUnit(14)
+            local c = scol or Color(200, 200, 200)
+            surface.SetDrawColor(c.r, c.g, c.b, 60)
+            surface.DrawOutlinedRect(cx, h / 2 - MenuUnit(11), sw2, MenuUnit(22), 1)
+            draw.SimpleText(status, TRAITOR_MENU_FONT, cx + sw2 / 2, h / 2, c, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+    end
 
     local lblPreviewDesc = vgui.Create("DLabel", previewPanel)
     lblPreviewDesc:Dock(FILL)
@@ -1298,7 +1532,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         if isSkill then
             local info = config.skillsets[id]
             if info then
-                lblPreviewName:SetText(info.name .. " (" .. info.cost .. " pts, " .. (info.free and "FREE" or FormatMoney(GetItemPrice(info))) .. ")")
+                hover.id, hover.info, hover.skill = id, info, true
+                lblPreviewName:SetText(string.upper(info.name or id))
                 lblPreviewDesc:SetText(info.desc or "")
             end
             return
@@ -1307,7 +1542,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local info = config.items[id] or config.addons[id]
         if not info then return end
 
-        lblPreviewName:SetText(info.name .. " (" .. info.cost .. " pts, " .. (info.free and "FREE" or FormatMoney(GetItemPrice(info))) .. ")")
+        -- cost / price / level / status now live on the meta line under the name
+        hover.id, hover.info, hover.skill = id, info, false
+        lblPreviewName:SetText(string.upper(info.name or id))
 
         local desc = info.desc or "No description available."
         local swep = weapons.GetStored(id)
@@ -1361,6 +1598,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         if balance >= price then return "HOLD TO BUY " .. FormatMoney(price), Color(235, 235, 235) end
         return "NEED " .. FormatMoney(price), Color(110, 110, 110)
     end
+    AccessStateFn = GetAccessState
 
     local function CloseEarlyUnlock()
         if IsValid(earlyUnlockFrame) then
@@ -1523,7 +1761,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
         local currentPoints = GetLoadoutPoints(config, state.loadout)
         local balance = IsValid(LocalPlayer()) and LocalPlayer():GetFracture() or 0
-        lblPoints:SetText("POINTS: " .. currentPoints .. " / " .. config.maxPoints .. "   |   F$: " .. FormatMoney(balance))
+        -- points now have their own bar above; this line keeps the balance
+        lblPoints:SetText("BALANCE  " .. FormatMoney(balance))
         lblPoints:SetTextColor(Color(255, 255, 255))
 
         local function AddCategory(title)
@@ -1554,7 +1793,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 btn:SetText("")
                 btn.Paint = function(s, w, h)
                     local isSelected = state.loadout.skillset == skillId
-                    local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false)
+                    local rnd = state.loadout.random and IsUnlockedItem(skillId, skillInfo) or nil
+                    if state.loadout.random then rnd = rnd or false isSelected = false end
+                    local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
                     draw.SimpleText(skillInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                     local accessText, accessColor = GetAccessState(skillId, skillInfo, isSelected)
                     if dark then accessColor = Color(60, 60, 60) end
@@ -1566,6 +1807,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 end
                 btn.DoClick = function()
                     if TryBuy(skillId, skillInfo) then return end
+                    if state.loadout.random then surface.PlaySound("buttons/button10.wav") return end
 
                     local oldSkillset = state.loadout.skillset
                     local oldCost = config.skillsets[oldSkillset] and config.skillsets[oldSkillset].cost or 0
@@ -1593,7 +1835,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 local isSelected = table.HasValue(state.loadout.weapons, id)
                 local isUnlocked = IsUnlockedItem(id, info)
                 local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
-                local fg, dark = PaintLoadoutRow(s, w, h, isSelected, isDisabled)
+                local rnd
+                if state.loadout.random then rnd, isSelected, isDisabled = isUnlocked, false, false end
+                local fg, dark = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd)
                 draw.SimpleText(info.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 local accessText, accessColor = GetAccessState(id, info, isSelected)
                 if dark then accessColor = Color(60, 60, 60) end
@@ -1606,6 +1850,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             end
             btn.DoClick = function()
                 if TryBuy(id, info) then return end
+                if state.loadout.random then surface.PlaySound("buttons/button10.wav") return end
 
                 local isDisabled = not table.HasValue(state.loadout.weapons, id) and HasWeaponConflict(config, state.loadout.weapons, id)
                 if isDisabled then
@@ -1633,7 +1878,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             end
 
             local addonOrder = config.addonOrder[id]
-            if addonOrder and table.HasValue(state.loadout.weapons, id) then
+            -- random mode: show the attachments of owned guns, so they can be bought / seen as blue
+            local showAddons = table.HasValue(state.loadout.weapons, id) or (state.loadout.random and IsUnlockedItem(id, info))
+            if addonOrder and showAddons then
                 for _, addonId in ipairs(addonOrder) do
                     local addonKey, addonInfo = addonId, config.addons[addonId]
                     if addonInfo then
@@ -1644,7 +1891,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                         addonBtn:SetText("")
                         addonBtn.Paint = function(s, w, h)
                             local isSelected = table.HasValue(state.loadout.weapons, addonKey)
-                            local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false)
+                            local rnd
+                            if state.loadout.random then rnd, isSelected = IsUnlockedItem(addonKey, addonInfo), false end
+                            local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
                             draw.SimpleText("-  " .. addonInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                             local accessText, accessColor = GetAccessState(addonKey, addonInfo, isSelected)
                             if dark then accessColor = Color(60, 60, 60) end
@@ -1655,6 +1904,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                             UpdatePreview(addonKey, false)
                         end
                         addonBtn.DoClick = function()
+                            if state.loadout.random then
+                                if not TryBuy(addonKey, addonInfo) then surface.PlaySound("buttons/button10.wav") end
+                                return
+                            end
                             if not table.HasValue(state.loadout.weapons, id) then
                                 surface.PlaySound("buttons/button10.wav")
                                 return

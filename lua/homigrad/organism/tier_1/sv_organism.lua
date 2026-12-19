@@ -75,6 +75,10 @@ hook.Add("Org Clear", "Main", function(org)
 	org.rarmamputated = false
 	org.larmamputated = false
 	org.headamputated = false
+	org.llegprosthetic = nil
+	org.rlegprosthetic = nil
+	org.larmprosthetic = nil
+	org.rarmprosthetic = nil
 
 	org.furryinfected = false
 
@@ -547,7 +551,8 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 		org.noradrenalineActive = false
 	end
 
-	if (org.llegamputated or org.rlegamputated) and org.berserk <= 0.3 then
+	-- a missing leg drops you, unless a prosthetic (sh_prosthetics.lua) is fitted to it
+	if ((org.llegamputated and not org.llegprosthetic) or (org.rlegamputated and not org.rlegprosthetic)) and org.berserk <= 0.3 then
 		org.needfake = true
 	end
 
@@ -1003,84 +1008,99 @@ concommand.Add("hg_fixdislocation", function(ply, cmd, args)
 	hg.FixDislocation(ply, args)
 end)
 
--- Fractured dislocation minigame network handlers
-net.Receive("hg_dislocation_minigame_pain", function(len, ply)
-	if not IsValid(ply) or not ply:Alive() then return end
+-- Fractured dislocation minigame (client: cl_dislocation_minigame.lua).
+-- The client asks to start; the server remembers the session and only then
+-- accepts pain / success for that same patient and limb. Success needs the
+-- minigame to have actually been played for a moment, so a crafted message
+-- can't fix a joint instantly, and pain can't be sent to random players.
+util.AddNetworkString("hg_dislocation_minigame_start")
 
-	local target = net.ReadEntity()
-	if IsValid(target) and target:IsPlayer() and target != ply then
-		local org = target.organism
-		if not org then return end
+local DISLO_KEYS = { [1] = { "lleg", "rleg" }, [2] = { "larm", "rarm" }, [3] = { "jaw" } }
 
-		org.painadd = org.painadd + 5
-		org.fearadd = org.fearadd + 0.1
-		target:EmitSound("physics/body/body_medium_impact_hard1.wav", 60, 100, 1, CHAN_AUTO)
+local function DisloKey(org, limbType)
+	for _, k in ipairs(DISLO_KEYS[limbType] or {}) do
+		if org[k .. "dislocation"] then return k end
+	end
+end
+
+local function DisloPatient(ply, target)
+	if IsValid(target) and target:IsPlayer() and target ~= ply then return target end
+	return ply
+end
+
+local function DisloCanFix(ply, patient)
+	if not (IsValid(ply) and ply:Alive() and ply.organism) or ply.organism.otrub then return false end
+	if not (IsValid(patient) and patient:Alive() and patient.organism) then return false end
+	if patient ~= ply then
+		local body = IsValid(patient.FakeRagdoll) and patient.FakeRagdoll or patient
+		if ply:GetPos():DistToSqr(body:GetPos()) > 200 * 200 then return false end
+	end
+	return true
+end
+
+net.Receive("hg_dislocation_minigame_start", function(len, ply)
+	local patient = DisloPatient(ply, net.ReadEntity())
+	local limbType = net.ReadUInt(2)
+	if not DisloCanFix(ply, patient) or not DisloKey(patient.organism, limbType) then
+		ply.hgDislo = nil
 		return
 	end
+	ply.hgDislo = { patient = patient, limb = limbType, start = CurTime(), nextPain = 0 }
+end)
 
-	local org = ply.organism
-	if not org then return end
+net.Receive("hg_dislocation_minigame_pain", function(len, ply)
+	local s = ply.hgDislo
+	if not s then return end
+	local patient = DisloPatient(ply, net.ReadEntity())
+	if patient ~= s.patient or not DisloCanFix(ply, patient) then return end
+	if s.nextPain > CurTime() then return end
+	s.nextPain = CurTime() + 0.25
 
+	local org = patient.organism
 	org.painadd = org.painadd + 5
 	org.fearadd = org.fearadd + 0.1
-	ply:EmitSound("physics/body/body_medium_impact_hard1.wav", 60, 100, 1, CHAN_AUTO)
+	patient:EmitSound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", 60, math.random(95, 105), 1, CHAN_AUTO)
 end)
 
 net.Receive("hg_dislocation_minigame_success", function(len, ply)
-	if not IsValid(ply) or not ply:Alive() then return end
+	local s = ply.hgDislo
+	ply.hgDislo = nil
+	if not s then return end
 
-	local target = net.ReadEntity()
-	local patient = ply
-
-	if IsValid(target) and target:IsPlayer() and target != ply then
-		patient = target
-		if ply:GetPos():Distance(patient:GetPos()) > 200 then return end
-	end
+	local patient = DisloPatient(ply, net.ReadEntity())
+	local limbType = net.ReadInt(4)
+	local failures = math.Clamp(net.ReadInt(16), 0, 50)
+	if patient ~= s.patient or limbType ~= s.limb then return end
+	if CurTime() - s.start < 1 then return end -- it has to have been played
+	if not DisloCanFix(ply, patient) then return end
 
 	local org = patient.organism
-	if not org then return end
+	local key = DisloKey(org, limbType)
+	if not key then return end
 
-	local limbType = net.ReadInt(4)
-	local failures = net.ReadInt(16)
+	org[key .. "dislocation"] = false
+	org.painadd = org.painadd + 8 + failures * 2
+	org.fearadd = org.fearadd + 0.1
 
-	local key
-	if limbType == 1 then
-		if org.llegdislocation then key = "lleg"
-		elseif org.rlegdislocation then key = "rleg" end
-	elseif limbType == 2 then
-		if org.larmdislocation then key = "larm"
-		elseif org.rarmdislocation then key = "rarm" end
-	elseif limbType == 3 then
-		if org.jawdislocation then key = "jaw" end
+	if hg.RestoreLimbConstraints then
+		local rag = patient.FakeRagdoll
+		if not IsValid(rag) then rag = patient:GetNWEntity("RagdollDeath") end
+		if IsValid(rag) then hg.RestoreLimbConstraints(rag, key) end
 	end
 
-	if key then
-		org[key.."dislocation"] = false
+	patient:EmitSound("bones/bone" .. math.random(1, 8) .. ".mp3", 65, math.random(95, 105), 1, CHAN_AUTO)
+	patient:EmitSound("physics/body/body_medium_impact_soft1.wav", 60, 100, 1, CHAN_AUTO)
 
-		org.painadd = org.painadd + 5
-		org.fearadd = org.fearadd + 0.1
+	if hg.send_organism then
+		patient.fullsend = true
+		pcall(hg.send_organism, org)
+	end
 
-		if failures > 0 then
-			org.painadd = org.painadd + (failures * 2)
-		end
-
-		if hg.RestoreLimbConstraints then
-			local rag = patient.FakeRagdoll
-			if not IsValid(rag) then rag = patient:GetNWEntity("RagdollDeath") end
-
-			if IsValid(rag) then
-				hg.RestoreLimbConstraints(rag, key)
-			end
-		end
-
-		patient:EmitSound("physics/body/body_medium_impact_soft1.wav", 60, 100, 1, CHAN_AUTO)
-
-		if patient == ply then
-			ply:Notify("You fixed your dislocation.", 3, "fix", 2)
-		else
-			ply:Notify("You fixed " .. patient:Name() .. "'s dislocation.", 3, "fix", 2)
-			patient:Notify(ply:Name() .. " fixed your dislocation.", 3, "fix", 2)
-		end
+	if patient == ply then
+		ply:Notify("You fixed your dislocation.", 3, "fix", 2)
+	else
+		ply:Notify("You fixed " .. patient:Name() .. "'s dislocation.", 3, "fix", 2)
+		patient:Notify(ply:Name() .. " fixed your dislocation.", 3, "fix", 2)
 	end
 end)
 

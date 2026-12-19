@@ -270,12 +270,15 @@ local gray = Color(255, 255, 255, 100)
 local black = Color(0, 0, 0, 200)
 
 function PANEL:Paint(w, h)
-	surface.SetDrawColor(247, 67, 67, 100 + math.sin(CurTime()) * 30)
+	-- Fractured: faint light wash (was a pulsing red gradient), dark glass, hairline
+	surface.SetDrawColor(255, 255, 255, 10)
 	surface.SetMaterial(gradient_d)
 	surface.DrawTexturedRect(0, h * 0.5, w, h * 0.5)
 
-	surface.SetDrawColor(0, 0, 0, 200)
+	surface.SetDrawColor(8, 8, 9, 200)
 	surface.DrawRect(0, 0, w, h)
+	surface.SetDrawColor(255, 255, 255, 26)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
 
 	surface.SetAlphaMultiplier(1)
 		self.history:PaintManual()
@@ -301,6 +304,7 @@ end
 function PANEL:SetActive(bActive, bRemovePrev)
 	if (bActive) then
 		self:SetAlpha(255)
+		self.hgNoTransition = true -- chat runs its own alpha (cl_frac_menu_transitions)
 		self:MakePopup()
 		self.entry:RequestFocus()
 
@@ -311,6 +315,10 @@ function PANEL:SetActive(bActive, bRemovePrev)
 		self:SetAlpha(0)
 		self:SetMouseInputEnabled(false)
 		self:SetKeyboardInputEnabled(false)
+		-- fractured: let go of keyboard focus. The hidden text box kept it,
+		-- and kept eating Backspace (and arrows) typed into the ~ console.
+		if IsValid(self.entry) then self.entry:KillFocus() end
+		self:KillFocus()
 
 		if bRemovePrev then
 			self.entry:SetText("")

@@ -35,7 +35,11 @@ hook.Add("PostPlayerDeath", "homigrad-organism", function(ply)
 
 	if IsValid(ragdoll) then
 		local newOrg = hg.organism.Add(ragdoll)
-		table.Merge(newOrg, ply.organism)
+		-- fractured: DEEP copy. A plain Merge copied every sub-table (lungsL/R,
+		-- o2, stamina, wounds, dmgstack...) by reference, so the corpse and the
+		-- respawned player shared them: shooting your old corpse damaged you,
+		-- and your respawn reset refilled the corpse.
+		table.Merge(newOrg, table.Copy(ply.organism))
 
 		hook.Run("RagdollDeath", ply, ragdoll)
 

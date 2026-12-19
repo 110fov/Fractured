@@ -248,6 +248,17 @@ function SWEP:Shoot(override)
 				end
 			end)
 
+			-- Neuromuscular lockout: every muscle contracts at once, so the body
+			-- goes rigid and topples like a plank. The joints are locked to the
+			-- pelvis in the pose the body had when the current hit it (standing)
+			-- for as long as the taser runs; a fine tremor rides on top.
+			timer.Simple(0, function()
+				local body = (IsValid(ply) and ply:Alive() and ply.FakeRagdoll) or ragdoll
+				if IsValid(body) and body:IsRagdoll() and hg.TaserPlank then
+					hg.TaserPlank(body, time)
+				end
+			end)
+
 			--чзх добавить возможность тазерить мощнее при нажатии лкм
 			local i = 1
 			local max = math.Round(time * 80)
@@ -262,40 +273,15 @@ function SWEP:Shoot(override)
 					self:GetWM():SetAngles(owner:HasWeapon(self:GetClass()) and owner:EyeAngles() or self:GetAngles())
 				end
 
-				if IsValid(ragdoll) then
-					local rh = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_R_Hand")))
-					local lh = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_L_Hand")))
-					local rl = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_R_Foot")))
-					local ll = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_L_Foot")))
-					local pelvis = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_Pelvis")))
-					local spine2 = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_Spine2")))
-					local spine = ragdoll:GetPhysicsObjectNum(ragdoll:TranslateBoneToPhysBone(ragdoll:LookupBone("ValveBiped.Bip01_Spine1")))
-
-					local pelvispos = pelvis:GetPos() - pelvis:GetAngles():Right() * -100
-
-					local ang = spine2:GetAngles()
-					ang:Add(AngleRand(-5, 5))
-					ang:RotateAroundAxis(ang:Up(), 180)
-
-					local mul = 1000 * ragdoll.organism.pulse / 70
-					local damp = 50
-					
-					--hg.ShadowControl(ragdoll, 0, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					--hg.ShadowControl(ragdoll, 1, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					
-					hg.ShadowControl(ragdoll, 3, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 4, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 5, 0.001, ang, mul, damp, vector_origin, 0, 0)
-
-					hg.ShadowControl(ragdoll, 2, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 6, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 7, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					
-					hg.ShadowControl(ragdoll, 8, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 9, 0.001, ang, mul, damp, vector_origin, 0, 0)
-
-					hg.ShadowControl(ragdoll, 11, 0.001, ang, mul, damp, vector_origin, 0, 0)
-					hg.ShadowControl(ragdoll, 12, 0.001, ang, mul, damp, vector_origin, 0, 0)
+				-- (The old per-limb angle forcing - every limb driven to the
+				-- chest's angle, flipped and randomised each 10ms - is what
+				-- made tased players flop around. The plank lock replaces it.)
+				if IsValid(ragdoll) and i % 4 == 0 then
+					-- fine electrical tremor through the rigid body
+					for b = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+						local p = ragdoll:GetPhysicsObjectNum(b)
+						if IsValid(p) then p:AddAngleVelocity(VectorRand() * 6) end
+					end
 				end
 
                 if ent:IsPlayer() then
@@ -318,6 +304,39 @@ function SWEP:Shoot(override)
 	end
 end
 if SERVER then
+    -- Lock every joint of the body to the pelvis in its current pose, all
+    -- limbs included (rigid, not a statue: it still falls and can be pushed).
+    hg = hg or {}
+    function hg.TaserPlank(rag, seconds)
+        if not IsValid(rag) or not rag:IsRagdoll() then return end
+        if istable(rag.hgTaserPlank) then
+            for _, c in ipairs(rag.hgTaserPlank) do if IsValid(c) then c:Remove() end end
+        end
+        local count = rag:GetPhysicsObjectCount()
+        local rootBone = rag:TranslatePhysBoneToBone(0)
+        if count <= 1 or not rootBone or rootBone < 0 then return end
+        local rootPos, rootAng = rag:GetBonePosition(rootBone)
+        if not rootPos then return end
+        local list = {}
+        for b = 1, count - 1 do
+            local bone = rag:TranslatePhysBoneToBone(b)
+            local bonePos = bone and bone >= 0 and rag:GetBonePosition(bone)
+            if bonePos then
+                local localPos = WorldToLocal(bonePos, rootAng, rootPos, rootAng)
+                local ok, c = pcall(constraint.AdvBallsocket, rag, rag, 0, b,
+                    localPos, nil, 0, 0, -180, -180, -180, 180, 180, 180, 0, 0, 0, 0, 1)
+                if ok and IsValid(c) then list[#list + 1] = c end
+            end
+        end
+        rag.hgTaserPlank = list
+        local token = list
+        timer.Simple(math.max(tonumber(seconds) or 5, 0.5), function()
+            if not IsValid(rag) or rag.hgTaserPlank ~= token then return end
+            for _, c in ipairs(token) do if IsValid(c) then c:Remove() end end
+            rag.hgTaserPlank = nil
+        end)
+    end
+
     hook.Add("Should Fake Up","Tasered",function(ply)
         if ply and IsValid(ply.FakeRagdoll) then
             local org = ply.organism

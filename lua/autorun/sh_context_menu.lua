@@ -48,9 +48,14 @@ end
 if SERVER then
     local function ClearStaleNeckState(target)
         if not IsValid(target) or not target.ZC_Neck then return end
+        local rag = target.ZC_Neck.stumbleRag
+        if IsValid(rag) and hg.StopRagdollStumble then hg.StopRagdollStumble(rag) end
         target.ZC_Neck = nil
         timer.Remove("ZC_Neck_" .. target:EntIndex())
         target:SetNWBool("ZC_NeckDown", false)
+        target:SetNWBool("ZC_NeckActive", false)
+        target:SetNWBool("ZC_NeckBoth", false)
+        target:SetNWBool("ZC_NeckStagger", false)
     end
 
     net.Receive("ZC_SlitNeckRequest", function(_, ply)

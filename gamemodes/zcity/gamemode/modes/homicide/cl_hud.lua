@@ -309,6 +309,20 @@ net.Receive("HMCD_UpdateTraitorAssistants", function()
 end)
 
 
+-- the whole traitor team, sent to every traitor (sv_homicide HMCD_TraitorTeam)
+net.Receive("HMCD_TraitorTeam", function()
+    local team = {}
+    for i = 1, net.ReadUInt(8) do
+        local color = net.ReadColor(false)
+        local name = net.ReadString()
+        local steamID = net.ReadString()
+        local main = net.ReadBool()
+        team[i] = { color, name, steamID, main }
+    end
+    MODE.TraitorTeam = team
+    MODE.TraitorTeamAt = CurTime()
+end)
+
 net.Receive("HMCD_TraitorDeathState", function()
     local traitor_name = net.ReadString()
     local is_alive = net.ReadBool()
@@ -340,41 +354,49 @@ local function DrawTraitorPanel()
 
     local is_main = ply.MainTraitor
 
-    -- the main traitor's accomplices (dead ones fade out)
+    -- the rest of the team (dead ones fade out). Every traitor gets the whole
+    -- team from HMCD_TraitorTeam; the old main-only list is the fallback.
     local rows = {}
-    if is_main then
-        MODE.TraitorsLocal = MODE.TraitorsLocal or {}
-        for _, info in ipairs(MODE.TraitorsLocal) do
-            if not info or #info < 2 then continue end
-            if ply.CurAppearance and info[2] == ply.CurAppearance.AName then continue end
-            local name = info[2]
-            local found
+    local source = MODE.TraitorTeam
+    if not source and is_main then source = MODE.TraitorsLocal end
+    local myName = ply.CurAppearance and ply.CurAppearance.AName
+    local mySID = ply:SteamID()
+    for _, info in ipairs(source or {}) do
+        if not info or #info < 2 then continue end
+        local sid = info[3] or ""
+        if sid == "BOT" or sid == "NULL" then sid = "" end -- bots share one id
+        if (sid ~= "" and sid == mySID) or (myName and info[2] == myName) then continue end
+        local name = info[2]
+        local found = sid ~= "" and player.GetBySteamID(sid) or nil
+        if not IsValid(found) then
+            found = nil
             for _, v in player.Iterator() do
                 if v.isTraitor and v.CurAppearance and v.CurAppearance.AName == name then found = v break end
             end
-            local alive = traitor_panel.assistant_status_cache[name] ~= false
-            if found then
-                alive = found:Alive() and (not found.organism or not found.organism.incapacitated)
-                traitor_panel.assistant_status_cache[name] = alive
-            end
-            if not alive then
-                traitor_panel.dead_anim[name] = math.max((traitor_panel.dead_anim[name] or 255) - FrameTime() * 100 * traitor_panel.fade_speed, 0)
-                if traitor_panel.dead_anim[name] <= 0 then continue end
-            else
-                traitor_panel.dead_anim[name] = nil
-            end
-            rows[#rows + 1] = { name = name, color = info[1], steamID = info[3] or "", alive = alive, alpha = traitor_panel.dead_anim[name] or 255 }
         end
+        local alive = traitor_panel.assistant_status_cache[name] ~= false
+        if found then
+            alive = found:Alive() and (not found.organism or not found.organism.incapacitated)
+            traitor_panel.assistant_status_cache[name] = alive
+        end
+        if not alive then
+            traitor_panel.dead_anim[name] = math.max((traitor_panel.dead_anim[name] or 255) - FrameTime() * 100 * traitor_panel.fade_speed, 0)
+            if traitor_panel.dead_anim[name] <= 0 then continue end
+        else
+            traitor_panel.dead_anim[name] = nil
+        end
+        rows[#rows + 1] = { name = name, color = info[1], steamID = sid, alive = alive, main = info[4] == true, alpha = traitor_panel.dead_anim[name] or 255 }
     end
+    -- the main traitor first
+    table.sort(rows, function(a, b) if a.main ~= b.main then return a.main end return a.name < b.name end)
 
     -- sizes
     local pad = TU(20)
     surface.SetFont("FracTP_Cap") local _, capH = surface.GetTextSize("A")
     surface.SetFont("FracTP_Title") local _, titleH = surface.GetTextSize("A")
-    surface.SetFont("FracTP_Word") local _, wordH = surface.GetTextSize("A")
     local rowH, as = TU(34), TU(26)
-    local H = pad + capH + TU(2) + titleH + TU(14) + TU(14) + capH + TU(8) + wordH * 2 + TU(4)
-    if is_main then H = H + TU(18) + capH + TU(10) + math.max(1, #rows) * rowH end
+    local H = pad + capH + TU(2) + titleH + TU(14) + TU(14)
+    H = H + capH + TU(10) + math.max(1, #rows) * rowH
     H = H + pad
     local x = math.floor(ScrW() - W - TU(24) + traitor_panel.smooth_toggle)
     local y = math.floor(ScrH() / 2 - H / 2)
@@ -405,23 +427,13 @@ local function DrawTraitorPanel()
     surface.DrawRect(tx, cy, W - pad * 2, 1)
     cy = cy + TU(14)
 
-    -- the secret words
-    draw.SimpleText("SECRET WORDS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-    cy = cy + capH + TU(8)
-    for _, word in ipairs({ MODE.TraitorWord or "???", MODE.TraitorWordSecond or "???" }) do
-        surface.SetDrawColor(170, 30, 30, 255)
-        surface.DrawRect(tx, cy + math.floor(wordH / 2), TU(10), 2)
-        draw.SimpleText(word, "FracTP_Word", tx + TU(20), cy, Color(240, 225, 225), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-        cy = cy + wordH
-    end
-
-    -- accomplices
-    if is_main then
-        cy = cy + TU(18)
-        draw.SimpleText("YOUR ASSISTANTS", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    -- the team (fractured has no secret words)
+    do
+        draw.SimpleText(is_main and "YOUR ASSISTANTS" or "YOUR TEAM", "FracTP_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
         cy = cy + capH + TU(10)
         if #rows == 0 then
-            draw.SimpleText("all of them are gone", "FracTP_Name", tx, cy + rowH / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            local none = (is_main or MODE.TraitorTeam) and "nobody else is left" or "..."
+            draw.SimpleText(none, "FracTP_Name", tx, cy + rowH / 2, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
         for _, r in ipairs(rows) do
             local a = r.alpha
@@ -457,6 +469,8 @@ local function DrawTraitorPanel()
                 surface.SetDrawColor(170, 30, 30, a)
                 surface.DrawRect(nx - TU(2), math.floor(cy + rowH / 2), nw + TU(4), 1)
                 draw.SimpleText("DEAD", "FracTP_Cap", x + W - pad, cy + rowH / 2, Color(170, 40, 40, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            elseif r.main then
+                draw.SimpleText("MAIN", "FracTP_Cap", x + W - pad, cy + rowH / 2, Color(150, 150, 150, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
             end
             cy = cy + rowH
         end

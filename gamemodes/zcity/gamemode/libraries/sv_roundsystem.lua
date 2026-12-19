@@ -16,7 +16,9 @@ zb.BlockedModes.standard2 = true -- fear's own round key (sv_fear.lua)
 -- Active Shooter: was picked by the random rotation and soft-locked the game
 -- (everyone stuck in spectator, the round could not be force-ended).
 zb.BlockedModes.shooter = true
-if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter blocked, indian_war rare") end
+-- Crisis Response: soft-locked a round (2026-12-19 report). Out of the queue.
+zb.BlockedModes.criresp = true
+if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter/criresp blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])

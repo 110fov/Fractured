@@ -451,11 +451,68 @@ local TARGET = {
 		t.zcAbuseGagged = not t.zcAbuseGagged
 		return (t.zcAbuseGagged and "gagged " or "ungagged ") .. t:Nick()
 	end,
-	kick = function(ply, t)
+	-- arg = reason (from the kick dialog)
+	kick = function(ply, t, arg)
 		if t == ply then return end
+		if t ~= ply and HasAccess(t) and not t:IsBot() then
+			ply:ChatPrint("[abuse] " .. t:Nick() .. " is an admin with panel access - use the console / ulx for them")
+			return
+		end
+		local reason = string.sub(string.Trim(arg or ""), 1, 120)
+		if reason == "" then reason = "Kicked by an admin" end
 		local name = t:Nick()
-		t:Kick("Kicked by an admin")
-		return "kicked " .. name
+		if ULib and ULib.kick then
+			ULib.kick(t, reason, ply)
+		else
+			t:Kick(reason)
+		end
+		return "kicked " .. name .. " (" .. reason .. ")"
+	end,
+	-- arg = "<minutes>|<reason>" from the ban dialog, 0 minutes = permanent
+	ban = function(ply, t, arg)
+		if t == ply or t:IsBot() then return end
+		if HasAccess(t) then
+			ply:ChatPrint("[abuse] " .. t:Nick() .. " is an admin with panel access - use the console / ulx for them")
+			return
+		end
+		local mins, reason = string.match(arg or "", "^(%d+)|(.*)$")
+		mins = math.Clamp(math.floor(tonumber(mins) or 0), 0, 525600)
+		reason = string.sub(string.Trim(reason or ""), 1, 120)
+		if reason == "" then reason = "Banned by an admin" end
+		local name, sid = t:Nick(), t:SteamID()
+		local length = mins == 0 and "permanently" or ("for " .. mins .. " min")
+
+		if ULib and ULib.ban then
+			-- ulx keeps its own ban list, reasons and expiry
+			ULib.ban(t, mins, reason, ply)
+		else
+			RunConsoleCommand("banid", tostring(mins), sid)
+			if mins == 0 then RunConsoleCommand("writeid") end
+			t:Kick("Banned " .. length .. ": " .. reason)
+		end
+		return "banned " .. name .. " (" .. sid .. ") " .. length .. " (" .. reason .. ")"
+	end,
+	-- ZCity extras
+	bloodvomit = function(ply, t)
+		if not t:Alive() or not hg.BloodVomit then return end
+		pcall(hg.BloodVomit, t, 0.8)
+		return "made " .. t:Nick() .. " vomit blood"
+	end,
+	extinguish = function(ply, t)
+		t:Extinguish()
+		if IsValid(t.FakeRagdoll) then t.FakeRagdoll:Extinguish() end
+		return "put out " .. t:Nick()
+	end,
+	unburn = function(ply, t)
+		t:Extinguish()
+		if IsValid(t.FakeRagdoll) then t.FakeRagdoll:Extinguish() end
+		if hg.Burn and hg.Burn.Clear then pcall(hg.Burn.Clear, t) end
+		return "cleared " .. t:Nick() .. "'s burns"
+	end,
+	fake = function(ply, t)
+		if not t:Alive() or IsValid(t.FakeRagdoll) or not hg.Fake then return end
+		pcall(hg.Fake, t, nil, nil, true)
+		return "faked " .. t:Nick()
 	end,
 	breakall = function(ply, t)
 		local org = OrgOf(t)
@@ -624,6 +681,14 @@ local ROUND = {
 		local s = math.Clamp(tonumber(arg) or 1, 0.1, 2)
 		game.SetTimeScale(s)
 		return "set the time scale to x" .. math.Round(s, 2)
+	end,
+	-- new random gamemode queue (the queue editor's "Reroll")
+	rerollqueue = function(ply)
+		if not zb or not zb.RerollChances then return end
+		zb.RerollChances()
+		zb.AbusePickedMode = nil
+		if zb.SyncForceModeToAdmins then pcall(zb.SyncForceModeToAdmins) end
+		return "rerolled the gamemode queue"
 	end,
 	announce = function(ply, arg)
 		arg = string.sub(string.Trim(arg or ""), 1, 200)

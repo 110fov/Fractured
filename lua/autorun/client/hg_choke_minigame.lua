@@ -229,8 +229,35 @@ hook.Add("InputMouseApply", "hg_choke_input", function(cmd, x, y)
 	return true
 end)
 
+-- Fractured look: dark glass plate, hairline, light accent, serif prompts.
+-- Fonts are made on first draw so hg.settingsUI.FontFace is loaded by then.
+local CF = { made = false }
+function CF.Fonts()
+	if CF.made then return end
+	CF.made = true
+	local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local s = ScrH() / 1080
+	surface.CreateFont("FracChoke_Prompt", { font = face, size = math.max(12, math.Round(17 * s)), weight = 500, antialias = true, extended = true })
+	surface.CreateFont("FracChoke_Stab", { font = face, size = math.max(16, math.Round(26 * s)), weight = 600, antialias = true, extended = true })
+end
+hook.Add("OnScreenSizeChanged", "hg_choke_fonts", function() CF.made = false end)
+
+function CF.Plate(x, y, w, h)
+	surface.SetDrawColor(8, 8, 9, 210)
+	surface.DrawRect(x, y, w, h)
+	surface.SetDrawColor(255, 255, 255, 28)
+	surface.DrawOutlinedRect(x, y, w, h, 1)
+	surface.SetDrawColor(235, 235, 235, 190)
+	surface.DrawRect(x, y + 4, 2, h - 8)
+	local t = 8
+	surface.SetDrawColor(235, 235, 235, 120)
+	surface.DrawRect(x + w - t, y, t, 1) surface.DrawRect(x + w - 1, y, 1, t)
+	surface.DrawRect(x, y + h - 1, t, 1) surface.DrawRect(x, y + h - t, 1, t)
+end
+
 hook.Add("HUDPaint", "hg_choke_hud", function()
 	if not S then return end
+	CF.Fonts()
 
 	local spec = VARIANTS[S.variant]
 	if not spec then return end
@@ -243,6 +270,9 @@ hook.Add("HUDPaint", "hg_choke_hud", function()
 
 	local size = 128
 	local x, y = 26 + shakeX, 26 + shakeY
+
+	-- plate stays still; only the mouse icon shakes
+	CF.Plate(18, 18, size + 16, size + 40)
 
 	local frameMat = Mat(spec.frames[frame])
 	if frameMat and not frameMat:IsError() then
@@ -270,15 +300,25 @@ hook.Add("HUDPaint", "hg_choke_hud", function()
 		end
 	end
 
-	draw.SimpleText(S.needsHold and "HOLD LMB" or "MOVE MOUSE", "DermaDefaultBold",
-		x + size / 2, y + size + 8, Color(255, 255, 255, 190), TEXT_ALIGN_CENTER)
+	draw.SimpleText(S.needsHold and "HOLD LMB" or "MOVE MOUSE", "FracChoke_Prompt",
+		18 + (size + 16) / 2, 18 + size + 22, Color(225, 225, 225, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end)
 
 hook.Add("HUDPaint", "hg_choke_stab", function()
 	if not S or S.role ~= 2 or not S.stab then return end
+	CF.Fonts()
 
-	draw.SimpleText("ALT+R TO STAB", "DermaDefaultBold", ScrW() / 2, ScrH() * 0.72,
-		Color(235, 30, 30), TEXT_ALIGN_CENTER)
+	local txt = "ALT+R  TO STAB"
+	surface.SetFont("FracChoke_Stab")
+	local tw, th = surface.GetTextSize(txt)
+	local w, h = tw + 44, th + 18
+	local x, y = math.floor(ScrW() / 2 - w / 2), math.floor(ScrH() * 0.72 - h / 2)
+	CF.Plate(x, y, w, h)
+	-- slow pulse so it still catches the eye without the red
+	local pulse = 0.5 + 0.5 * math.sin(CurTime() * 5)
+	surface.SetDrawColor(235, 235, 235, 40 + 60 * pulse)
+	surface.DrawRect(x + 10, y + h - 4, w - 20, 1)
+	draw.SimpleText(txt, "FracChoke_Stab", x + w / 2 + 2, y + h / 2, Color(240, 240, 240, 200 + 55 * pulse), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end)
 
 hook.Add("Think", "hg_choke_stabkey", function()

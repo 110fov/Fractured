@@ -42,12 +42,31 @@ end
 -- ===== tuning =====
 local CFG = {
     ARTERY_CHANCE     = 14,     -- melee neck slash: 1-in-14 severs the carotid
-    NECK_HIT_DIST     = 16,
+    NECK_HIT_DIST     = 16,         -- (unused: hits are checked with hg.IsNeckHit)
+    CAL_LIGHT_DMG     = 26,         -- bullet damage at/below this = light (.22, 9mm...)
+    CAL_HEAVY_DMG     = 45,         -- at/above this = heavy (7.62, .50AE, rifles...)
+    HEAVY_POSTURE_DEATH = 0.45,     -- heavy neck shot: chance of a posturing death
+    -- RAGDOLL stumble once the legs go (stumble controller, seconds). The
+    -- STUMBLE_* values further down are the time spent standing before that.
+    RSTUMBLE_SMALL_MIN = 3.0,
+    RSTUMBLE_SMALL_MAX = 4.5,
+    RSTUMBLE_NORMAL_MIN = 1.6,
+    RSTUMBLE_NORMAL_MAX = 2.4,
+    RSTUMBLE_LARGE_MIN = 0.9,
+    RSTUMBLE_LARGE_MAX = 1.4,
+    RSTUMBLE_LIGHTCAL_MIN = 2.2,
+    RSTUMBLE_LIGHTCAL_MAX = 3.2,
+    RSTUMBLE_MEDCAL_MIN = 1.0,
+    RSTUMBLE_MEDCAL_MAX = 1.5,
 
     NECK_BONE         = "ValveBiped.Bip01_Neck1",
     BURST_BASE        = 16,     -- droplets at first cut (base severity)
     BURST_PER_SEV     = 38,     -- extra at max severity (x1.3 bullets)
-    DRAIN_PER_SEC     = 450,    -- bleed rate pressure at full pulse
+    -- fractured: was 450, then 260 (which, with ZCity's own carotid bleed and
+    -- oxygen drain also running, put people under in ~6 s). Those two are now
+    -- skipped during a neck cut (sv_blood), and 150 gives a normal cut about
+    -- 20-25 s of conscious suffering before PASS_OUT_BLOOD.
+    DRAIN_PER_SEC     = 150,    -- bleed rate pressure at full pulse
     UNCON_DRAIN_MULT  = 0.3,
     DEATH_BLOOD       = 600,
     DEATH_AFTER_UNCON = 32,
@@ -280,6 +299,61 @@ local function Smooth(x)
     return x * x * (3 - 2 * x)
 end
 
+-- Did a hit land on the actual neck (between the collar and the jaw)?
+-- Neck1 sits at the base of the neck; the throat runs from there up to the
+-- Head1 bone. Upper-chest and face hits are rejected, which is what stops a
+-- torso stab from opening the carotid. Shared, used by the organism code too.
+hg = hg or {}
+function hg.IsNeckHit(ent, pos)
+    if not IsValid(ent) or not isvector(pos) or pos:IsZero() then return false end
+    local nb = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Neck1")
+    if not nb then return false end
+    local base = ent:GetBonePosition(nb)
+    if not base then return false end
+    local hb = ent:LookupBone("ValveBiped.Bip01_Head1")
+    local head = hb and ent:GetBonePosition(hb)
+    if not head or head:DistToSqr(base) < 1 then
+        local m = ent:GetBoneMatrix(nb)
+        if not m then return false end
+        head = base + m:GetAngles():Forward() * 5
+    end
+    local axis = head - base
+    local len = axis:Length()
+    axis:Normalize()
+    local rel = pos - base
+    local along = rel:Dot(axis)
+    if along < -1.0 or along > len + 1.0 then return false end
+    return (rel - axis * along):LengthSqr() <= 6 * 6
+end
+
+-- A non-bullet hit that lands on the neck (a cut, stab or blow) must not be
+-- counted as a brain/skull hit just because the head hitbox reaches down
+-- over the throat. That brain damage also drained consciousness and dropped
+-- the victim unconscious at once. Used by sv_organs (brain) / sv_bone (skull).
+function hg.IsNeckSlashHit(org, dmgInfo, hit)
+    if not org or not dmgInfo then return false end
+    if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_BLAST) then return false end
+    local owner = org.owner
+    if not IsValid(owner) then return false end
+    local body = (hg.GetCurrentCharacter and hg.GetCurrentCharacter(owner)) or owner
+    if not IsValid(body) then return false end
+    return (isvector(hit) and hg.IsNeckHit(body, hit))
+        or hg.IsNeckHit(body, dmgInfo:GetDamagePosition()) or false
+end
+
+-- New helpers live in one table: the main chunk is close to Lua's 200-local cap.
+local NX = {}
+
+-- Shared (server + client prediction): a standing victim moves under their
+-- own control, scaled down by ZC_NeckSpeedMul as the legs go.
+function NX.ScaleStandingMove(ply, cmd)
+    local mul = math.Clamp(ply:GetNWFloat("ZC_NeckSpeedMul", 1), 0.2, 1)
+    cmd:SetForwardMove(cmd:GetForwardMove() * mul * 0.7)
+    cmd:SetSideMove(cmd:GetSideMove() * mul * 0.7)
+    cmd:RemoveKey(IN_SPEED)
+    cmd:RemoveKey(IN_JUMP)
+end
+
 -- Console/debug output belongs to the person who owns the server, not to
 -- every admin or player who happens to be connected. On a listen server the
 -- host is the owner; on a dedicated server a superadmin is the closest thing
@@ -344,13 +418,111 @@ if CLIENT then
         em:Finish()
     end
 
+    -- a very small, fine mist of blood the moment the carotid opens. Soft
+    -- puffs that drift with the spray, swell a little and thin out into the
+    -- air instead of popping out of existence.
+    local mistMats = {}
+    for i = 1, 4 do
+        local m = Material("particle/smokesprites_000" .. i)
+        if m and not m:IsError() then mistMats[#mistMats + 1] = m end
+    end
+    if #mistMats == 0 then mistMats[1] = Material("effects/blood_core") end
+    -- Three layers: a quick dense burst along the spray, a body that swells and
+    -- drifts, and a faint haze that lingers and rises. Each particle runs its
+    -- own fade curve (holds, then thins out smoothly) and darkens as it thins,
+    -- instead of the engine's straight-line alpha fade.
+    local function MistThink(p, d)
+        local life = p:GetLifeTime() / math.max(p:GetDieTime(), 0.01)
+        if life >= 1 then return end
+        -- alpha: hold briefly, then ease out (smoothstep from hold..1)
+        local f = math.Clamp((life - d.hold) / (1 - d.hold), 0, 1)
+        f = f * f * (3 - 2 * f)
+        p:SetStartAlpha(d.a * (1 - f))
+        p:SetEndAlpha(d.a * (1 - f))
+        -- size: fast swell early, slow spread later (ease-out cubic)
+        local s = 1 - (1 - life) ^ 3
+        local sz = d.s0 + (d.s1 - d.s0) * s
+        p:SetStartSize(sz)
+        p:SetEndSize(sz)
+        -- thins from blood red towards a dark rust as it spreads
+        local k = 1 - 0.45 * f
+        p:SetColor(d.r * k, d.g * k + 4 * f, d.b * k + 3 * f)
+        p:SetNextThink(CurTime() + 0.03)
+    end
+
+    local function MistParticle(em, pos, vel, die, alpha, s0, s1, hold, grav, drag, rollDelta)
+        local p = em:Add(mistMats[math.random(#mistMats)], pos)
+        if not p then return end
+        local r = math.random(95, 135)
+        local d = { a = alpha, s0 = s0, s1 = s1, hold = hold, r = r, g = math.random(0, 6), b = math.random(0, 6) }
+        p:SetVelocity(vel)
+        p:SetDieTime(die)
+        p:SetStartAlpha(alpha) p:SetEndAlpha(alpha)
+        p:SetStartSize(s0) p:SetEndSize(s0)
+        p:SetRoll(math.Rand(0, 360))
+        p:SetRollDelta(rollDelta)
+        p:SetColor(r, 0, 0)
+        p:SetGravity(grav)
+        p:SetAirResistance(drag)
+        p:SetLighting(true)
+        p:SetCollide(false)
+        p:SetThinkFunction(function(pp) MistThink(pp, d) end)
+        p:SetNextThink(CurTime())
+    end
+
+    local function SpawnNeckMist(pos, dir, size)
+        local em = ParticleEmitter(pos, false)
+        if not em then return end
+        dir = (isvector(dir) and dir:LengthSqr() > 0.01) and dir:GetNormalized() or Vector(0, 0, 1)
+        local n = math.Clamp(math.floor(size), 6, 18)
+        -- one gentle breeze per cloud, so the haze drifts off together
+        local wind = Vector(math.Rand(-1, 1), math.Rand(-1, 1), 0):GetNormalized() * math.Rand(2, 5)
+
+        -- burst: dense, small, shot along the spray and braked hard by the air
+        for _ = 1, n do
+            MistParticle(em, pos + VectorRand() * 0.6,
+                dir * math.Rand(18, 46) + VectorRand() * 6,
+                math.Rand(0.6, 1.0), math.random(95, 135),
+                math.Rand(0.7, 1.6), math.Rand(4, 7), 0.15,
+                Vector(0, 0, -10), 140, math.Rand(-1.2, 1.2))
+        end
+        -- body: follows the spray more slowly, swells and starts to drift
+        for _ = 1, math.ceil(n * 0.7) do
+            MistParticle(em, pos + dir * math.Rand(1, 4) + VectorRand() * 1.2,
+                dir * math.Rand(8, 20) + VectorRand() * 4 + wind + Vector(0, 0, math.Rand(0, 3)),
+                math.Rand(1.8, 2.8), math.random(55, 80),
+                math.Rand(2, 3.5), math.Rand(11, 18), 0.25,
+                Vector(0, 0, -3) + wind * 0.5, 70, math.Rand(-0.5, 0.5))
+        end
+        -- haze: very faint, large, rises a little and lingers before it's gone
+        for _ = 1, math.max(2, math.ceil(n / 3)) do
+            MistParticle(em, pos + dir * math.Rand(3, 7) + VectorRand() * 2,
+                dir * math.Rand(3, 8) + wind * 1.5 + Vector(0, 0, math.Rand(2, 5)),
+                math.Rand(3.5, 5.0), math.random(22, 34),
+                math.Rand(5, 8), math.Rand(22, 32), 0.3,
+                Vector(0, 0, 1.5) + wind * 0.6, 40, math.Rand(-0.25, 0.25))
+        end
+        em:Finish()
+    end
+
     net.Receive("ZC_NeckCloud", function()
         local pos = net.ReadVector()
-        local _dir = net.ReadVector() -- the server writes a direction here too
+        local dir = net.ReadVector()
         local size = net.ReadUInt(8)
         local water = net.ReadBool()
-        if water then SpawnWaterCloud(pos, size) end
+        if water then SpawnWaterCloud(pos, size) else SpawnNeckMist(pos, dir, size) end
     end)
+
+    -- blood on your own screen while your own neck is pumping: the hands are
+    -- right there at the throat, so every hard beat throws some at the face
+    local nextSelfSplat = 0
+    local function SelfSplat(sev)
+        if not (hg and hg.ScreenBlood) then return end
+        local now = CurTime()
+        if now < nextSelfSplat then return end
+        nextSelfSplat = now + math.Rand(1.1, 2.0)
+        hg.ScreenBlood(sev)
+    end
 
     -- arterial spurts from a slit neck: the server sends one batch per tick
     net.Receive("ZC_NeckSpurt", function()
@@ -368,6 +540,13 @@ if CLIENT then
             if bp and bp:DistToSqr(pos) < 64 * 64 then pos = bp end
         end
         local owner = IsValid(ent) and ent or nil
+
+        -- the victim's own screen catches some of the spray
+        local lp = LocalPlayer()
+        if IsValid(ent) and IsValid(lp) and lp:Alive()
+            and (ent == lp or (hg.RagdollOwner and hg.RagdollOwner(ent) == lp)) then
+            SelfSplat(math.Clamp(0.1 + n / 60, 0.12, 0.35))
+        end
 
         if bit.band(util.PointContents(pos), CONTENTS_WATER) == CONTENTS_WATER then
             SpawnWaterCloud(pos, n * 2)
@@ -433,50 +612,71 @@ if CLIENT then
         return IsValid(lp) and lp:GetNWBool("ZC_NeckDown", false)
     end
 
+    -- Voice chat is the ONLY thing that makes a slit-throat victim vomit
+    -- blood: pressing the voice key (whatever it is bound to) or the engine
+    -- starting to transmit. Menus (spawn, context, Q radial, F-keys) all keep
+    -- working - only the voice bind is taken away.
+    local function NeckVictim()
+        local lp = LocalPlayer()
+        return IsValid(lp) and lp:Alive()
+            and (lp:GetNWBool("ZC_NeckActive", false) or NeckDown() or (ov and ov.active))
+    end
+    local nextVoicePress = 0
+    local function SendVoicePress()
+        local now = CurTime()
+        if now < nextVoicePress then return end
+        nextVoicePress = now + 0.5
+        net.Start("ZC_NeckVoicePress")
+        net.SendToServer()
+    end
+
     hook.Add("PlayerBindPress", "ZC_NeckBindBlock", function(ply, bind, pressed)
         if not IsValid(ply) or ply ~= LocalPlayer() then return end
-        if not pressed then return end
-        if string.find(bind, "voice", 1, true) then
-            -- trigger the vomit directly from the bind: this is the path that
-            -- worked reliably before the input-based detector replaced it
-            if NeckDown() or (ov and ov.active) then
-                net.Start("ZC_NeckVoicePress")
-                net.SendToServer()
-                return true -- take the bind away: they vomit instead of talking
-            end
-            return
+        if not pressed or not isstring(bind) then return end
+        if string.find(string.lower(bind), "voicerecord", 1, true) and NeckVictim() then
+            SendVoicePress()
+            return true -- they vomit instead of talking
         end
-        if not NeckDown() then return end
-        local blocked = {
-            ["+menu"] = true,
-            ["+menu_context"] = true,
-            ["gm_showspare1"] = true,
-            ["gm_showspare2"] = true,
-            ["gm_showhelp"] = true,
-            ["gm_showteam"] = true,
-        }
-        if blocked[bind] then return true end
     end)
 
-    -- ZCity opens its Q radial from a raw KEY_Q Think, not a bind, so the
-    -- only reliable block is to tear the panel down the moment it appears.
+    -- push-to-talk set up some other way (or open mic) still reaches the
+    -- engine: catch the transmission itself and cut it
+    hook.Add("PlayerStartVoice", "ZC_NeckVoiceStart", function(ply)
+        if ply ~= LocalPlayer() or not NeckVictim() then return end
+        SendVoicePress()
+        RunConsoleCommand("-voicerecord")
+    end)
+
+    -- mirror of the server's standing-move scaling, so prediction agrees
+    hook.Add("StartCommand", "ZC_NeckStandMoveCL", function(ply, cmd)
+        if ply ~= LocalPlayer() or not ply:Alive() then return end
+        if not ply:GetNWBool("ZC_NeckStagger", false) then return end
+        if ply:GetNWBool("ZC_NeckDown", false) then return end
+        NX.ScaleStandingMove(ply, cmd)
+    end)
+
     local voiceWasDown = false
-    hook.Add("Think", "ZC_NeckNoRadial", function()
-        local down = NeckDown()
+    hook.Add("Think", "ZC_NeckVoiceCut", function()
+        local down = NeckVictim()
         if down and not voiceWasDown then
-            -- kill voice that was already transmitting when they went down
+            -- kill voice that was already transmitting when the throat opened
             RunConsoleCommand("-voicerecord")
         end
         voiceWasDown = down
-        if not down then return end
+    end)
 
-        if IsValid(MENUPANELHUYHUY) then
-            MENUPANELHUYHUY:Remove()
-            MENUPANELHUYHUY = nil
-        end
-        if IsValid(menuPanel) then
-            menuPanel:Remove()
-            menuPanel = nil
+    -- Breathing, wheezing and coughing are emitted client-side by the
+    -- organism code; a slit throat is silent apart from its own sounds.
+    local CL_SUPPRESS = { "snds_jack_hmcd_breathing", "zcitysnd/real_sonar", "breathing/", "vomit/" }
+    hook.Add("EntityEmitSound", "ZC_NeckClientMute", function(data)
+        local ent = data.Entity
+        if not IsValid(ent) or not isstring(data.SoundName) then return end
+        local owner = ent:IsPlayer() and ent or (ent:IsRagdoll() and hg.RagdollOwner and hg.RagdollOwner(ent)) or nil
+        if not (IsValid(owner) and owner:IsPlayer() and owner:GetNWBool("ZC_NeckActive", false)) then return end
+        local name = string.lower(data.SoundName)
+        if string.find(name, "neckslash/", 1, true) then return end
+        for _, part in ipairs(CL_SUPPRESS) do
+            if string.find(name, part, 1, true) then return false end
         end
     end)
 
@@ -885,6 +1085,9 @@ if CLIENT then
                 voices[ply] = nil -- the file never loaded
             elseif v.ch ~= nil and (not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED) then
                 voices[ply] = nil
+            elseif not IsValid(ply) or (not ply:Alive() and CurTime() - (v.t or 0) > 0.7) then
+                -- safety net if the server's stop never arrives: dead = silent
+                StopVoice(ply)
             elseif IsValid(ch) then
                 local p = VoicePos(ply)
                 if p then ch:SetPos(p) end
@@ -917,13 +1120,26 @@ if CLIENT then
             frame = setmetatable({}, { __mode = "k" }),
             names = { "UpperArm", "Forearm", "Hand" },
         }
-        function NH.Bones(ply)
+        function NH.Bones(ply, side)
             local b = {}
             for i, name in ipairs(NH.names) do
-                b[i] = ply:LookupBone("ValveBiped.Bip01_L_" .. name)
+                b[i] = ply:LookupBone("ValveBiped.Bip01_" .. (side or "L") .. "_" .. name)
                 if not b[i] then return end
             end
             return b
+        end
+        -- fingers of a hand pressed onto the throat: curled around it, with a
+        -- faint tremble so the grip reads as straining, not frozen
+        NH.fingerParts = { "Finger1", "Finger11", "Finger2", "Finger21", "Finger3", "Finger31", "Finger4", "Finger41" }
+        function NH.Fingers(ply, side, w, now)
+            for i, part in ipairs(NH.fingerParts) do
+                local fb = ply:LookupBone("ValveBiped.Bip01_" .. side .. "_" .. part)
+                if fb then
+                    local tremble = 1 + 0.06 * math.sin(now * 9.1 + i * 1.7)
+                    local k = ((i % 2 == 1) and 0.45 or 0.6) * w * tremble
+                    ply:ManipulateBoneAngles(fb, w > 0 and (CFG.FINGER_CURL[side] or Angle(0, -72, 0)) * k or angle_zero)
+                end
+            end
         end
         function NH.Zero(ply, b)
             for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end
@@ -948,8 +1164,11 @@ if CLIENT then
             m:SetAngles(ang)
             return m
         end
-        function NH.Pose(ply, now)
-            local b = NH.Bones(ply)
+        -- side "L" or "R": both hands go to the spot the blood is pumping
+        -- out of (the front of the throat), the second hand on top of the first
+        function NH.Pose(ply, now, side)
+            side = side or "L"
+            local b = NH.Bones(ply, side)
             if not b then return end
             NH.Zero(ply, b)
             ply:InvalidateBoneCache()
@@ -959,7 +1178,8 @@ if CLIENT then
             local mn = nb and ply:GetBoneMatrix(nb)
             if not (m1 and m2 and m3 and mn) then return end
 
-            local w = Smooth(((now - (NH.start[ply] or now)) - 0.15) / 0.5)
+            local delay = side == "R" and 0.22 or 0.1 -- the second hand arrives a beat later
+            local w = Smooth(((now - (NH.start[ply] or now)) - delay) / 0.35)
             if w <= 0 then return end
 
             local neck = mn:GetTranslation()
@@ -970,8 +1190,15 @@ if CLIENT then
             local right = Vector(ang:Right().x, ang:Right().y, 0)
             if right:LengthSqr() < 0.01 then right = Vector(0, 1, 0) end
             right:Normalize()
-            local tremble = Vector(math.sin(now * 8.3), math.cos(now * 7.1), math.sin(now * 9.7)) * 0.25
-            local target = neck + fwd * 4.5 - right * 1.5 + tremble
+            local tremble = Vector(math.sin(now * 8.3 + (side == "R" and 2 or 0)),
+                math.cos(now * 7.1), math.sin(now * 9.7)) * 0.25
+            local front = NeckFront(ply) or (neck + fwd * 3.5)
+            local target
+            if side == "R" then
+                target = front + fwd * 1.6 + right * 1.0 - Vector(0, 0, 0.8) + tremble
+            else
+                target = front + fwd * 0.8 - right * 1.2 + Vector(0, 0, 0.6) + tremble
+            end
 
             -- two-bone IK, elbow down and out to the left
             local S, E0, W0 = m1:GetTranslation(), m2:GetTranslation(), m3:GetTranslation()
@@ -984,7 +1211,7 @@ if CLIENT then
             if d > maxReach then to = to:GetNormalized() * maxReach d = maxReach T = S + to end
             if d < 1 then return end
             local dir = to / d
-            local pole = right * -0.8 + Vector(0, 0, -1)
+            local pole = right * (side == "R" and 0.8 or -0.8) + Vector(0, 0, -1)
             local pp = pole - dir * pole:Dot(dir)
             if pp:LengthSqr() < 0.0001 then pp = Vector(0, 0, -1) end
             pp:Normalize()
@@ -1003,15 +1230,27 @@ if CLIENT then
             local Rh = (Pf * Pu * NH.Rot(m3:GetAngles())):GetAngles()
             local hd = LerpVector(w, Rh:Forward(), (neck - target):GetNormalized()):GetNormalized()
             ply:ManipulateBoneAngles(b[3], NH.Delta(Rh, NH.Aim(Rh, hd)))
+            NH.Fingers(ply, side, w, now)
             ply:InvalidateBoneCache()
         end
+        function NH.Release(ply)
+            for _, side in ipairs({ "L", "R" }) do
+                local b = NH.Bones(ply, side)
+                if b then NH.Zero(ply, b) end
+                NH.Fingers(ply, side, 0, 0)
+            end
+            ply:InvalidateBoneCache()
+        end
+        -- ZC_NeckStagger = still on their feet with an open throat (they keep
+        -- full control of movement). ZC_NeckBoth = the weapon fell, so both
+        -- hands clamp the wound; otherwise only the left hand does.
         hook.Add("PrePlayerDraw", "ZC_NeckHoldStanding", function(ply)
             local on = ply:GetNWBool("ZC_NeckStagger", false) and ply:Alive()
+                and not IsValid(ply:GetNWEntity("FakeRagdoll"))
             if not on then
                 if NH.start[ply] then
                     NH.start[ply] = nil
-                    local b = NH.Bones(ply)
-                    if b then NH.Zero(ply, b) ply:InvalidateBoneCache() end
+                    pcall(NH.Release, ply)
                 end
                 return
             end
@@ -1020,7 +1259,66 @@ if CLIENT then
             NH.frame[ply] = f
             local now = CurTime()
             NH.start[ply] = NH.start[ply] or now
-            pcall(NH.Pose, ply, now)
+            pcall(NH.Pose, ply, now, "L")
+            if ply:GetNWBool("ZC_NeckBoth", false) then
+                pcall(NH.Pose, ply, now, "R")
+            end
+        end)
+
+        -- fractured: ZCity's third-person arm IK (cl_tpik) pulls each hand back
+        -- onto the weapon grip after this pose is applied, so the holding arm
+        -- bent and twisted between the two, and with both hands on the throat
+        -- the gun hung in the air where the view puts it. A hand that is on
+        -- the throat is now off limits to the weapon IK, and the weapon is not
+        -- drawn while the gun hand is up there.
+        function NH.Holding(ply, side)
+            if not IsValid(ply) or not ply:GetNWBool("ZC_NeckStagger", false) or not ply:Alive() then return false end
+            if IsValid(ply:GetNWEntity("FakeRagdoll")) then return false end
+            if side == "R" then return ply:GetNWBool("ZC_NeckBoth", false) end
+            return true
+        end
+        hg.NeckHandBusy = NH.Holding
+        function NH.WrapIK()
+            if not hg.CanUseLeftHand or hg.NeckIKWrapped then return end
+            hg.NeckIKWrapped = true
+            local oldL, oldR = hg.CanUseLeftHand, hg.CanUseRightHand
+            hg.CanUseLeftHand = function(ply, ...)
+                if NH.Holding(ply, "L") then return false end
+                return oldL(ply, ...)
+            end
+            if oldR then
+                hg.CanUseRightHand = function(ply, ...)
+                    if NH.Holding(ply, "R") then return false end
+                    return oldR(ply, ...)
+                end
+            end
+        end
+        NH.WrapIK()
+        hook.Add("InitPostEntity", "ZC_NeckWrapIK", NH.WrapIK)
+
+        NH.hidden = setmetatable({}, { __mode = "k" }) -- ply -> hidden weapon
+        local function SetWepHidden(wep, hide)
+            if not IsValid(wep) then return end
+            wep:SetNoDraw(hide)
+            local wm = wep.GetWM and wep:GetWM()
+            if IsValid(wm) then wm:SetNoDraw(hide) end
+        end
+        hook.Add("Think", "ZC_NeckHideWeapon", function()
+            for ply, wep in pairs(NH.hidden) do
+                if not IsValid(ply) or not NH.Holding(ply, "R") or ply:GetActiveWeapon() ~= wep then
+                    SetWepHidden(wep, false)
+                    NH.hidden[ply] = nil
+                end
+            end
+            for _, ply in player.Iterator() do
+                if NH.Holding(ply, "R") then
+                    local wep = ply:GetActiveWeapon()
+                    if IsValid(wep) and NH.hidden[ply] ~= wep and wep:GetClass() ~= "weapon_hands_sh" then
+                        SetWepHidden(wep, true)
+                        NH.hidden[ply] = wep
+                    end
+                end
+            end
         end)
     end
 
@@ -1058,8 +1356,14 @@ if CLIENT then
                 ignoreworld = true,
                 filter = function(e) return e == body end,
             })
-            if not tr.Hit or tr.Entity ~= body then return false end
-            decalEx(mat, body, tr.HitPos + tr.HitNormal, tr.HitNormal, Color(150, 20, 20, 255), size, size * 0.6)
+            if tr.Hit and tr.Entity == body then
+                decalEx(mat, body, tr.HitPos + tr.HitNormal, tr.HitNormal, Color(150, 20, 20, 255), size, size * 0.6)
+                return true
+            end
+            -- The trace can miss the throat (hitboxes not built yet on this
+            -- client, collar in the way): stamp the model directly instead of
+            -- leaving the cut unpainted.
+            decalEx(mat, body, at + d * 0.6, d, Color(150, 20, 20, 255), size, size * 0.6)
             return true
         end
         function ND.Paint(body)
@@ -1076,12 +1380,13 @@ if CLIENT then
             -- the cut: three overlapping marks across the throat
             local hits = 0
             for _, o in ipairs({ -2.4, 0, 2.4 }) do
-                if ND.Stamp(body, pos - axis * 1.5 + side * o, face, math.Rand(0.32, 0.42)) then hits = hits + 1 end
+                if ND.Stamp(body, pos - axis * 1.5 + side * o, face, math.Rand(0.55, 0.75)) then hits = hits + 1 end
             end
             -- blood run down from it (these lower marks land on the collar /
             -- shirt, which reads as the blood soaking down from the cut)
             if hits > 0 then
-                ND.Stamp(body, pos - axis * 4.5 + side * math.Rand(-1, 1), face, math.Rand(0.3, 0.4))
+                ND.Stamp(body, pos - axis * 4.5 + side * math.Rand(-1, 1), face, math.Rand(0.5, 0.65))
+                ND.Stamp(body, pos - axis * 8 + side * math.Rand(-1.5, 1.5), face, math.Rand(0.45, 0.6))
             end
             -- the cut itself, on the skin of the throat: Neck1 sits at the base
             -- of the neck, so the throat is a few units further up the neck
@@ -1099,11 +1404,13 @@ if CLIENT then
                         ignoreworld = true,
                         filter = function(e) return e == body end,
                     })
+                    local s = math.Rand(0.34, 0.44)
                     if tr.Hit and tr.Entity == body then
-                        local s = math.Rand(0.2, 0.26)
                         decalEx(mat, body, tr.HitPos + tr.HitNormal, tr.HitNormal, Color(140, 15, 15, 255), s, s * 0.5)
-                        hits = hits + 1
+                    else
+                        decalEx(mat, body, at + face * 0.6, face, Color(140, 15, 15, 255), s, s * 0.5)
                     end
+                    hits = hits + 1
                 end
             end
             return hits > 0 -- nothing landed (body not set up yet): try again next check
@@ -1137,6 +1444,31 @@ if CLIENT then
             end
         end)
     end
+
+    -- ---------- blood running down the neck ----------
+    -- Slow drops leave the throat of every visible victim, roll down over the
+    -- collar and chest (the blood physics slide them along the body and paint
+    -- small marks where they go), then drip off onto the floor.
+    timer.Create("ZC_NeckDrip", 0.3, 0, function()
+        if not (hg and hg.addBloodPart) then return end
+        local eye = EyePos()
+        for _, ply in player.Iterator() do
+            if ply:GetNWBool("ZC_NeckActive", false) and ply:Alive() and not ply:IsDormant() then
+                local fake = ply:GetNWEntity("FakeRagdoll")
+                local body = IsValid(fake) and fake or ply
+                if body:GetPos():DistToSqr(eye) < 1400 * 1400 then
+                    local pos, face = NeckFront(body)
+                    if pos then
+                        for _ = 1, math.random(1, 2) do
+                            local vel = face * math.Rand(2, 9) + Vector(0, 0, -math.Rand(4, 16)) + VectorRand() * 1.5
+                            hg.addBloodPart(pos + face * 0.4 + VectorRand() * 0.5, vel, nil,
+                                math.Rand(0.9, 1.3), math.Rand(0.9, 1.3), true, nil, body)
+                        end
+                    end
+                end
+            end
+        end
+    end)
 
     return
 end
@@ -1596,7 +1928,9 @@ local function Damp(f) return f ^ (CFG.TICK / 0.05) end
 -- not veto it. (Some addons also expose this as SWEP.suicide.)
 local function WeaponCanSuicide(wep)
     if not IsValid(wep) then return false end
-    return wep.CanSuicide == true or wep.suicide == true or wep.SuicideCutVec ~= nil
+    -- (SuicideCutVec alone is NOT an opt-in: the melee base defines it for
+    -- every melee weapon, including ones with CanSuicide = false)
+    return wep.CanSuicide == true or wep.suicide == true
 end
 
 -- weapon class from the last hit, falling back to the currently held weapon
@@ -1656,7 +1990,15 @@ local function IsSharpClass(class)
 end
 
 local function IsSuicideCut(ply, hit)
-    local suicide = (hit and hit.suicide) or (IsValid(ply) and ply.suiciding and true or false)
+    -- a fresh recorded hit decides (it knows who the attacker was); the raw
+    -- toggle only matters when there is no recent hit (test commands)
+    local fresh = hit and CurTime() - (hit.time or 0) <= CFG.HIT_WINDOW
+    local suicide
+    if fresh then
+        suicide = hit.suicide
+    else
+        suicide = IsValid(ply) and ply.suiciding and true or false
+    end
     if not suicide then return false end
     if hit and hit.snap and hit.snap.canSuicide then return true end
     return WeaponCanSuicide(IsValid(ply) and ply.GetActiveWeapon and ply:GetActiveWeapon() or nil)
@@ -1682,17 +2024,41 @@ local function WeaponSeverity(snap)
     return sev
 end
 
-local function GetProfile(class, bullet, snap, sevOverride)
+-- Bullet through the neck, by calibre:
+--   light  (.22, small pistol rounds): stumbles straight away holding the
+--          neck, then a slower, panicky fight on the floor
+--   medium: a short stumble, then violent kicking with the neck held
+--   heavy  (rifles, magnums): drops almost instantly, convulsing hard with
+--          one or both hands on the neck, rolls a lot
+local function BulletProfile(caliber)
+    local p = {
+        stumbleTime = 0, instantFallChance = 1,
+        woundMult = 1.5, drainMult = 1.3, pulseDuty = 0.5, sprayMult = 3,
+        painBurst = 0.9, painPeak = 1.0, painRamp = 0.6,
+        kickRate = 1.3, kickSize = 1.4, holdGrip = 1, rollRate = 1.3, plantDamp = 0.8,
+        swim = false, flailTime = 3, tense = 0, rollEvery = 1.4,
+        hedgehogChance = 0.2, catchChance = 0.3, reachChance = 0.3,
+        name = "bullet", caliber = caliber or "medium",
+    }
+    if caliber == "light" then
+        p.woundMult, p.drainMult, p.sprayMult = 0.9, 0.85, 1.8
+        p.painBurst, p.painRamp = 0.6, 1.5
+        p.kickRate, p.kickSize, p.rollRate, p.rollEvery = 1.0, 1.0, 0.9, 2.2
+        p.flailTime = 0
+        p.bicycleGentle = true
+    elseif caliber == "heavy" then
+        p.woundMult, p.drainMult, p.sprayMult = 2.0, 1.6, 3.2
+        p.kickRate, p.kickSize, p.rollRate, p.rollEvery = 1.7, 1.6, 1.8, 1.6
+        p.flailTime = 4
+        p.tense = 0.35 -- the hit drives the body down
+        p.convulse = true
+    end
+    return p
+end
+
+local function GetProfile(class, bullet, snap, sevOverride, caliber)
     if bullet then
-        return {
-            stumbleTime = 0, instantFallChance = 1,
-            woundMult = 1.5, drainMult = 1.3, pulseDuty = 0.5, sprayMult = 3,
-            painBurst = 0.9, painPeak = 1.0, painRamp = 0.6,
-            kickRate = 1.3, kickSize = 2, holdGrip = 1, rollRate = 1.5, plantDamp = 0.8,
-            swim = false, flailTime = 3, tense = 0.55, rollEvery = 1.1,
-            hedgehogChance = 0.4, catchChance = 0.3, reachChance = 0.5,
-            name = "bullet",
-        }, 1
+        return BulletProfile(caliber), 1
     end
 
     local sev = sevOverride or WeaponSeverity(snap)
@@ -1938,6 +2304,91 @@ end
 
 -- limb velocities get set relative to the pelvis, whatever the camera does
 local curBase = Vector(0, 0, 0)
+
+function NX.FlatRand()
+    local a = math.Rand(0, math.pi * 2)
+    return Vector(math.cos(a), math.sin(a), 0) * math.Rand(0.4, 1)
+end
+
+-- Velocity governor, run every tick on the whole ragdoll. A body on the floor
+-- may thrash, but no part of it moves faster than a person can flail, and it
+-- never gets lifted off the floor by its own kicks. Falling stays natural
+-- (downward speed is never touched).
+function NX.Govern(st, rag, stumbling)
+    if not IsValid(rag) then return end
+    local air = st.air and not stumbling
+    local hcap = air and 420 or (stumbling and 210 or 250)
+    local upcap = air and 260 or (stumbling and 60 or 95)
+    local hcapSqr = hcap * hcap
+    for i = 0, rag:GetPhysicsObjectCount() - 1 do
+        local p = rag:GetPhysicsObjectNum(i)
+        if IsValid(p) then
+            local v = p:GetVelocity()
+            local h2 = v.x * v.x + v.y * v.y
+            local changed = false
+            if h2 > hcapSqr then
+                local k = hcap / math.sqrt(h2)
+                v.x, v.y = v.x * k, v.y * k
+                changed = true
+            end
+            if v.z > upcap then v.z = upcap changed = true end
+            if changed then p:SetVelocity(v) end
+            local av = p:GetAngleVelocity()
+            if av:LengthSqr() > 1400 * 1400 then
+                p:AddAngleVelocity(av:GetNormalized() * 1400 - av)
+            end
+        end
+    end
+end
+
+-- The neck cut topples the body into a real stumble (hg_stumble controller):
+-- the legs step under it, the player can steer a small cut a little, and the
+-- floor animations wait until the body is actually down.
+function NX.StartStumble(ply, st, rag, dur)
+    if not (hg.StartRagdollStumble and IsValid(rag)) then return false end
+    local dir = st.stumbleDir
+    if not dir then
+        local f = ply:GetAngles():Forward()
+        dir = Vector(f.x, f.y, 0)
+    end
+    local steer
+    if st.steerStumble then
+        steer = function()
+            if not IsValid(ply) or not ply:Alive() then return end
+            local fw = (ply:KeyDown(IN_FORWARD) and 1 or 0) - (ply:KeyDown(IN_BACK) and 1 or 0)
+            local sd = (ply:KeyDown(IN_MOVERIGHT) and 1 or 0) - (ply:KeyDown(IN_MOVELEFT) and 1 or 0)
+            if fw == 0 and sd == 0 then return end
+            local a = Angle(0, ply:EyeAngles().y, 0)
+            return a:Forward() * fw + a:Right() * sd
+        end
+    end
+    local ctrl = hg.StartRagdollStumble(rag, {
+        time = dur,
+        dir = dir,
+        speed = st.stumbleSpeed or 95,
+        steer = steer,
+        onEnd = function()
+            if IsValid(ply) and ply.ZC_Neck == st then NX.EndStumble(ply, st) end
+        end,
+    })
+    if not IsValid(ctrl) then return false end
+    st.stumblePending = true
+    st.stumbleRag = rag
+    st.stumbleRan = true
+    st.stumbleStartAt = CurTime()
+    return true
+end
+
+function NX.EndStumble(ply, st)
+    if not st.stumblePending then return end
+    st.stumblePending = nil
+    st.fallTime = CurTime() -- the floor fight starts now
+    -- the stumble already WAS the collapse: skip the slow-motion knee buckle
+    if st.stumbleRan then st.smallPanic = false end
+    if IsValid(st.stumbleRag) and hg.StopRagdollStumble then hg.StopRagdollStumble(st.stumbleRag) end
+    st.stumbleRag = nil
+    if st.postureDeath and not st.postureDeathStarted then st.postureDeathAt = CurTime() + 0.2 end
+end
 
 local function Pull(p, target, blend, gain, maxSpeed)
     local want = (target - p:GetPos()) * gain
@@ -2269,6 +2720,11 @@ end
 local function GentleDrop(ply, st)
     local wep = ply:GetActiveWeapon()
     if not IsValid(wep) then return end
+    -- bare hands are not a droppable item
+    local cls = wep:GetClass()
+    if cls == "weapon_hands_sh" or string.find(cls, "hands", 1, true) or string.find(cls, "fists", 1, true) then
+        return
+    end
     if wep.RemoveFake then pcall(wep.RemoveFake, wep) end
 
     local handPos, handVel
@@ -2361,6 +2817,12 @@ local function NeckFountain(ply, st, sev, bullet)
     for i = 1, math.floor(n) do
         Droplet(ply, org, w, carry + base * math.Rand(0.7, 1.5) + VectorRand() * base:Length() * 0.35)
     end
+    -- a small cloud of blood mist where the artery opens
+    local at = NeckPos(ent)
+    if at then
+        local water = bit.band(util.PointContents(at), CONTENTS_WATER) == CONTENTS_WATER
+        SendCloud(at, base, math.floor(8 + 8 * (sev or 0.5)), water)
+    end
 end
 
 -- heavy spurting during the first second, fading out
@@ -2432,6 +2894,8 @@ end
 -- (standing player -> fake ragdoll -> death ragdoll), see ZC_NeckVoice
 local function SendVoice(ply, path, level, pitch)
     if not IsValid(ply) then return end
+    -- an unconscious or dead victim makes no neck-slash sounds at all
+    if path and (not ply:Alive() or (ply.organism and ply.organism.otrub)) then return end
     net.Start("ZC_NeckVoice")
     net.WriteEntity(ply)
     net.WriteString(path or "")
@@ -2714,6 +3178,8 @@ net.Receive("ZC_NeckVoicePress", function(_, ply)
     if not IsValid(ply) then return end
     local st = ply.ZC_Neck
     if not st or not ply:Alive() then return end
+    -- out cold: no sound, no vomit
+    if st.out or (ply.organism and ply.organism.otrub) then return end
 
     local now = CurTime()
     if now < (st.nextVomit or 0) then return end
@@ -2727,22 +3193,8 @@ net.Receive("ZC_NeckVoicePress", function(_, ply)
     ply:ViewPunch(Angle(math.Rand(-3, 3), math.Rand(-3, 3), 0))
 end)
 
--- fallback: if the voice bind wasn't blocked (e.g. bind differs), trigger
--- vomit from the server side when a neck-slash victim starts talking
-hook.Add("PlayerStartVoice", "ZC_NeckVoiceStartVomit", function(ply)
-    if not IsValid(ply) then return end
-    local st = ply.ZC_Neck
-    if not st or not ply:Alive() then return end
-    local now = CurTime()
-    if now < (st.nextVomit or 0) then return end
-    st.nextVomit = now + CFG.VOMIT_COOLDOWN
-    DoVomit(ply)
-    Think(ply, "vomit", st.profile)
-    st.thoughtStage = "vomit"
-    st.lastStageThought = now
-    st.nextThought = now + math.Rand(CFG.THOUGHT_MIN, CFG.THOUGHT_MAX)
-    ply:ViewPunch(Angle(math.Rand(-3, 3), math.Rand(-3, 3), 0))
-end)
+-- (PlayerStartVoice only exists on the client: the client side catches a
+-- transmission that slipped past the bind and sends ZC_NeckVoicePress.)
 
 -- ===== net =====
 local function SendState(ply, active, blood, bpm, out, sev)
@@ -2855,6 +3307,7 @@ local function ClearPanic(ply, st)
     if SERVER and IsValid(ply) then
         ply:SetNWBool("ZC_NeckStagger", false)
         ply:SetNWVector("ZC_NeckStaggerVel", vector_origin)
+        ply:SetNWFloat("ZC_NeckSpeedMul", 1)
     end
     if st then st.panic = nil end
 end
@@ -2926,35 +3379,33 @@ local function PanicStand(ply, st, now, dt)
     local hd = Angle(0, p.heading, 0)
     local fwd, right = hd:Forward(), hd:Right()
 
-    if ply:OnGround() then
-        -- uneven steps: each one throws the body to the side, then the next
-        -- one catches it on the other side
-        if now >= (p.nextStep or 0) then
-            p.side = -p.side
-            local stepLen = math.Rand(0.38, 0.62) * (1 + buckle * 0.6)
-            p.nextStep = now + stepLen
-            p.stepStart = now
-            p.stepLen = stepLen
-            p.stepPower = math.Rand(0.7, 1.25)
-        end
-        local s = math.Clamp((now - (p.stepStart or now)) / (p.stepLen or 0.5), 0, 1)
-        -- a step lurches out fast and dies off
-        local surge = math.sin(s * math.pi) * (p.stepPower or 1)
-        local speed = (35 + 70 * surge) * k + 12
-        local dir = fwd * (0.75 + 0.25 * surge) + right * (p.side * 0.55 * surge)
-        dir:Normalize()
-        st.stumbleDir = dir
-        local v = ply:GetVelocity()
-        SetPlyVel(ply, Vector(dir.x * speed, dir.y * speed, v.z))
-        -- The same walk goes into the player's move command on both server
-        -- and client (StartCommand), so their own WASD cannot fight the
-        -- stagger and client prediction follows it instead of rubber-banding.
-        local want = Vector(math.Round(dir.x * speed), math.Round(dir.y * speed), 0)
-        if want ~= p.netVel then
-            p.netVel = want
-            ply:SetNWVector("ZC_NeckStaggerVel", want)
-        end
+    -- The player keeps FULL control of their movement while standing (the
+    -- old forced lurch walked them around the map). Only the head sways and
+    -- the step rhythm is kept for that sway. The fall direction follows the
+    -- way they are actually moving, or the way they face when still.
+    if now >= (p.nextStep or 0) then
+        p.side = -p.side
+        local stepLen = math.Rand(0.38, 0.62) * (1 + buckle * 0.6)
+        p.nextStep = now + stepLen
+        p.stepStart = now
+        p.stepLen = stepLen
     end
+    local mv = ply:GetVelocity()
+    mv.z = 0
+    if mv:LengthSqr() > 400 then
+        st.stumbleDir = mv:GetNormalized()
+    else
+        local f = ply:GetAngles():Forward()
+        f.z = 0
+        st.stumbleDir = f:LengthSqr() > 0.01 and f:GetNormalized() or fwd
+    end
+    -- legs going: they walk slower and slower (scaled, never driven)
+    local slow = math.Clamp(1 - 0.55 * u - 0.25 * buckle, 0.25, 1)
+    if p.lastSlow ~= slow and math.abs((p.lastSlow or 0) - slow) > 0.04 then
+        p.lastSlow = slow
+        ply:SetNWFloat("ZC_NeckSpeedMul", slow)
+    end
+    local _ = right -- (kept for the sway maths below)
 
     -- head: rolls with each step, sinks as the strength goes
     if now >= (p.nextView or 0) then
@@ -3147,9 +3598,23 @@ local function DoFall(ply, bullet, sev)
     end
     st.fallTime = nil -- set when the collapse finally starts
     st.wasOnGround = ply:OnGround()
+    -- direction for the stumble, before the panic state is cleared
+    if not st.stumbleDir then
+        local mv = ply:GetVelocity()
+        mv.z = 0
+        if mv:LengthSqr() > 400 then
+            st.stumbleDir = mv:GetNormalized()
+        else
+            local f = ply:GetAngles():Forward()
+            st.stumbleDir = Vector(f.x, f.y, 0):GetNormalized()
+        end
+    end
     ClearPanic(ply, st)
-    -- auto-vomit fallback: ensures vomit happens even if voice-bind detection fails
-    st.nextVomit = CurTime() + 2
+    -- the legs still carry the body a few steps once it goes limp (only from
+    -- standing on the ground; someone already down just keeps fighting)
+    st.stumblePending = ((st.rstumble or 0) > 0 and st.wasOnGround and not st.wasDowned
+        and ply:WaterLevel() < 2) or nil
+    if st.stumblePending then st.stumbleStartAt = CurTime() end
     -- already on the floor when cut: no standing panic and no slow collapse lift.
     -- The slow floor motion / rolls still apply, just without the fall.
     st.downedSmall = (not bullet and st.profile and st.profile.name == "small"
@@ -3196,7 +3661,19 @@ local function DoFall(ply, bullet, sev)
     -- small cut - the legs stay still / roll slowly.
     st.smallCalm = false
     st.crawl = false
+    -- (smallPedal hands the ragdoll to the player and lets go of the neck:
+    -- not used. Small cuts and light-calibre wounds get the gentle path:
+    -- weaker, slower bicycle kicking with the neck held, plus slow rolls.)
     st.smallPedal = false
+    if st.profile and st.profile.bicycleGentle then
+        st.legsActive = true
+        st.gentle = true
+    end
+    -- heavy calibre: convulsing on the floor, holding the neck
+    if bullet and st.profile and st.profile.convulse and not st.postureDeath then
+        ApplyPosture(st, "seizure")
+        st.seizureRolls = true
+    end
 
     -- ordinary cuts pick one committed posture for the whole floor sequence.
     -- Large cuts keep their existing behaviour and small cuts keep the slow
@@ -3231,41 +3708,18 @@ local function DoFall(ply, bullet, sev)
     end
     if not IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
     StopLaunch(ply, ply.FakeRagdoll)
-    local topple = st.wasOnGround and st.stumbleDir
+    -- (no topple shove any more: the stumble walks the body over, or it
+    -- simply drops where it stands)
     timer.Simple(0, function()
-        if IsValid(ply) then
-            StopLaunch(ply, ply.FakeRagdoll)
+        if not IsValid(ply) or ply.ZC_Neck ~= st then return end
+        StopLaunch(ply, ply.FakeRagdoll)
+        if st.stumblePending then
+            local rag = ply.FakeRagdoll
+            if not (IsValid(rag) and NX.StartStumble(ply, st, rag, st.rstumble)) then
+                NX.EndStumble(ply, st) -- could not stumble: straight to the floor
+            end
         end
     end)
-    -- A staggering victim topples the way they were stumbling instead of
-    -- dropping straight down: the upper body is tipped over the feet, the
-    -- pelvis follows a little. Small enough that it can never launch them.
-    if topple then
-        timer.Simple(0.05, function()
-            local rag = IsValid(ply) and ply.FakeRagdoll
-            if not IsValid(rag) then return end
-            local dir = Vector(topple.x, topple.y, 0)
-            if dir:LengthSqr() < 0.01 then return end
-            dir:Normalize()
-            local pushes = {
-                ["ValveBiped.Bip01_Head1"] = 120,
-                ["ValveBiped.Bip01_Spine2"] = 95,
-                ["ValveBiped.Bip01_Spine1"] = 70,
-                ["ValveBiped.Bip01_Pelvis"] = 30,
-                ["ValveBiped.Bip01_L_UpperArm"] = 80,
-                ["ValveBiped.Bip01_R_UpperArm"] = 80,
-            }
-            for bone, sp in pairs(pushes) do
-                local b = rag:LookupBone(bone)
-                local pb = b and rag:TranslateBoneToPhysBone(b)
-                local p = pb and pb >= 0 and rag:GetPhysicsObjectNum(pb)
-                if IsValid(p) then
-                    p:Wake()
-                    p:AddVelocity(dir * sp)
-                end
-            end
-        end)
-    end
     timer.Simple(0, function()
         if IsValid(ply) and ply.organism then
             ply:SetNetVar("arterialwounds", ply.organism.arterialwounds)
@@ -3311,7 +3765,8 @@ local function SetupBody(st, ply, rag, profile)
     if st.smallCalm and st.wasOnGround then st.noSupport = false end -- the collapse is a ground collapse
     st.air = false
 
-    if not st.fallTime then st.fallTime = CurTime() end -- the collapse starts now
+    -- the collapse starts now (a stumble sets it when the legs give out)
+    if not st.fallTime and not st.stumblePending then st.fallTime = CurTime() end
 
     -- bullets: shove the whole body down hard
     if profile.tense > 0 and st.wasOnGround then
@@ -3470,6 +3925,29 @@ local function SmallFloorControl(ply, st)
 end
 
 -- ===== tick: the whole body theatre =====
+-- Heavy-calibre neck shot that ends in the brain-injury posture: a moment
+-- after the body lands the limbs lock into decorticate/decerebrate posturing
+-- (the posture maker's own drive), the hands leave the neck, and death
+-- follows a few seconds later. Returns true while it owns the body.
+function NX.PostureDeathTick(ply, st, rag, now, id)
+    if not st.postureDeathStarted then
+        if now < (st.postureDeathAt or (st.fallTime + 0.35)) then return false end
+        st.postureDeathStarted = true
+        st.postureDieAt = now + math.Rand(2.5, 4.5)
+        local variant = math.random(2) == 1 and 2 or 3
+        local ok = hg.LockBrainPosture and hg.LockBrainPosture(rag, variant, 8)
+        if not ok then
+            -- posture system missing: just die quickly
+            st.postureDieAt = now + math.Rand(1.0, 2.0)
+        end
+        SetTorsoMass(st, 1)
+    end
+    if now >= st.postureDieAt then
+        Die(ply, st, id)
+    end
+    return true
+end
+
 local function Tick(ply)
     local id = "ZC_Neck_" .. (IsValid(ply) and ply:EntIndex() or 0)
     local st = IsValid(ply) and ply.ZC_Neck
@@ -3515,6 +3993,17 @@ local function Tick(ply)
         st.otrubSince = st.otrubSince or now
     else
         st.otrubSince = nil
+    end
+    -- passing out (or being knocked out by anything else) cuts every neck
+    -- sound that is still playing, once per knockout
+    if out or org.otrub then
+        if not st.soundsCut then
+            st.soundsCut = true
+            StopSlashSound(ply, st)
+            SendVoice(ply, nil)
+        end
+    else
+        st.soundsCut = nil
     end
 
     -- ===== pain: instant burst on the cut, faster ramp for bigger cuts =====
@@ -3602,36 +4091,28 @@ local function Tick(ply)
         st.musicOn = false
         SendMusic(ply, false)
     end
-
-    -- ===== auto-vomit fallback: ensures vomit happens even if voice-bind
-    -- detection fails. Fires on a cooldown so the player vomits periodically
-    -- while down (also triggered by voice press via net message). =====
-    if not out and now >= (st.nextVomit or 0) and (st.fallen or st.out) then
-        st.nextVomit = now + CFG.VOMIT_COOLDOWN
-        DoVomit(ply)
-        Think(ply, "vomit", st.profile)
-        st.thoughtStage = "vomit"
-        st.lastStageThought = now
-        st.nextThought = now + math.Rand(CFG.THOUGHT_MIN, CFG.THOUGHT_MAX)
-        ply:ViewPunch(Angle(math.Rand(-3, 3), math.Rand(-3, 3), 0))
+    -- fractured: going under also cuts the scream and every gasp / gurgle
+    -- coming from the body (they used to play on while unconscious)
+    if out and not st.outSilenced then
+        st.outSilenced = true
+        StopSlashSound(ply, st, 0)
+        SendVoice(ply, nil)
+        -- the carotid agonal gasp (sv_organs); vomit plays through SendVoice
+        for _, e in ipairs({ ent, ply, ply.FakeRagdoll }) do
+            if IsValid(e) then e:StopSound("agonal/agonal.mp3") end
+        end
     end
+    if not out then st.outSilenced = nil end
 
-    -- ===== weapon drop: only AFTER collapsing, never while standing =====
+    -- (Vomiting happens ONLY when the victim tries to use voice chat: see
+    -- net.Receive("ZC_NeckVoicePress"). There is no automatic vomit.)
+
+    -- ===== weapon drop (self-inflicted cuts only: anyone else lost the
+    -- weapon at the moment of the cut, see ZC_NeckSlash) =====
     if not st.dropped and st.dropDelay and st.fallTime and not out
         and now >= st.fallTime + st.dropDelay then
         st.dropped = true
         GentleDrop(ply, st)
-    end
-
-    -- ===== voice: trying to talk makes them vomit blood =====
-    if CFG.VOMIT_ON_VOICE and not out and st.talkedAt and now - st.talkedAt < 0.4
-        and now >= (st.nextVomit or 0) and elapsed > 0.3 then
-        st.nextVomit = now + CFG.VOMIT_COOLDOWN
-        DoVomit(ply)
-        Think(ply, "vomit")
-        st.thoughtStage = "vomit"
-        st.lastStageThought = now
-        st.nextThought = now + math.Rand(CFG.THOUGHT_MIN, CFG.THOUGHT_MAX)
     end
 
     -- ===== fingers, screen state =====
@@ -3692,7 +4173,28 @@ local function Tick(ply)
         return
     end
 
+    -- ===== stumble: the legs carry the body a few more steps (stumble
+    -- controller), both hands clamped on the throat. The floor theatre only
+    -- starts once the stumble has ended (st.fallTime is set then). =====
+    if st.stumblePending then
+        if not IsValid(rag.hgStumble) and now > (st.stumbleStartAt or now) + 0.2 then
+            NX.EndStumble(ply, st)
+        else
+            curBase = st.pelvis:GetVelocity()
+            local g = math.Clamp((org.blood - 2000) / 3000, 0.4, 1) * (profile.holdGrip or 1)
+            HoldNeck(st, g, { 1, st.oneHand and 0 or 1 })
+            NX.Govern(st, rag, true)
+            return
+        end
+    end
+
+    -- no part of the body may ever reach launch speed, whatever force
+    -- pushed it (feedback between limbs, a kick against the floor...)
+    NX.Govern(st, rag, false)
+    if st.postureDeath and st.fallTime and NX.PostureDeathTick(ply, st, rag, now, id) then return end
     curBase = st.pelvis:GetVelocity()
+    if curBase:LengthSqr() > 160 * 160 then curBase = curBase:GetNormalized() * 160 end
+    if curBase.z > 40 then curBase.z = 40 end
 
     -- in the air? (hysteresis)
     st.air = not GroundBelow(rag, ply, st.pelvis:GetPos(), st.air and CFG.AIR_EXIT or CFG.AIR_ENTER)
@@ -4107,11 +4609,24 @@ local function Tick(ply)
         if now >= (st.nextSeizureJolt or 0) then
             st.nextSeizureJolt = now + math.Rand(0.05, 0.14)
             local k = 14 * sk
-            if IsValid(st.spine) then st.spine:AddVelocity(VectorRand() * k) end
-            if IsValid(st.pelvis) then st.pelvis:AddVelocity(VectorRand() * k * 0.7) end
-            if IsValid(st.head) then st.head:AddVelocity(VectorRand() * k * 0.8) end
-            for i = 1, 2 do
-                if IsValid(st.hands[i]) then st.hands[i]:AddVelocity(VectorRand() * k) end
+            if IsValid(st.spine) then st.spine:AddVelocity(NX.FlatRand() * k) end
+            if IsValid(st.pelvis) then st.pelvis:AddVelocity(NX.FlatRand() * k * 0.7) end
+            if IsValid(st.head) then st.head:AddVelocity(NX.FlatRand() * k * 0.8) end
+        end
+        -- heavy neck shot: violent rolls between the convulsions
+        local rolling = now < (st.rollFreeUntil or 0)
+        if st.seizureRolls and profile.rollEvery and not st.air and now >= (st.nextRoll or 0) then
+            st.nextRoll = now + math.Rand(profile.rollEvery * 0.7, profile.rollEvery * 1.3)
+            st.rollSign = -(st.rollSign or 1)
+            st.rollFreeUntil = now + 0.6
+            RollOver(st, up, fwd, 0.7 * strength, st.rollSign)
+            rolling = true
+        end
+        -- the convulsions shake the body in place: it must not skate away
+        if not rolling and not st.air then
+            for _, p in ipairs({ st.spine, st.pelvis }) do
+                local v = p:GetVelocity()
+                p:SetVelocity(Vector(v.x * Damp(0.75), v.y * Damp(0.75), math.min(v.z, CFG.MAX_UP_SPEED)))
             end
         end
         return
@@ -4177,10 +4692,11 @@ local function Tick(ply)
         -- violent jolts through the whole body while the legs pump
         if profile.bicycle and now >= (st.nextJolt or 0) then
             st.nextJolt = now + math.Rand(0.12, 0.3)
-            local k = 25 + 30 * violence
-            st.spine:AddVelocity(VectorRand() * k)
-            st.pelvis:AddVelocity(VectorRand() * k * 0.6)
-            for i = 1, 2 do st.hands[i]:AddVelocity(VectorRand() * k) end
+            -- flat jolts only (random vertical kicks lifted the whole body off
+            -- the floor); the hands stay on the throat, the legs do the work
+            local k = 12 + 14 * violence
+            st.spine:AddVelocity(NX.FlatRand() * k)
+            st.pelvis:AddVelocity(NX.FlatRand() * k * 0.6)
         end
 
         local chest = LerpVector(0.7, pelvisPos, st.spine:GetPos())
@@ -4654,7 +5170,6 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     -- suicide is sticky: the watch can fire a moment after ZCity clears the
     -- flag, and the severity profile must never steal the suicide thought set
     local suicide = (hit and hit.suicide) or IsSuicideCut(ply, hit)
-        or (ply.suiciding and true or false)
     local class = weaponClass or HitClass(ply, hit)
     local hammer = IsHammerClass(class)
 
@@ -4671,7 +5186,9 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     end
 
     local snap = hit and hit.snap
-    local profile, sev = GetProfile(weaponClass, bullet, snap, sevOverride)
+    local caliber = bullet and ((isstring(sevOverride) and sevOverride) or (hit and hit.caliber) or "medium") or nil
+    if isstring(sevOverride) then sevOverride = nil end
+    local profile, sev = GetProfile(weaponClass, bullet, snap, sevOverride, caliber)
 
     -- Direct test/context calls have no ZCity wound yet.
     if not ArteryCut(org) then
@@ -4783,8 +5300,50 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     end)
 
     st.isBullet = bullet == true
+    st.caliber = caliber
     -- the neck cut's own stagger replaces a knockdown stagger in progress
     if hg.ClearKnockdownStagger then hg.ClearKnockdownStagger(ply) end
+
+    -- Anyone cut by someone else lets go of their weapon at once: both hands
+    -- go to the throat. (A self-cut keeps the weapon until after the fall.)
+    ply:SetNWBool("ZC_NeckActive", true)
+    if not st.suicide then
+        st.dropDelay = nil
+        st.dropped = true
+        if not IsValid(ply.FakeRagdoll) then GentleDrop(ply, st) end
+        ply:SetNWBool("ZC_NeckBoth", true)
+    end
+
+    -- Ragdoll stumble once the legs go (the stumble controller): its length
+    -- by weapon size / calibre. Heavy calibre has none: the body drops.
+    local name = profile.name
+    if bullet then
+        if caliber == "light" then
+            st.rstumble = math.Rand(CFG.RSTUMBLE_LIGHTCAL_MIN, CFG.RSTUMBLE_LIGHTCAL_MAX)
+            st.stumbleSpeed = 85
+        elseif caliber == "medium" then
+            st.rstumble = math.Rand(CFG.RSTUMBLE_MEDCAL_MIN, CFG.RSTUMBLE_MEDCAL_MAX)
+            st.stumbleSpeed = 110
+        else
+            st.rstumble = 0
+            -- the posturing death: a heavy round through the neck often
+            -- ends in the brain-injury posture and death within seconds
+            st.postureDeath = math.random() < CFG.HEAVY_POSTURE_DEATH
+        end
+        st.oneHand = caliber == "heavy" and math.random(2) == 1
+    elseif name == "small" then
+        st.rstumble = math.Rand(CFG.RSTUMBLE_SMALL_MIN, CFG.RSTUMBLE_SMALL_MAX)
+        st.steerStumble = true
+        st.stumbleSpeed = 80
+    elseif name == "large" then
+        st.rstumble = math.Rand(CFG.RSTUMBLE_LARGE_MIN, CFG.RSTUMBLE_LARGE_MAX)
+        st.stumbleSpeed = 120
+    else
+        st.rstumble = math.Rand(CFG.RSTUMBLE_NORMAL_MIN, CFG.RSTUMBLE_NORMAL_MAX)
+        st.stumbleSpeed = 100
+    end
+    -- a self-inflicted cut keeps the weapon in one hand: only one hand holds
+    if st.suicide then st.oneHand = true end
     -- Everyone cut while on their feet staggers first (PanicStand): they stay
     -- a real, animated player whose steps lurch, drift and turn, a hand at
     -- the throat, until the legs go and the body topples the way it was
@@ -4795,7 +5354,8 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
         and ply:WaterLevel() < 2
     if standing and not pocketStand then
         if bullet then
-            st.stumbleWanted = math.Rand(CFG.STUMBLE_BULLET_MIN, CFG.STUMBLE_BULLET_MAX)
+            -- shot through the neck: straight into the stumble / collapse
+            st.stumbleWanted = 0
         elseif profile.name == "large" then
             st.stumbleWanted = math.Rand(CFG.STUMBLE_LARGE_MIN, CFG.STUMBLE_LARGE_MAX)
         else
@@ -4827,7 +5387,12 @@ local function VictimOf(ent)
     if ent:IsRagdoll() then
         local p = ent.ply
         if not IsValid(p) then p = ent:GetNWEntity("ply") end
-        if IsValid(p) and p:IsPlayer() then return p end
+        -- only the player's CURRENT body: an old corpse keeps .ply after
+        -- respawn, and hits on it used to count as hits on the living player
+        if IsValid(p) and p:IsPlayer() and (p.FakeRagdoll == ent
+            or (not p:Alive() and p:GetNWEntity("RagdollDeath") == ent)) then
+            return p
+        end
     end
 end
 
@@ -4852,7 +5417,13 @@ local function RecordHit(victim, dmg, headGroup)
     local bullet = dmg:IsBulletDamage() or bit.band(dmg:GetDamageType(), bit.bor(DMG_BULLET, DMG_BUCKSHOT)) ~= 0
     -- ZCity's self-inflicted cut runs the HomigradDamage hook with no attacker
     -- set, so trust the victim's suiciding flag as well as a matching attacker.
-    local suicide = (IsValid(victim) and victim.suiciding and true)
+    -- (someone ELSE cutting you while your weapon is at your throat is not
+    -- a suicide; the suicide flag only counts for a hit with no other attacker,
+    -- from a weapon that really allows a self-cut)
+    local otherAttacker = IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim
+    local ownWep = IsValid(victim) and victim.GetActiveWeapon and victim:GetActiveWeapon()
+    local suicide = (IsValid(victim) and victim.suiciding and not otherAttacker
+            and IsValid(ownWep) and WeaponCanSuicide(ownWep) and true)
         or (IsValid(attacker) and attacker == victim)
         or false
 
@@ -4867,15 +5438,38 @@ local function RecordHit(victim, dmg, headGroup)
 
     -- melee hit near the neck? the artery dice listens for this
     local melee = snap and snap.melee and not bullet
+    -- The hit must land ON the neck (collar to jaw). HITGROUP_HEAD alone is
+    -- not enough: ZCity reports torso/upper-chest slashes with it, which is
+    -- what made chest stabs cut throats. A self-cut always counts.
     local neck = false
-    if melee then
-        if headGroup then
-            neck = true
-        elseif dmg.GetDamagePosition then
-            local pos = dmg:GetDamagePosition()
-            if pos then
-                neck = pos:DistToSqr(NeckPos(Ent(victim))) < (CFG.NECK_HIT_DIST * CFG.NECK_HIT_DIST)
-            end
+    local pos = dmg.GetDamagePosition and dmg:GetDamagePosition() or nil
+    if suicide and melee then
+        neck = true
+    elseif pos then
+        neck = hg.IsNeckHit(Ent(victim), pos)
+    end
+    -- the same hit arrives through two hooks: keep a neck verdict from the first
+    if not neck and old and old.neck and CurTime() - (old.time or 0) < 0.05 then
+        neck = true
+    end
+
+    -- calibre, for bullet neck hits: the biggest damage number seen for this
+    -- hit (EntityTakeDamage and HomigradDamage both report it) plus the ammo
+    local amount = dmg:GetDamage()
+    local caliber
+    if bullet then
+        if old and old.bullet and CurTime() - (old.time or 0) < 0.05 then
+            amount = math.max(amount, old.amount or 0)
+        end
+        local ammo = string.lower(tostring(game.GetAmmoName(dmg:GetAmmoType() or -1) or ""))
+        if string.find(ammo, "22", 1, true) and not string.find(ammo, "223", 1, true) then
+            caliber = "light"
+        elseif amount <= CFG.CAL_LIGHT_DMG then
+            caliber = "light"
+        elseif amount >= CFG.CAL_HEAVY_DMG then
+            caliber = "heavy"
+        else
+            caliber = "medium"
         end
     end
 
@@ -4886,7 +5480,9 @@ local function RecordHit(victim, dmg, headGroup)
         suicide = suicide and true or false,
         melee = melee and true or false,
         time = CurTime(),
-        amount = dmg:GetDamage(),
+        amount = amount,
+        caliber = caliber,
+        neck = neck and true or false,
     }
 
     if melee and neck then
@@ -4926,6 +5522,13 @@ hook.Add("DoPlayerDeath", "ZC_NeckNoLaunchDeath", function(ply)
     end)
 end)
 
+-- dead: stop every neck sound at once (scream, gurgles, client voice)
+hook.Add("PlayerDeath", "ZC_NeckSoundsOnDeath", function(ply)
+    if not IsValid(ply) then return end
+    if ply.ZC_Neck then StopSlashSound(ply, ply.ZC_Neck) end
+    SendVoice(ply, nil)
+end)
+
 hook.Add("Should Fake Up", "ZC_NeckNoGetUp", function(ply)
     if CFG.LOCK_GET_UP and ply.ZC_Neck then return false end
 end)
@@ -4933,6 +5536,9 @@ end)
 local function ControlLost(ply)
     local st = ply.ZC_Neck
     if not st or not st.fallen then return false end
+    -- a small cut's stumble reads WASD to steer the stagger (the stumble
+    -- controller itself keeps the ragdoll from being driven by the keys)
+    if st.stumblePending and st.steerStumble then return false end
     -- Small neck cuts: one second of ragdoll control after landing. If the
     -- slow pedal was selected, torso/arm control stays.
     if SmallFloorControl(ply, st) then return false end
@@ -4983,22 +5589,19 @@ hook.Add("StartCommand", "ZC_NeckNoInput", function(ply, cmd)
         cmd:ClearMovement()
         cmd:ClearButtons()
     elseif ply:GetNWBool("ZC_NeckStagger", false) and ply:Alive() then
-        -- Standing stagger (PanicStand) owns the legs: the player can still
-        -- look around, but walks only where the stumble carries them.
-        local v = ply:GetNWVector("ZC_NeckStaggerVel", vector_origin)
-        local yaw = Angle(0, cmd:GetViewAngles().y, 0)
-        cmd:ClearMovement()
-        cmd:ClearButtons()
-        cmd:SetForwardMove(v:Dot(yaw:Forward()))
-        cmd:SetSideMove(v:Dot(yaw:Right()))
+        -- Standing with an open throat: the player walks wherever THEY want,
+        -- only weaker as the blood goes (the same scaling runs on the client
+        -- for prediction). No sprinting, no jumping.
+        NX.ScaleStandingMove(ply, cmd)
     end
 end)
 
--- victim can't TALK after the slice, but still hears everyone around them
+-- victim can't TALK after the slice, but still hears everyone around them.
+-- (This hook runs for every listener/talker pair whether anyone speaks or not,
+-- so it must not be used to detect talking.)
 hook.Add("PlayerCanHearPlayersVoice", "ZC_NeckVoice", function(listener, talker)
     local st = IsValid(talker) and talker.ZC_Neck
     if st and CFG.DISABLE_VOICE then
-        st.talkedAt = CurTime()
         return false, false
     end
 end)
@@ -5040,6 +5643,11 @@ local function Clear(ply)
         ResetStandingArm(ply)
     end
     ply:SetNWBool("ZC_NeckDown", false)
+    ply:SetNWBool("ZC_NeckActive", false)
+    ply:SetNWBool("ZC_NeckBoth", false)
+    if st and IsValid(st.stumbleRag) and hg.StopRagdollStumble then
+        hg.StopRagdollStumble(st.stumbleRag)
+    end
     ply.ZC_NeckRetry = nil
     ply.ZC_NeckRetryUntil = nil
     ply.ZC_NeckRetryLatch = nil
@@ -5101,7 +5709,7 @@ end)
 -- engine's head/gib damage path, and starting the full neck ragdoll on the
 -- same victim could hard-crash the engine. Melee, the context menu and the
 -- test commands still work; enable this if you want bullet auto-triggers.
-local allowBulletNeck = CreateConVar("hg_neckslash_bullets", "0", FCVAR_ARCHIVE,
+local allowBulletNeck = CreateConVar("hg_neckslash_bullets", "1", FCVAR_ARCHIVE,
     "Allow the neck-slash ragdoll effect to auto-trigger from bullet hits")
 
 if CFG.AUTO_TRIGGER then
@@ -5126,16 +5734,25 @@ end
 timer.Create("ZC_NeckHesitate", 0.1, 0, function()
     local now = CurTime()
     for _, ply in ipairs(player.GetAll()) do
+        -- Only while the weapon is actually held to the throat: the weapon
+        -- must allow suicide (its own pose plays), not be reloading, and the
+        -- suicide toggle must have stayed on for a moment (a press with a
+        -- weapon that can't do it is reset by the weapon base straight away).
         local atThroat = false
         if ply:Alive() and not ply.ZC_Neck and ply.suiciding then
             local wep = ply:GetActiveWeapon()
             local melee = IsValid(wep) and (wep.ismelee or wep.ismelee2
                 or wep.DamagePrimary ~= nil)
-            atThroat = (melee and WeaponCanSuicide(wep)) and true or false
-            if atThroat and now >= (ply.ZC_NextHesitate or 0) then
+            atThroat = (melee and IsValid(wep) and wep.CanSuicide == true and not wep.reload) and true or false
+        end
+        if atThroat then
+            ply.ZC_ThroatSince = ply.ZC_ThroatSince or now
+            if now - ply.ZC_ThroatSince >= 0.35 and now >= (ply.ZC_NextHesitate or 0) then
                 ply.ZC_NextHesitate = now + math.Rand(4, 7)
                 PickThought(ply, THOUGHTS.hesitate)
             end
+        else
+            ply.ZC_ThroatSince = nil
         end
     end
 end)
@@ -5169,7 +5786,19 @@ local function RunNeckTest(ply, args)
     local a = (args and args[1]) or nil
     local words = { small = 0.12, medium = 0.5, normal = 0.5, large = 0.9 }
     local sev = words[a] or tonumber(a)
-    ZC_NeckSlash(ply, (not sev) and a or nil, (a == "bullet") or nil, sev)
+    if a == "bullet" then
+        -- neckslash_test bullet [light|medium|heavy] [death]
+        local cal = args[2]
+        if cal ~= "light" and cal ~= "heavy" then cal = "medium" end
+        ply.ZC_LastHit = nil -- the test decides, not an old hit
+        ZC_NeckSlash(ply, nil, true, cal)
+        local st = ply.ZC_Neck
+        if st and cal == "heavy" and args[3] ~= nil then
+            st.postureDeath = (args[3] == "death")
+        end
+        return
+    end
+    ZC_NeckSlash(ply, (not sev) and a or nil, nil, sev)
 end
 
 local function RunNeckSuicide(ply)

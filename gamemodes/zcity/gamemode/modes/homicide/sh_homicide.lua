@@ -96,8 +96,26 @@ local TraitorSkillsetSubRoles = {
 	["brawler"] = "traitor_brawler",
 }
 
+-- fractured: "Randomise" in the loadout editor -> a fresh random loadout from
+-- the player's owned items each round (XP.RandomLoadout, homigrad/xp/sv_xp.lua)
+-- Otherwise the client's loadout is checked here too (the menu only checks it
+-- on the client): only owned / level-reached items, within the points limit,
+-- no clashing items, attachments only with their gun (XP.SanitizeForPlayer).
+local function MaybeRandomise(ply, roleId, loadout)
+	if loadout.random == true and XP and XP.RandomLoadout then
+		local ok, rolled = pcall(XP.RandomLoadout, ply, roleId)
+		if ok and istable(rolled) then return rolled end
+	end
+	if XP and XP.SanitizeForPlayer then
+		local ok, clean = pcall(XP.SanitizeForPlayer, ply, roleId, loadout)
+		if ok and istable(clean) then return clean end
+	end
+	return loadout
+end
+
 local function ApplyTraitorLoadout(ply)
 	local loadout = ParseLoadoutString(LoadoutStringFor(ply, "traitor", "hmcd_traitor_loadout"))
+	loadout = MaybeRandomise(ply, "traitor", loadout)
 	local weaponsEmpty = not istable(loadout.weapons) or #loadout.weapons == 0
 	if (not loadout.skillset and weaponsEmpty) or (loadout.skillset == "none" and weaponsEmpty) then loadout = LegacyTraitorLoadout end
 
@@ -170,6 +188,7 @@ end
 
 local function ApplyHeroLoadout(ply)
 	local loadout = ParseLoadoutString(LoadoutStringFor(ply, "hero", "hmcd_hero_loadout"))
+	loadout = MaybeRandomise(ply, "hero", loadout)
 	local weaponsList = istable(loadout.weapons) and loadout.weapons or {}
 	local selectedWeapon = "weapon_px4beretta"
 

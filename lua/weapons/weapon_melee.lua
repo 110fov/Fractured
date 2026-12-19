@@ -83,6 +83,25 @@ local HATCHET_THROW_ANIM = {
     weapon_hg_mug = true,
 }
 
+-- Thrown weapons that exist in ZCity main animate exactly as they do there:
+-- their own AnimList["attack2"] sequence (spears "Shove", hatchet
+-- "Attack_Quick", ...) and the slam gesture for other viewers only. Forcing
+-- "Attack_Quick" on a model that lacks it skipped the sequence entirely
+-- (arms frozen in idle), and the extra grenade gesture fought the TPIK arms;
+-- that is what broke the spear and axe throws.
+local MAIN_NATIVE_THROW = {
+    weapon_hatchet = true,
+    weapon_tomahawk = true,
+    weapon_hg_spear = true,
+    weapon_hg_spear_pro = true,
+    weapon_hg_spear_knife = true,
+    weapon_hg_bottle = true,
+    weapon_hg_glassshard = true,
+    weapon_hg_glassshard_taped = true,
+    weapon_brick = true,
+    weapon_hg_mug = true,
+}
+
 -- Knives that get the dedicated pull-out pose. Spears, hatchets and other
 -- melee weapons keep their existing pull handling.
 hg = hg or {}
@@ -1945,13 +1964,14 @@ function SWEP:SecondaryAttack(override, forceThrow)
         windup = math.max(windup, 0.35)
         self.hgThrowForceUntil = CurTime() + windup + attackWindow + 0.5
     end
-    self.hgThrowWindup = throwing and true or nil
+    local mainThrow = not forceThrow and MAIN_NATIVE_THROW[self:GetClass()] == true
+    self.hgThrowWindup = (throwing and not mainThrow) and true or nil
 
     self.HitEnts = nil
     self.FirstAttackTick = false
     self.AttackHitPlayed = false
     self.HitWorld = false
-    local throwForceSeq = hatchetThrowAnim and "Attack_Quick" or nil
+    local throwForceSeq = (hatchetThrowAnim and not mainThrow) and "Attack_Quick" or nil
     self:PlayAnim("attack2", (self.AnimTime2 or 0.6) / mul, false, nil, false, false, throwForceSeq)
     self.hgThrowWindup = nil
     self:SetAttackType(2)
@@ -1964,7 +1984,11 @@ function SWEP:SecondaryAttack(override, forceThrow)
     self.attackwait = (self.WaitTime2 or 0.5) / mul
 
     if CLIENT and ply.AnimRestartGesture then
-        if throwing then
+        if mainThrow then
+            if not self:IsLocal() then
+                ply:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
+            end
+        elseif throwing then
             ply:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_GRENADE, true)
         elseif hatchetThrowAnim or not self:IsLocal() then
             ply:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)

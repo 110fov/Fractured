@@ -88,11 +88,13 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 			if not organs[box[6]] then continue end
 			
 			local startpos = tracePos
-			-- the ray must go FORWARD from the current trace position along the
-			-- bullet direction. `dir * 100` alone is a point near the map origin,
-			-- which made the intersection ray point almost anywhere and register
-			-- hits on the wrong limbs (e.g. neck breaks from arm shots).
-			local endpos = tracePos + dir * 100
+			-- util.IntersectRayWithOBB takes (start, DELTA, ...): the second
+			-- argument is the ray relative to the start, exactly as stock Z-City
+			-- has it. An earlier "fix" passed tracePos + dir * 100 (a world
+			-- position), which aimed the ray from the wound towards a point that
+			-- depends on where on the map you stand, so a headshot could register
+			-- organ/bone hits in a leg or arm and amputate them.
+			local endpos = dir * 100
 
 			local hit_, normal_, frac_ = util_IntersectRayWithOBB(startpos, endpos, box[1], box[2], box[3], box[4])
 			

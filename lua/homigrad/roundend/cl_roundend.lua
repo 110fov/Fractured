@@ -1668,7 +1668,37 @@ local function SummaryLines(traitors)
 			end
 		end
 		return lines
-	end	if Fresh() and RE.isHmcd == false then
+	end
+	-- fractured: Hide and Seek has its own result (cl_hideandseek sets it)
+	local hns = hg.HNSResult
+	if hns and hns.time and CurTime() - hns.time < 60 then
+		local lines = {}
+		if hns.winner == 1 then
+			lines[1] = "THE HIDERS SURVIVED UNTIL THE END"
+		elseif hns.winner == 0 then
+			lines[1] = "THE SEEKERS FOUND EVERY HIDER"
+		else
+			lines[1] = "NOBODY MADE IT OUT"
+		end
+		if hns.mine ~= nil then lines[#lines + 1] = hns.mine and "YOUR TEAM WON" or "YOUR TEAM LOST" end
+		if Fresh() then
+			local alive = {}
+			for _, s in ipairs(RE.list or {}) do
+				if s.alive and IsValid(s.ply) and s.ply:Team() == 1 then alive[#alive + 1] = string.upper(s.name or NameOf(s.ply)) end
+			end
+			if #alive > 0 and #alive <= 3 then
+				lines[#lines + 1] = "STILL HIDDEN: " .. table.concat(alive, ", ")
+			elseif #alive > 3 then
+				lines[#lines + 1] = #alive .. " HIDERS STILL HIDDEN"
+			end
+			if RE.mvp and RE.mvp.kills > 0 then
+				lines[#lines + 1] = "MOST FOUND: " .. string.upper(RE.mvp.name or "") .. " (" .. RE.mvp.kills .. ")"
+			end
+			lines[#lines + 1] = "ROUND DURATION = " .. Duration(RE.duration)
+		end
+		return lines
+	end
+	if Fresh() and RE.isHmcd == false then
 		local lines = GenericLines()
 		lines[#lines + 1] = "ROUND DURATION = " .. Duration(RE.duration)
 		lines[#lines + 1] = "CASUALTIES = " .. (RE.casualties or 0)

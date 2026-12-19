@@ -81,6 +81,15 @@ end)
 
 timer.Create("HG_HighFallFlail", 0.12, 0, function()
 	local now = CurTime()
+	-- Fractured: homigrad/fake/sv_frantic_fall.lua does the falling flail now
+	local frantic = hg and hg.FranticFall
+	if frantic and frantic:GetBool() then
+		for rag in pairs(flails) do
+			if IsValid(rag) then rag.hgHighFall = nil end
+		end
+		flails = {}
+		return
+	end
 
 	for rag, untilTime in pairs(flails) do
 		if not IsValid(rag) or now > untilTime then

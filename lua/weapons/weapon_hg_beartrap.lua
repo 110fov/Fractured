@@ -76,6 +76,11 @@ function SWEP:PlaceSLAM(pos, ang, tr)
     if IsValid(tr.Entity) then
         -- infinite weld: the trap must stay staked to the ground while someone is caught
         constraint.Weld(ent, tr.Entity, 0, tr.PhysicsBone or 0, 0, true, true)
+    elseif tr.HitWorld then
+        -- On world ground IsValid(tr.Entity) is false, so the trap used to be a
+        -- loose prop the victim could drag away. Stake it: freeze it in place.
+        local phys = ent:GetPhysicsObject()
+        if IsValid(phys) then phys:EnableMotion(false) end
     end
     ent.owner = self:GetOwner()
     ent.poisoned2 = self.poisoned2

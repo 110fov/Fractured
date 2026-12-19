@@ -402,8 +402,15 @@ end
 
 SWEP.supportTPIK = true
 SWEP.ismelee = true
+-- ZCity main has this call commented out; the fork runs the hand IK (and a
+-- forced ply:SetupBones) from the camera every frame. Toggle for testing
+-- whether it is what hides the drop arm gesture in first person.
+local cvHandsCameraIK = CLIENT and CreateClientConVar("hg_hands_camera_ik", "1", true, false,
+	"1 = fork behaviour (hand IK from the camera), 0 = ZCity main behaviour", 0, 1)
 function SWEP:Camera(eyePos, eyeAng, view, vellen)
-	self:SetHandPos()
+	if not cvHandsCameraIK or cvHandsCameraIK:GetBool() then
+		self:SetHandPos()
+	end
 	self:DrawWorldModel()
     local owner = self:GetOwner()
 	if not IsValid(owner) then return end
@@ -1023,7 +1030,8 @@ function SWEP:SecondaryAttack()
 					timer.Simple(0,function()
 						local rag = hg.GetCurrentCharacter(tr.Entity)
 						if IsValid(rag) and rag ~= tr.Entity then
-							self:SetCarrying(rag, tr.PhysicsBone, tr.HitPos, Dist)
+							local gBone, gPos = hg.ResolveGrabBone(owner, rag, tr.HitPos)
+							self:SetCarrying(rag, gBone, gPos, Dist)
 						end
 					end)
 				end
@@ -1410,6 +1418,7 @@ function SWEP:StartChoke(rag)
 	if owner.organism and owner.organism.stamina and owner.organism.stamina[1] and owner.organism.stamina[1] < 90 then return end
 	local ragOwner = RagdollOwner(rag)
 	if not ragOwner or not ragOwner:IsPlayer() then return end
+	if ragOwner == owner then return end
 	if not ragOwner:Alive() then return end
 	if ragOwner.FakeRagdoll ~= rag
 		and (not ragOwner.GetNWEntity or ragOwner:GetNWEntity("FakeRagdoll") ~= rag) then
@@ -1424,6 +1433,15 @@ function SWEP:StartChoke(rag)
 		self:SetIsChoking(true)
 	end
 	self:SetFists(false)
+	-- faked attacker: let go of whatever the ragdoll hands were holding (Alt
+	-- alone already grabs with the right hand while faked), both hands choke
+	local arag = owner.FakeRagdoll
+	if IsValid(arag) then
+		for _, k in ipairs({"ConsLH", "ConsRH"}) do
+			if IsValid(arag[k]) then arag[k]:Remove() end
+			arag[k] = nil
+		end
+	end
 	rag.Strangler = owner
 	rag.StrangleLocked = true
 	rag.chokeReleased = nil
@@ -1431,6 +1449,43 @@ function SWEP:StartChoke(rag)
 		rag._oldCollisionGroup = rag:GetCollisionGroup()
 	end
 	rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+end
+
+-- Choking while both bodies are ragdolls: the attacker's ragdoll hands are
+-- pulled onto the victim's neck, one each side, and the victim's head is held
+-- between them (no farther than a neck's length from its spine, so the neck
+-- never stretches). Returns false when the bodies drift too far apart, which
+-- ends the choke.
+local FAKE_CHOKE_BREAK = 75 * 75
+
+function SWEP:ChokeHoldFaked(owner, arag, rag)
+	local rp = hg.realPhysNum
+	if not (rp and hg.ShadowControl) then return true end
+	local lh = arag:GetPhysicsObjectNum(rp(arag, 5))
+	local rh = arag:GetPhysicsObjectNum(rp(arag, 7))
+	local head = rag:GetPhysicsObjectNum(rp(rag, 10))
+	if not (IsValid(lh) and IsValid(rh) and IsValid(head)) then return true end
+
+	local mid = (lh:GetPos() + rh:GetPos()) * 0.5
+	local headPos = head:GetPos()
+	if mid:DistToSqr(headPos) > FAKE_CHOKE_BREAK then return false end
+
+	-- hands to the sides of the neck
+	local side = head:GetAngles():Right()
+	local neck = headPos - head:GetAngles():Forward() * 3
+	hg.ShadowControl(arag, 5, 0.15, nil, nil, nil, neck + side * 3, 700, 160)
+	hg.ShadowControl(arag, 7, 0.15, nil, nil, nil, neck - side * 3, 700, 160)
+
+	-- victim's head drawn to the hands, clamped to its neck length
+	local target = mid
+	local spine = rag:GetPhysicsObjectNum(rp(rag, 1))
+	if IsValid(spine) then
+		local anchor = spine:GetPos()
+		local diff = target - anchor
+		if diff:Length() > 10 then target = anchor + diff:GetNormalized() * 10 end
+	end
+	hg.ShadowControl(rag, 10, 0.2, nil, nil, nil, target, 500, 160)
+	return true
 end
 
 function SWEP:StopChoke()
@@ -1584,7 +1639,13 @@ function SWEP:Think()
 
 					local lb = owner:LookupBone("ValveBiped.Bip01_L_Hand")
 					local rb = owner:LookupBone("ValveBiped.Bip01_R_Hand")
-					if lb and rb then
+					if IsValid(owner.FakeRagdoll) then
+						-- faked attacker: the hidden player's hands mean nothing
+						if not self:ChokeHoldFaked(owner, owner.FakeRagdoll, rag) then
+							self:StopChoke()
+							return
+						end
+					elseif lb and rb then
 						local lm = owner:GetBoneMatrix(lb)
 						local rm = owner:GetBoneMatrix(rb)
 						if lm and rm then
@@ -1614,9 +1675,14 @@ function SWEP:Think()
 
 							hg.ShadowControl(rag, 10, 0.2, nil, nil, nil, targetPos, 800, 200)
 
-							local spinePos = targetPos - fwd * 8
-							hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, spinePos, 500, 120)
-							hg.ShadowControl(rag, 2, 0.2, nil, nil, nil, spinePos, 500, 120)
+							-- Only ONE spine bone is held, below and in front of
+							-- the head. Pinning Spine1 and Spine2 to the same point
+							-- made the two bones fight, and the body twisted and spun.
+							local flatFwd = Vector(fwd.x, fwd.y, 0)
+							if flatFwd:LengthSqr() < 0.01 then flatFwd = owner:GetAngles():Forward() end
+							flatFwd:Normalize()
+							local spinePos = targetPos - flatFwd * 4 - vector_up * 9
+							hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, spinePos, 420, 140)
 
 							-- The victim's hands are driven by the choke-struggle
 							-- overlay (pedalling + frantic neck prying), so the choke
@@ -1695,7 +1761,10 @@ function SWEP:HandleAltUse(owner)
 
 	local start = select(1, hg.eye(owner))
 	local dir = owner:GetAimVector()
-	local tr = util.QuickTrace(start, dir * self.ReachDistance, {owner})
+	-- faked: the eye is inside our own ragdoll's head, so skip that body too
+	-- (otherwise the trace hits ourselves and choking while faked never works)
+	local filter = IsValid(owner.FakeRagdoll) and {owner, owner.FakeRagdoll} or {owner}
+	local tr = util.QuickTrace(start, dir * self.ReachDistance, filter)
 	local ent = tr.Entity
 	if not IsValid(ent) or ent == owner then return end
 
@@ -2417,6 +2486,36 @@ function hg.RemoveCarryEnt2(ent)
 	end
 
 	ent:RemoveCallOnRemove("removenasral")
+end
+
+-- Grabbing a standing player: the trace hit the PLAYER, so tr.PhysicsBone is
+-- the player's hitbox index, not a bone of the ragdoll that replaces them a
+-- tick later; reused on the ragdoll it usually named an arm or leg. Resolve
+-- the grab on the ragdoll itself: the part the grabber is looking at, else the
+-- ragdoll bone nearest the original hit point.
+function hg.ResolveGrabBone(ply, rag, hitPos)
+	if not IsValid(rag) then return 0, hitPos end
+	if IsValid(ply) then
+		local eye = select(1, hg.eye(ply))
+		local t = util.TraceLine({
+			start = eye,
+			endpos = eye + ply:GetAimVector() * 120,
+			filter = { ply, hg.GetCurrentCharacter(ply) },
+			mask = MASK_SHOT,
+		})
+		if t.Entity == rag and t.PhysicsBone and IsValid(rag:GetPhysicsObjectNum(t.PhysicsBone)) then
+			return t.PhysicsBone, t.HitPos
+		end
+	end
+	local best, bestD = 0, math.huge
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		local p = rag:GetPhysicsObjectNum(i)
+		if IsValid(p) then
+			local d = p:GetPos():DistToSqr(hitPos)
+			if d < bestD then best, bestD = i, d end
+		end
+	end
+	return best, hitPos
 end
 
 function hg.SetCarryEnt2(ply, ent, bone, mass, carrypos, targetpos, targetang, dist)

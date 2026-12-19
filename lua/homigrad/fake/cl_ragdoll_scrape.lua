@@ -81,7 +81,8 @@ end
 
 local function isPlaying(chan)
 	if not chan then return false end
-	local ok, playing = pcall(function() return chan:IsPlaying() end)
+	-- IGModAudioChannel has no IsPlaying (that call always failed): use GetState
+	local ok, playing = pcall(function() return IsValid(chan) and chan:GetState() == GMOD_CHANNEL_PLAYING end)
 	return ok and playing
 end
 
@@ -94,9 +95,15 @@ local function updateChannel(chan, pos, volume, pitch)
 	pcall(function() chan:SetPlaybackRate(pitch / 100) end)
 end
 
+-- Fractured: the server scrape loop (sv_scrape.lua, sound/fractured/
+-- scrapeloop.mp3) covers every ragdoll now. When that file is installed this
+-- client loop stands down, so faked players don't get two scrape sounds.
+local serverLoopFile = file.Exists("sound/fractured/scrapeloop.mp3", "GAME")
+local pending = {}
+
 hook.Add("Think", "HG_FakeRagdollScrapeLoop", function()
 	local enabled = GetConVar("hg_fallsounds_enabled")
-	if enabled and not enabled:GetBool() then
+	if serverLoopFile or (enabled and not enabled:GetBool()) then
 		for id in pairs(channels) do stopChannel(id) end
 		return
 	end
@@ -167,7 +174,7 @@ hook.Add("Think", "HG_FakeRagdollScrapeLoop", function()
 			chan = nil
 		end
 
-		if not isPlaying(chan) and (retryAt[id] or 0) <= now then
+		if not isPlaying(chan) and not pending[id] and (retryAt[id] or 0) <= now then
 			if not file.Exists("sound/" .. path, "GAME") then
 				-- A client that does not have the sound pack should stay
 				-- silent instead of spamming failed sound loads.
@@ -176,19 +183,30 @@ hook.Add("Think", "HG_FakeRagdollScrapeLoop", function()
 				chan = nil
 				retryAt[id] = now + 2
 			else
-				local ok, newChan = pcall(sound.Play, path, pos, 60, pitch, volume)
-				if ok and newChan then
+				-- Fractured fix: sound.Play returns nothing, so the old code
+				-- never got a channel back, re-fired a looping wav every 2 s
+				-- and could never stop any of them. PlayFile gives a real,
+				-- stoppable IGModAudioChannel.
+				pending[id] = true
+				retryAt[id] = now + 2
+				sound.PlayFile("sound/" .. path, "3d noplay", function(newChan)
+					pending[id] = nil
+					if not IsValid(newChan) then return end
+					if not IsValid(rag) or not rag:GetNWBool("HG_PlayerScrape", false) or channels[id] then
+						newChan:Stop()
+						return
+					end
+					newChan:SetPos(pos)
+					newChan:Set3DFadeDistance(150, 1200)
+					newChan:SetVolume(volume)
+					newChan:SetPlaybackRate(pitch / 100)
+					newChan:EnableLooping(true)
+					newChan:Play()
 					channels[id] = newChan
 					owners[id] = rag
-					startedAt[id] = now
-					chan = newChan
+					startedAt[id] = CurTime()
 					retryAt[id] = nil
-				else
-					channels[id] = nil
-					owners[id] = nil
-					chan = nil
-					retryAt[id] = now + 2
-				end
+				end)
 			end
 		end
 

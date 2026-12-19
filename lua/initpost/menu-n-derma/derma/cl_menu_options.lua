@@ -91,7 +91,7 @@ if not game.IsDedicated() then
 	hg.settings:AddOpt("Server-side settings","hg_legacycam", "Legacy camera")
 	hg.settings:AddOpt("Server-side settings","hg_ragdollcombat", "Ragdoll combat mode")
 	hg.settings:AddOpt("Server-side settings","hg_movement_stamina_debuff", "Movement stamina debuff")
-	hg.settings:AddOpt("Server-side settings","hg_furcity", "Furcity")
+	hg.settings:AddOpt("Server-side settings","hg_furcity", "Furcity for everyone (players can also turn it on for themselves under UI)")
 	hg.settings:AddOpt("Server-side settings","hg_appearance_access_for_all", "Appearance full access for all", nil, nil, "bool")
 	hg.settings:AddOpt("Server-side settings","hg_healanims", "Heal & food animations")
 	hg.settings:AddOpt("Server-side settings","hg_aimtoshoot", "Toggle DarkRP-like shooting system (aim to shoot): 0 - disabled; 1 - hipfire only; 2 - aiming only", nil, nil, "int")

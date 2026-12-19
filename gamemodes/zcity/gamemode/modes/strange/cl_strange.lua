@@ -143,7 +143,7 @@ end
 function MODE:HUDPaint()
     if StrangeStart and CurTime() <= StrangeStart + 5 then
         local fade = math.Clamp(StrangeStart + 5 - CurTime(), 0, 1)
-        draw.SimpleText("Strange", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, Color(255, 255, 255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText("Homicide", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, Color(255, 255, 255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         return
     end
 end

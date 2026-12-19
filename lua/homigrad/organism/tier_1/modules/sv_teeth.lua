@@ -14,66 +14,267 @@ if SERVER then
         end
         org.teeth_broken = 0
         org.nextTeethPain = nil
+        org.nextTeethThought = nil
+        org.nextTeethAmbient = nil
+    end
+
+    ---------------------------------------------------------------------------
+    -- Broken-teeth thoughts: one right after teeth come out (by how many, and
+    -- how many are gone in total) and an occasional one while they're missing.
+    ---------------------------------------------------------------------------
+    local THOUGHT_GAP = 8          -- min seconds between two "just lost" thoughts
+    local AMBIENT_MIN, AMBIENT_MAX = 70, 140
+
+    local lostOne = {
+        "I think I just lost a tooth...",
+        "Something hard in my mouth... that's a tooth.",
+        "Spat out a tooth. Great.",
+    }
+    local lostSome = {
+        "My teeth... a few of them are gone.",
+        "I can feel the gaps where my teeth were.",
+        "Teeth. On the floor. Mine.",
+    }
+    local lostMany = {
+        "Half my teeth are gone...",
+        "My mouth is full of blood and broken teeth...",
+        "I can't feel my front teeth anymore.",
+    }
+    local ambientFew = {
+        "My tongue keeps finding the gap.",
+        "That missing tooth throbs.",
+    }
+    local ambientMany = {
+        "Every breath whistles through the gaps.",
+        "My gums won't stop aching.",
+        "I'm going to be eating soup for a while.",
+    }
+
+    local function CanThink(org)
+        local ply = org and org.owner
+        return IsValid(ply) and ply:IsPlayer() and ply:Alive() and org.alive and not org.otrub and ply.Notify
+    end
+
+    local function Pick(t) return t[math.random(#t)] end
+
+    local function LostThought(org, n)
+        local now = CurTime()
+        if (org.nextTeethThought or 0) > now then return end
+        org.nextTeethThought = now + THOUGHT_GAP
+        -- push the ambient ones back so they don't stack on top
+        org.nextTeethAmbient = now + math.Rand(AMBIENT_MIN, AMBIENT_MAX)
+        local total = org.teeth_broken or n
+        local list = (total >= 12 or n >= 4) and lostMany or (n >= 2 and lostSome or lostOne)
+        local msg = Pick(list)
+        timer.Simple(math.Rand(0.9, 1.6), function()
+            if CanThink(org) then org.owner:Notify(msg, 5, "teeth_lost", 0) end
+        end)
     end
 
     -- tick: periodic pain based on broken teeth
     module[2] = function(owner, org, timeValue)
-        -- short human note: no teeth pain when dead
+        -- no teeth pain when dead
         if not org.alive or (owner:IsPlayer() and not owner:Alive()) then
             org.nextTeethPain = nil
             return
         end
 
         local broken = org.teeth_broken or 0
-        -- short human note: stop pulses after heal
+        -- stop pulses after heal
         if broken <= 0 then
             org.nextTeethPain = nil
+            org.nextTeethAmbient = nil
             return
         end
 
-        if broken > 0 then
-            if not org.nextTeethPain or org.nextTeethPain <= CurTime() then
-                -- short human note: random 2–5s pulse
-                org.nextTeethPain = CurTime() + math.Rand(2, 5)
-                org.painadd = org.painadd + math.min(0.6 * broken, 6)
+        if CanThink(org) then
+            local now = CurTime()
+            if not org.nextTeethAmbient then
+                org.nextTeethAmbient = now + math.Rand(AMBIENT_MIN, AMBIENT_MAX)
+            elseif org.nextTeethAmbient <= now then
+                org.nextTeethAmbient = now + math.Rand(AMBIENT_MIN, AMBIENT_MAX)
+                org.owner:Notify(Pick(broken >= 6 and ambientMany or ambientFew), 4, "teeth_ambient", 0)
             end
+        end
+
+        if not org.nextTeethPain or org.nextTeethPain <= CurTime() then
+            -- random 2-5s pulse
+            org.nextTeethPain = CurTime() + math.Rand(2, 5)
+            org.painadd = org.painadd + math.min(0.6 * broken, 6)
         end
     end
 
-    -- called when jaw takes damage; breaks one tooth and adds slight bleeding
-    function hg.organism.TeethOnJawDamage(org, delta, dmgInfo, boneindex)
-        if (delta or 0) <= 0 then return end
+    ---------------------------------------------------------------------------
+    -- Knocked-out teeth: props that fly out of the mouth and despawn once they
+    -- have lain still for 15 seconds (fading out). A hard cap keeps a
+    -- brawl-heavy round from piling up props.
+    ---------------------------------------------------------------------------
+    local TOOTH_MODEL = "models/phobias/general/teeth.mdl"
+    local IDLE_DESPAWN = 15
+    local MAX_TEETH_PROPS = 60
+    local teethProps = {} -- { { ent = e, still = time or nil }, ... }
 
-        -- find first intact tooth and break it
-        local brokeIndex
+    local function RemoveTooth(rec)
+        local e = rec.ent
+        if not IsValid(e) then return end
+        e:SetRenderMode(RENDERMODE_TRANSCOLOR)
+        e:SetRenderFX(kRenderFxFadeSlow)
+        SafeRemoveEntityDelayed(e, 1.5)
+    end
+
+    timer.Create("HG_TeethDespawn", 1, 0, function()
+        if #teethProps == 0 then return end
+        local now = CurTime()
+        for i = #teethProps, 1, -1 do
+            local rec = teethProps[i]
+            local e = rec.ent
+            if not IsValid(e) then
+                table.remove(teethProps, i)
+            else
+                local phys = e:GetPhysicsObject()
+                local moving = IsValid(phys) and phys:IsMotionEnabled() and phys:GetVelocity():LengthSqr() > 16
+                if moving or e:IsPlayerHolding() then
+                    rec.still = nil
+                else
+                    rec.still = rec.still or now
+                    if now - rec.still >= IDLE_DESPAWN then
+                        RemoveTooth(rec)
+                        table.remove(teethProps, i)
+                    end
+                end
+            end
+        end
+    end)
+
+    -- the body the player's face is on right now
+    local function FaceBody(owner)
+        if not IsValid(owner) then return nil end
+        if not owner:IsPlayer() then return owner end
+        local ent = owner:GetNWEntity("RagdollDeath")
+        if not IsValid(ent) then ent = owner:GetNWEntity("FakeRagdoll") end
+        if not IsValid(ent) and IsValid(owner.FakeRagdoll) then ent = owner.FakeRagdoll end
+        if not IsValid(ent) then ent = owner end
+        return ent
+    end
+
+    -- mouth position + the direction the face looks
+    function hg.organism.MouthPos(body)
+        if not IsValid(body) then return nil end
+        local att = body:LookupAttachment("mouth")
+        if att and att > 0 then
+            local a = body:GetAttachment(att)
+            if a then return a.Pos, a.Ang:Forward() end
+        end
+        local eyes = body:LookupAttachment("eyes")
+        local head = body:LookupBone("ValveBiped.Bip01_Head1")
+        if eyes and eyes > 0 then
+            local a = body:GetAttachment(eyes)
+            if a then return a.Pos - a.Ang:Up() * 4.5, a.Ang:Forward() end
+        end
+        if head then
+            local pos, ang = body:GetBonePosition(head)
+            if pos then return pos + ang:Forward() * 4 + ang:Up() * -2, ang:Right() end
+        end
+    end
+
+    local function SpawnTooth(pos, ang, vel)
+        if #teethProps >= MAX_TEETH_PROPS then
+            RemoveTooth(teethProps[1])
+            table.remove(teethProps, 1)
+        end
+        local ok, e = pcall(function()
+            local ent = ents.Create("prop_physics")
+            if not IsValid(ent) then return nil end
+            ent:SetModel(TOOTH_MODEL)
+            ent.HGIsTooth = true -- blocks pickup / use (sv_bone hooks)
+            ent:SetPos(pos)
+            ent:SetAngles(ang)
+            ent:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+            ent:Spawn()
+            ent:Activate()
+            return ent
+        end)
+        if not ok or not IsValid(e) then return nil end
+        local phys = e:GetPhysicsObject()
+        if IsValid(phys) then
+            phys:Wake()
+            phys:SetVelocity(vel)
+            phys:AddAngleVelocity(VectorRand() * 600)
+        end
+        teethProps[#teethProps + 1] = { ent = e }
+        return e
+    end
+
+    -- Knock up to `count` teeth out of org's mouth. opts.dir: main throw
+    -- direction (default: out of the face), opts.speed. Returns how many came out.
+    function hg.organism.KnockTeeth(org, count, opts)
+        if not org or (count or 0) <= 0 then return 0 end
+        opts = opts or {}
         org.teeth_state = org.teeth_state or {}
+
+        local intact = {}
         for i = 1, 32 do
-            if (org.teeth_state[i] or 0) < 1 then
-                org.teeth_state[i] = 1
-                org.teeth_broken = (org.teeth_broken or 0) + 1
-                brokeIndex = i
-                break
-            end
+            if (org.teeth_state[i] or 0) < 1 then intact[#intact + 1] = i end
         end
-        if not brokeIndex then return end -- all teeth already broken
+        local n = math.min(count, #intact)
+        if n <= 0 then return 0 end
+        for _ = 1, n do
+            local k = math.random(#intact)
+            org.teeth_state[intact[k]] = 1
+            table.remove(intact, k)
+        end
+        org.teeth_broken = (org.teeth_broken or 0) + n
+        LostThought(org, n)
 
-        -- add very slight bleeding wound at jaw/head
         local owner = org.owner
-        if not IsValid(owner) then return end
-        local ent = IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
-        local physBone = boneindex
-        local bone
-        -- short human note: guard physBone type
-        if type(physBone) == "number" then
-            bone = ent:TranslatePhysBoneToBone(physBone)
-        elseif type(physBone) == "string" then
-            bone = ent:LookupBone(physBone)
-        end
-        bone = bone or ent:LookupBone("ValveBiped.Bip01_Head1") or 0
+        local body = FaceBody(owner)
+        if not IsValid(body) then return n end
+        local pos, face = hg.organism.MouthPos(body)
+        if not pos then return n end
 
-        -- tiny wound; will coagulate over time via blood module
-        -- short human note: skip bleeding if dead
-        if not org.alive or (owner:IsPlayer() and not owner:Alive()) then return end
-        hg.organism.AddWoundManual(owner, 0.02, Vector(0,0,0), Angle(0,0,0), bone, CurTime())
+        local dir = isvector(opts.dir) and opts.dir or face or vector_up
+        local speed = opts.speed or 90
+        for _ = 1, n do
+            local v = (dir * math.Rand(0.6, 1.2) + VectorRand() * 0.55 + Vector(0, 0, 0.35)) * speed
+            SpawnTooth(pos + VectorRand() * 1.5, AngleRand(), v)
+        end
+        body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 75, n > 2 and 170 or 200, 1, CHAN_AUTO)
+
+        -- the mouth bleeds, more with more teeth gone (coagulates via the blood module)
+        if org.alive and IsValid(owner) and (not owner:IsPlayer() or owner:Alive()) and hg.organism.AddWoundManual then
+            local bone = body:LookupBone("ValveBiped.Bip01_Head1") or 0
+            hg.organism.AddWoundManual(owner, math.min(0.02 * n, 0.14), Vector(0, 0, 0), Angle(0, 0, 0), bone, CurTime())
+        end
+        org.painadd = (org.painadd or 0) + 3 * n
+        return n
     end
+
+    -- called when the jaw takes damage (sv_bone input_list.jaw). Teeth come
+    -- out more easily than they used to, and a hard blunt hit can take
+    -- several at once.
+    function hg.organism.TeethOnJawDamage(org, delta, dmgInfo, boneindex)
+        if (delta or 0) <= 0 or not dmgInfo then return end
+        local club = dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_CRUSH)
+        local bullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
+        local chance = club and 2 or (bullet and 6 or 3) -- 1 in N
+        if math.random(chance) ~= 1 then return end
+
+        local count = 1
+        if club then
+            local hard = delta >= 0.3 or dmgInfo:GetDamage() >= 25
+            count = hard and math.random(2, 5) or math.random(1, 2)
+        end
+        local f = dmgInfo:GetDamageForce()
+        local dir = (isvector(f) and f:LengthSqr() > 1) and f:GetNormalized() or nil
+        hg.organism.KnockTeeth(org, count, { dir = dir })
+    end
+
+    -- teeth_test [count]  (admin / singleplayer): knock teeth out of yourself
+    concommand.Add("teeth_test", function(ply, _, args)
+        if not IsValid(ply) or (not game.SinglePlayer() and not ply:IsAdmin()) then return end
+        if not ply.organism then return end
+        ply.organism.nextTeethThought = nil
+        local n = hg.organism.KnockTeeth(ply.organism, math.Clamp(tonumber(args[1]) or 1, 1, 32))
+        ply:ChatPrint("teeth_test: knocked out " .. n .. ", " .. (ply.organism.teeth_broken or 0) .. " gone in total")
+    end)
 end

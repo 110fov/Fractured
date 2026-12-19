@@ -10,6 +10,13 @@ if SERVER and hg_loadcontent:GetBool() then
 	-- blood, logos and the rest of the newer content. Without this, players
 	-- who join never get those files (BASS_ERROR_FILEOPEN on the menu music).
 	resource.AddWorkshop("3849239168")
+	-- "fractured sound content": every Fractured sound, split out of the
+	-- content pack into its own addon. Put its Workshop ID here once uploaded:
+	-- resource.AddWorkshop("SOUND_CONTENT_WORKSHOP_ID")
+	-- "fractured content 2": materials/models, split out of "fractured
+	-- content" so each packed addon stays under the ~2 GB GMA limit (bigger
+	-- ones fail with "failed to parse addon"). Put its Workshop ID here:
+	-- resource.AddWorkshop("CONTENT_2_WORKSHOP_ID")
 	resource.AddWorkshop("3257937532") -- distac content
 	resource.AddWorkshop("2143558752") -- xdReanims base (animation base models)
 	resource.AddWorkshop("2916561591") -- wOS DynaBase (m_wos base + pointer models)

@@ -38,7 +38,12 @@ do
 		local oldRemoveAllDecals = meta.RemoveAllDecals
 		meta.RemoveAllDecals = function(self, ...)
 			local res = oldRemoveAllDecals(self, ...)
-			if IsValid(self) and (self.hgBurnHeat or 0) > 0 then
+			local marked = IsValid(self) and self.hgBurnMarked
+			if not marked and IsValid(self) and self:IsRagdoll() and hg.RagdollOwner then
+				local owner = hg.RagdollOwner(self) -- fake ragdoll of a burn-marked player
+				marked = IsValid(owner) and owner.hgBurnMarked
+			end
+			if IsValid(self) and ((self.hgBurnHeat or 0) > 0 or marked) then
 				self:SetNW2Int("hg_burn_dw", (self:GetNW2Int("hg_burn_dw", 0) + 1) % 1000)
 			end
 			return res

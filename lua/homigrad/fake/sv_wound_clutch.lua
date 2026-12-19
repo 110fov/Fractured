@@ -841,7 +841,8 @@ function hg.WoundClutch(rag, ply)
 	-- speed (see below), so the hand stays with the wound while the body
 	-- falls at normal speed and re-tightens on landing.
 	local now0 = CurTime()
-	local reason = (org.otrub and "unconscious")
+	local reason = (ply.ZC_Neck and "neck cut owns the hands")
+		or (org.otrub and "unconscious")
 		or (org.incapacitated and "incapacitated")
 		or (org.alive == false and "organism dead")
 		or (rag.StrangleLocked == true and "being strangled")

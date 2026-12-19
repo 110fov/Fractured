@@ -289,6 +289,38 @@ function ENT:Think()
 		AeroDrag(self, self:GetAngles():Forward(), 10)
 	end
 	self:SetCollisionGroup(speed < 220000 and COLLISION_GROUP_WEAPON or COLLISION_GROUP_NONE)
+
+	-- Anti-tunnelling for blunt throws (pipes, hammers): a long thin rod
+	-- spinning at ~950 u/s can pass through a brush or displacement between two
+	-- physics steps. Sweep the path since the last tick against the world; on
+	-- a crossing, put it back on the near side and bounce it off the surface.
+	if self.BluntThrow then
+		local pos = self:WorldSpaceCenter()
+		local last = self.hgSweepLast
+		self.hgSweepLast = pos
+		if last and speed > 250 * 250 then
+			local tr = util.TraceLine({
+				start = last,
+				endpos = pos,
+				mask = MASK_SOLID_BRUSHONLY,
+				filter = self,
+			})
+			if tr.Hit and not tr.StartSolid and tr.HitWorld then
+				local phys = self:GetPhysicsObject()
+				local vel = phys:GetVelocity()
+				local n = tr.HitNormal
+				local out = (vel - 2 * vel:Dot(n) * n) * 0.35
+				self:SetPos(self:GetPos() + (tr.HitPos + n * 6 - pos))
+				phys:SetVelocity(out)
+				self.hgSweepLast = self:WorldSpaceCenter()
+				sound.Play("physics/metal/metal_solid_impact_hard" .. math.random(1, 5) .. ".wav", tr.HitPos, 70, math.random(95, 105))
+			end
+		end
+		if speed > 250 * 250 then
+			self:NextThink(CurTime())
+			return true
+		end
+	end
 end
 
 local function closestBone(ent, pos)

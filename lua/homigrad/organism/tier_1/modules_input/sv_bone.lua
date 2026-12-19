@@ -836,8 +836,7 @@ local function legs(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet)
 	local owner = org.owner
 	local animationCrush = false
 	if dmgInfo:IsDamageType(DMG_CRUSH) and IsValid(owner) then
-		if IsValid(owner.GetupAnim) or owner.GetupRaising
-			or (owner.GetupKnockdownUntil or 0) > CurTime() then
+		if IsValid(owner.GetupAnim) or owner.GetupRaising then
 			animationCrush = true
 		end
 	end
@@ -1223,7 +1222,7 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 		if oldDmg != 1 then org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO) end
 	end
 
-	-- teeth: break one tooth on any jaw damage; spawn teeth model by chance
+	-- teeth: sv_teeth decides how many come out (and spawns / despawns them)
     local jawDelta = (org.jaw - oldDmg)
 	if jawDelta > 0 then
 		if hg.organism and hg.organism.TeethOnJawDamage then
@@ -1231,62 +1230,6 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 			hg.organism.TeethOnJawDamage(org, jawDelta, dmgInfo, boneindex)
 		end
 
-		-- spawn teeth model at jaw with chances
-		local chance
-		if dmgInfo:IsDamageType(DMG_CLUB) then
-			chance = 3 -- 1-in-3 for clubs
-		elseif isBullet then
-			chance = 10 -- 1-in-10 for bullets/buckshot
-		else
-			chance = 5 -- 1-in-5 otherwise
-		end
-		if math.random(chance) == 1 then
-			local owner = org.owner
-			if IsValid(owner) then
-				-- short human note: prefer ragdoll entity for head position
-				local ent = owner:GetNWEntity("RagdollDeath")
-				if not IsValid(ent) then ent = owner:GetNWEntity("FakeRagdoll") end
-				if not IsValid(ent) and IsValid(owner.FakeRagdoll) then ent = owner.FakeRagdoll end
-				if not IsValid(ent) then ent = owner end
-
-				local physBone = boneindex
-				local bone
-				-- short human note: guard physBone type
-				if type(physBone) == "number" then
-					bone = ent:TranslatePhysBoneToBone(physBone)
-				elseif type(physBone) == "string" then
-					bone = ent:LookupBone(physBone)
-				end
-				bone = bone or ent:LookupBone("ValveBiped.Bip01_Head1") or 0
-				local pos, ang = ent:GetBonePosition(bone)
-				if pos and ang then
-					-- short human note: spawn near head
-					pos = pos + ang:Forward() * 4 + ang:Up() * -2
-					-- short human note: SAFEST teeth spawn - minimal settings only
-					local success, teethEnt = pcall(function()
-						local ent = ents.Create("prop_physics")
-						if not IsValid(ent) then return nil end
-						
-						ent:SetModel("models/phobias/general/teeth.mdl")
-						ent.HGIsTooth = true -- short human note: mark to block interactions
-						ent:SetPos(pos)
-						ent:SetAngles(ang)
-						ent:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
-						
-						-- short human note: spawn with pcall protection
-						ent:Spawn()
-						ent:Activate()
-						
-						return ent
-					end)
-					
-					if success and IsValid(teethEnt) then
-						-- short human note: high-pitch bone sound on tooth fall
-						owner:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 75, 200, 1, CHAN_AUTO)
-					end
-				end
-			end
-		end
 	end
 
 -- short human note: prevent E pickup and use on tooth props
@@ -1465,6 +1408,8 @@ end
 
 input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet)
 	if dmgInfo:IsDamageType(DMG_BURN) or dmgInfo:IsDamageType(DMG_SLOWBURN) then return 0 end
+	-- fractured: a cut/stab on the throat is not a skull hit (sh_neck_slash)
+	if hg.IsNeckSlashHit and hg.IsNeckSlashHit(org, dmgInfo, hit) then return 0 end
     local oldDmg = org.skull
     local isBullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
     local isSlash = dmgInfo:IsDamageType(DMG_SLASH)
@@ -1943,6 +1888,28 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
     local result, vecrand = damageBone(org, boneMul, dmg, dmgInfo, "skull", boneindex, dir, hit, ricochet)
 
 	hg.AddHarmToAttacker(dmgInfo, (org.skull - oldDmg) * 4, "Skull bone damage harm")
+
+	-- fractured: the skull cracking open throws a small cloud of blood mist
+	-- (same effect as the neck slash, sh_neck_slash ZC_NeckCloud)
+	if oldDmg < 1 and org.skull >= 1 and IsValid(org.owner) then
+		local body = org.owner
+		if body:IsPlayer() then
+			local rag = body:GetNWEntity("RagdollDeath")
+			if not IsValid(rag) then rag = body.FakeRagdoll end
+			if IsValid(rag) then body = rag end
+		end
+		local hb = body:LookupBone("ValveBiped.Bip01_Head1")
+		local hpos = hb and body:GetBonePosition(hb)
+		if hpos then
+			local mdir = isvector(dir) and -dir or vector_up
+			net.Start("ZC_NeckCloud")
+				net.WriteVector(isvector(hit) and hit or hpos)
+				net.WriteVector(mdir)
+				net.WriteUInt(14, 8)
+				net.WriteBool(false)
+			net.SendPVS(hpos)
+		end
+	end
 
     if org.skull == 1 then
         -- bullet: softer shock on fully broken skull

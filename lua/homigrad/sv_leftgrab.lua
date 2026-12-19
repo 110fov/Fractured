@@ -101,7 +101,9 @@ concommand.Add("hg_left", function(ply)
 					if not IsValid(ply) or not IsValid(tr.Entity) or not IsValid(hands) then return end
 					local rag = hg.GetCurrentCharacter(tr.Entity)
 					if IsValid(rag) and rag ~= tr.Entity then
-						hands:SetCarrying(rag, tr.PhysicsBone, tr.HitPos, Dist)
+						local gBone, gPos = tr.PhysicsBone, tr.HitPos
+						if hg.ResolveGrabBone then gBone, gPos = hg.ResolveGrabBone(ply, rag, tr.HitPos) end
+						hands:SetCarrying(rag, gBone, gPos, Dist)
 						SwitchToLeftHand(ply, hands)
 					end
 				end)

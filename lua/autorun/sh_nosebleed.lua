@@ -9,6 +9,8 @@
 -- ============================================================================
 
 local NW_END, NW_SEV = "hg_nosebleed_end", "hg_nosebleed_sev"
+local NW_WIPE = "hg_nosewipe_at" -- CurTime the left-hand nose wipe started
+local WIPE_LEN = 1.7
 
 local function OwnerOf(ent)
 	if not IsValid(ent) then return nil end
@@ -39,6 +41,8 @@ if SERVER then
 		if not IsValid(ply) then return end
 		ply:SetNWFloat(NW_END, 0)
 		ply:SetNWInt(NW_SEV, 0)
+		ply:SetNWFloat(NW_WIPE, 0)
+		ply.hgNextWipe = nil
 	end
 
 	hook.Add("HomigradDamage", "HG_Nosebleed", function(victim, dmgInfo, hitgroup)
@@ -56,6 +60,28 @@ if SERVER then
 		hg.StartNosebleed(ply, sev, 20 + dmg * 1.5)
 	end)
 
+	-- the left hand is free: bare hands with the fists down, or a one-handed
+	-- weapon (knives, one-handed melee, small items). Pistols and rifles are
+	-- held with both hands.
+	local ONE_HANDED = { knife = true, melee = true, normal = true, slam = true, grenade = true, fist = false }
+	local function LeftHandFree(ply)
+		local org = ply.organism
+		-- a broken, dislocated or missing left arm can't do it
+		if istable(org) and ((org.larm or 0) >= 1 or org.larmamputated or org.larmdislocation == true) then return false end
+		if IsValid(ply.FakeRagdoll) or ply:GetNWBool("ZC_AA_Hold", false) then return false end
+		if ply:GetNetVar("handcuffed", false) then return false end
+		local wep = ply:GetActiveWeapon()
+		if not IsValid(wep) then return true end
+		if wep:GetClass() == "weapon_hands_sh" then
+			return not (wep.GetFists and wep:GetFists())
+		end
+		if wep.IsPistolHoldType and wep:IsPistolHoldType() then return false end
+		local ht = wep.GetHoldType and wep:GetHoldType() or ""
+		return ONE_HANDED[ht] == true
+	end
+
+	local WIPE_CHANCE = 0.35 -- per check (every 6-12 s while bleeding): not every time
+
 	local nextTick = 0
 	hook.Add("Think", "HG_Nosebleed_Drain", function()
 		local now = CurTime()
@@ -71,9 +97,26 @@ if SERVER then
 					if istable(org) and isnumber(org.blood) then
 						org.blood = math.max(org.blood - BLOOD_PER_SEC * sev, 1)
 					end
+
+					-- now and then wipe it with the left hand, if that hand is free
+					if not ply.hgNextWipe then ply.hgNextWipe = now + math.Rand(3, 6) end
+					if now >= ply.hgNextWipe then
+						ply.hgNextWipe = now + math.Rand(6, 12)
+						if math.random() < WIPE_CHANCE and LeftHandFree(ply) then
+							ply:SetNWFloat(NW_WIPE, now)
+						end
+					end
 				end
 			end
 		end
+	end)
+
+	-- console test: start a nosebleed on yourself and wipe right away
+	concommand.Add("nosebleed_test", function(ply, _, args)
+		if not IsValid(ply) or not (ply:IsAdmin() or game.SinglePlayer()) then return end
+		hg.StartNosebleed(ply, tonumber(args[1]) or 2, 40)
+		if args[2] == "wipe" then ply:SetNWFloat(NW_WIPE, CurTime()) end
+		ply:ChatPrint("Nosebleed started (severity " .. math.Clamp(tonumber(args[1]) or 2, 1, 3) .. "). Left hand free: " .. tostring(LeftHandFree(ply)))
 	end)
 
 	hook.Add("PlayerSpawn", "HG_Nosebleed_Reset", hg.StopNosebleed)
@@ -86,6 +129,13 @@ end
 -- ---------------------------------------------------------------------------
 local nextDrip = setmetatable({}, { __mode = "k" })
 local told = setmetatable({}, { __mode = "k" })
+
+-- by severity: 1 a bleed, 2 busted, 3 broken
+local THOUGHTS = {
+	{ "My nose is bleeding.", "I can taste blood. My nose is bleeding." },
+	{ "My nose is busted.", "That busted my nose. It's pouring." },
+	{ "My nose is broken.", "I felt it crunch. My nose is broken." },
+}
 
 -- the tip of the nose, from the "eyes" attachment (falls back to the head bone)
 local function NosePos(ent)
@@ -233,7 +283,12 @@ hook.Add("Think", "HG_Nosebleed_Drips", function()
 		end
 		if ply == lp and not told[ply] then
 			told[ply] = true
-			if ply.Notify then ply:Notify("My nose is bleeding.", 3) end
+			-- a thought, only with the "New thoughts" setting on
+			local cv = GetConVar("hg_newthoughts")
+			if ply.Notify and (not cv or cv:GetBool()) then
+				local pool = THOUGHTS[math.Clamp(sev, 1, 3)]
+				ply:Notify(pool[math.random(#pool)], 3)
+			end
 		end
 		if (nextDrip[ply] or 0) > now then continue end
 		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
@@ -257,6 +312,93 @@ hook.Add("Think", "HG_Nosebleed_Drips", function()
 			local vel = Vector(math.Rand(-4, 4), math.Rand(-4, 4), math.Rand(-15, -5)) + ang:Forward() * math.Rand(2, 8)
 			local size = math.Rand(0.5, 0.8) * (0.8 + sev * 0.1)
 			hg.addBloodPart(pos + VectorRand(-0.3, 0.3), vel, nil, size, size, false, false, ent)
+		end
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- client: wiping the nose with the left hand. The server picks when (NW_WIPE,
+-- only with a free left hand, not every time). Same approach as the cut-wrist
+-- hold (sh_arm_artery.lua): TPIK is off for the moment of the wipe and the left
+-- arm is solved onto the nose with hg.PoseArmC.
+-- ---------------------------------------------------------------------------
+local function Wiping(ply)
+	local at = ply:GetNWFloat(NW_WIPE, 0)
+	return at > 0 and CurTime() - at < WIPE_LEN, at
+end
+
+timer.Simple(0, function()
+	if not hg or not hg.ShouldTPIK or hg.HG_NoseWipeTPIK then return end
+	hg.HG_NoseWipeTPIK = true
+	local old = hg.ShouldTPIK
+	hg.ShouldTPIK = function(ply, ...)
+		if IsValid(ply) and not IsValid(ply.FakeRagdoll) and Wiping(ply) then
+			-- keep the TPIK cache in step (same as the execution wrapper)
+			ply.cachedval = false
+			ply.cachedtpik = CurTime() + 0.1
+			ply.HG_WipeTPIKOff = true
+			return false
+		end
+		if IsValid(ply) and ply.HG_WipeTPIKOff then
+			ply.HG_WipeTPIKOff = nil
+			ply.cachedtpik = 0
+		end
+		return old(ply, ...)
+	end
+end)
+
+local L_FINGERS = { "Finger0", "Finger01", "Finger02", "Finger1", "Finger11", "Finger12", "Finger2", "Finger21", "Finger22",
+	"Finger3", "Finger31", "Finger32", "Finger4", "Finger41", "Finger42" }
+local wipePosed = setmetatable({}, { __mode = "k" })
+
+local function ResetLeftArm(ply)
+	local b = hg.ArmBonesC and hg.ArmBonesC(ply, "L")
+	if b then for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end end
+	for _, name in ipairs(L_FINGERS) do
+		local bone = ply:LookupBone("ValveBiped.Bip01_L_" .. name)
+		if bone then ply:ManipulateBoneAngles(bone, angle_zero) end
+	end
+end
+
+local function Smooth(x)
+	x = math.Clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+
+hook.Add("Think", "HG_NoseWipePose", function()
+	if not hg or not hg.PoseArmC or not hg.ArmBonesC or not hg.ReadArmC then return end
+	local now = CurTime()
+	for _, ply in player.Iterator() do
+		local on, at = Wiping(ply)
+		if on and ply:Alive() and not IsValid(ply.FakeRagdoll) and not ply:IsDormant()
+			and ply:GetPos():DistToSqr(EyePos()) < 2000 * 2000 then
+			local b = hg.ArmBonesC(ply, "L")
+			if not b then continue end
+			for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end
+			ply:SetupBones()
+			local m = hg.ReadArmC(ply, b)
+			local nose = NosePos(ply)
+			if not (m and nose) then continue end
+
+			-- up (0-0.3), the wrist sweeps across under the nose (0.3-0.75), down (0.75-1)
+			local f = (now - at) / WIPE_LEN
+			local w = f < 0.3 and Smooth(f / 0.3) or (f > 0.75 and Smooth((1 - f) / 0.25) or 1)
+			local sweep = (f >= 0.3 and f <= 0.75) and math.sin((f - 0.3) / 0.45 * math.pi * 2) or 0
+			local ra = ply.GetRenderAngles and ply:GetRenderAngles() or ply:GetAngles()
+			local yaw = Angle(0, ra.y, 0)
+			local fwd, right = yaw:Forward(), yaw:Right()
+			local target = nose + fwd * 2.5 - right * (1.5 - sweep * 3) - Vector(0, 0, 2)
+			local pole = (-right + Vector(0, 0, -1)):GetNormalized() -- elbow out and down
+			hg.PoseArmC(ply, b, m, target, pole, w)
+			if hg.ClenchHandC then hg.ClenchHandC(ply, "L", 0.35 * w, false, true) end
+			wipePosed[ply] = true
+
+			-- the wipe smears some of the streak off the lip
+			local s = streak[ply]
+			if s and f > 0.35 and f < 0.7 then s.len = math.max(s.len - FrameTime() * 2, 0.4) end
+		elseif wipePosed[ply] then
+			wipePosed[ply] = nil
+			ResetLeftArm(ply)
 		end
 	end
 end)

@@ -318,7 +318,7 @@ local function StartStrangle(self, victim)
 
     -- Grabbing a rising body interrupts the getup.
     local getupOwner = hg.RagdollOwner(rag)
-    if IsValid(getupOwner) and hg.KnockdownGetup then hg.KnockdownGetup(getupOwner) end
+    if IsValid(getupOwner) and hg.CancelGetup then hg.CancelGetup(getupOwner) end
 
     rag.Strangler = owner -- link for other systems
     rag.StrangleLocked = true -- lock fake controls & get-up
@@ -917,10 +917,25 @@ function SWEP:CustomThink()
             targetAng = LerpAngle(smoothFrac, self.InitialHeadAng, finalAng)
         end
 
-        headPhys:SetPos(targetPos)
+        -- Soft position hold, like the hands choke. Teleporting the head
+        -- (SetPos/SetAngles every frame) yanked the jointed body after it and
+        -- forced the head to the attacker's view angle, which twisted and
+        -- spun the whole victim whenever the attacker turned.
+        local spineNum = hg.realPhysNum and hg.realPhysNum(rag, 1) or 1
+        local spinePhys = rag:GetPhysicsObjectNum(spineNum)
+        if IsValid(spinePhys) then
+            local anchor = spinePhys:GetPos()
+            local diff = targetPos - anchor
+            if diff:Length() > 10 then targetPos = anchor + diff:GetNormalized() * 10 end
+        end
         self._fw_punchshit2 = Lerp(FrameTime()*10, self._fw_punchshit2, 0)
-        headPhys:SetAngles(targetAng)
-        headPhys:SetVelocity(Vector(0,0,0))
+        hg.ShadowControl(rag, 10, 0.15, nil, nil, nil, targetPos, 800, 220)
+        local flat = Vector(aimVector.x, aimVector.y, 0)
+        if flat:LengthSqr() > 0.01 then
+            flat:Normalize()
+            hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, targetPos - flat * 4 - Vector(0, 0, 9), 420, 140)
+        end
+        local _ = targetAng
     end
 
     -- Make victim show struggle only while a living player is being choked.

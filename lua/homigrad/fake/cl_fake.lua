@@ -360,6 +360,12 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 			end
 
 			view.angles = ang
+
+			-- fractured: the camera is behind your own fake body this frame
+			-- (sh_render shows the head, accessories draw on it)
+			if ownFake and not hg_firstperson_ragdoll:GetBool() and (hg_thirdperson:GetBool() or lerpasad > 0.9) then
+				hg.OwnFakeCamOutsideFrame = FrameNumber()
+			end
 		end
 	else
 		view.origin = pos
@@ -654,6 +660,14 @@ hook.Add("Player Getup", "Fake", function(ply)
 	ply:SetNWVarProxy("RagdollDeath", funcrag)
 	ply:SetNWVarProxy("FakeRagdoll", funcrag)
 end)
+
+-- true while the local player's camera is outside their own fake body
+-- (set each frame by the fake CalcView; stale = false, so another camera
+-- taking over can't leave it on)
+function hg.OwnFakeCamOutside()
+	local f = hg.OwnFakeCamOutsideFrame
+	return f ~= nil and FrameNumber() - f <= 1
+end
 
 function hg.RagdollOwner(ragdoll)
 	if not IsValid(ragdoll) then return end

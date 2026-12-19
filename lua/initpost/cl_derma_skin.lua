@@ -1,8 +1,10 @@
 --\\
 hg.VGUI = hg.VGUI or {}
-hg.VGUI.MainColor = Color(150, 0 ,0)
-hg.VGUI.SecondaryColor = Color(155,0,0,240)
-hg.VGUI.BackgroundColor = Color(25,25,35,220)
+-- Fractured: monochrome palette (was ZCity red / blue-grey). Only this skin
+-- uses these; every stock Derma popup, menu, tooltip, entry etc. picks it up.
+hg.VGUI.MainColor = Color(200, 200, 200)
+hg.VGUI.SecondaryColor = Color(80, 80, 80, 240)
+hg.VGUI.BackgroundColor = Color(8, 8, 9, 225)
 hg.VGUI.MainSkin = "ZCity"
 
 function hg.GetMainSkin()
@@ -132,17 +134,41 @@ SKIN.Colours.Warning = Color(230, 180, 0)
 SKIN.Colours.MenuLabel = color_white
 SKIN.Colours.DarkerBackground = Color(0, 0, 0, 77)
 
-SKIN.Colours.Outline = Color(155, 0, 0, 255)
-SKIN.Colours.Background = Color(0, 0, 0, 205)
+SKIN.Colours.Outline = Color(255, 255, 255, 30)
+SKIN.Colours.Background = Color(8, 8, 9, 215)
 
 SKIN.Colours.SegmentedProgress = {}
-SKIN.Colours.SegmentedProgress.Bar = Color(64, 185, 85)
+SKIN.Colours.SegmentedProgress.Bar = Color(200, 200, 200)
 SKIN.Colours.SegmentedProgress.Text = color_white
 
 SKIN.Colours.Area = {}
 
-SKIN.Colours.Window.TitleActive = Color(0, 0, 0)
-SKIN.Colours.Window.TitleInactive = color_white
+-- text entries are dark fields now, so light text (stock default is near-black)
+SKIN.colTextEntryText = Color(230, 230, 230)
+SKIN.colTextEntryTextHighlight = Color(200, 200, 200, 90)
+SKIN.colTextEntryTextCursor = Color(240, 240, 240)
+SKIN.colTextEntryTextPlaceholder = Color(120, 120, 120)
+
+-- titles sit on dark glass now (no filled title bar), so light text
+SKIN.Colours.Window.TitleActive = Color(235, 235, 235)
+SKIN.Colours.Window.TitleInactive = Color(150, 150, 150)
+
+-- small shared helpers for the Fractured look
+local function FracGlass(w, h, a)
+	surface.SetDrawColor(8, 8, 9, a or 225)
+	surface.DrawRect(0, 0, w, h)
+	surface.SetTexture(gradient)
+	surface.SetDrawColor(255, 255, 255, 5)
+	surface.DrawTexturedRect(0, 0, w, h * 0.6)
+	surface.SetDrawColor(255, 255, 255, 30)
+	surface.DrawOutlinedRect(0, 0, w, h, 1)
+end
+local function FracTicks(w, h)
+	local t = math.max(6, math.floor(ScrH() / 1080 * 12))
+	surface.SetDrawColor(235, 235, 235, 140)
+	surface.DrawRect(0, 0, t, 1) surface.DrawRect(0, 0, 1, t)
+	surface.DrawRect(w - t, h - 1, t, 1) surface.DrawRect(w - 1, h - t, 1, t)
+end
 
 SKIN.Colours.Button.Normal = color_white
 SKIN.Colours.Button.Hover = color_white
@@ -155,7 +181,7 @@ function SKIN.tex.Menu_Strip(x, y, width, height, color)
 	surface.SetDrawColor(0, 0, 0, 200)
 	surface.DrawRect(x, y, width, height)
 
-	surface.SetDrawColor(ColorAlpha(color or hg.VGUI.MainColor, 175))
+	surface.SetDrawColor(ColorAlpha(color or hg.VGUI.MainColor, 40))
 	surface.SetTexture(gradient)
 	surface.DrawTexturedRect(x, y, width, height)
 
@@ -167,20 +193,20 @@ function SKIN:PaintFrame(panel)
 		hg.DrawBlur(panel, 10)
 	end
 
-	surface.SetDrawColor(30, 30, 30, 150)
-	surface.DrawRect(0, 0, panel:GetWide(), panel:GetTall())
+	local w, h = panel:GetWide(), panel:GetTall()
+	FracGlass(w, h, 225)
 
 	if (panel:GetTitle() != "" or panel.btnClose:IsVisible()) then
-		surface.SetDrawColor(hg.VGUI.MainColor)
-		surface.DrawRect(0, 0, panel:GetWide(), 24)
+		-- title row: hairline underneath instead of a filled red bar
+		surface.SetDrawColor(255, 255, 255, 26)
+		surface.DrawRect(6, 23, w - 12, 1)
 
 		if (panel.bHighlighted) then
-			self:DrawImportantBackground(0, 0, panel:GetWide(), 24, ColorAlpha(color_white, 22))
+			self:DrawImportantBackground(0, 0, w, 24, ColorAlpha(color_white, 12))
 		end
 	end
 
-	surface.SetDrawColor(hg.VGUI.MainColor)
-	surface.DrawOutlinedRect(0, 0, panel:GetWide(), panel:GetTall())
+	FracTicks(w, h)
 end
 
 function SKIN:PaintBaseFrame(panel, width, height)
@@ -188,11 +214,8 @@ function SKIN:PaintBaseFrame(panel, width, height)
 		hg.DrawBlur(panel, 10)
 	end
 
-	surface.SetDrawColor(30, 30, 30, 150)
-	surface.DrawRect(0, 0, width, height)
-
-	surface.SetDrawColor(hg.VGUI.MainColor)
-	surface.DrawOutlinedRect(0, 0, width, height)
+	FracGlass(width, height, 225)
+	FracTicks(width, height)
 end
 
 function SKIN:DrawImportantBackground(x, y, width, height, color)
@@ -253,7 +276,7 @@ end
 
 function SKIN:PaintCategoryPanel(panel, text, color)
 	text = text or ""
-	color = color or hg.VGUI.MainColor
+	color = color or ColorAlpha(hg.VGUI.MainColor, 45)
 
 	surface.SetFont(self.fontCategoryBlur)
 
@@ -274,7 +297,7 @@ function SKIN:PaintCategoryPanel(panel, text, color)
 	surface.SetTextPos(4, 4)
 	surface.DrawText(text)
 
-	surface.SetDrawColor(color)
+	surface.SetDrawColor(255, 255, 255, 30)
 	surface.DrawOutlinedRect(0, 0, width, height)
 
 	return 1, textHeight, 1, 1
@@ -298,14 +321,14 @@ function SKIN:PaintButton(panel)
 			surface.DrawRect(0, 0, w, h)
 		end
 
-		surface.SetDrawColor(30, 30, 30, alpha)
+		-- dark button, faint light outline that brightens with hover / press
+		surface.SetDrawColor(10, 10, 11, 200)
+		surface.DrawRect(0, 0, w, h)
+		surface.SetDrawColor(255, 255, 255, alpha * 0.25)
 		surface.DrawRect(0, 0, w, h)
 
-		surface.SetDrawColor(0, 0, 0, 180)
+		surface.SetDrawColor(255, 255, 255, 22 + alpha * 0.4)
 		surface.DrawOutlinedRect(0, 0, w, h)
-
-		surface.SetDrawColor(180, 180, 180, 2)
-		surface.DrawOutlinedRect(1, 1, w - 2, h - 2)
 	end
 end
 
@@ -313,17 +336,16 @@ local color_red = Color(50, 50, 50)
 
 function SKIN:PaintTextEntry( panel, w, h )
 	if ( panel.m_bBackground ) then
-		if ( panel:GetDisabled() ) then
-			surface.SetDrawColor(30, 30, 30, 100)
-		elseif ( panel:HasFocus() ) then
-			surface.SetDrawColor(150, 150, 150, 100)
-		else
-			surface.SetDrawColor(130, 130, 130, 100)
-		end
-		
+		-- dark field, hairline; focus brightens the outline and adds an underline
+		local focus = panel:HasFocus()
+		surface.SetDrawColor(0, 0, 0, panel:GetDisabled() and 90 or 170)
 		surface.DrawRect(0, 0, w, h)
-		surface.SetDrawColor(0, 0, 0, 150)
+		surface.SetDrawColor(255, 255, 255, focus and 70 or 28)
 		surface.DrawOutlinedRect(0, 0, w, h)
+		if focus then
+			surface.SetDrawColor(235, 235, 235, 200)
+			surface.DrawRect(0, h - 1, w, 1)
+		end
 	end
 
 	if(panel.CharactersMin)then
@@ -385,8 +407,9 @@ end
 function SKIN:PaintTooltipBackground(panel, width, height)
 	hg.DrawBlur(panel, 1)
 
-	surface.SetDrawColor(self.Colours.DarkerBackground)
-	surface.DrawRect(0, 0, width, height)
+	FracGlass(width, height, 235)
+	surface.SetDrawColor(235, 235, 235, 190)
+	surface.DrawRect(0, 0, 2, height)
 end
 
 -- function SKIN:PaintTooltipMinimalBackground(panel, width, height)
@@ -430,7 +453,7 @@ function SKIN:PaintCharacterLoadBackground(panel, width, height)
 end
 
 function SKIN:PaintCharacterTransitionOverlay(panel, x, y, width, height, color)
-	color = color or hg.VGUI.MainColor
+	color = color or Color(8, 8, 9)
 
 	surface.SetDrawColor(color)
 	surface.DrawRect(x, y, width, height)
@@ -471,12 +494,14 @@ function SKIN:PaintScrollBarGrip(panel, width, height)
 	local downButtonHeight = parent.btnDown:GetTall()
 
 	DisableClipping(true)
-		if is3d2d then 
+		if is3d2d then
 			surface.SetDrawColor(255, 255, 255, 200)
 		else
-			surface.SetDrawColor(30, 30, 30, 200)
+			-- thin light grip, brighter on hover
+			surface.SetDrawColor(255, 255, 255, panel:IsHovered() and 150 or 70)
 		end
-		surface.DrawRect(4, -upButtonHeight, width - 8, height + upButtonHeight + downButtonHeight)
+		local gw = math.max(2, math.floor(width * 0.25))
+		surface.DrawRect(math.floor((width - gw) / 2), -upButtonHeight, gw, height + upButtonHeight + downButtonHeight)
 	DisableClipping(false)
 end
 
@@ -498,7 +523,7 @@ function SKIN:PaintComboDownArrow(panel, width, height)
 	local textWidth, textHeight = surface.GetTextSize("r")
 	local alpha = (panel.ComboBox:IsMenuOpen() or panel.ComboBox.Hovered) and 200 or 100
 
-	surface.SetTextColor(ColorAlpha(hg.VGUI.MainColor, alpha))
+	surface.SetTextColor(235, 235, 235, alpha)
 	surface.SetTextPos(width * 0.5 - textWidth * 0.5, height * 0.5 - textHeight * 0.5)
 	surface.DrawText("r")
 end
@@ -515,11 +540,7 @@ function SKIN:PaintPropertySheet( panel, width, height )
 
 	hg.DrawBlur(panel)
 
-	surface.SetDrawColor(30, 30, 30, 150)
-	surface.DrawRect(0, 0, width, height)
-
-	surface.SetDrawColor(255, 0, 0, 150)
-	surface.DrawOutlinedRect(0, 0, width, height)
+	FracGlass(width, height, 215)
 end
 
 function SKIN:PaintTab( panel, w, h )
@@ -533,30 +554,38 @@ end
 
 function SKIN:PaintActiveTab( panel, w, h )
 
-	surface.SetDrawColor(30, 30, 30, 150)
+	-- active tab: dark, hairline, light bar along the top
+	surface.SetDrawColor(8, 8, 9, 215)
 	surface.DrawRect(0, 0, w, h*0.8)
-	surface.SetDrawColor(255, 0, 0, 150)
+	surface.SetDrawColor(255, 255, 255, 30)
 	surface.DrawOutlinedRect(0, 0, w, h*0.8,1)
+	surface.SetDrawColor(235, 235, 235, 200)
+	surface.DrawRect(0, 0, w, 2)
 
 end
 
 function SKIN:PaintMenu(panel, width, height)
 	hg.DrawBlur(panel)
 
-	surface.SetDrawColor(30, 30, 30, 150)
-	surface.DrawRect(0, 0, width, height)
+	FracGlass(width, height, 235)
 end
 
 function SKIN:PaintMenuOption(panel, width, height)
 	if (panel.m_bBackground and (panel.Hovered or panel.Highlight)) then
-		self:DrawImportantBackground(0, 0, width, height, hg.VGUI.MainColor)
+		-- soft light wash from the left + a thin accent
+		self:DrawImportantBackground(0, 0, width, height, Color(255, 255, 255, 22))
+		surface.SetDrawColor(235, 235, 235, 200)
+		surface.DrawRect(0, 2, 2, height - 4)
 	end
 end
 
 function SKIN:PaintChatboxTabButton(panel, width, height)
 	if (panel:GetActive()) then
-		surface.SetDrawColor(hg.VGUI.MainColor or Color(75, 119, 190, 255))
+		-- light text sits on this, so a faint wash + accent rather than a fill
+		surface.SetDrawColor(255, 255, 255, 30)
 		surface.DrawRect(0, 0, width, height)
+		surface.SetDrawColor(235, 235, 235, 200)
+		surface.DrawRect(0, height - 2, width, 2)
 	else
 		surface.SetDrawColor(0, 0, 0, 100)
 		surface.DrawRect(0, 0, width, height)
@@ -598,7 +627,7 @@ function SKIN:PaintChatboxBackground(panel, width, height)
 	hg.DrawBlur(panel, 10)
 
 	if (panel:GetActive()) then
-		surface.SetDrawColor(ColorAlpha(hg.VGUI.MainColor, 120))
+		surface.SetDrawColor(ColorAlpha(hg.VGUI.MainColor, 25))
 		surface.SetTexture(gradientUp)
 		surface.DrawTexturedRect(0, panel.tabs.buttons:GetTall(), width, height * 0.25)
 	end
@@ -618,7 +647,7 @@ function SKIN:PaintChatboxEntry(panel, width, height)
 end
 
 function SKIN:DrawChatboxPreviewBox(x, y, text, color)
-	color = color or hg.VGUI.MainColor
+	color = color or Color(55, 55, 58) -- white text on it: keep it dark
 
 	local textWidth, textHeight = surface.GetTextSize(text)
 	local width, height = textWidth + 8, textHeight + 8

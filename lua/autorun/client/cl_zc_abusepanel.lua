@@ -64,8 +64,39 @@ local FORM = {}
 function FORM:Init()
 	self:SetTitle("")
 	self:ShowCloseButton(false)
-	self:DockPadding(16, 22, 16, 14)
+	self:DockPadding(16, 30, 16, 14)
 	self.Title = "skeet"
+	self.IsSkeetForm = true
+	-- "x" close button, top right
+	local x = vgui.Create("DButton", self)
+	x:SetText("")
+	x:SetSize(18, 16)
+	x.Paint = function(b, w, h)
+		local hover = b:IsHovered()
+		Rect(0, 0, w, h, hover and Color(60, 30, 30) or Color(30, 30, 30))
+		Outline(0, 0, w, h, Color(0, 0, 0))
+		ShadowText("x", "skeet_text", w / 2, h / 2 - 1, hover and Color(235, 120, 120) or skeet.Text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+	x.DoClick = function() self:Remove() end
+	self.CloseX = x
+end
+
+function FORM:PerformLayout(w, h)
+	if IsValid(self.CloseX) then self.CloseX:SetPos(w - 26, 11) end
+end
+
+-- drag the window by any empty spot, not only the top strip
+function FORM:OnMousePressed(code)
+	if code ~= MOUSE_LEFT then return end
+	self.Dragging = { gui.MouseX() - self.x, gui.MouseY() - self.y }
+	self:MouseCapture(true)
+end
+
+-- Popup that leaves the keyboard to the game (you can keep moving with a
+-- window open). A text box takes the keyboard while it has focus (SkeetEntry).
+function FORM:FracPopup()
+	self:MakePopup()
+	self:SetKeyboardInputEnabled(false)
 end
 
 function FORM:Paint(w, h)
@@ -81,7 +112,7 @@ function FORM:Paint(w, h)
 	Outline(5, 5, w - 10, h - 10, Color(43, 43, 43))
 	Outline(6, 6, w - 12, h - 12, Color(52, 52, 52))
 
-	ShadowText(self.Title, "skeet_text", w - 14, 12, skeet.TextOff, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	ShadowText(self.Title, "skeet_text", w - 34, 12, skeet.TextOff, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 end
 
 vgui.Register("SkeetForm", FORM, "DFrame")
@@ -106,6 +137,13 @@ function GROUP:Paint(w, h)
 		Rect(10, 6, tw + 8, 2, Color(17, 17, 17)) -- gap in the border for the title
 		ShadowText(self.Title, "skeet_text", 14, 0, skeet.Text, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	end
+end
+
+-- clicking an empty spot of a group box drags its window
+function GROUP:OnMousePressed(code)
+	local p = self:GetParent()
+	while IsValid(p) and not p.IsSkeetForm do p = p:GetParent() end
+	if IsValid(p) then p:OnMousePressed(code) end
 end
 
 vgui.Register("SkeetGroupBox", GROUP, "DPanel")
@@ -269,6 +307,25 @@ function ENTRY:Init()
 	self:SetPaintBackground(false)
 end
 
+local function OwnerForm(pnl)
+	local p = pnl:GetParent()
+	while IsValid(p) do
+		if p.IsSkeetForm then return p end
+		p = p:GetParent()
+	end
+end
+
+-- typing needs the keyboard; the rest of the time it stays with the game
+function ENTRY:OnGetFocus()
+	local f = OwnerForm(self)
+	if IsValid(f) then f:SetKeyboardInputEnabled(true) end
+end
+
+function ENTRY:OnLoseFocus()
+	local f = OwnerForm(self)
+	if IsValid(f) then f:SetKeyboardInputEnabled(false) end
+end
+
 function ENTRY:Paint(w, h)
 	Rect(1, 1, w - 2, h - 2, Color(25, 25, 25))
 	Outline(0, 0, w, h, Color(0, 0, 0))
@@ -348,6 +405,8 @@ local function Send(group, action, target, arg)
 	end
 end
 
+ZC_AbuseSend = Send -- used by the sub-windows in cl_zc_abuse_sub.lua
+
 local Panel
 local selected -- chosen player
 
@@ -407,10 +466,9 @@ local function OpenPanel()
 	local frame = vgui.Create("SkeetForm")
 	Panel = frame
 	frame.Title = "abuse"
-	frame:SetSize(780, math.min(850, ScrH() - 40))
+	frame:SetSize(780, math.min(910, ScrH() - 40))
 	frame:Center()
-	frame:MakePopup()
-	frame:SetKeyboardInputEnabled(true)
+	frame:FracPopup()
 	frame.OnKeyCodePressed = function(f, key)
 		if key == KEY_ESCAPE then f:Remove() end
 	end
@@ -503,7 +561,7 @@ local function OpenPanel()
 	local act = right:Add("SkeetGroupBox")
 	act.Title = "Selected player"
 	act:Dock(TOP)
-	act:SetTall(332)
+	act:SetTall(358)
 
 	local nameLine = act:Add("DLabel")
 	nameLine:Dock(TOP)
@@ -523,7 +581,10 @@ local function OpenPanel()
 		{"Explode", T("explode")}, {"Rocket", T("rocket")}, {"Blind", T("blind")},
 		{"Strip weapons", T("strip")}, {"Refill ammo", T("ammo")}, {"God", T("god")},
 		{"Invisible", T("invisible")}, {"Shrink", T("shrink")}, {"Grow", T("grow")},
-		{"Mute voice", T("mute")}, {"Gag chat", T("gag")}, {"Kick", T("kick")},
+		{"Mute voice", T("mute")}, {"Gag chat", T("gag")}, {"Fake", T("fake")},
+		{"Vomit blood", T("bloodvomit")}, {"Extinguish", T("extinguish")}, {"Clear burns", T("unburn")},
+		{"Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end},
+		{"Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end},
 		{"Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, "copied " .. selected:SteamID()) end end},
 	})
 	for _, b in ipairs(targetButtons) do
@@ -598,6 +659,10 @@ local function OpenPanel()
 		{"Kill everyone", function() Send("round", "killall") end},
 		{"Unmute all", function() Send("round", "unmuteall") end},
 		{"Restart map", function() Send("round", "restartmap") end},
+		{"Player stats...", function() if ZC_AbuseSub then ZC_AbuseSub.Stats() end end},
+		{"Mode queue...", function() if ZC_AbuseSub then ZC_AbuseSub.Queue() end end},
+		{"Reroll queue", function() Send("round", "rerollqueue") end},
+		{"Commands...", function() if ZC_AbuseSub and ZC_AbuseSub.Commands then ZC_AbuseSub.Commands() end end},
 	})
 
 	local nextRow = round:Add("DPanel")
@@ -689,6 +754,7 @@ end)
 -- F6, replacing zcity's admin menu for superadmins (cl_modeselect_menu.lua checks this)
 ZC_AbuseHasAccess = HasAccess
 ZC_OpenAbusePanel = OpenPanel
+ZC_AbuseMainPanel = function() return Panel end -- sub-windows open beside it
 
 -- edge-detected so it also works in singleplayer, ignored while typing or in the menu
 local OPEN_KEY = KEY_F6

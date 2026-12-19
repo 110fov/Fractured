@@ -10,7 +10,18 @@ local vector_up = vector_up
 
 local hg_body_scrape = CreateConVar("hg_body_scrape", "1", bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY), "Ragdolls scraping on the ground get cuts, slashes and blood", 0, 1)
 
-local minScrapeSpeed = 200
+-- fractured: was 200 with a 45% cut chance every ~0.5 s, so almost any slide
+-- scraped. Now a real slide is needed, and cuts are rarer.
+local minScrapeSpeed = 320
+local SCRAPE_CUT_CHANCE = 0.22
+
+-- Fractured: the loop file. The old path (rem_scrapeloop.mp3) never existed,
+-- so the loop was silent. An mp3 has no loop points, so the manager below
+-- restarts it when it runs out. Checked once; missing file = no loop sound
+-- (and the client fallback loop in fake/cl_ragdoll_scrape.lua takes over).
+local SCRAPE_LOOP = "fractured/scrapeloop.mp3"
+local scrapeLoopOK = file.Exists("sound/" .. SCRAPE_LOOP, "GAME")
+hg.ScrapeLoopSound = scrapeLoopOK and SCRAPE_LOOP or nil
 
 local activeLoops = {}
 
@@ -76,7 +87,7 @@ local function doScrape(rag, boneIndex, hitPos, hitNormal, vel)
 		if bonePos then
 			local roll = mRandom()
 
-			if roll < 0.45 then
+			if roll < SCRAPE_CUT_CHANCE then
 				cuts = mRandom(1, mClamp(mRound(speed / 250), 1, 3))
 				local bleed = speed * mRand(0.025, 0.055)
 				local _, localAng = WorldToLocal(bonePos, (-normal):Angle(), bonePos, boneAng)
@@ -136,7 +147,15 @@ local function onCollide(rag, data)
 		if not (IsValid(phys) and phys:GetEntity() == rag) then phys = nil end
 	end
 
-	local boneIndex = phys and rag:TranslatePhysBoneToBone(phys:GetID()) or mRandom(0, math.max(rag:GetPhysicsObjectCount() - 1, 0))
+	-- PhysObj has no GetID (that call errored on every collision): find
+	-- the physics object's index by comparison instead
+	local physIdx
+	if phys then
+		for i = 0, rag:GetPhysicsObjectCount() - 1 do
+			if rag:GetPhysicsObjectNum(i) == phys then physIdx = i break end
+		end
+	end
+	local boneIndex = physIdx and rag:TranslatePhysBoneToBone(physIdx) or mRandom(0, math.max(rag:GetPhysicsObjectCount() - 1, 0))
 
 	doScrape(rag, boneIndex, data.HitPos, data.HitNormal, data.OurOldVelocity or rag:GetVelocity())
 end
@@ -260,16 +279,20 @@ timer.Create("hg_scrapeloopmanager", 0.05, 0, function()
 			rag.hgScrapePos = pos0
 		end
 
-		if (rag.scrapeuntil or 0) > time then
+		if (rag.scrapeuntil or 0) > time and scrapeLoopOK then
 			if not snd then
-				snd = CreateSound(rag, "rem_scrapeloop.mp3")
-				snd:SetSoundLevel(65)
-				snd:Play()
+				snd = CreateSound(rag, SCRAPE_LOOP)
+				snd:SetSoundLevel(75)
+				snd:PlayEx(0, 100)
 				rag.scrapeloop = snd
 				rag.scrapevol = 0
+			elseif not snd:IsPlaying() then
+				-- reached the end of the file: start it again
+				snd:PlayEx(rag.scrapevol or 0, mClamp(50 + (rag.scrapespeed or 0) / 6, 60, 150))
 			end
 
-			local target = mClamp(0.12 + (rag.scrapespeed or 0) / 4000, 0.12, 0.35)
+			-- fractured: was 0.12-0.35, barely audible ("no scrape sounds")
+			local target = mClamp(0.45 + (rag.scrapespeed or 0) / 2500, 0.45, 0.9)
 			rag.scrapevol = math.Approach(rag.scrapevol or 0, target, 0.125)
 			snd:ChangeVolume(rag.scrapevol, 0)
 			snd:ChangePitch(mClamp(50 + (rag.scrapespeed or 0) / 6, 60, 150), 0.1)

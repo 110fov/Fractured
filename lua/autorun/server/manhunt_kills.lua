@@ -811,19 +811,23 @@ local function aimAt(ply)
 	return best
 end
 
-concommand.Add("mh_kill", function(ply, _, args)
+-- Exposed for modes (fractured: Hide and Seek seekers, Alt+E).
+-- target: optional, already chosen victim (skips aim assist).
+function MH.TryKill(ply, want, target)
 	if !IsValid(ply) or !ply:Alive() then return end
 
-	-- Manhunt executions are reserved for the Damned skillset.
-	if not ply.HG_DamnedSkillset then
+	-- Manhunt executions are reserved for the Damned skillset, unless a mode allows it
+	-- (hook "MH_CanExecute"(ply, target) returning true)
+	if not ply.HG_DamnedSkillset and hook.Run("MH_CanExecute", ply, target) ~= true then
 		ply:ChatPrint("Only the Damned skillset can execute.")
 		return
 	end
 
 	if busy(ply) or live[ply] then return end
 
-	local target = aimAt(ply)
+	target = IsValid(target) and target or aimAt(ply)
 	if !IsValid(target) then ply:ChatPrint("aim at a player") return end
+	if hook.Run("MH_CanExecute", ply, target) == false then return end
 
 	if busy(target) or live[target] then
 		ply:ChatPrint("he is already in an execution")
@@ -851,12 +855,17 @@ concommand.Add("mh_kill", function(ply, _, args)
 		return
 	end
 
-	local name, why = pick(ply, args[1])
+	local name, why = pick(ply, want)
 	if !name then ply:ChatPrint(why or "no kill") return end
 
 	local ok, err = MH.Play(ply, target, name)
 	if !ok then ply:ChatPrint(err) return end
 	if debug_cv:GetBool() then ply:ChatPrint(name) end
+	return true
+end
+
+concommand.Add("mh_kill", function(ply, _, args)
+	MH.TryKill(ply, args[1])
 end)
 
 concommand.Add("mh_kill_list", function(ply)

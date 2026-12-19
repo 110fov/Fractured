@@ -73,6 +73,16 @@ local whitelist = {
 
 local islply
 
+-- fractured: the local player's own fake body seen from outside (third
+-- person / ragdoll camera): the head is drawn, so its accessories must be too
+local function OwnFakeSeenFromOutside(ent)
+	if not IsValid(ent) or not ent:IsRagdoll() then return false end
+	if not (hg.OwnFakeCamOutside and hg.OwnFakeCamOutside()) then return false end
+	local lp = LocalPlayer()
+	local fake = IsValid(lp.FakeRagdoll) and lp.FakeRagdoll or lp:GetNWEntity("FakeRagdoll")
+	return ent == fake
+end
+
 local hg_firstperson_death = ConVarExists("hg_firstperson_death") and GetConVar("hg_firstperson_death") or CreateClientConVar("hg_firstperson_death", "0", "first person death", true, false, 0, 1)
 
 function RenderAccessories(ply, accessories, setup)
@@ -103,6 +113,7 @@ function RenderAccessories(ply, accessories, setup)
 	
 	local fountains = GetNetVar("fountains") or {}
 	if ent == follow and (hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and !fountains[ent] then islply = true end
+	if islply and OwnFakeSeenFromOutside(ent) then islply = false end
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end
@@ -268,10 +279,15 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		if gone then return end
 	end
 
+	-- own fake body seen from outside: the fake camera shrinks the head bone
+	-- for first person, but the renderer draws the head back at full size
+	local seenOutside = OwnFakeSeenFromOutside(ent)
+	if seenOutside then islply = false end
+
 	if setup != false then
 		local bone = ent:LookupBone(accessData["bone"])
 		if not bone then return end
-		if ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
+		if not seenOutside and ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
 		local matrix = ent:GetBoneMatrix(bone)
 		if not matrix then return end
 

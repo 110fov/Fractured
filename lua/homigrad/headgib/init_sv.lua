@@ -588,6 +588,10 @@ local function trackHeadBit(ent)
 	headBits[#headBits + 1] = ent
 end
 
+-- fractured: the head "nugget" chunks on hard head hits are off by request
+local cvNuggets = CreateConVar("hg_head_nuggets", "0", FCVAR_ARCHIVE, "Brain/meat chunks fly out on hard hits to an opened head: 0 off, 1 on", 0, 1)
+function hg.HeadNuggetsEnabled() return cvNuggets:GetBool() end
+
 function hg.SpawnHeadShotBits(rag, dir, pos)
 	if not IsValid(rag) then return end
 	if rag.noHead then return end

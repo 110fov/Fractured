@@ -88,6 +88,9 @@ net.Receive("HMCD_RoundStart",function()
 	MODE.TraitorExpectedAmt = net.ReadUInt(MODE.TraitorExpectedAmtBits)
 	StartTime = CurTime()
 	MODE.TraitorsLocal = {}
+	-- last round's team goes; one that just arrived for this round stays
+	-- (HMCD_TraitorTeam can land before this staggered message)
+	if CurTime() - (MODE.TraitorTeamAt or -100) > 10 or not lply.isTraitor then MODE.TraitorTeam = nil end
 
 	if MODE.Type == "confusion" then
 		-- Confusion: everyone - the real traitor(s) included - is told the
@@ -106,8 +109,7 @@ net.Receive("HMCD_RoundStart",function()
 			else
 				chat.AddText("There are(is) " .. MODE.TraitorExpectedAmt - 1 .. " traitor(s) besides you")
 			end
-
-			chat.AddText("Traitor secret words are: \"" .. MODE.TraitorWord .. "\" and \"" .. MODE.TraitorWordSecond .. "\".")
+			-- fractured: no secret words; every traitor sees the team (F4 panel)
 		end
 
 		if(lply.MainTraitor)then
@@ -567,9 +569,15 @@ function MODE:HUDPaint()
 				end
 			end
 		else
-			Line("the secret words", "FracRS_Small", grey, 20)
-			Line("\"" .. MODE.TraitorWord .. "\"", "FracRS_Body", white, 13)
-			Line("\"" .. MODE.TraitorWordSecond .. "\"", "FracRS_Body", white, 13)
+			-- assistants: who the main traitor is (no secret words in fractured)
+			local mainInfo
+			for _, info in ipairs(MODE.TraitorTeam or {}) do
+				if info[4] then mainInfo = info break end
+			end
+			if mainInfo then
+				Line("your main traitor", "FracRS_Small", grey, 20)
+				Line(mainInfo[2], "FracRS_Body", Color(mainInfo[1].r, mainInfo[1].g, mainInfo[1].b, 255 * fa), 13)
+			end
 		end
 	end
 

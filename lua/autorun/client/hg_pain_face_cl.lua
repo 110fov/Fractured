@@ -52,9 +52,12 @@ local EXPR = {
 		lid_tightener = 0.35, corner_depressor = 0.45, stretcher = 0.3 },
 	startle = { inner_raiser = 0.85, outer_raiser = 0.8, lid_raiser = 0.75, part = 0.45, mouth_drop = 0.35 },
 	dead    = { lid_droop = 0.3, corner_depressor = 0.12, part = 0.2 },
+	squint  = { lid_tightener = 1, cheek_raiser = 0.5, lowerer = 0.55, wrinkler = 0.3 },
 }
 
 local JAW = { jaw_drop = 1, part = 0.5, mouth_drop = 0.45, lower_lip = 0.3 }
+-- broken jaw: the dropped side of the mouth (left_/right_ prefixed flexes)
+local JAW_SKEW = { mouth_drop = 0.6, part = 0.35, corner_depressor = 0.55, stretcher = 0.25, lower_lip = 0.2 }
 
 -- FACS-named models (au1, au4 ...)
 local ALIAS = {
@@ -104,6 +107,16 @@ local function ModelInfo(ent)
 
 	info = { expr = {}, jaw = resolve(JAW), blink = byName["blink"], list = {} }
 	local owned = {}
+	-- one-sided mouth flexes, for a broken jaw hanging crooked
+	local function side(prefix)
+		local out = {}
+		for base, w in pairs(JAW_SKEW) do
+			local id = byName[prefix .. base]
+			if id then out[id] = w owned[id] = true end
+		end
+		return next(out) and out or nil
+	end
+	info.skew = { side("left_"), side("right_") }
 	for name, tbl in pairs(EXPR) do
 		info.expr[name] = resolve(tbl)
 		for id in pairs(info.expr[name]) do owned[id] = true end
@@ -151,6 +164,23 @@ local function AddJaw(info, amount)
 	for id, w in pairs(info.jaw) do tgt[id] = (tgt[id] or 0) + amount * w end
 end
 
+-- broken jaw: one side of the mouth hangs lower than the other, with a slow
+-- unsteady wobble (the jaw no longer sits in its joint). side = 1 or 2.
+local function JawSkew(info, side, k, now, seed)
+	local s = info.skew and info.skew[side]
+	if not s or k <= 0 then return end
+	local wob = 1 + 0.12 * math.sin(now * 1.9 + seed) + 0.06 * math.sin(now * 5.7 + seed * 2)
+	for id, w in pairs(s) do tgt[id] = (tgt[id] or 0) + w * k * wob end
+end
+
+local function JawBrokenOf(ply)
+	if ply == LocalPlayer() and ply.organism then
+		local org = ply.organism
+		if org.jaw == 1 or org.jawdislocation then return true end
+	end
+	return ply:GetNWBool("HG_JawBroken", false)
+end
+
 local function Write(ent, fs, info, dt, up, down, blinkTarget, blinkRate)
 	for _, id in ipairs(info.list) do
 		local t = math.Clamp(tgt[id] or 0, 0, 1)
@@ -187,8 +217,89 @@ local function Noise(t, s)
 	return (math.sin(t * 7.3 + s) + math.sin(t * 12.9 + s * 1.7) * 0.6 + math.sin(t * 3.1 + s * 0.3) * 0.4) / 2
 end
 
+-- ===== real loudness for emitted sounds (Fractured) =====
+-- The server says which file a player sound is. Nearby clients play a
+-- silent copy of it in sync and read its level, so the jaw opens on the loud
+-- parts and closes on the quiet ones; how wide overall follows how loudly it
+-- was emitted (ev.loud). If the file can't be read (soundscripts, missing,
+-- or the stream reports no level) the simulated curve below is used.
+local MV = {
+	cvar = CreateClientConVar("hg_mouth_volume", "1", true, false, "Jaw follows the real loudness of player sounds", 0, 1),
+	MAX = 4, -- analysis streams at once
+	RANGE = 1500 * 1500,
+	exists = {},
+	PREFIX = "^[%*#@><%^%)}%$!%?]+",
+}
+function MV.Path(name)
+	if not isstring(name) or name == "" then return end
+	local p = string.lower(string.gsub(name, MV.PREFIX, ""))
+	p = string.gsub(p, "\\", "/")
+	if not (p:sub(-4) == ".wav" or p:sub(-4) == ".mp3" or p:sub(-4) == ".ogg") then return end
+	local full = "sound/" .. p
+	local ok = MV.exists[full]
+	if ok == nil then ok = file.Exists(full, "GAME") MV.exists[full] = ok end
+	return ok and full or nil
+end
+function MV.Stop(ev)
+	if ev and ev.ach then
+		if IsValid(ev.ach) then ev.ach:Stop() end
+		ev.ach = nil
+	end
+end
+-- counted live (events can be dropped elsewhere without stopping their stream;
+-- such a stream just runs out silently and stops counting)
+function MV.Live()
+	local n = 0
+	for _, e in pairs(events) do
+		if e.achPending or (e.ach and IsValid(e.ach) and e.ach:GetState() == GMOD_CHANNEL_PLAYING) then n = n + 1 end
+	end
+	return n
+end
+function MV.Start(ply, ev, name, pitch)
+	if not MV.cvar:GetBool() or MV.Live() >= MV.MAX then return end
+	local body = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+	if body:IsDormant() or body:GetPos():DistToSqr(EyePos()) > MV.RANGE then return end
+	local path = MV.Path(name)
+	if not path then return end
+	ev.achPending = true
+	sound.PlayFile(path, "noplay", function(ch)
+		ev.achPending = nil
+		if not IsValid(ch) then return end
+		local t = CurTime() - ev.start
+		if events[ply] ~= ev or ev.endAt or t >= ev.dur then ch:Stop() return end
+		ch:SetVolume(0)
+		ch:SetPlaybackRate(math.Clamp((pitch or 100) / 100, 0.5, 2))
+		if t > 0.05 then ch:SetTime(t * ch:GetPlaybackRate()) end -- catch up with the real sound
+		ch:Play()
+		ev.ach, ev.achT, ev.peak = ch, CurTime(), 0
+	end)
+end
+-- jaw shape 0..1 from the analysis stream, or nil to use the simulated curve
+function MV.Level(ev, now)
+	local ch = ev.ach
+	if not ch then return end
+	if not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED then MV.Stop(ev) ev.achDead = true return end
+	local l, r = ch:GetLevel()
+	local lv = math.max(l or 0, r or 0)
+	ev.peak = math.max((ev.peak or 0) * 0.996, lv)
+	if ev.peak < 0.003 then
+		-- nothing readable after a moment: give up on this one
+		if now - (ev.achT or now) > 0.3 then MV.Stop(ev) ev.achDead = true end
+		return
+	end
+	local rel = math.Clamp(lv / math.max(ev.peak * 0.8, 0.04), 0, 1) ^ 0.8
+	ev.lv = (ev.lv or 0) + (rel - (ev.lv or 0)) * ((rel > (ev.lv or 0)) and 0.6 or 0.2)
+	return ev.lv
+end
+
 -- mouth opening for this instant, or nil once the sound is over
 local function Lip(ev, now)
+	if ev.ach then
+		local t = now - ev.start
+		if t > ev.dur + 0.15 then MV.Stop(ev) return nil end
+		local lv = MV.Level(ev, now)
+		if lv then return lv end
+	end
 	if ev.ch ~= nil then
 		local ch = ev.ch
 		if not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED then return nil end
@@ -227,11 +338,18 @@ net.Receive("HG_FaceSound", function()
 	local kind = net.ReadUInt(3)
 	local dur = net.ReadUInt(10) / 100
 	local inten = net.ReadUInt(8) / 255
+	local name = net.ReadString()
+	local loud = net.ReadUInt(8) / 255
+	local pitch = net.ReadUInt(8)
 	if not IsValid(ply) or not KIND_EXPR[kind] then return end
 	-- a voice driven by real audio (neck slash) wins over a simulated one
 	local cur = events[ply]
 	if cur and cur.ch ~= nil and IsValid(cur.ch) and not cur.endAt then return end
-	events[ply] = { kind = kind, start = CurTime(), dur = dur, inten = math.max(inten, 0.4), seed = math.Rand(0, 100) }
+	MV.Stop(cur)
+	local ev = { kind = kind, start = CurTime(), dur = dur, inten = math.max(inten, 0.4), seed = math.Rand(0, 100),
+		loud = math.Clamp(loud, 0.2, 1) }
+	events[ply] = ev
+	MV.Start(ply, ev, name, pitch)
 end)
 
 -- Drive the face from a playing IGModAudioChannel (real lip sync).
@@ -277,6 +395,7 @@ function Face.Apply(ply, ent, voice)
 		pain = math.Clamp((org.pain or 0) / 100, 0, 1)
 		fear = math.Clamp((4500 - (org.blood or 5000)) / 2000, 0, 1)
 	end
+	if ply == LocalPlayer() and Face.testPain then pain = Face.testPain end
 
 	local mood = lastMood[ply] or {}
 	lastMood[ply] = mood
@@ -299,12 +418,45 @@ function Face.Apply(ply, ent, voice)
 		jaw, blinkHold, blinkRate = 0.18, 1, 4
 	else
 		local tremor = math.Clamp((pain - 0.45) * 0.5, 0, 0.25)
-		Max(info, "grimace", math.Clamp((pain - 0.1) * 1.1, 0, 0.8), tremor, now)
+		-- Fractured: pain reads on the face from moderate levels up (sqrt curve,
+		-- pain 0.3 -> ~0.4 grimace), throbs slowly instead of sitting frozen,
+		-- and sharpens into the full pain face when it is severe
+		local seedP = ply:EntIndex() * 0.7
+		local ps = math.sqrt(math.max(pain, 0))
+		local throb = 1 - 0.15 * (0.5 + 0.5 * math.sin(now * 4.4 + seedP))
+		Max(info, "grimace", math.Clamp((ps - 0.2) * 1.25, 0, 0.9) * throb, tremor, now)
+		if ps > 0.75 then Max(info, "pain", math.min((ps - 0.75) * 2.4, 0.6) * throb, tremor, now) end
 		Max(info, "fear", fear * 0.75, 0, now)
+
+		-- wince: a sudden rise in pain (a hit, a bone going) squeezes the face
+		-- for a moment. Read from the pain value itself, so no networking.
+		mood.base = mood.base or pain
+		if pain - mood.base > 0.07 and now - (mood.winceT or 0) > 0.8 then
+			mood.winceT, mood.winceK = now, math.Clamp((pain - mood.base) * 4, 0.45, 1)
+		end
+		mood.base = mood.base + (pain - mood.base) * math.min(1, dt * 1.5)
+		if Face.testWince then mood.winceT, mood.winceK, Face.testWince = now, 1, nil end
+		local wt = mood.winceT and (now - mood.winceT) or 99
+		if wt < 0.75 then
+			local wk = mood.winceK * Smooth(wt / 0.06) * (1 - Smooth((wt - 0.15) / 0.6))
+			Max(info, "pain", wk, 0.15, now)
+			Max(info, "squint", wk * 0.9, 0, now)
+			blinkHold = math.max(blinkHold, wk * 0.55)
+		end
+
+		-- open throat: a held, straining squint with the brows knotted and the
+		-- mouth working, wavering as they fight for air
+		if ply:GetNWBool("ZC_NeckActive", false) then
+			local seed = ply:EntIndex() * 1.3
+			local strain = 0.55 + 0.15 * math.sin(now * 1.7 + seed) + 0.08 * math.sin(now * 4.3 + seed)
+			Max(info, "choke", strain, 0.18, now)
+			Max(info, "squint", 0.7 + 0.2 * math.sin(now * 2.2 + seed), 0.1, now)
+			jaw = math.max(jaw, 0.12 + 0.1 * math.abs(math.sin(now * 2.6 + seed)))
+		end
 
 		-- hurt / bleeding people breathe through the mouth
 		local pant = math.max(pain - 0.4, fear - 0.2, 0)
-		if pant > 0 then jaw = pant * (0.12 + 0.1 * math.sin(now * (3 + pant * 3))) end
+		if pant > 0 then jaw = math.max(jaw, pant * (0.12 + 0.1 * math.sin(now * (3 + pant * 3)))) end
 
 		local ev = events[ply]
 		if ev then
@@ -319,7 +471,8 @@ function Face.Apply(ply, ent, voice)
 				if now - ev.endAt > 0.5 then events[ply] = nil end
 			end
 			Max(info, KIND_EXPR[ev.kind], w * ev.inten, 0.12, now)
-			jaw = jaw + lip * KIND_JAW[ev.kind] * ev.inten
+			-- how wide: emitted loudness when the server sent it, else intensity
+			jaw = jaw + lip * KIND_JAW[ev.kind] * (ev.loud and (0.3 + 0.85 * ev.loud) or ev.inten)
 			mood.voiced = now
 			if ev.kind ~= KIND_SPEECH and ev.kind ~= KIND_BREATH and ev.kind ~= KIND_MOAN then
 				blinkHold = math.max(blinkHold, (ev.kind == KIND_COUGH and 0.75 or 0.3) * w * ev.inten)
@@ -330,7 +483,16 @@ function Face.Apply(ply, ent, voice)
 	end
 
 	jaw = math.max(jaw, math.min(voice or 0, 1))
+
+	-- broken jaw: it hangs open and crooked; talking only works it a little
+	local broken = JawBrokenOf(ply)
+	local seed = ply:EntIndex() * 2.1
+	if broken then
+		jaw = 0.24 + jaw * 0.55 + 0.03 * math.sin(now * 2.3 + seed)
+		if not out then Max(info, "squint", 0.35, 0.08, now) end
+	end
 	AddJaw(info, jaw)
+	if broken then JawSkew(info, ply:EntIndex() % 2 + 1, 1, now, seed) end
 
 	local blink = 0
 	if info.blink then
@@ -360,6 +522,8 @@ local function StartDeath(ply, corpse, now)
 		relax = calm and Pick(1.5, 2.5) or Pick(1.8, 3.2),
 		eyeCur = Vector(100, 0, 0), eyeTgt = Vector(100, 0, 0), eyeNext = 0,
 		deadJaw = Pick(0.18, 0.5),
+		-- a broken jaw stays broken on the corpse: hangs wider, crooked
+		jawSide = ply:GetNWBool("HG_JawBroken", false) and (ply:EntIndex() % 2 + 1) or nil,
 		stare = Vector(1000, Pick(-40, 40), Pick(-140, -40)),
 		gasps = {},
 	}
@@ -381,6 +545,7 @@ local function StartDeath(ply, corpse, now)
 			t = t + Pick(0.7, 1.4)
 		end
 	end
+	if d.jawSide then d.deadJaw = Pick(0.45, 0.65) end
 	deaths[corpse] = d
 end
 
@@ -403,6 +568,7 @@ local function AnimateDeath(corpse, d, now)
 			table.Empty(tgt)
 			Max(info, "dead", 1, 0, now)
 			AddJaw(info, d.deadJaw)
+			if d.jawSide then JawSkew(info, d.jawSide, 1, 0, d.seed) end
 			Write(corpse, fs, info, 1, 50, 50, info.blink and d.deadLid, 50)
 			corpse:SetEyeTarget(d.stare)
 		end
@@ -468,6 +634,7 @@ local function AnimateDeath(corpse, d, now)
 	end
 
 	AddJaw(info, jaw)
+	if d.jawSide then JawSkew(info, d.jawSide, 1, now, d.seed) end
 	Write(corpse, fs, info, dt, 10, 3.5, info.blink and blink, 18)
 end
 
@@ -509,3 +676,14 @@ hook.Add("Think", "HG_FaceDeath", function()
 		end
 	end
 end)
+
+
+-- face_pain_test [0-1|off]: show your own face at this pain level (third
+-- person to see it). face_wince_test: one wince.
+concommand.Add("face_pain_test", function(_, _, args)
+	local a = args[1]
+	if not a or a == "off" then Face.testPain = nil print("[face] pain test off") return end
+	Face.testPain = math.Clamp(tonumber(a) or 0.5, 0, 1)
+	print("[face] showing pain " .. Face.testPain .. " on your face (face_pain_test off to stop)")
+end)
+concommand.Add("face_wince_test", function() Face.testWince = true end)

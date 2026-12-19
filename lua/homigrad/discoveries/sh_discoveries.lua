@@ -203,6 +203,9 @@ local PLACEHOLDER = {
 	["models/weapons/w_357.mdl"] = true, -- weapon_base default, inherited by SWEPs that never set one
 }
 
+hg.WeaponPreviewOverride = hg.WeaponPreviewOverride or {}
+hg.WeaponPreviewOverride.weapon_kar98 = "models/weapons/zcity/gleb/w_kar98k.mdl"
+
 function hg.WeaponHandModel(class)
 	-- armour (ent_armor_<name>): the model worn on the player
 	local armorName = string.match(class, "^ent_armor_(.+)$")
@@ -218,6 +221,10 @@ function hg.WeaponHandModel(class)
 	end
 	local swep = weapons.Get(class) -- includes the base's fields
 	if not swep then return end
+	-- fractured: weapons whose in-hand model isn't shipped; use their real
+	-- world model from the fractured content addon instead
+	local fixed = hg.WeaponPreviewOverride and hg.WeaponPreviewOverride[class]
+	if fixed and ValidMdl(fixed) then return fixed, nil, false end
 	if ValidMdl(swep.WorldModelExchange) then return swep.WorldModelExchange, nil, false end
 	if ValidMdl(swep.WorldModelFake) then return swep.WorldModelFake, swep.FakeBodyGroups, true end
 	if ValidMdl(swep.Model) then return swep.Model, nil, false end

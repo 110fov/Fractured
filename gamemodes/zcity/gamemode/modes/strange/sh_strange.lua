@@ -18,9 +18,28 @@ MODE.TypeObjectives.standard = {
     },
 }
 
+MODE.TypeObjectives.soe = {
+    innocent = {
+        objective = "You are an innocent. Stay with others for safety...",
+        name = "an Innocent",
+        color1 = Color(0, 120, 190),
+        color2 = Color(0, 100, 170)
+    },
+}
+
+MODE.TypeObjectives.gunfreezone = {
+    innocent = {
+        objective = "You are a bystander. The air feels heavy...",
+        name = "a Bystander",
+        color1 = Color(0, 120, 190),
+        color2 = Color(0, 100, 170)
+    },
+}
 
 MODE.TypeNames = {
     ["standard"] = "Standard",
+    ["soe"] = "State of Emergency",
+    ["gunfreezone"] = "Gun Free Zone",
 }
 
 MODE.Roles = {}
@@ -32,6 +51,19 @@ MODE.Roles.standard = {
     },
 }
 
+MODE.Roles.soe = {
+    innocent = {
+        name = "Innocent",
+        color = Color(0, 120, 190)
+    },
+}
+
+MODE.Roles.gunfreezone = {
+    innocent = {
+        name = "Bystander",
+        color = Color(0, 120, 190)
+    },
+}
 
 function MODE.GetPlayerTraceToOther(ply, aim_vector, dist)
     local trace = util.TraceLine({

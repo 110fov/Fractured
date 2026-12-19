@@ -195,11 +195,17 @@ local function GiveLoadout(ply, spawnToken)
 	for _, med in ipairs(MEDICINE) do
 		if math.random() < med[2] then
 			local wep = ply:Give(med[1])
-			if IsValid(wep) then gaveMedicine = true end
+			if IsValid(wep) then
+				gaveMedicine = true
+				-- sh_utility's "pickupHuy" WeaponEquip hook force-selects every
+				-- newly equipped weapon two ticks later; this flag opts out.
+				wep.DontEquipInstantly = true
+			end
 		end
 	end
 	if not gaveMedicine then
-		ply:Give(MEDICINE[math.random(#MEDICINE)][1])
+		local wep = ply:Give(MEDICINE[math.random(#MEDICINE)][1])
+		if IsValid(wep) then wep.DontEquipInstantly = true end
 	end
 
 	-- Poop is Z-City's own poop SWEP when it is available. The stock HL2
@@ -215,6 +221,10 @@ local function GiveLoadout(ply, spawnToken)
 		poop.AutoSwitchTo = false
 		poop.AutoSwitchFrom = false
 		poop.Weight = 0
+		-- The real reason poop ended up in hand: "pickupHuy" (sh_utility)
+		-- selects and deploys every equipped weapon two ticks after Give, and
+		-- the poop is given last. AutoSwitchTo does not affect that hook.
+		poop.DontEquipInstantly = true
 	end
 
 	if IsValid(melee) then

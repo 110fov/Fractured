@@ -9,8 +9,20 @@ local function ToggleFake(ply)
 	if not IsValid(ply.FakeRagdoll) then
 		hg.Fake(ply)
 	else
-		-- Regular Z-City get-up path. The old custom get-up animator has been
-		-- removed, so this always uses hg.FakeUp directly.
+		-- Stand-up animation (sv_getup.lua). If it cannot start (in the air,
+		-- leaning on a wall, model missing, hg_getup_anim 0, ...) fall back to
+		-- the stock Z-City exit below.
+		if hg.PlayGetupAnim and hg.GetupAnimEnabled and hg.GetupAnimEnabled() and not ply:InVehicle() then
+			local ok, started = pcall(hg.PlayGetupAnim, ply)
+			if not ok then
+				print("[GetupAnim] error: " .. tostring(started))
+			elseif started then
+				return
+			end
+			-- Not started: hg.FakeUp re-runs every "Should Fake Up" blocker,
+			-- so the fallback cannot bypass one, and it gives the reason.
+		end
+
 		local stood = hg.FakeUp(ply)
 		if not stood and IsValid(ply) then
 			local org = ply.organism

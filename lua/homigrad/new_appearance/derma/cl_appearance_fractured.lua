@@ -26,6 +26,31 @@ hook.Add("OnScreenSizeChanged", "FracAppearance_Fonts", Fonts)
 
 local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
 
+-- visual helpers (polish pass): a faint top-down sheen on dark panels, and a
+-- smooth elliptical light pool instead of stacked rectangles
+local gradDown = Material("gui/gradient_down")
+local function Sheen(w, h, a)
+	surface.SetMaterial(gradDown)
+	surface.SetDrawColor(255, 255, 255, a or 7)
+	surface.DrawTexturedRect(0, 0, w, h * 0.6)
+	draw.NoTexture()
+end
+local ellipseCache = {}
+local function Ellipse(cx, cy, rx, ry)
+	local key = math.floor(cx) .. ":" .. math.floor(cy) .. ":" .. math.floor(rx) .. ":" .. math.floor(ry)
+	local poly = ellipseCache[key]
+	if not poly then
+		poly = {}
+		for i = 0, 39 do
+			local a = i / 40 * math.pi * 2
+			poly[#poly + 1] = { x = cx + math.cos(a) * rx, y = cy + math.sin(a) * ry }
+		end
+		if table.Count(ellipseCache) > 64 then ellipseCache = {} end
+		ellipseCache[key] = poly
+	end
+	surface.DrawPoly(poly)
+end
+
 local function Notify(text)
 	if notification then notification.AddLegacy(text, NOTIFY_GENERIC, 3) end
 end
@@ -357,13 +382,16 @@ function hg.BuildFracAppearance(scr)
 		end
 	end
 
-	-- floor glow under the feet
+	-- a soft pool of light on the floor under the feet (layered ellipses fade
+	-- out smoothly; the old stacked rectangles showed visible bands)
 	local basePaint = viewer.Paint
 	function viewer:Paint(w, h)
-		for i = 14, 1, -1 do
-			local f = i / 14
-			surface.SetDrawColor(255, 255, 255, 4 * (1 - f) + 1)
-			surface.DrawRect(w / 2 - w * 0.35 * f, h * 0.93 - h * 0.025 * f, w * 0.7 * f, h * 0.05 * f)
+		draw.NoTexture()
+		local cx, cy = w / 2, h * 0.93
+		for i = 16, 1, -1 do
+			local f = i / 16
+			surface.SetDrawColor(255, 255, 255, 2 + 3 * (1 - f))
+			Ellipse(cx, cy, w * 0.36 * f, h * 0.03 * f)
 		end
 		basePaint(self, w, h)
 	end
@@ -392,6 +420,7 @@ function hg.BuildFracAppearance(scr)
 		box:SetPos(s.side == 1 and leftX or rightX, y)
 		box:SetText("")
 		s.box = box
+		s.num = string.format("%02d", sideIdx[s.side])
 		box.hov, box.act = 0, 0
 		local lsc = hg.FracScramble(s.label)
 		hg.FracScrambleStart(lsc, 0.2 + i * 0.05, 0.4)
@@ -407,22 +436,30 @@ function hg.BuildFracAppearance(scr)
 		end
 		box.Paint = function(self, w, h)
 			self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-			surface.SetDrawColor(0, 0, 0, 150 + 40 * self.hov)
+			local open = IsValid(picker) and picker.slot == s
+			surface.SetDrawColor(0, 0, 0, 140 + 40 * self.hov)
 			surface.DrawRect(0, 0, w, h)
+			Sheen(w, h, 6)
 			if self.hov > 0.01 then
 				surface.SetDrawColor(236, 236, 236, 230 * self.hov)
 				surface.DrawRect(s.side == 1 and w - w * self.hov or 0, 0, w * self.hov, h)
 			end
-			surface.SetDrawColor(255, 255, 255, 30)
+			surface.SetDrawColor(255, 255, 255, 18 + 22 * self.hov)
 			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			-- bar on the side facing the character
+			-- accent on the side facing the character: a short mark at rest,
+			-- full height when hovered or open
+			local bh = Lerp(math.max(self.hov, open and 1 or 0), h * 0.42, h)
 			surface.SetDrawColor(235, 235, 235, 220)
-			surface.DrawRect(s.side == 1 and w - 2 or 0, 0, 2, h)
+			surface.DrawRect(s.side == 1 and w - 2 or 0, (h - bh) / 2, 2, bh)
 			local v = Lerp(self.hov, 235, 15)
-			local lv = Lerp(self.hov, 130, 70)
+			local lv = Lerp(self.hov, 125, 70)
 			local tx = s.side == 1 and w - U(16) or U(16)
 			local al = s.side == 1 and TEXT_ALIGN_RIGHT or TEXT_ALIGN_LEFT
 			draw.SimpleText(hg.FracScrambleText(lsc), "FracAp_Label", tx, U(10), Color(lv, lv, lv), al, TEXT_ALIGN_TOP)
+			-- slot number in the far corner, barely there
+			local nv = Lerp(self.hov, 70, 120)
+			draw.SimpleText(s.kind == "colour" and "" or (s.num or ""), "FracAp_Label", s.side == 1 and U(10) or w - U(10), U(10), Color(nv, nv, nv, 140),
+				s.side == 1 and TEXT_ALIGN_LEFT or TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 			local val = s.show()
 			surface.SetFont("FracAp_Value")
 			while #val > 3 and surface.GetTextSize(val) > w - U(32) do val = string.sub(val, 1, -5) .. "..." end
@@ -458,7 +495,10 @@ function hg.BuildFracAppearance(scr)
 			-- out from the box, then an angled run to the point
 			local x2 = x1 + (s.side == 1 and 1 or -1) * colGap * 0.45
 			local k = Ease((RealTime() - openT - 0.3 - i * 0.05) / 0.5)
-			local la = a * (0.35 + 0.55 * hot)
+			local la = a * (0.3 + 0.6 * hot)
+			-- a small dot where the line leaves the box
+			surface.SetDrawColor(255, 255, 255, a * (0.45 + 0.45 * hot))
+			surface.DrawRect(x1 - 1, y1 - 1, 3, 3)
 			surface.SetDrawColor(255, 255, 255, la)
 			local ex2 = Lerp(math.min(k * 2, 1), x1, x2)
 			surface.DrawLine(x1, y1, ex2, y1)
@@ -469,8 +509,10 @@ function hg.BuildFracAppearance(scr)
 			if k >= 1 then
 				surface.SetDrawColor(255, 255, 255, a * (0.6 + 0.4 * hot))
 				surface.DrawRect(x3 - 2, y3 - 2, 4, 4)
-				surface.SetDrawColor(255, 255, 255, a * 0.25 * (1 + hot))
-				local r = U(6) + hot * U(3)
+				-- the ring breathes slowly while its box is hovered
+				local breathe = hot * (0.5 + 0.5 * math.sin(RealTime() * 4 + i))
+				surface.SetDrawColor(255, 255, 255, a * (0.18 + 0.3 * hot) * (1 - 0.4 * breathe))
+				local r = U(6) + hot * U(2) + breathe * U(3)
 				surface.DrawOutlinedRect(x3 - r, y3 - r, r * 2, r * 2, 1)
 			end
 		end
@@ -509,8 +551,13 @@ function hg.BuildFracAppearance(scr)
 		p.Paint = function(self, w, h)
 			surface.SetDrawColor(0, 0, 0, 185)
 			surface.DrawRect(0, 0, w, h)
-			surface.SetDrawColor(255, 255, 255, 30)
+			Sheen(w, h, 6)
+			surface.SetDrawColor(255, 255, 255, 24)
 			surface.DrawOutlinedRect(0, 0, w, h, 1)
+			if self.count then
+				draw.SimpleText(self.count .. (self.count == 1 and " OPTION" or " OPTIONS"), "FracAp_Label",
+					w - U(64), U(16) + U(15), Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+			end
 			local tk = U(18)
 			surface.SetDrawColor(235, 235, 235, 200)
 			surface.DrawRect(0, 0, tk, 2) surface.DrawRect(0, 0, 2, tk)
@@ -581,6 +628,7 @@ function hg.BuildFracAppearance(scr)
 		end
 
 		local opts = s.options()
+		p.count = #opts + (s.kind == "acc" and 1 or 0) -- acc grids get a "none" tile
 		if s.kind == "acc" then
 			-- grid of turning model icons; hovering tries it on
 			local grid = vgui.Create("DIconLayout", scroll)
@@ -773,7 +821,7 @@ function hg.BuildFracAppearance(scr)
 	hint:SetPos(W / 2 - vw / 2, nameY - U(40))
 	hint:SetMouseInputEnabled(false)
 	hint.Paint = function(self, w, h)
-		draw.SimpleText("DRAG TO TURN", "FracAp_Label", w / 2, h / 2, Color(80, 80, 80), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("DRAG TO TURN   ·   SCROLL TO ZOOM", "FracAp_Label", w / 2, h / 2, Color(85, 85, 85), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
 	-------------------------------------------------------------------
@@ -796,6 +844,7 @@ function hg.BuildFracAppearance(scr)
 			local fill = solid and math.max(0.12, self.hov) or self.hov
 			surface.SetDrawColor(0, 0, 0, 150)
 			surface.DrawRect(0, 0, bw, bh)
+			Sheen(bw, bh, 6)
 			surface.SetDrawColor(236, 236, 236, 240 * fill)
 			surface.DrawRect(0, 0, bw * (solid and 1 or self.hov), bh)
 			surface.SetDrawColor(255, 255, 255, 50)
@@ -853,6 +902,7 @@ function hg.BuildFracAppearance(scr)
 		d.Paint = function(self, w, h)
 			surface.SetDrawColor(5, 5, 5, 245)
 			surface.DrawRect(0, 0, w, h)
+			Sheen(w, h, 5)
 			surface.SetDrawColor(255, 255, 255, 40)
 			surface.DrawOutlinedRect(0, 0, w, h, 1)
 			surface.SetDrawColor(235, 235, 235, 200)

@@ -443,6 +443,7 @@ local function SplitChars(text)
 end
 
 function UI.NewScramble(text)
+	if hg.L then text = hg.L(text) end -- Fractured: Russian option (autorun/client/hg_lang_ru.lua)
 	return { text = text, chars = SplitChars(text), start = 0, dur = 0.5, cache = text, nextShuffle = 0 }
 end
 
@@ -1661,10 +1662,43 @@ local function LoadTrack(name)
 		if Music.chans[name] ~= c then chan:Stop() return end -- replaced while loading
 		Music.ours[chan] = true
 		c.chan = chan
-		chan:EnableLooping(true)
+		-- fractured: no engine looping (it cut hard from the last note to the
+		-- first); the Think loop crossfades into a fresh copy instead
+		chan:EnableLooping(false)
 		chan:SetVolume(0)
 		if Music.current == name then chan:Play() end
 	end)
+end
+
+-- Seamless loop: shortly before the end a second copy of the track is loaded,
+-- then started from the top and crossfaded in (equal power) while the old copy
+-- fades out, so the song rolls over instead of jumping back.
+Music.LoopXFade = 2.5 -- seconds of overlap
+Music.LoopLead = 8    -- start loading the next copy this long before the end
+Music.loopFading = Music.loopFading or {}
+
+local function PrepareLoop(name, c)
+	if c.next or c.nextLoading then return end
+	c.nextLoading = true
+	sound.PlayFile(Music.Tracks[name], "noplay", function(chan)
+		c.nextLoading = false
+		if not IsValid(chan) then return end
+		if Music.chans[name] ~= c then chan:Stop() return end
+		Music.ours[chan] = true
+		chan:EnableLooping(false)
+		chan:SetVolume(0)
+		c.next = chan
+	end)
+end
+
+local function RollLoop(c)
+	local old = c.chan
+	c.next:SetTime(0)
+	c.next:SetVolume(0)
+	c.next:Play()
+	Music.loopFading[#Music.loopFading + 1] = { chan = old, p = 0, base = old:GetVolume() }
+	c.chan, c.next = c.next, nil
+	c.loopIn = 0
 end
 
 -- Switches to a track; it always starts from the beginning (unless it's already
@@ -1798,7 +1832,15 @@ hook.Add("Think", "FracSettings_Music", function()
 			if on then
 				local len = ch:GetLength() or 0
 				local st = ch:GetState()
-				if st == GMOD_CHANNEL_STOPPED or (len > 0 and ch:GetTime() >= len - 0.05) then
+				local left = len > 0 and (len - ch:GetTime()) or math.huge
+				-- only tracks long enough to overlap get the crossfade
+				local canX = len > Music.LoopXFade * 3
+				if canX and left <= Music.LoopLead then PrepareLoop(name, c) end
+				if canX and left <= Music.LoopXFade and IsValid(c.next) and st == GMOD_CHANNEL_PLAYING then
+					RollLoop(c)
+					ch = c.chan
+				elseif st == GMOD_CHANNEL_STOPPED or left <= 0.05 then
+					-- fallback (next copy not ready / short track): plain restart
 					ch:SetTime(0)
 					ch:Play()
 				end
@@ -1806,7 +1848,11 @@ hook.Add("Think", "FracSettings_Music", function()
 			-- c.vol is the fade progress (0..1); loudness follows the curve
 			local speed = on and (Music.FadeInFor[name] or Music.FadeIn) or Music.FadeOut
 			c.vol = math.Approach(math.min(c.vol or 0, 1), on and 1 or 0, dt * speed)
-			ch:SetVolume(MusicTarget() * FadeCurve(c.vol))
+			-- a copy that just rolled over fades in over the loop crossfade
+			if c.loopIn and c.loopIn < 1 then
+				c.loopIn = math.min(c.loopIn + dt / Music.LoopXFade, 1)
+			end
+			ch:SetVolume(MusicTarget() * FadeCurve(c.vol) * FadeCurve(c.loopIn or 1))
 			if on then
 				-- spin up from slightly slow (round-end music just plays)
 				c.spin = math.Approach(c.spin or (name == "roundend" and 1 or 0), 1, dt * Music.SpinUp)
@@ -1828,9 +1874,24 @@ hook.Add("Think", "FracSettings_Music", function()
 			c.vol = math.Approach(math.min(c.vol or 0, 1), 0, dt * Music.FadeOut)
 			c.chan:SetVolume(MusicTarget() * FadeCurve(c.vol))
 			SetRate(c.chan, Music.StopTo + (1 - Music.StopTo) * c.vol ^ 0.6)
-			if c.vol <= 0 then c.chan:Stop() table.remove(Music.fading, i) end
+			if c.vol <= 0 then
+				c.chan:Stop()
+				if IsValid(c.next) then c.next:Stop() c.next = nil end -- unused loop copy
+				table.remove(Music.fading, i)
+			end
 		else
 			table.remove(Music.fading, i)
+		end
+	end
+	-- old copies from a loop rollover: equal-power fade out, no pitch change
+	for i = #Music.loopFading, 1, -1 do
+		local f = Music.loopFading[i]
+		if IsValid(f.chan) then
+			f.p = math.min(f.p + dt / Music.LoopXFade, 1)
+			f.chan:SetVolume(f.base * math.cos(f.p * math.pi / 2)) -- ours: never ducked
+			if f.p >= 1 then f.chan:Stop() table.remove(Music.loopFading, i) end
+		else
+			table.remove(Music.loopFading, i)
 		end
 	end
 end)

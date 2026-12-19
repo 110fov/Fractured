@@ -446,6 +446,14 @@ local VirtualItems = {
     end
 
     util.AddNetworkString("ply_take_item")
+    -- fractured: handcuffed people can be searched (standing or down,
+    -- conscious or not), like an unconscious body
+    local function IsCuffed(ent)
+        return IsValid(ent) and ent:IsPlayer() and ent:Alive()
+            and (ent:GetNetVar("handcuffed", false) or (ent.organism and ent.organism.handcuffed)) and true or false
+    end
+    hg.IsCuffedLootable = IsCuffed
+
     net.Receive("ply_take_item", function(len, ply)
         if (ply.cooldown_takeitem or 0) > CurTime() then return end
         ply.cooldown_takeitem = CurTime() + 0.5
@@ -457,7 +465,8 @@ local VirtualItems = {
         local Take = TakeItem[tab]
         if !Take or !IsValid(ent) then return end
         if !ply:Alive() or (ply.organism and ply.organism.otrub) then return end
-        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) then return end
+        if ent == ply then return end
+        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) and !IsCuffed(ent) then return end
         if ent:GetPos():Distance(ply:GetPos()) > 125 then return end
 
         Take(ply, ent, key)
@@ -477,7 +486,7 @@ local VirtualItems = {
     function playerMeta:OpenInventory(ent)
         hook.Run("ZB_InventoryOpened", self, ent)
         if !IsValid(ent) then return end
-        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) then return end
+        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) and !IsCuffed(ent) then return end
 
         if ent:IsPlayer() then hg.RenewInv(ent) end
         hg.RenewInv(self)
@@ -526,7 +535,7 @@ local VirtualItems = {
 
         -- Only unconscious people can be searched. Conscious players get a
         -- private denial message for the person trying to search them.
-        if IsValid(ent) and ent:IsPlayer() and ent:Alive() and ent.organism and not ent.organism.otrub then
+        if IsValid(ent) and ent:IsPlayer() and ent:Alive() and ent.organism and not ent.organism.otrub and not IsCuffed(ent) then
             ply:ChatPrint("Can't search while they're conscious.")
             ply.keypressed = true
             return

@@ -13,6 +13,17 @@ SWEP.IconOverride = "entities/zcity/bugbait.png"
 SWEP.BounceWeaponIcon = false
 
 local POOP_COLOR = Color(145, 92, 40, 255)
+-- SetColor only multiplies the model's own texture, so the bugbait pod's
+-- purple/orange pattern still showed through. The flat white material (the
+-- same one the thrown poop entity uses) makes the tint a pure, even brown.
+local POOP_MATERIAL = "zcity/poop_brown"
+local poopMatOK = file.Exists("materials/" .. POOP_MATERIAL .. ".vmt", "GAME")
+
+local function PaintPoop(ent)
+	if not IsValid(ent) then return end
+	if poopMatOK and ent:GetMaterial() ~= POOP_MATERIAL then ent:SetMaterial(POOP_MATERIAL) end
+	ent:SetColor(POOP_COLOR)
+end
 
 -- Tint the held/dropped poop model brown. The base draws its world model
 -- through GetWM(), so setting the color there covers both the hand model and
@@ -27,15 +38,15 @@ function SWEP:DrawPreWorldModel()
 		and file.Exists(self.WorldModelReal, "GAME") then
 		wm:SetModel(self.WorldModelReal)
 	end
-	wm:SetColor(POOP_COLOR)
+	PaintPoop(wm)
+	PaintPoop(self)
 end
 
 function SWEP:DrawPostWorldModel()
 	local base = self.BaseClass and self.BaseClass.DrawPostWorldModel
 	if base then base(self) end
-	local wm = self:GetWM()
-	if IsValid(wm) then wm:SetColor(POOP_COLOR) end
-	if IsValid(self.worldModel2) then self.worldModel2:SetColor(POOP_COLOR) end
+	PaintPoop(self:GetWM())
+	PaintPoop(self.worldModel2)
 end
 
 SWEP.AnimsEvents = {

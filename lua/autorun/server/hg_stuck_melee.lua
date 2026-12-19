@@ -823,8 +823,7 @@ function hg.IsStandingBody(ent)
 	local function gettingUp(ply)
 		local start = tonumber(ply.gettingup)
 		if start and start + 1.5 > CurTime() then return true end
-		if ply.GetNWFloat and ((ply:GetNWFloat("InGetup", 0) or 0) > CurTime()
-			or (ply:GetNWFloat("GetupBlend", 0) or 0) > CurTime()) then
+		if ply.GetNWFloat and (ply:GetNWFloat("InGetup", 0) or 0) > CurTime() then
 			return true
 		end
 		return false

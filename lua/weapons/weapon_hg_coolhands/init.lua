@@ -137,7 +137,9 @@ function SWEP:SecondaryAttack()
 					timer.Simple(0,function()
 						local rag = hg.GetCurrentCharacter(tr.Entity)
 						if IsValid(rag) and rag ~= tr.Entity then
-							self:SetCarrying(rag, tr.PhysicsBone, tr.HitPos, Dist)
+							local gBone, gPos = tr.PhysicsBone, tr.HitPos
+							if hg.ResolveGrabBone then gBone, gPos = hg.ResolveGrabBone(self:GetOwner(), rag, tr.HitPos) end
+							self:SetCarrying(rag, gBone, gPos, Dist)
 						end
 					end)
 				end

@@ -551,6 +551,13 @@ if SERVER then
                 end
             end
 
+            -- curb stomp: stomping the head of a face-down body whose head is
+            -- raised above its chest (sv_curbstomp.lua)
+            if isStomp and ent:IsRagdoll() and hg.IsCurbStomp and hg.IsCurbStomp(ent, dmgPos) then
+                kickinfo:SetDamage(kickinfo:GetDamage() * (hg.CurbStompMul and hg.CurbStompMul() or 10))
+                hg.DoCurbStomp(ent, ply)
+            end
+
             if not ent:IsWorld() then
                 ent:TakeDamageInfo(kickinfo)
             end
@@ -922,8 +929,38 @@ if SERVER then
             end
 			local wep = ply:GetActiveWeapon()
 
-            -- third-person animation trigger: preserved exactly
-            ply:DoCustomAnimEvent(PLAYERANIMEVENT_ATTACK_GRENADE, 670 + anim)
+            -- Third-person animation. The gesture activities below
+            -- (ACT_MP_*_MELEE) mostly do not exist on ZCity's player
+            -- animations, so the kick usually played nothing. Ground kicks
+            -- now play ZCity main's hg_kick sequences through the same
+            -- PlayCustomAnims path (and InLegKick, which lowers the weapon,
+            -- steadies movement and drives the cl_tpik fallback pose).
+            -- Duration 1.8: main's kick moment is at cycle 0.33, which lands
+            -- on MFHit's fixed 0.6s.
+            local zcAnim
+            if not dropkicking then
+                local pitch = ply:EyeAngles().x
+                if ply:Crouching() or ply:KeyDown(IN_DUCK) then
+                    zcAnim = "kick_pistol_base_crouch"
+                elseif pitch > 60 then
+                    zcAnim = "curbstomp_base"
+                elseif pitch > 35 then
+                    zcAnim = "kick_pistol_25_base"
+                elseif pitch > 20 then
+                    zcAnim = "kick_pistol_45_base"
+                else
+                    zcAnim = "kick_pistol_base"
+                end
+                if (ply:LookupSequence(zcAnim) or -1) < 0 then zcAnim = nil end
+            end
+            if zcAnim and ply.PlayCustomAnims then
+                local dur, stopAdjust = 1.8, 0.45
+                ply:PlayCustomAnims(zcAnim, true, dur, true, stopAdjust)
+                ply.InLegKick = ct + dur - stopAdjust
+                ply:SetNWFloat("InLegKick", ct + dur - stopAdjust)
+            else
+                ply:DoCustomAnimEvent(PLAYERANIMEVENT_ATTACK_GRENADE, 670 + anim)
+            end
             if kickholster:GetBool() then
                 ply:SetActiveWeapon(NULL)
             end

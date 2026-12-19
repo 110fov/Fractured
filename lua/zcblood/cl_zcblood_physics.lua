@@ -62,6 +62,24 @@ end
 local decalBudget, decalBudgetTime = 0, 0
 local dripBudget, dripBudgetTime = 0, 0
 
+-- fractured: blood from SOMEONE ELSE landing on a body mostly soaks in; only
+-- a small share runs off and drips (all of it used to, which looked like the
+-- splashed player was bleeding). A body's own blood is unchanged.
+local OTHER_RUNOFF_CHANCE = 0.2
+local function BodyPlayer(e)
+	if not IsValid(e) then return nil end
+	if e:IsPlayer() then return e end
+	if e:IsRagdoll() and hg and hg.RagdollOwner then
+		local p = hg.RagdollOwner(e)
+		if IsValid(p) then return p end
+	end
+	return e
+end
+local function SameBody(a, b)
+	if not IsValid(a) or not IsValid(b) then return false end
+	return a == b or BodyPlayer(a) == BodyPlayer(b)
+end
+
 local function allowDropDecal()
 	local now = CurTime()
 	if decalBudgetTime < now then
@@ -386,6 +404,19 @@ local function physics(mul)
 			end
 
 			continue
+		end
+
+		-- first contact with this body: blood mark on the model, screen blood
+		-- if it is the local player's body (util.Decal is blocked on bodies)
+		if part.bodyHit ~= ent then
+			part.bodyHit = ent
+			if hg.BodyBloodHit then hg.BodyBloodHit(ent, hitPos, normal, part.artery) end
+			-- someone else's blood: most of it soaks in instead of running off
+			if not SameBody(part.owner, ent) and math.random() > OTHER_RUNOFF_CHANCE then
+				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
+				table_remove(hg.bloodparticles1, i)
+				continue
+			end
 		end
 
 		if (part.nextput or 0) < time then

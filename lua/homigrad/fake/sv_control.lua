@@ -161,13 +161,14 @@ local allowFakeKick = true
 -- The kick whoosh/effort sound. This is intentionally NOT an impact sound;
 -- the actual hit uses the regular leg-kick impact set in
 -- sv_ragdoll_kick_damage.lua.
+-- either of the two plays for either leg (was: one fixed sound per leg)
 local fakeKickSounds = {
-	[true]  = "homigrad/fakekick/fakekick1.mp3", -- left leg
-	[false] = "homigrad/fakekick/fakekick2.mp3", -- right leg
+	"homigrad/fakekick/fakekick1.mp3",
+	"homigrad/fakekick/fakekick2.mp3",
 }
 local function playFakeKickSound(ragdoll, isLeft)
 	if not IsValid(ragdoll) then return end
-	ragdoll:EmitSound(fakeKickSounds[isLeft] or fakeKickSounds[true], 52, math.random(96, 104), 0.55)
+	ragdoll:EmitSound(fakeKickSounds[math.random(#fakeKickSounds)], 52, math.random(96, 104), 0.55)
 end
 
 local models_female = {
@@ -219,12 +220,8 @@ local function OnGrabWeld(ply, target, physBone, cons)
 	if not IsValid(target) or not target:IsRagdoll() then return end
 	local owner = hg.RagdollOwner and hg.RagdollOwner(target)
 	if not IsValid(owner) then return end
-	if IsValid(owner.GetupAnim) or (owner.GetNWFloat and owner:GetNWFloat("InGetup", 0) > CurTime()) then
-		if hg.KnockdownGetup then
-			hg.KnockdownGetup(owner)
-		elseif hg.CancelGetup then
-			hg.CancelGetup(owner)
-		end
+	if (IsValid(owner.GetupAnim) or owner.GetupRaising) and hg.CancelGetup then
+		hg.CancelGetup(owner)
 	end
 end
 
@@ -280,12 +277,12 @@ hook.Add("Think", "Fake", function()
 			continue
 		end
 
-		-- A getup / WWE animation owns the ragdoll bones. Do not fight it with
-		-- fake control, and make sure the both-legs kick slick is released.
+		-- A stand-up (sv_getup.lua) or WWE animation owns the ragdoll bones.
+		-- Do not fight it with fake control, and release the both-legs kick
+		-- slick. The short "raise torso" phase before a back stand-up is NOT
+		-- blocked: it works by holding +use through this normal control.
 		if IsValid(ragdoll.AnimModule)
 			or IsValid(ply.GetupAnim)
-			or (ply.GetNWFloat and ply:GetNWFloat("InGetup", 0) > CurTime())
-			or (ply.GetNWFloat and ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime())
 			or (ply.WWE_HoldDownUntil or 0) > CurTime() then
 			if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
 			if hg.ResetWoundClutch then hg.ResetWoundClutch(ragdoll) end
@@ -746,6 +743,10 @@ hook.Add("Think", "Fake", function()
 
 			local choking = (IsValid(ragdoll.ConsRH) and IsValid(ragdoll.ConsRH.choking) and ragdoll.ConsRH.choking) or (IsValid(ragdoll.ConsLH) and IsValid(ragdoll.ConsLH.choking) and ragdoll.ConsLH.choking)
 			local chokinghead = false
+			-- Fractured: choking someone with Alt+E while faked (weapon_hands_sh
+			-- ChokeHoldFaked) drives both ragdoll hands, so the Shift / Alt hand
+			-- grabs below must not weld them to something mid-choke
+			-- (inlined below, not a local: this function is near Lua's local limit)
 
 			if ply:KeyDown(IN_SPEED) and ply:KeyDown(IN_WALK) then
 				local trace
@@ -777,7 +778,7 @@ hook.Add("Think", "Fake", function()
 				--end
 			end
 
-			if ply:KeyDown(IN_SPEED) and org.canmove then
+			if ply:KeyDown(IN_SPEED) and org.canmove and not (IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking()) then
 				--and org.shock < fakeshockFall
 				phys = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 5))
 				if (ragdoll.cooldownLH or 0) < time and not IsValid(ragdoll.ConsLH) then
@@ -839,7 +840,7 @@ hook.Add("Think", "Fake", function()
 				end
 			end
 
-			if ply:KeyDown(IN_WALK) and org.canmove and !ishgweapon(wep) then
+			if ply:KeyDown(IN_WALK) and org.canmove and !ishgweapon(wep) and not (IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking()) then
 				--and org.shock < fakeshockFall
 				phys = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 7))
 				if (ragdoll.cooldownRH or 0) < time and not IsValid(ragdoll.ConsRH) then
@@ -930,7 +931,7 @@ hook.Add("Think", "Fake", function()
 			return tr.Hit and (center.z - tr.HitPos.z) <= 50
 		end
 
-		local function doKickDamage(ragdoll, footBone, ply, kickForce)
+		local function doKickDamage(ragdoll, footBone, ply, kickForce, dmgMul)
 			-- Airborne leg extensions are handled by sv_ragdoll_kick_damage
 			-- with the heavy dropkick formula. Applying the old 12-damage
 			-- ground kick here as well would double-dip and break that formula.
@@ -973,7 +974,7 @@ hook.Add("Think", "Fake", function()
 			if trace.Hit and IsValid(trace.Entity) then
 				local ent = trace.Entity
 				local dmginfo = DamageInfo()
-				dmginfo:SetDamage(kickDamage)
+				dmginfo:SetDamage(kickDamage * (dmgMul or 1))
 				dmginfo:SetAttacker(ply)
 				dmginfo:SetInflictor(ragdoll)
 				dmginfo:SetDamageType(DMG_CLUB)
@@ -1022,6 +1023,85 @@ hook.Add("Think", "Fake", function()
 			return false
 		end
 
+		--\\ Charged ground kicks (one leg, on the ground): holding pulls the leg
+		-- in, releasing fires it. Power grows with the hold up to CHARGE_MAX:
+		-- damage 12 -> 30 (x1 .. x2.5), push x1 .. x2.2. Airborne kicks
+		-- (dropkicks) and both-legs (slide) keep the old instant extension.
+		local KC = hg.FakeKickCharge
+		if not KC then
+			KC = { MIN = 0.08, MAX = 1.0, FIRE = 0.35, DMG = 1.5, PUSH = 1.2 }
+			hg.FakeKickCharge = KC
+		end
+
+		-- bones = {thigh, calf, foot} phys numbers; up = +1 left leg, -1 right leg
+		-- pull 0..1 = chambered (knee to chest, shin folded back), nil = extended
+		local function KickLegPose(bones, up, force, pull)
+			local a1, a2, a3 = Angle(0, 0, 0), Angle(0, 0, 0), Angle(0, 0, 0)
+			a1:Set(angles) a2:Set(angles) a3:Set(angles)
+			local r = angles:Right()
+			local u = angles:Up()
+			if pull then
+				a1:RotateAroundAxis(r, 8 + 52 * pull)
+				a2:RotateAroundAxis(r, 25 - 120 * pull)
+				a3:RotateAroundAxis(r, 18 - 100 * pull)
+			else
+				a1:RotateAroundAxis(r, 8)
+				a2:RotateAroundAxis(r, 25)
+				a3:RotateAroundAxis(r, 18)
+			end
+			a1:RotateAroundAxis(u, 3 * up)
+			a2:RotateAroundAxis(u, 2 * up)
+			a3:RotateAroundAxis(u, 1 * up)
+			shadowControl(ragdoll, bones[1], 0.001, a1, force, forceKick_dump)
+			shadowControl(ragdoll, bones[2], 0.001, a2, force * 1.2, forceKick_dump)
+			shadowControl(ragdoll, bones[3], 0.001, a3, force * 0.8, forceKick_dump)
+		end
+
+		-- called every tick the kick key is held on the ground with one leg
+		local function KickCharge(side, bones, up)
+			local key = side .. "KickCharge"
+			ragdoll[key] = ragdoll[key] or time
+			ragdoll[side .. "KickFireEnd"] = nil
+			local held = time - ragdoll[key]
+			local pull = math.min(held / 0.35, 1)
+			pull = 1 - (1 - pull) ^ 3
+			KickLegPose(bones, up, forceKick, pull)
+		end
+
+		-- called every tick the kick key is NOT held. Fires a charged kick on
+		-- release and keeps driving it; returns true while that kick runs so
+		-- the caller doesn't reset the attempt yet.
+		local function KickRelease(side, bones, up, footBone, canAct)
+			local ck, fk = side .. "KickCharge", side .. "KickFireEnd"
+			if ragdoll[ck] then
+				local held = time - ragdoll[ck]
+				ragdoll[ck] = nil
+				if canAct and held >= KC.MIN then
+					local c = math.Clamp((held - KC.MIN) / (KC.MAX - KC.MIN), 0, 1)
+					ragdoll[side .. "KickPower"] = c
+					ragdoll[fk] = time + KC.FIRE
+					ragdoll[side .. "KickDamageDealt"] = false
+					playFakeKickSound(ragdoll, side == "left")
+				end
+			end
+			local fireEnd = ragdoll[fk]
+			if not fireEnd then return false end
+			if time >= fireEnd or not canAct then
+				ragdoll[fk] = nil
+				return false
+			end
+			local c = ragdoll[side .. "KickPower"] or 0
+			KickLegPose(bones, up, forceKick * (1 + 1.4 * c), nil)
+			if not ragdoll[side .. "KickDamageDealt"] and time >= fireEnd - KC.FIRE + 0.05
+				and (ragdoll.kickCooldownEnd or 0) <= time then
+				if doKickDamage(ragdoll, footBone, ply, forceKick * (1 + KC.PUSH * c), 1 + KC.DMG * c) then
+					if hg.Dropkick then hg.Dropkick.Landed(ragdoll) end
+					ragdoll[side .. "KickDamageDealt"] = true
+				end
+			end
+			return true
+		end
+
 		--\\ Both legs extended (LMB + RMB while ducking): the body lies flat and
 		-- loses most (not all) of its friction against the floor - ice-like
 		-- contact on the pelvis and legs so momentum carries the body naturally.
@@ -1066,23 +1146,32 @@ hook.Add("Think", "Fake", function()
 				-- Reset kick start time during cooldown
 				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "left", time) end
 				ragdoll.leftKickStartTime = 0
-				return
-			end
+				ragdoll.leftKickCharge = nil
+				-- (this used to `return`, which ended the whole Think for every
+				-- ragdolled player after this one; now only this kick is skipped)
+			else
+			-- one leg on the ground charges; airborne / both legs extend at once
+			local chargeL = not ply:KeyDown(IN_ATTACK2) and FakeRagdollGrounded(ragdoll)
+			-- pressed again while a charged kick is still out: that kick ends,
+			-- a new charge starts (KickCharge clears the fire window)
 			-- Track when kick started
 			if ragdoll.leftKickStartTime == 0 then
 				ragdoll.leftKickStartTime = time
 				ragdoll.leftKickDamageDealt = false -- Reset damage flag for new kick
 				if hg.Dropkick then hg.Dropkick.Begin(ragdoll, "left") end
-				playFakeKickSound(ragdoll, true)
+				if not chargeL then playFakeKickSound(ragdoll, true) end -- charged: on release
 				pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
 			end
-			
+			if not chargeL then ragdoll.leftKickCharge = nil end
+
 			-- Extend left leg for kick - stays extended while keys are held
 			local lthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 11))
 			local lcalf = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 12))
 			local lfoot = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 13))
-			
-			if IsValid(lthigh) and IsValid(lcalf) and IsValid(lfoot) then
+
+			if chargeL and IsValid(lthigh) and IsValid(lcalf) and IsValid(lfoot) then
+				KickCharge("left", { 11, 12, 13 }, 1)
+			elseif IsValid(lthigh) and IsValid(lcalf) and IsValid(lfoot) then
 				-- Kick animation angles - adjusted for more natural forward kick
 				local kickAng1 = Angle(0, 0, 0)
 				local kickAng2 = Angle(0, 0, 0)
@@ -1117,11 +1206,18 @@ hook.Add("Think", "Fake", function()
 					end
 				end
 			end
+			end -- cooldown else
 		else
-			-- Reset kick start time and damage flag when keys are released
-			if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "left", time) end
-			ragdoll.leftKickStartTime = 0
-			ragdoll.leftKickDamageDealt = false
+			-- a charged kick fires on release and runs for KC.FIRE; the attempt
+			-- (dropkick stamina, start time) resolves once it's over
+			local canActL = allowFakeKick and org.canmove and not inmove and not ply:InVehicle()
+				and (org.lleg or 0) < 1 and not org.llegdislocation
+			if not KickRelease("left", { 11, 12, 13 }, 1, 13, canActL) then
+				-- Reset kick start time and damage flag when keys are released
+				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "left", time) end
+				ragdoll.leftKickStartTime = 0
+				ragdoll.leftKickDamageDealt = false
+			end
 		end
 
 		-- Right leg kick system (RMB + Duck when not holding weapon)
@@ -1131,23 +1227,29 @@ hook.Add("Think", "Fake", function()
 				-- Reset kick start time during cooldown
 				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "right", time) end
 				ragdoll.rightKickStartTime = 0
-				return
-			end
+				ragdoll.rightKickCharge = nil
+				-- (used to `return` - see the left leg)
+			else
+			-- one leg on the ground charges; airborne / both legs extend at once
+			local chargeR = not ply:KeyDown(IN_ATTACK) and FakeRagdollGrounded(ragdoll)
 			-- Track when kick started
 			if ragdoll.rightKickStartTime == 0 then
 				ragdoll.rightKickStartTime = time
 				ragdoll.rightKickDamageDealt = false -- Reset damage flag for new kick
 				if hg.Dropkick then hg.Dropkick.Begin(ragdoll, "right") end
-				playFakeKickSound(ragdoll, false)
+				if not chargeR then playFakeKickSound(ragdoll, false) end -- charged: on release
 				pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
 			end
-			
+			if not chargeR then ragdoll.rightKickCharge = nil end
+
 			-- Extend right leg for kick - stays extended while keys are held
 			local rthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 8))
 			local rcalf = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 9))
 			local rfoot = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 14))
-			
-			if IsValid(rthigh) and IsValid(rcalf) and IsValid(rfoot) then
+
+			if chargeR and IsValid(rthigh) and IsValid(rcalf) and IsValid(rfoot) then
+				KickCharge("right", { 8, 9, 14 }, -1)
+			elseif IsValid(rthigh) and IsValid(rcalf) and IsValid(rfoot) then
 				-- Kick animation angles - adjusted for more natural forward kick
 				local kickAng1 = Angle(0, 0, 0)
 				local kickAng2 = Angle(0, 0, 0)
@@ -1182,11 +1284,16 @@ hook.Add("Think", "Fake", function()
 					end
 				end
 			end
+			end -- cooldown else
 		else
-			-- Reset kick start time and damage flag when keys are released
-			if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "right", time) end
-			ragdoll.rightKickStartTime = 0
-			ragdoll.rightKickDamageDealt = false
+			local canActR = allowFakeKick and org.canmove and not inmove and not ply:InVehicle()
+				and not reactionResult.legs and (org.rleg or 0) < 1 and not org.rlegdislocation
+			if not KickRelease("right", { 8, 9, 14 }, -1, 14, canActR) then
+				-- Reset kick start time and damage flag when keys are released
+				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "right", time) end
+				ragdoll.rightKickStartTime = 0
+				ragdoll.rightKickDamageDealt = false
+			end
 		end
 
 		-- Zavtra yje
@@ -1322,7 +1429,8 @@ hook.Add("Think", "Fake", function()
 		if not inmove and org.canmove and ply.FakeRagdoll == ragdoll then
 			-- Crouch pose must not fight an active kick, and must never drive a
 			-- broken or dislocated leg (that is what made the leg stretch).
-			if ply:KeyDown(IN_DUCK) and not ply:KeyDown(IN_ATTACK) and not ply:KeyDown(IN_ATTACK2) and (org.lleg or 0) < 1 and (org.rleg or 0) < 1 and not org.llegdislocation and not org.rlegdislocation then
+			if ply:KeyDown(IN_DUCK) and not ply:KeyDown(IN_ATTACK) and not ply:KeyDown(IN_ATTACK2) and (org.lleg or 0) < 1 and (org.rleg or 0) < 1 and not org.llegdislocation and not org.rlegdislocation
+				and not ragdoll.leftKickFireEnd and not ragdoll.rightKickFireEnd then -- a released charged kick owns the legs
 				local lthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 11))
 				local rthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 8))
 

@@ -42,9 +42,10 @@ if CLIENT then return end
 local cv = ConVarExists("hg_knockdown_stagger") and GetConVar("hg_knockdown_stagger")
 	or CreateConVar("hg_knockdown_stagger", "1", FCVAR_ARCHIVE,
 		"Stagger on the feet before a damage knockdown: 0 off, 1 on", 0, 1)
--- TEMPORARILY DISABLED: see hg_stumble.lua. Off until "hg_stumble_enable 1";
--- while off, damage knockdowns just ragdoll on the spot.
-local cvEnable = GetConVar("hg_stumble_enable") or CreateConVar("hg_stumble_enable", "0", FCVAR_NONE, "", 0, 1)
+-- Master switch shared with hg_stumble.lua (fractured: back ON by default;
+-- while off, damage knockdowns just ragdoll on the spot).
+local cvEnable = GetConVar("hg_stumble_enable") or CreateConVar("hg_stumble_enable", "1", FCVAR_ARCHIVE,
+	"Ragdoll stumbling and the knockdown stagger: 0 off, 1 on", 0, 1)
 local cvRagdoll = CreateConVar("hg_knockdown_stagger_ragdoll", "1", FCVAR_ARCHIVE,
 	"1: a damage knockdown drops into fake at once and the ragdoll stumbles; 0: the old stagger on the feet first", 0, 1)
 

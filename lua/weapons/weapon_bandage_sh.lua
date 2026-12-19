@@ -289,10 +289,14 @@ if CLIENT then
 		end
 	end
 	function SWEP:DrawHUD()
+		-- fractured: while the minigame is open it owns the screen; the
+		-- crosshair, target name and supply bars drew over its text
+		local mini = false
 		if self.UseMinigame then
 			self:MinigameThink()
 			if self.MinigameActive then
 				self:DrawMinigame()
+				mini = true
 			end
 		end
 
@@ -305,7 +309,7 @@ if CLIENT then
 		if !Tr then return end
 		local Size = math.max(math.min(1 - Tr.Fraction, 0.5), 0.1)
 		local x, y = Tr.HitPos:ToScreen().x, Tr.HitPos:ToScreen().y
-		if Tr.Hit then
+		if Tr.Hit and not mini then
 			lerpthing = Lerp(0.1, lerpthing, 1)
 			colWhite.a = 255 * Size
 			surface.SetDrawColor(colGray)
@@ -324,7 +328,7 @@ if CLIENT then
 		self:DrawWorldModel2(true)
 		local p,a = mdl:GetPos(), mdl:GetAngles()
 		local pos,ang = LocalToWorld(self.ofsV,self.ofsA,p,a)
-		if self.showstats and self.modeValues and istable(self.modeValues) then
+		if not mini and self.showstats and self.modeValues and istable(self.modeValues) then
 			FracMedStats(self)
 		end
 	end
@@ -1230,6 +1234,10 @@ else
 	--hook.Add("PostDrawPlayerRagdoll", "draw_bandages", function(ent,ply)
 	function hg.RenderBandages(ent, ply)
 		--PrintTable(ent.bandaged_limbs)
+		-- Fractured: head / neck / foot wraps the bodygroup model has no groups
+		-- for (cl_bandage_wraps.lua). Before the early return so its local test
+		-- mode works without real bandages.
+		if hg.DrawBandageWraps then hg.DrawBandageWraps(ent, ent.bandaged_limbs) end
 		if not ent.bandaged_limbs then return end
 		if !next(ent.bandaged_limbs) then return end
 		if not IsValid( ent.bandagesModel ) then
@@ -1631,22 +1639,6 @@ if CLIENT then
 
 	local gradMat = Material("vgui/gradient-d")
 
-	-- soft round light (stacked discs; the gradient texture is square)
-	local function SoftGlow(x, y, r, a, cr, cg, cb)
-		draw.NoTexture()
-		local steps = 12
-		for i = steps, 1, -1 do
-			local rr = r * i / steps
-			local poly = {}
-			for s = 0, 31 do
-				local ang = s / 32 * math.pi * 2
-				poly[#poly + 1] = { x = x + math.cos(ang) * rr, y = y + math.sin(ang) * rr }
-			end
-			surface.SetDrawColor(cr or 255, cg or 255, cb or 255, a / steps)
-			surface.DrawPoly(poly)
-		end
-	end
-
 	-- a ring segment between radii r1 < r2, angles in degrees (clockwise on screen)
 	local function Ring(cx, cy, r1, r2, a0, a1, segStep)
 		if a1 <= a0 then return end
@@ -1707,7 +1699,7 @@ if CLIENT then
 		surface.SetDrawColor(0, 0, 0, 170 * intro)
 		surface.DrawTexturedRect(0, H * 0.55, W, H * 0.45)
 		surface.DrawTexturedRectRotated(W / 2, H * 0.225, W, H * 0.45, 180)
-		SoftGlow(cx, cy, size * 2.2, 40 * intro, 255, 240, 225)
+		-- (the stacked-disc glow on the wound was removed: it showed as banded rings)
 
 		-- the limb
 		surface.SetDrawColor(255, 255, 255, 255 * intro)
@@ -1770,11 +1762,16 @@ if CLIENT then
 		local over = math.sqrt((mx - rx) ^ 2 + (my - ry) ^ 2) <= size * 0.45
 		self.MinigameGlow = Lerp(math.min(FrameTime() * 12, 1), self.MinigameGlow or 0, (self.MinigameDragging and 1) or (over and 0.6) or 0)
 		local rs = size * 0.45 * (1 + self.MinigameGlow * 0.08)
-		SoftGlow(rx, ry, rs * 1.1, (50 + 110 * self.MinigameGlow) * intro)
+		-- grab cue: a thin ring around the roll instead of a white glow blob
+		if self.MinigameGlow > 0.02 then
+			local rr = rs * 0.62
+			surface.SetDrawColor(255, 255, 255, 170 * self.MinigameGlow * intro)
+			Ring(rx, ry, rr, rr + math.max(1.5, size * 0.012), 0, 360, 6)
+		end
 		surface.SetMaterial(matRoll)
-		surface.SetDrawColor(0, 0, 0, 120)
+		surface.SetDrawColor(0, 0, 0, 120 * intro)
 		surface.DrawTexturedRectRotated(rx + 3, ry + 4, rs, rs, self.MinigameRollRot or 0)
-		surface.SetDrawColor(255, 255, 255, 255)
+		surface.SetDrawColor(255, 255, 255, 255 * intro)
 		surface.DrawTexturedRectRotated(rx, ry, rs, rs, self.MinigameRollRot or 0)
 
 		-- before the first drag: a chevron trail showing which way to go

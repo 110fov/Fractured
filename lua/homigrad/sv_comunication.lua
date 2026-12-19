@@ -58,6 +58,78 @@ hook.Add("PlayerCanSeePlayersChat", "RealiticChar", function(text, teamOnly, lis
     return result
 end)
 
+-- Broken / dislocated jaw: the mouth barely opens, so the words come out
+-- through clenched teeth - hissing s's, mushy stops, r/l sliding into w,
+-- breathy h's, little pauses and groans. Only some sounds change each time
+-- (severity 1 = broken, ~0.6 = dislocated), so it stays just about readable.
+-- Plain ASCII letters are changed; anything else is left as typed.
+local JAW_SUB = {
+	s = { "sh", "sh", "th" }, z = { "zh" }, c = { "sh", "hh" }, j = { "zh", "sh" },
+	t = { "th", "h" }, d = { "dh", "nh" }, p = { "hp", "f", "ph" }, b = { "bh", "mh" },
+	m = { "mh", "mm" }, k = { "hh", "gh" }, g = { "gh", "nh" }, q = { "hh" },
+	r = { "w", "wh" }, l = { "w", "wh" }, f = { "fh" }, v = { "bh" },
+	x = { "hsh" }, w = { "hw" }, y = { "yh" },
+	o = { "oh", "uh" }, a = { "ah", "uh" }, e = { "eh" }, i = { "ih" }, u = { "uh" },
+}
+local JAW_DIGRAPH = { ch = "sh", sh = "hsh", th = "hh", ck = "hh", ph = "fh" }
+local JAW_GROAN = { "nngh", "hhn", "mmh", "ngh", "hhgh" }
+
+function hg.BrokenJawSpeech(txt, severity)
+	severity = math.Clamp(severity or 1, 0, 1)
+	if not isstring(txt) or txt == "" then return txt end
+	local pCons = 0.35 + 0.3 * severity -- chance a consonant gets mangled
+	local pVow = 0.15 + 0.15 * severity -- chance a vowel goes breathy
+	local pPause = 0.12 + 0.18 * severity
+
+	local s = string.lower(txt)
+	local out, n, i, len = {}, 0, 1, #s
+	local function put(x) n = n + 1 out[n] = x end
+
+	while i <= len do
+		local ch = string.sub(s, i, i)
+		local two = string.sub(s, i, i + 1)
+		if JAW_DIGRAPH[two] and math.random() < pCons then
+			put(JAW_DIGRAPH[two])
+			i = i + 2
+		elseif ch == " " then
+			-- a breath / pause between words, now and then a groan
+			if math.random() < pPause then
+				put(math.random() < 0.25 * severity and ("... " .. JAW_GROAN[math.random(#JAW_GROAN)] .. "... ") or "... ")
+			else
+				put(" ")
+			end
+			i = i + 1
+		else
+			local sub = JAW_SUB[ch]
+			local vowel = ch == "a" or ch == "e" or ch == "i" or ch == "o" or ch == "u"
+			if sub and math.random() < (vowel and pVow or pCons) then
+				put(sub[math.random(#sub)])
+			else
+				put(ch)
+			end
+			i = i + 1
+		end
+	end
+
+	local res = table.concat(out)
+	-- no stacked pauses (Lua patterns can't repeat a group, so loop)
+	local c
+	repeat res, c = string.gsub(res, "%.%.%.%s*%.%.%.", "...") until c == 0
+	res = string.gsub(res, "^%s*%.%.%.%s*", "")
+	if math.random() < 0.3 * severity then
+		res = res .. "... " .. JAW_GROAN[math.random(#JAW_GROAN)]
+	end
+	return res
+end
+
+concommand.Add("jaw_chat_test", function(ply, _, _, argStr)
+	if IsValid(ply) and not ply:IsAdmin() and not game.SinglePlayer() then return end
+	local text = (argStr and argStr ~= "") and argStr or "my jaw is broken, somebody please help me get to a doctor"
+	local function out(line) if IsValid(ply) then ply:ChatPrint(line) else print(line) end end
+	out("broken:     " .. hg.BrokenJawSpeech(text, 1))
+	out("dislocated: " .. hg.BrokenJawSpeech(text, 0.6))
+end)
+
 local function funca(ply, txt)
 	if !ply:Alive() or !ply.organism then return end
 	local starttxt = txt
@@ -73,19 +145,8 @@ local function funca(ply, txt)
 	txt = utf8.force(txt)
 
 	if bJawBroken then
-		local iter = utf8.codes(txt)
-		local len = 0
-		local chars = {}
-		local minus = utf8.codepoint("-", 1, 1)
-		for i, code in iter do
-			if math.random(3) == 1 then -- max dist 640
-				code = minus
-			end
-
-			len = len + 1
-			chars[len] = utf8.char(code)
-		end
-		txt = table.concat(chars)
+		-- Fractured: speech through a jaw that can't move (was: random letters -> "-")
+		txt = hg.BrokenJawSpeech(txt, ply.organism.jaw == 1 and 1 or 0.6)
 	end
 	
 	if bUnintelligeble then
@@ -133,7 +194,8 @@ end)
 hook.Add("HG_PlayerSay", "furrifyPhraseOwO", function(ply, txt)
 	local text = txt[1]
 	
-	if hg_furcity:GetBool() or ply.PlayerClassName == "furry" then
+	-- hg_furcity_cl: the player's own Furcity setting (userinfo) furrifies their chat for everyone
+	if hg_furcity:GetBool() or ply.PlayerClassName == "furry" or ply:GetInfoNum("hg_furcity_cl", 0) == 1 then
 		text = hg.FurrifyPhrase(text)
 	end
 
