@@ -1139,7 +1139,9 @@ hook.Add("HUDPaint","EntHints",function()
 
 	if not trace then return end
 
-	HintBackgroundColor.a = LerpFT(0.1, HintBackgroundColor.a, (IsValid(trace.Entity) and trace.Entity.HudHintMarkup) and 200 or 0)
+	-- grounded weapons get their own info box (cl_frac_weapon_callout.lua)
+	local own = hg.WeaponCalloutActive and hg.WeaponCalloutActive(trace.Entity)
+	HintBackgroundColor.a = LerpFT(0.1, HintBackgroundColor.a, (not own and IsValid(trace.Entity) and trace.Entity.HudHintMarkup) and 200 or 0)
 
 	hg.BasicHudHint(trace.Entity, trace, hint)
 end)
@@ -1162,6 +1164,7 @@ end
 
 function hg.BasicHudHint(ent, trace)
 	local m = IsValid(ent) and ent.HudHintMarkup
+	if m and hg.WeaponCalloutActive and hg.WeaponCalloutActive(ent) then m = nil end
 	if m and ent:IsWeapon() and hg.IsDiscovered and not hg.IsDiscovered(ent:GetClass()) then
 		m = UndiscoveredMarkup(ent)
 	end

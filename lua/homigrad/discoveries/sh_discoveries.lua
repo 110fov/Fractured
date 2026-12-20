@@ -194,7 +194,20 @@ hg.DiscoveriesReady = hg.DiscoveriesReady or false
 --   meds / poisons             -> SWEP.Model
 --   other melee                -> its own world model, or WorldModelReal
 ---------------------------------------------------------------------------
-local function ValidMdl(m) return isstring(m) and m ~= "" and util.IsValidModel(m) end
+-- util.IsValidModel is false on the client for a model nothing has loaded yet
+-- (the bow, bandages, pills...), so a model whose file is mounted counts too.
+-- Cached: this runs for every row of the loadout and discoveries lists.
+local validCache = {}
+local function ValidMdl(m)
+	if not isstring(m) or m == "" then return false end
+	local ok = validCache[m]
+	if ok == nil then
+		ok = util.IsValidModel(m) or file.Exists(m, "GAME")
+		validCache[m] = ok
+	end
+	return ok
+end
+hg.WeaponPreviewValidModel = ValidMdl
 
 -- shared placeholder world models that don't look like the weapon
 local PLACEHOLDER = {
@@ -242,7 +255,7 @@ function hg.WeaponHandModel(class)
 	if ValidMdl(swep.WorldModelReal) then return swep.WorldModelReal, nil, true end
 	-- IEDs draw this phone bomb themselves and leave WorldModel unset
 	local ied = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-	if string.find(class, "ied", 1, true) and util.IsValidModel(ied) then return ied, nil, false end
+	if string.find(class, "ied", 1, true) and ValidMdl(ied) then return ied, nil, false end
 	if ValidMdl(swep.WorldModel) and not PLACEHOLDER[swep.WorldModel] then return swep.WorldModel, nil, false end
 end
 

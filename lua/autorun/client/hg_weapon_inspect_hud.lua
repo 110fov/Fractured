@@ -1,41 +1,58 @@
 -- Animated black/white weapon inspect overlay.
--- Name + description hold for 5s, fade out, then the attachment labels show.
--- Everything is attached to the moving gun via its muzzle/hand position.
+-- The gun flashes white / black, then everything comes out of it at once:
+-- the name (with a row of facts under it), the description and a label on
+-- every attachment. It all holds for a few seconds and fades out together.
+-- Lines start on the moving gun; the boxes stay where they first opened.
 
 local ANIM_SPEED = 2.5
 local OUT_FADE = 0.4 * ANIM_SPEED
 local NAME_DELAY = 0.04 * ANIM_SPEED
 local DESC_DELAY = 0.16 * ANIM_SPEED
-local LINE_DELAY = 0.22 * ANIM_SPEED
-local ATT_DELAY = 0.34 * ANIM_SPEED
+local LINE_DELAY = 0.1 * ANIM_SPEED
+local ATT_DELAY = 0.22 * ANIM_SPEED
 local NAME_DUR = 0.34 * ANIM_SPEED
 local NAME_TEXT_DUR = 0.3 * ANIM_SPEED
 local DESC_DUR = 0.4 * ANIM_SPEED
-local LINE_DUR = 0.3 * ANIM_SPEED
+local LINE_DUR = 0.22 * ANIM_SPEED
 local ATT_STEP = 0.06 * ANIM_SPEED
 local ATT_BOX_DUR = 0.3 * ANIM_SPEED
 local ATT_LINE_DUR = 0.22 * ANIM_SPEED
 local ATT_TEXT_DUR = 0.24 * ANIM_SPEED
-local MAIN_HOLD = 5.0
-local ATT_HOLD = 5.0
-local ATT_START = MAIN_HOLD + OUT_FADE
-local TOTAL = ATT_START + ATT_HOLD + OUT_FADE
-local BOX_ALPHA = 204 -- 80%
+local MAIN_HOLD = 6.0
+local TOTAL = MAIN_HOLD + OUT_FADE
+local FLASH_TIME = 0.8 -- white / black / white / black
 
 hg.InspectedWeapons = hg.InspectedWeapons or {}
+
+local function U(n) return math.floor(n * ScrH() / 1080) end
 
 local function InsFonts()
 	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
 	local function mk(name, size, weight)
-		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, antialias = true, extended = true })
+		surface.CreateFont(name, { font = face, size = math.max(12, U(size)), weight = weight or 400, antialias = true, extended = true })
 	end
 	mk("FracIns_Name", 44, 500)
 	mk("FracIns_Tag", 16, 400)
 	mk("FracIns_Body", 20, 400)
 	mk("FracIns_Small", 18, 400)
+	mk("FracIns_Tiny", 13, 400)
 end
 InsFonts()
 hook.Add("OnScreenSizeChanged", "FracIns_Fonts", InsFonts)
+
+local function T(s) return hg.LangTranslate and hg.LangTranslate(s) or s end
+
+-- string.upper only knows ASCII; this also does Cyrillic (Russian setting)
+local function Upper(s)
+	s = string.upper(s or "")
+	if not string.find(s, "[\208\209]") then return s end
+	local out = {}
+	for _, c in utf8.codes(s) do
+		if c >= 0x430 and c <= 0x44F then c = c - 0x20 elseif c == 0x451 then c = 0x401 end
+		out[#out + 1] = utf8.char(c)
+	end
+	return table.concat(out)
+end
 
 local state = {
 	weapon = nil,
@@ -65,9 +82,19 @@ local function EaseOut(t)
 	return 1 - (1 - t) ^ 3
 end
 
+-- the first part of a string, counted in letters (safe for Cyrillic)
+local function ULen(s) return utf8.len(s) or #s end
+local function USub(s, n)
+	if n <= 0 then return "" end
+	local len = utf8.len(s)
+	if not len then return string.sub(s, 1, n) end
+	if n >= len then return s end
+	return string.sub(s, 1, utf8.offset(s, n + 1) - 1)
+end
+
 local function Reveal(p, text)
 	if p <= 0 then return "" end
-	return string.sub(text, 1, math.max(1, math.floor(#text * math.Clamp(p, 0, 1))))
+	return USub(text, math.max(1, math.floor(ULen(text) * math.Clamp(p, 0, 1))))
 end
 
 local function Wrap(text, font, maxWidth)
@@ -88,25 +115,31 @@ local function Wrap(text, font, maxWidth)
 	return lines
 end
 
-local function DrawTextLine(text, font, x, y, alpha, align)
+local function DrawTextLine(text, font, x, y, alpha, align, col)
 	draw.SimpleText(text, font, x + 1, y + 1, Color(0, 0, 0, alpha * 0.8), align or TEXT_ALIGN_LEFT)
-	draw.SimpleText(text, font, x, y, Color(255, 255, 255, alpha), align or TEXT_ALIGN_LEFT)
+	col = col or 255
+	draw.SimpleText(text, font, x, y, Color(col, col, col, alpha), align or TEXT_ALIGN_LEFT)
 end
 
-local function DrawBox(x, y, w, h, alpha)
-	surface.SetDrawColor(0, 0, 0, alpha * 0.85)
+-- the Fractured plate: dark glass, hairline edge, bright bar on the side the
+-- line comes in from
+local function DrawBox(x, y, w, h, alpha, barRight)
+	surface.SetDrawColor(8, 8, 9, alpha * 0.86)
 	surface.DrawRect(x, y, w, h)
-	surface.SetDrawColor(255, 255, 255, alpha * 0.12)
+	surface.SetDrawColor(255, 255, 255, alpha * 0.13)
 	surface.DrawOutlinedRect(x, y, w, h, 1)
-	surface.SetDrawColor(240, 240, 240, alpha)
-	surface.DrawRect(x, y, 2, h)
+	surface.SetDrawColor(235, 235, 235, alpha * 0.85)
+	surface.DrawRect(barRight and (x + w - 2) or x, y + 3, 2, math.max(0, h - 6))
 end
 
-local function Dot(x, y, alpha)
+local function Dot(x, y, alpha, t)
+	local r = U(2)
 	surface.SetDrawColor(255, 255, 255, alpha)
-	surface.DrawRect(x - 2, y - 2, 4, 4)
-	surface.SetDrawColor(255, 255, 255, alpha * 0.25)
-	surface.DrawOutlinedRect(x - 5, y - 5, 10, 10, 1)
+	surface.DrawRect(x - r, y - r, r * 2, r * 2)
+	-- a ring that pulses out from the point
+	local ring = U(5) + math.floor(U(4) * ((t or 0) % 1))
+	surface.SetDrawColor(255, 255, 255, alpha * 0.3 * (1 - ((t or 0) % 1)))
+	surface.DrawOutlinedRect(x - ring, y - ring, ring * 2, ring * 2, 1)
 end
 
 local function DrawAnimatedLine(x1, y1, x2, y2, p, alpha)
@@ -200,6 +233,40 @@ local function WeaponAnchor(wep)
 	return PackAnchor({ x = ScrW() * 0.62, y = ScrH() * 0.62 })
 end
 
+---------------------------------------------------------------------------
+-- the white / black flash when an inspect starts (only on this client).
+-- Called right after a model is drawn: the gun (sh_worldmodel.lua) and its
+-- attachments and mounts (sh_attachment.lua).
+---------------------------------------------------------------------------
+local matFlash = "models/debug/debugwhite"
+function hg.InspectFlashOverlay(wep, model)
+	local s = wep.hgInspectFlashStart
+	if not s or not IsValid(model) then return end
+	local t = CurTime() - s
+	if t < 0 or t >= FLASH_TIME then return end
+
+	local seg = FLASH_TIME / 4
+	local idx = math.floor(t / seg)
+	local pulse = math.sin((t - idx * seg) / seg * math.pi)
+	if pulse <= 0.02 then return end
+	local c = (idx % 2 == 0) and 1 or 0 -- white, black, white, black
+	local strength = pulse * (1 - 0.35 * t / FLASH_TIME)
+
+	local oldMat = model:GetMaterial()
+	local r, g, b = render.GetColorModulation()
+	model:SetMaterial(matFlash)
+	render.SetColorModulation(c, c, c)
+	render.SuppressEngineLighting(true)
+	render.SetBlend(math.Clamp(strength, 0, 1) * 0.92)
+	render.OverrideDepthEnable(true, false)
+	model:DrawModel()
+	render.OverrideDepthEnable(false)
+	render.SetBlend(1)
+	render.SuppressEngineLighting(false)
+	render.SetColorModulation(r, g, b)
+	model:SetMaterial(oldMat or "")
+end
+
 local function ClearWhite(wep)
 	if IsValid(wep) then
 		wep.hgInspectWhiteStart = nil
@@ -210,6 +277,7 @@ end
 local function ResetInspect()
 	if IsValid(state.weapon) then
 		ClearWhite(state.weapon)
+		state.weapon.hgInspectFlashStart = nil
 		state.weapon.hudinspect = 0
 		state.weapon.inspect = nil
 	end
@@ -230,24 +298,27 @@ local function GetInspectState(wep, now)
 		state.token = token
 		state.earlyFadeStart = nil
 		state.boxAnchor = nil
-		state.nameSc = hg.FracScramble and hg.FracScramble(string.upper(WeaponName(wep))) or nil
+		state.nameStr = Upper(T(WeaponName(wep)))
+		state.nameSc = hg.FracScramble and hg.FracScramble(state.nameStr) or nil
 		if state.nameSc then hg.FracScrambleStart(state.nameSc, NAME_DELAY, NAME_TEXT_DUR * 1.6) end
+		state.desc = T((string.gsub(wep.Instructions or wep.Description or "", "<[^>]*>", "")))
+		state.facts = hg.WeaponFacts and hg.WeaponFacts(wep:GetClass()) or {}
 
 		-- Weapons without an authored clip still get the flat name/description
-		-- inspect, but no attachment phase.
+		-- inspect, but no attachment labels.
 		local animated = HasInspectAnim(wep)
 		wep.hgInspectNoAttachments = not animated
 		hg.InspectedWeapons[wep:GetClass()] = true
 		state.newDiscovery = hg.IsDiscovered and not hg.IsDiscovered(wep) or false
 		if hg.ReportDiscovery then hg.ReportDiscovery(wep) end
 
-		-- Start the body flash when the name and description are both arriving.
-		wep.hgInspectFlashStart = animated and (now + math.max(NAME_DELAY, DESC_DELAY)) or nil
+		-- the gun flashes white / black the moment the inspect starts
+		wep.hgInspectFlashStart = now
+		surface.PlaySound("shitty/tap-resonant.wav")
 
 		if animated then
-			-- The white attachment pass only runs during the attachment-name phase,
-			-- starting when the first attachment text begins.
-			wep.hgInspectWhiteStart = now + ATT_START + ATT_DELAY + ATT_STEP
+			-- the attachments glow white while their labels are up
+			wep.hgInspectWhiteStart = now + ATT_DELAY + ATT_STEP
 			wep.hgInspectWhiteEnd = now + TOTAL
 		else
 			wep.hgInspectWhiteStart = nil
@@ -266,8 +337,7 @@ local function GetInspectState(wep, now)
 		return
 	end
 
-	-- Reloading / attacking early cancels the local inspect. Fade the overlay
-	-- out instead of letting the delayed attachment phase keep playing.
+	-- Reloading / attacking early cancels the local inspect: fade it all out.
 	local naturalEnd = elapsed >= MAIN_HOLD - 0.2
 	local inspectRunning = (wep.inspect or 0) > now
 	if not naturalEnd and not inspectRunning and not state.earlyFadeStart then
@@ -286,14 +356,21 @@ local function OverlapArea(ax, ay, aw, ah, bx, by, bw, bh)
 	return ox * oy
 end
 
-local function DrawAttachmentLabels(wep, attElapsed, attFade)
+-- readable names for the attachment slots (hg.attachments.<slot>)
+local SLOT_NAMES = {
+	sight = "Sight", mount = "Mount", barrel = "Barrel", grip = "Grip",
+	underbarrel = "Underbarrel", magwell = "Magazine", agsmag = "Magazine",
+}
+
+-- placed: rects already on screen (the name and description) to keep clear of
+local function DrawAttachmentLabels(wep, elapsed, fade, placed)
 	local atts = wep.attachments
-	if not atts or attElapsed <= 0 then return end
+	if not atts or elapsed <= 0 then return end
 
 	-- Gather first: the placement of one label depends on the others.
 	local entries = {}
 	local index = 0
-	for plc, att in pairs(atts) do
+	for plc, att in SortedPairs(atts) do
 		index = index + 1
 		local id = att[1]
 		local model = id and wep.modelAtt and wep.modelAtt[plc]
@@ -304,21 +381,23 @@ local function DrawAttachmentLabels(wep, attElapsed, attFade)
 					index = index,
 					x = scr.x,
 					y = scr.y,
-					name = (hg.attachmentslaunguage and hg.attachmentslaunguage[id])
-						or language.GetPhrase(id) or id,
+					slot = Upper(T(SLOT_NAMES[plc] or tostring(plc))),
+					name = T((hg.attachmentslaunguage and hg.attachmentslaunguage[id])
+						or language.GetPhrase(id) or id),
 				}
 			end
 		end
 	end
 
-	local placed = {}
 	for _, e in ipairs(entries) do
-		local t = attElapsed - ATT_DELAY - e.index * ATT_STEP
+		local t = elapsed - ATT_DELAY - e.index * ATT_STEP
 		if t > 0 then
 			surface.SetFont("FracIns_Small")
 			local tw, th = surface.GetTextSize(e.name)
-			local bw, bh = tw + 14, th + 10
-			local pad = 20
+			surface.SetFont("FracIns_Tiny")
+			local sw2, sh2 = surface.GetTextSize(e.slot)
+			local bw, bh = math.max(tw, sw2) + U(22), th + sh2 + U(10)
+			local pad = U(24)
 
 			local candidates = {
 				{ x = e.x - bw / 2, y = e.y - bh - pad }, -- up
@@ -333,17 +412,15 @@ local function DrawAttachmentLabels(wep, attElapsed, attFade)
 			elseif e.y > ScrH() * 0.65 then order = { 2, 1, 3, 4 } end
 
 			local best, bestScore
-			for _, idx in ipairs(order) do
+			for rank, idx in ipairs(order) do
 				local c = candidates[idx]
 				c.x = math.Clamp(c.x, 8, ScrW() - bw - 8)
 				c.y = math.Clamp(c.y, 8, ScrH() - bh - 8)
 
-				local score = 0
+				local score = rank
 				for _, r in ipairs(placed) do
 					score = score + OverlapArea(c.x, c.y, bw, bh, r.x, r.y, r.w, r.h) * 20
 				end
-				-- Small preference for the first suitable direction.
-				score = score + idx
 
 				if not bestScore or score < bestScore then
 					best = c
@@ -353,14 +430,21 @@ local function DrawAttachmentLabels(wep, attElapsed, attFade)
 
 			if best then
 				local p = EaseOut(t / ATT_BOX_DUR)
-				local a = 255 * p * attFade
+				local a = 255 * p * fade
 				local lx = math.Clamp(e.x, best.x, best.x + bw)
 				local ly = math.Clamp(e.y, best.y, best.y + bh)
 
+				Dot(e.x, e.y, a, RealTime() * 0.8 + e.index * 0.3)
 				DrawAnimatedLine(e.x, e.y, lx, ly, EaseOut(t / ATT_LINE_DUR), a)
-				DrawBox(best.x, best.y, bw, bh, BOX_ALPHA * p * attFade)
-				DrawTextLine(Reveal(t / ATT_TEXT_DUR, e.name),
-					"FracIns_Small", best.x + 7, best.y + 5, a)
+				-- the plate opens out of where the line meets it
+				local bh2 = bh * (0.35 + 0.65 * p)
+				local by2 = best.y + (bh - bh2) * (ly > best.y + bh / 2 and 1 or 0)
+				DrawBox(best.x, by2, bw, bh2, 235 * p * fade, lx >= best.x + bw - 1)
+				if p > 0.6 then
+					local ta = a * math.Clamp((p - 0.6) / 0.4, 0, 1)
+					draw.SimpleText(e.slot, "FracIns_Tiny", best.x + U(11), best.y + U(4), Color(130, 130, 130, ta), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+					DrawTextLine(Reveal(t / ATT_TEXT_DUR, e.name), "FracIns_Small", best.x + U(11), best.y + U(4) + sh2, ta)
+				end
 
 				placed[#placed + 1] = { x = best.x, y = best.y, w = bw, h = bh }
 			end
@@ -385,7 +469,7 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	local start, elapsed = GetInspectState(wep, now)
 	if not start then return end
 
-	-- R starts the fade-out early, including during the attachment-name phase.
+	-- R starts the fade-out early.
 	if input.IsKeyDown(KEY_R) and not state.earlyFadeStart then
 		state.earlyFadeStart = now
 		wep.hgInspectWhiteEnd = math.min(wep.hgInspectWhiteEnd or (now + OUT_FADE), now + OUT_FADE)
@@ -403,93 +487,140 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	local anchor = WeaponAnchor(wep)
 	if not state.boxAnchor then state.boxAnchor = { x = anchor.x, y = anchor.y } end
 	local boxAnchor = state.boxAnchor
-	local name = WeaponName(wep)
-	local desc = string.gsub(wep.Instructions or wep.Description or "", "<[^>]*>", "")
+	local nameStr = state.nameStr or ""
+	local desc = state.desc or ""
+	local facts = state.facts or {}
 
-	local mainFade = 1
+	local fade = 1
 	if elapsed > MAIN_HOLD then
-		mainFade = 1 - math.Clamp((elapsed - MAIN_HOLD) / OUT_FADE, 0, 1)
+		fade = 1 - math.Clamp((elapsed - MAIN_HOLD) / OUT_FADE, 0, 1)
 	end
-	mainFade = mainFade * earlyFade
+	fade = fade * earlyFade
+	if fade <= 0 then return end
+	local out = 255 * fade
 
-	local attElapsed = elapsed - ATT_START
-	local attFade = 1
-	if attElapsed > ATT_HOLD then
-		attFade = 1 - math.Clamp((attElapsed - ATT_HOLD) / OUT_FADE, 0, 1)
+	local nameP = EaseOut((elapsed - NAME_DELAY) / NAME_DUR)
+	local descP = EaseOut((elapsed - DESC_DELAY) / DESC_DUR)
+
+	local displayName = state.nameSc and hg.FracScrambleText(state.nameSc) or Reveal((elapsed - NAME_DELAY) / NAME_TEXT_DUR, nameStr)
+	local tag = Upper(T(state.newDiscovery and "New discovery" or "Inspecting"))
+
+	surface.SetFont("FracIns_Name")
+	local nameW, nameH = surface.GetTextSize(nameStr)
+
+	-- facts row: "CALIBRE 7.62x39   MAGAZINE 30   WEIGHT 3.2 kg"
+	local factsH = #facts > 0 and U(22) or 0
+	surface.SetFont("FracIns_Tiny")
+	local factsW = 0
+	for _, f in ipairs(facts) do
+		f.lw = f.lw or surface.GetTextSize(Upper(f[1]))
 	end
-	attFade = attFade * earlyFade
+	surface.SetFont("FracIns_Small")
+	for _, f in ipairs(facts) do
+		f.vw = f.vw or surface.GetTextSize(f[2])
+		factsW = factsW + f.lw + U(6) + f.vw + U(20)
+	end
 
-	local mainOut = 255 * mainFade
-	if mainFade > 0 then
-		local nameP = EaseOut((elapsed - NAME_DELAY) / NAME_DUR)
-		local descP = EaseOut((elapsed - DESC_DELAY) / DESC_DUR)
+	local descW = math.floor(ScrH() * 0.36)
+	local descLines = Wrap(desc, "FracIns_Body", descW - U(32))
+	local lineH = math.floor(ScrH() * 0.024)
 
-		local displayName = state.nameSc and hg.FracScrambleText(state.nameSc) or Reveal((elapsed - NAME_DELAY) / NAME_TEXT_DUR, string.upper(name))
-		local tag = state.newDiscovery and "NEW DISCOVERY" or "INSPECTING"
+	local nameBoxW = math.max(ScrH() * 0.2, nameW + U(40), factsW + U(14))
+	local nameBoxH = nameH + math.floor(ScrH() * 0.03)
+	local descBoxW = descW
+	local descHeadH = U(22)
+	local descBoxH = U(14) + descHeadH + math.max(#descLines, 1) * lineH + U(8)
 
-		surface.SetFont("FracIns_Name")
-		local nameW, nameH = surface.GetTextSize(string.upper(name))
-		local descW = math.floor(ScrH() * 0.36)
-		local descLines = Wrap(desc, "FracIns_Body", descW - 28)
-		local lineH = math.floor(ScrH() * 0.024)
+	-- Place the boxes once, near where the gun was when inspect started.
+	-- They stay put so they cannot drift into the body, while the lines
+	-- continue to follow the gun.
+	local nameX = math.Clamp(boxAnchor.x + U(70), 20, ScrW() - nameBoxW - 20)
+	local nameY = math.Clamp(boxAnchor.y - U(150) - nameBoxH, 20, ScrH() - nameBoxH - factsH - 20)
+	local descX = math.Clamp(boxAnchor.x - U(70) - descBoxW, 20, ScrW() - descBoxW - 20)
+	local descY = math.Clamp(boxAnchor.y + U(110), 20, ScrH() - descBoxH - 20)
 
-		local nameBoxW = math.max(ScrH() * 0.2, nameW + 40)
-		local nameBoxH = nameH + math.floor(ScrH() * 0.03)
-		local descBoxW = descW
-		local descBoxH = 22 + math.max(#descLines, 1) * lineH
+	local nameEndX, nameEndY = nameX, nameY + nameBoxH - 1
+	local descEndX, descEndY = descX + descBoxW, descY + descBoxH / 2
 
-		-- Place the boxes once, near where the gun was when inspect started.
-		-- They stay put so they cannot drift into the body, while the lines
-		-- continue to follow the gun.
-		local nameX = math.Clamp(boxAnchor.x + 70, 20, ScrW() - nameBoxW - 20)
-		local nameY = math.Clamp(boxAnchor.y - 150 - nameBoxH, 20, ScrH() - nameBoxH - 20)
-		local descX = math.Clamp(boxAnchor.x - 70 - descBoxW, 20, ScrW() - descBoxW - 20)
-		local descY = math.Clamp(boxAnchor.y + 110, 20, ScrH() - descBoxH - 20)
+	-- Lines start exactly at two points on the weapon model.
+	local lineP1 = EaseOut((elapsed - LINE_DELAY) / LINE_DUR)
+	local lineP2 = EaseOut((elapsed - LINE_DELAY - ATT_STEP) / LINE_DUR)
+	local rt = RealTime()
+	if lineP1 > 0 then Dot(anchor.top.x, anchor.top.y, out * lineP1, rt * 0.8) end
+	if lineP2 > 0 then Dot(anchor.bottom.x, anchor.bottom.y, out * lineP2, rt * 0.8 + 0.5) end
+	DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY, lineP1, out)
+	DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY, lineP2, out)
 
-		local nameEndX, nameEndY = nameX, nameY + nameBoxH - 1
-		local descEndX, descEndY = descX + descBoxW, descY + descBoxH / 2
+	-- name: no box, just the title over a line that runs on from the lead line
+	local nameAlpha = 255 * nameP * fade
+	if nameAlpha > 0 then
+		local tx = nameX + U(14)
+		local tagV = state.newDiscovery and 255 or 160
+		local pulse = state.newDiscovery and (0.65 + 0.35 * math.sin(rt * 6)) or 1
+		draw.SimpleText(tag, "FracIns_Tag", tx + 1, nameY + 1, Color(0, 0, 0, nameAlpha * 0.7), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(tag, "FracIns_Tag", tx, nameY, Color(tagV, tagV, tagV, nameAlpha * pulse), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		DrawTextLine(displayName, "FracIns_Name", tx, nameY + math.floor(ScrH() * 0.016), nameAlpha)
 
-		-- Start exactly at two points on the weapon model.
-		local lineP1 = EaseOut((elapsed - LINE_DELAY) / LINE_DUR)
-		local lineP2 = EaseOut((elapsed - LINE_DELAY - ATT_STEP) / LINE_DUR)
-		if lineP1 > 0 then Dot(anchor.top.x, anchor.top.y, mainOut * lineP1) end
-		if lineP2 > 0 then Dot(anchor.bottom.x, anchor.bottom.y, mainOut * lineP2) end
-		DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY, lineP1, mainOut)
-		DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY, lineP2, mainOut)
+		-- the underline, with a small tick where the lead line meets it
+		surface.SetDrawColor(255, 255, 255, nameAlpha * 0.9)
+		surface.DrawRect(nameX, nameEndY, nameBoxW * nameP, 1)
+		surface.SetDrawColor(255, 255, 255, nameAlpha * 0.35)
+		surface.DrawRect(nameX, nameEndY + 1, nameBoxW * nameP, 1)
+		surface.SetDrawColor(255, 255, 255, nameAlpha)
+		surface.DrawRect(nameX + nameBoxW * nameP - 1, nameEndY - U(3), 1, U(7))
 
-		-- name: no box, just the title over a line that draws out from the lead line
-		local nameAlpha = 255 * nameP * mainFade
-		if nameAlpha > 0 then
-			local tx = nameX + 14
-			local tagV = state.newDiscovery and 255 or 160
-			local pulse = state.newDiscovery and (0.65 + 0.35 * math.sin(RealTime() * 6)) or 1
-			draw.SimpleText(tag, "FracIns_Tag", tx + 1, nameY + 1, Color(0, 0, 0, nameAlpha * 0.7), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			draw.SimpleText(tag, "FracIns_Tag", tx, nameY, Color(tagV, tagV, tagV, nameAlpha * pulse), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			DrawTextLine(displayName, "FracIns_Name", tx, nameY + math.floor(ScrH() * 0.016), nameAlpha)
-			surface.SetDrawColor(255, 255, 255, nameAlpha * 0.9)
-			surface.DrawRect(nameX, nameEndY, nameBoxW * nameP, 1)
+		-- a thin bar under it that runs down while the inspect holds
+		local life = 1 - math.Clamp(elapsed / MAIN_HOLD, 0, 1)
+		surface.SetDrawColor(255, 255, 255, nameAlpha * 0.25)
+		surface.DrawRect(nameX, nameEndY + U(4), nameBoxW * nameP * life, 1)
+
+		-- the facts, one after another
+		local fx, fy = tx, nameEndY + U(9)
+		for i, f in ipairs(facts) do
+			local ka = math.Clamp((elapsed - NAME_DELAY - NAME_DUR * 0.5 - i * 0.12) / 0.3, 0, 1) * nameAlpha
+			if ka > 0 then
+				draw.SimpleText(Upper(f[1]), "FracIns_Tiny", fx, fy + U(3), Color(130, 130, 130, ka), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+				DrawTextLine(f[2], "FracIns_Small", fx + f.lw + U(6), fy, ka, nil, 225)
+			end
+			fx = fx + f.lw + U(6) + f.vw + U(20)
 		end
+	end
 
-		local descAlpha = 255 * descP * mainFade
-		if descAlpha > 0 then
-			DrawBox(descX, descY, descBoxW, descBoxH * (0.6 + 0.4 * descP), BOX_ALPHA * descP * mainFade)
+	-- description plate
+	local descAlpha = 255 * descP * fade
+	if descAlpha > 0 then
+		local h = descBoxH * (0.55 + 0.45 * descP)
+		local y = descY + (descBoxH - h) / 2
+		DrawBox(descX, y, descBoxW, h, 235 * descP * fade, true)
+
+		if descP > 0.4 then
+			local ha = descAlpha * math.Clamp((descP - 0.4) / 0.6, 0, 1)
+			draw.SimpleText(Upper(T("Notes")), "FracIns_Tiny", descX + U(16), descY + U(10), Color(130, 130, 130, ha), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			surface.SetDrawColor(255, 255, 255, ha * 0.1)
+			surface.DrawRect(descX + U(16), descY + U(10) + descHeadH - U(4), descBoxW - U(32), 1)
 
 			local total = 0
-			for _, line in ipairs(descLines) do total = total + #line end
-			local reveal = math.floor(total * math.Clamp(descP, 0, 1))
+			for _, line in ipairs(descLines) do total = total + ULen(line) end
+			local reveal = math.floor(total * math.Clamp((elapsed - DESC_DELAY) / (DESC_DUR * 1.4), 0, 1))
 			local shown = 0
 			for i, line in ipairs(descLines) do
-				local take = math.Clamp(reveal - shown, 0, #line)
+				local len = ULen(line)
+				local take = math.Clamp(reveal - shown, 0, len)
 				if take > 0 then
-					DrawTextLine(string.sub(line, 1, take), "FracIns_Body",
-						descX + 16, descY + 11 + (i - 1) * lineH, descAlpha * 0.9)
+					DrawTextLine(USub(line, take), "FracIns_Body",
+						descX + U(16), descY + U(10) + descHeadH + (i - 1) * lineH, ha * 0.9, nil, 235)
 				end
-				shown = shown + #line
+				shown = shown + len
 			end
 		end
 	end
 
+	-- attachment labels, at the same time as the rest, kept off the two plates
 	if not wep.hgInspectNoAttachments then
-		DrawAttachmentLabels(wep, attElapsed, attFade)
+		local placed = {
+			{ x = nameX, y = nameY, w = nameBoxW, h = nameBoxH + factsH + U(10) },
+			{ x = descX, y = descY, w = descBoxW, h = descBoxH },
+		}
+		DrawAttachmentLabels(wep, elapsed, fade, placed)
 	end
 end)

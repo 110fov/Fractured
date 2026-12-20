@@ -1,0 +1,1317 @@
+-- Fractured loot screen. Your things on the left, the body / box on the right,
+-- the middle left clear so you can watch your own hands do the work.
+--
+--   * Things you haven't found yet sit in the right grid as "?" boxes, sized
+--     like what's inside (a rifle is a long box, a pill bottle a small one).
+--     Hold the mouse on one to dig it out; when it's found it shows itself.
+--   * Drag a found thing across to take it, or drag one of yours across to
+--     put it in. Right click moves it straight over.
+--   * Your arms really do it: one hand holds the body / box, the other reaches
+--     in, and follows the thing you're dragging back to your pocket. Others
+--     see your hand go in and out, and the body jolts as things leave it.
+--
+-- Server side: sv_inventory.lua (ply_take_item, frac_loot_put,
+-- frac_loot_close, hg.LootShake). The old list: hg_loot_classic 1.
+
+local cvClassic = CreateClientConVar("hg_loot_classic", "0", true, false, "Use the old loot list instead of the loot screen", 0, 1)
+
+local function U(n) return math.floor(n * ScrH() / 1080) end
+
+local function Fonts()
+	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(name, size, weight)
+		surface.CreateFont(name, { font = face, size = math.max(10, U(size)), weight = weight or 400, antialias = true, extended = true })
+	end
+	mk("FracLoot_Title", 32, 500)
+	mk("FracLoot_Sub", 15, 400)
+	mk("FracLoot_Item", 13, 400)
+	mk("FracLoot_Count", 14, 500)
+	mk("FracLoot_Q", 34, 500)
+	mk("FracLoot_Hint", 14, 400)
+	mk("FracLoot_Drop", 18, 500)
+end
+Fonts()
+hook.Add("OnScreenSizeChanged", "FracLoot_Fonts", Fonts)
+
+local function T(s) return hg.LangTranslate and hg.LangTranslate(s) or s end
+
+-- string.upper only knows ASCII; this also does Cyrillic (Russian setting)
+local function Upper(s)
+	s = string.upper(s or "")
+	if not string.find(s, "[\208\209]") then return s end
+	local out = {}
+	for _, c in utf8.codes(s) do
+		if c >= 0x430 and c <= 0x44F then c = c - 0x20 elseif c == 0x451 then c = 0x401 end
+		out[#out + 1] = utf8.char(c)
+	end
+	return table.concat(out)
+end
+
+local SND_IN = "arc9_eft_shared/generic_mag_pouch_in%d.ogg"
+local SND_OUT = "arc9_eft_shared/generic_mag_pouch_out%d.ogg"
+local function Snd(fmt, vol, pitch)
+	local lply = LocalPlayer()
+	if IsValid(lply) then lply:EmitSound(string.format(fmt, math.random(7)), 60, pitch or math.random(94, 106), vol or 0.6, CHAN_AUTO) end
+end
+
+---------------------------------------------------------------------------
+-- items
+---------------------------------------------------------------------------
+local TABS = { "Weapons", "Ammo", "Attachments", "Armor", "Equipment" }
+local CAN_PUT = { Weapons = true, Ammo = true, Attachments = true }
+local NO_SHOW = { weapon_hands_sh = true, weapon_zombclaws = true }
+
+local matCache = {}
+local function Mat(path)
+	if type(path) == "IMaterial" then return not path:IsError() and path or nil end
+	if not isstring(path) or path == "" then return end
+	local m = matCache[path]
+	if m == nil then
+		m = Material(path)
+		if m:IsError() then m = false end
+		matCache[path] = m
+	end
+	return m or nil
+end
+
+local function ItemName(tab, key, thing)
+	if tab == "Ammo" then return language.GetPhrase(game.GetAmmoName(tonumber(key) or -1) or tostring(key)) end
+	if tab == "Armor" or tab == "Attachments" then return language.GetPhrase(tostring(thing)) end
+	if tab == "Equipment" then
+		local e = Entity(tonumber(thing) or -1)
+		return IsValid(e) and language.GetPhrase(e.PrintName or "") or ""
+	end
+	if hg.DiscoveryDisplayName and weapons.GetStored(key) then return hg.DiscoveryDisplayName(key) end
+	local stored = weapons.Get(key) or scripted_ents.Get(key)
+	return language.GetPhrase(stored and stored.PrintName or key)
+end
+
+-- icon, isTextureId, square
+local function ItemIcon(tab, key, thing)
+	if tab == "Weapons" then
+		local s = weapons.Get(key)
+		if s then
+			local icon = s.WepSelectIcon2 or s.WepSelectIcon
+			if isnumber(icon) then return icon, true, false end
+			if isstring(icon) then return Mat(icon), false, s.WepSelectIcon2box end
+			if type(icon) == "IMaterial" then return icon, false, s.WepSelectIcon2box end
+		end
+		local e = scripted_ents.Get(key)
+		if e and isstring(e.IconOverride) then return Mat(e.IconOverride), false, true end
+		return
+	end
+	if tab == "Equipment" then
+		local e = Entity(tonumber(thing) or -1)
+		return IsValid(e) and Mat(e.IconOverride), false, true
+	end
+	if tab == "Attachments" then return Mat(hg.attachmentsIcons and hg.attachmentsIcons[thing]), false, true end
+	if tab == "Armor" then return Mat(hg.armorIcons and hg.armorIcons[thing]), false, true end
+	if tab == "Ammo" then return Mat("vgui/hud/bullets/low_caliber.png"), false, true end
+end
+
+-- grid cells (w, h) - the "?" box already tells you roughly what's in it
+local sizeCache = {}
+local function ItemSize(tab, key)
+	if tab == "Armor" or tab == "Equipment" then return 2, 2 end
+	if tab ~= "Weapons" then return 1, 1 end
+	if sizeCache[key] then return sizeCache[key][1], sizeCache[key][2] end
+	local w, h = 1, 1
+	local s = weapons.Get(key)
+	if key == "hg_sling" then
+		w, h = 2, 1
+	elseif s then
+		local cat = string.lower(isstring(s.Category) and s.Category or "")
+		local inv = s.weaponInvCategory
+		if string.find(cat, "sniper") or string.find(cat, "machinegun") or string.find(cat, "launcher") or string.find(cat, "rpg") then
+			w, h = 5, 2
+		elseif inv == 1 or string.find(cat, "rifle") or string.find(cat, "shotgun") then
+			w, h = 4, 2
+		elseif string.find(cat, "smg") or string.find(cat, "submachine") or string.find(cat, "machine%-pistol") then
+			w, h = 3, 2
+		elseif inv == 2 or string.find(cat, "pistol") then
+			w, h = 2, 1
+		elseif string.find(cat, "melee") then
+			w, h = (tonumber(s.weight) or 0) >= 1 and 3 or 2, 1
+		end
+	end
+	sizeCache[key] = { w, h }
+	return w, h
+end
+
+-- what "found" remembers an item by. Attachments are stored by list index,
+-- which changes when they move, so those go by their name.
+local function FoundKey(tab, key, thing)
+	if tab == "Attachments" then return "att:" .. tostring(thing) end
+	return key
+end
+
+-- right-click "quick take" is the assassin's trick (traitor skillset; the
+-- gamemode spells the subrole "traitor_assasin"). Everyone else drags.
+local function CanQuickTake()
+	local lply = LocalPlayer()
+	return IsValid(lply) and (lply.SubRole == "traitor_assasin" or lply.SubRole == "traitor_assassin")
+end
+hg.LootCanQuickTake = CanQuickTake
+
+local function Cuffed(ent)
+	return ent:IsPlayer() and (ent:GetNetVar("handcuffed", false) or false)
+end
+
+local function BodyOf(ent)
+	if not IsValid(ent) then return end
+	if ent:IsPlayer() then
+		local rag = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent:GetNWEntity("FakeRagdoll")
+		if IsValid(rag) then return rag end
+	end
+	return ent
+end
+
+-- what is in an inventory right now: { [id] = {tab, key, thing, count} }
+local function Collect(ent, mine)
+	local out = {}
+	if not IsValid(ent) then return out end
+	local inv = ent:GetNetVar("Inventory") or {}
+
+	if istable(inv.Weapons) then
+		local active = ent:IsPlayer() and ent:GetActiveWeapon()
+		for class, thing in pairs(inv.Weapons) do
+			if NO_SHOW[class] then continue end
+			-- what someone holds in their hand can't be pulled out of a pocket
+			if not mine and IsValid(active) and active:GetClass() == class then continue end
+			out["Weapons|" .. class] = { "Weapons", class, thing }
+		end
+	end
+
+	local ammo = mine and ent:GetAmmo() or inv.Ammo
+	if istable(ammo) then
+		for id, count in pairs(ammo) do
+			count = tonumber(count) or 0
+			if count > 0 then out["Ammo|" .. id] = { "Ammo", tostring(id), count, count } end
+		end
+	end
+
+	if istable(inv.Attachments) then
+		for i, att in pairs(inv.Attachments) do
+			out["Attachments|" .. i] = { "Attachments", tostring(i), att }
+		end
+	end
+
+	if not mine then
+		local armor = ent:GetNetVar("Armor")
+		if istable(armor) then
+			for placement, name in pairs(armor) do
+				local data = hg.armor and hg.armor[placement] and hg.armor[placement][name]
+				if not (data and data.nodrop) then out["Armor|" .. placement] = { "Armor", tostring(placement), name } end
+			end
+		end
+		local equip = ent.GetEquipments and ent:GetEquipments()
+		if istable(equip) then
+			for i, idx in pairs(equip) do
+				out["Equipment|" .. i] = { "Equipment", tostring(i), idx }
+			end
+		end
+	end
+	return out
+end
+
+-- first-fit packing, biggest first; c / r are cell coordinates
+local function Pack(list, cols)
+	table.sort(list, function(a, b)
+		local aa, ba = a.w * a.h, b.w * b.h
+		if aa ~= ba then return aa > ba end
+		return a.order < b.order
+	end)
+	local occ, rows = {}, 0
+	for _, it in ipairs(list) do
+		local w = math.min(it.w, cols)
+		local placed = false
+		for r = 0, 400 do
+			for c = 0, cols - w do
+				local free = true
+				for y = r, r + it.h - 1 do
+					for x = c, c + w - 1 do
+						if occ[y * 64 + x] then free = false break end
+					end
+					if not free then break end
+				end
+				if free then
+					for y = r, r + it.h - 1 do
+						for x = c, c + w - 1 do occ[y * 64 + x] = true end
+					end
+					it.c, it.r, it.cw = c, r, w
+					placed = true
+					break
+				end
+			end
+			if placed then break end
+		end
+		rows = math.max(rows, it.r + it.h)
+	end
+	return rows
+end
+
+---------------------------------------------------------------------------
+-- the screen
+---------------------------------------------------------------------------
+local menu
+hg.LootLocal = nil -- what the local player's arms should do (read by hg.LootHands)
+
+local COLS = 7
+
+local function Close()
+	if IsValid(menu) then menu:StartClose() end
+end
+hg.CloseLootMenu = Close
+
+function hg.OpenLootMenu(ent)
+	if IsValid(menu) then menu:Remove() end
+	if not IsValid(ent) then return end
+	local lply = LocalPlayer()
+
+	ent.foundloot = ent.foundloot or {}
+	local isPlayer = ent:IsPlayer()
+	local isBody = isPlayer or ent:IsRagdoll()
+
+	local P = vgui.Create("EditablePanel")
+	menu = P
+	P:SetSize(ScrW(), ScrH())
+	P:SetPos(0, 0)
+	P:MakePopup()
+	P:SetKeyboardInputEnabled(false)
+	P.ent = ent
+	P.openK, P.closing, P.born = 0, false, RealTime()
+	P.order = 0
+	P.queue = {}
+	P.nextSend = 0
+	P.flyers = {}
+	P.dying = {} -- items that left without us moving them: they fade out
+
+	local function OutCubic(t) t = math.Clamp(t, 0, 1) return 1 - (1 - t) ^ 3 end
+	local function OutBack(t) t = math.Clamp(t, 0, 1) local c = 1.70158 return 1 + (c + 1) * (t - 1) ^ 3 + c * (t - 1) ^ 2 end
+	local function OutBounce(t)
+		t = math.Clamp(t, 0, 1)
+		if t < 1 / 2.75 then return 7.5625 * t * t end
+		if t < 2 / 2.75 then t = t - 1.5 / 2.75 return 7.5625 * t * t + 0.75 end
+		if t < 2.5 / 2.75 then t = t - 2.25 / 2.75 return 7.5625 * t * t + 0.9375 end
+		t = t - 2.625 / 2.75 return 7.5625 * t * t + 0.984375
+	end
+
+	local name
+	if isBody then
+		name = ent.GetPlayerName and ent:GetPlayerName() or nil
+		if not isstring(name) or name == "" then name = T("Someone") end
+	end
+	local sides = {
+		mine = {
+			key = "mine", items = {}, rows = 0, scroll = 0, scrollT = 0,
+			title = hg.FracScramble(Upper(T("Your pockets"))),
+			sub = "",
+		},
+		loot = {
+			key = "loot", items = {}, rows = 0, scroll = 0, scrollT = 0,
+			title = hg.FracScramble(Upper(isBody and name or T("Container"))),
+			sub = "",
+		},
+	}
+	P.sides = sides
+	hg.FracScrambleStart(sides.mine.title, 0.05, 0.4)
+	hg.FracScrambleStart(sides.loot.title, 0.12, 0.45)
+
+	hg.LootLocal = { ent = ent, k = 0.35, rummage = 0 }
+	Snd(SND_OUT, 0.5)
+
+	---------------------------------------------------------------- sync
+	local function HoldTime(it)
+		local t = 0.5 + it.w * it.h * 0.07
+		if isPlayer and hg.TraitorLoot and hg.TraitorLoot[it.key] then t = t + hg.TraitorLoot[it.key] * 0.12 end
+		return t
+	end
+
+	local function Sync(side, ent2, mine)
+		local now = Collect(ent2, mine)
+		local changed = false
+		local byId = side.byId or {}
+		side.byId = byId
+
+		for id, it in pairs(byId) do
+			if not now[id] then
+				byId[id] = nil
+				changed = true
+				-- gone without us moving it (someone else took it): fade it out
+				if not it.pending and it.dx then
+					P.dying[#P.dying + 1] = { it = it, side = side.key, t = RealTime() }
+				end
+			end
+		end
+		for id, d in pairs(now) do
+			local it = byId[id]
+			if not it then
+				P.order = P.order + 1
+				local w, h = ItemSize(d[1], d[2])
+				local fk = FoundKey(d[1], d[2], d[3])
+				it = {
+					id = id, tab = d[1], key = d[2], fk = fk, w = w, h = h, order = P.order,
+					born = RealTime(), hold = 0, side = side.key,
+					revealed = mine or (ent.foundloot[fk] == true),
+				}
+				-- something you just moved over is already known
+				if P.moved and P.moved[d[1] .. "|" .. fk] then
+					it.revealed = true
+					it.landAt = RealTime() -- drops into place with a bounce
+					P.moved[d[1] .. "|" .. fk] = nil
+					if not mine then ent.foundloot[fk] = true end
+				end
+				byId[id] = it
+				changed = true
+			end
+			it.thing, it.count = d[3], d[4]
+			if it.tab == "Ammo" and mine then it.count = lply:GetAmmoCount(tonumber(it.key) or -1) end
+		end
+
+		if changed then
+			local list = {}
+			for _, it in pairs(byId) do
+				if not it.pending then list[#list + 1] = it end
+			end
+			side.rows = Pack(list, COLS)
+			side.list = list
+		end
+	end
+
+	local function Repack(side)
+		local list = {}
+		for _, it in pairs(side.byId or {}) do
+			if not it.pending then list[#list + 1] = it end
+		end
+		side.rows = Pack(list, COLS)
+		side.list = list
+	end
+	P.Repack = Repack
+
+	local function SyncAll()
+		Sync(sides.mine, lply, true)
+		Sync(sides.loot, ent, false)
+		local found, total = 0, 0
+		for _, it in pairs(sides.loot.byId) do
+			total = total + 1
+			if it.revealed then found = found + 1 end
+		end
+		local mineN = table.Count(sides.mine.byId)
+		sides.mine.sub = Upper(mineN .. " " .. T(mineN == 1 and "item" or "items"))
+		sides.loot.sub = Upper(found .. " / " .. total .. "  " .. T("found"))
+		sides.loot.found, sides.loot.total = found, total
+
+		-- first fill: items come in one after another, sweeping from the
+		-- top-left corner of each grid
+		if not P.staged then
+			P.staged = true
+			for _, side in pairs(sides) do
+				local delay = side.key == "loot" and 0.07 or 0
+				for _, it in ipairs(side.list or {}) do
+					it.born = P.born + 0.2 + delay + ((it.r or 0) + (it.c or 0)) * 0.035
+				end
+			end
+		end
+	end
+	SyncAll()
+
+	---------------------------------------------------------------- layout
+	local function Geometry()
+		local sw, sh = ScrW(), ScrH()
+		local cell, gap = U(58), U(4)
+		local step = cell + gap
+		local pad = U(18)
+		local gridW = COLS * step - gap
+		local headH, footH = U(84), U(38)
+		local rows = math.max(sides.mine.rows, sides.loot.rows, 5)
+		local maxGridH = math.floor(sh * 0.56 / step) * step - gap
+		local gridH = math.min(rows * step - gap, maxGridH)
+		local pw, ph = gridW + pad * 2, headH + gridH + footH
+		local y = math.floor((sh - ph) / 2 + U(30))
+		local e = math.ease and math.ease.OutCubic(P.openK) or P.openK
+		local slide = (1 - e) * U(90)
+		-- a knock when something leaves / arrives / is found
+		local now = RealTime()
+		local function Knock(side)
+			if not side.kick or now - side.kick >= 0.3 then return 0 end
+			local k = (now - side.kick) / 0.3
+			return math.floor(math.sin(k * math.pi * 5) * U(3) * (1 - k))
+		end
+		return {
+			cell = cell, gap = gap, step = step, pad = pad, headH = headH, footH = footH,
+			gridW = gridW, gridH = gridH, pw = pw, ph = ph, y = y,
+			mineX = math.floor(U(60) - slide) + Knock(sides.mine),
+			lootX = math.floor(sw - U(60) - pw + slide) + Knock(sides.loot),
+		}
+	end
+
+	local function GridOrigin(G, side)
+		local x = side.key == "mine" and G.mineX or G.lootX
+		return x + G.pad, G.y + G.headH
+	end
+
+	local function ItemRect(G, side, it)
+		local gx, gy = GridOrigin(G, side)
+		return gx + it.c * G.step, gy + it.r * G.step - side.scroll, (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
+	end
+
+	local function SideAt(G, mx, my)
+		if my >= G.y and my <= G.y + G.ph then
+			if mx >= G.mineX and mx <= G.mineX + G.pw then return sides.mine end
+			if mx >= G.lootX and mx <= G.lootX + G.pw then return sides.loot end
+		end
+	end
+
+	local function ItemAt(G, side, mx, my)
+		if not side or not side.list then return end
+		local gx, gy = GridOrigin(G, side)
+		if my < gy or my > gy + G.gridH then return end
+		for _, it in ipairs(side.list) do
+			local x, y, w, h = ItemRect(G, side, it)
+			if mx >= x and mx <= x + w and my >= y and my <= y + h then return it end
+		end
+	end
+
+	---------------------------------------------------------------- moving things
+	local function CanMove(it)
+		if it.side == "mine" then return CAN_PUT[it.tab] end
+		if it.tab == "Armor" then
+			local worn = lply:GetNetVar("Armor", {})
+			if worn[it.key] then return false, "You already wear something there" end
+		end
+		return true
+	end
+
+	local function Move(it, fx, fy)
+		local ok, why = CanMove(it)
+		if not ok then
+			it.deny = RealTime()
+			if why then P.toast, P.toastAt = T(why), RealTime() end
+			surface.PlaySound("buttons/button10.wav")
+			return
+		end
+		it.pending = RealTime()
+		P.moved = P.moved or {}
+		P.moved[it.tab .. "|" .. it.fk] = true
+		P.queue[#P.queue + 1] = it
+		Repack(sides[it.side])
+		sides[it.side].kick = RealTime()
+		-- a ghost flies across into the other side
+		P.flyers[#P.flyers + 1] = { it = it, x = fx, y = fy, t = RealTime(), to = it.side == "mine" and "loot" or "mine" }
+		if hg.LootLocal then hg.LootLocal.kick = RealTime() hg.LootLocal.kickDir = it.side == "loot" and 1 or -1 end
+	end
+
+	local function SendNext()
+		if #P.queue == 0 or P.nextSend > CurTime() then return end
+		local it = table.remove(P.queue, 1)
+		P.nextSend = CurTime() + 0.24
+		if it.side == "loot" then
+			net.Start("ply_take_item")
+				net.WriteString(it.tab)
+				net.WriteString(it.key)
+				net.WriteEntity(ent)
+			net.SendToServer()
+			Snd(SND_IN, 0.7)
+		else
+			net.Start("frac_loot_put")
+				net.WriteString(it.tab)
+				net.WriteString(it.key)
+				net.WriteEntity(ent)
+			net.SendToServer()
+			Snd(SND_OUT, 0.7)
+		end
+		it.sentAt = RealTime()
+	end
+
+	---------------------------------------------------------------- input
+	function P:OnMousePressed(code)
+		local G = Geometry()
+		local mx, my = gui.MousePos()
+		local side = SideAt(G, mx, my)
+		local it = ItemAt(G, side, mx, my)
+		if not it then return end
+
+		if code == MOUSE_RIGHT then
+			if it.side == "loot" and not CanQuickTake() then
+				it.deny = RealTime()
+				self.toast, self.toastAt = T("Only assassins can quick take"), RealTime()
+				surface.PlaySound("buttons/button10.wav")
+				return
+			end
+			if it.revealed then
+				local x, y = ItemRect(G, side, it)
+				Move(it, x, y)
+			end
+			return
+		end
+		if code ~= MOUSE_LEFT then return end
+
+		if not it.revealed then
+			self.holding = it
+			return
+		end
+		local x, y = ItemRect(G, side, it)
+		self.press = { it = it, mx = mx, my = my, ox = mx - x, oy = my - y }
+	end
+
+	function P:OnMouseReleased(code)
+		if code ~= MOUSE_LEFT then return end
+		self.holding = nil
+		local drag = self.drag
+		self.press, self.drag = nil, nil
+		if not drag then return end
+		local G = Geometry()
+		local mx, my = gui.MousePos()
+		local over = SideAt(G, mx, my)
+		local it = drag.it
+		if over and over.key ~= it.side and IsValid(ent) then
+			Move(it, drag.x, drag.y)
+		else
+			-- slides back to its slot from where it was let go
+			it.dx, it.dy = drag.x, drag.y
+			it.dropBack = RealTime()
+			Snd(SND_IN, 0.35, 120)
+		end
+	end
+
+	function P:OnMouseWheeled(delta)
+		local G = Geometry()
+		local mx, my = gui.MousePos()
+		local side = SideAt(G, mx, my)
+		if not side then return end
+		local maxScroll = math.max(0, side.rows * G.step - G.gap - G.gridH)
+		side.scrollT = math.Clamp(side.scrollT - delta * G.step, 0, maxScroll)
+		return true
+	end
+
+	---------------------------------------------------------------- close
+	function P:StartClose()
+		if self.closing then return end
+		self.closing = true
+		self:SetMouseInputEnabled(false)
+		net.Start("frac_loot_close")
+		net.SendToServer()
+		if hg.LootLocal and hg.LootLocal.ent == ent then hg.LootLocal = nil end
+		Snd(SND_IN, 0.4, 90)
+	end
+
+	function P:OnRemove()
+		if menu == self then menu = nil end
+		if not self.closing then
+			net.Start("frac_loot_close")
+			net.SendToServer()
+		end
+		if hg.LootLocal and hg.LootLocal.ent == ent then hg.LootLocal = nil end
+	end
+
+	---------------------------------------------------------------- think
+	local nextSync = 0
+	function P:Think()
+		local now = RealTime()
+		self.openK = math.Approach(self.openK, self.closing and 0 or 1, FrameTime() * (self.closing and 6 or 4.5))
+		if self.closing then
+			if self.openK <= 0 then self:Remove() end
+			return
+		end
+
+		-- let go when it's out of reach, you're down, or it got up
+		local bad = not IsValid(ent) or not lply:Alive() or (lply.organism and lply.organism.otrub)
+			or (ent:GetPos() - lply:GetPos()):LengthSqr() > 125 * 125
+			or (isPlayer and BodyOf(ent) == ent and not Cuffed(ent))
+		if bad or input.IsKeyDown(KEY_R) or gui.IsGameUIVisible() then self:StartClose() return end
+
+		if CurTime() >= nextSync then
+			nextSync = CurTime() + 0.12
+			SyncAll()
+			-- a move the server refused comes back
+			for _, side in pairs(sides) do
+				for _, it in pairs(side.byId) do
+					if it.pending and now - it.pending > 1.4 and (not it.sentAt or now - it.sentAt > 1.0) then
+						it.pending = nil
+						it.deny = now
+						for i = #P.queue, 1, -1 do if P.queue[i] == it then table.remove(P.queue, i) end end
+						Repack(side)
+					end
+				end
+			end
+		end
+		SendNext()
+
+		local G = Geometry()
+		local mx, my = gui.MousePos()
+		local L = hg.LootLocal
+
+		-- start dragging once the mouse has moved a little
+		local press = self.press
+		if press and not self.drag and input.IsMouseDown(MOUSE_LEFT) then
+			if math.abs(mx - press.mx) + math.abs(my - press.my) > U(6) then
+				self.drag = { it = press.it, ox = press.ox, oy = press.oy, x = mx - press.ox, y = my - press.oy, vx = 0, tilt = 0, born = now }
+				Snd(SND_OUT, 0.45, 112)
+			end
+		end
+		local drag = self.drag
+		if drag then
+			local tx, ty = mx - drag.ox, my - drag.oy
+			local k = math.min(FrameTime() * 22, 1)
+			local nx, ny = Lerp(k, drag.x, tx), Lerp(k, drag.y, ty)
+			drag.vx = Lerp(math.min(FrameTime() * 10, 1), drag.vx, (nx - drag.x) / math.max(FrameTime(), 0.001))
+			drag.x, drag.y = nx, ny
+			drag.tilt = Lerp(math.min(FrameTime() * 12, 1), drag.tilt, math.Clamp(drag.vx * 0.012, -9, 9))
+		end
+
+		-- digging for a "?"
+		local holding = self.holding
+		if holding and input.IsMouseDown(MOUSE_LEFT) and ItemAt(G, SideAt(G, mx, my), mx, my) == holding and not holding.revealed then
+			holding.hold = holding.hold + FrameTime() / HoldTime(holding)
+			if now >= (self.nextRummage or 0) then
+				self.nextRummage = now + math.Rand(0.16, 0.26)
+				Snd(math.random(2) == 1 and SND_IN or SND_OUT, 0.35, math.random(85, 115))
+			end
+			if holding.hold >= 1 then
+				holding.revealed, holding.revealAt = true, now
+				ent.foundloot[holding.fk] = true
+				surface.PlaySound("shitty/tap-resonant.wav")
+				self.holding = nil
+
+				-- the box turns over (DrawItem), a burst of sparks, the name
+				-- decodes and the panel gives a small knock
+				local sparks = {}
+				for i = 1, 16 do
+					local ang = math.Rand(0, math.pi * 2)
+					local spd = U(math.Rand(70, 170))
+					sparks[i] = { math.cos(ang) * spd, math.sin(ang) * spd - U(40), math.max(1, U(math.Rand(1.5, 3.5))) }
+				end
+				holding.sparks = sparks
+				if hg.FracScramble then
+					holding.nameSc = hg.FracScramble(T(ItemName(holding.tab, holding.key, holding.thing)))
+					hg.FracScrambleStart(holding.nameSc, 0.15, 0.45)
+				end
+				sides.loot.kick = now
+			end
+		end
+		for _, it in pairs(sides.loot.byId) do
+			if it ~= self.holding and not it.revealed and it.hold > 0 then
+				it.hold = math.max(0, it.hold - FrameTime() * 1.5)
+			end
+		end
+
+		-- smooth scrolling
+		for _, side in pairs(sides) do
+			local maxScroll = math.max(0, side.rows * G.step - G.gap - G.gridH)
+			side.scrollT = math.Clamp(side.scrollT, 0, maxScroll)
+			side.scroll = Lerp(math.min(FrameTime() * 14, 1), side.scroll, side.scrollT)
+		end
+
+		-- the hands: 0 = in the body / box, 1 = at your own pocket
+		if L then
+			local want = 0.35
+			local rummage = 0
+			if drag then
+				local mineR, lootL = G.mineX + G.pw, G.lootX
+				want = 1 - math.Clamp((drag.x + drag.ox - mineR) / math.max(lootL - mineR, 1), 0, 1)
+			elseif self.holding then
+				want, rummage = 0, 1
+			end
+			if L.kick and now - L.kick < 0.5 then
+				local f = (now - L.kick) / 0.5
+				want = L.kickDir == 1 and f or (1 - f)
+			end
+			L.k = Lerp(math.min(FrameTime() * 9, 1), L.k or want, want)
+			L.rummage = Lerp(math.min(FrameTime() * 8, 1), L.rummage or 0, rummage)
+		end
+	end
+
+	---------------------------------------------------------------- paint
+	local vigL, vigR = Material("vgui/gradient-l"), Material("vgui/gradient-r")
+
+	local function Perimeter(x, y, w, h, f, t)
+		-- a line running clockwise around the box, f = 0..1
+		local total = 2 * (w + h)
+		local len = total * f
+		local segs = { { x, y, w, 0 }, { x + w, y, 0, h }, { x + w, y + h, -w, 0 }, { x, y + h, 0, -h } }
+		for _, s in ipairs(segs) do
+			if len <= 0 then break end
+			local sl = math.abs(s[3]) + math.abs(s[4])
+			local d = math.min(len, sl) / sl
+			local ex, ey = s[3] * d, s[4] * d
+			local rx, ry = math.min(s[1], s[1] + ex), math.min(s[2], s[2] + ey)
+			surface.DrawRect(rx - (ey ~= 0 and 1 or 0), ry - (ex ~= 0 and 1 or 0), math.max(math.abs(ex), t), math.max(math.abs(ey), t))
+			len = len - sl
+		end
+	end
+
+	local function DrawIcon(it, x, y, w, h, a)
+		local icon, isTex, square = ItemIcon(it.tab, it.key, it.thing)
+		if not icon then return false end
+		local aw, ah = w - U(10), h - U(20)
+		if aw < 4 or ah < 4 then return false end
+		local iw, ih
+		if square or it.tab ~= "Weapons" then
+			iw = math.min(aw, ah) ih = iw
+		else
+			iw = math.min(aw, ah * 2) ih = iw / 2
+		end
+		local ix, iy = x + (w - iw) / 2, y + U(4) + (ah - ih) / 2
+		if isTex then surface.SetTexture(icon) else surface.SetMaterial(icon) end
+		surface.SetDrawColor(255, 255, 255, a)
+		surface.DrawTexturedRect(ix, iy, iw, ih)
+		return true
+	end
+
+	local function NameFit(text, w)
+		surface.SetFont("FracLoot_Item")
+		if surface.GetTextSize(text) <= w then return text end
+		local n = utf8.len(text) or #text
+		while n > 1 do
+			n = n - 1
+			local s = utf8.sub(text, 1, n) .. "..."
+			if surface.GetTextSize(s) <= w then return s end
+		end
+		return "..."
+	end
+
+	local function Brackets(x, y, w, h, o, l, alpha)
+		surface.SetDrawColor(255, 255, 255, alpha)
+		surface.DrawRect(x - o, y - o, l, 1) surface.DrawRect(x - o, y - o, 1, l)
+		surface.DrawRect(x + w + o - l, y - o, l, 1) surface.DrawRect(x + w + o - 1, y - o, 1, l)
+		surface.DrawRect(x - o, y + h + o - 1, l, 1) surface.DrawRect(x - o, y + h + o - l, 1, l)
+		surface.DrawRect(x + w + o - l, y + h + o - 1, l, 1) surface.DrawRect(x + w + o - 1, y + h + o - l, 1, l)
+	end
+
+	local function Hash(n) return (math.sin(n) * 43758.5453) % 1 end
+
+	local function DrawItem(it, x, y, w, h, a, hovered, ghost)
+		local now = RealTime()
+
+		-- hover eases in and out instead of snapping
+		if not ghost then
+			it.hv = Lerp(math.min(FrameTime() * 14, 1), it.hv or 0, hovered and 1 or 0)
+		end
+		local hv = ghost and 0.6 or (it.hv or 0)
+
+		-- popping in
+		local pop = math.Clamp((now - it.born) / 0.26, 0, 1)
+		if not ghost and pop < 1 then
+			if pop <= 0 then return end
+			local s = 0.7 + 0.3 * OutBack(pop)
+			x, y = x + w * (1 - s) / 2, y + h * (1 - s) / 2
+			w, h = w * s, h * s
+			a = a * pop
+		end
+		-- just moved here: drops in from above with a bounce
+		local land = it.landAt and (now - it.landAt) or 99
+		if not ghost and land < 0.45 then
+			y = y - U(18) * (1 - OutBounce(land / 0.45))
+		end
+		-- refused: a short "no" shake
+		if it.deny and now - it.deny < 0.35 then
+			x = x + math.sin((now - it.deny) * 70) * U(4) * (1 - (now - it.deny) / 0.35)
+		end
+		-- digging shakes the box
+		if not it.revealed and it.hold > 0 then
+			x = x + math.sin(now * 55) * U(1.6) * it.hold
+			y = y + math.cos(now * 47) * U(1.2) * it.hold
+		end
+		-- hover: it lifts off the grid and throws a shadow
+		if not ghost and hv > 0.01 then
+			surface.SetDrawColor(0, 0, 0, 110 * hv * a / 255)
+			surface.DrawRect(x + U(2), y + U(3), w, h)
+			y = y - U(3) * hv
+		end
+
+		-- found: the box turns over into the item
+		local flip = it.revealAt and (now - it.revealAt) or 99
+		local showQ = not it.revealed
+		if flip < 0.32 then
+			local f = flip / 0.32
+			local sx = math.max(math.abs(math.cos(f * math.pi)), 0.04)
+			x = x + w * (1 - sx) / 2
+			w = w * sx
+			if f < 0.5 then showQ = true end
+		end
+
+		surface.SetDrawColor(14 + 12 * hv, 14 + 12 * hv, 16 + 14 * hv, (ghost and 245 or 225) * a / 255)
+		surface.DrawRect(x, y, w, h)
+
+		if showQ then
+			local hold = it.revealed and 1 or it.hold
+			-- digging fills the box from the bottom up
+			if hold > 0 then
+				surface.SetDrawColor(255, 255, 255, (14 + 10 * hold) * a / 255)
+				surface.DrawRect(x, y + h * (1 - hold), w, h * hold)
+			end
+			-- faint crate slats
+			if w > U(8) then
+				surface.SetDrawColor(255, 255, 255, (10 + 8 * hv) * a / 255)
+				for i = 1, math.max(1, math.floor((w + h) / U(14))) do
+					local o = i * U(14)
+					if o < w then surface.DrawRect(x + o, y + 1, 1, h - 2) end
+				end
+				-- a glint runs across now and then
+				local g = (now * 0.45 + it.order * 0.37) % 3
+				if g < 1 then
+					local bw = U(10)
+					local bx = x - bw + (w + bw) * g
+					local l, r = math.max(bx, x), math.min(bx + bw, x + w)
+					if r > l then
+						surface.SetDrawColor(255, 255, 255, 20 * a / 255)
+						surface.DrawRect(l, y + 1, r - l, h - 2)
+					end
+				end
+			end
+			if w > U(14) then
+				local q = 150 + 60 * math.abs(math.sin(now * 2 + it.order)) + 45 * hold
+				local bob = (not it.revealed and it.hold <= 0) and math.sin(now * 2.4 + it.order) * U(2) * (0.4 + hv) or 0
+				draw.SimpleText("?", "FracLoot_Q", x + w / 2, y + h / 2 + bob, Color(q, q, q, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				if hv > 0.05 and it.hold <= 0 and not it.revealed then
+					draw.SimpleText(T("HOLD"), "FracLoot_Item", x + w / 2, y + h - U(4), Color(150, 150, 150, a * hv), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+				end
+			end
+			surface.SetDrawColor(255, 255, 255, (30 + 40 * hv) * a / 255)
+			surface.DrawOutlinedRect(x, y, w, h, 1)
+			if not it.revealed and it.hold > 0 then
+				surface.SetDrawColor(240, 240, 240, 230 * a / 255)
+				Perimeter(x, y, w, h, it.hold, 2)
+				-- dust kicked up while digging
+				local tick = math.floor(now * 12)
+				local sz = math.max(1, U(2))
+				for i = 1, 6 do
+					local s = i * 7.31 + tick * 1.7 + it.order
+					surface.SetDrawColor(225, 225, 225, 150 * it.hold * Hash(s * 3.1) * a / 255)
+					surface.DrawRect(x + w * Hash(s), y + h * Hash(s * 1.9), sz, sz)
+				end
+			end
+			if not ghost and hv > 0.02 then Brackets(x, y, w, h, U(3) + U(5) * (1 - hv), U(7), 190 * hv * a / 255) end
+			return
+		end
+
+		local hasIcon = DrawIcon(it, x, y, w, h, a)
+		local nm
+		if it.nameSc and flip < 1 then
+			-- the name decodes after it's found
+			nm = NameFit(hg.FracScrambleText(it.nameSc) or "", w - U(8))
+		else
+			nm = it.nameCache
+			if not nm or it.nameW ~= w then
+				nm = NameFit(T(ItemName(it.tab, it.key, it.thing)), w - U(8))
+				it.nameCache, it.nameW = nm, w
+			end
+		end
+		draw.SimpleText(nm, "FracLoot_Item", x + U(4), y + h - U(3), Color(205 + 40 * hv, 205 + 40 * hv, 205 + 40 * hv, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		if not hasIcon and w > U(14) then
+			draw.SimpleText(utf8.sub(nm, 1, 1), "FracLoot_Q", x + w / 2, y + (h - U(14)) / 2, Color(90, 90, 90, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+		if it.tab == "Ammo" and it.count then
+			-- the count ticks up / down instead of jumping
+			it.shownCount = it.shownCount and Lerp(math.min(FrameTime() * 10, 1), it.shownCount, it.count) or it.count
+			local c = math.Round(it.shownCount)
+			if c ~= it.count and math.abs(it.shownCount - it.count) < 0.5 then c = it.count end
+			draw.SimpleText("x" .. c, "FracLoot_Count", x + w - U(4), y + U(3), Color(230, 230, 230, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		end
+
+		surface.SetDrawColor(255, 255, 255, (26 + 60 * hv) * a / 255)
+		surface.DrawOutlinedRect(x, y, w, h, 1)
+		if not ghost and hv > 0.02 then Brackets(x, y, w, h, U(3) + U(5) * (1 - hv), U(7), 200 * hv * a / 255) end
+
+		-- just found: a flash that settles once it has turned over
+		if flip >= 0.16 and flip < 0.6 then
+			local f = 1 - (flip - 0.16) / 0.44
+			surface.SetDrawColor(255, 255, 255, 130 * f * f * a / 255)
+			surface.DrawRect(x, y, w, h)
+		end
+		-- sparks thrown out of it
+		if it.sparks then
+			if flip < 0.75 then
+				local cx, cy = x + w / 2, y + h / 2
+				local fade = 1 - flip / 0.75
+				for _, s in ipairs(it.sparks) do
+					local px = cx + s[1] * flip
+					local py = cy + s[2] * flip + U(320) * flip * flip
+					surface.SetDrawColor(255, 255, 255, 230 * fade * a / 255)
+					surface.DrawRect(px, py, s[3], s[3])
+				end
+			else
+				it.sparks = nil
+			end
+		end
+		-- landed: a ring spreads out from it
+		if not ghost and land < 0.5 then
+			local k = land / 0.5
+			local o = math.floor(U(16) * OutCubic(k))
+			surface.SetDrawColor(255, 255, 255, 170 * (1 - k) * a / 255)
+			surface.DrawOutlinedRect(x - o, y - o, w + o * 2, h + o * 2, 1)
+		end
+	end
+
+	local function DrawPanel(G, side, a)
+		local x = side.key == "mine" and G.mineX or G.lootX
+		local y, w, h = G.y, G.pw, G.ph
+		local now = RealTime()
+		local since = now - P.born - (side.key == "loot" and 0.07 or 0)
+
+		-- the panel unfolds downwards out of its header on open
+		local unf = OutCubic(since / 0.38)
+		local vh = math.max(U(6), math.floor(h * unf))
+		local headA = a * math.Clamp((since - 0.08) / 0.25, 0, 1)
+
+		surface.SetDrawColor(8, 8, 9, 215 * a / 255)
+		surface.DrawRect(x, y, w, vh)
+		surface.SetDrawColor(255, 255, 255, 28 * a / 255)
+		surface.DrawOutlinedRect(x, y, w, vh, 1)
+		surface.SetDrawColor(235, 235, 235, 190 * a / 255)
+		local barH = math.max(0, vh - 8)
+		if side.key == "mine" then surface.DrawRect(x, y + 4, 2, barH) else surface.DrawRect(x + w - 2, y + 4, 2, barH) end
+
+		-- header
+		local title = hg.FracScrambleText(side.title)
+		draw.SimpleText(title, "FracLoot_Title", x + G.pad, y + U(12), Color(240, 240, 240, headA), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(side.sub, "FracLoot_Sub", x + G.pad, y + U(52), Color(125, 125, 125, headA), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		local lineW = (w - G.pad * 2) * OutCubic((since - 0.12) / 0.45)
+		local lineY = y + G.headH - U(10)
+		if side.key == "loot" then
+			-- how much of it you've found: a bar that fills as you search
+			local frac = (side.total or 0) > 0 and side.found / side.total or 0
+			side.foundK = Lerp(math.min(FrameTime() * 6, 1), side.foundK or 0, frac)
+			surface.SetDrawColor(255, 255, 255, 22 * a / 255)
+			surface.DrawRect(x + G.pad, lineY, lineW, 1)
+			surface.SetDrawColor(235, 235, 235, 170 * a / 255)
+			surface.DrawRect(x + G.pad, lineY - 1, lineW * side.foundK, 2)
+			-- everything found: a light runs along it once
+			if frac >= 1 and (side.total or 0) > 0 then
+				side.allAt = side.allAt or now
+				local k = (now - side.allAt) / 0.6
+				if k < 1 then
+					surface.SetDrawColor(255, 255, 255, 255 * (1 - k) * a / 255)
+					surface.DrawRect(x + G.pad + lineW * k - U(20), lineY - 1, U(20), 2)
+				end
+			else
+				side.allAt = nil
+			end
+		else
+			surface.SetDrawColor(255, 255, 255, 22 * a / 255)
+			surface.DrawRect(x + G.pad, lineY, lineW, 1)
+		end
+
+		-- the grid (clipped to what has unfolded so far)
+		local gx, gy = GridOrigin(G, side)
+		local clipB = math.min(gy + G.gridH + 2, y + vh)
+		if clipB <= gy - 2 then return end
+		render.SetScissorRect(gx - 2, gy - 2, gx + G.gridW + 2, clipB, true)
+		local firstRow = math.floor(side.scroll / G.step)
+		local lastRow = firstRow + math.ceil(G.gridH / G.step)
+		for r = firstRow, lastRow do
+			for c = 0, COLS - 1 do
+				-- the empty cells ripple in from the corner
+				local ck = math.Clamp((since - 0.1 - (r + c) * 0.025) / 0.2, 0, 1)
+				if ck > 0 then
+					surface.SetDrawColor(255, 255, 255, 7 * ck * a / 255)
+					local inset = math.floor(G.cell * 0.2 * (1 - ck))
+					surface.DrawRect(gx + c * G.step + inset, gy + r * G.step - side.scroll + inset, G.cell - inset * 2, G.cell - inset * 2)
+				end
+			end
+		end
+
+		local mx, my = gui.MousePos()
+		local hoverIt = not P.drag and ItemAt(G, side, mx, my) or nil
+		for _, it in ipairs(side.list or {}) do
+			if P.drag and P.drag.it == it then
+				-- the empty space it was lifted out of
+				local tx, ty, tw, th = ItemRect(G, side, it)
+				local da = (40 + 30 * math.sin(now * 5)) * a / 255
+				surface.SetDrawColor(255, 255, 255, da)
+				local dash, gap = U(5), U(4)
+				for i = 0, tw - 1, dash + gap do
+					local l = math.min(dash, tw - i)
+					surface.DrawRect(tx + i, ty, l, 1)
+					surface.DrawRect(tx + i, ty + th - 1, l, 1)
+				end
+				for j = 0, th - 1, dash + gap do
+					local l = math.min(dash, th - j)
+					surface.DrawRect(tx, ty + j, 1, l)
+					surface.DrawRect(tx + tw - 1, ty + j, 1, l)
+				end
+				continue
+			end
+			local tx, ty, tw, th = ItemRect(G, side, it)
+			-- slide into place when things shuffle around
+			if not it.dx then it.dx, it.dy = tx, ty end
+			local k = math.min(FrameTime() * 16, 1)
+			it.dx, it.dy = Lerp(k, it.dx, tx), Lerp(k, it.dy, ty)
+			if it.dy + th >= gy - G.step and it.dy <= gy + G.gridH + G.step then
+				DrawItem(it, it.dx, it.dy, tw, th, a, it == hoverIt)
+			end
+		end
+
+		-- things that left (taken by someone else): shrink and fade away
+		for i = #P.dying, 1, -1 do
+			local d = P.dying[i]
+			local k = (now - d.t) / 0.28
+			if k >= 1 then
+				table.remove(P.dying, i)
+			elseif d.side == side.key then
+				local it = d.it
+				local tw, th = (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
+				local s = 1 - 0.35 * OutCubic(k)
+				DrawItem(it, it.dx + tw * (1 - s) / 2, it.dy + th * (1 - s) / 2, tw * s, th * s, a * (1 - k), false, true)
+			end
+		end
+		render.SetScissorRect(0, 0, 0, 0, false)
+		if unf < 0.99 then return end
+
+		-- scroll bar
+		local total = side.rows * G.step - G.gap
+		if total > G.gridH then
+			local bh = math.max(U(30), G.gridH * G.gridH / total)
+			local by = gy + (G.gridH - bh) * (side.scroll / (total - G.gridH))
+			surface.SetDrawColor(220, 220, 220, 90 * a / 255)
+			surface.DrawRect(x + w - G.pad / 2 - 1, by, 2, bh)
+		end
+
+		-- drop target
+		local drag = P.drag
+		if drag and drag.it.side ~= side.key then
+			local over = SideAt(G, mx, my) == side
+			local ok = CanMove(drag.it)
+			local pulse = 0.5 + 0.5 * math.sin(now * 6)
+			if ok then
+				surface.SetDrawColor(235, 235, 235, (over and (120 + 80 * pulse) or 45) * a / 255)
+			else
+				surface.SetDrawColor(220, 90, 80, (over and 180 or 60) * a / 255)
+			end
+			surface.DrawOutlinedRect(x - 1, y - 1, w + 2, h + 2, over and 2 or 1)
+			if over and ok then
+				-- a soft light sweeps across where it will land
+				local bw = U(70)
+				local bx = x - bw + (w + bw) * ((now * 0.9) % 1)
+				local l, r = math.max(bx, x + 1), math.min(bx + bw, x + w - 1)
+				if r > l then
+					surface.SetDrawColor(255, 255, 255, 12 * a / 255)
+					surface.DrawRect(l, y + 1, r - l, h - 2)
+				end
+				Brackets(x, y, w, h, U(4) + math.floor(U(3) * pulse), U(14), 200 * a / 255)
+			end
+			local label = not ok and "CAN'T PUT THAT HERE" or (side.key == "mine" and "RELEASE TO TAKE" or "RELEASE TO PUT IN")
+			draw.SimpleText(Upper(T(label)), "FracLoot_Drop", x + w / 2, y + h - G.footH / 2, Color(235, 235, 235, (over and 255 or 120) * a / 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			return
+		end
+
+		-- footer: what's under the mouse, or how it works
+		local foot
+		if hoverIt and hoverIt.revealed then
+			foot = T(ItemName(hoverIt.tab, hoverIt.key, hoverIt.thing)) .. (hoverIt.count and ("  x" .. hoverIt.count) or "")
+		elseif side.key == "loot" then
+			local quick = CanQuickTake()
+			if side.hintQuick ~= quick then side.hintCache, side.hintQuick = nil, quick end
+			foot = side.hintCache or Upper(T("Hold ? to search") .. "  ·  " .. T("Drag to take") .. (quick and ("  ·  " .. T("RMB quick take")) or ""))
+			side.hintCache = foot
+		else
+			foot = side.hintCache or Upper(T("Drag to put in") .. "  ·  " .. T("RMB quick put") .. "  ·  " .. T("R to close"))
+			side.hintCache = foot
+		end
+		-- a new footer line slides in from the side
+		if foot ~= side.footLast then side.footLast, side.footAt = foot, now end
+		local fk = OutCubic((now - (side.footAt or 0)) / 0.22)
+		draw.SimpleText(foot, "FracLoot_Hint", x + G.pad + math.floor(U(10) * (1 - fk)), y + h - G.footH / 2, Color(140, 140, 140, a * fk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	end
+
+	function P:Paint(sw, sh)
+		local e = math.ease and math.ease.OutCubic(self.openK) or self.openK
+		local a = 255 * e
+		local G = Geometry()
+
+		-- darken the sides so the panels read; the middle stays clear
+		surface.SetMaterial(vigL)
+		surface.SetDrawColor(0, 0, 0, 170 * e)
+		surface.DrawTexturedRect(0, 0, G.mineX + G.pw + U(160), sh)
+		surface.SetMaterial(vigR)
+		surface.DrawTexturedRect(G.lootX - U(160), 0, sw - G.lootX + U(160), sh)
+
+		DrawPanel(G, sides.mine, a)
+		DrawPanel(G, sides.loot, a)
+
+		-- ghosts flying into the other side after a drop
+		local now = RealTime()
+		local FLY = 0.36
+		for i = #self.flyers, 1, -1 do
+			local f = self.flyers[i]
+			local t = (now - f.t) / FLY
+			if t >= 1 then
+				table.remove(self.flyers, i)
+				sides[f.to].kick = now -- it lands: the other side takes the knock
+			else
+				local side = sides[f.to]
+				local gx, gy = GridOrigin(G, side)
+				local tx, ty = gx + G.gridW / 2, gy + math.min(math.max(side.rows, 1) * G.step, G.gridH) / 2
+				local it = f.it
+				local w, h = (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
+				local function At(tt)
+					tt = math.Clamp(tt, 0, 1)
+					local ease = math.ease and math.ease.InOutCubic(tt) or tt
+					local s = 1 - 0.4 * tt
+					local px = Lerp(ease, f.x, tx - w / 2) + w * (1 - s) / 2
+					local py = Lerp(ease, f.y, ty - h / 2) - math.sin(tt * math.pi) * U(48) + h * (1 - s) / 2
+					return px, py, s
+				end
+				-- a short trail of fading copies behind it
+				for k = 3, 1, -1 do
+					local px, py, s = At(t - k * 0.07)
+					if t - k * 0.07 > 0 then
+						DrawItem(it, px, py, w * s, h * s, a * 0.12 * (4 - k) * (1 - t), false, true)
+					end
+				end
+				local px, py, s = At(t)
+				DrawItem(it, px, py, w * s, h * s, a * (1 - t * 0.6), false, true)
+			end
+		end
+
+		-- the thing in your hand
+		local drag = self.drag
+		if drag then
+			local it = drag.it
+			local w, h = (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
+			local cx, cy = drag.x + w / 2, drag.y + h / 2
+			local m = Matrix()
+			m:Translate(Vector(cx, cy, 0))
+			m:Rotate(Angle(0, drag.tilt, 0))
+			-- picked up: it pops a little bigger, then settles
+			local ps = 1.06 + 0.06 * (1 - OutBack((now - (drag.born or 0)) / 0.2))
+			m:Scale(Vector(ps, ps, 1))
+			m:Translate(Vector(-cx, -cy, 0))
+			local oldClip = DisableClipping(true)
+			cam.PushModelMatrix(m, true)
+				surface.SetDrawColor(0, 0, 0, 120 * e)
+				surface.DrawRect(drag.x + U(6), drag.y + U(8), w, h)
+				DrawItem(it, drag.x, drag.y, w, h, a, true, true)
+			cam.PopModelMatrix()
+			DisableClipping(oldClip)
+		end
+
+		if self.toast and now - self.toastAt < 1.6 then
+			local f = math.Clamp(1.6 - (now - self.toastAt), 0, 1)
+			local rise = math.floor(U(12) * (1 - OutCubic((now - self.toastAt) / 0.25)))
+			draw.SimpleText(self.toast, "FracLoot_Drop", sw / 2, G.y + G.ph + U(24) + rise, Color(230, 200, 190, 255 * f * e), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+	end
+
+	return P
+end
+
+---------------------------------------------------------------------------
+-- the arms (called from hg.MainTPIKFunction in cl_tpik.lua, for every
+-- player, before the arm IK runs)
+---------------------------------------------------------------------------
+local angRH, angLH = Angle(0, 0, 180), Angle(0, 0, 0)
+
+local function BonePos(e, name)
+	local b = e:LookupBone(name)
+	if not b then return end
+	local m = e:GetBoneMatrix(b)
+	return m and m:GetTranslation()
+end
+
+-- where a hand holds it, and where the other one digs in
+local function LootPoints(lootEnt, ply)
+	local body = BodyOf(lootEnt)
+	if not IsValid(body) then return end
+	if body:IsRagdoll() or body:IsPlayer() then
+		local grab = BonePos(body, "ValveBiped.Bip01_Spine2") or body:WorldSpaceCenter()
+		local dig = BonePos(body, "ValveBiped.Bip01_Pelvis") or body:WorldSpaceCenter()
+		return grab, dig
+	end
+	local mins, maxs = body:OBBMins(), body:OBBMaxs()
+	local top = body:LocalToWorld(Vector((mins.x + maxs.x) / 2, (mins.y + maxs.y) / 2, maxs.z))
+	local toMe = ply:GetPos() - top
+	toMe.z = 0
+	toMe:Normalize()
+	local side = toMe:Angle():Right()
+	local r = math.min((maxs - mins):Length2D() * 0.25, 14)
+	return top + toMe * r + side * r * 0.6, top + toMe * r * 0.4 - side * r * 0.3 - vector_up * 2
+end
+
+function hg.LootHands(ply, ent, wpn)
+	if not IsValid(wpn) or ent ~= ply then return end -- not while in fake
+	local lootEnt = ply:GetNWEntity("FracLootEnt")
+	if not IsValid(lootEnt) then return end
+
+	local isLocal = ply == LocalPlayer()
+	local L = isLocal and hg.LootLocal
+	if isLocal and not (L and L.ent == lootEnt) then return end
+
+	local grab, dig = LootPoints(lootEnt, ply)
+	if not grab then return end
+	if grab:DistToSqr(ply:EyePos()) > 120 * 120 then return end
+
+	-- how far out the right hand is: 0 = in the body / box, 1 = at your pocket
+	local k, rummage
+	if L then
+		k, rummage = L.k or 0.35, L.rummage or 0
+	else
+		local t = CurTime() - ply:GetNWFloat("FracLootPulse", -10)
+		local dir = ply:GetNWInt("FracLootPulseDir", 1)
+		k, rummage = 0.35, 0
+		if t < 0.9 then
+			if dir == 1 then
+				k = t < 0.22 and Lerp(t / 0.22, 0.35, 0) or t < 0.6 and Lerp((t - 0.22) / 0.38, 0, 1) or Lerp((t - 0.6) / 0.3, 1, 0.35)
+			else
+				k = t < 0.3 and Lerp(t / 0.3, 0.35, 1) or t < 0.6 and Lerp((t - 0.3) / 0.3, 1, 0) or Lerp((t - 0.6) / 0.3, 0, 0.35)
+			end
+			rummage = t < 0.3 and 0.6 or 0
+		end
+	end
+
+	local eyeAng = ply:EyeAngles()
+	local pelvis = BonePos(ply, "ValveBiped.Bip01_Pelvis") or (ply:GetPos() + vector_up * 36)
+	local pocket = pelvis + eyeAng:Right() * 8 + eyeAng:Forward() * 4 + vector_up * 3
+
+	local now = CurTime()
+	local eye = ply:EyePos()
+	local right = eyeAng:Right()
+	local gunInHand = wpn.ishgweapon == true
+	local ft = math.min(FrameTime() * 14, 1)
+
+	-- a tug: each take / put yanks the body a little towards you
+	local tugT
+	if L then
+		tugT = L.kick and (RealTime() - L.kick) or 99
+	else
+		tugT = CurTime() - ply:GetNWFloat("FracLootPulse", -10)
+	end
+	local tug = tugT < 0.5 and math.sin(tugT / 0.5 * math.pi) or 0
+	local toMe = eye - grab
+	toMe:Normalize()
+
+	-- right hand: digs in and carries things to / from your pocket
+	local jitter = Vector(math.sin(now * 13) * 2.5, math.cos(now * 11) * 2.5, math.sin(now * 17) * 1.5) * rummage
+	local want = LerpVector(k, dig + jitter, pocket)
+	ply.fracLootRH = ply.fracLootRH and LerpVector(ft, ply.fracLootRH, want) or want
+
+	-- left hand: never just parked. It holds the body by the chest and shifts
+	-- its grip, digs alongside the right hand (out of step with it) while you
+	-- search, holds the pocket open while something comes out, and tugs the
+	-- body towards you on every take / put. With a gun in the right hand it
+	-- does the carrying itself, to the other pocket.
+	local leftWant
+	local open = dig + (grab - dig) * 0.35 - right * 5 + vector_up * 2
+	local ljit = Vector(math.sin(now * 12 + math.pi) * 2.5, math.cos(now * 10 + 2) * 2.5, math.sin(now * 15 + 1) * 1.5) * rummage
+	if gunInHand then
+		local pocketL = pelvis - right * 8 + eyeAng:Forward() * 4 + vector_up * 3
+		leftWant = LerpVector(k, dig + ljit, pocketL)
+	else
+		local reach = math.max(0.15, rummage * 0.7, math.Clamp((k - 0.3) / 0.7, 0, 1) * 0.85)
+		leftWant = LerpVector(reach, grab, open) + ljit
+	end
+	-- breathing / grip shifts, so it's alive even while you just look
+	leftWant = leftWant + Vector(math.sin(now * 1.3) * 1.2, math.cos(now * 0.9) * 1.2, math.sin(now * 1.7) * 1.0)
+	leftWant = leftWant + (toMe * 6 + vector_up * 2) * tug
+	ply.fracLootLH = ply.fracLootLH and LerpVector(math.min(FrameTime() * 10, 1), ply.fracLootLH, leftWant) or leftWant
+
+	if hg.CanUseLeftHand(ply) then
+		local l = Vector(ply.fracLootLH)
+		hg.DragLeftHand_Ex(ply, wpn, l, (ply.fracLootLH - eye):Angle(), angLH)
+	end
+	-- the right hand stays on a held gun
+	if not gunInHand and hg.CanUseRightHand(ply) then
+		local r = Vector(ply.fracLootRH)
+		hg.DragRightHand_Ex(ply, wpn, r, (ply.fracLootRH - eye):Angle(), angRH)
+	end
+end

@@ -7,6 +7,7 @@
 local vignette = Material("vgui/gradient-u")  -- opaque at the top
 local vignetteL = Material("vgui/gradient-l") -- opaque at the left
 local shown, lastFired, firedAt, firedPow = 0, 0, -10, 0
+local lastRag -- the ragdoll the state above belongs to
 
 local function OwnRagdoll()
 	local lply = LocalPlayer()
@@ -29,16 +30,25 @@ end)
 
 hook.Add("HUDPaint", "FracKickChargeCue", function()
 	local rag = OwnRagdoll()
-	local charge = IsValid(rag) and rag:GetNWFloat("FracKickCharge", 0) or 0
+
+	-- a new ragdoll (going into fake) starts clean: take its current fired
+	-- stamp as the baseline instead of comparing it with the last ragdoll's,
+	-- which made the release flash play on every fake after a kick
+	if rag ~= lastRag then
+		lastRag = rag
+		shown, firedAt = 0, -10
+		lastFired = IsValid(rag) and rag:GetNWFloat("FracKickFired", 0) or 0
+	end
+	if not IsValid(rag) then shown = 0 return end
+
+	local charge = rag:GetNWFloat("FracKickCharge", 0)
 	shown = Lerp(math.min(FrameTime() * 12, 1), shown, charge)
 
-	if IsValid(rag) then
-		local f = rag:GetNWFloat("FracKickFired", 0)
-		if f ~= lastFired then
-			if lastFired ~= 0 or f > CurTime() - 1 then
-				firedAt, firedPow = RealTime(), rag:GetNWFloat("FracKickFiredPow", 0)
-			end
-			lastFired = f
+	local f = rag:GetNWFloat("FracKickFired", 0)
+	if f ~= lastFired then
+		lastFired = f
+		if f > CurTime() - 1 then -- a real, fresh release
+			firedAt, firedPow = RealTime(), rag:GetNWFloat("FracKickFiredPow", 0)
 		end
 	end
 

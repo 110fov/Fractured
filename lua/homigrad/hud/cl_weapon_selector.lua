@@ -182,24 +182,54 @@ function WS.WeaponSelectorDraw( ply )
 
 	local sizeX = scrW * 0.1
 	local gapX = math.floor(scrH * 0.006)
-	local rowH, selH = scrH * 0.05, scrH * 0.12
-	local top = scrH * 0.055
+	local rowH, selH = scrH * 0.05, scrH * 0.13
+	local top = scrH * 0.06
 	local col = 0
+	local now = RealTime()
+
+	-- a new pick: remember when, for the pop and the light sweep
+	if WS.LastDrawnSel ~= SelectedWep then
+		WS.LastDrawnSel, WS.SelChangedAt = SelectedWep, now
+	end
+	local selT = now - (WS.SelChangedAt or 0)
 
 	for i = 0, #Weapons do
 		local slotTbl = Weapons[i]
 		if table.Count(slotTbl) < 1 then continue end
 		local x = scrW / 2 + (col - slots / 2) * (sizeX + gapX)
 		local slotHasSel = false
-		for _, w in pairs(slotTbl) do if w == SelectedWep then slotHasSel = true end end
+		local count = 0
+		for _, w in pairs(slotTbl) do
+			count = count + 1
+			if w == SelectedWep then slotHasSel = true end
+		end
 
-		-- slot number, with a small line under it on the active column
-		local nv = slotHasSel and 245 or 150
-		draw.SimpleText(i + 1, "FracWS_Num", x + 2, scrH * 0.02, Color(nv, nv, nv, 255 * fade), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		surface.SetDrawColor(255, 255, 255, (slotHasSel and 140 or 30) * fade)
-		surface.DrawRect(x, top - 4, sizeX, 1)
+		-- the active column lifts a little, the others step back
+		WS.ColK = WS.ColK or {}
+		WS.ColK[i] = LerpFT(0.2, WS.ColK[i] or 0, slotHasSel and 1 or 0)
+		local ck = WS.ColK[i]
+		local colA = fade * (0.72 + 0.28 * ck)
+		local lift = math.floor(ck * scrH * 0.006)
 
-		local y = top
+		-- slot badge: number in a small box, how many are in it beside it
+		local bs = math.floor(scrH * 0.03)
+		local by = math.floor(scrH * 0.018) - lift
+		surface.SetDrawColor(0, 0, 0, 170 * colA)
+		surface.DrawRect(x, by, bs, bs)
+		surface.SetDrawColor(255, 255, 255, (40 + 180 * ck) * colA)
+		surface.DrawOutlinedRect(x, by, bs, bs, 1)
+		local nv = Lerp(ck, 150, 250)
+		draw.SimpleText(i + 1, "FracWS_Num", x + bs / 2, by + bs / 2, Color(nv, nv, nv, 255 * colA), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		if count > 1 then
+			draw.SimpleText("x" .. count, "FracWS_NameSmall", x + bs + 6, by + bs / 2, Color(120, 120, 120, 255 * colA), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		end
+		-- the line under it grows out on the active column
+		surface.SetDrawColor(255, 255, 255, 30 * colA)
+		surface.DrawRect(x, top - 4 - lift, sizeX, 1)
+		surface.SetDrawColor(255, 255, 255, 200 * ck * colA)
+		surface.DrawRect(x + sizeX / 2 * (1 - ck), top - 4 - lift, sizeX * ck, 1)
+
+		local y = top - lift
 		local n = 0
 		for Id = 0, #slotTbl do
 			local wep = slotTbl[Id]
@@ -209,36 +239,86 @@ function WS.WeaponSelectorDraw( ply )
 
 			-- rows drop in one after another when the wheel opens
 			local delay = (col * 0.03 + n * 0.035)
-			local open = math.Clamp((RealTime() - WS.OpenedAt - delay) / 0.22, 0, 1)
+			local open = math.Clamp((now - WS.OpenedAt - delay) / 0.22, 0, 1)
 			a.slide = 1 - (1 - (1 - open) ^ 3)
 			a.h = a.h <= 0 and rowH or LerpFT(0.25, a.h, selected and selH or rowH)
 			a.sel = LerpFT(0.22, a.sel, selected and 1 or 0)
 
 			local h = a.h
-			local alpha = fade * (1 - a.slide)
+			local alpha = colA * (1 - a.slide)
 			local rx = x
 			local ry = y - a.slide * scrH * 0.02
+			local w = sizeX
+
+			-- a fresh pick pops out a touch, then settles
+			if selected and selT < 0.25 then
+				local p = selT / 0.25
+				local grow = math.sin(p * math.pi) * scrH * 0.004
+				rx, ry, w, h = rx - grow, ry - grow, w + grow * 2, h + grow * 2
+			end
 
 			-- smoked row; the selected one fills with a white wash from below
 			surface.SetDrawColor(0, 0, 0, 185 * alpha)
-			surface.DrawRect(rx, ry, sizeX, h)
+			surface.DrawRect(rx, ry, w, h)
 			surface.SetMaterial(gradient_u)
 			surface.SetDrawColor(255, 255, 255, (18 + 70 * a.sel) * alpha)
-			surface.DrawTexturedRect(rx, ry, sizeX, h)
+			surface.DrawTexturedRect(rx, ry, w, h)
+			surface.SetDrawColor(255, 255, 255, (14 + 40 * a.sel) * alpha)
+			surface.DrawOutlinedRect(rx, ry, w, h, 1)
 			if a.sel > 0.01 then
 				surface.SetDrawColor(245, 245, 245, 230 * a.sel * alpha)
 				surface.DrawRect(rx, ry, math.max(2, 3 * a.sel), h)
-				surface.DrawRect(rx, ry + h - 1, sizeX * a.sel, 1)
+				surface.DrawRect(rx, ry + h - 1, w * a.sel, 1)
+			end
+			-- a light runs across it the moment it's picked
+			if selected and selT < 0.4 then
+				local p = selT / 0.4
+				local bw = w * 0.25
+				local bx = rx - bw + (w + bw) * p
+				local l, r = math.max(bx, rx), math.min(bx + bw, rx + w)
+				if r > l then
+					surface.SetDrawColor(255, 255, 255, 45 * (1 - p) * alpha)
+					surface.DrawRect(l, ry, r - l, h)
+				end
 			end
 
-			local iconH = h * 0.6
-			WS.DrawWeaponIcon(wep, rx + 6, ry + 3, sizeX - 12, iconH - 3, 255 * alpha)
+			local iconH = h * (selected and 0.52 or 0.6)
+			WS.DrawWeaponIcon(wep, rx + 6, ry + 3, w - 12, iconH - 3, 255 * alpha)
 
 			local font = selected and "FracWS_Name" or "FracWS_NameSmall"
-			local name = FitText(NameOf(wep, a, selected), font, sizeX - 12)
+			local name = FitText(NameOf(wep, a, selected), font, w - 12)
 			local v = Lerp(a.sel, 175, 250)
-			draw.SimpleText(name, font, rx + sizeX / 2 + 1, ry + iconH + 1, Color(0, 0, 0, 200 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-			draw.SimpleText(name, font, rx + sizeX / 2, ry + iconH, Color(v, v, v, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+			draw.SimpleText(name, font, rx + w / 2 + 1, ry + iconH + 1, Color(0, 0, 0, 200 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+			draw.SimpleText(name, font, rx + w / 2, ry + iconH, Color(v, v, v, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+
+			-- the picked one also shows what kind it is and how much ammo is in it
+			if a.sel > 0.3 then
+				local ka = alpha * math.Clamp((a.sel - 0.3) / 0.7, 0, 1)
+				local infoY = ry + h - scrH * 0.026
+				local known = not hg.IsDiscovered or hg.IsDiscovered(wep)
+				local cat = isstring(wep.Category) and wep.Category or ""
+				-- spawn-menu categories look like "ZCity Other" / "Weapons - Pistols":
+				-- keep only the useful last part, and skip the catch-all ones
+				cat = string.gsub(cat, "^.*%s%-%s", "")
+				cat = string.gsub(cat, "^[Zz][Cc]ity%s*", "")
+				local low = string.lower(cat)
+				if not known or low == "other" or low == "" or low == "zcity" then cat = "" end
+				if cat ~= "" then
+					draw.SimpleText(string.upper(cat), "FracWS_NameSmall", rx + 8, infoY, Color(130, 130, 130, 255 * ka), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+				end
+				local clip, maxClip = wep:Clip1(), wep:GetMaxClip1()
+				if maxClip and maxClip > 0 and clip >= 0 then
+					local reserve = ply:GetAmmoCount(wep:GetPrimaryAmmoType())
+					draw.SimpleText(clip .. " / " .. reserve, "FracWS_NameSmall", rx + w - 8, infoY, Color(225, 225, 225, 255 * ka), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+					-- the magazine as a thin bar along the bottom edge
+					local f = math.Clamp(clip / maxClip, 0, 1)
+					surface.SetDrawColor(255, 255, 255, 30 * ka)
+					surface.DrawRect(rx + 8, ry + h - 5, w - 16, 2)
+					local low = f <= 0.25
+					surface.SetDrawColor(low and 230 or 240, low and 120 or 240, low and 110 or 240, 220 * ka)
+					surface.DrawRect(rx + 8, ry + h - 5, (w - 16) * f, 2)
+				end
+			end
 
 			y = y + h + 3
 			n = n + 1

@@ -40,7 +40,8 @@ local function WorldModelOf(class)
 	local stored = weapons.GetStored(class)
 	local mdl = stored and stored.WorldModel
 	if not isstring(mdl) or mdl == "" then mdl = stored and stored.ViewModel end
-	if not isstring(mdl) or mdl == "" or not util.IsValidModel(mdl) then return nil end
+	local valid = hg.WeaponPreviewValidModel or function(m) return util.IsValidModel(m) end
+	if not isstring(mdl) or mdl == "" or not valid(mdl) then return nil end
 	return mdl
 end
 

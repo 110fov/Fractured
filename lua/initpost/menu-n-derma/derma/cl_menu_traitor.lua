@@ -7,8 +7,8 @@ end
 local TRAITOR_MENU_FONT = "ZCity_Traitor_Loadout"
 local TRAITOR_POINTS_FONT = "ZCity_Traitor_Points"
 local TRAITOR_PRESET_BUTTON_HEIGHT = 34
-local TRAITOR_LIST_BUTTON_HEIGHT = 38
-local TRAITOR_ADDON_BUTTON_HEIGHT = 32
+local TRAITOR_LIST_BUTTON_HEIGHT = 44
+local TRAITOR_ADDON_BUTTON_HEIGHT = 36
 local TRAITOR_BUTTON_SPACING = 4
 local TRAITOR_LIST_WIDTH = 0.6
 local TRAITOR_HEADER_HEIGHT = 70
@@ -35,10 +35,17 @@ local function CreateTraitorMenuFonts()
         antialias = true,
         extended = true
     })
+
+    -- small print: pill labels, fact labels, preset costs
+    surface.CreateFont("ZCity_Traitor_Small", {
+        font = face,
+        size = math.max(11, math.floor(16 * ScrH() / 1080)),
+        weight = 500,
+        antialias = true,
+        extended = true
+    })
 end
 
--- one row in the loadout lists: smoked glass that fills white on hover, solid
--- white when equipped, a thin line under it; returns the text colour to use
 local RANDOM_BLUE = Color(70, 130, 220)
 local PRESET_RED = Color(175, 30, 30)
 -- fractured: true while the loadout is exactly a preset the player picked;
@@ -54,6 +61,32 @@ local function LoadoutSig(lo)
     return table.concat(w, ",") .. "|" .. tostring(lo.skillset or "") .. "|" .. tostring(lo.random and 1 or 0)
 end
 
+local ROW_GRAD = Material("vgui/gradient-l") -- opaque on the left
+
+local function Tint(r, g, b, a)
+    if hg.FracThemeTint then return hg.FracThemeTint(r, g, b, a) end
+    return r, g, b, a
+end
+
+-- the local player's level: level, progress 0..1 into the next one, xp into
+-- it, xp it needs (0 at max level), rank name
+local function LevelInfo()
+    local ply = LocalPlayer()
+    if not IsValid(ply) or not ply.GetXPLevel then return 1, 0, 0, 0 end
+    local lvl = ply:GetXPLevel() or 1
+    local rem, need = 0, 0
+    if XP and XP.LevelForXP and ply.GetXP then
+        local _, r, n = XP.LevelForXP(ply:GetXP())
+        rem, need = r or 0, n or 0
+    end
+    local frac = need > 0 and math.Clamp(rem / need, 0, 1) or 1
+    local rank = XP and XP.GetRank and XP.GetRank(lvl) or nil
+    return lvl, frac, rem, need, rank
+end
+
+-- one row in the loadout lists: smoked glass; equipped rows get a light wash
+-- from the left, a full-height bar and bright text (preset red while a preset
+-- is in use). Returns the text colour (and false: rows never go dark now).
 local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
     if isRandom ~= nil then
         -- randomised loadout: every owned item is a blue "might roll" row
@@ -62,40 +95,54 @@ local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
         surface.SetDrawColor(0, 0, 0, 150)
         surface.DrawRect(0, 0, w, h)
         if isRandom then
-            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 60 + 40 * s.hovK)
-            surface.DrawRect(0, 0, w, h)
+            surface.SetMaterial(ROW_GRAD)
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 90 + 50 * s.hovK)
+            surface.DrawTexturedRect(0, 0, w * 0.7, h)
             surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230)
             surface.DrawRect(0, 0, 3, h)
         end
-        surface.SetDrawColor(255, 255, 255, 28)
+        surface.SetDrawColor(255, 255, 255, 22)
         surface.DrawRect(0, h - 1, w, 1)
-        local v = isRandom and 238 or 110
+        local v = isRandom and 240 or 110
         return Color(v, v, v), false
     end
     local hot = s:IsHovered() and not isDisabled
     s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
     s.selK = LerpFT(0.25, s.selK or 0, isSelected and 1 or 0)
-    surface.SetDrawColor(0, 0, 0, 150)
-    surface.DrawRect(0, 0, w, h)
     local red = presetRedActive and isSelected
     s.redK = LerpFT(0.25, s.redK or 0, red and 1 or 0)
-    local fill = math.max(s.selK, s.hovK * 0.16)
-    if fill > 0.005 then
-        -- equipped: white, or preset red while a preset is in use
-        local rk = s.redK
-        surface.SetDrawColor(Lerp(rk, 236, PRESET_RED.r), Lerp(rk, 236, PRESET_RED.g), Lerp(rk, 236, PRESET_RED.b), 245 * fill)
+    local rk, sk, hk = s.redK, s.selK, s.hovK
+
+    surface.SetDrawColor(0, 0, 0, 150)
+    surface.DrawRect(0, 0, w, h)
+    -- hover: a faint lift
+    if hk > 0.005 then
+        surface.SetDrawColor(255, 255, 255, 12 * hk)
         surface.DrawRect(0, 0, w, h)
     end
-    -- left marker grows on hover / equip
-    local mk = math.max(s.hovK, s.selK)
-    local mc = isSelected and Lerp(s.redK, 20, 255) or 235
-    surface.SetDrawColor(mc, mc, mc, 230 * mk)
-    surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
-    surface.SetDrawColor(255, 255, 255, isSelected and 0 or 28)
+    -- equipped: light washing in from the left (white, or preset red)
+    if sk > 0.005 then
+        local cr, cg, cb = Lerp(rk, 236, PRESET_RED.r), Lerp(rk, 236, PRESET_RED.g), Lerp(rk, 236, PRESET_RED.b)
+        if rk < 0.5 then cr, cg, cb = Tint(cr, cg, cb) end
+        surface.SetDrawColor(cr, cg, cb, (22 + 40 * rk) * sk)
+        surface.DrawRect(0, 0, w, h)
+        surface.SetMaterial(ROW_GRAD)
+        surface.SetDrawColor(cr, cg, cb, (70 + 90 * rk) * sk)
+        surface.DrawTexturedRect(0, 0, w * 0.55, h)
+        surface.SetDrawColor(cr, cg, cb, 90 * sk)
+        surface.DrawRect(0, 0, w, 1)
+    end
+    -- left marker: grows on hover, full on equip
+    local mk = math.max(hk * 0.6, sk)
+    if mk > 0.005 then
+        local mr, mg, mb = Lerp(rk, 240, 255), Lerp(rk, 240, 150), Lerp(rk, 240, 150)
+        surface.SetDrawColor(mr, mg, mb, 240 * mk)
+        surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
+    end
+    surface.SetDrawColor(255, 255, 255, 20)
     surface.DrawRect(0, h - 1, w, 1)
-    local v = Lerp(s.selK, isDisabled and 110 or 238, Lerp(s.redK, 15, 245))
-    -- second value: "dark text" -- not on red rows
-    return Color(v, v, v), s.selK > 0.5 and s.redK < 0.5
+    local v = isDisabled and 95 or Lerp(math.max(sk, hk * 0.5), 205, 252)
+    return Color(v, v, v), false
 end
 
 -- Hold-to-buy: purchases need the button held down until the bar fills.
@@ -302,10 +349,10 @@ local RoleConfigs = {
         skillsets = {
             ["none"] = {cost = 0, name = "None", desc = "You spent time collecting supplies and weapons instead of building a real specialty."},
             ["infiltrator"] = {cost = 15, name = "Infiltrator", desc = "Break necks and disguise as victims."},
-            ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance."},
+            ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance. Can quick take loot with right click."},
             ["brawler"] = {cost = 20, name = "Brawler", desc = "A bit more endurance. Throws, shoves and kicks harder, and hits harder with blunt melee."},
             ["damned"] = {cost = 30, name = "Damned", desc = "You start with nothing."},
-            ["chemist"] = {cost = 10, name = "Chemist", desc = "Detect chemicals in the air."}
+            ["chemist"] = {cost = 10, name = "Chemist", desc = "Detect chemicals in the air. Immune to poisons and cyanide."}
         },
         items = {
             ["weapon_mp-80"] = {cost = 2, name = "MP-80-13T", desc = "Non-lethal .45 Rubber pistol. Free starter weapon."},
@@ -884,10 +931,27 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     local sidebarHeader = vgui.Create("DPanel", sidebar)
     sidebarHeader:Dock(TOP)
     sidebarHeader:SetTall(MenuUnit(TRAITOR_HEADER_HEIGHT + 30))
+    sidebarHeader.openT = RealTime()
     sidebarHeader.Paint = function(self, w, h)
-        surface.SetDrawColor(235, 235, 235, 60)
-        surface.DrawRect(MenuUnit(15), h - 1, w - MenuUnit(30), 1)
         draw.SimpleText("LOADOUT", TRAITOR_MENU_FONT, MenuUnit(16), MenuUnit(14), Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+        -- your level on the right: "LVL 12", the rank, the xp to the next one
+        local lvl, frac, rem, need, rank = LevelInfo()
+        local rx = w - MenuUnit(16)
+        draw.SimpleText("LVL " .. lvl, TRAITOR_POINTS_FONT, rx, MenuUnit(14), Color(240, 240, 240), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        if rank then
+            draw.SimpleText(string.upper(rank), "ZCity_Traitor_Small", rx, MenuUnit(46), Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        end
+        draw.SimpleText(need > 0 and (rem .. " / " .. need .. " XP") or "MAX LEVEL", "ZCity_Traitor_Small", rx, MenuUnit(66), Color(105, 105, 105), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+
+        -- the line under the header is your progress to the next level; it
+        -- fills in when the editor opens
+        local x0, lw = MenuUnit(15), w - MenuUnit(30)
+        local k = math.ease.OutCubic(math.Clamp((RealTime() - self.openT - 0.2) / 0.8, 0, 1))
+        surface.SetDrawColor(235, 235, 235, 40)
+        surface.DrawRect(x0, h - 1, lw, 1)
+        surface.SetDrawColor(240, 240, 240, 220)
+        surface.DrawRect(x0, h - 2, lw * frac * k, 2)
     end
 
     local sidebarHeaderTitle = vgui.Create("DLabel", sidebarHeader)
@@ -1049,62 +1113,113 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             file.Write(config.presetFile, util.TableToJSON(presets))
         end
 
+        -- section title: small caps on the left with a hairline running out
+        local function SideHeader(text)
+            local p = vgui.Create("DPanel", presetsScroll)
+            p:Dock(TOP)
+            p:SetTall(MenuUnit(34))
+            p:DockMargin(MenuUnit(15), MenuUnit(12), MenuUnit(15), MenuUnit(4))
+            p.Paint = function(s, w, h)
+                draw.SimpleText(text, TRAITOR_MENU_FONT, 0, h / 2, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                surface.SetFont(TRAITOR_MENU_FONT)
+                local tw = surface.GetTextSize(text)
+                surface.SetDrawColor(235, 235, 235, 35)
+                surface.DrawRect(tw + MenuUnit(12), math.floor(h / 2), math.max(w - tw - MenuUnit(12), 0), 1)
+            end
+        end
+
+        -- a preset row: name on the left, its points (and how many of its
+        -- items you still need to buy) on the right
+        local function PaintPresetRow(s, w, h, presetData, label)
+            local inUse = PresetInUse(presetData)
+            s.hk = LerpFT(0.2, s.hk or 0, s:IsHovered() and 1 or 0)
+            s.uk = LerpFT(0.25, s.uk or 0, inUse and 1 or 0)
+            surface.SetDrawColor(0, 0, 0, 150)
+            surface.DrawRect(0, 0, w, h)
+            if s.hk > 0.005 then
+                surface.SetDrawColor(255, 255, 255, 14 * s.hk)
+                surface.DrawRect(0, 0, w, h)
+            end
+            if s.uk > 0.005 then
+                surface.SetMaterial(ROW_GRAD)
+                surface.SetDrawColor(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 200 * s.uk)
+                surface.DrawTexturedRect(0, 0, w * 0.8, h)
+                surface.SetDrawColor(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 70 * s.uk)
+                surface.DrawRect(0, 0, w, h)
+            end
+            local mk = math.max(s.hk * 0.6, s.uk)
+            if mk > 0.005 then
+                surface.SetDrawColor(Lerp(s.uk, 240, 255), Lerp(s.uk, 240, 150), Lerp(s.uk, 240, 150), 240 * mk)
+                surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
+            end
+            surface.SetDrawColor(255, 255, 255, 20)
+            surface.DrawRect(0, h - 1, w, 1)
+            local v = Lerp(math.max(s.hk * 0.5, s.uk), 210, 252)
+            draw.SimpleText(label or presetData.name, TRAITOR_MENU_FONT, MenuUnit(14), h / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            if s.noCost then return end
+            local lo = presetData.loadout or {}
+            local pts = GetLoadoutPoints(config, lo)
+            local locked = 0
+            for _, wid in ipairs(lo.weapons or {}) do
+                local wi = config.items[wid] or config.addons[wid]
+                if wi and not IsUnlockedItem(wid, wi) then locked = locked + 1 end
+            end
+            if lo.skillset and config.skillsets and config.skillsets[lo.skillset] and not IsUnlockedItem(lo.skillset, config.skillsets[lo.skillset]) then
+                locked = locked + 1
+            end
+            local rx = w - (s.rightPad or MenuUnit(12))
+            local over = pts > (config.maxPoints or 0)
+            draw.SimpleText(pts .. " PTS", "ZCity_Traitor_Small", rx, h / 2, over and Color(170, 100, 100) or Color(140, 140, 140), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            if locked > 0 then
+                surface.SetFont("ZCity_Traitor_Small")
+                local pw = surface.GetTextSize(pts .. " PTS")
+                draw.SimpleText(locked .. " LOCKED  ·", "ZCity_Traitor_Small", rx - pw - MenuUnit(8), h / 2, Color(95, 95, 95), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            end
+        end
+
         local function RefreshPresetsUI()
             presetsScroll:Clear()
 
-            local lblTitlePresets = vgui.Create("DLabel", presetsScroll)
-            lblTitlePresets:Dock(TOP)
-            lblTitlePresets:SetText("DEFAULT PRESETS")
-            lblTitlePresets:SetFont(TRAITOR_MENU_FONT)
-            lblTitlePresets:SetTextColor(Color(255, 255, 255, 150))
-            lblTitlePresets:SetContentAlignment(5)
-            lblTitlePresets:SizeToContentsY()
-            lblTitlePresets:DockMargin(0, MenuUnit(10), 0, MenuUnit(5))
+            SideHeader("DEFAULT PRESETS")
 
             for _, preset in ipairs(config.defaultPresets or {}) do
                 local presetData = preset
                 local btn = vgui.Create("DButton", presetsScroll)
                 btn:Dock(TOP)
-                btn:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
-                btn:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(2))
+                btn:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT + 4))
+                btn:DockMargin(MenuUnit(15), 0, MenuUnit(15), MenuUnit(3))
                 btn:SetText("")
-                btn:SetFont(TRAITOR_MENU_FONT)
-                btn:SetTextColor(Color(235, 235, 235))
-                btn.Paint = function(s, w, h)
-                    local inUse = PresetInUse(presetData)
-                    local bgColor = inUse and Color(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, s:IsHovered() and 255 or 225)
-                        or (s:IsHovered() and Color(55, 55, 55, 230) or Color(0, 0, 0, 190))
-                    draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                    surface.SetDrawColor(255, inUse and 120 or 255, inUse and 120 or 255, inUse and 160 or 60)
-                    surface.DrawOutlinedRect(0, 0, w, h)
-                    draw.SimpleText(presetData.name, TRAITOR_MENU_FONT, w / 2, h / 2, Color(245, 245, 245), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                end
+                btn.Paint = function(s, w, h) PaintPresetRow(s, w, h, presetData) end
                 btn.DoClick = function() ApplyPreset(presetData) end
             end
 
-            local lblCustomPresets = vgui.Create("DLabel", presetsScroll)
-            lblCustomPresets:Dock(TOP)
-            lblCustomPresets:SetText("CUSTOM PRESETS")
-            lblCustomPresets:SetFont(TRAITOR_MENU_FONT)
-            lblCustomPresets:SetTextColor(Color(255, 255, 255, 150))
-            lblCustomPresets:SetContentAlignment(5)
-            lblCustomPresets:SizeToContentsY()
-            lblCustomPresets:DockMargin(0, MenuUnit(10), 0, MenuUnit(5))
+            SideHeader("CUSTOM PRESETS")
 
             local userPresets = LoadUserPresets()
             local btnCreate = vgui.Create("DButton", presetsScroll)
             btnCreate:Dock(TOP)
-            btnCreate:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
-            btnCreate:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(5))
-            btnCreate:SetText("+ SAVE CURRENT AS PRESET")
-            btnCreate:SetFont(TRAITOR_MENU_FONT)
-            btnCreate:SetTextColor(Color(255, 255, 255))
+            btnCreate:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT + 4))
+            btnCreate:DockMargin(MenuUnit(15), 0, MenuUnit(15), MenuUnit(6))
+            btnCreate:SetText("")
             btnCreate.Paint = function(s, w, h)
-                local bgColor = s:IsHovered() and Color(70, 70, 70, 230) or Color(0, 0, 0, 190)
-                draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                surface.SetDrawColor(255, 255, 255, 60)
-                surface.DrawOutlinedRect(0, 0, w, h)
-                draw.SimpleText("+ SAVE CURRENT AS PRESET", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                -- dashed outline: a slot waiting to be filled
+                s.hk = LerpFT(0.2, s.hk or 0, s:IsHovered() and 1 or 0)
+                surface.SetDrawColor(255, 255, 255, 8 + 16 * s.hk)
+                surface.DrawRect(0, 0, w, h)
+                surface.SetDrawColor(255, 255, 255, 45 + 90 * s.hk)
+                local dash, gap = MenuUnit(8), MenuUnit(5)
+                for x = 0, w - 1, dash + gap do
+                    local len = math.min(dash, w - x)
+                    surface.DrawRect(x, 0, len, 1)
+                    surface.DrawRect(x, h - 1, len, 1)
+                end
+                for y = 0, h - 1, dash + gap do
+                    local len = math.min(dash, h - y)
+                    surface.DrawRect(0, y, 1, len)
+                    surface.DrawRect(w - 1, y, 1, len)
+                end
+                local v = Lerp(s.hk, 170, 250)
+                draw.SimpleText("+ SAVE CURRENT AS PRESET", TRAITOR_MENU_FONT, w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
             end
             btnCreate.DoClick = function()
                 Derma_StringRequest("New Preset", "Enter a name for the new preset:", "Custom Preset " .. (#userPresets + 1), function(text)
@@ -1117,36 +1232,33 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
             for i, preset in ipairs(userPresets) do
                 local presetData, presetIndex = preset, i
-                local pnl = vgui.Create("DPanel", presetsScroll)
-                pnl:Dock(TOP)
-                pnl:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
-                pnl:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(2))
-                pnl.Paint = function(s, w, h)
-                    local inUse = PresetInUse(presetData)
-                    draw.RoundedBox(0, 0, 0, w, h, inUse and Color(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 225) or Color(0, 0, 0, 190))
-                    surface.SetDrawColor(255, inUse and 120 or 255, inUse and 120 or 255, inUse and 160 or 60)
-                    surface.DrawOutlinedRect(0, 0, w, h)
-                end
+                -- the whole row loads it; the x on the right deletes it
+                local row = vgui.Create("DButton", presetsScroll)
+                row:Dock(TOP)
+                row:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT + 4))
+                row:DockMargin(MenuUnit(15), 0, MenuUnit(15), MenuUnit(3))
+                row:SetText("")
+                row.rightPad = MenuUnit(42)
+                row.Paint = function(s, w, h) PaintPresetRow(s, w, h, presetData, tostring(presetData.name or "?")) end
+                row.DoClick = function() ApplyPreset(presetData) end
 
-                local lblName = vgui.Create("DLabel", pnl)
-                lblName:Dock(LEFT)
-                lblName:DockMargin(MenuUnit(5), 0, 0, 0)
-                lblName:SetText(presetData.name)
-                lblName:SetFont(TRAITOR_MENU_FONT)
-                lblName:SetTextColor(Color(255, 255, 255))
-                lblName:SizeToContentsX()
-
-                local btnDelete = vgui.Create("DButton", pnl)
+                local btnDelete = vgui.Create("DButton", row)
                 btnDelete:Dock(RIGHT)
-                btnDelete:SetWide(MenuUnit(30))
-                btnDelete:SetText("X")
-                btnDelete:SetFont(TRAITOR_MENU_FONT)
-                btnDelete:SetTextColor(Color(160, 160, 160))
+                btnDelete:SetWide(MenuUnit(32))
+                btnDelete:SetText("")
                 btnDelete.Paint = function(s, w, h)
-                    if s:IsHovered() then
-                        draw.RoundedBox(0, 0, 0, w, h, Color(255, 255, 255, 30))
+                    local hot = s:IsHovered()
+                    if hot then
+                        surface.SetDrawColor(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 160)
+                        surface.DrawRect(0, 0, w, h)
                     end
-                    draw.SimpleText("X", TRAITOR_MENU_FONT, w / 2, h / 2, s:IsHovered() and Color(255, 255, 255) or Color(160, 160, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                    -- a drawn x, so it stays crisp at any size
+                    local c, r = w / 2, math.floor(MenuUnit(6))
+                    surface.SetDrawColor(hot and 255 or 140, hot and 255 or 140, hot and 255 or 140, 255)
+                    for i = -r, r do
+                        surface.DrawRect(c + i, h / 2 + i, 2, 1)
+                        surface.DrawRect(c + i, h / 2 - i, 2, 1)
+                    end
                 end
                 btnDelete.DoClick = function()
                     table.remove(userPresets, presetIndex)
@@ -1154,21 +1266,6 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                     RefreshPresetsUI()
                     surface.PlaySound(SOUND_MENU_SELECT)
                 end
-
-                local btnLoad = vgui.Create("DButton", pnl)
-                btnLoad:Dock(RIGHT)
-                btnLoad:SetText("LOAD")
-                btnLoad:SetFont(TRAITOR_MENU_FONT)
-                btnLoad:SetTextColor(Color(235, 235, 235))
-                btnLoad:SizeToContentsX()
-                btnLoad:SetWide(btnLoad:GetWide() + MenuUnit(10))
-                btnLoad.Paint = function(s, w, h)
-                    if s:IsHovered() then
-                        draw.RoundedBox(0, 0, 0, w, h, Color(255, 255, 255, 30))
-                    end
-                    draw.SimpleText("LOAD", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                end
-                btnLoad.DoClick = function() ApplyPreset(presetData) end
             end
         end
 
@@ -1277,10 +1374,16 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     search:SetUpdateOnType(true)
     search:SetDrawLanguageID(false)
     search.Paint = function(s, w, h)
-        surface.SetDrawColor(0, 0, 0, 130)
+        s.fk = LerpFT(0.2, s.fk or 0, s:HasFocus() and 1 or 0)
+        surface.SetDrawColor(0, 0, 0, 110 + 40 * s.fk)
         surface.DrawRect(0, 0, w, h)
-        surface.SetDrawColor(255, 255, 255, s:HasFocus() and 80 or 30)
-        surface.DrawOutlinedRect(0, 0, w, h, 1)
+        -- underline, brightening from the middle out while typing
+        surface.SetDrawColor(255, 255, 255, 40)
+        surface.DrawRect(0, h - 1, w, 1)
+        if s.fk > 0.005 then
+            surface.SetDrawColor(240, 240, 240, 230)
+            surface.DrawRect(w / 2 - w * s.fk / 2, h - 2, w * s.fk, 2)
+        end
         if s:GetText() == "" and not s:HasFocus() then
             draw.SimpleText("search...", TRAITOR_MENU_FONT, MenuUnit(8), h / 2, Color(100, 100, 100), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
@@ -1313,16 +1416,21 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local b = vgui.Create("DButton", header)
         b:SetText("")
         b.mode, b.label = f[1], f[2]
+        -- underline tabs: the active one is bright with a line grown under it
         b.Paint = function(s, w, h)
             local on = filter.mode == s.mode
-            s.hk = LerpFT(0.2, s.hk or 0, (on or s:IsHovered()) and 1 or 0)
-            surface.SetDrawColor(235, 235, 235, on and 220 or 18 + 30 * s.hk)
-            surface.DrawRect(0, 0, w, h)
-            if not on then
-                surface.SetDrawColor(255, 255, 255, 40)
-                surface.DrawOutlinedRect(0, 0, w, h, 1)
+            s.hk = LerpFT(0.2, s.hk or 0, s:IsHovered() and 1 or 0)
+            s.ok = LerpFT(0.2, s.ok or 0, on and 1 or 0)
+            local v = Lerp(math.max(s.ok, s.hk * 0.55), 125, 248)
+            draw.SimpleText(s.label, TRAITOR_MENU_FONT, w / 2, h / 2 - 1, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            surface.SetDrawColor(255, 255, 255, 25 + 30 * s.hk)
+            surface.DrawRect(0, h - 1, w, 1)
+            if s.ok > 0.005 then
+                local r, g, bb = Tint(240, 240, 240)
+                surface.SetDrawColor(r, g, bb, 240)
+                local lw = w * s.ok
+                surface.DrawRect(w / 2 - lw / 2, h - 2, lw, 2)
             end
-            draw.SimpleText(s.label, TRAITOR_MENU_FONT, w / 2, h / 2, on and Color(15, 15, 15) or Color(200, 200, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
         b.DoClick = function(s)
             if filter.mode == s.mode then return end
@@ -1337,10 +1445,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local x = 0
         surface.SetFont(TRAITOR_MENU_FONT)
         for _, b in ipairs(chips) do
-            local bw = surface.GetTextSize(b.label) + MenuUnit(22)
+            local bw = surface.GetTextSize(b.label) + MenuUnit(26)
             b:SetPos(x, y)
             b:SetSize(bw, ch)
-            x = x + bw + MenuUnit(6)
+            x = x + bw + MenuUnit(2)
         end
         local sw2 = math.min(MenuUnit(260), math.max(w - x - MenuUnit(12), MenuUnit(80)))
         search:SetPos(w - sw2, y)
@@ -1581,6 +1689,57 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     iconPanel:SetTall(MenuUnit(260))
     iconPanel:DockMargin(MenuUnit(10), MenuUnit(10), MenuUnit(10), 0)
 
+    -- the hovered item's numbers (calibre, capacity, protection, weight...)
+    -- as a row of cells under the model; hidden when there are none
+    local factsPanel = vgui.Create("DPanel", previewPanel)
+    factsPanel:Dock(TOP)
+    factsPanel:DockMargin(MenuUnit(14), MenuUnit(8), MenuUnit(14), 0)
+    factsPanel:SetTall(0)
+    factsPanel.Paint = function(s, w, h)
+        local facts = hover.facts
+        if not facts or #facts == 0 or h < 4 then return end
+        local n = math.min(#facts, 4)
+        local gap = MenuUnit(6)
+        local cw = (w - gap * (n - 1)) / n
+        local born = s.bornAt and math.Clamp((RealTime() - s.bornAt) / 0.3, 0, 1) or 1
+        for i = 1, n do
+            local f = facts[i]
+            local k = math.Clamp(born * n - (i - 1) * 0.6, 0, 1)
+            local x = (i - 1) * (cw + gap)
+            surface.SetDrawColor(255, 255, 255, 10 * k)
+            surface.DrawRect(x, 0, cw, h)
+            surface.SetDrawColor(255, 255, 255, 120 * k)
+            surface.DrawRect(x, 0, MenuUnit(10), 1)
+            draw.SimpleText(string.upper(tostring(f[1] or "")), "ZCity_Traitor_Small", x + MenuUnit(8), MenuUnit(6), Color(125, 125, 125, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText(tostring(f[2] or ""), TRAITOR_MENU_FONT, x + MenuUnit(8), h - MenuUnit(6), Color(230, 230, 230, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+        end
+    end
+
+    local function ArmorFacts(id)
+        local key = string.sub(id, #"ent_armor_" + 1)
+        for _, group in pairs(hg.armor or {}) do
+            local data = istable(group) and group[key]
+            if istable(data) then
+                local out = {}
+                local prot = tonumber(data.protection)
+                if prot and prot > 0 then
+                    local rating = prot >= 22 and "IV" or prot >= 16 and "III+" or prot >= 12 and "III" or prot >= 8 and "IIIA" or prot >= 4 and "II" or nil
+                    out[#out + 1] = { "Protection", rating and (rating .. " (" .. prot .. ")") or tostring(prot) }
+                end
+                local mass = tonumber(data.mass)
+                if mass and mass > 0 then out[#out + 1] = { "Weight", mass .. " kg" } end
+                return out
+            end
+        end
+    end
+
+    local function SetFacts(facts)
+        hover.facts = facts
+        local has = facts and #facts > 0
+        factsPanel:SetTall(has and MenuUnit(54) or 0)
+        factsPanel.bornAt = has and RealTime() or nil
+    end
+
     -- turning 3D model of the weapon; the flat icon is only a fallback for
     -- things with no model (attachments etc.)
     local previewModel = vgui.Create("DModelPanel", iconPanel)
@@ -1739,6 +1898,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
         if isSkill then
             local info = config.skillsets[id]
+            SetFacts(nil)
             if info then
                 hover.id, hover.info, hover.skill = id, info, true
                 lblPreviewName:SetText(string.upper(info.name or id))
@@ -1757,6 +1917,16 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
         local desc = info.desc or "No description available."
         local swep = weapons.GetStored(id)
+
+        -- facts: weapon numbers (shared with the floor callout), or armour stats
+        local facts
+        if swep and hg.WeaponFacts then
+            local ok, res = pcall(hg.WeaponFacts, id)
+            if ok and istable(res) then facts = res end
+        elseif IsArmorItem(id) then
+            facts = ArmorFacts(id)
+        end
+        SetFacts(facts)
         if swep then
             if isstring(swep.Instructions) and swep.Instructions ~= "" then
                 desc = swep.Instructions
@@ -1808,6 +1978,144 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         return "NEED " .. FormatMoney(price), Color(110, 110, 110)
     end
     AccessStateFn = GetAccessState
+
+    -- row icons: the weapon's select icon (or the armour / attachment icon),
+    -- looked up once per id
+    local iconCache = {}
+    local function ItemIcon(id)
+        local c = iconCache[id]
+        if c ~= nil then return c or nil end
+        local mat
+        local swep = weapons.GetStored(id)
+        if swep then
+            local ic = swep.WepSelectIcon2 or swep.WepSelectIcon
+            if isstring(ic) and ic ~= "" then mat = Material(ic)
+            elseif type(ic) == "IMaterial" then mat = ic end
+            if not mat and isstring(swep.IconOverride) and swep.IconOverride ~= "" then mat = Material(swep.IconOverride) end
+        else
+            local stored = scripted_ents.GetStored(id)
+            local t = stored and stored.t
+            if t and isstring(t.IconOverride) and t.IconOverride ~= "" then mat = Material(t.IconOverride) end
+            local info = config.items[id] or config.addons[id]
+            if not mat and info then
+                if info.attachment and hg.attachmentsIcons and hg.attachmentsIcons[info.attachment] then
+                    mat = Material(hg.attachmentsIcons[info.attachment])
+                elseif isstring(info.icon) and info.icon ~= "" then
+                    mat = Material(info.icon)
+                end
+            end
+        end
+        if mat and mat:IsError() then mat = nil end
+        iconCache[id] = mat or false
+        return mat
+    end
+
+    -- what the pill on the right of a row says, and how it looks
+    local function RowStatus(id, info, isSelected, isDisabled)
+        if isSelected then return "EQUIPPED", "eq" end
+        if IsUnlockedItem(id, info) then
+            if isDisabled then return "CONFLICT", "off" end
+            return "OWNED", "own"
+        end
+        local ply = LocalPlayer()
+        local req = tonumber(info.requiredLevel) or 1
+        if (IsValid(ply) and ply:GetXPLevel() or 1) < req then return "LVL " .. req, "lvl" end
+        local price = GetItemPrice(info)
+        if (IsValid(ply) and ply:GetFracture() or 0) >= price then return FormatMoney(price), "buy" end
+        return FormatMoney(price), "need"
+    end
+
+    local SMALL = "ZCity_Traitor_Small"
+
+    -- the inside of a row: tick box, icon, name; points badge and status
+    -- pill on the right. opt: indent, noIcon, prefix
+    local function DrawRowItem(s, w, h, fg, name, id, info, isSelected, isDisabled, opt)
+        opt = opt or {}
+        local x = MenuUnit(14) + (opt.indent or 0)
+        local cy = math.floor(h / 2)
+
+        -- tick box
+        local bs = MenuUnit(13)
+        local by = cy - math.floor(bs / 2)
+        surface.SetDrawColor(255, 255, 255, isSelected and 235 or (isDisabled and 25 or 55))
+        surface.DrawOutlinedRect(x, by, bs, bs, 1)
+        if isSelected then surface.DrawRect(x + 3, by + 3, bs - 6, bs - 6) end
+        x = x + bs + MenuUnit(12)
+
+        -- icon (space kept even without one, so names line up)
+        if not opt.noIcon then
+            local iw, ih = MenuUnit(58), h - MenuUnit(10)
+            local mat = ItemIcon(id)
+            if mat then
+                local mw, mh = math.max(mat:Width(), 1), math.max(mat:Height(), 1)
+                local sc = math.min(iw / mw, ih / mh)
+                local dw, dh = mw * sc, mh * sc
+                surface.SetMaterial(mat)
+                surface.SetDrawColor(255, 255, 255, isDisabled and 70 or (isSelected and 255 or 200))
+                surface.DrawTexturedRect(x + (iw - dw) / 2, cy - dh / 2, dw, dh)
+            end
+            x = x + iw + MenuUnit(12)
+        end
+
+        draw.SimpleText((opt.prefix or "") .. name, TRAITOR_MENU_FONT, x, cy, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+
+        -- points badge, fixed width so the column lines up
+        local rx = w - MenuUnit(10)
+        local bw, bh = MenuUnit(62), MenuUnit(24)
+        local cost = tonumber(info.cost) or 0
+        surface.SetDrawColor(255, 255, 255, 10)
+        surface.DrawRect(rx - bw, cy - bh / 2, bw, bh)
+        draw.SimpleText(cost .. " PTS", SMALL, rx - bw / 2, cy, cost > 0 and Color(200, 200, 200) or Color(120, 120, 120), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        rx = rx - bw - MenuUnit(8)
+
+        -- status pill
+        local text, kind = RowStatus(id, info, isSelected, isDisabled)
+        surface.SetFont(SMALL)
+        local tw = surface.GetTextSize(text)
+        local pw = tw + MenuUnit(18)
+        local px, py = rx - pw, cy - bh / 2
+        if kind == "eq" then
+            local r, g, b = Tint(240, 240, 240)
+            if presetRedActive then r, g, b = PRESET_RED.r + 40, PRESET_RED.g + 30, PRESET_RED.b + 30 end
+            surface.SetDrawColor(r, g, b, 240)
+            surface.DrawRect(px, py, pw, bh)
+            draw.SimpleText(text, SMALL, px + pw / 2, cy, presetRedActive and Color(255, 255, 255) or Color(15, 15, 15), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        else
+            local oc, tc = 50, Color(190, 190, 190)
+            if kind == "buy" then oc, tc = 150, Color(245, 245, 245)
+            elseif kind == "lvl" then oc, tc = 30, Color(115, 115, 115)
+            elseif kind == "need" then oc, tc = 35, Color(165, 95, 95)
+            elseif kind == "off" then oc, tc = 25, Color(110, 110, 110) end
+            surface.SetDrawColor(255, 255, 255, oc)
+            surface.DrawOutlinedRect(px, py, pw, bh, 1)
+            if kind == "lvl" then
+                -- tiny padlock before the level
+                local lx, ly = px - MenuUnit(14), cy - MenuUnit(2)
+                surface.SetDrawColor(120, 120, 120, 255)
+                surface.DrawRect(lx, ly, MenuUnit(9), MenuUnit(7))
+                surface.DrawOutlinedRect(lx + MenuUnit(2), ly - MenuUnit(5), MenuUnit(5), MenuUnit(6), 1)
+            end
+            draw.SimpleText(text, SMALL, px + pw / 2, cy, tc, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            -- buyable: say how, on hover
+            if kind == "buy" and (s.hovK or 0) > 0.05 and not s.holdStart then
+                draw.SimpleText("HOLD TO BUY", SMALL, px - MenuUnit(10), cy, Color(160, 160, 160, 255 * s.hovK), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            end
+        end
+    end
+
+    -- rows fade in one after another the first time the list is built
+    local listBuilt = false
+    local function Born(btn, idx)
+        if listBuilt then return end
+        btn:SetAlpha(0)
+        btn.bornAt = RealTime() + 0.2 + idx * 0.025
+        btn.Think = function(s)
+            if not s.bornAt then return end
+            local k = math.Clamp((RealTime() - s.bornAt) / 0.25, 0, 1)
+            s:SetAlpha(255 * k)
+            if k >= 1 then s.bornAt = nil end
+        end
+    end
 
     local function CloseEarlyUnlock()
         if IsValid(earlyUnlockFrame) then
@@ -2044,12 +2352,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                     local isSelected = state.loadout.skillset == skillId
                     local rnd = state.loadout.random and IsUnlockedItem(skillId, skillInfo) or nil
                     if state.loadout.random then rnd = rnd or false isSelected = false end
-                    local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
-                    draw.SimpleText(skillInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                    local accessText, accessColor = GetAccessState(skillId, skillInfo, isSelected)
-                    if dark then accessColor = Color(60, 60, 60) end
-                    draw.SimpleText(skillInfo.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                    local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
+                    DrawRowItem(s, w, h, fg, skillInfo.name, skillId, skillInfo, isSelected, false, { noIcon = true })
                 end
+                Born(btn, shownRows)
                 HoldBuy(btn, skillId, skillInfo)
                 btn.OnCursorEntered = function()
                     UpdatePreview(skillId, true)
@@ -2086,13 +2392,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
                 local rnd
                 if state.loadout.random then rnd, isSelected, isDisabled = isUnlocked, false, false end
-                local fg, dark = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd)
-                draw.SimpleText(info.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                local accessText, accessColor = GetAccessState(id, info, isSelected)
-                if dark then accessColor = Color(60, 60, 60) end
-                if isDisabled then accessColor = Color(90, 90, 90) end
-                draw.SimpleText(info.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                local fg = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd)
+                DrawRowItem(s, w, h, fg, info.name, id, info, isSelected, isDisabled)
             end
+            Born(btn, shownRows)
             HoldBuy(btn, id, info)
             btn.OnCursorEntered = function()
                 UpdatePreview(id, false)
@@ -2142,12 +2445,14 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                             local isSelected = table.HasValue(state.loadout.weapons, addonKey)
                             local rnd
                             if state.loadout.random then rnd, isSelected = IsUnlockedItem(addonKey, addonInfo), false end
-                            local fg, dark = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
-                            draw.SimpleText("-  " .. addonInfo.name, TRAITOR_MENU_FONT, MenuUnit(16), h / 2, fg, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                            local accessText, accessColor = GetAccessState(addonKey, addonInfo, isSelected)
-                            if dark then accessColor = Color(60, 60, 60) end
-                            draw.SimpleText(addonInfo.cost .. " PTS   " .. accessText, TRAITOR_MENU_FONT, w - MenuUnit(12), h / 2, accessColor, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                            local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
+                            -- attachments hang off their gun: a short elbow line on the left
+                            surface.SetDrawColor(255, 255, 255, 45)
+                            surface.DrawRect(MenuUnit(10), 0, 1, math.floor(h / 2))
+                            surface.DrawRect(MenuUnit(10), math.floor(h / 2), MenuUnit(8), 1)
+                            DrawRowItem(s, w, h, fg, addonInfo.name, addonKey, addonInfo, isSelected, false, { indent = MenuUnit(10) })
                         end
+                        Born(addonBtn, shownRows)
                         HoldBuy(addonBtn, addonKey, addonInfo)
                         addonBtn.OnCursorEntered = function()
                             UpdatePreview(addonKey, false)
@@ -2211,6 +2516,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
 
     UpdateUI()
+    listBuilt = true -- later rebuilds (equip, filter, purchase) appear at once
 
     local unlockHook = "ZCity_TraitorLoadout_" .. roleId
     hook.Add("HG_XPUnlocksUpdated", unlockHook, function()
@@ -2279,7 +2585,7 @@ function hg.DrawLoadoutMenu(parentPanel)
     -- jagged crack between the halves (fixed shape per open)
     local crack = {}
     do
-        local y, x = topY - LUnit(40), w / 2
+        local y, x = topY - LUnit(12), w / 2 -- starts under the level line
         crack[1] = { x, y }
         while y < botY + LUnit(40) do
             y = y + LUnit(math.random(26, 60))
@@ -2297,6 +2603,42 @@ function hg.DrawLoadoutMenu(parentPanel)
 
     local halves = {}
 
+    -- the light under a hovered half: one smooth gradient (no bands) whose inner
+    -- edge follows the crack exactly and which runs down off the bottom of the
+    -- screen, so it has no hard edges anywhere
+    local gradD = Material("vgui/gradient-d") -- opaque at the bottom
+    local glowPts = {}
+    for _, p in ipairs(crack) do glowPts[#glowPts + 1] = p end
+    glowPts[#glowPts + 1] = { crack[#crack][1], h }
+    local glowTop, glowBot = crack[1][2], h
+    local quad = { {}, {}, {}, {} }
+    local function V(y) return math.Clamp((y - glowTop) / (glowBot - glowTop), 0, 1) end
+    local function DrawGlow(side, alpha)
+        if alpha < 0.5 then return end
+        surface.SetMaterial(gradD)
+        -- a festive theme turns this light gold, as it did the old flat bands
+        local r, g, b = 255, 255, 255
+        if hg.FracThemeTint then r, g, b = hg.FracThemeTint(255, 255, 255, 22) end
+        surface.SetDrawColor(r, g, b, alpha)
+        for j = 1, #glowPts - 1 do
+            local p, q = glowPts[j], glowPts[j + 1]
+            local vp, vq = V(p[2]), V(q[2])
+            -- clockwise on screen: top-left, top-right, bottom-right, bottom-left
+            if side == 1 then
+                quad[1].x, quad[1].y, quad[1].u, quad[1].v = 0, p[2], 0, vp
+                quad[2].x, quad[2].y, quad[2].u, quad[2].v = p[1], p[2], 1, vp
+                quad[3].x, quad[3].y, quad[3].u, quad[3].v = q[1], q[2], 1, vq
+                quad[4].x, quad[4].y, quad[4].u, quad[4].v = 0, q[2], 0, vq
+            else
+                quad[1].x, quad[1].y, quad[1].u, quad[1].v = p[1], p[2], 0, vp
+                quad[2].x, quad[2].y, quad[2].u, quad[2].v = w, p[2], 1, vp
+                quad[3].x, quad[3].y, quad[3].u, quad[3].v = w, q[2], 1, vq
+                quad[4].x, quad[4].y, quad[4].u, quad[4].v = q[1], q[2], 0, vq
+            end
+            surface.DrawPoly(quad)
+        end
+    end
+
     parentPanel:SetAlpha(0)
     parentPanel.Paint = function(self, pw, ph)
         if not onBackground then
@@ -2307,8 +2649,31 @@ function hg.DrawLoadoutMenu(parentPanel)
         local now = RealTime()
         local a = math.Clamp((now - openT) / 0.4, 0, 1)
 
+        for i = 1, 2 do
+            local half = halves[i]
+            if IsValid(half) then DrawGlow(i, 22 * (half.hov or 0) * (half:GetAlpha() / 255)) end
+        end
+
         draw.SimpleText(ScrText(head.title), "FracLO_Body", pw / 2, LUnit(78), Color(235, 235, 235, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         draw.SimpleText(ScrText(head.sub), "FracLO_Small", pw / 2, LUnit(116), Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+        -- your level, rank and progress to the next level
+        do
+            local lvl, frac, rem, need, rank = LevelInfo()
+            local k = math.ease.OutCubic(math.Clamp((now - openT - 0.3) / 0.8, 0, 1))
+            local line = "LEVEL " .. lvl .. (rank and ("   ·   " .. string.upper(rank)) or "")
+            draw.SimpleText(line, "FracLO_Small", pw / 2, LUnit(144), Color(215, 215, 215, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            local bw, by = LUnit(280), LUnit(160)
+            surface.SetDrawColor(255, 255, 255, 30 * a)
+            surface.DrawRect(pw / 2 - bw / 2, by, bw, 2)
+            surface.SetDrawColor(240, 240, 240, 220 * a)
+            surface.DrawRect(pw / 2 - bw / 2, by, bw * frac * k, 2)
+            if need > 0 then
+                draw.SimpleText(rem .. " / " .. need .. " XP", "ZCity_Traitor_Small", pw / 2 + bw / 2 + LUnit(10), by + 1, Color(110, 110, 110, 255 * a * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            else
+                draw.SimpleText("MAX", "ZCity_Traitor_Small", pw / 2 + bw / 2 + LUnit(10), by + 1, Color(110, 110, 110, 255 * a * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            end
+        end
 
         -- crack draws itself downwards on open
         local prog = math.Clamp((now - openT - 0.1) / 0.6, 0, 1)
@@ -2382,15 +2747,8 @@ function hg.DrawLoadoutMenu(parentPanel)
             local rise = (1 - math.Clamp((RealTime() - openT - delay) / 0.6, 0, 1)) ^ 3 * LUnit(40)
             local cx, cy = cw / 2, ch * 0.46 + rise - k * LUnit(14)
 
-            -- soft light rising from the bottom of the hovered half
-            if k > 0.01 then
-                local bands = 24
-                for b = 0, bands - 1 do
-                    local f = b / bands
-                    surface.SetDrawColor(255, 255, 255, 16 * k * (1 - f))
-                    surface.DrawRect(0, ch - (b + 1) * ch / bands, cw, math.ceil(ch / bands))
-                end
-            end
+            -- (the light under the hovered half is drawn by parentPanel.Paint,
+            -- following the crack)
 
             local v = Lerp(d, 238, 90)
             local sub = Lerp(d, 140, 60)
@@ -2464,17 +2822,21 @@ function hg.OpenLoadoutMenu(opts)
         host.FracBackground = true
     end
     host.OnMousePressed = nil -- no glass cracking on click here
+    host.GradD = Material("vgui/gradient-d") -- opaque at the bottom
     host.Paint = function(self, w, h)
         -- its own look: near-black with a faint glow from below, plus the drifting
         -- dust and ink (no settings-menu scratch lines)
         surface.SetDrawColor(4, 4, 4, 255)
         surface.DrawRect(0, 0, w, h)
-        local bands = 60
-        for b = 0, bands - 1 do
-            local f = b / bands
-            surface.SetDrawColor(40, 40, 40, 255 * (1 - f) ^ 2.2)
-            surface.DrawRect(0, h - (b + 1) * h / bands * 0.6, w, math.ceil(h / bands * 0.6))
-        end
+        -- faint glow from below: two smooth gradients stacked so it falls off
+        -- like a curve, with no visible steps
+        local gr, gg, gb = 40, 40, 40
+        if hg.FracThemeTint then gr, gg, gb = hg.FracThemeTint(40, 40, 40, 255) end
+        surface.SetMaterial(self.GradD)
+        surface.SetDrawColor(gr, gg, gb, 150)
+        surface.DrawTexturedRect(0, h * 0.4, w, h * 0.6)
+        surface.SetDrawColor(gr, gg, gb, 105)
+        surface.DrawTexturedRect(0, h * 0.72, w, h * 0.28)
         local now = RealTime()
         if self.DrawSpecks and self.Decor then self:DrawSpecks(w, h, now) end
         if self.DrawInk and self.Decor then self:DrawInk(now, now - (self.OpenTime or now)) end

@@ -455,29 +455,10 @@ local function DrawWorldModel(self, force)
 		self.worldModel:SetupBones()
 		self.worldModel:DrawModel()
 
-		-- Three quick white flashes at the start of the inspect animation.
-		local flashStart = self.hgInspectFlashStart
-		local hasInspectAnim = (#(self.InspectAnimWepAng or {}) > 1)
-			or (#(self.InspectAnimLH or {}) > 1) or (#(self.InspectAnimRH or {}) > 1)
-			or (#(self.InspectAnimLHAng or {}) > 1) or (#(self.InspectAnimRHAng or {}) > 1)
-		if flashStart and hasInspectAnim then
-			local FLASH_TIME = 0.6
-			local t = CurTime() - flashStart
-			if t >= 0 and t < FLASH_TIME then
-				local pulse = math.abs(math.sin(t / FLASH_TIME * math.pi * 3))
-				if pulse > 0.02 then
-					local oldMat = self.worldModel:GetMaterial()
-					self.worldModel:SetMaterial("models/debug/debugwhite")
-					render.SuppressEngineLighting(true)
-					render.SetBlend(math.Clamp(pulse, 0, 1) * 0.9)
-					render.OverrideDepthEnable(true, false)
-					self.worldModel:DrawModel()
-					render.OverrideDepthEnable(false)
-					render.SetBlend(1)
-					render.SuppressEngineLighting(false)
-					self.worldModel:SetMaterial(oldMat or "")
-				end
-			end
+		-- white / black flash when an inspect starts (local only; set by
+		-- hg_weapon_inspect_hud.lua)
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then
+			hg.InspectFlashOverlay(self, self.worldModel)
 		end
 		
 		if self.GetDebug and LocalPlayer():IsSuperAdmin() and self:ShouldUseFakeModel() and IsValid(self:GetWM()) then

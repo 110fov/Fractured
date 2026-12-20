@@ -432,7 +432,11 @@ local VirtualItems = {
         if !att then return end
 
         ply.inventory.Attachments = ply.inventory.Attachments or {}
-        ply.inventory.Attachments[#ply.inventory.Attachments + 1] = att
+        -- first free slot: the list has holes (entries are set to nil), and
+        -- #t + 1 can land on an index that is still in use
+        local free = 1
+        while ply.inventory.Attachments[free] ~= nil do free = free + 1 end
+        ply.inventory.Attachments[free] = att
         Attachments[index] = nil
     end
 
@@ -454,20 +458,80 @@ local VirtualItems = {
     end
     hg.IsCuffedLootable = IsCuffed
 
+    --\\ fractured loot screen: the body / box reacts and the looter's arms move
+        -- the thing that physically moves: a player's fake ragdoll, the
+        -- ragdoll itself, a standing (cuffed) player or a prop / box
+        local function LootBody(ent)
+            if ent:IsPlayer() and IsValid(ent.FakeRagdoll) then return ent.FakeRagdoll end
+            return ent
+        end
+
+        -- a small jolt, like something being pulled out of / pushed into a pocket
+        function hg.LootShake(ent, ply, strength)
+            local body = IsValid(ent) and LootBody(ent)
+            if !IsValid(body) then return end
+            strength = strength or 1
+
+            if body:IsPlayer() then
+                body:ViewPunch(Angle(math.Rand(-2, 2), math.Rand(-3, 3), math.Rand(-2, 2)) * strength)
+                local dir = IsValid(ply) and (ply:GetPos() - body:GetPos()):GetNormalized() or VectorRand()
+                dir.z = 0
+                body:SetVelocity(dir * 35 * strength + VectorRand() * 10)
+                return
+            end
+
+            local toward = IsValid(ply) and (ply:WorldSpaceCenter() - body:WorldSpaceCenter()):GetNormalized() or vector_origin
+            if body:IsRagdoll() then
+                for _, name in ipairs({ "ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Pelvis" }) do
+                    local bone = body:LookupBone(name)
+                    local phys = bone and body:GetPhysicsObjectNum(body:TranslateBoneToPhysBone(bone))
+                    if IsValid(phys) then
+                        local push = (VectorRand() * 0.7 + toward * 0.5 + vector_up * 0.3) * phys:GetMass() * 90 * strength
+                        phys:ApplyForceCenter(push)
+                        phys:Wake()
+                    end
+                end
+            else
+                local phys = body:GetPhysicsObject()
+                if IsValid(phys) and phys:IsMoveable() then
+                    phys:ApplyForceCenter((VectorRand() * 0.6 + vector_up * 0.5) * math.min(phys:GetMass(), 80) * 30 * strength)
+                    phys:Wake()
+                end
+            end
+        end
+
+        -- everyone sees the looter's hand go in and come out (cl_frac_loot_menu.lua)
+        local function LootPulse(ply, dir)
+            ply:SetNWFloat("FracLootPulse", CurTime())
+            ply:SetNWInt("FracLootPulseDir", dir)
+        end
+
+        local function SetLooting(ply, ent)
+            ply.fracLootEnt = IsValid(ent) and ent or nil
+            ply:SetNWEntity("FracLootEnt", IsValid(ent) and ent or NULL)
+        end
+        hg.SetLooting = SetLooting
+    --//
+
+    local function CanReach(ply, ent)
+        if !IsValid(ent) then return false end
+        if !ply:Alive() or (ply.organism and ply.organism.otrub) then return false end
+        if ent == ply then return false end
+        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) and !IsCuffed(ent) then return false end
+        if ent:GetPos():Distance(ply:GetPos()) > 125 then return false end
+        return true
+    end
+
     net.Receive("ply_take_item", function(len, ply)
         if (ply.cooldown_takeitem or 0) > CurTime() then return end
-        ply.cooldown_takeitem = CurTime() + 0.5
+        ply.cooldown_takeitem = CurTime() + 0.2
 
         local tab = net.ReadString()
         local key = net.ReadString()
         local ent = net.ReadEntity()
 
         local Take = TakeItem[tab]
-        if !Take or !IsValid(ent) then return end
-        if !ply:Alive() or (ply.organism and ply.organism.otrub) then return end
-        if ent == ply then return end
-        if ent:IsPlayer() and !IsValid(ent.FakeRagdoll) and !IsCuffed(ent) then return end
-        if ent:GetPos():Distance(ply:GetPos()) > 125 then return end
+        if !Take or !CanReach(ply, ent) then return end
 
         Take(ply, ent, key)
 
@@ -475,6 +539,139 @@ local VirtualItems = {
         ent:SetNetVar("Inventory", ent.inventory)
         ply:SyncArmor()
         ent:SyncArmor()
+
+        hg.LootShake(ent, ply, 1)
+        LootPulse(ply, 1)
+    end)
+--//
+
+--\\ Put item (fractured loot screen): from your inventory into the body / box
+    -- (ply, ent, key) -> true when something moved
+    local PutItem = {}
+
+    PutItem["Weapons"] = function(ply, ent, class)
+        if BlackList[class] then return end
+        ply.inventory = ply.inventory or {}
+        ply.inventory.Weapons = ply.inventory.Weapons or {}
+        ent.inventory = ent.inventory or {}
+        ent.inventory.Weapons = ent.inventory.Weapons or {}
+        local Weapons = ent.inventory.Weapons
+
+        -- inventories are keyed by class: one of each
+        if Weapons[class] then return end
+
+        -- virtual items (sling, flashlight...) are just a flag
+        if VirtualItems[class] then
+            if !ply.inventory.Weapons[class] then return end
+            if ent:IsPlayer() then return end -- players rebuild these from what they wear
+            ply.inventory.Weapons[class] = nil
+            Weapons[class] = true
+            return true
+        end
+
+        local wep = ply:GetWeapon(class)
+        if !IsValid(wep) or wep.NoDrop or wep.bigNoDrop then return end
+
+        if ply:GetActiveWeapon() == wep then
+            ply:SelectWeapon("weapon_hands_sh")
+        end
+
+        if ent:IsPlayer() then
+            -- into a (fake / cuffed) player's pockets: they really have it
+            if ent:HasWeapon(class) then return end
+            ply:DropWeapon(wep)
+            if !IsValid(wep) then return end
+            wep.DontEquipInstantly = true
+            ent:PickupWeapon(wep)
+            if wep:GetOwner() ~= ent then
+                -- they can't carry it (class rules etc.): it goes back to you
+                ply:PickupWeapon(wep)
+                hg.RenewInv(ply)
+                return
+            end
+            hg.RenewInv(ent)
+        else
+            -- a body or box keeps the weapon's state; it is made again when taken
+            Weapons[class] = wep.GetInfo and wep:GetInfo() or true
+            ply:StripWeapon(class)
+        end
+
+        hg.RenewInv(ply)
+        return true
+    end
+
+    PutItem["Ammo"] = function(ply, ent, ammoID)
+        ammoID = tonumber(ammoID)
+        if !ammoID then return end
+        local count = ply:GetAmmoCount(ammoID)
+        if count <= 0 then return end
+
+        if ent:IsPlayer() then
+            ent:GiveAmmo(count, game.GetAmmoName(ammoID), true)
+        else
+            ent.inventory = ent.inventory or {}
+            ent.inventory.Ammo = ent.inventory.Ammo or {}
+            ent.inventory.Ammo[ammoID] = (ent.inventory.Ammo[ammoID] or 0) + count
+        end
+        ply:SetAmmo(0, ammoID)
+        return true
+    end
+
+    PutItem["Attachments"] = function(ply, ent, index)
+        index = tonumber(index)
+        local mine = ply.inventory and ply.inventory.Attachments
+        local att = index and mine and mine[index]
+        if !att then return end
+
+        ent.inventory = ent.inventory or {}
+        ent.inventory.Attachments = ent.inventory.Attachments or {}
+        local free = 1
+        while ent.inventory.Attachments[free] ~= nil do free = free + 1 end
+        ent.inventory.Attachments[free] = att
+        mine[index] = nil
+        return true
+    end
+
+    util.AddNetworkString("frac_loot_put")
+    util.AddNetworkString("frac_loot_close")
+
+    net.Receive("frac_loot_put", function(len, ply)
+        if (ply.cooldown_takeitem or 0) > CurTime() then return end
+        ply.cooldown_takeitem = CurTime() + 0.2
+
+        local tab = net.ReadString()
+        local key = net.ReadString()
+        local ent = net.ReadEntity()
+
+        local Put = PutItem[tab]
+        if !Put or !CanReach(ply, ent) then return end
+        if ply.fracLootEnt ~= ent then return end -- only into what you have open
+        if !ent.inventory and !ent:GetNetVar("Inventory") then return end
+        ent.inventory = ent.inventory or ent:GetNetVar("Inventory")
+
+        if !Put(ply, ent, key) then return end
+
+        ply:SetNetVar("Inventory", ply.inventory)
+        ent:SetNetVar("Inventory", ent.inventory)
+
+        hg.LootShake(ent, ply, 0.8)
+        LootPulse(ply, -1)
+    end)
+
+    net.Receive("frac_loot_close", function(len, ply)
+        SetLooting(ply, nil)
+    end)
+
+    -- let go when you walk off, die or pass out
+    hook.Add("Player Think", "frac-loot-letgo", function(ply)
+        local ent = ply.fracLootEnt
+        if ent == nil then return end
+        if (ply.fracLootCheck or 0) > CurTime() then return end
+        ply.fracLootCheck = CurTime() + 0.25
+        if !IsValid(ent) or !CanReach(ply, ent) then SetLooting(ply, nil) end
+    end)
+    hook.Add("PostPlayerDeath", "frac-loot-letgo", function(ply)
+        if ply.fracLootEnt ~= nil then SetLooting(ply, nil) end
     end)
 --//
 
@@ -490,7 +687,11 @@ local VirtualItems = {
 
         if ent:IsPlayer() then hg.RenewInv(ent) end
         hg.RenewInv(self)
-        self.cooldown_takeitem = CurTime() + 0.5
+        self.cooldown_takeitem = CurTime() + 0.3
+
+        -- the looter takes hold of the body / box (arms: cl_frac_loot_menu.lua)
+        if hg.SetLooting then hg.SetLooting(self, ent) end
+        if hg.LootShake and (ent:IsPlayer() or ent:IsRagdoll()) then hg.LootShake(ent, self, 0.6) end
 
         net.Start("should_open_inv")
             net.WriteEntity(ent)

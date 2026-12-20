@@ -374,6 +374,7 @@ Disarms faster from behind.
 Disarms faster from front if the victim is in ragdoll.
 Proficient in shooting from guns.
 Has additional stamina (+ 80 units compared to other traitors).
+Can quick take loot from bodies and containers (right click).
 Equipped with walkie-talkie.
 For people who like to play checkers.]],
 		Objective = "You're an expert in guns and in disarmament. Disarm gunman and use his weapon against others",
@@ -415,7 +416,7 @@ Hits harder with blunt melee weapons and fists.]],
 	["traitor_chemist"] = {
 		Name = "Chemist",
 		Description = [[Has multiple chemical agents and epipen and knife.
-Resistant to a certain degree to all chemical agents mentioned.
+Immune to all poisons and cyanide.
 Can detect presence and potency of chemical agents in the air.]],
 		Objective = "You're a chemist who decided to use his knowledge to hurt others. Poison everything.",
 		SpawnFunction = function(ply)

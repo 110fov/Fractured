@@ -1166,6 +1166,16 @@ hook.Add("Think", "Fake", function()
 		-- to a loose hold (~25% force, slower arrival) so the body can still
 		-- roll, slide and be pushed instead of going rigid.
 		local bothLegsHeld = ply:KeyDown(IN_ATTACK) and ply:KeyDown(IN_ATTACK2)
+
+		-- attack keys already held when the body went down (crouch-shooting,
+		-- punching) must not start a kick and its charge cue: kicks arm only
+		-- once both attack keys have been let go inside the ragdoll
+		if ragdoll.fracKickArmed == nil then
+			ragdoll.fracKickArmed = not ply:KeyDown(IN_ATTACK) and not ply:KeyDown(IN_ATTACK2)
+		elseif not ragdoll.fracKickArmed and not ply:KeyDown(IN_ATTACK) and not ply:KeyDown(IN_ATTACK2) then
+			ragdoll.fracKickArmed = true
+		end
+
 		local function BothLegsDrive(held)
 			if not bothLegsHeld or held < 0.35 then return 0.001, forceKick, forceKick_dump end
 			local k = 1 - math.Clamp((held - 0.35) / 0.25, 0, 1) * 0.75
@@ -1173,7 +1183,7 @@ hook.Add("Think", "Fake", function()
 		end
 
 		-- Left leg kick system (LMB + Duck, with or without a weapon)
-        if allowFakeKick and ply:KeyDown(IN_ATTACK) and ply:KeyDown(IN_DUCK) and org.canmove and not inmove and !ply:InVehicle() and (org.lleg or 0) < 1 and not org.llegdislocation then
+        if allowFakeKick and ragdoll.fracKickArmed and ply:KeyDown(IN_ATTACK) and ply:KeyDown(IN_DUCK) and org.canmove and not inmove and !ply:InVehicle() and (org.lleg or 0) < 1 and not org.llegdislocation then
 			-- Check if kick cooldown is active
 			if ragdoll.kickCooldownEnd > time then
 				-- Reset kick start time during cooldown
@@ -1257,7 +1267,7 @@ hook.Add("Think", "Fake", function()
 		end
 
 		-- Right leg kick system (RMB + Duck when not holding weapon)
-        if allowFakeKick and ply:KeyDown(IN_ATTACK2) and ply:KeyDown(IN_DUCK) and org.canmove and not inmove and !ply:InVehicle() and not reactionResult.legs and (org.rleg or 0) < 1 and not org.rlegdislocation then
+        if allowFakeKick and ragdoll.fracKickArmed and ply:KeyDown(IN_ATTACK2) and ply:KeyDown(IN_DUCK) and org.canmove and not inmove and !ply:InVehicle() and not reactionResult.legs and (org.rleg or 0) < 1 and not org.rlegdislocation then
 			-- Check if kick cooldown is active
 			if ragdoll.kickCooldownEnd > time then
 				-- Reset kick start time during cooldown

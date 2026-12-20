@@ -611,6 +611,8 @@ hook.Add("PlayerSpawn", "Fake", function(ply)
 		if IsValid(ply.organism) then
 			ply.organism.holdingbreath = false
 		end
+		-- fractured: no held-breath squint carried over into the new life
+		if IsValid(ply) then ply:SetNWBool("HG_HoldBreath", false) end
 	end)
 	ply:SetCanZoom(false)
 end)

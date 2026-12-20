@@ -85,8 +85,12 @@ function XP.PurchaseFX(ok, id)
 		surface.PlaySound("buttons/button10.wav")
 		return
 	end
-	surface.PlaySound("ambient/levels/labs/coinslot1.wav")
-	timer.Simple(0.12, function() surface.PlaySound("garrysmod/save_load1.wav") end)
+	-- one quiet confirmation (the loadout menu already clicks when the hold
+	-- finishes); EmitSound so the volume can be turned down
+	local ply = LocalPlayer()
+	if IsValid(ply) then
+		ply:EmitSound("garrysmod/save_load1.wav", 0, 110, 0.3, CHAN_STATIC)
+	end
 	buyFX = { start = RealTime(), name = ItemName(id) }
 end
 
@@ -100,20 +104,20 @@ hook.Add("DrawOverlay", "FracPurchaseFX", function()
 	local outA = 1 - math.Clamp((t - 0.6) / 0.4, 0, 1)
 	local a = inA * outA
 
-	-- warm edge flash that fades fast
-	local flash = (1 - math.Clamp(t / 0.35, 0, 1)) * 60
+	-- brief, faint white flash (matches the black and white menus)
+	local flash = (1 - math.Clamp(t / 0.3, 0, 1)) * 22
 	if flash > 0 then
-		surface.SetDrawColor(255, 210, 120, flash)
+		surface.SetDrawColor(255, 255, 255, flash)
 		surface.DrawRect(0, 0, W, H)
 	end
 
 	-- name, rising slightly, with a thin line under it
 	local y = H * 0.4 - t * H * 0.02
 	draw.SimpleText("UNLOCKED", "FracBuy_Small", W / 2 + 1, y + 1, Color(0, 0, 0, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-	draw.SimpleText("UNLOCKED", "FracBuy_Small", W / 2, y, Color(235, 200, 120, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+	draw.SimpleText("UNLOCKED", "FracBuy_Small", W / 2, y, Color(170, 170, 170, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
 	draw.SimpleText(buyFX.name, "FracBuy_Big", W / 2 + 2, y + 2, Color(0, 0, 0, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 	draw.SimpleText(buyFX.name, "FracBuy_Big", W / 2, y, Color(245, 245, 245, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 	local lw = W * 0.18 * math.Clamp(t / 0.3, 0, 1)
-	surface.SetDrawColor(235, 200, 120, 200 * a)
+	surface.SetDrawColor(235, 235, 235, 200 * a)
 	surface.DrawRect(W / 2 - lw / 2, y + H * 0.055, lw, 1)
 end)

@@ -449,7 +449,11 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	local normaldsp = hg_gopro:GetBool() and 55 or 0
 	lply:SetDSP(normaldsp)
 
-	if otrub or ((fakeTimer and fakeTimer - 2 > CurTime()) and GetConVar("hg_deathfadeout"):GetBool()) then
+	if not lply:Alive() and hg.FracShatterActive and hg.FracShatterActive() then
+		-- the death sequence (cl_death_shatter.lua) has its own sounds: keep
+		-- the leftover tinnitus / knockout fade from muting them
+		plyCommand(lply, "soundfade 0 0")
+	elseif otrub or ((fakeTimer and fakeTimer - 2 > CurTime()) and GetConVar("hg_deathfadeout"):GetBool()) then
 		--if otrub or (fakeTimer and fakeTimer - 2 > CurTime()) then
 		clr_black1.a = math.Clamp(pain / 50 * 255, 250, 255)
 		//lply:ScreenFade( SCREENFADE.IN, clr_black2, 2, 0.5 )

@@ -49,6 +49,11 @@ local function insta_send_holdingbreath(org)
 	tbl.holdingbreath = org.holdingbreath
 	tbl.owner = org.owner
 
+	-- fractured: everyone sees the held breath on the face (hg_pain_face_cl.lua)
+	if IsValid(org.owner) and org.owner:IsPlayer() then
+		org.owner:SetNWBool("HG_HoldBreath", org.holdingbreath and true or false)
+	end
+
 	net.WriteTable(tbl)
 	net.WriteBool(true)
 	net.WriteBool(false)

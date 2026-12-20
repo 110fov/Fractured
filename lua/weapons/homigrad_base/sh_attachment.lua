@@ -349,6 +349,7 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 			render.SetBlend(1)
 			model:SetMaterial(oldMat or "")
 		end
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then hg.InspectFlashOverlay(self, model) end
 	end
 	render.SetColorModulation(1,1,1)
 
@@ -384,6 +385,7 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 			render.SetBlend(1)
 			mount:SetMaterial(oldMountMat or "")
 		end
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then hg.InspectFlashOverlay(self, mount) end
 	end
 
 	if attdata.holotex then--just create a second model with only glass for stencil (why cant i render just the glass bruuh)

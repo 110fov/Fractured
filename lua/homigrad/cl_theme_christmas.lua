@@ -98,6 +98,16 @@ local function ThemedSet(r, g, b, a)
 	return origSet(r, g, b, a)
 end
 
+-- the festive colour a shape drawn in (r, g, b, a) would get, for code that
+-- draws the same thing with a texture (textures keep their own colour).
+-- Returns the colour unchanged when the theme is off.
+function hg.FracThemeTint(r, g, b, a)
+	if surface.SetDrawColor ~= ThemedSet then return r, g, b, a end
+	local nr, ng, nb, na = ShapeTint(r, g, b, a)
+	if nr then return nr, ng, nb, na end
+	return r, g, b, a
+end
+
 local function UseShape()
 	if tR and active ~= "t" then active = "t" origSet(tR, tG, tB, tA) end
 end

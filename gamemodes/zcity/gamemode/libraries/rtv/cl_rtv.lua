@@ -134,6 +134,9 @@ local WS_MAX = 6          -- pictures per map
 local mapToWsid           -- map name -> workshop id, built on first use
 local wsSlides = {}       -- wsid -> list of materials, filled as they arrive
 local wsState = {}        -- wsid -> "busy" / "done"
+-- bumped when the scraper changes, so maps cached with only their main
+-- picture (the old scraper missed the screenshots) are fetched again
+local WS_CACHE = "v2"
 
 local function BuildMapIndex()
     mapToWsid = {}
@@ -171,7 +174,7 @@ local function DownloadSlides(wsid, urls)
         if left > 0 then return end
         local list = {}
         for i = 1, n do if saved[i] then list[#list + 1] = saved[i] end end
-        file.Write(WS_DIR .. "/" .. wsid .. ".json", util.TableToJSON(list))
+        file.Write(WS_DIR .. "/" .. wsid .. "_" .. WS_CACHE .. ".json", util.TableToJSON(list))
         wsState[wsid] = "done"
     end
     for i = 1, n do
@@ -180,7 +183,9 @@ local function DownloadSlides(wsid, urls)
         http.Fetch(url, function(body)
             local ext = ImgExt(body)
             if ext then
-                local path = WS_DIR .. "/" .. wsid .. "_" .. i .. "." .. ext
+                -- new names too: the engine keeps a texture by its path, so
+                -- reusing an old file name would show the old picture
+                local path = WS_DIR .. "/" .. wsid .. "_" .. WS_CACHE .. "_" .. i .. "." .. ext
                 file.Write(path, body)
                 saved[i] = path
                 AddSlide(wsid, path)
@@ -198,7 +203,11 @@ local function ScrapePage(html)
         if u and not seen[u] then seen[u] = true urls[#urls + 1] = u end
     end
     for u in string.gmatch(html, 'id="previewImageMain"[^>]-src="([^"]+)"') do add(u) end
-    for u in string.gmatch(html, 'id="previewImage"[^>]-src="([^"]+)"') do add(u) end
+    -- the screenshots: the page lists them in script tables (their <img> tags
+    -- are numbered "previewImage<id>" and only hold a placeholder gif)
+    for u in string.gmatch(html, "'%d+'%s*:%s*'(https://[^']+)'") do add(u) end
+    for u in string.gmatch(html, "'url'%s*:%s*'(https://[^']+)'") do add(u) end
+    for u in string.gmatch(html, 'id="previewImage%d*"[^>]-src="([^"]+)"') do add(u) end
     for u in string.gmatch(html, "ShowEnlargedImagePreview%(%s*'([^']+)'") do add(u) end
     return urls
 end
@@ -209,7 +218,7 @@ local function FetchWorkshop(wsid)
     file.CreateDir(WS_DIR)
 
     -- already downloaded on an earlier vote
-    local cached = file.Read(WS_DIR .. "/" .. wsid .. ".json", "DATA")
+    local cached = file.Read(WS_DIR .. "/" .. wsid .. "_" .. WS_CACHE .. ".json", "DATA")
     local list = cached and util.JSONToTable(cached)
     if list and #list > 0 then
         for _, path in ipairs(list) do

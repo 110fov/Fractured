@@ -449,52 +449,209 @@ local function Calm(text, font, x, y, col, at, t)
 	draw.SimpleText(text, font, x, y + (1 - k) * 10, c, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end
 
-local GLITCH_CHARS = { "#", "%", "/", "\\", "?", "&", "*", "Ø", "Ξ", "▓", "░", "█", "<", ">" }
+-- ---------------------------------------------------------------------------
+-- Fractured intro: the normal intro, clean and readable, that keeps breaking.
+-- Glitches are short events, not constant noise: time is cut into slots of
+-- GLITCH_SLOT seconds and a hash decides whether an element is corrupted in
+-- that slot, so each broken frame holds for a moment like a real bad signal,
+-- then snaps back. A few big hits break the whole screen at once.
+-- ---------------------------------------------------------------------------
+local GLITCH_CHARS = { "#", "%", "/", "\\", "?", "&", "*", "<", ">", "_", "=", "0", "1", "|" }
+local GLITCH_SLOT = 0.085
 
--- chromatic aberration text: red / cyan copies pulled apart, sliced bands
--- shoved sideways, the odd character swapped out; `amt` 0..1 is how broken it is
-local function Glitch(text, font, x, y, col, at, t, amt)
-	local k = EaseOut((t - at) / 0.35)
-	if k <= 0 then return end
-	local a = (col.a or 255) * k
-	local now = RealTime()
-	-- big bursts every so often on top of the constant wobble
-	local burst = (math.sin(now * 2.3 + at * 7) > 0.82) and 1 or 0
-	local g = math.Clamp(amt * (0.35 + 0.65 * burst) + (1 - k) * 1.5, 0, 2)
+-- whole-screen hits: { start, length } in seconds after the round began
+local MAJOR_HITS = { { 1.15, 0.16 }, { 2.9, 0.28 }, { 4.7, 0.12 }, { 5.55, 0.4 } }
 
-	if g > 0.3 and math.random() < 0.25 * g then
-		local chars = utf8 and string.ToTable(text) or {}
-		local i = math.random(#chars)
-		if chars[i] and chars[i] ~= " " then
-			chars[i] = GLITCH_CHARS[math.random(#GLITCH_CHARS)]
-			text = table.concat(chars)
+-- "wrong" text an element flickers to now and then (role names are filled in
+-- each frame from the round's own roles)
+local GLITCH_ALT = {
+	["you are"] = { "you were", "you aren't", "who are you", "you are" },
+	["Fractured"] = { "Fr4ctured", "Fractur", "Fixed", "F R A C T U R E D" },
+	["HOMICIDE"] = { "HOMIC1DE", "SUICIDE", "H0MICIDE" },
+}
+
+-- stable pseudo-random 0..1 for (a, b)
+local function H(a, b)
+	local v = math.sin(a * 12.9898 + b * 78.233) * 43758.5453
+	return v - math.floor(v)
+end
+
+local function Chars(text)
+	local out = {}
+	for _, c in utf8.codes(text) do out[#out + 1] = utf8.char(c) end
+	return out
+end
+
+-- swap a couple of characters for junk
+local function Corrupt(text, slot, seed)
+	local chars = Chars(text)
+	local n = #chars
+	if n == 0 then return text end
+	for i = 1, 1 + math.floor(H(slot, seed + 5) * 2) do
+		local idx = 1 + math.floor(H(slot + i, seed + 6) * n)
+		if chars[idx] and chars[idx] ~= " " then
+			chars[idx] = GLITCH_CHARS[1 + math.floor(H(slot + i, seed + 7) * #GLITCH_CHARS)]
 		end
 	end
+	return table.concat(chars)
+end
 
+-- the text resolves from junk, left to right, as it appears
+local function Decode(text, k, slot, seed)
+	if k >= 1 then return text end
+	local chars = Chars(text)
+	local n = #chars
+	for i = 1, n do
+		if chars[i] ~= " " and k < i / n then
+			chars[i] = GLITCH_CHARS[1 + math.floor(H(slot + i, seed) * #GLITCH_CHARS)]
+		end
+	end
+	return table.concat(chars)
+end
+
+local function MajorHit(t)
+	for _, m in ipairs(MAJOR_HITS) do
+		if t >= m[1] and t < m[1] + m[2] then return true, t - m[1] end
+	end
+	return false
+end
+
+-- one element of the intro. rate 0..1: how often it breaks on its own
+local function Glitch(text, font, x, y, col, at, t, rate)
+	local k = EaseOut((t - at) / 0.9)
+	if k <= 0 then return end
+	local a = (col.a or 255) * k
 	local u = ScrH() / 1080
-	local split = (3 + 14 * g) * u
-	local jx = (math.random() - 0.5) * 6 * g * u
-	local jy = (math.random() - 0.5) * 3 * g * u
+	local seed = at * 13.7 + math.floor(y) * 0.031
+	local slot = math.floor(t / GLITCH_SLOT)
+	local yy = y + (1 - k) * 10 * u
 
-	draw.SimpleText(text, font, x - split + jx, y + jy, Color(255, 30, 50, a * 0.75), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(text, font, x + split + jx, y - jy, Color(30, 230, 255, a * 0.75), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- how broken this element is in this slot
+	local major = MajorHit(t)
+	local g = 0
+	if major then
+		g = 0.6 + 0.4 * H(slot, seed + 1)
+	else
+		local r = H(slot, seed)
+		local p = 0.015 + 0.09 * (rate or 0.5)
+		if r < p then g = 0.35 + 0.65 * (r / p) end
+	end
+
+	text = Decode(text, math.Clamp((t - at) / 0.45, 0, 1), slot, seed)
+
+	if g <= 0 then
+		-- clean frame: just the text with a soft shadow
+		draw.SimpleText(text, font, x + 1, yy + 1, Color(0, 0, 0, a * 0.6), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(text, font, x, yy, Color(col.r, col.g, col.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		return
+	end
+
+	local r1, r2, r3 = H(slot, seed + 2), H(slot, seed + 3), H(slot, seed + 4)
+	-- sometimes it says the wrong thing for a frame
+	local alts = GLITCH_ALT[text]
+	if alts and r1 < 0.3 then
+		text = alts[1 + math.floor(r2 * #alts)]
+	elseif r3 < 0.55 then
+		text = Corrupt(text, slot, seed)
+	end
+
+	local jx = (r2 - 0.5) * 22 * g * u
+	local jy = (r3 - 0.5) * 6 * g * u
+	local split = (3 + 10 * g) * u
+	local sw = ScrW()
 
 	surface.SetFont(font)
 	local tw, th = surface.GetTextSize(text)
-	local top = y - th / 2
-	local bands = math.floor(3 + g * 6)
+	local top = yy - th / 2
+
+	-- negative frame: the line flips to black text on a white slab
+	local negative = H(slot, seed + 15) < 0.22 * g
+	local fr, fg, fb = col.r, col.g, col.b
+	if negative then
+		local px, py = 10 * u, 3 * u
+		surface.SetDrawColor(240, 240, 240, a)
+		surface.DrawRect(x + jx - tw / 2 - px, top - py, tw + px * 2, th + py * 2)
+		fr, fg, fb = 8, 8, 8
+	else
+		-- afterimages: faint white copies trailing behind, like a bad tape
+		local dir = r2 < 0.5 and -1 or 1
+		for i = 1, 3 do
+			draw.SimpleText(text, font, x + jx + dir * split * i, yy + jy * 0.3, Color(235, 235, 235, a * (0.32 / i)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+	end
+
+	-- the real text, cut into strips shoved sideways
+	local bands = 3 + math.floor(r1 * 4)
 	local bh = th / bands
+	local smear = math.floor(H(slot, seed + 16) * bands)
 	for b = 0, bands - 1 do
-		local shove = (math.random() < 0.3 * g) and (math.random() - 0.5) * 60 * g * u or 0
-		render.SetScissorRect(0, math.floor(top + b * bh), ScrW(), math.ceil(top + (b + 1) * bh), true)
-		draw.SimpleText(text, font, x + shove + jx, y, Color(col.r, col.g, col.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		local hb = H(slot * 3 + b, seed + 8)
+		local shove = hb < 0.45 and (H(slot + b, seed + 9) - 0.5) * 70 * g * u or 0
+		local y0, y1 = math.floor(top + b * bh), math.ceil(top + (b + 1) * bh)
+		render.SetScissorRect(0, y0, sw, y1, true)
+		draw.SimpleText(text, font, x + shove + jx, yy, Color(fr, fg, fb, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- one strip gets dragged downward, smeared like a stuck scanline
+		if b == smear and not negative and g > 0.5 then
+			for s = 1, 4 do
+				local off = math.floor(s * bh * 0.55)
+				render.SetScissorRect(0, y0 + off, sw, y1 + off, true)
+				draw.SimpleText(text, font, x + shove + jx, yy + off, Color(fr, fg, fb, a * (0.5 / s)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			end
+		end
 	end
 	render.SetScissorRect(0, 0, 0, 0, false)
 
-	-- a thin white tear across the text now and then
-	if burst > 0 and math.random() < 0.5 then
-		surface.SetDrawColor(255, 255, 255, a * 0.6)
-		surface.DrawRect(x - tw * 0.6, top + math.random() * th, tw * 1.2, math.max(1, 2 * u))
+	-- interlace: thin dark lines through the broken text
+	surface.SetDrawColor(0, 0, 0, a * 0.55)
+	local step = math.max(2, math.floor(3 * u))
+	for ly = top, top + th, step * 2 do
+		surface.DrawRect(x + jx - tw / 2 - 8 * u, ly, tw + 16 * u, 1)
+	end
+
+	-- dead blocks over the text
+	local blocks = math.floor(g * 3 + r2 * 1.5)
+	for i = 1, blocks do
+		local bx = x - tw / 2 + H(slot + i, seed + 10) * tw
+		local by = top + H(slot + i, seed + 11) * th
+		local bw = (0.05 + H(slot + i, seed + 12) * 0.25) * tw
+		local bhh = math.max(1, (1 + H(slot + i, seed + 13) * 5) * u)
+		local white = H(slot + i, seed + 14) < 0.5
+		surface.SetDrawColor(white and 255 or 0, white and 255 or 0, white and 255 or 0, a * (white and 0.55 or 0.9))
+		surface.DrawRect(bx, by, bw, bhh)
+	end
+end
+
+-- screen-wide damage during a big hit: a flash, tearing bars, a rolled band
+local function GlitchScreen(t, fa)
+	local hit, into = MajorHit(t)
+	if not hit then return end
+	local sw, sh = ScrW(), ScrH()
+	local u = sh / 1080
+	local slot = math.floor(t / GLITCH_SLOT)
+	if into < 0.05 then
+		surface.SetDrawColor(255, 255, 255, 22 * fa)
+		surface.DrawRect(0, 0, sw, sh)
+	end
+	for i = 1, 4 + math.floor(H(slot, 50) * 5) do
+		local y = H(slot + i, 51) * sh
+		local h = (1 + H(slot + i, 52) * 9) * u
+		local dark = H(slot + i, 53) < 0.6
+		surface.SetDrawColor(dark and 0 or 255, dark and 0 or 255, dark and 0 or 255, (dark and 200 or 30) * fa)
+		surface.DrawRect(0, y, sw, h)
+	end
+	-- a bright band rolling down through the picture, with a dark one behind it
+	local ry = (into * 2.5 % 1) * sh
+	surface.SetDrawColor(255, 255, 255, 45 * fa)
+	surface.DrawRect(0, ry, sw, 2 * u)
+	surface.SetDrawColor(0, 0, 0, 160 * fa)
+	surface.DrawRect(0, ry + 3 * u, sw, 6 * u)
+	-- dead pixel blocks scattered over the screen
+	for i = 1, 10 + math.floor(H(slot, 54) * 14) do
+		local bx, by = H(slot + i, 55) * sw, H(slot + i, 56) * sh
+		local bs = (4 + H(slot + i, 57) * 22) * u
+		local white = H(slot + i, 58) < 0.35
+		surface.SetDrawColor(white and 235 or 0, white and 235 or 0, white and 235 or 0, (white and 90 or 220) * fa)
+		surface.DrawRect(bx, by, bs * (1 + H(slot + i, 59) * 4), bs * 0.35)
 	end
 end
 
@@ -510,35 +667,37 @@ function MODE:HUDPaint()
 	local fractured = MODE.Type == "fractured"
 	local objs = MODE.TypeObjectives[MODE.Type]
 
-	-- one function for both looks
+	-- one function for both looks. Fractured is the same clean layout; during a
+	-- big hit the whole picture also jumps a little sideways
+	local gx, gy = 0, 0
+	if fractured and MajorHit(t) then
+		local slot = math.floor(t / GLITCH_SLOT)
+		gx = (H(slot, 70) - 0.5) * 40 * (ScrH() / 1080)
+		gy = (H(slot, 71) - 0.5) * 10 * (ScrH() / 1080)
+	end
 	local Draw = fractured
-		and function(text, font, x, y, col, at, amt) Glitch(text, font, x, y, col, at, t, amt or 0.6) end
+		and function(text, font, x, y, col, at, amt) Glitch(text, font, x + gx, y + gy, col, at, t, amt or 0.5) end
 		or function(text, font, x, y, col, at) Calm(text, font, x, y, col, at, t) end
 
 	local white = Color(235, 235, 235, 255 * fa)
 	local grey = Color(150, 150, 150, 255 * fa)
 
 	local typeName = MODE.TypeNames[MODE.Type] or "Unknown"
-	if fractured then
-		-- the backdrop gets a little static so the text isn't alone in breaking
-		for _ = 1, 6 do
-			if math.random() < 0.4 then
-				surface.SetDrawColor(255, 255, 255, math.random(4, 14) * fa)
-				surface.DrawRect(0, math.random(0, sh), sw, math.random(1, 4))
-			end
-		end
-		Draw("FRACTURED", "FracRS_Huge", sw * 0.5, sh * 0.16, Color(245, 245, 245, 255 * fa), 0.1, 1)
-		Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.16 + ScreenScale(30), grey, 0.4, 0.5)
-	else
-		Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.1, grey, 0.1)
-		if MODE.Type ~= "deception" then
-			Draw(typeName, "FracRS_Mode", sw * 0.5, sh * 0.1 + ScreenScale(13), white, 0.35)
-		end
+	Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.1, grey, 0.1, 0.3)
+	if MODE.Type ~= "deception" then
+		-- the mode's own name breaks the most
+		Draw(typeName, "FracRS_Mode", sw * 0.5, sh * 0.1 + ScreenScale(13), white, 0.35, 1)
 	end
 
 	local Rolename = ( lply.isTraitor and objs.traitor.name ) or ( lply.isGunner and objs.gunner.name ) or objs.innocent.name
 	local roleCol = ( lply.isTraitor and objs.traitor.color1 ) or ( lply.isGunner and objs.gunner.color1 ) or objs.innocent.color1
-	local ColorRole = fractured and Color(roleCol.r, roleCol.g, roleCol.b, 255 * fa) or Soft(roleCol, 255 * fa)
+	local ColorRole = Soft(roleCol, 255 * fa)
+	if fractured then
+		-- for a frame you might be someone else
+		local alts = GLITCH_ALT[Rolename] or {}
+		GLITCH_ALT[Rolename] = alts
+		alts[1], alts[2], alts[3], alts[4] = objs.traitor.name, objs.gunner.name, objs.innocent.name, "nobody"
+	end
 
 	Draw("you are", "FracRS_YouAre", sw * 0.5, sh * 0.5 - ScreenScale(24), grey, 0.8, 0.3)
 	Draw(Rolename, "FracRS_Role", sw * 0.5, sh * 0.5, ColorRole, 1.0, 0.9)
@@ -609,6 +768,8 @@ function MODE:HUDPaint()
 		surface.DrawRect(sw * 0.5 - lw, sh * 0.9 - ScreenScale(14), lw * 2, 1)
 	end
 	Draw(Objective, "FracRS_Body", sw * 0.5, sh * 0.9, Color(210, 210, 210, 255 * fa), 2.2, 0.25)
+
+	if fractured then GlitchScreen(t, fa) end
 
 	if hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)

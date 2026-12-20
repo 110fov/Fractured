@@ -1104,7 +1104,10 @@ if CLIENT then
 		local insert = self.AnimInsert and true or false
 		local ammoName = AmmoName(self)
 		local isShell = insert or string.find(ammoName, "GAUGE", 1, true) or string.find(ammoName, "BUCK", 1, true)
-		local slots = insert and math.Clamp(clipsize, 1, 10) or 8
+		-- tube / cylinder: one row per round it holds. The extra chamber round
+		-- only gets a row when it's actually there, so a full tube doesn't
+		-- show a phantom empty slot under it
+		local slots = insert and math.Clamp(math.max(self:GetMaxClip1(), clip), 1, 10) or 8
 		local shown = math.min(clip, slots)
 
 		local pad = AU(14)
@@ -1171,11 +1174,15 @@ if CLIENT then
 				local fade = (i == 1) and 1 or math.max(0.45, 1 - (i - 1) * 0.07)
 				Round(rx, ry, k, a * fade)
 			elseif insert then
-				-- empty tube slot: a faint round; the shell going in slides in
-				-- from the right and fades up
+				-- empty tube slot: a faint round in its place; only the shell
+				-- going in slides in from the right and fades up
 				local loading = reloading and i == shown + 1
-				local e = loading and math.ease.OutCubic(frac) or 0
-				Round(rx + (1 - e) * AU(40), ry, 1, a * (0.12 + 0.88 * e))
+				if loading then
+					local e = math.ease.OutCubic(frac)
+					Round(rx + (1 - e) * AU(40), ry, 1, a * (0.12 + 0.88 * e))
+				else
+					Round(rx, ry, 1, a * 0.12)
+				end
 			end
 		end
 		render.PopFilterMag()
@@ -1199,7 +1206,7 @@ if CLIENT then
 			surface.SetDrawColor(255, 240, 200, 255 * a)
 			surface.DrawRect(barX - 1, colTop + colH - fh, barW + 2, AU(2))
 		elseif insert and clipsize > 0 then
-			local fh = math.floor(colH * math.Clamp(clip / clipsize, 0, 1))
+			local fh = math.floor(colH * math.Clamp(clip / slots, 0, 1))
 			surface.SetDrawColor(235, 235, 235, 110 * a)
 			surface.DrawRect(barX, colTop + colH - fh, barW, fh)
 		end

@@ -53,6 +53,9 @@ local EXPR = {
 	startle = { inner_raiser = 0.85, outer_raiser = 0.8, lid_raiser = 0.75, part = 0.45, mouth_drop = 0.35 },
 	dead    = { lid_droop = 0.3, corner_depressor = 0.12, part = 0.2 },
 	squint  = { lid_tightener = 1, cheek_raiser = 0.5, lowerer = 0.55, wrinkler = 0.3 },
+	-- holding breath: eyes narrowed, lips pressed shut, jaw set
+	holdbreath = { lid_tightener = 0.85, cheek_raiser = 0.45, lowerer = 0.4, wrinkler = 0.2,
+		tightener = 0.7, chin_raiser = 0.4, jaw_clencher = 0.6, puckerer = 0.15 },
 }
 
 local JAW = { jaw_drop = 1, part = 0.5, mouth_drop = 0.45, lower_lip = 0.3 }
@@ -454,9 +457,26 @@ function Face.Apply(ply, ent, voice)
 			jaw = math.max(jaw, 0.12 + 0.1 * math.abs(math.sin(now * 2.6 + seed)))
 		end
 
+		-- holding breath: a squint that tightens the longer it's held, starting
+		-- to shake near the end; the mouth stays shut (no panting)
+		local holding = ply:GetNWBool("HG_HoldBreath", false)
+		if ply == LocalPlayer() and org then holding = org.holdingbreath and true or false end
+		if holding then
+			mood.breathT = mood.breathT or now
+			local held = now - mood.breathT
+			local strain = Smooth(held / 8)
+			local seedB = ply:EntIndex() * 0.9
+			local k = Smooth(held / 0.25) * (0.6 + 0.35 * strain)
+				* (1 + 0.06 * strain * math.sin(now * 3.1 + seedB))
+			Max(info, "holdbreath", k, 0.12 * strain, now)
+			blinkHold = math.max(blinkHold, 0.18 + 0.17 * strain)
+		else
+			mood.breathT = nil
+		end
+
 		-- hurt / bleeding people breathe through the mouth
 		local pant = math.max(pain - 0.4, fear - 0.2, 0)
-		if pant > 0 then jaw = math.max(jaw, pant * (0.12 + 0.1 * math.sin(now * (3 + pant * 3)))) end
+		if pant > 0 and not holding then jaw = math.max(jaw, pant * (0.12 + 0.1 * math.sin(now * (3 + pant * 3)))) end
 
 		local ev = events[ply]
 		if ev then

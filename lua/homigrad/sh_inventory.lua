@@ -298,6 +298,26 @@ if SERVER then return end
     end
 
     net.Receive("should_open_inv", function()
-        OpenInv(net.ReadEntity())
+        local ent = net.ReadEntity()
+
+        -- fractured: the loot screen (homigrad/hud/cl_frac_loot_menu.lua);
+        -- hg_loot_classic 1 brings this old list back
+        local classic = GetConVar("hg_loot_classic")
+        if hg.OpenLootMenu and not (classic and classic:GetBool()) then
+            if IsValid(plyMenu) then plyMenu:Remove() end
+            hg.OpenLootMenu(ent)
+            return
+        end
+
+        OpenInv(ent)
+        -- the server holds you "looting" until you let go: tell it when this closes
+        if IsValid(plyMenu) then
+            local oldRemove = plyMenu.OnRemove
+            plyMenu.OnRemove = function(self, ...)
+                net.Start("frac_loot_close")
+                net.SendToServer()
+                if oldRemove then return oldRemove(self, ...) end
+            end
+        end
     end)
 --//

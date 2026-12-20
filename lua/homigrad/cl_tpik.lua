@@ -718,6 +718,12 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 		if hg.KickCatchHands then
 			hg.KickCatchHands(ply, ent, wpn)
 		end
+
+		-- looting: one hand holds the body / box, the other digs in and pulls
+		-- things out (cl_frac_loot_menu.lua)
+		if hg.LootHands then
+			hg.LootHands(ply, ent, wpn)
+		end
         
         //print("DragHands: ", SysTime() - systime)
         hg.DoZManip(ent, ply)

@@ -14,7 +14,8 @@
 -- read by fake/cl_fake.lua, fake/sh_render.lua and new_appearance/cl_init.lua).
 -- hg_death_shatter 0 turns the sequence off.
 -- hg_death_style picks the look (Settings > Gameplay > Death screen):
---   0  cracked glass: crack, light, white, black, back. No text.
+--   0  cracked glass: crack, light, white, then straight to spectating (or a
+--      respawn in the lobby, sv_death_shatter.lua). No text.
 --   1  text: no glass; sight closes, fades to black, the name is crossed out.
 
 local cvar = CreateClientConVar("hg_death_shatter", "1", true, false, "Cinematic death sequence", 0, 1)
@@ -42,6 +43,7 @@ local T_BACK_END = 9.8
 -- what gets scribbled under the crossed-out name (one picked per death)
 local VERDICTS = { "DECEASED", "TERMINATED", "FRACTURED" }
 local BEATS = { 0.25, 1.05 } -- the heart's last beats before the light
+local T_SPREAD = BEATS[2]   -- the crack gives way further on the last beat
 
 local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
 local function Smooth(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
@@ -71,10 +73,16 @@ end
 
 local S -- the running sequence
 
--- when the view comes back to the dead eyes; glass mode has no text, so it
--- comes back right after the black instead of waiting out the text
-local function BackAt() return (S and S.glass) and (T_DARK + 0.4) or T_BACK end
-local function BackEnd() return BackAt() + (T_BACK_END - T_BACK) end
+-- glass mode: once the white has filled the screen and held for a moment,
+-- you leave the body for good (spectating, or respawning where the round
+-- allows it) and the white fades off whatever you're looking at now
+local T_HAND = T_FLOOD + 0.3
+local HAND_FADE = 0.7
+
+-- when the view comes back to the dead eyes (text mode only now; glass
+-- mode hands over at T_HAND instead)
+local function BackAt() return (S and S.glass) and T_HAND or T_BACK end
+local function BackEnd() return (S and S.glass) and (T_HAND + HAND_FADE) or (BackAt() + (T_BACK_END - T_BACK)) end
 
 ---------------------------------------------------------------------------
 -- the fracture: hairline cracks out of one impact point; the cells between
@@ -129,7 +137,9 @@ local function BuildCrack()
 		end
 	end
 
-	-- crack lines: the spokes (long, jagged) and short arcs between them
+	-- crack lines: the spokes (long, jagged) and short arcs between them.
+	-- Arcs past the first ring and the outer branches only appear on the last
+	-- heartbeat (T_SPREAD), when the glass gives way a second time.
 	local lines = {}
 	for i = 1, spokes do
 		local ln = { { x = cx, y = cy } }
@@ -139,7 +149,7 @@ local function BuildCrack()
 		local a = angs[i] + math.Rand(-0.1, 0.1)
 		local extra = h * math.Rand(0.05, 0.35)
 		ln[#ln + 1] = { x = last.x + math.cos(a) * extra, y = last.y + math.sin(a) * extra }
-		lines[#lines + 1] = { pts = ln, spoke = true, delay = math.Rand(0, 0.05) }
+		lines[#lines + 1] = { pts = ln, spoke = true, delay = math.Rand(0, 0.05), firstStage = math.Rand(0.5, 0.75) }
 	end
 	for j = 1, #radii - 2 do
 		for i = 1, spokes do
@@ -152,7 +162,7 @@ local function BuildCrack()
 				local dl = math.max(math.sqrt(dx * dx + dy * dy), 1)
 				local bow = math.Rand(-0.04, 0.08) * dl
 				local m = { x = mx + dx / dl * bow, y = my + dy / dl * bow }
-				lines[#lines + 1] = { pts = { a, m, b }, delay = 0.04 + j * 0.03 }
+				lines[#lines + 1] = { pts = { a, m, b }, delay = j >= 2 and (T_SPREAD + (j - 2) * 0.06 + math.Rand(0, 0.08)) or (0.04 + j * 0.03) }
 			end
 		end
 	end
@@ -171,10 +181,59 @@ local function BuildCrack()
 			local ang2 = ang + math.Rand(-0.25, 0.25)
 			lines[#lines + 1] = {
 				pts = { { x = ox, y = oy }, { x = kx, y = ky }, { x = kx + math.cos(ang2) * len * 0.5, y = ky + math.sin(ang2) * len * 0.5 } },
-				branch = true, delay = 0.06 + s * 0.035,
+				branch = true, delay = s >= 3 and (T_SPREAD + 0.05 + s * 0.04) or (0.06 + s * 0.035),
 			}
 		end
 	end
+
+	-- flakes: tiny chips of glass along the spokes that catch the light
+	local flakes = {}
+	for i = 1, spokes do
+		local sp = lines[i].pts
+		for _ = 1, math.random(2, 4) do
+			local s = math.random(1, #sp - 1)
+			local a, b = sp[s], sp[s + 1]
+			local f = math.Rand(0.1, 0.9)
+			local px, py = Lerp(f, a.x, b.x), Lerp(f, a.y, b.y)
+			local dx, dy = b.x - a.x, b.y - a.y
+			local dl = math.max(math.sqrt(dx * dx + dy * dy), 1)
+			local nx, ny = -dy / dl, dx / dl
+			local side = math.random(2) == 1 and 1 or -1
+			local sz = h * math.Rand(0.004, 0.012)
+			local d = math.sqrt((px - cx) ^ 2 + (py - cy) ^ 2)
+			flakes[#flakes + 1] = {
+				{ x = px, y = py },
+				{ x = px + dx / dl * sz, y = py + dy / dl * sz },
+				{ x = px + dx / dl * sz * 0.4 + nx * side * sz * 0.7, y = py + dy / dl * sz * 0.4 + ny * side * sz * 0.7 },
+				at = (d < h * 0.3) and (0.1 + d / h * 0.4) or (T_SPREAD + 0.15),
+			}
+		end
+	end
+
+	-- real glass doesn't crack in straight lines: break every segment into
+	-- small kinks (done last, so the branches above use the clean spokes)
+	local function Jag(p, amt)
+		local out = { p[1] }
+		for s = 1, #p - 1 do
+			local a, b = p[s], p[s + 1]
+			local dx, dy = b.x - a.x, b.y - a.y
+			local len = math.sqrt(dx * dx + dy * dy)
+			local n = math.Clamp(math.floor(len / (h * 0.03)), 1, 7)
+			local l1 = math.max(len, 1)
+			local nx, ny = -dy / l1, dx / l1
+			for k = 1, n - 1 do
+				local f = (k + math.Rand(-0.25, 0.25)) / n
+				local j = math.Rand(-1, 1) * len * amt / n
+				out[#out + 1] = { x = a.x + dx * f + nx * j, y = a.y + dy * f + ny * j }
+			end
+			out[#out + 1] = b
+		end
+		return out
+	end
+	for _, ln in ipairs(lines) do
+		ln.pts = Jag(ln.pts, ln.spoke and 0.22 or (ln.branch and 0.3 or 0.25))
+	end
+
 	-- crushed glass right at the impact: a dense knot of tiny splinters
 	local chips = {}
 	for k = 1, 18 do
@@ -183,7 +242,7 @@ local function BuildCrack()
 		local r2 = r1 + h * math.Rand(0.004, 0.018)
 		chips[k] = { cx + math.cos(ang) * r1, cy + math.sin(ang) * r1, cx + math.cos(ang) * r2, cy + math.sin(ang) * r2 }
 	end
-	return { cx = cx, cy = cy, cells = cells, lines = lines, diag = diag, chips = chips }
+	return { cx = cx, cy = cy, cells = cells, lines = lines, diag = diag, chips = chips, flakes = flakes }
 end
 
 local function Rot(x, y, cx, cy, c, s)
@@ -246,6 +305,10 @@ local function Start()
 		seed = math.random(1, 100000),
 		glass = styleCvar:GetInt() ~= 1,
 	}
+	-- dying while knocked out or with your ears ringing (a gunshot right at
+	-- your head) leaves the game's sound faded out; lift it so the sequence
+	-- is heard. cl_main.lua leaves it alone while this plays (FracShatterActive).
+	lp:ConCommand("soundfade 0 0")
 	if S.glass then surface.PlaySound("physics/glass/glass_impact_bullet" .. math.random(1, 4) .. ".wav") end
 	surface.PlaySound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav")
 	S.ring = CreateSound(lp, "tinnituslong.wav")
@@ -260,8 +323,24 @@ hook.Add("Player_Death", "FracDeathShatter", function(ply)
 end)
 
 hook.Add("Player Spawn", "FracDeathShatter", function(ply)
-	if ply == LocalPlayer() then StopSounds() S = nil end
+	if ply ~= LocalPlayer() then return end
+	StopSounds()
+	-- respawned by the handover: let the white finish fading off the new life
+	if not (S and S.handed) then S = nil end
 end)
+
+-- leave the body: drop the camera off the corpse (cl_fake.lua then shows
+-- the spectator view) and ask the server to respawn us if the round allows
+local function Handover()
+	S.handed = true
+	StopSounds()
+	follow = nil
+	-- (sv_death_shatter.lua registers it; skip if the server doesn't have it)
+	if util.NetworkStringToID("FracDeath_Done") ~= 0 then
+		net.Start("FracDeath_Done")
+		net.SendToServer()
+	end
+end
 
 -- the hit replay camera would pull you out of your own eyes
 local function WrapDeathCam()
@@ -284,6 +363,19 @@ local function Age()
 	if not S then return end
 	local lp = LocalPlayer()
 	local t = RealTime() - S.start
+	if S.glass then
+		if not S.handed and IsValid(lp) and lp:Alive() and t > 0.5 then
+			StopSounds()
+			S = nil
+			return
+		end
+		if not S.handed and t >= T_HAND then Handover() end
+		if t > T_HAND + HAND_FADE then
+			S = nil
+			return
+		end
+		return t
+	end
 	-- alive again, or the camera has left your body (spectating): done
 	local leftBody = t > BackAt() and not IsValid(follow)
 	if (IsValid(lp) and lp:Alive() and t > 0.5) or leftBody then
@@ -316,6 +408,13 @@ hook.Add("Think", "FracDeathShatter_Sounds", function()
 			surface.PlaySound("heartbeat/heartbeat_single.wav")
 		end
 	end
+	-- the glass creaks as the crack spreads on the last beat
+	if S.glass and not S.spreadDone and t >= T_SPREAD then
+		S.spreadDone = true
+		-- the same crack as the hit, deeper and quieter
+		local lp = LocalPlayer()
+		if IsValid(lp) then lp:EmitSound("physics/glass/glass_impact_bullet" .. math.random(1, 4) .. ".wav", 0, 72, 0.55, CHAN_STATIC) end
+	end
 	if S.glass and not S.lightDone and t >= T_LIGHT then
 		S.lightDone = true
 		surface.PlaySound("ambient/energy/whiteflash.wav")
@@ -331,7 +430,7 @@ end)
 ---------------------------------------------------------------------------
 hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
 	local t = Age()
-	if not t then return end
+	if not t or S.handed then return end -- after the handover: leave the image alone
 	local w, h = ScrW(), ScrH()
 	local tBack = BackAt()
 	local back = Smooth((t - tBack) / (BackEnd() - tBack))
@@ -783,6 +882,19 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	local w, h = ScrW(), ScrH()
 	local diag = math.sqrt(w * w + h * h)
 	local C = S.crack
+
+	-- handed over: the white lifts off the spectator view (or the new life)
+	if S.handed then
+		local a = 1 - Smooth((t - T_HAND) / HAND_FADE)
+		if a > 0 then
+			cam.Start2D()
+			surface.SetDrawColor(255, 255, 255, 255 * a)
+			surface.DrawRect(0, 0, w, h)
+			cam.End2D()
+		end
+		return
+	end
+
 	local tBack = BackAt()
 	local back = Smooth((t - tBack) / (BackEnd() - tBack))
 
@@ -798,7 +910,14 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 		local glint = (t - 0.25) / 0.7
 		local glintR = glint > 0 and glint < 1 and Ease(glint) * C.diag * 0.6 or -1
 		for _, ln in ipairs(C.lines) do
-			local prog = Ease((t - ln.delay) / (ln.spoke and 0.2 or 0.12))
+			local prog
+			if ln.spoke then
+				-- runs partway on the hit, the rest on the last heartbeat
+				local fs = ln.firstStage or 1
+				prog = fs * Ease((t - ln.delay) / 0.2) + (1 - fs) * Ease((t - T_SPREAD - ln.delay) / 0.3)
+			else
+				prog = Ease((t - ln.delay) / 0.12)
+			end
 			if prog > 0 then
 				local pts = ln.pts
 				local total = prog * (#pts - 1)
@@ -824,6 +943,22 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 				end
 			end
 		end
+		-- flakes: chips along the cracks; they flash once as they appear, and
+		-- glint as the light runs past
+		for _, f in ipairs(C.flakes or {}) do
+			local fa = Ease((t - f.at) / 0.15)
+			if fa > 0 then
+				local flash = math.max(0, 1 - (t - f.at) / 0.35)
+				local fd = math.sqrt((f[1].x - C.cx) ^ 2 + (f[1].y - C.cy) ^ 2)
+				local gl = (glintR > 0 and math.abs(fd - glintR) < h * 0.06) and 0.6 or 0
+				surface.SetDrawColor(235, 240, 248, (22 + 120 * math.max(flash, gl)) * fa * lineA)
+				surface.DrawPoly({ f[1], f[2], f[3] })
+				surface.DrawPoly({ f[3], f[2], f[1] })
+				surface.SetDrawColor(250, 252, 255, 110 * fa * lineA)
+				surface.DrawLine(f[1].x, f[1].y, f[3].x, f[3].y)
+			end
+		end
+
 		-- the crushed spot where it hit: a soft pale bloom and a knot of splinters
 		local ia = lineA * Ease(t / 0.1)
 		surface.SetMaterial(glowMat)
