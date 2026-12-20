@@ -49,7 +49,7 @@ local DICT = {
 	["server-side settings"] = "Настройки сервера",
 	["debug"] = "Отладка",
 	["language"] = "Язык",
-	["interface language. russian translates the menus and hud; some text stays in english."] = "Язык интерфейса. Русский переводит меню и HUD; часть текста остаётся на английском.",
+	["interface language. russian translates the whole interface: menus, hud, weapons, items and thoughts."] = "Язык интерфейса. Русский переводит весь интерфейс: меню, HUD, оружие, предметы и мысли.",
 	["english"] = "English",
 	["russian"] = "Русский",
 	["on"] = "Вкл",
@@ -338,11 +338,13 @@ local NONE = false
 local function Compute(s)
 	local key = string.lower(string.Trim(s))
 	local suffix = ""
-	local tr = DICT[key]
+	-- hg.LangExtra: the generated dictionary (_hg_lang_ru_extra.lua)
+	local EXTRA = hg.LangExtra or {}
+	local tr = DICT[key] or EXTRA[key]
 	if not tr then
-		local base, suf = string.match(key, "^(.-)%s*([:%.…]+)$")
-		if base and DICT[base] then
-			tr, suffix = DICT[base], suf
+		local base, suf = string.match(key, "^(.-)%s*([:%.…!?]+)$")
+		if base and (DICT[base] or EXTRA[base]) then
+			tr, suffix = DICT[base] or EXTRA[base], suf
 		end
 	end
 	if not tr then
@@ -361,6 +363,20 @@ local function Compute(s)
 				end
 				tr = string.gsub(p[2], "%%(%d)", function(n) return caps[tonumber(n)] or "" end)
 				tr = string.gsub(tr, "%%%%", "%%")
+				break
+			end
+		end
+	end
+	if not tr and hg.LangPrefix then
+		-- "Commander set: " .. name and the like: a known start, then the
+		-- rest of the original as it was (names keep their spelling)
+		local orig = string.Trim(s)
+		for _, p in ipairs(hg.LangPrefix) do
+			local pk = p[1]
+			if #key > #pk and string.sub(key, 1, #pk) == pk then
+				local rest = string.Trim(string.sub(orig, #pk + 1))
+				local r2 = hg.L and hg.L(rest) or rest -- the rest may be known too
+				tr = p[2] .. r2
 				break
 			end
 		end
@@ -405,6 +421,8 @@ local function L(s)
 end
 hg.L = L
 hg.LangDict = DICT
+-- the generated dictionary calls this once it has loaded
+function hg.LangReset() cache, cacheN = {}, 0 end
 
 cvars.AddChangeCallback("hg_language", function(_, _, new)
 	ru = tonumber(new) == 1
@@ -469,7 +487,7 @@ end
 local function Register()
 	if not (hg.settings and hg.settings.Add) then return false end
 	hg.settings:Add({ category = "UI", convar = "hg_language", title = "Language",
-		desc = "Interface language. Russian translates the menus and HUD; some text stays in English.",
+		desc = "Interface language. Russian translates the whole interface: menus, HUD, weapons, items and thoughts.",
 		type = "choice", min = 0, max = 1, choices = { { 0, "English" }, { 1, "Русский" } }, order = -1 })
 	hg.settings:Add({ category = "UI", convar = "hg_furcity_cl", title = "Furcity",
 		desc = "Furrifies all text on your screen, and your chat messages for everyone. Only affects you.",

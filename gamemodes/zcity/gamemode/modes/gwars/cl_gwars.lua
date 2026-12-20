@@ -197,10 +197,15 @@ function MODE:HUDPaint()
 		m:Translate(Vector(x, y, 0))
 		m:Rotate(Angle(0, rot or 0, 0))
 		m:Scale(Vector(scale, scale, 1))
+		-- text is drawn around the matrix origin (negative local x / y for
+		-- centred text); with clipping on, GMod clips by the untransformed
+		-- position and cut off the left and top half of every line
+		local oldClip = DisableClipping(true)
 		cam.PushModelMatrix(m, true)
 			draw.SimpleText(text, font, 3, 4, Color(0, 0, 0, col.a * 0.7), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			draw.SimpleText(text, font, 0, 0, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		cam.PopModelMatrix()
+		DisableClipping(oldClip)
 	end
 
 	local wob = math.sin(RealTime() * 2.2)

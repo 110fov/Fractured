@@ -835,13 +835,22 @@ local function Tape(cx, cy, tw, th, rot)
 	local m = Matrix()
 	m:Translate(Vector(cx, cy, 0))
 	m:Rotate(Angle(0, rot, 0))
+	-- Christmas theme: a strip of red ribbon with a gold edge instead of tape
+	local xmas = hg.Theme and hg.Theme.Christmas and hg.Theme.Christmas()
+	local tr, tg, tb, ta = 236, 231, 208, 165
+	if xmas then tr, tg, tb, ta = 190, 32, 36, 235 end
 	cam.PushModelMatrix(m, true)
-		surface.SetDrawColor(236, 231, 208, 165)
+		surface.SetDrawColor(tr, tg, tb, ta)
 		surface.DrawRect(-tw / 2, -th / 2, tw, th)
 		surface.SetDrawColor(255, 255, 255, 40)
 		surface.DrawRect(-tw / 2, -th / 2, tw, math.max(1, th * 0.25))
+		if xmas then
+			surface.SetDrawColor(240, 196, 96, 220)
+			surface.DrawRect(-tw / 2, -th / 2, tw, 1)
+			surface.DrawRect(-tw / 2, th / 2 - 1, tw, 1)
+		end
 		-- torn ends
-		surface.SetDrawColor(236, 231, 208, 165)
+		surface.SetDrawColor(tr, tg, tb, ta)
 		for i = 0, 4 do
 			local yy = -th / 2 + i * th / 5
 			surface.DrawRect(-tw / 2 - (i % 2) * 3, yy, 3, th / 5)
@@ -2206,7 +2215,15 @@ OpenRoundEndNow = function(traitors, gunners)
 			surface.DrawRect(c[3] > 0 and c[1] or c[1] - tick, c[4] > 0 and c[2] or c[2] - 1, tick, 1)
 			surface.DrawRect(c[3] > 0 and c[1] or c[1] - 1, c[4] > 0 and c[2] or c[2] - tick, 1, tick)
 		end
-		draw.SimpleText("ROUND OVER", "FracRE_Corner", m + U(10), h - m - U(8), Color(150, 150, 150, 160), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		local xmas = hg.Theme and hg.Theme.Christmas and hg.Theme.Christmas() and hg.Theme.DrawHolly
+		if xmas then
+			-- Christmas theme: baubles strung along the top of the frame,
+			-- holly on two corners, and a greeting in the corner
+			hg.Theme.DrawBaubleLine(m + tick + U(8), m, w - (m + tick + U(8)) * 2, a)
+			hg.Theme.DrawHolly(m + U(4), m + U(4), U(30), a)
+			hg.Theme.DrawHolly(w - m - U(4), h - m - U(4), U(30), a)
+		end
+		draw.SimpleText(xmas and "ROUND OVER  -  MERRY CHRISTMAS" or "ROUND OVER", "FracRE_Corner", m + U(10), h - m - U(8), Color(150, 150, 150, 160), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		surface.SetAlphaMultiplier(1)		if self.DrawInk then self:DrawInk(now, age) end
 
 		-- portraits are rendered here, outside any card matrix, a couple per frame

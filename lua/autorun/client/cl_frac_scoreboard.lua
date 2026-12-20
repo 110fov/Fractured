@@ -422,6 +422,16 @@ local function FracScoreboardShow()
 		local title = hg.FracScrambleText and hg.FracScrambleText(titleSc) or serverName
 		draw.SimpleText(title, "FracSB_Title", w / 2 + 2, hy + SBU(22) + 2, Color(0, 0, 0, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 		draw.SimpleText(title, "FracSB_Title", w / 2, hy + SBU(22), Color(240, 240, 240), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		local xmas = hg.Theme and hg.Theme.Christmas and hg.Theme.Christmas() and hg.Theme.DrawHolly
+		if xmas then
+			-- holly either side of the title, baubles strung under the header
+			surface.SetFont("FracSB_Title")
+			local tw, th = surface.GetTextSize(title)
+			local hs = SBU(26)
+			hg.Theme.DrawHolly(w / 2 - tw / 2 - hs * 1.2, hy + SBU(22) + th / 2, hs, a)
+			hg.Theme.DrawHolly(w / 2 + tw / 2 + hs * 1.2, hy + SBU(22) + th / 2, hs, a)
+			hg.Theme.DrawBaubleLine(w / 2 - SBU(260), hy + SBU(122), SBU(520), a)
+		end
 
 		-- facts under the title
 		local round = SBIsZCity() and CurrentRound and CurrentRound()
@@ -442,8 +452,12 @@ local function FracScoreboardShow()
 		local function Head(x, label, n)
 			SBSpaced(label, "FracSB_Head", x, top - SBU(34), Color(220, 220, 220), TEXT_ALIGN_LEFT, 4)
 			draw.SimpleText(n, "FracSB_Head", x + colW, top - SBU(34), Color(130, 130, 130), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-			surface.SetDrawColor(255, 255, 255, 50)
-			surface.DrawRect(x, top - SBU(12), colW, 1)
+			if xmas then
+				hg.Theme.DrawBaubleLine(x, top - SBU(12), colW, a)
+			else
+				surface.SetDrawColor(255, 255, 255, 50)
+				surface.DrawRect(x, top - SBU(12), colW, 1)
+			end
 		end
 		Head(left, "PLAYING", plyCol.count or 0)
 		Head(left + colW + gap, "SPECTATING", specCol.count or 0)

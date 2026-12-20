@@ -732,6 +732,9 @@ local function DrawScrawl(t, cx, cy, a, h)
 		m:Translate(Vector(px + sx, py + sy, 0))
 		m:Rotate(Angle(0, srot, 0))
 		m:Scale(Vector(scale, scale, 1))
+		-- centred on the matrix origin: with clipping on, GMod clips by the
+		-- untransformed position and cuts the left / top of each letter off
+		local oldClip = DisableClipping(true)
 		cam.PushModelMatrix(m, true)
 			local la = a * (0.4 + 0.6 * land)
 			draw.SimpleText(ch, "FracDeath_Scrawl", 3, 3, Color(0, 0, 0, 220 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
@@ -739,6 +742,7 @@ local function DrawScrawl(t, cx, cy, a, h)
 			draw.SimpleText(ch, "FracDeath_Scrawl", 1, 0, Color(235, 235, 235, 200 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			draw.SimpleText(ch, "FracDeath_Scrawl", 0, 0, Color(245, 245, 245, 250 * la), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		cam.PopModelMatrix()
+		DisableClipping(oldClip)
 
 		x = x + widths[i] + spacing
 	end
