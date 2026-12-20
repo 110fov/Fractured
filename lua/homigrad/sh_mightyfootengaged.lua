@@ -954,10 +954,51 @@ if SERVER then
                 if (ply:LookupSequence(zcAnim) or -1) < 0 then zcAnim = nil end
             end
             if zcAnim and ply.PlayCustomAnims then
-                local dur, stopAdjust = 1.8, 0.45
-                ply:PlayCustomAnims(zcAnim, true, dur, true, stopAdjust)
+                -- 1:1 with Z-City main's PLAYER:LegAttack: same speed and
+                -- stamina scaling, same foley / step-back / view punch / shove
+                -- at the same cycles. The hit itself is still MFHit (doors,
+                -- props, disarm), fired at main's kick moment (cycle 0.33).
+                local frac = (org and org.stamina and org.stamina.max and org.stamina[1]) and math.Clamp(org.stamina[1] / org.stamina.max, 0, 1) or 1
+                local speedmul = 2 - frac
+                local dur, stopAdjust = 1.5 * speedmul, 0.3 * speedmul
+                ply:EmitSound("player/clothes_generic_foley_0" .. math.random(1, 5) .. ".wav", 65)
+                ply:PlayCustomAnims(zcAnim, true, dur, true, stopAdjust, {
+                    [0.12] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        if not p:IsOnGround() then p:PlayCustomAnims("") return end
+                        local ang = p:EyeAngles() ang[1] = 0
+                        local rp = p:GetPos() + p:OBBCenter()
+                        local tr = util.TraceLine({ start = rp, endpos = rp + ang:Forward() * 32, filter = { hg.GetCurrentCharacter(p), p } })
+                        if tr.Hit then p:SetVelocity(ang:Forward() * -300) end
+                    end,
+                    [0.21] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        if not p:IsOnGround() then p:PlayCustomAnims("") return end
+                        local ang = p:EyeAngles()
+                        if ang[1] > 55 and not (p:KeyDown(IN_DUCK) or p:Crouching()) then
+                            p:ViewPunch(Angle(2, -1, 1))
+                            return
+                        end
+                        p:ViewPunch(Angle(-2, 1, -1))
+                        ang[1] = 0
+                        local rp = p:GetPos() + p:OBBCenter()
+                        local tr = util.TraceLine({ start = rp, endpos = rp + ang:Forward() * 72, filter = { hg.GetCurrentCharacter(p), p } })
+                        if tr.Hit then p:SetVelocity(ang:Forward() * -150) end
+                    end,
+                    [0.33] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        p:EmitSound("player/shove_0" .. math.random(1, 5) .. ".wav", 65)
+                    end,
+                })
                 ply.InLegKick = ct + dur - stopAdjust
                 ply:SetNWFloat("InLegKick", ct + dur - stopAdjust)
+                ply.MFNextKick = ct + dur - stopAdjust
+                timer.Simple(dur * 0.33, function()
+                    if not IsValid(ply) or not ply:Alive() then return end
+                    if IsValid(ply.FakeRagdoll) or not ply:IsOnGround() then return end
+                    MFHit(ply)
+                end)
+                return
             else
                 ply:DoCustomAnimEvent(PLAYERANIMEVENT_ATTACK_GRENADE, 670 + anim)
             end

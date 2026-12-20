@@ -520,8 +520,10 @@ if CLIENT then
                 end
             end
 
+            -- fractured: an open throat owns the arms (sh_neck_slash poses
+            -- them in PrePlayerDraw); both poses on one arm bent it
             local holding = alive and ply:GetNWBool("ZC_AA_Hold", false)
-                and not fumble
+                and not fumble and not ply:GetNWBool("ZC_NeckStagger", false)
             local ease = ply.ZC_AA_Ease or 0
             local gripEase = ply.ZC_AA_GripEase or 0
             local fistEase = ply.ZC_AA_FistEase or 0
@@ -544,11 +546,18 @@ if CLIENT then
                 gripEase = math.max(0, gripEase - FrameTime() / CFG.HOLD_RELEASE)
                 fistEase = math.max(0, fistEase - FrameTime() / CFG.HOLD_RELEASE)
             end
+            local neckOwns = ply:GetNWBool("ZC_NeckStagger", false)
+            if neckOwns then ease, gripEase, fistEase = 0, 0, 0 end -- let go at once, no fade fighting the neck pose
             ply.ZC_AA_Ease = ease
             ply.ZC_AA_GripEase = gripEase
             ply.ZC_AA_FistEase = fistEase
 
-            if ease > 0 and alive and not fumble then
+            if neckOwns then
+                if ply.ZC_AA_Posed then
+                    ply.ZC_AA_Posed = false
+                    ResetArmsC(ply)
+                end
+            elseif ease > 0 and alive and not fumble then
                 local side = ply:GetNWBool("ZC_AA_SideR", false)
                     and "R" or "L"
                 HoldPoseC(ply, side, SmoothC(ease), SmoothC(gripEase),

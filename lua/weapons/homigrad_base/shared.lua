@@ -1092,69 +1092,131 @@ if CLIENT then
 		if shoot < 0.03 then fracKick = 1 end
 		if fracShown < 0.01 then return end
 
+		-- fractured: vertical panel. Each round lies sideways (tip to the left)
+		-- on its own row, rows going down with a gap so they never overlap; the
+		-- chambered round is the top row. The rounds are drawn as shapes, not
+		-- the ammo icon, so every row has the same exact height. Shell-by-shell
+		-- weapons show the empty tube slots and the shell being loaded slides
+		-- in; a bar beside the rows fills upward while reloading.
 		local a = fracShown
+		local ea = math.ease.OutExpo(a)
 		local sw, sh = ScrW(), ScrH()
-		local w = AU(300)
-		local h = AU(92) + (reloading and AU(30) or 0)
-		local x = sw - w - AU(70) + (1 - math.ease.OutExpo(a)) * AU(80)
-		local y = sh * 0.78 - AU(40)
+		local insert = self.AnimInsert and true or false
+		local ammoName = AmmoName(self)
+		local isShell = insert or string.find(ammoName, "GAUGE", 1, true) or string.find(ammoName, "BUCK", 1, true)
+		local slots = insert and math.Clamp(clipsize, 1, 10) or 8
+		local shown = math.min(clip, slots)
 
-		-- panel: dark fade from the right, thin hairline, side accent
-		surface.SetMaterial(ammoGrad)
-		surface.SetDrawColor(0, 0, 0, 190 * a)
-		surface.DrawTexturedRectUV(x, y, w, h, 1, 0, 0, 1)
+		local pad = AU(14)
+		local w = AU(178)
+		-- the ammo icons (vgui/hud/bullets/*.png) are square pictures with the
+		-- round lying sideways on the right, at most 28% of the picture tall:
+		-- drawn unrotated at iconS, a row step of 31% of iconS never overlaps
+		local iconS = AU(isShell and 92 or 100)
+		local rowH = math.ceil(iconS * 0.28)
+		local rowGap = AU(3)
+		local rowStep = rowH + rowGap
+		local roundLen = math.floor(iconS * 0.66)
+		local headH = AU(26)
+		local colH = slots * rowStep - rowGap
+		local footH = AU(64)
+		local h = pad + headH + colH + AU(14) + footH
+		local x = sw - w - AU(48) + (1 - ea) * AU(80)
+		local y = math.max(sh * 0.9 - h, AU(20))
+
+		local function Txt(s, font, tx, ty, col, ax, ay)
+			draw.SimpleText(s, font, tx + 1, ty + 1, Color(0, 0, 0, 170 * a), ax, ay)
+			draw.SimpleText(s, font, tx, ty, col, ax, ay)
+		end
+
+		-- one round from the ammo icon, lying sideways in its row. rx = where
+		-- the round's visible part starts, k = brightness 0..1, al = alpha 0..1
+		local tex = texture or matPistolAmmo
+		-- where the round starts inside the picture: high_caliber fills the
+		-- whole width, low / buck start about a third in
+		local texName = (tex and tex.GetName and tex:GetName()) or ""
+		local startFrac = string.find(texName, "high_caliber", 1, true) and 0 or 0.34
+		local function Round(rx, ry, k, al)
+			local x0 = rx - iconS * startFrac
+			local y0 = ry + rowH / 2 - iconS / 2
+			surface.SetMaterial(tex)
+			surface.SetDrawColor(0, 0, 0, 170 * al)
+			surface.DrawTexturedRect(x0 + 2, y0 + 2, iconS, iconS)
+			surface.SetDrawColor(255 * k, 255 * k, 255 * k, 245 * al)
+			surface.DrawTexturedRect(x0, y0, iconS, iconS)
+		end
+
+		-- the box: dark rounded body, thin border, accent strip on the left
+		draw.RoundedBox(AU(6), x, y, w, h, Color(10, 10, 12, 205 * a))
+		surface.SetDrawColor(255, 255, 255, 26 * a)
+		surface.DrawOutlinedRect(x, y, w, h, 1)
+		local amber = Color(235, 190, 90, 230 * a)
+		surface.SetDrawColor(reloading and amber or Color(235, 235, 235, 200 * a))
+		surface.DrawRect(x + 1, y + AU(10), AU(2), h - AU(20))
+
+		-- header: ammo name
+		Txt(ammoName, "FracAmmo_Small", x + pad, y + pad, Color(165, 165, 165, 235 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+		-- rows of rounds
+		local colTop = y + pad + headH
+		local rx = x + pad + AU(8) - fracKick * AU(5)
+		local left = reloading and math.max(self.reload - now, 0) or 0
+		local frac = reloading and (1 - math.Clamp(left / reloadDur, 0, 1)) or 0
+		render.PushFilterMin(TEXFILTER.ANISOTROPIC)
+		render.PushFilterMag(TEXFILTER.ANISOTROPIC)
+		for i = 1, slots do
+			local ry = colTop + (i - 1) * rowStep
+			if i <= shown then
+				local k = (i == 1) and 1 or math.max(0.6, 1 - (i - 1) * 0.05)
+				local fade = (i == 1) and 1 or math.max(0.45, 1 - (i - 1) * 0.07)
+				Round(rx, ry, k, a * fade)
+			elseif insert then
+				-- empty tube slot: a faint round; the shell going in slides in
+				-- from the right and fades up
+				local loading = reloading and i == shown + 1
+				local e = loading and math.ease.OutCubic(frac) or 0
+				Round(rx + (1 - e) * AU(40), ry, 1, a * (0.12 + 0.88 * e))
+			end
+		end
+		render.PopFilterMag()
+		render.PopFilterMin()
 		draw.NoTexture()
-		surface.SetDrawColor(255, 255, 255, 20 * a)
-		surface.DrawRect(x + AU(14), y + AU(56), w - AU(14), 1)
-		surface.SetDrawColor(235, 235, 235, 200 * a)
-		surface.DrawRect(x + w - 2, y + AU(10), 2, h - AU(20))
-
-		-- next rounds, chambered one first (rightmost), older ones fade out left
-		local shown = math.min(clip, 8)
-		local size = AU(46)
-		local step = AU(19)
-		local bx = x + w - AU(24) - size / 2 - fracKick * AU(6)
-		local by = y + AU(52)
-		for i = 1, shown do
-			local cx = bx - (i - 1) * step
-			local fade = (i == 1) and 1 or math.max(0.25, 1 - (i - 1) * 0.11)
-			fracShadowCol.a = 180 * a * fade
-			DrawBullet(texture, cx + 2, by + 2, size, fracShadowCol)
-			local v = (i == 1) and 245 or 200
-			fracBulletCol.r, fracBulletCol.g, fracBulletCol.b, fracBulletCol.a = v, v, v, 235 * a * fade
-			DrawBullet(texture, cx, by, size, fracBulletCol)
-		end
 		if shown > 0 then
-			-- tick under the chambered round
-			surface.SetDrawColor(235, 235, 235, 200 * a)
-			surface.DrawRect(bx - AU(7), by + AU(3), AU(14), 1)
-		end
-
-		-- spare magazines / loose rounds
-		if magCount > 0 then
-			draw.SimpleText("+" .. magCount, "FracAmmo_Big", x + AU(16) + 1, y + AU(30) + 1, Color(0, 0, 0, 200 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			draw.SimpleText("+" .. magCount, "FracAmmo_Big", x + AU(16), y + AU(30), Color(235, 235, 235, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			draw.SimpleText(self.AnimInsert and "LOOSE" or (magCount == 1 and "MAG" or "MAGS"), "FracAmmo_Small", x + AU(16), y + AU(46), Color(120, 120, 120, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		end
-
-		-- ammo name, and the rough fill level while inspecting / holding R
-		draw.SimpleText(AmmoName(self), "FracAmmo_Small", x + w - AU(14), y + AU(64), Color(160, 160, 160, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-		if fracLong > 0.02 then
-			draw.SimpleText(FillText(clip, clipsize, self.OpenBolt), "FracAmmo_Status", x + AU(16), y + AU(62), Color(225, 225, 225, 230 * a * fracLong), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		end
-
-		-- reload timer
-		if reloading then
-			local left = math.max(self.reload - now, 0)
-			local frac = 1 - math.Clamp(left / reloadDur, 0, 1)
-			local ry = y + AU(96)
-			local rw = w - AU(30)
-			surface.SetDrawColor(255, 255, 255, 18 * a)
-			surface.DrawRect(x + AU(16), ry, rw, AU(3))
+			-- chamber marker left of the top round
 			surface.SetDrawColor(235, 235, 235, 220 * a)
-			surface.DrawRect(x + AU(16), ry, rw * frac, AU(3))
-			draw.SimpleText("RELOADING", "FracAmmo_Small", x + AU(16), ry + AU(8), Color(140, 140, 140, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			draw.SimpleText(string.format("%.1fs", left), "FracAmmo_Small", x + AU(16) + rw, ry + AU(8), Color(225, 225, 225, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+			surface.DrawRect(rx - AU(8), colTop + rowH * 0.2, AU(2), rowH * 0.6)
+		end
+
+		-- reload bar: right of the rows, fills upward
+		local barW = AU(4)
+		local barX = x + w - pad - barW
+		surface.SetDrawColor(255, 255, 255, 16 * a)
+		surface.DrawRect(barX, colTop, barW, colH)
+		if reloading then
+			local fh = math.floor(colH * frac)
+			surface.SetDrawColor(amber)
+			surface.DrawRect(barX, colTop + colH - fh, barW, fh)
+			surface.SetDrawColor(255, 240, 200, 255 * a)
+			surface.DrawRect(barX - 1, colTop + colH - fh, barW + 2, AU(2))
+		elseif insert and clipsize > 0 then
+			local fh = math.floor(colH * math.Clamp(clip / clipsize, 0, 1))
+			surface.SetDrawColor(235, 235, 235, 110 * a)
+			surface.DrawRect(barX, colTop + colH - fh, barW, fh)
+		end
+
+		-- footer: spare rounds / mags and the status line
+		local by = colTop + colH + AU(14)
+		surface.SetDrawColor(255, 255, 255, 22 * a)
+		surface.DrawRect(x + pad, by - AU(6), w - pad * 2, 1)
+		if magCount > 0 then
+			Txt("+" .. magCount, "FracAmmo_Big", x + w - pad, by + AU(14), Color(235, 235, 235, 235 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+			Txt(insert and "LOOSE" or (magCount == 1 and "MAG" or "MAGS"), "FracAmmo_Small", x + w - pad, by + AU(32), Color(120, 120, 120, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		end
+		if reloading then
+			Txt(insert and "LOADING" or "RELOADING", "FracAmmo_Small", x + pad, by + AU(4), amber, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			Txt(string.format("%.1fs", left), "FracAmmo_Small", x + pad, by + AU(22), Color(225, 225, 225, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		elseif fracLong > 0.02 then
+			Txt(FillText(clip, clipsize, self.OpenBolt), "FracAmmo_Status", x + pad, by + AU(6), Color(225, 225, 225, 230 * a * fracLong), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
 	end
 

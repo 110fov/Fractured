@@ -156,119 +156,9 @@ local function NosePos(ent)
 	end
 end
 
--- ---------------------------------------------------------------------------
--- client: blood running from the nostrils over the lip, drawn on the face.
--- It grows while the nose bleeds and dries/fades out ~20s after it stops.
--- ---------------------------------------------------------------------------
-local streakMat = CreateMaterial("hg_nosebleed_streak", "UnlitGeneric", {
-	["$basetexture"] = "color/white",
-	["$vertexcolor"] = 1,
-	["$vertexalpha"] = 1,
-})
-local streak = setmetatable({}, { __mode = "k" }) -- ply -> { len, last, sev }
-local STREAK_MAX = 3.2  -- units, nostril down to the chin
-local STREAK_FADE = 20
-
-local function DrawStreak(ent, s, a)
-	local pos, ang = NosePos(ent)
-	if not pos then return end
-	local fwd, right, up = ang:Forward(), ang:Right(), ang:Up()
-	local base = pos - fwd * 0.55 -- pull back onto the skin under the nose
-	local w = 0.28 + s.sev * 0.08
-	render.SetMaterial(streakMat)
-	for side = -1, 1, 2 do
-		local top = base + right * (0.32 * side)
-		local len = s.len * (side == 1 and 1 or 0.85)
-		-- a few segments so it follows the lip outward a little
-		local p1 = top
-		local p2 = top - up * len * 0.45 + fwd * 0.12
-		local p3 = top - up * len + fwd * 0.05 + right * (0.08 * side)
-		local col = Color(95, 6, 6, 235 * a)
-		render.StartBeam(3)
-			render.AddBeam(p1, w * 1.15, 0, col)
-			render.AddBeam(p2, w, 0.5, col)
-			render.AddBeam(p3, w * 0.7, 1, col)
-		render.EndBeam()
-	end
-end
-
-hook.Add("PostDrawTranslucentRenderables", "HG_Nosebleed_Face", function(depth, sky)
-	if sky then return end
-	local now = CurTime()
-	local lp = LocalPlayer()
-	for _, ply in player.Iterator() do
-		local sev = ply:GetNWInt(NW_SEV, 0)
-		local active = sev > 0 and ply:Alive() and ply:GetNWFloat(NW_END, 0) > now
-		local s = streak[ply]
-		if active then
-			if not s then s = { len = 0, last = now, sev = sev } streak[ply] = s end
-			s.sev = math.max(s.sev, sev)
-			s.len = math.min(s.len + FrameTime() * (0.5 + sev * 0.35), STREAK_MAX)
-			s.last = now
-		elseif s and (not ply:Alive() or now - s.last > STREAK_FADE) then
-			streak[ply] = nil
-			s = nil
-		end
-		if not s or s.len <= 0.05 then continue end
-		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
-		if ent:IsDormant() or ent:GetPos():DistToSqr(EyePos()) > 800 * 800 then continue end
-		if ply == lp and ent == ply and not ply:ShouldDrawLocalPlayer() then continue end
-		local a = active and 1 or math.Clamp(1 - (now - s.last) / STREAK_FADE, 0, 1)
-		DrawStreak(ent, s, a)
-	end
-end)
-
--- ---------------------------------------------------------------------------
--- client: what the bleeder sees. Blood at the bottom edge of sight, right
--- under the nose: a dark red haze there plus a few drops that run down and
--- off the bottom of the screen. Stronger for worse bleeds, fades when it stops.
--- ---------------------------------------------------------------------------
-local gradUp = Material("vgui/gradient-u")
-local screenA, drops, nextScreenDrop = 0, {}, 0
-
-hook.Add("HUDPaint", "HG_Nosebleed_Screen", function()
-	local lp = LocalPlayer()
-	if not IsValid(lp) then return end
-	local now = CurTime()
-	local sev = lp:GetNWInt(NW_SEV, 0)
-	local active = sev > 0 and lp:Alive() and lp:GetNWFloat(NW_END, 0) > now
-	local target = active and (0.35 + sev * 0.2) or 0
-	screenA = Lerp(FrameTime() * (active and 0.6 or 0.35), screenA, target)
-	if not lp:Alive() then screenA, drops = 0, {} end
-	if screenA < 0.01 and #drops == 0 then return end
-
-	local w, h = ScrW(), ScrH()
-	-- haze rising from the bottom centre, where the nose would be
-	local hh = h * (0.16 + 0.06 * sev)
-	surface.SetMaterial(gradUp)
-	surface.SetDrawColor(90, 0, 0, 170 * screenA)
-	surface.DrawTexturedRectRotated(w / 2, h - hh / 2, w * 0.7, hh, 180)
-	surface.SetDrawColor(60, 0, 0, 120 * screenA)
-	surface.DrawTexturedRectRotated(w / 2, h - hh * 0.3, w * 0.35, hh * 0.6, 180)
-
-	-- drops sliding down the bottom of the view
-	if active and now > nextScreenDrop then
-		nextScreenDrop = now + math.Rand(1.2, 2.6) / sev
-		drops[#drops + 1] = {
-			x = w / 2 + math.Rand(-0.08, 0.08) * w, y = h - hh * math.Rand(0.5, 0.9),
-			v = h * math.Rand(0.03, 0.07), r = math.Rand(3, 6) * (h / 1080) * (0.8 + sev * 0.2), born = now,
-		}
-	end
-	draw.NoTexture()
-	for i = #drops, 1, -1 do
-		local d = drops[i]
-		d.y = d.y + d.v * FrameTime()
-		local age = now - d.born
-		local a = math.Clamp(1 - age / 4, 0, 1) * 220
-		if d.y > h + d.r * 4 or a <= 0 then
-			table.remove(drops, i)
-		else
-			surface.SetDrawColor(110, 4, 4, a)
-			surface.DrawRect(d.x - d.r / 2, d.y - d.r * 3, d.r, d.r * 3) -- the streak behind it
-			draw.RoundedBox(d.r / 2, d.x - d.r * 0.7, d.y - d.r * 0.2, d.r * 1.4, d.r * 1.4, Color(130, 6, 6, a))
-		end
-	end
-end)
+-- Fractured: the face streak (flat beams under the nose) and the screen
+-- overlay (red haze + sliding drops at the bottom of the view) were removed:
+-- the nose drips real blood particles below, which is enough.
 
 hook.Add("Think", "HG_Nosebleed_Drips", function()
 	if not hg or not hg.addBloodPart then return end
@@ -392,10 +282,6 @@ hook.Add("Think", "HG_NoseWipePose", function()
 			hg.PoseArmC(ply, b, m, target, pole, w)
 			if hg.ClenchHandC then hg.ClenchHandC(ply, "L", 0.35 * w, false, true) end
 			wipePosed[ply] = true
-
-			-- the wipe smears some of the streak off the lip
-			local s = streak[ply]
-			if s and f > 0.35 and f < 0.7 then s.len = math.max(s.len - FrameTime() * 2, 0.4) end
 		elseif wipePosed[ply] then
 			wipePosed[ply] = nil
 			ResetLeftArm(ply)

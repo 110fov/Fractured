@@ -191,7 +191,118 @@ local DICT = {
 	["kick"] = "Кикнуть",
 	["ban"] = "Забанить",
 	["reason"] = "Причина",
+
+	-- fractured: more coverage (loadouts, HUD, minigames, modes)
+	["default presets"] = "Стандартные наборы",
+	["custom presets"] = "Свои наборы",
+	["+ save current as preset"] = "+ Сохранить текущий набор",
+	["load"] = "Загрузить",
+	["randomise: on"] = "Случайно: Вкл",
+	["randomise: off"] = "Случайно: Выкл",
+	["equipped"] = "Надето",
+	["locked"] = "Закрыто",
+	["owned"] = "Куплено",
+	["unlocked"] = "Открыто",
+	["skillset"] = "Навыки",
+	["skillsets"] = "Наборы навыков",
+	["items"] = "Предметы",
+	["points"] = "Очки",
+	["no description available."] = "Описание отсутствует.",
+	["undiscovered"] = "Не изучено",
+	["inspect to learn more"] = "Осмотрите, чтобы узнать больше",
+	["pick it up to learn more"] = "Подберите, чтобы узнать больше",
+	["reloading"] = "Перезарядка",
+	["mag"] = "МАГ",
+	["mags"] = "МАГИ",
+	["loose"] = "РОССЫПЬ",
+	["empty"] = "Пусто",
+	["full"] = "Полный",
+	["nearly full"] = "Почти полный",
+	["about half"] = "Примерно половина",
+	["almost empty"] = "Почти пусто",
+	["dress the wound"] = "Перевяжите рану",
+	["drag the roll around the limb"] = "Ведите бинт вокруг конечности",
+	["wrapping"] = "Перевязка",
+	["lost your grip"] = "Бинт выскользнул",
+	["your hands are shaking"] = "Ваши руки дрожат",
+	["hide and seek"] = "Прятки",
+	["hide"] = "Прячьтесь",
+	["seeker"] = "Искатель",
+	["lead seeker"] = "Главный искатель",
+	["hider"] = "Прячущийся",
+	["you are a seeker"] = "Вы — искатель",
+	["you are the lead seeker"] = "Вы — главный искатель",
+	["they are hiding."] = "Они прячутся.",
+	["get ready"] = "Приготовьтесь",
+	["choose your weapon"] = "Выберите оружие",
+	["click to select"] = "Нажмите, чтобы выбрать",
+	["selected"] = "Выбрано",
+	["the seekers come in"] = "Искатели выйдут через",
+	["the seekers are here."] = "Искатели здесь.",
+	["the hiders survived"] = "Прячущиеся выжили",
+	["the hiders survived."] = "Прячущиеся выжили.",
+	["the seekers win"] = "Искатели победили",
+	["the seekers found everyone."] = "Искатели нашли всех.",
+	["nobody made it"] = "Никто не выжил",
+	["nobody made it."] = "Никто не выжил.",
+	["your team won"] = "Ваша команда победила",
+	["your team lost"] = "Ваша команда проиграла",
+	["get behind them to execute"] = "Зайдите сзади, чтобы казнить",
+	["hold your melee weapon to execute"] = "Возьмите оружие ближнего боя, чтобы казнить",
+	["unlocked!"] = "Открыто!",
+	["commands..."] = "Команды...",
+	["player stats..."] = "Статистика игроков...",
+	["mode queue..."] = "Очередь режимов...",
+	["reroll queue"] = "Перемешать очередь",
+	["refresh"] = "Обновить",
+	["revert"] = "Отменить",
+	["clear"] = "Очистить",
+	["save record"] = "Сохранить запись",
+	["level"] = "Уровень",
+	["karma"] = "Карма",
+	["achievements"] = "Достижения",
+	["new round"] = "Новый раунд",
+	["round duration"] = "Длительность раунда",
+	["casualties"] = "Потери",
+	["damage dealt"] = "Нанесено урона",
+	["damage received"] = "Получено урона",
+	["most kills"] = "Больше всего убийств",
+	["there was no traitor"] = "Предателя не было",
+	["nobody made it out"] = "Никто не выбрался",
+	["the traitor took their own life"] = "Предатель покончил с собой",
+	["thoughts"] = "Мысли",
+	["hints"] = "Подсказки",
+	["head nuggets"] = "Ошмётки головы",
+	["eye clouding"] = "Помутнение глаз",
 }
+
+-- Phrases with a number / name inside: Lua patterns over the lower-cased text,
+-- %1.. are the captures (put back as they were, not lower-cased).
+local PATTERNS = {
+	{ "^you go in (.+)$", "Вы выходите через %1" },
+	{ "^layer (%d+) of (%d+)$", "Слой %1 из %2" },
+	{ "^(%d+)%% left$", "Осталось %1%%" },
+	{ "^ran: (.+)$", "Выполнено: %1" },
+	{ "^copied: (.+)$", "Скопировано: %1" },
+	{ "^still hidden: (.+)$", "Всё ещё прячутся: %1" },
+	{ "^(%d+) hiders still hidden$", "Всё ещё прячутся: %1" },
+	{ "^most found: (.+)$", "Больше всего нашёл: %1" },
+	{ "^round duration = (.+)$", "Длительность раунда = %1" },
+	{ "^casualties = (.+)$", "Потери = %1" },
+	{ "^damage dealt = (.+)$", "Нанесено урона = %1" },
+	{ "^damage received = (.+)$", "Получено урона = %1" },
+	{ "^most kills: (.+)$", "Больше всего убийств: %1" },
+	{ "^(.+) is over$", "%1: конец" },
+	{ "^(.+) survived$", "%1 выжили" },
+	{ "^(.+) was the last one standing$", "%1 остался последним" },
+	{ "^(%d+) pts$", "%1 очк." },
+	{ "^level (%d+)$", "Уровень %1" },
+	{ "^lv (%d+)$", "ур. %1" },
+}
+-- position-capture version of each pattern: "(x)" -> "()(x)()"
+for _, p in ipairs(PATTERNS) do
+	p.pos = string.gsub(p[1], "%b()", function(c) return "()" .. c .. "()" end)
+end
 
 ---------------------------------------------------------------------------
 -- Cyrillic-aware casing (string.upper/lower only handle ASCII)
@@ -232,6 +343,26 @@ local function Compute(s)
 		local base, suf = string.match(key, "^(.-)%s*([:%.…]+)$")
 		if base and DICT[base] then
 			tr, suffix = DICT[base], suf
+		end
+	end
+	if not tr then
+		-- phrases with numbers / names in them; the captures come from the
+		-- original text so names keep their own spelling
+		-- string.lower only changes ASCII bytes, so positions in key and in the
+		-- trimmed original line up: match with position captures on key, then
+		-- cut the captured text out of the original
+		local orig = string.Trim(s)
+		for _, p in ipairs(PATTERNS) do
+			local r = { string.match(key, p.pos) }
+			if r[1] ~= nil then
+				local caps = {}
+				for i = 1, #r / 3 do
+					caps[i] = string.sub(orig, r[(i - 1) * 3 + 1], r[(i - 1) * 3 + 3] - 1)
+				end
+				tr = string.gsub(p[2], "%%(%d)", function(n) return caps[tonumber(n)] or "" end)
+				tr = string.gsub(tr, "%%%%", "%%")
+				break
+			end
 		end
 	end
 	if not tr then return NONE end
@@ -312,6 +443,23 @@ if not hg.LangWrapped then
 	end
 	if p_SetTooltip then
 		PANEL.SetTooltip = function(self, text, ...) return p_SetTooltip(self, hg.L(text), ...) end
+	end
+
+	-- fractured: hint boxes are markup ("<font=..>Text</font>"), which never
+	-- goes through the functions above; translate each run of plain text
+	-- between the tags. Each line is looked up on its own.
+	if markup and markup.Parse then
+		local m_Parse = markup.Parse
+		markup.Parse = function(text, ...)
+			if isstring(text) and hg.L then
+				-- only text after a ">" (or at the start) is plain text; what is
+				-- inside "<...>" is a tag and is left alone
+				text = string.sub(string.gsub(">" .. text, ">([^<]+)", function(run)
+					return ">" .. string.gsub(run, "[^\n]+", function(line) return hg.L(line) end)
+				end), 2)
+			end
+			return m_Parse(text, ...)
+		end
 	end
 end
 

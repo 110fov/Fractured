@@ -91,7 +91,7 @@ local fixbones = {
 	//["ValveBiped.Bip01_L_Hand"] = true,
 }
 
-function hg.Ragdoll_Create(ply)
+function hg.Ragdoll_Create(ply, isFake)
 	local Data = duplicator.CopyEntTable( ply )
 	local ragdoll = ents.Create("prop_ragdoll")
 	duplicator.DoGeneric( ragdoll, Data )
@@ -273,7 +273,9 @@ function hg.Ragdoll_Create(ply)
 		end
 		hook_Run("Ragdoll Collide", ragdoll, data)
 	end)
-	local velocity = ply:GetVelocity()
+	-- a knockdown hands its launch over here: ply:SetVelocity() would only
+	-- land on the player's next move, after these bones were already placed
+	local velocity = (isFake and hg.TakeFakeLaunch and hg.TakeFakeLaunch(ply)) or ply:GetVelocity()
 	--local phys = ragdoll:GetPhysicsObject()
 	--if IsValid(phys) then --phys:SetMass(20)
 	--end
@@ -469,7 +471,12 @@ function hg.Ragdoll_Create(ply)
 		local tipAxis = Vector(-dir.y, dir.x, 0)
 		local pelvis = ragdoll:GetPhysicsObjectNum(0)
 
-		if IsValid(pelvis) then
+		-- fractured: a conscious fall on the feet tries to catch its balance
+		-- (hg_stumble.lua) instead of being toppled on the spot
+		local caught = isFake and hg.StumbleTakeover and ply:Alive()
+			and hg.StumbleTakeover(ply, ragdoll, dir, velocity)
+
+		if IsValid(pelvis) and not caught then
 			pelvis:AddAngleVelocity(tipAxis * math.Rand(120, 200))
 			pelvis:AddVelocity(dir * math.Rand(30, 70))
 		end

@@ -467,6 +467,9 @@ hook.Add("PlayerSpawn", "HG-GetupAnim", function(ply)
 	else
 		ClearGetup(ply)
 	end
+	-- the raise phase holds +use on the client: release it, or E stayed held
+	-- after a respawn mid-raise
+	if ply.GetupRaising then ply:ConCommand("-use") end
 	ply.GetupRaising = nil
 end)
 

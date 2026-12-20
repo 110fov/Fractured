@@ -37,12 +37,43 @@ local function IsAccent(r, g, b)
 	return (r == 235 or r == 236) and g == r and b == r
 end
 
+-- whole-UI palette while a menu is open (the in-game HUD keeps its look
+-- apart from the accent): near-black panels turn deep pine, faint white
+-- hairlines / hover fills turn warm gold, grey labels turn frosty.
+local menuOpen = false
+hook.Add("Think", "HG_ThemeMenuOpen", function() menuOpen = vgui.CursorVisible() end)
+
 local function ThemedSet(r, g, b, a)
 	if istable(r) then r, g, b, a = r.r, r.g, r.b, r.a end
-	if not textured and IsAccent(r, g, b) then
-		return origSet(AR, AG, AB, a or 255)
+	if not textured and r and g == r and b == r then
+		if IsAccent(r, g, b) then
+			return origSet(AR, AG, AB, a or 255)
+		end
+		if menuOpen then
+			a = a or 255
+			if r <= 32 and r > 0 and a >= 60 then
+				-- dark panel fill -> pine
+				return origSet(r * 0.45, r + 12, r * 0.6 + 6, a)
+			elseif r == 0 and a >= 100 and a <= 235 then
+				return origSet(0, 12, 6, a)
+			elseif r == 255 and a <= 160 then
+				-- hairlines, hover fills, focus outlines -> gold
+				return origSet(255, 214, 140, a)
+			end
+		end
 	end
 	return origSet(r, g, b, a)
+end
+
+hg.FracOrigSetTextColor = hg.FracOrigSetTextColor or surface.SetTextColor
+local origText = hg.FracOrigSetTextColor
+local function ThemedText(r, g, b, a)
+	if istable(r) then r, g, b, a = r.r, r.g, r.b, r.a end
+	if menuOpen and r and g == r and b == r and r >= 100 and r <= 185 then
+		-- secondary grey text -> frost blue (same brightness, readable)
+		return origText(r * 0.86, r * 0.97, math.min(r * 1.18, 255), a)
+	end
+	return origText(r, g, b, a)
 end
 local function ThemedMat(m)
 	textured = true
@@ -58,10 +89,12 @@ local function Install(on)
 		surface.SetDrawColor = ThemedSet
 		surface.SetMaterial = ThemedMat
 		draw.NoTexture = ThemedNoTex
+		surface.SetTextColor = ThemedText
 	else
 		surface.SetDrawColor = origSet
 		surface.SetMaterial = origMat
 		draw.NoTexture = origNoTex
+		surface.SetTextColor = origText
 	end
 end
 -- a new frame starts untextured as far as the swap is concerned
@@ -154,6 +187,55 @@ local function DrawFrost(w, h, k)
 	textured = false
 end
 
+-- a string of lights sagging along the top edge; bulbs blink in a slow
+-- chase, each with a soft glow
+local BULB_COLS = { Color(220, 50, 50), Color(60, 180, 90), Color(240, 190, 70), Color(90, 150, 230) }
+local glowMat = Material("sprites/light_glow02_add")
+local function DrawGarland(w, h, k, now)
+	if k <= 0.01 then return end
+	local spans = 7
+	local spanW = w / spans
+	local sag = h * 0.028
+	local top = -h * 0.004
+	local bulbsPer = 6
+	origNoTex()
+	-- the wire
+	local prevX, prevY
+	for i = 0, spans * 16 do
+		local x = i / (spans * 16) * w
+		local u = (x % spanW) / spanW
+		local y = top + math.sin(u * math.pi) * sag
+		if prevX then
+			origSet(20, 28, 22, 220 * k)
+			surface.DrawLine(prevX, prevY, x, y)
+			surface.DrawLine(prevX, prevY + 1, x, y + 1)
+		end
+		prevX, prevY = x, y
+	end
+	-- the bulbs
+	local r = math.max(3, math.floor(h * 0.0055))
+	local n = 0
+	for s = 0, spans - 1 do
+		for b = 1, bulbsPer do
+			n = n + 1
+			local u = b / (bulbsPer + 1)
+			local x = s * spanW + u * spanW
+			local y = top + math.sin(u * math.pi) * sag + r * 1.6
+			local col = BULB_COLS[n % #BULB_COLS + 1]
+			local lit = 0.45 + 0.55 * math.max(0, math.sin(now * 2.2 - n * 0.9))
+			origSet(30, 30, 30, 230 * k)
+			surface.DrawRect(x - r * 0.5, y - r * 1.5, r, r * 0.7)
+			origMat(glowMat)
+			origSet(col.r, col.g, col.b, 120 * k * lit)
+			surface.DrawTexturedRect(x - r * 4, y - r * 4, r * 8, r * 8)
+			origNoTex()
+			origSet(Lerp(lit, col.r * 0.5, math.min(col.r + 40, 255)), Lerp(lit, col.g * 0.5, math.min(col.g + 40, 255)), Lerp(lit, col.b * 0.5, math.min(col.b + 40, 255)), 255 * k)
+			surface.DrawRect(x - r * 0.6, y - r * 0.8, r * 1.2, r * 1.8)
+		end
+	end
+	textured = false
+end
+
 local frostK = 0
 local lastT = RealTime()
 hook.Add("DrawOverlay", "HG_ThemeSnow", function()
@@ -171,6 +253,7 @@ hook.Add("DrawOverlay", "HG_ThemeSnow", function()
 
 	frostK = Lerp(math.min(dt * 3, 1), frostK, menu and 1 or 0)
 	DrawFrost(w, h, frostK)
+	DrawGarland(w, h, frostK, now)
 
 	if count > 0 then
 		local wind = Wind(now) * h / 1080
@@ -213,7 +296,7 @@ local function Register()
 	if not (hg.settings and hg.settings.Add) then return false end
 	registered = true
 	hg.settings:Add({ category = "UI", convar = "hg_theme_christmas", title = "Christmas theme",
-		desc = "Snow over the whole UI, frost on open menus and holly red accents.", type = "bool", order = 1 })
+		desc = "Festive menus: pine panels, gold lines, red accents, frosted labels, lights along the top, snow and frost.", type = "bool", order = 1 })
 	hg.settings:Add({ category = "UI", convar = "hg_theme_snow_amount", title = "Snow amount",
 		desc = "Christmas theme: how heavy the snowfall is.", type = "float", min = 0, max = 2, decimals = 1, order = 3 })
 	return true

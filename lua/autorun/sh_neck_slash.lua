@@ -1303,15 +1303,26 @@ if CLIENT then
             local wm = wep.GetWM and wep:GetWM()
             if IsValid(wm) then wm:SetNoDraw(hide) end
         end
+        -- fractured: with only the left hand on the throat a long gun has no
+        -- support hand and hung in the air in third person. Pistols (one hand,
+        -- light) stay; anything heavier is hidden too.
+        local function NeedsHide(ply)
+            if NH.Holding(ply, "R") then return true end
+            if not NH.Holding(ply, "L") then return false end
+            local wep = ply:GetActiveWeapon()
+            if not IsValid(wep) or not wep.ishgweapon then return false end
+            local cat = string.lower(wep.Category or "")
+            return not ((wep.weight or 1) <= 1.5 or string.find(cat, "pistol", 1, true))
+        end
         hook.Add("Think", "ZC_NeckHideWeapon", function()
             for ply, wep in pairs(NH.hidden) do
-                if not IsValid(ply) or not NH.Holding(ply, "R") or ply:GetActiveWeapon() ~= wep then
+                if not IsValid(ply) or not NeedsHide(ply) or ply:GetActiveWeapon() ~= wep then
                     SetWepHidden(wep, false)
                     NH.hidden[ply] = nil
                 end
             end
             for _, ply in player.Iterator() do
-                if NH.Holding(ply, "R") then
+                if NeedsHide(ply) then
                     local wep = ply:GetActiveWeapon()
                     if IsValid(wep) and NH.hidden[ply] ~= wep and wep:GetClass() ~= "weapon_hands_sh" then
                         SetWepHidden(wep, true)
@@ -4177,7 +4188,11 @@ local function Tick(ply)
     -- controller), both hands clamped on the throat. The floor theatre only
     -- starts once the stumble has ended (st.fallTime is set then). =====
     if st.stumblePending then
-        if not IsValid(rag.hgStumble) and now > (st.stumbleStartAt or now) + 0.2 then
+        -- fractured: the stumble is hg_stumble.lua now (no hgStumble controller
+        -- entity any more): checking the old entity ended every neck-cut
+        -- stumble 0.2 s in and dropped the body straight to the floor
+        local stumbling = hg.IsRagdollStumbling and hg.IsRagdollStumbling(rag)
+        if not stumbling and now > (st.stumbleStartAt or now) + 0.2 then
             NX.EndStumble(ply, st)
         else
             curBase = st.pelvis:GetVelocity()
@@ -4551,6 +4566,15 @@ local function Tick(ply)
 
     if not smallFloor then
         HoldNeck(st, grip, weights)
+    elseif IsValid(ply) then
+        -- fractured: small cuts on the floor used to drop the hold entirely
+        -- ("no anim on the floor"). The hands stay on the throat; a hand
+        -- only leaves while the player actively uses it (fake control:
+        -- RMB = right hand, LMB = left hand; with duck those are kicks).
+        local duck = ply:KeyDown(IN_DUCK)
+        local useR = not duck and ply:KeyDown(IN_ATTACK2)
+        local useL = not duck and ply:KeyDown(IN_ATTACK)
+        HoldNeck(st, grip, { useR and 0 or (weights[1] or 1) * 0.75, useL and 0 or (weights[2] or 1) * 0.75 })
     end
 
     -- ===== seizure posture: fast, shallow convulsions through every limb =====

@@ -146,8 +146,15 @@ hook.Add("Think", "HG_FakeRagdollScrapeLoop", function()
 		-- body wedges itself on the floor. If the actual physics has stopped,
 		-- kill the loop instead of leaving it repeating at the first contact
 		-- point forever.
-		local phys = rag:GetPhysicsObject()
-		local moveSpeed = IsValid(phys) and phys:GetVelocity():Length() or 0
+		-- fractured: measured from the pelvis bone. A server ragdoll's
+		-- clientside physics object is not simulated (velocity 0), so the old
+		-- check muted every loop after half a second.
+		local pb = rag:LookupBone("ValveBiped.Bip01_Pelvis")
+		local pp = pb and pb >= 0 and rag:GetBonePosition(pb) or rag:GetPos()
+		local last = rag.hgScrapeLastPos
+		local dtf = FrameTime()
+		local moveSpeed = (last and dtf > 0) and (pp:Distance(last) / dtf) or speed
+		rag.hgScrapeLastPos = pp
 		if moveSpeed < 6 then
 			stillSince[id] = stillSince[id] or now
 			if now - stillSince[id] > 0.5 then
@@ -165,7 +172,8 @@ hook.Add("Think", "HG_FakeRagdollScrapeLoop", function()
 		pos = pos or rag:GetPos()
 
 		local path = rag:GetNWBool("HG_PlayerScrapeRough", false) and SCRAPE_ROUGH or SCRAPE_SMOOTH
-		local volume = math.Clamp(speed / 900, 0.06, 0.20) * volumeMul
+		-- fractured: was 0.06-0.20, barely audible
+		local volume = math.Clamp(0.3 + speed / 1500, 0.3, 0.75) * volumeMul
 		local pitch = math.Clamp(105 - speed * 0.04, 85, 105)
 
 		local chan = channels[id]

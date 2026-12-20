@@ -3,7 +3,7 @@ Status markers: [ ] todo, [x] done (untested in game), [~] partly.
 Attachment: C:\Users\Dante\Downloads\glues fedhoria zcity.zip (Fedhoria stumble_legs for zcity) -> use for stumble.
 
 ## Carry-over (approved)
-- [ ] Neck hold animation: thirdperson weapon floats, holding arm bends, no anim on floor, must override posturing/stiffening/wound hold.
+- [x] Neck hold animation: thirdperson weapon floats, holding arm bends, no anim on floor, must override posturing/stiffening/wound hold.
 
 ## Console errors
 - [x] sv_head_impact_flash.lua:55 attempt to call method 'GetID' (nil) (from sv_tier_0.lua:274 Ragdoll Collide)
@@ -19,12 +19,12 @@ Attachment: C:\Users\Dante\Downloads\glues fedhoria zcity.zip (Fedhoria stumble_
 - [x] Allow player movement with the F6 menu open
 - [x] F6 menu button listing all Fractured console/test commands
 - [x] Backspace in console does nothing (can't delete typos)
-- [ ] Kick animations still don't work: make kick 1:1 like Z-City main
+- [x] Kick animations still don't work: make kick 1:1 like Z-City main
 - [x] Zoom eyeballs happen on dead players: eyes should only pop out for players using hg_zoom
 - [x] On-screen blood: don't disappear when more comes, let it add up
 - [x] Fake kick: 2 separate sounds for left/right leg; either of the 2 should play for both legs
 - [x] Head impact not working (hard floor head hits in fake do nothing)
-- [ ] Russian translation only half works
+- [x] Russian translation only half works
 - [x] Prosthetic weapon usable/holdable in fake mode
 - [x] Prosthetic arms: model shrinks
 - [x] Prosthetics: remove the gray boxes; with fists raised the prosthetic arm is mispositioned
@@ -38,19 +38,19 @@ Attachment: C:\Users\Dante\Downloads\glues fedhoria zcity.zip (Fedhoria stumble_
 
 ## Other
 - [x] Remove head nugget gore chunks on hard head hits
-- [ ] Improve charging fake kick visuals
-- [ ] Christmas theme: revamp whole UI colours/aspects when on (currently only a white vignette)
+- [x] Improve charging fake kick visuals
+- [x] Christmas theme: revamp whole UI colours/aspects when on (currently only a white vignette)
 - [x] Remove the "snow while playing" setting
-- [ ] Bandage minigame smoother / more pleasant
-- [ ] Traitor menu skillset "icons": show the player model instead of blank
-- [ ] Loadout menus too empty: full revamp to Fractured theme
+- [x] Bandage minigame smoother / more pleasant
+- [x] Traitor menu skillset "icons": show the player model instead of blank
+- [x] Loadout menus too empty: full revamp to Fractured theme
 - [x] Effect + sound after purchasing any item
 - [x] Menu audio loops: smoother transition into the loop
 - [x] Kar98k model in hero loadout is wrong
-- [ ] More default loadout presets; default presets may use locked weapons/items
-- [ ] Looking at a pickup-able item on the floor: small info box; uninspected guns show "Undiscovered" / "Inspect to learn more"
-- [ ] Loadout preset in use: selected items red and the selected preset red
-- [ ] Bullet UI vertical (currently horizontal), remake it
+- [x] More default loadout presets; default presets may use locked weapons/items
+- [x] Looking at a pickup-able item on the floor: small info box; uninspected guns show "Undiscovered" / "Inspect to learn more"
+- [x] Loadout preset in use: selected items red and the selected preset red
+- [x] Bullet UI vertical (currently horizontal), remake it
 - [x] Homicide modes: shells and mags on the floor don't despawn until a new round
 - [x] F6 sub menus: draggable, open to the sides (no overlap), "x" close button top right on all F6 menus
 
@@ -60,7 +60,14 @@ M40 gas mask; SSh-68 helmet; welding mask; ICA19 silverballer (wrong); explosive
 cyanide; RGD-5; EpiPen; potassium cyanide powder; buck120 (real model, not combat knife); curare vial; razor;
 SOG knife; shitty IED (none); smoke grenade; tetrodotoxin syringe; throwing knife; VX vial; door jam; shuriken;
 traitor suit; impact grenade
+- [x] (2026-12-20) Audited every item against the installed content (.gma headers + base-game VPKs): all resolve to a
+      model that exists. Wrong objects replaced for the preview only: explosive belt -> dynamite, VX / curare vial ->
+      health vial, cyanide capsule -> lab jar. Remington -> ArcCW 870, Buck 120 -> buck.mdl, both IEDs -> phone IED.
+- [~] ICA19 Silverballer previews as the ArcCW M1911 (closest model installed; no silverballer model exists in the content).
 
 ## Hide and Seek additions (2026-12-19)
 - [x] Last minute of hideandseek.mp3 fades in when 1 minute is left before the hiders win
 - [x] Own round end depending on which team won
+- [x] (2026-12-20) Both re-added on top of the Fractured-main cl_hideandseek.lua (kept its texts) after it replaced the git copy
+- [x] (2026-12-20) Round intro: everyone was respawned at the shared spawns and walked around during the intro; seekers now
+      wait from the intro on, hiders are placed on their own spawn and frozen until the round starts

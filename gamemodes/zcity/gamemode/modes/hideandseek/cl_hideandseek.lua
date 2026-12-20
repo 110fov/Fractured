@@ -45,7 +45,7 @@ end
 
 -- ============================================================================
 -- Music: hiders hear it through the intro (fades out 5-12 s); seekers keep it
--- looping until they spawn in
+-- playing until they spawn in
 -- ============================================================================
 
 local station
@@ -252,7 +252,7 @@ end)
 
 -- ============================================================================
 -- Round end: full-screen banner for the winning team (drawn over the
--- round-end screen for its first seconds)
+-- round-end screen for its first seconds; the hook is at the end of the file)
 -- ============================================================================
 
 local BANNER_LEN = 5
@@ -274,9 +274,9 @@ net.Receive("hns_end", function()
 	surface.PlaySound(winner == 1 and "ambient/alarms/warningbell1.wav" or "ambient/machines/thumper_hit.wav")
 
 	if winner == 1 then
-		chat.AddText(Color(0, 140, 200), "The hiders survived.")
+		chat.AddText(Color(0, 140, 200), "The hiders have survived.")
 	elseif winner == 0 then
-		chat.AddText(Color(190, 30, 30), "The seekers found everyone.")
+		chat.AddText(Color(190, 30, 30), "The seekers have won.")
 	else
 		chat.AddText(Color(160, 160, 160), "Nobody made it.")
 	end
@@ -331,9 +331,9 @@ hook.Add("HUDPaint", "HNS_Intro", function()
 	local ra = math.Clamp((e - 2.2) / 0.8, 0, 1) * fadeOut
 	local line, sub, col
 	if role == ROLE_LEAD then
-		line, sub, col = "You are the Lead Seeker", "Find them. Your drone and your hammer will help.", Color(200, 35, 35)
+		line, sub, col = "You are the Lead Seeker", "Kill them all.", Color(200, 35, 35)
 	elseif role == ROLE_SEEKER then
-		line, sub, col = "You are a Seeker", "Wait for them to hide. Then find every one of them.", Color(190, 40, 40)
+		line, sub, col = "You are a Seeker", "Find every one of them.", Color(190, 40, 40)
 	else
 		line, sub, col = "Hide", "The seekers come for you in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(0, 150, 210)
 	end
@@ -355,7 +355,7 @@ hook.Add("HUDPaint", "HNS_HiderHUD", function()
 		draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "HNS_Big", w / 2, TU(78), left < 10 and Color(220, 60, 60) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	elseif CurTime() - releasedAt < 5 then
 		local a = math.Clamp(5 - (CurTime() - releasedAt), 0, 1)
-		draw.SimpleText("The seekers are here.", "HNS_Big", w / 2, TU(70), Color(220, 50, 50, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("They are here..", "HNS_Big", w / 2, TU(70), Color(220, 50, 50, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end)
 

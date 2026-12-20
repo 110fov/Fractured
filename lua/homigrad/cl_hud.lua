@@ -1144,8 +1144,28 @@ hook.Add("HUDPaint","EntHints",function()
 	hg.BasicHudHint(trace.Entity, trace, hint)
 end)
 
+-- fractured: a weapon you haven't discovered doesn't give its name away on the
+-- floor: "Undiscovered" + how to learn it (inspect, or pick it up)
+local undiscoveredHint = {}
+local function UndiscoveredMarkup(ent)
+	local class = ent:GetClass()
+	local inspect = hg.IsInspectable and hg.IsInspectable(class)
+	local key = class .. (inspect and "+i" or "")
+	local m = undiscoveredHint[key]
+	if m then return m end
+	local how = inspect and "Inspect to learn more" or "Pick it up to learn more"
+	m = markup.Parse("<font=ZCity_Tiny>Undiscovered</font>\n<font=ZCity_SuperTiny><colour=125,125,125>" .. how
+		.. (isstring(ent.HowToUseInstructions) and ("\n" .. ent.HowToUseInstructions) or "") .. "</colour></font>", 450)
+	undiscoveredHint[key] = m
+	return m
+end
+
 function hg.BasicHudHint(ent, trace)
-	hint = (IsValid(ent) and ent.HudHintMarkup) or hint
+	local m = IsValid(ent) and ent.HudHintMarkup
+	if m and ent:IsWeapon() and hg.IsDiscovered and not hg.IsDiscovered(ent:GetClass()) then
+		m = UndiscoveredMarkup(ent)
+	end
+	hint = m or hint
 
 	if not hint then return end
 

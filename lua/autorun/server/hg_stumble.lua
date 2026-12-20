@@ -1,752 +1,1208 @@
--- Fractured <-> Fedhoria integration.
---
--- The natural stumble is the "zcity_fedhoria_players" glue, ported byte for
--- byte (do not edit those files; this file only works around them):
---   lua/autorun/server/zcity_fedhoria_controller.lua  (active_ragdoll_controller)
---   lua/autorun/server/zcity_fedhoria_players.lua     (starts stumble_legs on Fake)
---   lua/fedhoria/modules.lua + modules/*.lua          (stumble_legs, falling_legs,
---                                                      falling_torso, example)
--- Everything the glue does - alive players only, stumble_legs -> falling_legs
--- + falling_torso, stop on death, hold E to pause - stays exactly as it is.
---
--- What this file adds around it:
---   * on/off: hg_stumble_enable and hg_stumble skip the glue's start through
---     its own ZCityFedhoriaDead flag (set before its timer runs)
---   * a body claimed by a Fractured system (neck cut, euphoria posture /
---     stiffening, getup / WWE animation) never gets Fedhoria: it is stopped
---     and the falling phase is skipped, the same way the glue does on death
---   * no player input while stumble_legs runs (hg_stumble_block_input). E
---     still works, because the glue pauses Fedhoria while E is held; while E
---     is held normal fake control works too
---   * forced stumbles for the neck cut and the faulty-wiring shock
---     (hg.StartRagdollStumble), a separate controller that replaces Fedhoria
---     on that body
---   * wound grab: hands spring onto the hit point when a hit drops a player
+-- Fractured: ragdoll stumbling (procedural foot placement + leg IK).
+-- Fractured changes are marked "Fractured:"; the rest is the stumble as given.
+if not SERVER then return end
 
-local cvEnable = GetConVar("hg_stumble_enable") or CreateConVar("hg_stumble_enable", "1", FCVAR_ARCHIVE,
-	"Ragdoll stumbling and the knockdown stagger: 0 off, 1 on", 0, 1)
-local cvOn = CreateConVar("hg_stumble", "1", FCVAR_ARCHIVE, "Fedhoria stumble when a player is ragdolled: 0 off, 1 on", 0, 1)
-local cvBlockInput = CreateConVar("hg_stumble_block_input", "1", FCVAR_ARCHIVE, "Ignore the player's keys (except E) while the legs stumble: 0 off, 1 on", 0, 1)
-local cvGrab = CreateConVar("hg_woundgrab", "1", FCVAR_ARCHIVE, "Hands spring onto the hit point when a hit drops a player: 0 off, 1 on", 0, 1)
-local cvGrabChance = CreateConVar("hg_woundgrab_chance", "0.9", FCVAR_ARCHIVE, "Chance per hand to grab the wound", 0, 1)
-local cvGrabTime = CreateConVar("hg_woundgrab_time", "5", FCVAR_ARCHIVE, "How long the wound grab springs last (seconds)", 0, 30)
-local cvDebug = CreateConVar("hg_stumble_debug", "0", FCVAR_ARCHIVE, "Print stumble starts, stops and reasons", 0, 1)
+hg = hg or {}
 
+local IKSystem = include("autorun/server/hg_stumble_ikchain.lua")
+
+-- Fractured: hg_stumble_debug 1 prints why stumbles start, fail and end
+local cvDebug = CreateConVar("hg_stumble_debug", "0", 0, "Print stumble starts / ends", 0, 1)
+-- Fractured: master switch, off for now. stumbling_enabled 1 turns it on
+-- (saved across restarts). Off = every fall drops / topples as before.
+local cvEnabled = CreateConVar("stumbling_enabled", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Ragdoll stumbling on (1) / off (0)", 0, 1)
+local function StumbleOn() return cvEnabled:GetBool() end
 local function SDebug(msg)
 	if cvDebug:GetBool() then print("[hg_stumble] " .. msg) end
 end
 
-local HIT_WINDOW = 0.75
-local TOUCH_GRACE = 0.1
-local FORCED_MODEL = "models/barney.mdl"
+local IsValid = IsValid
+local CurTime = CurTime
+local FrameTime = FrameTime
+local math_random = math.random
+local math_Rand = math.Rand
+local math_Clamp = math.Clamp
+local math_max = math.max
+local math_sin = math.sin
+local math_abs = math.abs
+local math_acos = math.acos
+local math_deg = math.deg
+local LerpVector = LerpVector
+local util_TraceLine = util.TraceLine
+local util_TraceHull = util.TraceHull
+local hook_Add = hook.Add
+local timer_Simple = timer.Simple
+local isvector = isvector
 
-local math_atan2, math_pi, math_Clamp, math_max, math_min = math.atan2, math.pi, math.Clamp, math.max, math.min
-local vector_origin = vector_origin
+local vector_up = Vector(0, 0, 1)
+local vec_origin = Vector(0, 0, 0)
 
-local function PhysOf(target, boneName)
-	local bone = target:LookupBone(boneName)
-	if not bone or bone < 0 then return nil end
-	local idx = target:TranslateBoneToPhysBone(bone)
-	if not idx or idx < 0 then return nil end
-	local phys = target:GetPhysicsObjectNum(idx)
-	if not IsValid(phys) then return nil end
-	return idx, phys
+local Config = hg.RagdollReactions or {}
+hg.RagdollReactions = Config
+
+local hg_manual_stumble = CreateConVar("hg_manual_stumble", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Enable manual double-press fake stumbling (server/admin only)", 0, 1)
+
+Config.Stumble = Config.Stumble or {
+	Chance = 0.6,
+	Cooldown = 4,
+	Duration = {6, 6},
+	DoubleFakeWindow = 0.5,
+	MinImpactSpeed = 450,
+	MinDamage = 15,
+	DisruptMax = 40,
+	FentRiseDelay = 0.8,
+	FentRiseTime = 3.5,
+	FentStepMul = 0.6,
+	FentTripChance = 0.8,
+	FentTripMinDamage = 8,
+	PushDuration = 2,
+	PushPeakForce = 100,
+	MaxVelocityClamp = 350,
+	VelocitySmoothing = 10,
+	MaxStepUpHeight = 18,
+	MaxStepDownHeight = 80,
+	DamageFailChance = 0.35,
+	SearchHeightBuffer = 25,
+	FootHullMins = Vector(-2, -2, 0),
+	FootHullMaxs = Vector(2, 2, 2),
+	MaxSlopeAngle = 45,
+	HipTargetHeight = 50,
+	uprightForce = 425,
+	StepHeight = 20,
+	TimeBeforeDecay = 4.5,
+	DecayDuration = 1.5,
+	PredictionTime = 0.35,
+	MinStepInterval = 0.25,
+	StepTrigger = 15,
+	StationaryThreshold = 15,
+	MinMovementSpeed = 15,
+	AirCheckHeight = 110,
+	AirGraceTime = 0.2,
+	AirCancelFallSpeed = 300,
+	AbsoluteTraceDepth = 8192,
+	Anim = "Cower",
+	AnimRate = 0.5,
+	AnimStrength = 3,
+	AnimModel = "models/areanims/model_anim.mdl",
+	AnimBones = {
+		"ValveBiped.Bip01_Spine2",
+		"ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_R_Calf",
+		"ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_L_Calf",
+		"ValveBiped.Bip01_Head1",
+	},
+}
+
+local StumbleCfg = Config.Stumble
+
+StumbleCfg.Duration = {2, 4}
+StumbleCfg.DoubleFakeWindow = 0.5
+StumbleCfg.TimeBeforeDecay = 1.5
+StumbleCfg.DecayDuration = 2.5
+StumbleCfg.DamageFailChance = 0.35
+StumbleCfg.AirCheckHeight = 110
+StumbleCfg.AirGraceTime = 0.2
+StumbleCfg.AirCancelFallSpeed = 300
+StumbleCfg.AnimBones = {
+	"ValveBiped.Bip01_Spine2",
+	"ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_R_Calf",
+	"ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_L_Calf",
+	"ValveBiped.Bip01_Head1",
+}
+
+local stumbling = {}
+setmetatable(stumbling, {__mode = "k"})
+
+local function rearmAutoDrive(rag)
+	if not IsValid(rag) then return end
+
+	local cv_auto = GetConVar("hg_active_ragdolls")
+	if not cv_auto or not cv_auto:GetBool() then return end
+
+	local Manager = hg.ActiveRagdollManager
+	if Manager and Manager.Run then Manager.Run(rag) end
 end
 
--- a Fractured system owns this body: Fedhoria must not fight it
-local function Owned(ply, rag)
-	if not IsValid(rag) then return true end
-	local org = IsValid(ply) and ply.organism
-	if org and (org.hgNeckSlashActive or (org.hgNeckSlashAt and CurTime() - org.hgNeckSlashAt < 3)) then return true end
-	if IsValid(ply) and ply.ZC_Neck then return true end
-	local E = hg and hg.Euphoria
-	if E and ((E.Active and E.Active[rag]) or (E.Stiffened and E.Stiffened[rag]) or (E.Frozen and E.Frozen[rag])) then return true end
-	if IsValid(rag.AnimModule) then return true end
-	if IsValid(ply) and (IsValid(ply.GetupAnim) or ply.GetupRaising) then return true end
-	return false
+local function IsFiniteVector(v)
+	return v.x == v.x and v.y == v.y and v.z == v.z
 end
 
--- ---------------------------------------------------------------------------
--- Fedhoria tracking. fedhoria.StartModule is wrapped (same arguments, same
--- return) only to remember which controller runs which module on a body.
--- ---------------------------------------------------------------------------
+local function GetBonePhys(rag, boneName)
+	local boneID = rag:LookupBone(boneName)
+	if not boneID then return nil end
 
-local function InstallWrap()
-	if not (fedhoria and fedhoria.StartModule) or fedhoria.hgWrapped then return fedhoria and fedhoria.hgWrapped end
-	local orig = fedhoria.StartModule
-	fedhoria.hgWrapped = true
-	fedhoria.StartModule = function(ent, name, ...)
-		local contr = orig(ent, name, ...)
-		if IsValid(contr) and IsValid(ent) then
-			ent.hgFed = ent.hgFed or {}
-			ent.hgFed[name] = contr
-			SDebug("fedhoria " .. tostring(name) .. " started on " .. tostring(ent))
-		end
-		return contr
-	end
+	local pb = rag:TranslateBoneToPhysBone(boneID)
+	if not pb or pb < 0 or pb >= rag:GetPhysicsObjectCount() then return nil end
+
+	return rag:GetPhysicsObjectNum(pb)
+end
+
+local function canAttachAnim(rag)
+	if IsValid(rag.AnimModule) or IsValid(rag.StaggerAnim) then return false end
+
+	local Posturing = hg.Posturing
+	if Posturing and Posturing.Drives and Posturing.Drives[rag] then return false end
+
+	-- Fractured: a posture / stiffening already drives this body (hg_euphoria)
+	-- (a stumble's own pose still fading out does not count)
+	local drive = hg.Euphoria and hg.Euphoria.Get and hg.Euphoria.Get(rag)
+	if drive and drive.seq ~= (hg.RagdollReactions.Stumble or {}).Anim then return false end
+
 	return true
 end
--- the glue loads after this file (alphabetical); hook in once it exists
-if not InstallWrap() then
-	timer.Simple(0, InstallWrap)
-	hook.Add("InitPostEntity", "HG_StumbleFedWrap", InstallWrap)
+
+-- Fractured: no hg.ActiveRagdoll here; the upper-body pose plays through the
+-- Euphoria animation driver (same rig, models/areanims/model_anim.mdl)
+local EUPHORIA_ANIM = {}
+local function euphoriaAnim(rag, seqName, rate, strength, boneList)
+	local E = hg.Euphoria
+	if not (E and E.Drive and E.Enabled and E.Enabled()) then return nil end
+	-- marks this pose as a stumble, not a posture: Euphoria then leaves fake
+	-- control and getting up alone (hg_euphoria.lua Blocks)
+	rag.hgStumblePose = seqName
+	-- the first call spawns the driver a moment later and plays the sequence then
+	E.Drive(rag, seqName, {bones = boneList, rate = rate, strength = strength})
+	EUPHORIA_ANIM[rag] = seqName
+	return {
+		IsValid = function() return IsValid(rag) end,
+		Destroy = function()
+			EUPHORIA_ANIM[rag] = nil
+			if not IsValid(rag) then return end
+			local function stop()
+				local d = IsValid(rag) and E.Get(rag)
+				if d and d.seq == seqName and not EUPHORIA_ANIM[rag] then E.Stop(rag) end
+			end
+			stop()
+			timer_Simple(0.1, stop) -- a driver that was still spawning
+		end,
+	}
 end
 
-local function FedController(rag, name)
-	local t = IsValid(rag) and rag.hgFed
-	local c = t and t[name]
-	return IsValid(c) and c or nil
-end
+local function attachAnim(rag, model, seqName, rate, strength, boneList)
+	local ActiveRagdoll = hg.ActiveRagdoll
+	if not ActiveRagdoll then return euphoriaAnim(rag, seqName, rate, strength, boneList) end
 
-local function FedActive(rag)
-	local t = IsValid(rag) and rag.hgFed
-	if not t then return false end
-	for _, c in pairs(t) do
-		if IsValid(c) then return true end
-	end
-	return false
-end
+	local ar = ActiveRagdoll.new(rag, model)
+	if not ar then return nil end
 
--- stop every Fedhoria controller on the body, and keep stumble_legs from
--- starting the falling ones (the glue's own death flag)
-local function StopFedhoria(rag, why)
-	if not IsValid(rag) then return end
-	rag.ZCityFedhoriaDead = true
-	local t = rag.hgFed
-	if t then
-		for _, c in pairs(t) do
-			if IsValid(c) then c:Remove() end
+	local function play()
+		if ar.IsDestroying then return end
+
+		local controller = ar.controller
+		local id = IsValid(controller) and controller:LookupSequence(seqName) or nil
+
+		if not id or id == -1 or id < 0 then
+			ar:Destroy()
+			return
 		end
-		rag.hgFed = nil
+
+		ar:ApplyBoneList(boneList or (hg.ActiveRagdollManager and hg.ActiveRagdollManager.Config.BoneList))
+		ar:SetStrength(strength)
+		ar:PlayAnimation(seqName, rate)
 	end
-	-- controllers started before the wrap was installed
-	if rag.ZCityFedhoriaStarted then
-		for _, c in ipairs(ents.FindByClass("active_ragdoll_controller")) do
-			if IsValid(c) and c.GetTarget and c:GetTarget() == rag then c:Remove() end
+
+	if ar.deferred then
+		timer_Simple(0, play)
+		return ar
+	end
+
+	play()
+
+	return ar:IsValid() and ar or nil
+end
+
+local function findGroundPosition(pos, rag, currentFootZ, pelvisZ, cfg)
+	if not IsFiniteVector(pos) then return nil, nil end
+
+	currentFootZ = currentFootZ == currentFootZ and currentFootZ or pos.z
+	pelvisZ = pelvisZ == pelvisZ and pelvisZ or currentFootZ
+
+	local heightDiff = math_abs(pelvisZ - currentFootZ)
+	local searchUp = math_max(cfg.MaxStepUpHeight, heightDiff * 0.5)
+
+	local searchStart = Vector(pos.x, pos.y, pos.z + searchUp + cfg.SearchHeightBuffer)
+	local searchEnd = Vector(pos.x, pos.y, pos.z - cfg.AbsoluteTraceDepth)
+
+	local tr = util_TraceHull({
+		start = searchStart,
+		endpos = searchEnd,
+		mins = cfg.FootHullMins,
+		maxs = cfg.FootHullMaxs,
+		mask = MASK_SOLID_BRUSHONLY,
+		filter = rag,
+	})
+
+	if tr.Hit then
+		local normal = tr.HitNormal
+		local slopeAngle = math_deg(math_acos(math_Clamp(normal:Dot(vector_up), -1, 1)))
+
+		if slopeAngle < 90 and slopeAngle <= cfg.MaxSlopeAngle then
+			local heightChange = tr.HitPos.z - currentFootZ
+
+			if heightChange <= cfg.MaxStepUpHeight and heightChange >= -cfg.MaxStepDownHeight then
+				return tr.HitPos, normal
+			end
 		end
 	end
-	if why then SDebug("fedhoria stopped: " .. why) end
+
+	local trLine = util_TraceLine({
+		start = searchStart,
+		endpos = searchEnd,
+		mask = MASK_SOLID_BRUSHONLY,
+		filter = rag,
+	})
+
+	if trLine.Hit then
+		local normal = trLine.HitNormal
+		local slopeAngle = math_deg(math_acos(math_Clamp(normal:Dot(vector_up), -1, 1)))
+
+		if slopeAngle < 90 and slopeAngle <= cfg.MaxSlopeAngle then
+			local heightChange = trLine.HitPos.z - currentFootZ
+
+			if heightChange <= cfg.MaxStepUpHeight and heightChange >= -cfg.MaxStepDownHeight then
+				return trLine.HitPos, normal
+			end
+		end
+	end
+
+	return Vector(pos.x, pos.y, currentFootZ), Vector(0, 0, 1)
 end
 
--- ---------------------------------------------------------------------------
--- Forced stumble controller (neck cut, shock). Same leg rig and maths as
--- Fedhoria's stumble_legs, plus a horizontal push along a direction.
--- ---------------------------------------------------------------------------
+local function findGroundForBalance(pos, rag)
+	if not IsFiniteVector(pos) then return nil end
 
-local BONES = {
-	"ValveBiped.Bip01_Pelvis",
-	"ValveBiped.Bip01_Spine2",
-	"ValveBiped.Bip01_R_Thigh",
-	"ValveBiped.Bip01_R_Calf",
-	"ValveBiped.Bip01_R_Foot",
-	"ValveBiped.Bip01_L_Thigh",
-	"ValveBiped.Bip01_L_Calf",
-	"ValveBiped.Bip01_L_Foot",
+	local tr = util_TraceLine({
+		start = Vector(pos.x, pos.y, pos.z + 10),
+		endpos = Vector(pos.x, pos.y, pos.z - 200),
+		mask = MASK_SOLID_BRUSHONLY,
+		filter = rag,
+	})
+
+	if tr.Hit then return tr.HitPos end
+
+	return Vector(pos.x, pos.y, pos.z - 200)
+end
+
+local function initLegs(rag, st, cfg)
+	st.footPositions = {}
+	st.ghostPositions = {}
+	st.lockedFootPositions = {}
+	st.footPhys = {}
+	st.groundNormals = {Vector(0, 0, 1), Vector(0, 0, 1)}
+	st.hasGroundContact = {false, false}
+	st.legState = {
+		[1] = {isStepping = false, progress = 0, isLocked = false, lastStepTime = 0},
+		[2] = {isStepping = false, progress = 0, isLocked = false, lastStepTime = 0},
+	}
+	st.lastSteppedLeg = 0
+
+	local pelvisPhys = st.pelvisPhys
+	local pelvisPos = IsValid(pelvisPhys) and pelvisPhys:GetPos() or rag:GetPos()
+	local pelvisAng = IsValid(pelvisPhys) and pelvisPhys:GetAngles() or rag:GetAngles()
+	pelvisAng = Angle(0, pelvisAng.y, 0)
+
+	local startVel = IsValid(pelvisPhys) and pelvisPhys:GetVelocity() or vec_origin
+	local flatStartVel = Vector(startVel.x, startVel.y, 0)
+
+	local legSeparation = 6
+
+	for i = 1, 2 do
+		local bone = (i == 1) and "ValveBiped.Bip01_L_Foot" or "ValveBiped.Bip01_R_Foot"
+		local phys = GetBonePhys(rag, bone)
+		local sideDir = (i == 1) and 1 or -1
+		local localOffset = Vector(sideDir * legSeparation, 0, 0)
+		local idealPos = LocalToWorld(localOffset, angle_zero, pelvisPos, pelvisAng)
+
+		if not IsFiniteVector(idealPos) then idealPos = pelvisPos end
+
+		if flatStartVel:Length() > 20 then
+			local offset = flatStartVel * 0.4
+			if offset:Length() > 45 then offset = offset:GetNormalized() * 45 end
+			idealPos = idealPos + offset
+		end
+
+		local currentFootZ = (IsValid(phys) and phys:GetPos().z) or pelvisPos.z
+		local searchPos = Vector(idealPos.x, idealPos.y, currentFootZ)
+
+		local ground, normal = findGroundPosition(searchPos, rag, currentFootZ, pelvisPos.z, cfg)
+		local finalPos = ground or (IsValid(phys) and phys:GetPos() or searchPos)
+
+		st.footPhys[i] = phys
+		st.groundNormals[i] = normal or vector_up
+		st.hasGroundContact[i] = ground ~= nil
+
+		if IsValid(phys) then
+			st.footPositions[i] = phys:GetPos()
+		else
+			st.footPositions[i] = Vector(finalPos.x, finalPos.y, finalPos.z)
+		end
+
+		local fp = st.footPositions[i]
+		st.lockedFootPositions[i] = Vector(fp.x, fp.y, fp.z)
+		st.ghostPositions[i] = Vector(finalPos.x, finalPos.y, finalPos.z)
+	end
+end
+
+local function updateGhostPositions(rag, st, isMoving, horizontalVel, cfg)
+	local pelvisPhys = st.pelvisPhys
+	if not IsValid(pelvisPhys) then return end
+
+	local pelvisPos = pelvisPhys:GetPos()
+	local pelvisAng = pelvisPhys:GetAngles()
+	pelvisAng = Angle(0, pelvisAng.y, 0)
+
+	local legSeparation = 7
+	local prediction = Vector(horizontalVel.x, horizontalVel.y, 0) * cfg.PredictionTime
+
+	if prediction:Length() > 60 then
+		prediction = prediction:GetNormalized() * 60
+	end
+
+	for i = 1, 2 do
+		if not isMoving and st.legState[i].isLocked then continue end
+
+		local sideDir = (i == 1) and 1 or -1
+		local basePos = LocalToWorld(Vector(sideDir * legSeparation, 0, 0), angle_zero, pelvisPos, pelvisAng)
+
+		if not IsFiniteVector(basePos) then basePos = pelvisPos end
+
+		local idealPos = basePos + prediction
+		local currentZ = (st.ghostPositions[i] and st.ghostPositions[i].z) or pelvisPos.z
+		local searchPos = Vector(idealPos.x, idealPos.y, currentZ)
+
+		local ground, normal = findGroundPosition(searchPos, rag, currentZ, pelvisPos.z, cfg)
+
+		st.hasGroundContact[i] = ground ~= nil
+
+		if ground then
+			local blendSpeed = isMoving and 20 or 5
+			st.ghostPositions[i] = LerpVector(FrameTime() * blendSpeed, st.ghostPositions[i], ground)
+			st.groundNormals[i] = normal or vector_up
+		elseif not st.ghostPositions[i] then
+			st.ghostPositions[i] = Vector(idealPos.x, idealPos.y, pelvisPos.z - cfg.HipTargetHeight)
+			st.groundNormals[i] = vector_up
+		end
+	end
+end
+
+local wound_left = {
+	["ValveBiped.Bip01_L_UpperArm"] = true,
+	["ValveBiped.Bip01_L_Forearm"] = true,
+	["ValveBiped.Bip01_L_Hand"] = true,
 }
-local TOUCH = {
-	"ValveBiped.Bip01_R_Calf",
-	"ValveBiped.Bip01_R_Foot",
-	"ValveBiped.Bip01_L_Calf",
-	"ValveBiped.Bip01_L_Foot",
+
+local wound_right = {
+	["ValveBiped.Bip01_R_UpperArm"] = true,
+	["ValveBiped.Bip01_R_Forearm"] = true,
+	["ValveBiped.Bip01_R_Hand"] = true,
 }
 
-local ENT = {}
-ENT.Type = "anim"
-ENT.Base = "base_anim"
-ENT.PrintName = "HG Forced Stumble"
-ENT.Spawnable = false
-ENT.AutomaticFrameAdvance = true
+local function shadowWoundPhys(phys, pos, params)
+	params.secondstoarrive = 0.12
+	params.pos = pos
+	params.angle = phys:GetAngles()
+	params.maxangular = 15
+	params.maxangulardamp = 30
+	params.maxspeed = 60
+	params.maxspeeddamp = 12
+	params.dampfactor = 0.9
 
-function ENT:UpdateTransmitState() return TRANSMIT_NEVER end
-
-local function PhysAlignAngles(phys, ang)
-	local ang1 = phys:GetAngles()
-	local forward1, right1 = ang1:Forward(), ang1:Right()
-	local right2, up2 = ang:Right(), ang:Up()
-	local d = 180 / math_pi
-	return Vector(
-		math.asin(math_Clamp(right1:Dot(up2), -1, 1)) * d,
-		math.asin(math_Clamp(forward1:Dot(up2), -1, 1)) * d,
-		math.asin(math_Clamp(forward1:Dot(right2), -1, 1)) * d)
+	phys:Wake()
+	phys:ComputeShadowControl(params)
 end
 
-function ENT:Finish()
-	if self.ending then return end
-	self.ending = true
-	SafeRemoveEntityDelayed(self, 0)
+local function closestPhysPoint(phys, pos)
+	local mins, maxs = phys:GetAABB()
+
+	if not mins or not maxs then return phys:GetPos() end
+
+	local localPos = phys:WorldToLocal(pos)
+
+	return phys:LocalToWorld(Vector(
+		math_Clamp(localPos.x, mins.x, maxs.x),
+		math_Clamp(localPos.y, mins.y, maxs.y),
+		math_Clamp(localPos.z, mins.z, maxs.z)
+	))
 end
 
-function ENT:Initialize()
-	local target = self.Target
-	if not IsValid(target) then self:Finish() return end
+local function adjustArmHold(woundedPhys, handPhys, holdPos, shoulderPhys)
+	local sideDir = handPhys:GetPos() - holdPos
+	sideDir.z = 0
 
-	self:SetNoDraw(true)
-	self:DrawShadow(false)
-	self:SetSolid(SOLID_NONE)
-	self:SetMoveType(MOVETYPE_NONE)
-	self:StartMotionController()
-	target:DeleteOnRemove(self)
+	if sideDir:LengthSqr() > 1 then
+		holdPos = holdPos + sideDir:GetNormalized() * 5
+	end
 
-	self.bone_translate, self.bone_parent, self.ctrlList = {}, {}, {}
-	for _, name in ipairs(BONES) do
-		local bone = target:LookupBone(name)
-		if bone and bone >= 0 then
-			local pb = target:TranslateBoneToPhysBone(bone)
-			local phys = pb and pb >= 0 and target:GetPhysicsObjectNum(pb)
-			if IsValid(phys) then
-				bone = target:TranslatePhysBoneToBone(pb)
-				self:AddToMotionController(phys)
-				phys:Wake()
-				self.ctrlList[#self.ctrlList + 1] = { phys, pb }
-				self.bone_translate[bone] = self:LookupBone(name)
-				local parent = target:GetBoneParent(bone)
-				if parent and parent >= 0 then
-					local ppb = target:TranslateBoneToPhysBone(parent)
-					if ppb and ppb >= 0 then
-						parent = target:TranslatePhysBoneToBone(ppb)
-						if parent ~= bone then
-							self.bone_parent[bone] = parent
-							local pname = target:GetBoneName(parent)
-							if pname then self.bone_translate[parent] = self:LookupBone(pname) end
-						end
+	if IsValid(shoulderPhys) then
+		holdPos = LerpVector(0.2, holdPos, shoulderPhys:GetPos())
+	end
+
+	return holdPos
+end
+
+local function holdWoundHand(armPhys, handPhys, holdPos, params)
+	local target = holdPos
+	local dir = target - handPhys:GetPos()
+
+	if dir:LengthSqr() > 1 then
+		target = holdPos + dir:GetNormalized() * 2
+	end
+
+	local reach = target - armPhys:GetPos()
+
+	if reach:LengthSqr() > 3025 then
+		target = armPhys:GetPos() + reach:GetNormalized() * 55
+	end
+
+	shadowWoundPhys(handPhys, target, params)
+end
+
+local function stumbleWoundHold(rag, st, ply)
+	local org = ply.organism
+	local wounds = org and org.wounds
+
+	if not wounds or not wounds[1] then return end
+
+	local n = #wounds
+	local wound = wounds[n - 1] or wounds[n]
+	if not wound then return end
+
+	local boneName = wound[4]
+	local bone = boneName and rag:LookupBone(boneName)
+	if not bone then return end
+
+	local bonePos, boneAng = rag:GetBonePosition(bone)
+	if not bonePos then return end
+
+	local params = st.woundParams
+	local isLeftArm = wound_left[boneName]
+	local isRightArm = wound_right[boneName]
+	local pos = LocalToWorld(wound[2], wound[3], bonePos, boneAng)
+
+	if not isLeftArm and not org.larmamputated and not ply:KeyDown(IN_ATTACK) then
+		local armPhys = GetBonePhys(rag, "ValveBiped.Bip01_L_UpperArm")
+		local handPhys = GetBonePhys(rag, "ValveBiped.Bip01_L_Hand")
+
+		if IsValid(handPhys) and IsValid(armPhys) then
+			local holdPos = pos
+
+			if isRightArm then
+				local woundedPhys = GetBonePhys(rag, boneName)
+				local shoulderPhys = GetBonePhys(rag, "ValveBiped.Bip01_R_UpperArm")
+
+				if IsValid(woundedPhys) then
+					holdPos = adjustArmHold(woundedPhys, handPhys, closestPhysPoint(woundedPhys, handPhys:GetPos()), shoulderPhys)
+				end
+			end
+
+			holdWoundHand(armPhys, handPhys, holdPos, params)
+		end
+	end
+
+	if not isRightArm and not org.rarmamputated and not ply:KeyDown(IN_ATTACK2) then
+		local armPhys = GetBonePhys(rag, "ValveBiped.Bip01_R_UpperArm")
+		local handPhys = GetBonePhys(rag, "ValveBiped.Bip01_R_Hand")
+
+		if IsValid(handPhys) and IsValid(armPhys) then
+			local holdPos = pos
+
+			if isLeftArm then
+				local woundedPhys = GetBonePhys(rag, boneName)
+				local shoulderPhys = GetBonePhys(rag, "ValveBiped.Bip01_L_UpperArm")
+
+				if IsValid(woundedPhys) then
+					holdPos = adjustArmHold(woundedPhys, handPhys, closestPhysPoint(woundedPhys, handPhys:GetPos()), shoulderPhys)
+				end
+			end
+
+			holdWoundHand(armPhys, handPhys, holdPos, params)
+		end
+	end
+end
+
+local startStumbleRaw
+-- Fractured: wrapper that reports why a stumble did not start (hg_stumble_debug)
+local function startStumble(rag, ply, pushDir, speed, noAnim, force, opts)
+	if not StumbleOn() then return false end
+	local ok, why = startStumbleRaw(rag, ply, pushDir, speed, noAnim, force, opts)
+	if ok then
+		SDebug(string.format("stumble started on %s (push %s, %.1fs)", tostring(rag),
+			isvector(pushDir) and string.format("%.0f", speed or 300) or "none", stumbling[rag].endTime - CurTime()))
+	else
+		SDebug("no stumble: " .. tostring(why))
+	end
+	return ok
+end
+
+-- Fractured: opts = {time = seconds, steer = fn() -> dir|nil, onEnd = fn()}
+startStumbleRaw = function(rag, ply, pushDir, speed, noAnim, force, opts)
+	if not IsValid(rag) or not IsValid(ply) then return false, "no ragdoll / player" end
+
+	local cfg = StumbleCfg
+	local time = CurTime()
+
+	-- Fractured: a stumble another system asks for (the neck cut) skips the
+	-- "can they act" checks: that system already decided the body staggers
+	local forced = opts and opts.forced
+	local org = ply.organism
+	if not org or not ply:Alive() then return false, "dead / no organism" end
+	if not forced and org.otrub then return false, "unconscious" end
+	if not forced and hg.IsParalyzed and hg.IsParalyzed(org) then return false, "paralysed" end
+	if org.llegamputated or org.rlegamputated then return false, "leg amputated" end
+	if ply.tsStagger then return false, "staggering" end
+	if (ply:GetNWFloat("InDropkick", 0) > time) or (ply:GetNWFloat("InLegKick", 0) > time) then return false, "kicking" end
+	if ply.FakeRagdoll ~= rag then return false, "not this player's fake ragdoll" end
+	if ply:WaterLevel() >= 2 then return false, "in water" end
+	if (not force and (rag.stumbleCD or 0) > time) then return false, "cooldown" end
+	if not canAttachAnim(rag) then
+		if not forced then return false, "body already driven (posture / stiffening)" end
+		noAnim = true -- forced: stumble without the upper-body pose
+	end
+	if hg.RagdollCombatInUse and hg.RagdollCombatInUse(ply) then return false, "ragdoll combat" end
+	-- Fractured: a seizure / head-hit stiffening owns the body
+	if not forced and hg.IsForcedDown and hg.IsForcedDown(ply) then return false, "forced down (seizure / stiffening)" end
+	if rag:IsPlayerHolding() then return false, "being carried" end
+
+	local pelvisPhys = GetBonePhys(rag, "ValveBiped.Bip01_Pelvis")
+	local spinePhys = GetBonePhys(rag, "ValveBiped.Bip01_Spine2")
+	if not IsValid(pelvisPhys) or not IsValid(spinePhys) then return false, "no pelvis / spine physics bone" end
+
+	local pelvisPos = pelvisPhys:GetPos()
+	local tr = util_TraceLine({
+		start = pelvisPos,
+		endpos = pelvisPos - vector_up * 70,
+		filter = {rag, ply},
+		mask = MASK_SOLID,
+	})
+	if not tr.Hit then return false, "no ground under the hips" end
+	-- Fractured: a body already lying down does not get stood back up
+	if pelvisPos.z - tr.HitPos.z < 22 then return false, "already down" end
+
+	if hg.IsFalling and hg.IsFalling(rag) then return false, "falling" end
+
+	local st = {
+		ply = ply,
+		startTime = time,
+		endTime = time + ((opts and opts.time) or math_Rand(cfg.Duration[1], cfg.Duration[2])),
+		steer = opts and opts.steer, -- Fractured
+		onEnd = opts and opts.onEnd, -- Fractured
+		disrupt = 0,
+		smoothedVelocity = Vector(0, 0, 0),
+		lastGroundCheckTime = 0,
+		airSince = nil,
+		pelvisPhys = pelvisPhys,
+		spinePhys = spinePhys,
+		pushData = nil,
+		woundParams = {},
+	}
+
+	if isvector(pushDir) and IsFiniteVector(pushDir) then
+		local dir = Vector(pushDir.x, pushDir.y, 0)
+		if dir:LengthSqr() > 1 then
+			dir:Normalize()
+			st.pushData = {
+				dir = dir,
+				startTime = time,
+				duration = cfg.PushDuration,
+				peak = math_Clamp((speed or 300) * 1.5, 300, 1200),
+				-- Fractured: stagger pace the push eases the hips up to
+				speed = math_Clamp(speed or 120, 70, 170),
+			}
+		end
+	end
+
+	-- Fractured: this body's standing hip height (pelvis over the lower foot)
+	-- and total mass, for the hip spring
+	do
+		local lf, rf = GetBonePhys(rag, "ValveBiped.Bip01_L_Foot"), GetBonePhys(rag, "ValveBiped.Bip01_R_Foot")
+		local footZ = math.min(IsValid(lf) and lf:GetPos().z or pelvisPos.z - 38, IsValid(rf) and rf:GetPos().z or pelvisPos.z - 38)
+		st.hipHeight = math_Clamp(pelvisPos.z - footZ - 2, 28, 44)
+		local m = 0
+		for i = 0, rag:GetPhysicsObjectCount() - 1 do
+			local p = rag:GetPhysicsObjectNum(i)
+			if IsValid(p) then m = m + p:GetMass() end
+		end
+		st.bodyMass = m > 0 and m or 60
+	end
+
+	initLegs(rag, st, cfg)
+
+	st.ikChains = nil
+	if IKSystem then
+		local l = rag:LookupBone("ValveBiped.Bip01_L_Thigh")
+		local r = rag:LookupBone("ValveBiped.Bip01_R_Thigh")
+
+		if l and r then
+			st.ikChains = {
+				IKSystem.CreateChain(rag, {"ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_L_Calf", "ValveBiped.Bip01_L_Foot"}, "StumbleLegL", Vector(0, 0, 50)),
+				IKSystem.CreateChain(rag, {"ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_R_Calf", "ValveBiped.Bip01_R_Foot"}, "StumbleLegR", Vector(0, 0, 50)),
+			}
+		end
+	end
+
+	st.ar = noAnim and nil or attachAnim(rag, cfg.AnimModel, cfg.Anim, cfg.AnimRate, cfg.AnimStrength, cfg.AnimBones)
+
+	stumbling[rag] = st
+	rag.stumbleCD = time + cfg.Duration[2] + cfg.Cooldown
+
+	return true
+end
+
+function hg.RagdollStumble(ply, rag, pushDir, speed, force)
+	if not IsValid(ply) or not IsValid(rag) then return false end
+	if not force and math_random() >= StumbleCfg.Chance then return false end
+
+	return startStumble(rag, ply, pushDir, speed, nil, force)
+end
+
+function hg.GetStumbleState(ply)
+	if not IsValid(ply) then return nil end
+
+	local rag = ply.FakeRagdoll
+
+	return IsValid(rag) and stumbling[rag] or nil
+end
+
+-- Fractured: why (debug) and keepCallback (skip opts.onEnd) added
+local function endStumble(rag, why, keepCallback)
+	local st = stumbling[rag]
+	if not st then return end
+
+	stumbling[rag] = nil
+
+	if IKSystem then IKSystem.RemoveEntityChains(rag) end
+
+	local ar = st.ar
+	if ar and ar:IsValid() then ar:Destroy() end
+
+	rearmAutoDrive(rag)
+
+	SDebug("stumble ended: " .. tostring(why or "stopped"))
+	if st.onEnd and not keepCallback then
+		local ok, err = pcall(st.onEnd)
+		if not ok then ErrorNoHalt("[hg_stumble] onEnd: " .. tostring(err) .. "\n") end
+	end
+end
+
+function hg.IsStumbling(ply)
+	if not IsValid(ply) then return false end
+
+	local rag = ply.FakeRagdoll
+	return IsValid(rag) and stumbling[rag] ~= nil or false
+end
+
+function hg.FakeDoubleStumble(ply)
+	if not IsValid(ply) then return false end
+
+	local rag = ply.FakeRagdoll
+
+	if IsValid(rag) and stumbling[rag] then
+		endStumble(rag)
+		return true
+	end
+
+	if not hg_manual_stumble:GetBool() then return false end
+
+	if not IsValid(rag) then return false end
+
+	local time = CurTime()
+	if (ply.fakedAt or 0) + StumbleCfg.DoubleFakeWindow < time then return false end
+
+	return startStumble(rag, ply, nil, nil, true)
+end
+
+local stumble_update = function(rag, st, time, dt, cfg)
+	local pelvisPhys = st.pelvisPhys
+	local spinePhys = st.spinePhys
+	if not IsValid(pelvisPhys) then endStumble(rag, "pelvis gone") return end
+
+	local stOrg = st.ply and IsValid(st.ply) and st.ply.organism or nil
+	if stOrg and (stOrg.llegamputated or stOrg.rlegamputated) then endStumble(rag, "leg amputated") return end
+
+	local pelvisPos = pelvisPhys:GetPos()
+	local rawVel = pelvisPhys:GetVelocity()
+
+	if not IsFiniteVector(pelvisPos) then endStumble(rag, "bad position") return end
+
+	if time - st.lastGroundCheckTime > 0.05 then
+		local airTr = util_TraceLine({
+			start = pelvisPos,
+			endpos = pelvisPos - vector_up * cfg.AirCheckHeight,
+			filter = rag,
+			mask = MASK_SOLID_BRUSHONLY,
+		})
+
+		if airTr.Hit then
+			st.airSince = nil
+		else
+			st.airSince = st.airSince or time
+
+			if time - st.airSince > cfg.AirGraceTime or rawVel.z < -cfg.AirCancelFallSpeed then
+				endStumble(rag, "off the ground")
+				return
+			end
+		end
+	end
+
+	if st.pushData then
+		local elapsed = time - st.pushData.startTime
+
+		if elapsed < st.pushData.duration then
+			-- Fractured: the push was a raw force every frame (300-1200 on the
+			-- pelvis, ~66 times a second), which flung the body and ended the
+			-- stumble at once ("off the ground"). Now it is a speed target:
+			-- the hips are eased up to a stagger pace along the push, never
+			-- beyond it, so the feet can keep up.
+			local t = elapsed / st.pushData.duration
+			local want = st.pushData.speed * math_sin(math_Clamp(t * 1.6, 0, 1) * math.pi * 0.5)
+			want = want * (1 - math_Clamp((t - 0.6) / 0.4, 0, 1))
+			local dir = st.pushData.dir
+			for _, phys in ipairs({pelvisPhys, spinePhys}) do
+				if IsValid(phys) then
+					local along = phys:GetVelocity():Dot(dir)
+					if along < want then
+						local dv = math.min(want - along, 420 * dt)
+						phys:ApplyForceCenter(dir * (dv * phys:GetMass()))
 					end
 				end
 			end
-		end
-	end
-	if #self.ctrlList == 0 then self:Finish() return end
-
-	self.phys_pelvis = PhysOf(target, "ValveBiped.Bip01_Pelvis") or 0
-	self.phys_torso = PhysOf(target, "ValveBiped.Bip01_Spine2")
-
-	self.seq_walk = self:LookupSequence("walk_all")
-	self.seq_run = self:LookupSequence("run_all")
-	self.seq_sprint = self:LookupSequence("sprint_all")
-	local function GroundSpeed(seq, fallback)
-		if not seq or seq < 0 then return fallback end
-		if self.GetSequenceGroundSpeed then
-			local gs = self:GetSequenceGroundSpeed(seq)
-			if gs and gs > 1 then return gs end
-		end
-		local dur, dist = self:SequenceDuration(seq), self:GetSequenceMoveDist(seq)
-		if not dur or dur <= 0 or not dist or dist <= 0 then return fallback end
-		return dist / dur
-	end
-	self.seq_walk_speed = GroundSpeed(self.seq_walk, 75)
-	self.seq_run_speed = math_max(GroundSpeed(self.seq_run, 190), self.seq_walk_speed + 1)
-	self.seq_sprint_speed = math_max(GroundSpeed(self.seq_sprint, 290), self.seq_run_speed + 1)
-	self:ResetSequence(self:LookupSequence("idle01"))
-	self.bone_lthigh = self:LookupBone("ValveBiped.Bip01_L_Thigh")
-	self.bone_rthigh = self:LookupBone("ValveBiped.Bip01_R_Thigh")
-
-	self.touchPhys = {}
-	for _, name in ipairs(TOUCH) do
-		local _, p = PhysOf(target, name)
-		if p then self.touchPhys[#self.touchPhys + 1] = p end
-	end
-
-	self.Created = CurTime()
-	self.PCCB = target:AddCallback("PhysicsCollide", function(ent, data)
-		if not IsValid(self) or self.ending then return end
-		if not (data.HitEntity and data.HitEntity:IsWorld()) then return end
-		if CurTime() - self.Created < TOUCH_GRACE then return end
-		local hit = data.PhysObject
-		for i = 1, #self.touchPhys do
-			if self.touchPhys[i] == hit then return end
-		end
-		SDebug(string.format("forced stumble ended after %.2fs: body touched the world", CurTime() - self.Created))
-		self:Finish()
-	end)
-end
-
-function ENT:OnRemove()
-	self.ending = true
-	local target = self.Target
-	if IsValid(target) then
-		if self.PCCB then target:RemoveCallback("PhysicsCollide", self.PCCB) end
-		if target.hgStumble == self then target.hgStumble = nil end
-	end
-	for _, e in ipairs(self.ctrlList or {}) do
-		if IsValid(e[1]) then pcall(self.RemoveFromMotionController, self, e[1]) end
-	end
-	if self.OnEnd then
-		local cb = self.OnEnd
-		self.OnEnd = nil
-		local ok, err = pcall(cb, target)
-		if not ok then print("[hg_stumble] OnEnd error: " .. tostring(err)) end
-	end
-end
-
--- horizontal push along the stumble direction (optionally steered); only
--- ever topped up to the wanted speed, so it can never launch the body
-function ENT:ForcedPush(target, dt, f)
-	local dir = self.PushDir
-	if self.Steer then
-		local ok, s = pcall(self.Steer, self)
-		if ok and isvector(s) and s:LengthSqr() > 0.01 then
-			s.z = 0
-			s:Normalize()
-			dir = LerpVector(math_min(1, dt * 2.2), dir, s)
-			dir.z = 0
-			if dir:LengthSqr() < 0.0001 then dir = s end
-			dir:Normalize()
-			self.PushDir = dir
-		end
-	end
-	local want = self.PushSpeed * (0.35 + 0.65 * f)
-	if f > 0.12 then want = math_max(want, self.seq_walk_speed * 1.1) end
-	for _, idx in ipairs({ self.phys_pelvis, self.phys_torso }) do
-		local p = idx and target:GetPhysicsObjectNum(idx)
-		if IsValid(p) then
-			local v = p:GetVelocity()
-			local along = v.x * dir.x + v.y * dir.y
-			if along < want then
-				local add = math_min(want - along, 900 * dt)
-				p:AddVelocity(Vector(dir.x * add, dir.y * add, 0))
-			end
-			local side = Vector(v.x - dir.x * along, v.y - dir.y * along, 0)
-			p:AddVelocity(-side * math_min(1, dt * 3))
-			if v.z > 40 then p:AddVelocity(Vector(0, 0, -(v.z - 40))) end
-		end
-	end
-end
-
-local tilt_ang = Angle(0, 0, 0)
-local pelvis_offset = Vector(0, 0, 35)
-local torso_offset = Vector(0, 0, 50)
-local trace = { output = {} }
-local tr = trace.output
-
--- stumble_legs PhysicsSimulate: false = leave the bone alone this tick
-function ENT:Step(target, phys, idx, dt)
-	local f = 1 - (CurTime() - self.Created) / self.Duration
-	if f <= 0 then self:Finish() return false end
-	if idx == self.phys_pelvis then self:ForcedPush(target, dt, f) end
-	if phys:GetStress() > 100 then return false end
-
-	if idx == self.phys_torso then
-		local phys_pelvis = target:GetPhysicsObjectNum(self.phys_pelvis)
-		if not IsValid(phys_pelvis) then return false end
-		local vel = phys:GetVelocity()
-		vel.z = 0
-		vel:Normalize()
-		local ang = phys_pelvis:GetAngles()
-		ang.p, ang.r = 0, 0
-		local yaw = 180 * math_atan2(ang:Forward():Dot(vel), ang:Right():Dot(vel)) / math_pi
-		if yaw < 90 and yaw > -90 then return false end
-	end
-
-	if idx == self.phys_pelvis then
-		local phys_torso = target:GetPhysicsObjectNum(self.phys_torso or 1)
-		if not IsValid(phys_torso) then return false end
-		local pos, ang = phys:GetPos(), phys:GetAngles()
-		local vel = phys_torso:GetVelocity()
-		local right, up = ang:Right(), ang:Up()
-
-		tilt_ang.y = math_Clamp(90 + 180 * math_atan2(right.z, up.z) / math_pi, -50, 20) * f
-		tilt_ang.p = -ang.p * f
-		if self.bone_lthigh then self:ManipulateBoneAngles(self.bone_lthigh, tilt_ang) end
-		if self.bone_rthigh then self:ManipulateBoneAngles(self.bone_rthigh, tilt_ang) end
-
-		local speed = vel:Length2D()
-		if speed > self.seq_sprint_speed then
-			self:ResetSequence(self.seq_sprint)
-		elseif speed > self.seq_run_speed then
-			self:ResetSequence(self.seq_run)
-		elseif speed > self.seq_walk_speed then
-			self:ResetSequence(self.seq_walk)
 		else
-			return false
+			st.pushData = nil
 		end
+	end
 
-		self.last_pos = self.last_pos or pos
-		local delta = (pos - self.last_pos) / math_max(dt, 0.001)
-		self.last_pos = pos
+	local flatRawVel = Vector(rawVel.x, rawVel.y, 0)
+	st.smoothedVelocity = LerpVector(dt * cfg.VelocitySmoothing, st.smoothedVelocity, flatRawVel)
+	local safeVel = Vector(st.smoothedVelocity.x, st.smoothedVelocity.y, 0)
+	local speed = safeVel:Length()
 
-		local moveDist = math_max(self:GetSequenceMoveDist(self:GetSequence()), 1)
-		local pbr = speed / moveDist
-		vel.z = 0
-		vel:Normalize()
-		local fang = phys:GetAngles()
-		fang.p, fang.r = 0, 0
-		local x, y = fang:Right():Dot(vel), fang:Forward():Dot(vel)
-		self.pbr = math_min(3, Lerp(dt, self.pbr or pbr, pbr))
+	if speed > cfg.MaxVelocityClamp then
+		safeVel = safeVel:GetNormalized() * cfg.MaxVelocityClamp
+		speed = cfg.MaxVelocityClamp
+	end
 
-		local yaw = 180 * math_atan2(y, x) / math_pi
-		local m = 1
-		if yaw > 90 then
-			m = -1.5
-			yaw = -90 + yaw - 90
-			self:ResetSequence(self.seq_sprint)
-		elseif yaw < -90 then
-			m = -1.5
-			yaw = 90 - (yaw + 90)
-			self:ResetSequence(self.seq_sprint)
-		end
-		self.move_yaw = Lerp(dt, self.move_yaw or yaw, yaw)
-		self:SetPoseParameter("move_yaw", self.move_yaw)
-		self:SetPlaybackRate(m * self.pbr * self:SequenceDuration())
+	if time - st.lastGroundCheckTime > 0.05 then
+		updateGhostPositions(rag, st, speed > cfg.MinMovementSpeed, safeVel, cfg)
+		st.lastGroundCheckTime = time
+	end
 
-		trace.filter = target
-		trace.start = pos
-		trace.endpos = pos - torso_offset
-		util.TraceLine(trace)
-		if tr.Hit then
-			moveDist = math_max(self:GetSequenceMoveDist(self:GetSequence()), 1)
-			if x < 0 then
-				local a = math_max(0, -phys:GetAngles():Right().z) ^ 2
-				local d = (phys_torso:GetPos() - tr.HitPos):Length2D()
-				local k = math_max(0, 1 - (d / math_max(moveDist * self:SequenceDuration(), 1))) * a
-				local v = phys:GetVelocity()
-				v.x, v.y, v.z = 0, 0, v.z * k
-				phys:ApplyForceCenter(-v * phys:GetMass() * f)
-				v = phys_torso:GetVelocity()
-				v.x, v.y, v.z = 0, 0, v.z * k
-				phys_torso:ApplyForceCenter(-v * phys_torso:GetMass() * f)
+	local dynamicSpeed = math_Clamp(3 + speed / 40, 3, 10)
+
+	if st.fent then
+		dynamicSpeed = dynamicSpeed * (cfg.FentStepMul or 0.4)
+	end
+
+	for i = 1, 2 do
+		local state = st.legState[i]
+
+		if state.isStepping then
+			state.progress = state.progress + dt * dynamicSpeed
+
+			if state.progress >= 1 then
+				state.isStepping = false
+				state.lastStepTime = time
+				st.footPositions[i] = state.targetPos
+				st.lockedFootPositions[i] = state.targetPos
 			else
-				local ff = f * math_Clamp(delta:Length2D() / moveDist, 0, 1)
-				local offsetZ = tr.HitPos.z + torso_offset.z * ff - phys_torso:GetPos().z
-				if offsetZ > 0 then
-					local force = math_min((offsetZ ^ 2 - phys_torso:GetVelocity().z) * 0.5, 40)
-					phys_torso:ApplyForceCenter(Vector(0, 0, force) * phys_torso:GetMass() * ff)
-				end
-				offsetZ = tr.HitPos.z + pelvis_offset.z * ff - phys:GetPos().z
-				if offsetZ > 0 then
-					local force = math_min((offsetZ ^ 2 - phys:GetVelocity().z) * 0.5, 40)
-					phys:ApplyForceCenter(Vector(0, 0, force) * phys:GetMass() * ff)
-				end
+				local t = state.progress
+				local nextPos = LerpVector(t, state.startPos, state.targetPos)
+				nextPos.z = nextPos.z + math_sin(t * math.pi) * cfg.StepHeight
+				st.footPositions[i] = nextPos
 			end
 		else
-			self:Finish()
+			if speed < cfg.StationaryThreshold then
+				if state.isLocked then
+					st.footPositions[i] = LerpVector(0.3, st.footPositions[i], st.lockedFootPositions[i])
+				else
+					state.isLocked = true
+					st.lockedFootPositions[i] = st.footPositions[i]
+				end
+			else
+				state.isLocked = false
+
+				local distSqr = st.footPositions[i]:DistToSqr(st.ghostPositions[i])
+				local other = (i == 1) and 2 or 1
+
+				if distSqr > cfg.StepTrigger * cfg.StepTrigger and not st.legState[other].isStepping and time - state.lastStepTime > cfg.MinStepInterval then
+					state.isStepping = true
+					state.progress = 0
+					state.startPos = st.footPositions[i]
+
+					local targetVec = st.ghostPositions[i]
+					local grounded = findGroundPosition(targetVec, rag, targetVec.z, pelvisPos.z, cfg)
+					state.targetPos = grounded or targetVec
+				end
+			end
 		end
+	end
+
+	if st.ikChains then
+		for i = 1, 2 do
+			local chain = st.ikChains[i]
+			if chain and chain.SetTarget then
+				local target = st.footPositions[i]
+				if IsFiniteVector(target) then chain:SetTarget(target) end
+			end
+		end
+	end
+
+	if IsValid(pelvisPhys) and IsValid(spinePhys) then
+		local timeAlive = time - st.startTime
+		local decayMult = math_Clamp(1 - (timeAlive - cfg.TimeBeforeDecay) / cfg.DecayDuration, 0, 1)
+
+		if st.fent then
+			local rise = math_Clamp((timeAlive - (cfg.FentRiseDelay or 0.8)) / (cfg.FentRiseTime or 2.5), 0, 1)
+			decayMult = rise * rise
+		end
+		local groundedLegs = (st.hasGroundContact[1] and 1 or 0) + (st.hasGroundContact[2] and 1 or 0)
+
+		if groundedLegs > 0 then
+			local balanceCheckPos = (st.footPositions[1] + st.footPositions[2]) / 2
+			local groundBelowFeet = findGroundForBalance(balanceCheckPos, rag)
+
+			if groundBelowFeet then
+				-- Fractured: the target was a fixed 50 above the ground, higher
+				-- than a player's hips (~38-40), and the spring was a raw force
+				-- every frame regardless of weight: it lifted the feet off the
+				-- floor and the body floated. Now the target is this body's own
+				-- standing hip height (measured at the start) and the spring is
+				-- an acceleration on the whole body's mass, scaled by frame time,
+				-- that only carries weight below that height and none above it.
+				local targetPelvisZ = groundBelowFeet.z + (st.hipHeight or cfg.HipTargetHeight)
+				local diffZ = targetPelvisZ - pelvisPos.z
+
+				local support = math_Clamp(1 + diffZ / 8, 0, 1) -- 0 once 8 above the target
+				local accel = 600 * 0.8 * support + diffZ * 30 * (cfg.uprightForce / 425) - rawVel.z * 5 * support
+				accel = math_Clamp(accel, 0, 1400) * decayMult
+
+				if accel > 0 and accel == accel then
+					spinePhys:ApplyForceCenter(Vector(0, 0, accel * (st.bodyMass or 60) * dt))
+				end
+			end
+
+			local lateralOffset = pelvisPos - (st.footPositions[1] + st.footPositions[2]) / 2
+			lateralOffset.z = 0
+
+			if lateralOffset:Length() > 2 and not st.pushData then
+				local correctionForce = lateralOffset * -8 * decayMult
+
+				if IsFiniteVector(correctionForce) then
+					pelvisPhys:ApplyForceCenter(correctionForce)
+				end
+			end
+		end
+	end
+
+	if not IsValid(st.pelvisPhys) or not IsValid(st.spinePhys) then endStumble(rag, "bones gone") return end
+
+	-- Fractured: the neck cut clamps the hands on the throat itself; two
+	-- systems pulling the same hands made them flail
+	if not (stOrg and stOrg.hgNeckSlashActive) and not (IsValid(st.ply) and st.ply.ZC_Neck) then
+		stumbleWoundHold(rag, st, st.ply)
+	end
+
+	-- Fractured: steering (neck cut) bends the push towards the keys held
+	if st.steer and st.pushData then
+		local want = st.steer()
+		if isvector(want) then
+			want = Vector(want.x, want.y, 0)
+			if want:LengthSqr() > 0.01 then
+				want:Normalize()
+				local d = LerpVector(math_Clamp(dt * 2, 0, 1), st.pushData.dir, want)
+				if d:LengthSqr() > 0.01 then d:Normalize() st.pushData.dir = d end
+			end
+		end
+	end
+
+	local headPos = rag:GetBonePosition(rag:LookupBone("ValveBiped.Bip01_Head1") or 0)
+
+	-- Fractured: was "spinePos and ..." (spinePos never existed, so this never
+	-- ran): end the stumble once the head is down at hip height
+	if headPos and (headPos.z - pelvisPos.z) < 12 then
+		endStumble(rag, "down (head at hip height)")
+		return
+	end
+end
+
+hook_Add("Should Fake Up", "hg_reactions_stumble", function(ply)
+	local rag = ply.FakeRagdoll
+	if IsValid(rag) and stumbling[rag] then return false end
+end)
+
+hook_Add("Fake", "hg_reactions_stumble", function(ply, rag)
+	if not IsValid(ply) or not IsValid(rag) then return end
+	if ply.FakeRagdoll ~= rag then return end
+
+	ply.fakedAt = CurTime()
+
+	-- Fractured: hg.StumbleTakeover (called while the body was built) already
+	-- rolled the chance and kept the fall's momentum as the push
+	local pending = rag.hgStumblePending
+	rag.hgStumblePending = nil
+	if pending == false then return end
+
+	if StumbleCfg.Chance <= 0 then return end
+	-- Fractured: a deliberate fall (the fake key) from standing does not stumble
+	if (ply.hgVoluntaryFakeAt or 0) > CurTime() - 0.3 and rag:GetVelocity():Length2D() < 120 then return end
+
+	timer_Simple(0, function()
+		if not IsValid(ply) or not IsValid(rag) or ply.FakeRagdoll ~= rag then return end
+		if hg.IsFentPose and hg.IsFentPose(ply) then return end
+		if pending then
+			startStumble(rag, ply, pending.dir, pending.speed, nil, false)
+		else
+			hg.RagdollStumble(ply, rag)
+		end
+	end)
+end)
+
+hook_Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo)
+	if not IsValid(victim) or not IsValid(dmgInfo) then return end
+
+	local dmg = dmgInfo:GetDamage()
+	if dmg <= 0 then return end
+
+	local rag, ply
+
+	if victim:IsPlayer() then
+		ply = victim
+		rag = victim.FakeRagdoll
+	else
+		rag = victim:IsRagdoll() and victim or nil
+		ply = IsValid(rag) and hg.RagdollOwner and hg.RagdollOwner(rag) or nil
+	end
+
+	if not IsValid(rag) or not IsValid(ply) or not ply:IsPlayer() then return end
+	if ply.FakeRagdoll ~= rag then return end
+
+	local st = stumbling[rag]
+
+	if st then
+		if st.fent then
+			local att = dmgInfo:GetAttacker()
+			local dropkick = IsValid(att) and att:IsPlayer() and (att:GetNWFloat("InDropkick", 0) > CurTime() or att:GetNWFloat("InLegKick", 0) > CurTime())
+			local trip = dropkick
+				or (dmgInfo:IsDamageType(DMG_BLAST) and dmg >= 15)
+				or (dmg >= StumbleCfg.FentTripMinDamage and math_random() < StumbleCfg.FentTripChance)
+
+			if trip then
+				st.disrupt = StumbleCfg.DisruptMax
+
+				if hg.FentPose and hg.FentPose.SetTrip then hg.FentPose.SetTrip(ply) end
+			end
+
+			return
+		end
+
+		local att = dmgInfo:GetAttacker()
+
+		if IsValid(att) and att:IsPlayer() and (att:GetNWFloat("InDropkick", 0) > CurTime() or att:GetNWFloat("InLegKick", 0) > CurTime()) then
+			st.disrupt = StumbleCfg.DisruptMax
+		elseif dmgInfo:IsDamageType(DMG_BLAST) and dmg >= 30 then
+			st.disrupt = StumbleCfg.DisruptMax
+		elseif math_random() < StumbleCfg.DamageFailChance then
+			st.disrupt = StumbleCfg.DisruptMax
+		else
+			st.disrupt = st.disrupt + dmg * (dmgInfo:IsDamageType(DMG_CLUB) and 1.5 or 1)
+		end
+	end
+end)
+
+hook_Add("PlayerDeath", "hg_reactions_stumble", function(ply)
+	local rag = ply.FakeRagdoll
+
+	if IsValid(rag) then
+		endStumble(rag)
+	end
+end)
+
+-- Fractured: someone picked the body up (+use / physgun, or the hands SWEP
+-- carrying it): the stumble lets go, or it fought the carry
+local function BeingCarried(rag)
+	if rag:IsPlayerHolding() then return true end
+	for _, p in player.Iterator() do
+		local wep = p:GetActiveWeapon()
+		if IsValid(wep) and wep.GetCarrying then
+			local ok, c = pcall(wep.GetCarrying, wep)
+			if ok and c == rag then return true end
+		end
+	end
+	return false
+end
+
+hook_Add("Think", "hg_ragdollreactions_stumble", function()
+	local time = CurTime()
+	local dt = FrameTime()
+
+	if next(stumbling) ~= nil then
+		for rag, st in pairs(stumbling) do
+			if not IsValid(rag) then
+				stumbling[rag] = nil
+			else
+				local ply = st.ply
+
+				if not IsValid(ply) or not ply:Alive() or ply.FakeRagdoll ~= rag then
+					endStumble(rag, "owner dead / got up")
+				elseif BeingCarried(rag) then
+					endStumble(rag, "picked up")
+				elseif ply.ZC_Neck and not st.onEnd then
+					-- a random stumble that was running when the throat was cut:
+					-- the neck cut's own animation owns the body from now on
+					endStumble(rag, "neck cut took the body")
+				elseif ply.tsStagger or IsValid(rag.AnimModule) or IsValid(rag.StaggerAnim) then
+					endStumble(rag, "animation / stagger took the body")
+				elseif st.disrupt >= StumbleCfg.DisruptMax or (time >= st.endTime and not st.fent) then
+					endStumble(rag, st.disrupt >= StumbleCfg.DisruptMax and "knocked off balance (damage)" or "time up")
+				else
+					stumble_update(rag, st, time, dt, StumbleCfg)
+				end
+			end
+		end
+	end
+end)
+
+-- ===========================================================================
+-- Fractured integration
+-- ===========================================================================
+
+-- Knockdown launch handoff: sh_knockdown_stagger.lua hands the knockdown
+-- velocity to the fake body being built (sv_tier_0 hg.Ragdoll_Create) instead
+-- of setting it on the player the same tick
+local LAUNCH_TTL = 0.25
+function hg.SetFakeLaunch(ply, vel)
+	if IsValid(ply) and isvector(vel) then ply.hgFakeLaunch = {vel = Vector(vel), at = CurTime()} end
+end
+function hg.TakeFakeLaunch(ply)
+	local l = IsValid(ply) and ply.hgFakeLaunch
+	if not l then return end
+	ply.hgFakeLaunch = nil
+	if CurTime() - l.at <= LAUNCH_TTL then return l.vel end
+end
+
+-- Called by hg.Ragdoll_Create for a fake body: rolls the stumble chance here so
+-- a stumbling body skips the random collapse topple (it would knock the legs
+-- out before the first step). The fall's momentum becomes the stumble push.
+function hg.StumbleTakeover(ply, rag, dir, velocity)
+	if not IsValid(ply) or not IsValid(rag) then return false end
+	if not StumbleOn() then
+		-- off: the normal topple happens and the Fake hook starts nothing
+		rag.hgStumblePending = false
 		return false
 	end
-
-	return true, f
+	-- a deliberate drop from standing just drops; from a run it stumbles
+	local voluntary = (ply.hgVoluntaryFakeAt or 0) > CurTime() - 0.3
+	local v2d = isvector(velocity) and velocity:Length2D() or 0
+	if voluntary and v2d < 120 then
+		rag.hgStumblePending = false
+		SDebug("no stumble: deliberate drop while standing")
+		return false
+	end
+	-- the neck cut decides itself whether the body stumbles (NX.StartStumble):
+	-- no random stumble on top, and no random topple either
+	if ply.ZC_Neck then
+		rag.hgStumblePending = false
+		return true
+	end
+	local org = ply.organism
+	-- (knocked-down bodies are usually flagged "can't move": that is exactly
+	-- when a stumble belongs, so only unconsciousness / no legs rule it out)
+	local why
+	if StumbleCfg.Chance <= 0 or math_random() >= StumbleCfg.Chance then why = "chance roll"
+	elseif not org then why = "no organism"
+	elseif org.otrub then why = "unconscious"
+	elseif org.llegamputated or org.rlegamputated then why = "leg amputated"
+	elseif ply:WaterLevel() >= 2 then why = "in water"
+	elseif hg.IsForcedDown and hg.IsForcedDown(ply) then why = "forced down" end
+	if why then
+		rag.hgStumblePending = false
+		SDebug("no stumble: " .. why)
+		return false
+	end
+	local push, speed
+	local v = isvector(velocity) and Vector(velocity.x, velocity.y, 0) or nil
+	if v and v:Length() > 30 then
+		push, speed = v, v:Length()
+	elseif isvector(dir) then
+		push = Vector(dir.x, dir.y, 0)
+		if push:LengthSqr() > 0.0001 then push:Normalize() push = push * 100 else push = nil end
+	end
+	rag.hgStumblePending = {dir = push, speed = speed}
+	return true
 end
 
-function ENT:Drive(target, phys, dt)
-	local idx = -1
-	for i = 1, #self.ctrlList do
-		if self.ctrlList[i][1] == phys then idx = self.ctrlList[i][2] break end
-	end
-	if idx < 0 then return end
-
-	local drive, factor = self:Step(target, phys, idx, dt)
-	if drive == false or self.ending then return end
-	factor = factor or 1
-
-	self:FrameAdvance()
-
-	local bone = target:TranslatePhysBoneToBone(idx)
-	local bone_parent = self.bone_parent[bone]
-	local self_bone = self.bone_translate[bone]
-	local self_bone_parent = bone_parent and self.bone_translate[bone_parent]
-	if not (self_bone and self_bone_parent) then return end
-
-	local _, bone_ang = self:GetBonePosition(self_bone)
-	local _, bone_ang_parent = self:GetBonePosition(self_bone_parent)
-	local ppos, pang = target:GetBonePosition(bone_parent)
-	if not (bone_ang and bone_ang_parent and ppos and pang) then return end
-
-	local _, lang = WorldToLocal(vector_origin, bone_ang, vector_origin, bone_ang_parent)
-	local _, target_ang = LocalToWorld(vector_origin, lang, ppos, pang)
-	local ang_vel = PhysAlignAngles(phys, target_ang)
-	ang_vel:Mul(20 * factor)
-	ang_vel:Sub(phys:GetAngleVelocity())
-	if ang_vel:LengthSqr() > 160000 then
-		ang_vel:Normalize()
-		ang_vel:Mul(400)
-	end
-	if ang_vel.x == ang_vel.x and ang_vel.y == ang_vel.y and ang_vel.z == ang_vel.z then
-		phys:AddAngleVelocity(ang_vel)
-	end
-end
-
-function ENT:PhysicsSimulate(phys, dt)
-	if self.ending or not IsValid(phys) then return SIM_NOTHING end
-	local target = self.Target
-	if not IsValid(target) then return SIM_NOTHING end
-	local ok, err = pcall(self.Drive, self, target, phys, dt)
-	if not ok then
-		self:Finish()
-		print("[hg_stumble] stopped: " .. tostring(err))
-	end
-	return SIM_NOTHING
-end
-
-scripted_ents.Register(ENT, "hg_stumble_controller")
-
--- Forced stumble for systems that own the body themselves (the neck cut, the
--- faulty-wiring shock). Replaces Fedhoria on that body (no falling phase).
---   opts.time   seconds of stumbling before the legs fade out (default 2)
---   opts.dir    horizontal direction to stumble in (default: body facing)
---   opts.speed  wanted stumble speed, clamped 60..170 (default: walk pace)
---   opts.steer  function(ctrl) -> Vector or nil, re-aims the stumble
---   opts.onEnd  function(rag), called once when the stumble ends for any reason
--- Returns the controller, or nil if it could not start.
-local modelOk
-hg = hg or {}
+-- Forced stumble API used by the neck cut (sh_neck_slash), Euphoria stiffening
+-- and the context menu. opts = {time, dir, speed, steer, onEnd}
 function hg.StartRagdollStumble(rag, opts)
-	if not IsValid(rag) or not rag:IsRagdoll() then return end
+	if not StumbleOn() then return nil end
 	opts = opts or {}
-	if modelOk == nil then modelOk = util.IsValidModel(FORCED_MODEL) end
-	if not modelOk then return end
-	if IsValid(rag.hgStumble) then
-		rag.hgStumble.OnEnd = nil
-		rag.hgStumble.ending = true
-		rag.hgStumble:Remove()
+	local ply = IsValid(rag) and hg.RagdollOwner and hg.RagdollOwner(rag)
+	if not IsValid(ply) or not ply:IsPlayer() then return nil end
+	if stumbling[rag] then endStumble(rag, "restarted", true) end
+	local push
+	if isvector(opts.dir) then
+		push = Vector(opts.dir.x, opts.dir.y, 0)
+		if push:LengthSqr() > 0.0001 then push:Normalize() push = push * 100 else push = nil end
 	end
-	StopFedhoria(rag, "forced stumble takes over")
-	local _, pelvis = PhysOf(rag, "ValveBiped.Bip01_Pelvis")
-	if not pelvis then return end
-
-	local dir = isvector(opts.dir) and Vector(opts.dir.x, opts.dir.y, 0) or nil
-	if not dir or dir:LengthSqr() < 0.01 then
-		local f = pelvis:GetAngles():Right() * -1 -- ValveBiped pelvis: -right is forward-ish
-		dir = Vector(f.x, f.y, 0)
-		if dir:LengthSqr() < 0.01 then dir = Vector(1, 0, 0) end
-	end
-	dir:Normalize()
-
-	local ctrl = ents.Create("hg_stumble_controller")
-	if not IsValid(ctrl) then return end
-	ctrl.Target = rag
-	ctrl.Duration = math_Clamp(tonumber(opts.time) or 2, 0.2, 10)
-	ctrl.PushDir = dir
-	ctrl.PushSpeed = math_Clamp(tonumber(opts.speed) or 95, 60, 170)
-	ctrl.Steer = isfunction(opts.steer) and opts.steer or nil
-	ctrl.OnEnd = isfunction(opts.onEnd) and opts.onEnd or nil
-	ctrl:SetModel(FORCED_MODEL)
-	ctrl:SetPos(rag:GetPos())
-	ctrl:Spawn()
-	ctrl:Activate()
-	if not IsValid(ctrl) or ctrl.ending then return end
-	-- the legs only step above the rig's walk speed: stay a bit over it
-	ctrl.PushSpeed = math_Clamp(math_max(ctrl.PushSpeed, ctrl.seq_walk_speed * 1.25), 60, 190)
-	rag.hgStumble = ctrl
-	for _, idx in ipairs({ ctrl.phys_pelvis, ctrl.phys_torso }) do
-		local p = idx and rag:GetPhysicsObjectNum(idx)
-		if IsValid(p) then
-			p:Wake()
-			local v = p:GetVelocity()
-			p:SetVelocity(Vector(dir.x * ctrl.PushSpeed, dir.y * ctrl.PushSpeed, math_min(v.z, 0)))
-		end
-	end
-	return ctrl
+	opts.forced = true
+	-- the neck cut poses the head and arms itself: no upper-body pose then
+	local noAnim = ply.ZC_Neck ~= nil or nil
+	if startStumble(rag, ply, push, opts.speed, noAnim, true, opts) then return rag end
 end
 
--- stops the forced stumble (and Fedhoria) on this body
 function hg.StopRagdollStumble(rag, keepCallback)
-	if not IsValid(rag) then return end
-	StopFedhoria(rag)
-	local c = rag.hgStumble
-	if not IsValid(c) then return end
-	c.ending = true
-	if not keepCallback then c.OnEnd = nil end
-	c:Remove()
+	if IsValid(rag) and stumbling[rag] then endStumble(rag, "stopped by another system", keepCallback) end
 end
 
 function hg.IsRagdollStumbling(rag)
-	return IsValid(rag) and (IsValid(rag.hgStumble) or FedController(rag, "stumble_legs") ~= nil) or false
-end
-hg.RagdollFedhoriaActive = FedActive
-
--- ---------------------------------------------------------------------------
--- Wound grab (Fedhoria stumble_legs Init grab, triggered by Fractured)
--- ---------------------------------------------------------------------------
-
-local HAND = { L = "ValveBiped.Bip01_L_Hand", R = "ValveBiped.Bip01_R_Hand" }
-local OWN_ARM = {
-	L = { ["ValveBiped.Bip01_L_Hand"] = true, ["ValveBiped.Bip01_L_Forearm"] = true, ["ValveBiped.Bip01_L_UpperArm"] = true },
-	R = { ["ValveBiped.Bip01_R_Hand"] = true, ["ValveBiped.Bip01_R_Forearm"] = true, ["ValveBiped.Bip01_R_UpperArm"] = true },
-}
-local hand_offset = Vector(2, 0, 0)
-
-local function ClosestPhys(rag, pos)
-	local best, bestD
-	for i = 0, rag:GetPhysicsObjectCount() - 1 do
-		local phys = rag:GetPhysicsObjectNum(i)
-		if IsValid(phys) then
-			local d = phys:GetPos():DistToSqr(pos)
-			if not bestD or d < bestD then best, bestD = i, d end
-		end
-	end
-	return best
+	return IsValid(rag) and stumbling[rag] ~= nil or false
 end
 
-local function StopGrab(rag, side)
-	local g = rag.hgWoundGrab
-	if not g then return end
-	for s, spring in pairs(g) do
-		if not side or s == side then
-			if IsValid(spring) then spring:Remove() end
-			g[s] = nil
-		end
-	end
-	if next(g) == nil then rag.hgWoundGrab = nil end
-end
-
-local function StartGrab(ply, rag)
-	if not cvGrab:GetBool() then return end
-	local at, pos = ply.hgLastHitAt, ply.hgLastHitPos
-	if not at or not pos or CurTime() - at > HIT_WINDOW then return end
-	local org = ply.organism
-	if org and org.otrub then return end
-
-	local idx = ClosestPhys(rag, pos)
-	if not idx then return end
-	local wound = rag:GetPhysicsObjectNum(idx)
-	if not IsValid(wound) then return end
-	local woundBone = rag:GetBoneName(rag:TranslatePhysBoneToBone(idx)) or ""
-
-	StopGrab(rag)
-	rag.hgWoundGrab = {}
-	for side, handName in pairs(HAND) do
-		local usable = not org or not (side == "L" and (org.larmamputated or (org.larm or 0) >= 1))
-			and not (side == "R" and (org.rarmamputated or (org.rarm or 0) >= 1))
-		local hidx, hand = PhysOf(rag, handName)
-		if usable and hand and hidx ~= idx and not OWN_ARM[side][woundBone] and math.random() < cvGrabChance:GetFloat() then
-			local spring = ents.Create("phys_spring")
-			if IsValid(spring) then
-				spring:SetPos(hand:LocalToWorld(hand_offset))
-				spring:SetKeyValue("springaxis", tostring(pos))
-				spring:SetKeyValue("constant", 300)
-				spring:SetKeyValue("damping", 0.1)
-				spring:SetKeyValue("relativedamping", 0.1)
-				spring:SetPhysConstraintObjects(hand, wound)
-				spring:Spawn()
-				spring:Activate()
-				spring:Fire("SetSpringLength", 0, 0)
-				rag:DeleteOnRemove(spring)
-				SafeRemoveEntityDelayed(spring, cvGrabTime:GetFloat())
-				rag.hgWoundGrab[side] = spring
-			end
-		end
-	end
-	if next(rag.hgWoundGrab) == nil then rag.hgWoundGrab = nil end
-end
-
--- ---------------------------------------------------------------------------
--- Hooks
--- ---------------------------------------------------------------------------
-
--- Runs in the same Fake call as the glue's hook, before the glue's timer:
--- setting its own ZCityFedhoriaDead flag here makes it skip the start.
-hook.Add("Fake", "HG_Stumble", function(ply, rag)
-	if not IsValid(ply) or not ply:IsPlayer() or not IsValid(rag) then return end
-	InstallWrap()
-	if not cvEnable:GetBool() or not cvOn:GetBool() then
-		rag.ZCityFedhoriaDead = true
-		SDebug("fedhoria skipped: hg_stumble_enable / hg_stumble is 0")
-	elseif Owned(ply, rag) then
-		rag.ZCityFedhoriaDead = true
-		SDebug("fedhoria skipped: body owned by neck cut / euphoria / animation")
-	end
-	timer.Simple(0, function()
-		if IsValid(ply) and ply:Alive() and IsValid(rag) and ply.FakeRagdoll == rag and not Owned(ply, rag) then
-			StartGrab(ply, rag)
-		end
-	end)
-end)
-
--- the glue stops Fedhoria on death; also drop the forced stumble's legs
--- (keeping its callback: the neck cut cleans its own state up through it)
-hook.Add("PlayerDeath", "HG_Stumble", function(ply)
-	local rag = IsValid(ply) and ply.FakeRagdoll
-	if not IsValid(rag) then rag = IsValid(ply) and ply:GetNWEntity("RagdollDeath") end
-	if IsValid(rag) and IsValid(rag.hgStumble) then hg.StopRagdollStumble(rag, true) end
-end)
-
-hook.Add("EntityTakeDamage", "HG_WoundGrabHit", function(ent, dmg)
-	if not ent:IsPlayer() then return end
-	if dmg:IsFallDamage() or dmg:IsDamageType(DMG_BURN + DMG_BLAST + DMG_DROWN + DMG_POISON + DMG_RADIATION + DMG_NERVEGAS + DMG_CRUSH) then return end
-	local pos = dmg:GetDamagePosition()
-	if not pos or pos == vector_origin then return end
-	if pos:DistToSqr(ent:WorldSpaceCenter()) > 60 * 60 then return end
-	ent.hgLastHitPos = pos
-	ent.hgLastHitAt = CurTime()
-end)
-
--- fake control is off while the legs stumble; holding E (the glue's pause)
--- hands control back for as long as it is held
-hook.Add("CanControlFake", "HG_Stumble", function(ply, rag)
-	if not IsValid(rag) then return end
-	if IsValid(rag.hgStumble) then return false end
-	if FedController(rag, "stumble_legs") and not ply:KeyDown(IN_USE) then return false end
-end)
-
-hook.Add("Should Fake Up", "HG_Stumble", function(ply)
-	local rag = IsValid(ply) and ply.FakeRagdoll
-	if IsValid(rag) and IsValid(rag.hgStumble) then return false end
-end)
-
--- No player input while the legs stumble. Fedhoria's stumble keeps E (its
--- pause key). A steered forced stumble (the neck cut) keeps the movement
--- keys, which its steer function reads.
-local MOVE_KEYS = bit.bor(IN_FORWARD, IN_BACK, IN_MOVELEFT, IN_MOVERIGHT)
-hook.Add("StartCommand", "HG_StumbleBlockInput", function(ply, cmd)
-	local rag = ply.FakeRagdoll
-	if not rag or not IsValid(rag) or not cvBlockInput:GetBool() then return end
-	local forced = rag.hgStumble
-	if forced and IsValid(forced) then
-		cmd:SetButtons(forced.Steer and bit.band(cmd:GetButtons(), MOVE_KEYS) or 0)
-		if not forced.Steer then cmd:ClearMovement() end
-		cmd:SetImpulse(0)
-	elseif FedController(rag, "stumble_legs") then
-		cmd:SetButtons(bit.band(cmd:GetButtons(), IN_USE))
-		cmd:ClearMovement()
-		cmd:SetImpulse(0)
-	end
-end)
-
-timer.Create("HG_StumbleOwner", 0.1, 0, function()
-	for _, ply in player.Iterator() do
-		local rag = ply.FakeRagdoll
-		if IsValid(rag) then
-			-- a Fractured system claims the body: Fedhoria lets go at once
-			if not rag.ZCityFedhoriaDead and rag.ZCityFedhoriaStarted and Owned(ply, rag) then
-				StopFedhoria(rag, "body claimed by neck cut / euphoria / animation")
-			end
-			-- wound grab: the regular clutch taking a hand over (or the body
-			-- being claimed) ends that hand's spring
-			if rag.hgWoundGrab then
-				local hands = rag.hgWC and rag.hgWC.hands
-				for side in pairs(rag.hgWoundGrab) do
-					if not IsValid(rag.hgWoundGrab[side]) then
-						rag.hgWoundGrab[side] = nil
-					elseif hands and hands[side] then
-						StopGrab(rag, side)
-					end
-				end
-				if rag.hgWoundGrab and Owned(ply, rag) then StopGrab(rag) end
-				if rag.hgWoundGrab and next(rag.hgWoundGrab) == nil then rag.hgWoundGrab = nil end
-			end
-		end
-	end
-end)
-timer.Remove("HG_WoundGrabHandoff") -- merged into HG_StumbleOwner (lua refresh)
-
--- hg_stumble_test [forced] (admin/singleplayer)
---   no argument: run forward and ragdoll -> the glue's Fedhoria stumble
---   forced: ragdoll yourself and force a 2 s forced stumble forward
-concommand.Add("hg_stumble_test", function(ply, _, args)
-	if not IsValid(ply) or not ply:Alive() or not (game.SinglePlayer() or ply:IsAdmin()) then return end
-	if args[1] == "forced" then
-		if not IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
-		timer.Simple(0.1, function()
-			if not IsValid(ply) or not IsValid(ply.FakeRagdoll) then return end
-			local ctrl = hg.StartRagdollStumble(ply.FakeRagdoll, { time = 2, dir = ply:GetAimVector(), speed = 120 })
-			ply:ChatPrint("[hg_stumble_test] forced: " .. (IsValid(ctrl) and "stumbling" or "could not start (models/barney.mdl or bones missing)"))
-		end)
+-- turning stumbling off ends the ones running right now (their end callbacks
+-- still run, so a neck cut carries on into its floor animation)
+cvars.AddChangeCallback("stumbling_enabled", function(_, _, new)
+	if tonumber(new) == 1 then
+		print("[hg_stumble] stumbling enabled")
 		return
 	end
-	local f = ply:GetAimVector()
-	f.z = 0
-	f:Normalize()
-	ply:SetVelocity(f * 260)
-	timer.Simple(0.15, function()
-		if IsValid(ply) and ply:Alive() and not IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
+	local list = {}
+	for rag in pairs(stumbling) do list[#list + 1] = rag end
+	for _, rag in ipairs(list) do
+		if IsValid(rag) and stumbling[rag] then endStumble(rag, "stumbling disabled") end
+	end
+	print("[hg_stumble] stumbling disabled")
+end, "hg_stumble_master")
+
+-- A mounted workshop Fedhoria (2401084957) replaces PLAYER.CreateRagdoll and
+-- hooks every ragdoll; Fractured's fake body and this stumble need it off
+local function NeutraliseWorkshopFedhoria()
+	local found = false
+	for _, ev in ipairs({"CreateEntityRagdoll", "EntityTakeDamage", "OnEntityCreated", "PostPlayerDeath", "RM_RagdollReady"}) do
+		local t = hook.GetTable()[ev]
+		if t and t.Fedhoria then hook.Remove(ev, "Fedhoria") found = true end
+	end
+	if ConVarExists("fedhoria_enabled") and GetConVar("fedhoria_enabled"):GetBool() then
+		RunConsoleCommand("fedhoria_enabled", "0")
+		found = true
+	end
+	if found then print("[hg_stumble] workshop Fedhoria found and switched off (it conflicts with Fractured's fake ragdoll)") end
+end
+hook_Add("InitPostEntity", "hg_stumble_workshop_fedhoria", function()
+	NeutraliseWorkshopFedhoria()
+	timer_Simple(1, NeutraliseWorkshopFedhoria)
+end)
+
+-- hg_stumble_test [speed]: admins fall and stumble along their aim
+concommand.Add("hg_stumble_test", function(ply, _, args)
+	if not IsValid(ply) or not ply:IsAdmin() then return end
+	if not StumbleOn() then ply:ChatPrint("[hg_stumble_test] stumbling is off: stumbling_enabled 1") return end
+	if not IsValid(ply.FakeRagdoll) and hg.Fake then hg.Fake(ply) end
+	local rag = ply.FakeRagdoll
+	if not IsValid(rag) then ply:ChatPrint("[hg_stumble_test] could not ragdoll") return end
+	local speed = tonumber(args[1] or "") or 180
+	timer_Simple(0.05, function()
+		if not IsValid(ply) or ply.FakeRagdoll ~= rag then return end
+		local a = ply:EyeAngles()
+		local started = hg.StartRagdollStumble(rag, {dir = Angle(0, a.y, 0):Forward(), speed = speed})
+		ply:ChatPrint("[hg_stumble_test] stumble " .. (started and "started" or "did not start")
+			.. " (hg_stumble_debug 1 prints why)")
 	end)
-	ply:ChatPrint("[hg_stumble_test] fedhoria (" .. (fedhoria and "loaded" or "NOT loaded") .. "); hg_stumble_debug 1 prints starts/stops")
 end)

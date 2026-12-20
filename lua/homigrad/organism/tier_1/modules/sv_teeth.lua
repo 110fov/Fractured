@@ -109,6 +109,7 @@ if SERVER then
     -- have lain still for 15 seconds (fading out). A hard cap keeps a
     -- brawl-heavy round from piling up props.
     ---------------------------------------------------------------------------
+    if SERVER then util.AddNetworkString("hg_teeth_bloodcloud") end
     local TOOTH_MODEL = "models/phobias/general/teeth.mdl"
     local IDLE_DESPAWN = 15
     local MAX_TEETH_PROPS = 60
@@ -239,6 +240,16 @@ if SERVER then
             SpawnTooth(pos + VectorRand() * 1.5, AngleRand(), v)
         end
         body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 75, n > 2 and 170 or 200, 1, CHAN_AUTO)
+
+        -- a very small blood cloud at the mouth that follows the face for a
+        -- moment (drawn client-side: autorun/client/cl_teeth_bloodcloud.lua).
+        -- The owner is sent, not the body, so it follows into / out of a ragdoll.
+        if IsValid(owner) then
+            net.Start("hg_teeth_bloodcloud")
+            net.WriteEntity(owner)
+            net.WriteUInt(math.min(n, 15), 4)
+            net.SendPVS(pos)
+        end
 
         -- the mouth bleeds, more with more teeth gone (coagulates via the blood module)
         if org.alive and IsValid(owner) and (not owner:IsPlayer() or owner:Alive()) and hg.organism.AddWoundManual then

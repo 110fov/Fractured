@@ -40,6 +40,19 @@ end
 -- one row in the loadout lists: smoked glass that fills white on hover, solid
 -- white when equipped, a thin line under it; returns the text colour to use
 local RANDOM_BLUE = Color(70, 130, 220)
+local PRESET_RED = Color(175, 30, 30)
+-- fractured: true while the loadout is exactly a preset the player picked;
+-- equipped rows and that preset's button are drawn red then
+local presetRedActive = false
+
+-- order-independent fingerprint of a loadout (weapons + skillset + random)
+local function LoadoutSig(lo)
+    if not lo then return "" end
+    local w = {}
+    for _, id in ipairs(lo.weapons or {}) do w[#w + 1] = tostring(id) end
+    table.sort(w)
+    return table.concat(w, ",") .. "|" .. tostring(lo.skillset or "") .. "|" .. tostring(lo.random and 1 or 0)
+end
 
 local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
     if isRandom ~= nil then
@@ -64,19 +77,25 @@ local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
     s.selK = LerpFT(0.25, s.selK or 0, isSelected and 1 or 0)
     surface.SetDrawColor(0, 0, 0, 150)
     surface.DrawRect(0, 0, w, h)
+    local red = presetRedActive and isSelected
+    s.redK = LerpFT(0.25, s.redK or 0, red and 1 or 0)
     local fill = math.max(s.selK, s.hovK * 0.16)
     if fill > 0.005 then
-        surface.SetDrawColor(236, 236, 236, 245 * fill)
+        -- equipped: white, or preset red while a preset is in use
+        local rk = s.redK
+        surface.SetDrawColor(Lerp(rk, 236, PRESET_RED.r), Lerp(rk, 236, PRESET_RED.g), Lerp(rk, 236, PRESET_RED.b), 245 * fill)
         surface.DrawRect(0, 0, w, h)
     end
     -- left marker grows on hover / equip
     local mk = math.max(s.hovK, s.selK)
-    surface.SetDrawColor(isSelected and 20 or 235, isSelected and 20 or 235, isSelected and 20 or 235, 230 * mk)
+    local mc = isSelected and Lerp(s.redK, 20, 255) or 235
+    surface.SetDrawColor(mc, mc, mc, 230 * mk)
     surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
     surface.SetDrawColor(255, 255, 255, isSelected and 0 or 28)
     surface.DrawRect(0, h - 1, w, 1)
-    local v = Lerp(s.selK, isDisabled and 110 or 238, 15)
-    return Color(v, v, v), s.selK > 0.5
+    local v = Lerp(s.selK, isDisabled and 110 or 238, Lerp(s.redK, 15, 245))
+    -- second value: "dark text" -- not on red rows
+    return Color(v, v, v), s.selK > 0.5 and s.redK < 0.5
 end
 
 -- Hold-to-buy: purchases need the button held down until the bar fills.
@@ -331,6 +350,16 @@ local RoleConfigs = {
         exclusions = {
             ["weapon_buck200knife"] = {["weapon_sogknife"] = true},
             ["weapon_sogknife"] = {["weapon_buck200knife"] = true}
+        },
+        -- fractured: default presets. They may include items that still need
+        -- unlocking: SanitizeLoadout drops whatever the player doesn't own yet.
+        defaultPresets = {
+            {name = "Silent Assassin", loadout = {skillset = "assassin", weapons = {"weapon_p22", "weapon_p22_silencer", "weapon_buck200knife", "weapon_traitor_poison1"}}},
+            {name = "Infiltrator", loadout = {skillset = "infiltrator", weapons = {"weapon_sogknife", "weapon_traitor_suit", "weapon_hg_jam", "weapon_traitor_poison2", "weapon_hg_throwingknife", "weapon_osapb"}}},
+            {name = "Brawler", loadout = {skillset = "brawler", weapons = {"weapon_buck200knife", "weapon_adrenaline", "weapon_hg_rgd_tpik"}}},
+            {name = "Poisoner", loadout = {skillset = "chemist", weapons = {"weapon_traitor_poison1", "weapon_traitor_poison2", "weapon_traitor_poison3", "weapon_traitor_poison4", "weapon_traitor_poison_consumable", "weapon_hg_razor", "weapon_hg_jam"}}},
+            {name = "Bomber", loadout = {skillset = "none", weapons = {"weapon_traitor_ied", "weapon_traitor_ied_shitty", "weapon_bombvest", "weapon_hg_jam", "weapon_mp-80", "weapon_buck200knife", "weapon_hg_smokenade_tpik", "weapon_walkie_talkie"}}},
+            {name = "Trapper", loadout = {skillset = "none", weapons = {"weapon_hg_beartrap", "weapon_hg_faultywiring", "weapon_hg_jam", "weapon_hg_smokenade_tpik", "weapon_taser", "weapon_sogknife", "weapon_tranquilizer"}}},
         }
     },
     hero = {
@@ -425,7 +454,13 @@ local RoleConfigs = {
                         "hero_kar98_ammo"
                     }
                 }
-            }
+            },
+            -- fractured: more defaults (locked items are dropped until owned)
+            {name = "Riot", loadout = {weapons = {"weapon_px4beretta", "hero_px4_ammo", "ent_armor_vest3", "ent_armor_helmet1", "ent_armor_mask1"}}},
+            {name = "Quiet Professional", loadout = {weapons = {"weapon_hk_usp", "hero_usp_silencer", "hero_usp_ammo", "ent_armor_vest3", "weapon_walkie_talkie"}}},
+            {name = "Breacher", loadout = {weapons = {"weapon_remington870", "ent_armor_vest3", "ent_armor_helmet1", "ent_armor_mask3"}}},
+            {name = "Carbine", loadout = {weapons = {"weapon_vpo136", "hero_vpo136_optic", "ent_armor_helmet7"}}},
+            {name = "Marksman", loadout = {weapons = {"weapon_mosin", "hero_mosin_scope", "hero_mosin_ammo"}}},
         }
     }
 }
@@ -985,6 +1020,23 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             draw.RoundedBox(0, 0, 0, w, h, Color(100, 100, 100, 150))
         end
 
+        -- fractured: which preset (if any) the loadout still matches
+        local function ApplyPreset(presetData)
+            state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
+            state.presetSig = LoadoutSig(state.loadout)
+            state.presetRef = presetData
+            SaveLoadout(roleId)
+            UpdateUI()
+            surface.PlaySound(SOUND_MENU_SELECT)
+        end
+        local function PresetInUse(presetData)
+            return presetRedActive and state.presetRef == presetData
+        end
+        presetsScroll.Think = function()
+            presetRedActive = state.presetSig ~= nil and LoadoutSig(state.loadout) == state.presetSig
+        end
+        presetsScroll.OnRemove = function() presetRedActive = false end
+
         local function LoadUserPresets()
             local data = file.Read(config.presetFile, "DATA")
             if data then
@@ -1019,18 +1071,15 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 btn:SetFont(TRAITOR_MENU_FONT)
                 btn:SetTextColor(Color(235, 235, 235))
                 btn.Paint = function(s, w, h)
-                    local bgColor = s:IsHovered() and Color(55, 55, 55, 230) or Color(0, 0, 0, 190)
+                    local inUse = PresetInUse(presetData)
+                    local bgColor = inUse and Color(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, s:IsHovered() and 255 or 225)
+                        or (s:IsHovered() and Color(55, 55, 55, 230) or Color(0, 0, 0, 190))
                     draw.RoundedBox(0, 0, 0, w, h, bgColor)
-                    surface.SetDrawColor(255, 255, 255, 60)
+                    surface.SetDrawColor(255, inUse and 120 or 255, inUse and 120 or 255, inUse and 160 or 60)
                     surface.DrawOutlinedRect(0, 0, w, h)
-                    draw.SimpleText(presetData.name, TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                    draw.SimpleText(presetData.name, TRAITOR_MENU_FONT, w / 2, h / 2, Color(245, 245, 245), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                 end
-                btn.DoClick = function()
-                    state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
-                    SaveLoadout(roleId)
-                    UpdateUI()
-                    surface.PlaySound(SOUND_MENU_SELECT)
-                end
+                btn.DoClick = function() ApplyPreset(presetData) end
             end
 
             local lblCustomPresets = vgui.Create("DLabel", presetsScroll)
@@ -1073,8 +1122,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 pnl:SetTall(MenuUnit(TRAITOR_PRESET_BUTTON_HEIGHT))
                 pnl:DockMargin(MenuUnit(5), 0, MenuUnit(5), MenuUnit(2))
                 pnl.Paint = function(s, w, h)
-                    draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 190))
-                    surface.SetDrawColor(255, 255, 255, 60)
+                    local inUse = PresetInUse(presetData)
+                    draw.RoundedBox(0, 0, 0, w, h, inUse and Color(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 225) or Color(0, 0, 0, 190))
+                    surface.SetDrawColor(255, inUse and 120 or 255, inUse and 120 or 255, inUse and 160 or 60)
                     surface.DrawOutlinedRect(0, 0, w, h)
                 end
 
@@ -1118,12 +1168,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                     end
                     draw.SimpleText("LOAD", TRAITOR_MENU_FONT, w / 2, h / 2, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                 end
-                btnLoad.DoClick = function()
-                    state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
-                    SaveLoadout(roleId)
-                    UpdateUI()
-                    surface.PlaySound(SOUND_MENU_SELECT)
-                end
+                btnLoad.DoClick = function() ApplyPreset(presetData) end
             end
         end
 
@@ -1191,6 +1236,116 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     contentPanel:SetPos(sidebarWidth, 0)
     contentPanel:SetSize(sw - sidebarWidth, sh)
     contentPanel.Paint = function() end
+
+    -- fractured revamp: header over the lists - role title, live counters,
+    -- search and filter chips (all / owned / equipped / affordable)
+    local filter = { mode = "all", text = "" }
+    local FILTERS = { { "all", "ALL" }, { "owned", "OWNED" }, { "equipped", "EQUIPPED" }, { "afford", "AFFORDABLE" } }
+
+    local header = vgui.Create("DPanel", contentPanel)
+    header:Dock(TOP)
+    header:DockMargin(MenuUnit(20), MenuUnit(22), MenuUnit(20), MenuUnit(6))
+    header:SetTall(MenuUnit(96))
+    header.Paint = function(s, w, h)
+        local title = string.upper(config.title or roleId) .. "  LOADOUT"
+        draw.SimpleText(title, TRAITOR_POINTS_FONT, 0, 0, Color(235, 235, 235), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        -- counters on the right
+        local owned, total = 0, 0
+        for _, id in ipairs(config.itemOrder or {}) do
+            local info = config.items[id]
+            if info then
+                total = total + 1
+                if IsUnlockedItem(id, info) then owned = owned + 1 end
+            end
+        end
+        local eq = #(state.loadout.weapons or {})
+        local txt = string.format("OWNED %d / %d     EQUIPPED %d     %d / %d PTS", owned, total, eq,
+            GetLoadoutPoints(config, state.loadout), config.maxPoints or 0)
+        draw.SimpleText(txt, TRAITOR_MENU_FONT, w, MenuUnit(8), Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        surface.SetDrawColor(235, 235, 235, 45)
+        surface.DrawRect(0, MenuUnit(44), w, 1)
+        -- owned fraction as a thin bar under the line
+        if total > 0 then
+            surface.SetDrawColor(235, 235, 235, 160)
+            surface.DrawRect(0, MenuUnit(44), w * owned / total, 1)
+        end
+    end
+
+    local search = vgui.Create("DTextEntry", header)
+    search:SetFont(TRAITOR_MENU_FONT)
+    search:SetPlaceholderText("search...")
+    search:SetUpdateOnType(true)
+    search:SetDrawLanguageID(false)
+    search.Paint = function(s, w, h)
+        surface.SetDrawColor(0, 0, 0, 130)
+        surface.DrawRect(0, 0, w, h)
+        surface.SetDrawColor(255, 255, 255, s:HasFocus() and 80 or 30)
+        surface.DrawOutlinedRect(0, 0, w, h, 1)
+        if s:GetText() == "" and not s:HasFocus() then
+            draw.SimpleText("search...", TRAITOR_MENU_FONT, MenuUnit(8), h / 2, Color(100, 100, 100), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        end
+        s:DrawTextEntryText(Color(230, 230, 230), Color(235, 235, 235, 80), Color(235, 235, 235))
+    end
+    search.OnValueChange = function(s, val)
+        filter.text = string.lower(string.Trim(val or ""))
+        if UpdateUI then UpdateUI() end
+    end
+    -- typing must not leak into game binds; click away to release
+    -- (keyboard input belongs to the top-level popup, so toggle that one)
+    local function TopPanel()
+        local p, world = search, vgui.GetWorldPanel()
+        while IsValid(p:GetParent()) and p:GetParent() ~= world do p = p:GetParent() end
+        return p
+    end
+    search.OnGetFocus = function()
+        local top = TopPanel()
+        search.kbWas = top:IsKeyboardInputEnabled()
+        top:SetKeyboardInputEnabled(true)
+    end
+    search.OnLoseFocus = function()
+        local top = TopPanel()
+        if IsValid(top) and search.kbWas == false then top:SetKeyboardInputEnabled(false) end
+    end
+    search.OnEnter = function(s) s:KillFocus() end
+
+    local chips = {}
+    for i, f in ipairs(FILTERS) do
+        local b = vgui.Create("DButton", header)
+        b:SetText("")
+        b.mode, b.label = f[1], f[2]
+        b.Paint = function(s, w, h)
+            local on = filter.mode == s.mode
+            s.hk = LerpFT(0.2, s.hk or 0, (on or s:IsHovered()) and 1 or 0)
+            surface.SetDrawColor(235, 235, 235, on and 220 or 18 + 30 * s.hk)
+            surface.DrawRect(0, 0, w, h)
+            if not on then
+                surface.SetDrawColor(255, 255, 255, 40)
+                surface.DrawOutlinedRect(0, 0, w, h, 1)
+            end
+            draw.SimpleText(s.label, TRAITOR_MENU_FONT, w / 2, h / 2, on and Color(15, 15, 15) or Color(200, 200, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        b.DoClick = function(s)
+            if filter.mode == s.mode then return end
+            filter.mode = s.mode
+            surface.PlaySound("ui/buttonclickrelease.wav")
+            if UpdateUI then UpdateUI() end
+        end
+        chips[i] = b
+    end
+    header.PerformLayout = function(s, w, h)
+        local y, ch = MenuUnit(56), MenuUnit(30)
+        local x = 0
+        surface.SetFont(TRAITOR_MENU_FONT)
+        for _, b in ipairs(chips) do
+            local bw = surface.GetTextSize(b.label) + MenuUnit(22)
+            b:SetPos(x, y)
+            b:SetSize(bw, ch)
+            x = x + bw + MenuUnit(6)
+        end
+        local sw2 = math.min(MenuUnit(260), math.max(w - x - MenuUnit(12), MenuUnit(80)))
+        search:SetPos(w - sw2, y)
+        search:SetSize(sw2, ch)
+    end
 
     local listsContainer = vgui.Create("DPanel", contentPanel)
     listsContainer:Dock(FILL)
@@ -1455,8 +1610,14 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         self:SetLookAt(self.center)
         self:SetCamPos(self.center + dir * self.dist * self.zoomL)
         ent:SetAngles(angle_zero)
+        if self.isPlayerPreview then
+            -- skillsets show your own character, idling
+            if ent:GetCycle() >= 1 then ent:SetCycle(0) end
+            ent:FrameAdvance(FrameTime())
+        end
     end
     function previewModel:PreDrawModel(ent)
+        if self.isPlayerPreview then return true end
         if hg.WeaponPreviewPreDraw then return hg.WeaponPreviewPreDraw(self, ent) end
         return true
     end
@@ -1484,6 +1645,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local key = mdl .. "|" .. tostring(bodygroups) .. "|" .. tostring(hideArms)
         if previewModel.key ~= key or not IsValid(previewModel.Entity) then
             previewModel.key = key
+            previewModel.isPlayerPreview = nil
             previewModel:SetModel(mdl) -- fresh entity, so no leftover bone scales
             local ent = previewModel.Entity
             if IsValid(ent) then
@@ -1502,6 +1664,39 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         return true
     end
 
+    -- fractured: skillsets have no item model; show the player's own
+    -- character (model, skin, bodygroups, colour) in an idle pose
+    local IDLE_SEQS = { "idle_all_01", "idle_all_02", "idle_passive", "idle_suitcase", "idle" }
+    local function SetPreviewPlayer()
+        local lp = LocalPlayer()
+        if not IsValid(lp) then return false end
+        local mdl = lp:GetModel()
+        if not isstring(mdl) or not util.IsValidModel(mdl) then return false end
+        local key = "player|" .. mdl .. "|" .. lp:GetSkin() .. "|" .. tostring(lp:GetBodyGroups() and #lp:GetBodyGroups())
+        if previewModel.key ~= key or not IsValid(previewModel.Entity) then
+            previewModel.key = key
+            previewModel:SetModel(mdl)
+            local ent = previewModel.Entity
+            if not IsValid(ent) then return false end
+            previewModel.isPlayerPreview = true
+            ent:SetSkin(lp:GetSkin())
+            for _, bg in ipairs(lp:GetBodyGroups() or {}) do ent:SetBodygroup(bg.id, lp:GetBodygroup(bg.id)) end
+            local col = lp:GetPlayerColor()
+            ent.GetPlayerColor = function() return col end
+            for _, name in ipairs(IDLE_SEQS) do
+                local seq = ent:LookupSequence(name)
+                if seq and seq >= 0 then ent:ResetSequence(seq) break end
+            end
+            previewModel.center = Vector(0, 0, 38)
+            previewModel.dist = 120
+            previewModel.pitch = 6
+            previewModel.yawV = 200
+            previewModel.zoom = 1
+        end
+        previewModel:SetVisible(true)
+        return true
+    end
+
     iconPanel.Paint = function(pnl, w, h)
         -- soft light pooled under the model
         if previewModel:IsVisible() then
@@ -1512,7 +1707,20 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             end
             return
         end
-        if not previewIconMat then return end
+        if not previewIconMat then
+            -- nothing hovered: a quiet placeholder instead of an empty box
+            local t = RealTime()
+            local cx, cy = w / 2, h / 2
+            local r = math.min(w, h) * 0.22
+            for i = 0, 47 do
+                local a = math.rad(i / 48 * 360 + t * 12)
+                surface.SetDrawColor(255, 255, 255, 14 + 26 * math.max(0, math.sin(t * 1.5 + i * 0.4)))
+                surface.DrawRect(cx + math.cos(a) * r - 1, cy + math.sin(a) * r - 1, 2, 2)
+            end
+            draw.SimpleText(string.upper(config.title or roleId), TRAITOR_POINTS_FONT, cx, cy - MenuUnit(10), Color(235, 235, 235, 40), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText("hover an item to preview it", TRAITOR_MENU_FONT, cx, cy + MenuUnit(20), Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            return
+        end
         surface.SetDrawColor(255, 255, 255, 255)
         surface.SetMaterial(previewIconMat)
         local matW = math.max(previewIconMat:Width(), 1)
@@ -1535,6 +1743,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 hover.id, hover.info, hover.skill = id, info, true
                 lblPreviewName:SetText(string.upper(info.name or id))
                 lblPreviewDesc:SetText(info.desc or "")
+                SetPreviewPlayer()
             end
             return
         end
@@ -1765,7 +1974,25 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         lblPoints:SetText("BALANCE  " .. FormatMoney(balance))
         lblPoints:SetTextColor(Color(255, 255, 255))
 
-        local function AddCategory(title)
+        -- header search / filter chips
+        local function PassesFilter(id, info, selected)
+            if filter.text ~= "" then
+                local name = string.lower((info and info.name) or id)
+                if not string.find(name, filter.text, 1, true) and not string.find(string.lower(id), filter.text, 1, true) then
+                    return false
+                end
+            end
+            local m = filter.mode
+            if m == "equipped" then return selected end
+            if m == "owned" then return IsUnlockedItem(id, info) end
+            if m == "afford" then
+                return not IsUnlockedItem(id, info) and (info.free or GetItemPrice(info) <= balance)
+            end
+            return true
+        end
+        local shownRows = 0
+
+        local function AddCategory(title, sub)
             local cat = vgui.Create("DPanel", loadoutScroll)
             cat:Dock(TOP)
             cat:SetTall(MenuUnit(44))
@@ -1777,14 +2004,36 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 draw.SimpleText(txt, TRAITOR_POINTS_FONT, 0, h / 2, Color(235, 235, 235), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 surface.SetFont(TRAITOR_POINTS_FONT)
                 local tw = surface.GetTextSize(title)
+                local subW = 0
+                if sub then
+                    surface.SetFont(TRAITOR_MENU_FONT)
+                    subW = surface.GetTextSize(sub) + MenuUnit(14)
+                    draw.SimpleText(sub, TRAITOR_MENU_FONT, w, h / 2, Color(130, 130, 130), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                end
                 surface.SetDrawColor(235, 235, 235, 40)
-                surface.DrawRect(tw + MenuUnit(14), h / 2, w - tw - MenuUnit(14), 1)
+                surface.DrawRect(tw + MenuUnit(14), h / 2, math.max(w - tw - MenuUnit(14) - subW, 0), 1)
             end
+        end
+        local function CountOwned(armor)
+            local o, t = 0, 0
+            for _, id in ipairs(config.itemOrder) do
+                local info = config.items[id]
+                if info and IsArmorItem(id) == armor then
+                    t = t + 1
+                    if IsUnlockedItem(id, info) then o = o + 1 end
+                end
+            end
+            return o .. " / " .. t .. " OWNED"
         end
 
         if config.skillsets and next(config.skillsets) then
-            AddCategory("SKILLSETS")
+            local skillIds = {}
             for _, id in ipairs(config.skillsetOrder) do
+                if PassesFilter(id, config.skillsets[id], state.loadout.skillset == id) then skillIds[#skillIds + 1] = id end
+            end
+            if #skillIds > 0 then AddCategory("SKILLSETS") end
+            for _, id in ipairs(skillIds) do
+                shownRows = shownRows + 1
                 local skillId, skillInfo = id, config.skillsets[id]
                 local btn = vgui.Create("DButton", loadoutScroll)
                 btn:Dock(TOP)
@@ -1931,27 +2180,32 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             end
         end
 
-        AddCategory("WEAPONS & ITEMS")
-        for _, id in ipairs(config.itemOrder) do
-            if not IsArmorItem(id) then
-                AddItemButton(id)
-            end
+        local function ItemPasses(id)
+            local info = config.items[id]
+            return info and PassesFilter(id, info, table.HasValue(state.loadout.weapons or {}, id))
         end
-
-        local hasArmor = false
-        for _, id in ipairs(config.itemOrder) do
-            if IsArmorItem(id) then
-                hasArmor = true
-                break
-            end
-        end
-
-        if hasArmor then
-            AddCategory("ARMOR")
+        for _, armor in ipairs({ false, true }) do
+            local ids = {}
             for _, id in ipairs(config.itemOrder) do
-                if IsArmorItem(id) then
+                if IsArmorItem(id) == armor and ItemPasses(id) then ids[#ids + 1] = id end
+            end
+            if #ids > 0 then
+                AddCategory(armor and "ARMOR" or "WEAPONS & ITEMS", CountOwned(armor))
+                for _, id in ipairs(ids) do
+                    shownRows = shownRows + 1
                     AddItemButton(id)
                 end
+            end
+        end
+
+        if shownRows == 0 then
+            local empty = vgui.Create("DPanel", loadoutScroll)
+            empty:Dock(TOP)
+            empty:DockMargin(0, MenuUnit(40), 0, 0)
+            empty:SetTall(MenuUnit(60))
+            empty.Paint = function(s, w, h)
+                draw.SimpleText("Nothing matches.", TRAITOR_POINTS_FONT, w / 2, h / 2 - MenuUnit(10), Color(150, 150, 150), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                draw.SimpleText("Try another filter or clear the search.", TRAITOR_MENU_FONT, w / 2, h / 2 + MenuUnit(18), Color(100, 100, 100), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
             end
         end
     end

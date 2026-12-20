@@ -71,10 +71,25 @@ local function Released()
 	return MODE.HNSReleaseAt and CurTime() >= MODE.HNSReleaseAt
 end
 
+local function Unfreeze(ply)
+	if ply.hnsFrozen then
+		ply.hnsFrozen = nil
+		if IsValid(ply) then ply:Freeze(false) end
+	end
+end
+
 local function Reset()
 	timer.Remove("HNS_ReleaseSeekers")
 	MODE.HNSReleaseAt = nil
 	SetGlobalFloat("hns_release_at", 0)
+	for _, ply in player.Iterator() do Unfreeze(ply) end
+end
+
+local function SetupHider(ply)
+	if ply.GetRandomSpawn then ply:GetRandomSpawn() end
+	ply:SetSuppressPickupNotices(true)
+	if not ply:HasWeapon("weapon_hands_sh") then ply:Give("weapon_hands_sh") end
+	ply:SetSuppressPickupNotices(false)
 end
 
 function MODE:CanLaunch()
@@ -108,6 +123,23 @@ function MODE:Intermission()
 		ply.hnsLead = (i == 1)
 		ply:SetupTeam(seeker and 0 or 1)
 
+		-- the round system has just respawned everyone at the shared spawns.
+		-- During the intro nobody may walk around or see who goes where:
+		-- seekers start waiting (dead, behind the waiting screen) right away,
+		-- hiders are put on their own spawn and held still until the round
+		-- starts, so the intro opens straight onto their hiding start.
+		if seeker then
+			if ply:Alive() then ply:KillSilent() end
+		else
+			if not ply:Alive() then
+				ply:Spawn()
+				if ply.SetPlayerClass then ply:SetPlayerClass() end
+			end
+			SetupHider(ply)
+			ply:Freeze(true)
+			ply.hnsFrozen = true
+		end
+
 		net.Start("hns_start")
 			net.WriteUInt(seeker and (i == 1 and ROLE_LEAD or ROLE_SEEKER) or ROLE_HIDER, 2)
 			net.WriteUInt(hidetime:GetInt(), 9)
@@ -126,12 +158,14 @@ function MODE:RoundStart()
 			-- seekers wait dead (waiting screen) until they are released
 			if ply:Alive() then ply:KillSilent() end
 		else
-			ply:Spawn()
-			if ply.GetRandomSpawn then ply:GetRandomSpawn() end
-			ply:SetSuppressPickupNotices(true)
-			ply:SetPlayerClass()
-			ply:Give("weapon_hands_sh")
-			ply:SetSuppressPickupNotices(false)
+			-- already on their spawn since the intro began: just let them go
+			-- (respawn only someone who died or joined during the intro)
+			if not ply:Alive() then
+				ply:Spawn()
+				ply:SetPlayerClass()
+				SetupHider(ply)
+			end
+			Unfreeze(ply)
 			zb.GiveRole(ply, "Hider", Color(0, 140, 200))
 		end
 	end

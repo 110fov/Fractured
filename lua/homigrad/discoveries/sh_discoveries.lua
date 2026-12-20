@@ -205,6 +205,12 @@ local PLACEHOLDER = {
 
 hg.WeaponPreviewOverride = hg.WeaponPreviewOverride or {}
 hg.WeaponPreviewOverride.weapon_kar98 = "models/weapons/zcity/gleb/w_kar98k.mdl"
+-- preview-only stand-ins where the SWEP's own model is the wrong object (all
+-- base-game models, so every client has them; a missing one falls through):
+hg.WeaponPreviewOverride.weapon_bombvest = "models/dynamite/dynamite.mdl"            -- world model is a cardboard box
+hg.WeaponPreviewOverride.weapon_traitor_poison2 = "models/healthvial.mdl"            -- VX vial (was a pop can)
+hg.WeaponPreviewOverride.weapon_traitor_poison4 = "models/healthvial.mdl"            -- curare vial (was a pop can)
+hg.WeaponPreviewOverride.weapon_traitor_poison_consumable = "models/props_lab/jar01b.mdl" -- cyanide capsule (was a flare)
 
 function hg.WeaponHandModel(class)
 	-- armour (ent_armor_<name>): the model worn on the player

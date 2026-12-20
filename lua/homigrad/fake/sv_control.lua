@@ -1035,19 +1035,21 @@ hook.Add("Think", "Fake", function()
 
 		-- bones = {thigh, calf, foot} phys numbers; up = +1 left leg, -1 right leg
 		-- pull 0..1 = chambered (knee to chest, shin folded back), nil = extended
-		local function KickLegPose(bones, up, force, pull)
+		-- extra: degrees added to the thigh (higher chamber / higher snap)
+		local function KickLegPose(bones, up, force, pull, extra)
 			local a1, a2, a3 = Angle(0, 0, 0), Angle(0, 0, 0), Angle(0, 0, 0)
 			a1:Set(angles) a2:Set(angles) a3:Set(angles)
 			local r = angles:Right()
 			local u = angles:Up()
+			extra = extra or 0
 			if pull then
-				a1:RotateAroundAxis(r, 8 + 52 * pull)
+				a1:RotateAroundAxis(r, 8 + 52 * pull + extra)
 				a2:RotateAroundAxis(r, 25 - 120 * pull)
 				a3:RotateAroundAxis(r, 18 - 100 * pull)
 			else
-				a1:RotateAroundAxis(r, 8)
-				a2:RotateAroundAxis(r, 25)
-				a3:RotateAroundAxis(r, 18)
+				a1:RotateAroundAxis(r, 8 + extra)
+				a2:RotateAroundAxis(r, 25 - extra * 0.5)
+				a3:RotateAroundAxis(r, 18 - extra * 0.3)
 			end
 			a1:RotateAroundAxis(u, 3 * up)
 			a2:RotateAroundAxis(u, 2 * up)
@@ -1065,7 +1067,17 @@ hook.Add("Think", "Fake", function()
 			local held = time - ragdoll[key]
 			local pull = math.min(held / 0.35, 1)
 			pull = 1 - (1 - pull) ^ 3
-			KickLegPose(bones, up, forceKick, pull)
+			-- after the leg is chambered it keeps winding up until full
+			-- power: the knee comes higher and, near full, the leg trembles
+			local c = math.Clamp((held - KC.MIN) / (KC.MAX - KC.MIN), 0, 1)
+			local tension = math.Clamp((held - 0.35) / math.max(KC.MAX - 0.35, 0.01), 0, 1)
+			local tremble = tension > 0.6 and math.sin(time * 38) * 2.5 * (tension - 0.6) / 0.4 or 0
+			KickLegPose(bones, up, forceKick * (1 + 0.3 * tension), pull, 14 * tension + tremble)
+			-- the owner's screen shows the charge (throttled: only real changes go out)
+			if math.abs((ragdoll.fracKickChargeSent or 0) - c) >= 0.05 or (c >= 1 and ragdoll.fracKickChargeSent ~= 1) then
+				ragdoll.fracKickChargeSent = c
+				ragdoll:SetNWFloat("FracKickCharge", c)
+			end
 		end
 
 		-- called every tick the kick key is NOT held. Fires a charged kick on
@@ -1076,12 +1088,18 @@ hook.Add("Think", "Fake", function()
 			if ragdoll[ck] then
 				local held = time - ragdoll[ck]
 				ragdoll[ck] = nil
+				if ragdoll.fracKickChargeSent and ragdoll.fracKickChargeSent ~= 0 then
+					ragdoll.fracKickChargeSent = 0
+					ragdoll:SetNWFloat("FracKickCharge", 0)
+				end
 				if canAct and held >= KC.MIN then
 					local c = math.Clamp((held - KC.MIN) / (KC.MAX - KC.MIN), 0, 1)
 					ragdoll[side .. "KickPower"] = c
 					ragdoll[fk] = time + KC.FIRE
 					ragdoll[side .. "KickDamageDealt"] = false
 					playFakeKickSound(ragdoll, side == "left")
+					ragdoll:SetNWFloat("FracKickFired", CurTime() + c * 0.001) -- changes even on a repeat
+					ragdoll:SetNWFloat("FracKickFiredPow", c)
 				end
 			end
 			local fireEnd = ragdoll[fk]
@@ -1091,7 +1109,11 @@ hook.Add("Think", "Fake", function()
 				return false
 			end
 			local c = ragdoll[side .. "KickPower"] or 0
-			KickLegPose(bones, up, forceKick * (1 + 1.4 * c), nil)
+			-- snap: the first 0.08s overshoots higher with extra force, then
+			-- the leg settles into the held extension
+			local since = time - (fireEnd - KC.FIRE)
+			local snap = since < 0.08 and (1 - since / 0.08) or 0
+			KickLegPose(bones, up, forceKick * (1 + 1.4 * c + 0.8 * snap * c), nil, 12 * snap * c)
 			if not ragdoll[side .. "KickDamageDealt"] and time >= fireEnd - KC.FIRE + 0.05
 				and (ragdoll.kickCooldownEnd or 0) <= time then
 				if doKickDamage(ragdoll, footBone, ply, forceKick * (1 + KC.PUSH * c), 1 + KC.DMG * c) then
@@ -1139,6 +1161,17 @@ hook.Add("Think", "Fake", function()
 			end
 		end
 
+		-- Leg drive for an extended (uncharged) kick. One leg, or the first
+		-- 0.35s of both: the full snap. Both legs held longer: eased over 0.25s
+		-- to a loose hold (~25% force, slower arrival) so the body can still
+		-- roll, slide and be pushed instead of going rigid.
+		local bothLegsHeld = ply:KeyDown(IN_ATTACK) and ply:KeyDown(IN_ATTACK2)
+		local function BothLegsDrive(held)
+			if not bothLegsHeld or held < 0.35 then return 0.001, forceKick, forceKick_dump end
+			local k = 1 - math.Clamp((held - 0.35) / 0.25, 0, 1) * 0.75
+			return 0.001 + (1 - k) * 0.25, forceKick * k, forceKick_dump * k
+		end
+
 		-- Left leg kick system (LMB + Duck, with or without a weapon)
         if allowFakeKick and ply:KeyDown(IN_ATTACK) and ply:KeyDown(IN_DUCK) and org.canmove and not inmove and !ply:InVehicle() and (org.lleg or 0) < 1 and not org.llegdislocation then
 			-- Check if kick cooldown is active
@@ -1146,7 +1179,7 @@ hook.Add("Think", "Fake", function()
 				-- Reset kick start time during cooldown
 				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "left", time) end
 				ragdoll.leftKickStartTime = 0
-				ragdoll.leftKickCharge = nil
+				ragdoll.leftKickCharge = nil if ragdoll.fracKickChargeSent then ragdoll.fracKickChargeSent = nil ragdoll:SetNWFloat("FracKickCharge", 0) end
 				-- (this used to `return`, which ended the whole Think for every
 				-- ragdolled player after this one; now only this kick is skipped)
 			else
@@ -1162,7 +1195,7 @@ hook.Add("Think", "Fake", function()
 				if not chargeL then playFakeKickSound(ragdoll, true) end -- charged: on release
 				pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
 			end
-			if not chargeL then ragdoll.leftKickCharge = nil end
+			if not chargeL then ragdoll.leftKickCharge = nil if ragdoll.fracKickChargeSent then ragdoll.fracKickChargeSent = nil ragdoll:SetNWFloat("FracKickCharge", 0) end end
 
 			-- Extend left leg for kick - stays extended while keys are held
 			local lthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 11))
@@ -1189,10 +1222,13 @@ hook.Add("Think", "Fake", function()
 				kickAng3:RotateAroundAxis(angles:Right(), 18) -- Reduced foot angle for lower kick
 				kickAng3:RotateAroundAxis(angles:Up(), 1) -- Slight counter to rightward bend
 				
-				-- Apply kick forces continuously while keys are held
-				shadowControl(ragdoll, 11, 0.001, kickAng1, forceKick, forceKick_dump)
-				shadowControl(ragdoll, 12, 0.001, kickAng2, forceKick * 1.2, forceKick_dump)
-				shadowControl(ragdoll, 13, 0.001, kickAng3, forceKick * 0.8, forceKick_dump)
+				-- Apply kick forces continuously while keys are held. Both legs
+				-- out (the slide) snaps out, then relaxes to a loose hold so the
+				-- body is not locked rigid to the aim
+				local ss, fk, fd = BothLegsDrive(time - ragdoll.leftKickStartTime)
+				shadowControl(ragdoll, 11, ss, kickAng1, fk, fd)
+				shadowControl(ragdoll, 12, ss, kickAng2, fk * 1.2, fd)
+				shadowControl(ragdoll, 13, ss, kickAng3, fk * 0.8, fd)
 				
 				-- Timed damage system: try from shortly after the extension
 				-- starts. If the target is not in range yet, keep trying until
@@ -1227,7 +1263,7 @@ hook.Add("Think", "Fake", function()
 				-- Reset kick start time during cooldown
 				if hg.Dropkick then hg.Dropkick.Resolve(ragdoll, org, "right", time) end
 				ragdoll.rightKickStartTime = 0
-				ragdoll.rightKickCharge = nil
+				ragdoll.rightKickCharge = nil if ragdoll.fracKickChargeSent then ragdoll.fracKickChargeSent = nil ragdoll:SetNWFloat("FracKickCharge", 0) end
 				-- (used to `return` - see the left leg)
 			else
 			-- one leg on the ground charges; airborne / both legs extend at once
@@ -1240,7 +1276,7 @@ hook.Add("Think", "Fake", function()
 				if not chargeR then playFakeKickSound(ragdoll, false) end -- charged: on release
 				pcall(function() ragdoll:SetSaveValue("m_ragdoll.allowStretch", false) end)
 			end
-			if not chargeR then ragdoll.rightKickCharge = nil end
+			if not chargeR then ragdoll.rightKickCharge = nil if ragdoll.fracKickChargeSent then ragdoll.fracKickChargeSent = nil ragdoll:SetNWFloat("FracKickCharge", 0) end end
 
 			-- Extend right leg for kick - stays extended while keys are held
 			local rthigh = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 8))
@@ -1267,10 +1303,11 @@ hook.Add("Think", "Fake", function()
 				kickAng3:RotateAroundAxis(angles:Right(), 18) -- Reduced foot angle for lower kick
 				kickAng3:RotateAroundAxis(angles:Up(), -1) -- Slight counter to rightward bend
 				
-				-- Apply kick forces continuously while keys are held
-				shadowControl(ragdoll, 8, 0.001, kickAng1, forceKick, forceKick_dump)
-				shadowControl(ragdoll, 9, 0.001, kickAng2, forceKick * 1.2, forceKick_dump)
-				shadowControl(ragdoll, 14, 0.001, kickAng3, forceKick * 0.8, forceKick_dump)
+				-- Apply kick forces continuously while keys are held (see left)
+				local ss, fk, fd = BothLegsDrive(time - ragdoll.rightKickStartTime)
+				shadowControl(ragdoll, 8, ss, kickAng1, fk, fd)
+				shadowControl(ragdoll, 9, ss, kickAng2, fk * 1.2, fd)
+				shadowControl(ragdoll, 14, ss, kickAng3, fk * 0.8, fd)
 				
 				-- Timed damage system: try from shortly after the extension
 				-- starts. If the target is not in range yet, keep trying until

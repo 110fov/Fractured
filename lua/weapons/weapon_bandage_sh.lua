@@ -1446,6 +1446,8 @@ if CLIENT then
 		self.MinigameLayersDone = 0
 		self.MinigameSpeed = 0
 		self.MinigameNextRollSnd = 0
+		self.MinigamePending = 0
+		self.MinigameShownFrac = 0
 		BandSound(SND_UNROLL, 0.4, math.random(95, 105))
 
 		gui.EnableScreenClicker(true)
@@ -1499,6 +1501,7 @@ if CLIENT then
 		else
 			self.MinigameDragging = false
 			self.MinigameLastMouseAngle = nil
+			self.MinigamePending = 0
 		end
 
 		-- pain makes the hands clumsy: the roll moves slower and can slip out
@@ -1509,6 +1512,7 @@ if CLIENT then
 			self.MinigameDragging = false
 			self.MinigameLastMouseAngle = nil
 			self.MinigameSlipAt = RealTime()
+			self.MinigamePending = 0
 			self.MinigameRegrabAt = RealTime() + 0.35 + 0.4 * painK
 			-- the last bit of the turn unravels
 			local lapFloor = math.floor(self.MinigameProgress / 360) * 360
@@ -1533,10 +1537,20 @@ if CLIENT then
 				if delta > 180 then delta = delta - 360 end
 				if delta < -180 then delta = delta + 360 end
 
+				-- fractured: smoother wrapping. The speed cap is per second (it
+				-- was per frame, so it changed with the framerate) and mouse
+				-- movement past the cap is buffered (up to 70 degrees) instead
+				-- of thrown away, so the roll glides after the cursor.
+				if delta > 0 then
+					self.MinigamePending = math.min((self.MinigamePending or 0) + delta, 70)
+				end
+				local cap = 270 * FrameTime() * (1 - 0.65 * (self.MinigamePainK or 0))
+				delta = math.min(self.MinigamePending or 0, cap)
+				self.MinigamePending = (self.MinigamePending or 0) - delta
+
 				if delta > 0 then
 					-- A steady wrap is slower than the old free-spin. Bigger
 					-- wounds also need more turns (see MinigameRequired).
-					delta = math.min(delta, 4.5 * (1 - 0.65 * (self.MinigamePainK or 0)))
 					self.MinigameProgress = math.min(self.MinigameProgress + delta, self.MinigameRequired or 360)
 					self.MinigameAngle = self.MinigameAngle + delta
 
@@ -1791,8 +1805,9 @@ if CLIENT then
 			end
 		end
 
-		-- progress, under the limb
-		local pct = math.floor(frac * 100)
+		-- progress, under the limb (counts up smoothly instead of jumping)
+		self.MinigameShownFrac = Lerp(math.min(FrameTime() * 10, 1), self.MinigameShownFrac or frac, frac)
+		local pct = math.floor(self.MinigameShownFrac * 100 + 0.5)
 		local ty = cy + bandOut + size * 0.22
 		draw.SimpleText(pct .. "%", "FracBand_Big", cx + 2, ty + 2, Color(0, 0, 0, 200 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 		draw.SimpleText(pct .. "%", "FracBand_Big", cx, ty, Color(245, 245, 245, 255 * intro), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)

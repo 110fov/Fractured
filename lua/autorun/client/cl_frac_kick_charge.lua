@@ -1,0 +1,84 @@
+-- Fractured: on-screen cue for the charged ragdoll kick (only for the one
+-- kicking). While charging, the screen edges darken and tighten with the
+-- charge and pulse at full power; on release, a short flash and a ring that
+-- scale with the power. Driven by FracKickCharge / FracKickFired, which
+-- sv_control.lua sets on the ragdoll.
+
+local vignette = Material("vgui/gradient-u")  -- opaque at the top
+local vignetteL = Material("vgui/gradient-l") -- opaque at the left
+local shown, lastFired, firedAt, firedPow = 0, 0, -10, 0
+
+local function OwnRagdoll()
+	local lply = LocalPlayer()
+	if not IsValid(lply) or not lply:Alive() then return end
+	local rag = hg and hg.GetCurrentCharacter and hg.GetCurrentCharacter(lply)
+	if IsValid(rag) and rag:IsRagdoll() then return rag end
+end
+
+-- frac_kick_check: are Z-City's kick sequences on your current player model?
+-- If these print -1 the kick has no animation (dynabase didn't mount
+-- models/akick/kick_anim_*.mdl for this model).
+concommand.Add("frac_kick_check", function()
+	local lply = LocalPlayer()
+	print("model:", lply:GetModel())
+	for _, s in ipairs({ "kick_pistol_base", "kick_pistol_base_crouch", "kick_pistol_25_base", "kick_pistol_45_base", "curbstomp_base" }) do
+		local id, dur = lply:LookupSequence(s)
+		print(string.format("  %-26s seq %d  len %.2fs", s, id or -1, dur or 0))
+	end
+end)
+
+hook.Add("HUDPaint", "FracKickChargeCue", function()
+	local rag = OwnRagdoll()
+	local charge = IsValid(rag) and rag:GetNWFloat("FracKickCharge", 0) or 0
+	shown = Lerp(math.min(FrameTime() * 12, 1), shown, charge)
+
+	if IsValid(rag) then
+		local f = rag:GetNWFloat("FracKickFired", 0)
+		if f ~= lastFired then
+			if lastFired ~= 0 or f > CurTime() - 1 then
+				firedAt, firedPow = RealTime(), rag:GetNWFloat("FracKickFiredPow", 0)
+			end
+			lastFired = f
+		end
+	end
+
+	local sw, sh = ScrW(), ScrH()
+	if shown > 0.01 then
+		local pulse = shown >= 0.97 and (0.5 + 0.5 * math.sin(RealTime() * 14)) or 0
+		local a = (60 + 90 * shown + 40 * pulse)
+		local depth = sh * (0.08 + 0.14 * shown)
+		surface.SetMaterial(vignette)
+		surface.SetDrawColor(0, 0, 0, a)
+		surface.DrawTexturedRect(0, 0, sw, depth)
+		surface.DrawTexturedRectUV(0, sh - depth, sw, depth, 0, 1, 1, 0)
+		surface.SetMaterial(vignetteL)
+		surface.DrawTexturedRect(0, 0, depth, sh)
+		surface.DrawTexturedRectUV(sw - depth, 0, depth, sh, 1, 0, 0, 1)
+
+		-- small arc meter under the crosshair
+		draw.NoTexture()
+		local cx, cy, r = sw / 2, sh / 2 + sh * 0.06, math.floor(sh * 0.018)
+		local segs = 24
+		for i = 0, segs - 1 do
+			local on = (i + 1) / segs <= shown + 0.001
+			local ang = math.rad(-90 + i / segs * 360)
+			surface.SetDrawColor(255, 255, 255, on and (190 + 65 * pulse) or 28)
+			surface.DrawRect(cx + math.cos(ang) * r - 1, cy + math.sin(ang) * r - 1, 3, 3)
+		end
+	end
+
+	local t = RealTime() - firedAt
+	if t < 0.35 then
+		local k = 1 - t / 0.35
+		surface.SetDrawColor(255, 255, 255, 22 * k * (0.4 + firedPow))
+		surface.DrawRect(0, 0, sw, sh)
+		local cx, cy = sw / 2, sh / 2 + sh * 0.06
+		local r = sh * (0.018 + 0.05 * (1 - k))
+		draw.NoTexture()
+		for i = 0, 31 do
+			local ang = math.rad(i / 32 * 360)
+			surface.SetDrawColor(255, 255, 255, 200 * k)
+			surface.DrawRect(cx + math.cos(ang) * r - 1, cy + math.sin(ang) * r - 1, 2, 2)
+		end
+	end
+end)

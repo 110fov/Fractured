@@ -230,15 +230,19 @@ local function Finish(ply, launch)
 	ply.hgKDCooldown = CurTime() + CFG.COOLDOWN
 	KLog(ply, launch and "going down stumbling (ragdoll)" or "legs gave out, going down")
 
+	-- fractured: ply:SetVelocity() only lands on the player's next move, after
+	-- hg.Fake has already copied the old velocity onto the bones (so every
+	-- knockdown ragdoll started at a standstill and never stumbled). The
+	-- velocity is handed to the ragdoll directly instead.
 	local v = ply:GetVelocity()
-	if launch then
-		-- hg.Fake copies this onto every bone; hg_stumble.lua then sees a moving
-		-- body and steps its legs under the momentum until it falls
-		ply:SetVelocity(Vector(launch.x, launch.y, math.min(v.z, 0)) - v)
+	-- launch: hg_stumble.lua steps the legs under this momentum until it falls
+	-- otherwise keep only a little of the stagger speed (a full-speed stagger would launch it)
+	local want = launch and Vector(launch.x, launch.y, math.min(v.z, 0))
+		or Vector(v.x * 0.35, v.y * 0.35, math.min(v.z, 0))
+	if hg.SetFakeLaunch then
+		hg.SetFakeLaunch(ply, want)
 	else
-		-- keep only a little of the stagger speed: hg.Fake copies the player's
-		-- velocity onto every bone and a full-speed stagger would launch it
-		ply:SetVelocity(Vector(v.x * 0.35, v.y * 0.35, math.min(v.z, 0)) - v)
+		ply:SetVelocity(want - v) -- hg_stumble.lua missing: the old way
 	end
 
 	hg.Fake(ply, nil, st and st.nofree)

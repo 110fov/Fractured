@@ -444,13 +444,21 @@ hook.Add("Tick", "hg_euphoria_fade", function()
 end)
 
 -- The animation owns the body: no fake control and no getup while it runs.
+-- A stumble's upper-body pose (hg_stumble.lua sets rag.hgStumblePose to its
+-- sequence) is not a posture: it must not take fake control or block getting
+-- up, or every stumble froze the player for its whole length
+local function Blocks(rag)
+	local d = E.Active[rag]
+	return d ~= nil and not (rag.hgStumblePose and d.seq == rag.hgStumblePose)
+end
+
 hook.Add("CanControlFake", "hg_euphoria", function(ply, rag)
-	if E.Active[rag] then return false end
+	if Blocks(rag) then return false end
 end)
 
 hook.Add("Should Fake Up", "hg_euphoria", function(ply)
 	local rag = IsValid(ply) and ply.FakeRagdoll or nil
-	if IsValid(rag) and E.Active[rag] then return false end
+	if IsValid(rag) and Blocks(rag) then return false end
 end)
 
 -- A stiffened body should not be fought by the normal fake control loop.
@@ -568,14 +576,23 @@ local function ApplyStiffen(rag, seconds, bones, soft)
 	if rag.noHead or (rag.GetNWBool and rag:GetNWBool("HG_NoHead")) then return end
 	Unstiffen(rag, 0)
 
+	-- fractured: the stiffened body is rigid, so the stumble controller must
+	-- let go first. Both driving the same bones (the controller adding angular
+	-- velocity, the locks holding the pose) pumped energy into the body and
+	-- flew it around like a deflating balloon (battering ram to the head).
+	if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, true) end
+
 	local count = rag:GetPhysicsObjectCount()
 	if count <= 1 then return end
 
 	local rootBone = rag:TranslatePhysBoneToBone(0)
 	if not rootBone or rootBone == -1 then return end
 
-	local rootPos, rootAng = rag:GetBonePosition(rootBone)
-	if not rootPos or not rootAng then return end
+	-- anchors come from the physics objects themselves: GetBonePosition on a
+	-- ragdoll made this same tick can still hold the spawn pose, and a lock
+	-- built from it starts out violently stretched
+	local rootPhys = rag:GetPhysicsObjectNum(0)
+	if not IsValid(rootPhys) then return end
 
 	local constraints = {}
 
@@ -584,7 +601,7 @@ local function ApplyStiffen(rag, seconds, bones, soft)
 		if IsValid(phys) then
 			local bone = rag:TranslatePhysBoneToBone(i)
 			local name = bone and bone ~= -1 and rag:GetBoneName(bone) or nil
-			local bonePos = bone and bone ~= -1 and rag:GetBonePosition(bone) or nil
+			local bonePos = phys:GetPos()
 
 			-- Full-body stiffening keeps feet locked so the legs stay stable, but
 			-- leaves hands and toes free so the body is not a perfect statue.
@@ -598,7 +615,7 @@ local function ApplyStiffen(rag, seconds, bones, soft)
 				-- Anchor each bone at its current offset from the pelvis so the
 				-- pose is preserved instead of collapsing onto the root. Mass and
 				-- damping are left alone so the body keeps its normal weight.
-				local localPos = WorldToLocal(bonePos, rootAng, rootPos, rootAng)
+				local localPos = rootPhys:WorldToLocal(bonePos)
 				local ok, c = pcall(constraint.AdvBallsocket, rag, rag, 0, i,
 					localPos, nil, 0, 0,
 					-180, -180, -180, 180, 180, 180,

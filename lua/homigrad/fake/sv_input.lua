@@ -7,6 +7,8 @@ local function ToggleFake(ply)
 	if ply:IsFlagSet( FL_FROZEN ) then return end
 	--ply.fakecd = CurTime() + cooldown
 	if not IsValid(ply.FakeRagdoll) then
+		-- a deliberate drop: no balance-catch stumble (hg_stumble.lua)
+		ply.hgVoluntaryFakeAt = CurTime()
 		hg.Fake(ply)
 	else
 		-- Stand-up animation (sv_getup.lua). If it cannot start (in the air,
