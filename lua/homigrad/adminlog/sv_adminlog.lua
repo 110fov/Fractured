@@ -28,8 +28,17 @@ hg.AdminLog = AL
 -- (resolved through the profile's ?xml=1 page, <steamID64>, on 2026-12-20).
 local OWNER_SID64 = "76561199122973900"
 
+-- Who may read the logs (all checked here, on the server):
+--   * the hardcoded owner account above
+--   * anyone in the ULX usergroup "owner" (exactly that name)
+--   * the listen-server host (whoever hosts the game from their own client)
+local OWNER_GROUP = "owner"
+
 local function IsOwner(ply)
-	return IsValid(ply) and ply:IsPlayer() and not ply:IsBot() and ply:SteamID64() == OWNER_SID64
+	if not IsValid(ply) or not ply:IsPlayer() or ply:IsBot() then return false end
+	if ply:SteamID64() == OWNER_SID64 then return true end
+	if ply:IsListenServerHost() then return true end
+	return ply:GetUserGroup() == OWNER_GROUP
 end
 AL.IsOwner = IsOwner
 
@@ -39,6 +48,7 @@ util.AddNetworkString("frac_alog_page")   -- s->c  (owner only) one page of rows
 util.AddNetworkString("frac_alog_revert") -- c->s  revert a stat edit
 util.AddNetworkString("frac_alog_result") -- s->c  (owner only) revert result
 util.AddNetworkString("frac_alog_ping")   -- s->c  (owner only) new entries exist
+util.AddNetworkString("frac_alog_err")    -- s->c  (owner only) a page couldn't be built: why
 
 local T_LOG, T_PM = "frac_adminlog", "frac_adminlog_pm"
 local PAGE_SIZE = 30
@@ -679,7 +689,19 @@ end)
 -- ----------------------------------------------------------------------------
 -- capture of what a net receiver / property reads (without changing it)
 -- ----------------------------------------------------------------------------
-local wrapped = setmetatable({}, {__mode = "k"}) -- wrapper functions made here
+local wrapped = setmetatable({}, {__mode = "k"}) -- wrapper functions made by this load of the file
+
+-- A Lua refresh reloads this file while the old wrappers are still installed.
+-- ORIG (kept across reloads) maps every wrapper to the function it wrapped, so a
+-- reload wraps the original again instead of stacking a new layer on top
+-- (stacked layers logged the same action several times).
+AL._origOf = AL._origOf or setmetatable({}, {__mode = "k"})
+local ORIG = AL._origOf
+local function Unwrap(fn)
+	local n = 0
+	while ORIG[fn] and n < 32 do fn = ORIG[fn] n = n + 1 end
+	return fn
+end
 
 local READS = {"ReadString", "ReadEntity", "ReadPlayer", "ReadUInt", "ReadInt", "ReadBool", "ReadFloat",
 	"ReadDouble", "ReadTable", "ReadVector", "ReadAngle", "ReadColor", "ReadUInt64"}
@@ -764,6 +786,7 @@ local function WrapNet(name, info)
 	local key = string.lower(name)
 	local fn = net.Receivers[key]
 	if not isfunction(fn) or wrapped[fn] then return end
+	fn = Unwrap(fn)
 
 	local w = function(len, ply, ...)
 		local can = info.can or IsStaff
@@ -778,6 +801,7 @@ local function WrapNet(name, info)
 			source = "net " .. name, details = CapsDetails(caps, target)})
 	end
 	wrapped[w] = true
+	ORIG[w] = fn
 	net.Receivers[key] = w
 end
 
@@ -795,35 +819,47 @@ local ADMIN_PROPS = {
 	respawn_ragply_in_rag = true, knock_unconscious = true,
 }
 
-local function WrapProperty(name, prop)
-	if not istable(prop) or not isfunction(prop.Receive) or wrapped[prop.Receive] then return end
-	local fn = prop.Receive
+-- Every C-menu (context menu) action arrives as the engine's "properties" net
+-- message: first the property name, then whatever that property reads. Wrapping
+-- this one receiver catches all of them, however and however often they are
+-- registered (ZCity registers its admin properties from two folders).
+local function WrapProperties()
+	local fn = net.Receivers["properties"]
+	if not isfunction(fn) or wrapped[fn] then return end
+	fn = Unwrap(fn)
 
-	local w = function(self, len, ply, ...)
-		if not IsValid(ply) then return fn(self, len, ply, ...) end
-		PushCtx(ply, "property " .. name)
-		local caps = RunCaptured(fn, self, len, ply, ...)
+	local w = function(len, ply, ...)
+		if not IsValid(ply) then return fn(len, ply, ...) end
+		PushCtx(ply, "context menu")
+		local caps = RunCaptured(fn, len, ply, ...)
 		PopCtx()
 
-		local ent = caps[1]
+		local name = isstring(caps[1]) and string.lower(caps[1]) or "?"
+		local prop = properties and properties.List and properties.List[name]
+		local ent = caps[2]
+
 		local allowed = IsStaff(ply)
-		if not allowed and ADMIN_PROPS[name] and isfunction(self.Filter) and IsEntity(ent) and IsValid(ent) then
-			local ok, res = pcall(self.Filter, self, ent, ply)
+		if not allowed and ADMIN_PROPS[name] and prop and isfunction(prop.Filter) and IsEntity(ent) and IsValid(ent) then
+			local ok, res = pcall(prop.Filter, prop, ent, ply)
 			allowed = ok and res and true or false
 		end
 		if not allowed then return end
 
-		local target = FirstPlayer(caps)
-		local label = tostring(self.MenuLabel or name)
-		AL.Add({actor = ply, target = target, action = "context menu: " .. label, key = name,
-			source = "property " .. name, details = CapsDetails(caps, target)})
+		local args = {}
+		for i = 2, #caps do args[#args + 1] = caps[i] end
+		local target = FirstPlayer(args)
+		local label = tostring(prop and prop.MenuLabel or name)
+		local onWhat = (IsEntity(ent) and IsValid(ent) and not (IsValid(target) and (ent == target or ent:IsRagdoll()))) and (" on " .. CapText(ent)) or ""
+		AL.Add({actor = ply, target = target, action = "context menu: " .. label .. onWhat, key = name,
+			source = "C menu (" .. name .. ")", details = CapsDetails(args, target)})
 
-		if name == "notify" and IsValid(target) and isstring(caps[2]) then
-			AL.AddPM("notify", ply, target, caps[2])
+		if name == "notify" and IsValid(target) and isstring(caps[3]) then
+			AL.AddPM("notify", ply, target, caps[3])
 		end
 	end
 	wrapped[w] = true
-	prop.Receive = w
+	ORIG[w] = fn
+	net.Receivers["properties"] = w
 end
 
 -- ----------------------------------------------------------------------------
@@ -833,7 +869,7 @@ local CHAT_SKIP = {help = true, pluv = true, rtv = true, ["кем"] = true}
 
 local function WrapChatCommands()
 	if not isfunction(COMMAND_Input) or wrapped[COMMAND_Input] then return end
-	local orig = COMMAND_Input
+	local orig = Unwrap(COMMAND_Input)
 
 	local w = function(ply, args, ...)
 		local name = istable(args) and args[1]
@@ -867,6 +903,7 @@ local function WrapChatCommands()
 		return unpack(r, 2, table.maxn(r))
 	end
 	wrapped[w] = true
+	ORIG[w] = orig
 	COMMAND_Input = w
 end
 
@@ -907,6 +944,7 @@ local function WrapConCommand(name, info)
 	local cmds = concommand.GetTable()
 	local fn = cmds[name]
 	if not isfunction(fn) or wrapped[fn] then return end
+	fn = Unwrap(fn)
 
 	local w = function(ply, cmd, args, argStr, ...)
 		args = istable(args) and args or {}
@@ -935,6 +973,7 @@ local function WrapConCommand(name, info)
 			source = "console " .. name, details = Clean(argStr or table.concat(args, " "), 400)})
 	end
 	wrapped[w] = true
+	ORIG[w] = fn
 	cmds[name] = w
 end
 
@@ -944,9 +983,7 @@ end
 local function EnsureWraps()
 	for name, info in pairs(NET_WATCH) do WrapNet(name, info) end
 
-	if properties and properties.List then
-		for name, prop in pairs(properties.List) do WrapProperty(name, prop) end
-	end
+	WrapProperties()
 
 	WrapChatCommands()
 
@@ -975,13 +1012,15 @@ timer.Simple(1, EnsureWraps) -- Lua refresh of this file
 -- ----------------------------------------------------------------------------
 -- native noclip, sandbox spawning by staff, map start / end
 -- ----------------------------------------------------------------------------
+-- PlayerNoClip can run more than once per key press: log only real state changes
 hook.Add("PlayerNoClip", "frac_adminlog", function(ply, desired)
 	if not IsStaff(ply) then return end
-	local was = ply:GetMoveType() == MOVETYPE_NOCLIP
+	if ply.fracALogNoclip == nil then ply.fracALogNoclip = ply:GetMoveType() == MOVETYPE_NOCLIP end
 	timer.Simple(0, function()
 		if not IsValid(ply) then return end
 		local now = ply:GetMoveType() == MOVETYPE_NOCLIP
-		if now ~= was then
+		if now ~= ply.fracALogNoclip then
+			ply.fracALogNoclip = now
 			AL.Add({actor = ply, target = ply, action = now and "noclip on" or "noclip off", category = "cheat", source = "noclip key"})
 		end
 	end)
@@ -991,6 +1030,11 @@ local function SpawnLog(kind)
 	return function(ply, a, b)
 		if not IsStaff(ply) then return end
 		local ent = IsEntity(b) and b or a
+		-- some spawn hooks fire more than once for the same entity
+		if IsEntity(ent) and IsValid(ent) then
+			if ent.fracALogged then return end
+			ent.fracALogged = true
+		end
 		local what = IsEntity(ent) and IsValid(ent) and ent:GetClass() or tostring(a)
 		local model = isstring(a) and a or (IsEntity(ent) and IsValid(ent) and ent:GetModel()) or ""
 		AL.Add({actor = ply, action = "spawned " .. kind .. ": " .. what, category = "items",
@@ -1011,6 +1055,85 @@ hook.Add("PlayerGiveSWEP", "frac_adminlog", function(ply, class)
 		end
 	end)
 end)
+
+-- staff sessions: when admins are on the server
+hook.Add("PlayerInitialSpawn", "frac_adminlog_staff", function(ply)
+	timer.Simple(10, function() -- ULX ranks load a moment after spawn
+		if IsValid(ply) and IsStaff(ply) then
+			ply.fracALogStaffJoin = os.time()
+			AL.Add({actor = ply, action = "joined the server (rank " .. ply:GetUserGroup() .. ")", category = "staff", source = "connect"})
+		end
+	end)
+end)
+hook.Add("PlayerDisconnected", "frac_adminlog_staff", function(ply)
+	if not IsStaff(ply) then return end
+	local mins = ply.fracALogStaffJoin and math.Round((os.time() - ply.fracALogStaffJoin) / 60) or nil
+	AL.Add({actor = ply, action = "left the server" .. (mins and (" after " .. mins .. " min") or ""), category = "staff", source = "disconnect"})
+end)
+
+-- kills by staff, flagged when they had an unfair edge at the time
+local function Edges(ply)
+	local t = {}
+	if ply:HasGodMode() or (ply.organism and ply.organism.godmode) then t[#t + 1] = "god mode" end
+	if ply:GetMoveType() == MOVETYPE_NOCLIP then t[#t + 1] = "noclip" end
+	if ply:GetNoDraw() or ply.cloak or ply:GetNWBool("ulx_cloaked", false) then t[#t + 1] = "invisible" end
+	if ply.zcInfAmmo then t[#t + 1] = "infinite ammo" end
+	if (ply:GetLaggedMovementValue() or 1) > 1.05 then t[#t + 1] = "speed x" .. math.Round(ply:GetLaggedMovementValue(), 2) end
+	return t
+end
+hook.Add("PlayerDeath", "frac_adminlog_kills", function(victim, inflictor, attacker)
+	if not (IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim and IsStaff(attacker)) then return end
+	local edges = Edges(attacker)
+	local wep = IsValid(inflictor) and inflictor ~= attacker and inflictor:GetClass() or (IsValid(attacker:GetActiveWeapon()) and attacker:GetActiveWeapon():GetClass()) or "?"
+	AL.Add({
+		actor = attacker, target = victim,
+		action = #edges > 0 and ("killed while using " .. table.concat(edges, ", ")) or "killed",
+		category = #edges > 0 and "abuse" or "kills", source = "death",
+		details = "weapon: " .. wep,
+	})
+end)
+
+-- staff picking players up with the physgun (once per pickup, not every tick)
+hook.Add("OnPhysgunPickup", "frac_adminlog", function(ply, ent)
+	if not (IsValid(ent) and IsStaff(ply)) then return end
+	local target = ent:IsPlayer() and ent or (hg and hg.RagdollOwner and hg.RagdollOwner(ent))
+	if not (IsValid(target) and target:IsPlayer()) then return end
+	AL.Add({actor = ply, target = target, action = "picked up with the physgun" .. (ent:IsRagdoll() and " (their body)" or ""), category = "teleport", source = "physgun"})
+end)
+
+-- toolgun use by staff on players / with the remover (throttled per player)
+hook.Add("CanTool", "frac_adminlog", function(ply, tr, tool)
+	if not IsStaff(ply) then return end
+	local ent = istable(tr) and tr.Entity
+	local onPlayer = IsValid(ent) and (ent:IsPlayer() or (ent:IsRagdoll() and hg and hg.RagdollOwner and IsValid(hg.RagdollOwner(ent))))
+	if not onPlayer and tool ~= "remover" then return end
+	if ply.fracALogTool and CurTime() - ply.fracALogTool < 1 then return end
+	ply.fracALogTool = CurTime()
+	local target = IsValid(ent) and (ent:IsPlayer() and ent or (hg and hg.RagdollOwner and hg.RagdollOwner(ent))) or nil
+	AL.Add({actor = ply, target = target, action = "toolgun: " .. tostring(tool) .. (IsValid(ent) and (" on " .. CapText(ent)) or ""), category = "items", source = "toolgun"})
+end)
+
+-- name changes (anyone): who is who
+hook.Add("ULibPlayerNameChanged", "frac_adminlog", function(ply, old, new)
+	if not IsValid(ply) then return end
+	AL.Add({actor = ply, target = ply, action = "changed name: " .. tostring(old) .. " -> " .. tostring(new), category = "name", source = "name"})
+end)
+
+-- every chat line goes to the messages tab (dead / team chat is where metagaming shows)
+-- logged from both PlayerSay and ZChat's HG_PlayerSay: whichever runs first wins,
+-- so a PlayerSay hook that returns early can never hide a message from the log
+local function LogChat(ply, text, teamChat)
+	if not IsValid(ply) or not ply:IsPlayer() or not isstring(text) or string.Trim(text) == "" then return end
+	local key = engine.TickCount() .. "\0" .. text
+	if ply.fracALogChat == key then return end
+	ply.fracALogChat = key
+	local note = {}
+	if not ply:Alive() then note[#note + 1] = "dead" end
+	if ply:Team() == TEAM_SPECTATOR then note[#note + 1] = "spectator" end
+	AL.AddPM(teamChat and "team" or "chat", ply, teamChat and {sid = "TEAM", name = "(team " .. team.GetName(ply:Team()) .. ")"} or {sid = "ALL", name = "(everyone)"}, text, table.concat(note, ", "))
+end
+hook.Add("PlayerSay", "frac_adminlog_chat", function(ply, text, teamChat) LogChat(ply, text, teamChat == true) end)
+hook.Add("HG_PlayerSay", "frac_adminlog_chat", function(ply, txtTbl, text) LogChat(ply, text, false) end)
 
 hook.Add("InitPostEntity", "frac_adminlog_map", function()
 	AL.Add({actor = {sid = "SERVER", name = "Server"}, action = "map started: " .. game.GetMap(), category = "server", source = "server"})
@@ -1034,15 +1157,36 @@ local function NoteIntrusion(ply, what)
 	AL.Add({actor = ply, action = "tried to use the owner's admin logs (" .. what .. ")", category = "security", source = "adminlog"})
 end
 
+local flagged = {} -- players told "you may open the logs"
+
 local function SendOwnerFlag(ply)
 	if not IsOwner(ply) then return end
+	flagged[ply] = true
 	net.Start("frac_alog_owner")
 		net.WriteBool(true)
 	net.Send(ply)
 end
 
+-- a rank change can give or take access: tell the player (the server keeps
+-- checking every request anyway, so a removed owner is locked out either way)
+hook.Add("ULibUserGroupChange", "frac_adminlog_owner", function()
+	timer.Simple(0.5, function()
+		for _, p in player.Iterator() do
+			if IsOwner(p) then
+				if not flagged[p] then SendOwnerFlag(p) end
+			elseif flagged[p] then
+				flagged[p] = nil
+				net.Start("frac_alog_owner")
+					net.WriteBool(false)
+				net.Send(p)
+			end
+		end
+	end)
+end)
+hook.Add("PlayerDisconnected", "frac_adminlog_owner", function(ply) flagged[ply] = nil end)
+
+-- checked later, not now: the ULX rank may not be loaded yet at initial spawn
 hook.Add("PlayerInitialSpawn", "frac_adminlog_owner", function(ply)
-	if not IsOwner(ply) then return end
 	timer.Simple(5, function() SendOwnerFlag(ply) end)
 	timer.Simple(20, function() SendOwnerFlag(ply) end)
 end)
@@ -1058,9 +1202,55 @@ end
 local CATEGORIES = {
 	all = true, ban = true, kick = true, punish = true, teleport = true, cheat = true, esp = true,
 	items = true, chat = true, rank = true, stats = true, roles = true, server = true, rcon = true,
-	player = true, security = true, other = true,
+	player = true, security = true, other = true, staff = true, abuse = true, kills = true, name = true,
 }
-local PM_KINDS = {all = true, psay = true, asay = true, notify = true}
+local PM_KINDS = {all = true, psay = true, asay = true, notify = true, chat = true, team = true, dead = true}
+
+-- Search box: every word must match one of the columns (in any order),
+-- "-word" excludes, "#123" jumps to entry id 123. At most 8 words.
+local function SearchWhere(search, cols)
+	local parts, n = {}, 0
+	for word in string.gmatch(search, "%S+") do
+		n = n + 1
+		if n > 8 then break end
+		local neg = false
+		if #word > 1 and string.sub(word, 1, 1) == "-" then neg, word = true, string.sub(word, 2) end
+		local id = not neg and string.match(word, "^#(%d+)$")
+		if id then
+			parts[#parts + 1] = "id = " .. (tonumber(id) or 0)
+		else
+			local l = LikeArg(word)
+			local ors = {}
+			for _, c in ipairs(cols) do ors[#ors + 1] = "IFNULL(" .. c .. ", '') LIKE " .. l .. " ESCAPE '\\'" end
+			parts[#parts + 1] = (neg and "NOT " or "") .. "(" .. table.concat(ors, " OR ") .. ")"
+		end
+	end
+	return parts
+end
+local LOG_SEARCH_COLS = {"action", "reason", "details", "actor_name", "target_name", "actor_sid", "target_sid", "source", "map", "category", "reverted_by"}
+local PM_SEARCH_COLS = {"message", "from_name", "to_name", "from_sid", "to_sid", "kind", "note", "map"}
+
+-- a database value as a safe net string: SQL NULL -> "", no NUL bytes (a NUL
+-- would end net.WriteString early and shift every field after it), UTF-8 safe cut
+local function Str(v, max)
+	if v == nil or v == "NULL" then return "" end
+	return Trunc(string.gsub(tostring(v), "%z", ""), max)
+end
+
+-- keep a page well under the 64 KB net message limit: drop rows from the end
+local PAGE_BUDGET = 48000
+local function FitBudget(out)
+	local bytes = 32
+	for i, v in ipairs(out) do
+		local n = 16
+		for _, x in ipairs(v) do if isstring(x) then n = n + #x + 1 end end
+		bytes = bytes + n
+		if bytes > PAGE_BUDGET then
+			for j = #out, i, -1 do out[j] = nil end
+			break
+		end
+	end
+end
 
 local function WriteRowsHeader(kind, reqId, total, page, pages, count)
 	net.WriteUInt(kind, 2)
@@ -1075,13 +1265,7 @@ local function SendLogPage(ply, reqId, page, search, category, days, actor, targ
 	local where = {}
 	if category ~= "all" then where[#where + 1] = "category = " .. Q(category) end
 	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
-	if search ~= "" then
-		local l = LikeArg(search)
-		local cols = {"action", "reason", "details", "actor_name", "target_name", "actor_sid", "target_sid", "source", "map"}
-		local ors = {}
-		for _, c in ipairs(cols) do ors[#ors + 1] = c .. " LIKE " .. l .. " ESCAPE '\\'" end
-		where[#where + 1] = "(" .. table.concat(ors, " OR ") .. ")"
-	end
+	for _, p in ipairs(SearchWhere(search, LOG_SEARCH_COLS)) do where[#where + 1] = p end
 	if actor ~= "" then
 		local l = LikeArg(actor)
 		where[#where + 1] = "(actor_name LIKE " .. l .. " ESCAPE '\\' OR actor_sid LIKE " .. l .. " ESCAPE '\\')"
@@ -1098,39 +1282,45 @@ local function SendLogPage(ply, reqId, page, search, category, days, actor, targ
 	page = math.Clamp(page, 1, pages)
 
 	local rows = dbOK and sql.Query("SELECT id, time, map, category, source, actor_sid, actor_name, target_sid, target_name, action, reason, details, data, reverted_by, reverted_time FROM "
-		.. T_LOG .. w .. " ORDER BY id DESC LIMIT " .. PAGE_SIZE .. " OFFSET " .. ((page - 1) * PAGE_SIZE) .. ";") or {}
+		.. T_LOG .. w .. " ORDER BY id DESC LIMIT " .. PAGE_SIZE .. " OFFSET " .. ((page - 1) * PAGE_SIZE) .. ";")
+	if not istable(rows) then rows = {} end
+
+	-- everything is prepared before net.Start, so nothing can fail half-way through a message
+	local out = {}
+	for _, r in ipairs(rows) do
+		out[#out + 1] = {
+			tonumber(r.id) or 0, tonumber(r.time) or 0,
+			Str(r.category, 16), Str(r.source, 48), Str(r.actor_sid, 24), Str(r.actor_name, 48),
+			Str(r.target_sid, 24), Str(r.target_name, 64), Str(r.action, 200), Str(r.reason, 200),
+			Str(r.details, 600), Str(r.map, 48),
+			r.category == "stats" and (tonumber(r.reverted_time) or 0) == 0 and isstring(r.data) and r.data ~= "" and r.data ~= "NULL",
+			Str(r.reverted_by, 64), tonumber(r.reverted_time) or 0,
+		}
+	end
+	FitBudget(out)
 
 	net.Start("frac_alog_page")
-		WriteRowsHeader(1, reqId, total, page, pages, #rows)
-		for _, r in ipairs(rows) do
-			local revertable = r.category == "stats" and (tonumber(r.reverted_time) or 0) == 0 and isstring(r.data) and r.data ~= "" and r.data ~= "NULL"
-			net.WriteUInt(tonumber(r.id) or 0, 32)
-			net.WriteUInt(tonumber(r.time) or 0, 32)
-			net.WriteString(Trunc(r.category, 16))
-			net.WriteString(Trunc(r.source, 48))
-			net.WriteString(Trunc(r.actor_sid, 24))
-			net.WriteString(Trunc(r.actor_name, 48))
-			net.WriteString(Trunc(r.target_sid, 24))
-			net.WriteString(Trunc(r.target_name, 64))
-			net.WriteString(Trunc(r.action, 200))
-			net.WriteString(Trunc(r.reason, 200))
-			net.WriteString(Trunc(r.details, 600))
-			net.WriteString(Trunc(r.map, 48))
-			net.WriteBool(revertable)
-			net.WriteString(Trunc(r.reverted_by, 64))
-			net.WriteUInt(tonumber(r.reverted_time) or 0, 32)
+		WriteRowsHeader(1, reqId, total, page, pages, #out)
+		for _, v in ipairs(out) do
+			net.WriteUInt(math.Clamp(v[1], 0, 4294967295), 32)
+			net.WriteUInt(math.Clamp(v[2], 0, 4294967295), 32)
+			for i = 3, 12 do net.WriteString(v[i]) end
+			net.WriteBool(v[13] == true)
+			net.WriteString(v[14])
+			net.WriteUInt(math.Clamp(v[15], 0, 4294967295), 32)
 		end
 	net.Send(ply)
 end
 
 local function SendPMPage(ply, reqId, page, search, kind, days, who)
 	local where = {}
-	if kind ~= "all" then where[#where + 1] = "kind = " .. Q(kind) end
-	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
-	if search ~= "" then
-		local l = LikeArg(search)
-		where[#where + 1] = "(message LIKE " .. l .. " ESCAPE '\\' OR from_name LIKE " .. l .. " ESCAPE '\\' OR to_name LIKE " .. l .. " ESCAPE '\\')"
+	if kind == "dead" then
+		where[#where + 1] = "note LIKE '%dead%'"
+	elseif kind ~= "all" then
+		where[#where + 1] = "kind = " .. Q(kind)
 	end
+	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
+	for _, p in ipairs(SearchWhere(search, PM_SEARCH_COLS)) do where[#where + 1] = p end
 	if who ~= "" then
 		local l = LikeArg(who)
 		where[#where + 1] = "(from_name LIKE " .. l .. " ESCAPE '\\' OR from_sid LIKE " .. l .. " ESCAPE '\\' OR to_name LIKE " .. l .. " ESCAPE '\\' OR to_sid LIKE " .. l .. " ESCAPE '\\')"
@@ -1143,21 +1333,25 @@ local function SendPMPage(ply, reqId, page, search, kind, days, who)
 	page = math.Clamp(page, 1, pages)
 
 	local rows = dbOK and sql.Query("SELECT id, time, map, kind, from_sid, from_name, to_sid, to_name, message, note FROM "
-		.. T_PM .. w .. " ORDER BY id DESC LIMIT " .. PAGE_SIZE .. " OFFSET " .. ((page - 1) * PAGE_SIZE) .. ";") or {}
+		.. T_PM .. w .. " ORDER BY id DESC LIMIT " .. PAGE_SIZE .. " OFFSET " .. ((page - 1) * PAGE_SIZE) .. ";")
+	if not istable(rows) then rows = {} end
+
+	local out = {}
+	for _, r in ipairs(rows) do
+		out[#out + 1] = {
+			tonumber(r.id) or 0, tonumber(r.time) or 0,
+			Str(r.kind, 16), Str(r.from_sid, 24), Str(r.from_name, 48), Str(r.to_sid, 24), Str(r.to_name, 48),
+			Str(r.message, 700), Str(r.note, 120), Str(r.map, 48),
+		}
+	end
+	FitBudget(out)
 
 	net.Start("frac_alog_page")
-		WriteRowsHeader(2, reqId, total, page, pages, #rows)
-		for _, r in ipairs(rows) do
-			net.WriteUInt(tonumber(r.id) or 0, 32)
-			net.WriteUInt(tonumber(r.time) or 0, 32)
-			net.WriteString(Trunc(r.kind, 16))
-			net.WriteString(Trunc(r.from_sid, 24))
-			net.WriteString(Trunc(r.from_name, 48))
-			net.WriteString(Trunc(r.to_sid, 24))
-			net.WriteString(Trunc(r.to_name, 48))
-			net.WriteString(Trunc(r.message, 700))
-			net.WriteString(Trunc(r.note, 120))
-			net.WriteString(Trunc(r.map, 48))
+		WriteRowsHeader(2, reqId, total, page, pages, #out)
+		for _, v in ipairs(out) do
+			net.WriteUInt(math.Clamp(v[1], 0, 4294967295), 32)
+			net.WriteUInt(math.Clamp(v[2], 0, 4294967295), 32)
+			for i = 3, 10 do net.WriteString(v[i]) end
 		end
 	net.Send(ply)
 end
@@ -1186,12 +1380,22 @@ net.Receive("frac_alog_req", function(len, ply)
 	local who = ReadLimited(48)
 	local target = ReadLimited(48)
 
+	local ok, err
 	if kind == 1 then
 		if not CATEGORIES[filter] then filter = "all" end
-		SendLogPage(ply, reqId, page, search, filter, days, who, target)
+		ok, err = xpcall(SendLogPage, debug.traceback, ply, reqId, page, search, filter, days, who, target)
 	elseif kind == 2 then
 		if not PM_KINDS[filter] then filter = "all" end
-		SendPMPage(ply, reqId, page, search, filter, days, who)
+		ok, err = xpcall(SendPMPage, debug.traceback, ply, reqId, page, search, filter, days, who)
+	end
+	if ok == false then
+		-- tell the owner instead of leaving the menu loading forever
+		MsgC(Color(255, 90, 90), "[adminlog] couldn't build page " .. page .. ": " .. tostring(err) .. "\n")
+		local first = string.match(tostring(err), "^[^\n]+") or "error"
+		net.Start("frac_alog_err")
+			net.WriteUInt(reqId, 16)
+			net.WriteString(Trunc(first, 300))
+		net.Send(ply)
 	end
 end)
 

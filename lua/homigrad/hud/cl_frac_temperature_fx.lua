@@ -9,8 +9,8 @@
 --                draining towards blue, your breath fogging in front of you
 --                (not while holding it), the picture shivering when it's bad.
 --
--- Everything is drawn with soft textures (smoke sprites and smooth
--- gradients): no hard bands, no screen warping.
+-- Everything is drawn with only smooth gradient textures and an additive
+-- glow sprite, kept to the edges: nothing with a hard edge, no warping.
 --
 -- Toggle: hg_temperature_fx 0/1
 -- Preview: temperature_fx_test heat|burn|cold <0-1> | off
@@ -92,26 +92,9 @@ local gradR = Material("vgui/gradient-r")
 local gradU = Material("vgui/gradient-u") -- solid at the top, fading down
 local gradD = Material("vgui/gradient-d")
 
--- HL2's smoke puff textures, re-wrapped in a plain unlit material: the
--- originals use the particle shader, which doesn't take a 2D draw colour
-local smoke = {}
-for i = 1, 9 do
-	local src = Material("particle/smokesprites_000" .. i)
-	local tex = src and not src:IsError() and src:GetTexture("$basetexture")
-	if tex and not tex:IsError() then
-		local m = CreateMaterial("FracTempSmoke" .. i, "UnlitGeneric", {
-			["$translucent"] = 1,
-			["$vertexcolor"] = 1,
-			["$vertexalpha"] = 1,
-			["$ignorez"] = 1,
-		})
-		m:SetTexture("$basetexture", tex)
-		smoke[#smoke + 1] = m
-	end
-end
--- (should never happen: fall back to a soft glow sprite)
-if #smoke == 0 then smoke[1] = Material("sprites/light_glow02_add") end
-
+-- the soft round light used for glows, embers and mist. It's an additive
+-- sprite (black = nothing), so it can never show a hard edge.
+local glow = Material("sprites/light_glow02_add")
 -- a smooth vignette: each edge fades in over `size`, weighted per side
 local function Vignette(size, r, g, b, a, wl, wr, wt, wb)
 	if a <= 0.5 then return end
@@ -123,8 +106,26 @@ local function Vignette(size, r, g, b, a, wl, wr, wt, wb)
 	surface.SetMaterial(gradD) surface.SetDrawColor(r, g, b, a * (wb or 1)) surface.DrawTexturedRect(0, sh - sy, sw, sy)
 end
 
--- puffs placed round the screen edge; each layer gets its own set so the
--- fire and the frost don't share a pattern
+-- a vignette that churns: each edge is several gradient layers whose depth
+-- swells and shrinks slowly on its own rhythm, so the edge rolls like smoke
+-- instead of sitting still. Only smooth gradient textures are used.
+local function SoftVignette(base, r, g, b, a, now, speed, wl, wr, wt, wb, seed)
+	if a <= 0.5 then return end
+	seed = seed or 0
+	for layer = 1, 3 do
+		local s = seed + layer * 7.3
+		local function D(k) return base * (0.6 + layer * 0.25) * (1 + 0.22 * Noise(now * 0.35 * speed + k, s)) end
+		local la = a * (0.55 - layer * 0.12)
+		local sw, sh = ScrW(), ScrH()
+		local l, rr, u, d = D(1) * sw, D(2) * sw, D(3) * sh, D(4) * sh
+		surface.SetMaterial(gradL) surface.SetDrawColor(r, g, b, la * (wl or 1)) surface.DrawTexturedRect(0, 0, l, sh)
+		surface.SetMaterial(gradR) surface.SetDrawColor(r, g, b, la * (wr or 1)) surface.DrawTexturedRect(sw - rr, 0, rr, sh)
+		surface.SetMaterial(gradU) surface.SetDrawColor(r, g, b, la * (wt or 1)) surface.DrawTexturedRect(0, 0, sw, u)
+		surface.SetMaterial(gradD) surface.SetDrawColor(r, g, b, la * (wb or 1)) surface.DrawTexturedRect(0, sh - d, sw, d)
+	end
+end
+-- puffs of soft light round the screen edge (additive glow sprites); each
+-- layer gets its own set so the fire and the frost don't share a pattern
 local function MakePuffs(n, seed)
 	local rng = seed
 	local function R()
@@ -136,43 +137,40 @@ local function MakePuffs(n, seed)
 		t[i] = {
 			ang = (i - 1 + R() * 0.8) / n * math.pi * 2,
 			size = 0.7 + R() * 0.7,
-			rot = R() * 360,
-			spin = (R() - 0.5) * 8,     -- degrees a second
 			drift = R() * 100,
 			a = 0.55 + R() * 0.45,
-			mat = smoke[1 + math.floor(R() * #smoke)],
 		}
 	end
 	return t
 end
-local firePuffs = MakePuffs(30, 1337)
-local smokePuffs = MakePuffs(16, 4242)
-local frostPuffs = MakePuffs(30, 777)
+local firePuffs = MakePuffs(22, 1337)
+local frostPuffs = MakePuffs(22, 777)
 
--- clouds round the edge of the screen, reaching in by `reach` (0..1)
--- weight(dx, dy) lets one side be heavier (dx/dy: -1..1 screen direction)
-local function Clouds(puffs, reach, scale, r, g, b, a, now, speed, weight)
-	if a <= 0.5 then return end
+-- glows round the edge of the screen, reaching in by `reach` (0..1);
+-- weight(dx, dy) lets one side be heavier (dx/dy: -1..1 screen direction).
+-- The sprite is additive: brightness comes from the colour, so it's scaled
+-- by the strength as well as the alpha.
+local function Glows(puffs, reach, scale, r, g, b, k, now, speed, weight)
+	if k <= 0.005 then return end
 	local sw, sh = ScrW(), ScrH()
 	local cx, cy = sw / 2, sh / 2
+	surface.SetMaterial(glow)
 	for _, p in ipairs(puffs) do
-		local ang = p.ang + math.sin(now * 0.07 * speed + p.drift) * 0.08
+		local ang = p.ang + math.sin(now * 0.07 * speed + p.drift) * 0.1
 		local dx, dy = math.cos(ang), math.sin(ang)
-		-- out on an ellipse a little past the screen edge, drawn inwards
-		local breathe = 1 + 0.06 * math.sin(now * 0.6 * speed + p.drift)
-		local edge = 1.12 - reach * 0.42 * breathe
-		local x = cx + dx * sw * 0.5 * edge + math.sin(now * 0.25 * speed + p.drift) * U(25)
-		local y = cy + dy * sh * 0.5 * edge + math.cos(now * 0.2 * speed + p.drift * 1.3) * U(18)
-		local size = sh * scale * p.size * (0.8 + 0.4 * reach)
+		local breathe = 1 + 0.08 * math.sin(now * 0.6 * speed + p.drift)
+		local edge = 1.02 - reach * 0.18 * breathe
+		local x = cx + dx * sw * 0.5 * edge + math.sin(now * 0.25 * speed + p.drift) * U(30)
+		local y = cy + dy * sh * 0.5 * edge + math.cos(now * 0.2 * speed + p.drift * 1.3) * U(22)
+		local size = sh * scale * p.size * (0.8 + 0.2 * reach) * breathe
 		local w = weight and weight(dx, dy) or 1
-		if w > 0.01 then
-			surface.SetMaterial(p.mat)
-			surface.SetDrawColor(r, g, b, math.min(a * p.a * w, 255))
-			surface.DrawTexturedRectRotated(x, y, size, size, p.rot + now * p.spin * speed)
+		local f = math.Clamp(k * p.a * w * (0.8 + 0.2 * math.sin(now * 1.3 * speed + p.drift * 2)), 0, 1)
+		if f > 0.005 then
+			surface.SetDrawColor(r * f, g * f, b * f, 255 * f)
+			surface.DrawTexturedRect(x - size / 2, y - size / 2, size, size)
 		end
 	end
 end
-
 local function Additive(on)
 	if on then
 		render.OverrideBlend(true, BLEND_SRC_ALPHA, BLEND_ONE, BLENDFUNC_ADD)
@@ -186,7 +184,6 @@ end
 ---------------------------------------------------------------------------
 local embers = {}
 local emberAcc = 0
-local glow = Material("sprites/light_glow02_add")
 
 local function UpdateEmbers(dt, rate, hot)
 	local sw, sh = ScrW(), ScrH()
@@ -243,7 +240,7 @@ local nextBreath = 0
 local function UpdateBreath(dt, cold, holding, now)
 	if cold > 0.12 and not holding and now >= nextBreath then
 		nextBreath = now + math.Rand(2.6, 3.6) * (1 - cold * 0.35)
-		puffs[#puffs + 1] = { t = 0, dur = math.Rand(1.6, 2.2), x = math.Rand(-0.06, 0.06), k = cold, rot = math.Rand(0, 360), mat = smoke[math.random(#smoke)] }
+		puffs[#puffs + 1] = { t = 0, dur = math.Rand(1.6, 2.2), x = math.Rand(-0.06, 0.06), k = cold, rot = math.Rand(0, 360) }
 	end
 	for i = #puffs, 1, -1 do
 		local p = puffs[i]
@@ -261,10 +258,10 @@ local function DrawBreath()
 		local cx = sw * (0.5 + p.x) + math.sin(k * 3) * U(20)
 		local cy = sh * (1.05 - 0.22 * grow)
 		local r = U(260) + U(520) * grow
-		local a = 70 * p.k * math.min(k * 5, 1) * (1 - k)
-		surface.SetMaterial(p.mat)
-		surface.SetDrawColor(235, 242, 250, a)
-		surface.DrawTexturedRectRotated(cx, cy, r, r, p.rot + k * 25)
+		local f = 0.22 * p.k * math.min(k * 5, 1) * (1 - k)
+		surface.SetMaterial(glow)
+		surface.SetDrawColor(235 * f, 242 * f, 250 * f, 255 * f)
+		surface.DrawTexturedRect(cx - r / 2, cy - r * 0.3, r, r * 0.6)
 	end
 end
 
@@ -351,21 +348,18 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 			end
 			local speed = 1 + burnK * 1.5
 
-			-- deep orange haze at the edges, smooth
-			Vignette(0.22 + 0.2 * fire, 220, 80, 15, 150 * fire * flick,
-				side(-1, 0), side(1, 0), side(0, -1) * 0.7, side(0, 1))
-
-			-- the clouds: a soft warm body, then a brighter glow added on top
-			Clouds(firePuffs, fire, 0.75, 200, 70, 15, 150 * fire, now, speed, side)
-			Additive(true)
-			Clouds(firePuffs, fire * 0.85, 0.6, 255, 140, 40, 70 * fire * flick, now, speed * 1.3, side)
-			Additive(false)
-
-			-- on fire: darker smoke rolling over the top edge
+			-- on fire: a dark smoky shade rolling along the top edge first, so
+			-- the orange sits under it
 			if burnK > 0.01 then
-				Clouds(smokePuffs, burnK * 0.9, 0.9, 45, 30, 22, 140 * burnK, now, 0.8,
-					function(_, dy) return math.Clamp(-dy * 1.4, 0, 1) end)
+				SoftVignette(0.2 + 0.1 * burnK, 30, 18, 12, 170 * burnK, now, 0.7, 0, 0, 1, 0, 11)
 			end
+
+			-- deep orange haze at the edges: churning gradient layers
+			SoftVignette(0.2 + 0.18 * fire, 225, 85, 15, 220 * fire * flick, now, speed,
+				side(-1, 0), side(1, 0), side(0, -1) * 0.7, side(0, 1), 3)
+
+			-- warm light breathing round the edges (soft additive glows)
+			Glows(firePuffs, fire, 0.7, 255, 120, 30, 0.55 * fire * flick, now, speed, side)
 		end
 
 		-- embers drifting up
@@ -376,9 +370,8 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 
 		-- freezing: icy mist, a cold blue edge, pale frost clouds over it
 		if coldK > 0.01 then
-			Vignette(0.18 + 0.22 * coldK, 70, 120, 190, 140 * coldK)
-			Clouds(frostPuffs, coldK, 0.7, 150, 190, 235, 140 * coldK, now, 0.6)
-			Clouds(frostPuffs, coldK * 0.75, 0.5, 235, 245, 255, 90 * coldK, now, 0.45)
+			SoftVignette(0.18 + 0.2 * coldK, 70, 120, 190, 200 * coldK, now, 0.6, 1, 1, 1, 1, 21)
+			Glows(frostPuffs, coldK, 0.65, 170, 205, 245, 0.35 * coldK, now, 0.5)
 		end
 		local holding = org and org.holdingbreath or false
 		UpdateBreath(dt, alive and coldK or 0, holding, now)
