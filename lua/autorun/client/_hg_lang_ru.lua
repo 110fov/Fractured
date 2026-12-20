@@ -373,7 +373,10 @@ local function Compute(s)
 		local orig = string.Trim(s)
 		for _, p in ipairs(hg.LangPrefix) do
 			local pk = p[1]
-			if #key > #pk and string.sub(key, 1, #pk) == pk then
+			-- a prefix ending in a letter or digit must end on a word
+			-- boundary ("kill" must not eat the start of "killer")
+			if #key > #pk and string.sub(key, 1, #pk) == pk
+				and (not string.find(pk, "[%w]$") or string.find(key, "^%s", #pk + 1)) then
 				local rest = string.Trim(string.sub(orig, #pk + 1))
 				local r2 = hg.L and hg.L(rest) or rest -- the rest may be known too
 				tr = p[2] .. r2
@@ -420,6 +423,14 @@ local function L(s)
 	return hit or s
 end
 hg.L = L
+-- translation only (no furcity): for text that is translated once up front,
+-- e.g. notifications, which type themselves out letter by letter and so can
+-- never match the dictionary while they are being drawn
+function hg.LangTranslate(s)
+	if not ru or type(s) ~= "string" or s == "" then return s end
+	local ok, tr = pcall(Compute, s)
+	return ok and tr or s
+end
 hg.LangDict = DICT
 -- the generated dictionary calls this once it has loaded
 function hg.LangReset() cache, cacheN = {}, 0 end

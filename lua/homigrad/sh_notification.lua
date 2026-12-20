@@ -173,6 +173,10 @@ if CLIENT then
 	local defaultShowTimer = 3
 
 	local function CreateNotification(msg, showTimer, clr)
+		-- translate the whole line now: it types itself out, and a half-typed
+		-- line can't match the dictionary (Settings > UI > Language)
+		if hg.LangTranslate then msg = hg.LangTranslate(msg) end
+
 		if hg_furcity:GetBool() or lply.PlayerClassName == "furry" then
 			msg = hg.FurrifyPhrase(msg)
 		end
@@ -185,6 +189,8 @@ if CLIENT then
 	end
 
 	local function CreateNotificationBerserk(msg, showTimer, clr)
+		if hg.LangTranslate then msg = hg.LangTranslate(msg) end
+
 		if hg_furcity:GetBool() or lply.PlayerClassName == "furry" then
 			msg = hg.FurrifyPhrase(msg) -- uhhhh... hate to break it to you but-
 		end
