@@ -238,6 +238,9 @@ end)
 hook.Add("PlayerDeath", "hg_faultywiring_snd", function(ply)
 	timer.Remove("hg_electro_snd_" .. ply:EntIndex())
 	timer.Remove("hg_electro_ko_" .. ply:EntIndex())
+	timer.Remove("hg_electro_" .. ply:EntIndex())
+	ply.hgElectroToken = nil
+	ply.hgElectroUntil = nil
 	ply:StopSound("tazer.wav")
 end)
 

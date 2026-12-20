@@ -27,6 +27,15 @@ hook.Add("Org Clear", "Main", function(org)
 	org.alive = true
 	org.otrub = false
 	org.dying = false
+	-- fractured: the organism table survives death and respawn, so timed
+	-- knock-outs / stuns must be cleared here. A lethal electrocution set
+	-- unconUntil 30 s ahead and the respawned player stayed unconscious
+	-- (black screen, no control) until it ran out.
+	org.unconUntil = nil
+	org.needotrub = false
+	org.tasered = false
+	org.stun = 0
+	org.lightstun = 0
 	org.entindex = IsValid(org.owner) and org.owner:EntIndex() or hg.organism.lastindex + 1
 	module.pulse[1](org)
 	module.blood[1](org)
