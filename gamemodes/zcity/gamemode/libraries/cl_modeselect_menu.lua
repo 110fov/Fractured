@@ -662,6 +662,9 @@ if CLIENT then
         frame.OnClose = function()
             isMenuOpen = false
         end
+
+        -- extras such as the owner's hidden "logs" button (lua/homigrad/adminlog/cl_adminlog.lua)
+        hook.Run("ZC_AdminMenuBuilt", frame, "zcity")
     end
 
     hook.Add("InitPostEntity", "RequestModeData", function()

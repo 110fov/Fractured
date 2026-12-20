@@ -1698,7 +1698,9 @@ function SWEP:Think()
 	-- raise the guard then (the fake punch system reads the raw keys).
 	local ducked = IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK)
 
-	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and not self:GetFists() then
+	-- fracLootHold: the loot screen is holding this (sv_inventory.lua LootGrab)
+	local lootHold = self.fracLootHold ~= nil and self.fracLootHold == self.CarryEnt
+	if IsValid(owner) and (owner:KeyDown(IN_ATTACK2) or lootHold) and not self:GetFists() then
 		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
 	elseif self.CarryEnt then
 		self:SetCarrying()

@@ -726,6 +726,9 @@ local function OpenPanel()
 	annBtn:Dock(RIGHT)
 	annBtn:SetWide(70)
 
+	-- extras such as the owner's hidden "logs" button (lua/homigrad/adminlog/cl_adminlog.lua)
+	hook.Run("ZC_AdminMenuBuilt", frame, "abuse")
+
 	net.Start("zc_abuse_modes")
 	net.SendToServer()
 end

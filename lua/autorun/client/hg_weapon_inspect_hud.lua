@@ -142,14 +142,87 @@ local function Dot(x, y, alpha, t)
 	surface.DrawOutlinedRect(x - ring, y - ring, ring * 2, ring * 2, 1)
 end
 
-local function DrawAnimatedLine(x1, y1, x2, y2, p, alpha)
+-- A lead line from the gun to a plate: it leaves the gun at an angle, bends
+-- once and runs flat into the plate (elbowX/elbowY: the bend). It draws
+-- itself out along that path, and a small light keeps running down it from
+-- the gun to the plate.
+local function DrawAnimatedLine(x1, y1, x2, y2, p, alpha, seed)
 	if p <= 0 then return end
-	local ex = Lerp(math.Clamp(p, 0, 1), x1, x2)
-	local ey = Lerp(math.Clamp(p, 0, 1), y1, y2)
+	p = math.Clamp(p, 0, 1)
+	-- the bend: flat for the last stretch into the plate
+	local run = math.min(math.abs(x2 - x1) * 0.45, U(70))
+	local bx = x2 + (x1 < x2 and -run or run)
+	local by = y2
+	local l1 = math.sqrt((bx - x1) ^ 2 + (by - y1) ^ 2)
+	local l2 = math.abs(x2 - bx)
+	local total = math.max(l1 + l2, 1)
+	local function At(d)
+		if d <= l1 then
+			local f = l1 > 0 and d / l1 or 1
+			return Lerp(f, x1, bx), Lerp(f, y1, by)
+		end
+		local f = l2 > 0 and (d - l1) / l2 or 1
+		return Lerp(f, bx, x2), by
+	end
+	local reach = total * p
+	local ex, ey = At(reach)
 	surface.SetDrawColor(255, 255, 255, alpha)
-	surface.DrawLine(x1, y1, ex, ey)
-	surface.SetDrawColor(255, 255, 255, alpha * 0.45)
-	surface.DrawLine(x1, y1 + 1, ex, ey + 1)
+	if reach <= l1 then
+		surface.DrawLine(x1, y1, ex, ey)
+	else
+		surface.DrawLine(x1, y1, bx, by)
+		surface.DrawLine(bx, by, ex, ey)
+		-- a small tick at the bend
+		surface.DrawRect(bx - 1, by - 1, 3, 3)
+	end
+	surface.SetDrawColor(255, 255, 255, alpha * 0.35)
+	if reach <= l1 then
+		surface.DrawLine(x1, y1 + 1, ex, ey + 1)
+	else
+		surface.DrawLine(x1, y1 + 1, bx, by + 1)
+		surface.DrawLine(bx, by + 1, ex, ey + 1)
+	end
+	-- the growing tip glows while it's still drawing out
+	if p < 1 then
+		surface.SetDrawColor(255, 255, 255, alpha)
+		surface.DrawRect(ex - U(2), ey - U(2), U(4), U(4))
+	end
+	-- a light running down the line, once it's all there
+	if p >= 1 then
+		local k = (RealTime() * 0.6 + (seed or 0)) % 1
+		local len = U(26)
+		local d0 = (total + len) * k - len
+		local steps = 6
+		for i = 0, steps - 1 do
+			local da, db = d0 + len * i / steps, d0 + len * (i + 1) / steps
+			if db > 0 and da < total then
+				local ax, ay = At(math.Clamp(da, 0, total))
+				local bx2, by2 = At(math.Clamp(db, 0, total))
+				surface.SetDrawColor(255, 255, 255, alpha * 0.9 * math.sin((i + 0.5) / steps * math.pi))
+				surface.DrawLine(ax, ay - 1, bx2, by2 - 1)
+				surface.DrawLine(ax, ay, bx2, by2)
+			end
+		end
+	end
+end
+
+-- critically damped spring towards (tx, ty): it trails smoothly behind a
+-- moving target and settles without wobble, whatever the frame rate
+local function SpringTo(store, key, tx, ty, freq)
+	local s = store[key]
+	if not s then
+		s = { x = tx, y = ty, vx = 0, vy = 0 }
+		store[key] = s
+		return tx, ty
+	end
+	local dt = math.min(FrameTime(), 0.05)
+	local w = freq * 2 * math.pi
+	local e = math.exp(-w * dt)
+	local x, v = s.x - tx, s.vx
+	s.x, s.vx = tx + (x + (v + x * w) * dt) * e, (v - (v + x * w) * w * dt) * e
+	local y, vy = s.y - ty, s.vy
+	s.y, s.vy = ty + (y + (vy + y * w) * dt) * e, (vy - (vy + y * w) * w * dt) * e
+	return s.x, s.y
 end
 
 local function ScreenOf(pos)
@@ -285,6 +358,8 @@ local function ResetInspect()
 	state.token = 0
 	state.earlyFadeStart = nil
 	state.boxAnchor = nil
+	state.springs = nil
+	state.attSprings = nil
 end
 
 local function GetInspectState(wep, now)
@@ -298,6 +373,8 @@ local function GetInspectState(wep, now)
 		state.token = token
 		state.earlyFadeStart = nil
 		state.boxAnchor = nil
+		state.springs = nil
+		state.attSprings = nil
 		state.nameStr = Upper(T(WeaponName(wep)))
 		state.nameSc = hg.FracScramble and hg.FracScramble(state.nameStr) or nil
 		if state.nameSc then hg.FracScrambleStart(state.nameSc, NAME_DELAY, NAME_TEXT_DUR * 1.6) end
@@ -429,13 +506,26 @@ local function DrawAttachmentLabels(wep, elapsed, fade, placed)
 			end
 
 			if best then
+				-- the plate glides out of the attachment and then follows it on
+				-- a spring (also smooths it over when it switches sides)
+				local springs = state.attSprings
+				if not springs then springs = {} state.attSprings = springs end
+				local key = e.index
+				if not springs[key] then springs[key] = { x = e.x - bw / 2, y = e.y - bh / 2, vx = 0, vy = 0 } end
+				local sx, sy = SpringTo(springs, key, best.x, best.y, 1.8)
+				local rt = RealTime()
+				best = {
+					x = math.floor(sx + math.cos(rt * 1.1 + e.index) * U(2)),
+					y = math.floor(sy + math.sin(rt * 1.3 + e.index * 1.7) * U(2)),
+				}
+
 				local p = EaseOut(t / ATT_BOX_DUR)
 				local a = 255 * p * fade
 				local lx = math.Clamp(e.x, best.x, best.x + bw)
 				local ly = math.Clamp(e.y, best.y, best.y + bh)
 
-				Dot(e.x, e.y, a, RealTime() * 0.8 + e.index * 0.3)
-				DrawAnimatedLine(e.x, e.y, lx, ly, EaseOut(t / ATT_LINE_DUR), a)
+				Dot(e.x, e.y, a, rt * 0.8 + e.index * 0.3)
+				DrawAnimatedLine(e.x, e.y, lx, ly, EaseOut(t / ATT_LINE_DUR), a, e.index * 0.37)
 				-- the plate opens out of where the line meets it
 				local bh2 = bh * (0.35 + 0.65 * p)
 				local by2 = best.y + (bh - bh2) * (ly > best.y + bh / 2 and 1 or 0)
@@ -531,13 +621,34 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	local descHeadH = U(22)
 	local descBoxH = U(14) + descHeadH + math.max(#descLines, 1) * lineH + U(8)
 
-	-- Place the boxes once, near where the gun was when inspect started.
-	-- They stay put so they cannot drift into the body, while the lines
-	-- continue to follow the gun.
-	local nameX = math.Clamp(boxAnchor.x + U(70), 20, ScrW() - nameBoxW - 20)
-	local nameY = math.Clamp(boxAnchor.y - U(150) - nameBoxH, 20, ScrH() - nameBoxH - factsH - 20)
-	local descX = math.Clamp(boxAnchor.x - U(70) - descBoxW, 20, ScrW() - descBoxW - 20)
-	local descY = math.Clamp(boxAnchor.y + U(110), 20, ScrH() - descBoxH - 20)
+	-- The boxes travel with the gun: each one is on a soft spring towards
+	-- its spot beside where the gun is now, so it trails a little behind as
+	-- the gun moves and glides to a stop. How far they follow is capped
+	-- around where the gun was when inspect started, so they can't drift
+	-- into the body. On open they glide out from the gun itself.
+	local lim = U(140)
+	local fx = math.Clamp(anchor.x, boxAnchor.x - lim, boxAnchor.x + lim)
+	local fy = math.Clamp(anchor.y, boxAnchor.y - lim, boxAnchor.y + lim)
+	local springs = state.springs
+	if not springs then
+		springs = {}
+		state.springs = springs
+		-- start them at the gun, so they fly out of it
+		springs.name = { x = anchor.top.x, y = anchor.top.y - nameBoxH, vx = 0, vy = 0 }
+		springs.desc = { x = anchor.bottom.x - descBoxW, y = anchor.bottom.y, vx = 0, vy = 0 }
+	end
+	local rt0 = RealTime()
+	local nameTX = math.Clamp(fx + U(70), 20, ScrW() - nameBoxW - 20)
+	local nameTY = math.Clamp(fy - U(150) - nameBoxH, 20, ScrH() - nameBoxH - factsH - 20)
+	local descTX = math.Clamp(fx - U(70) - descBoxW, 20, ScrW() - descBoxW - 20)
+	local descTY = math.Clamp(fy + U(110), 20, ScrH() - descBoxH - 20)
+	local nameX, nameY = SpringTo(springs, "name", nameTX, nameTY, 1.5)
+	local descX, descY = SpringTo(springs, "desc", descTX, descTY, 1.3)
+	-- a slow float, out of step with each other, so they never sit dead still
+	nameY = math.floor(nameY + math.sin(rt0 * 1.2) * U(3))
+	nameX = math.floor(nameX + math.cos(rt0 * 0.9) * U(2))
+	descY = math.floor(descY + math.sin(rt0 * 1.0 + 2) * U(3))
+	descX = math.floor(descX + math.cos(rt0 * 0.8 + 1) * U(2))
 
 	local nameEndX, nameEndY = nameX, nameY + nameBoxH - 1
 	local descEndX, descEndY = descX + descBoxW, descY + descBoxH / 2
@@ -548,8 +659,8 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	local rt = RealTime()
 	if lineP1 > 0 then Dot(anchor.top.x, anchor.top.y, out * lineP1, rt * 0.8) end
 	if lineP2 > 0 then Dot(anchor.bottom.x, anchor.bottom.y, out * lineP2, rt * 0.8 + 0.5) end
-	DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY, lineP1, out)
-	DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY, lineP2, out)
+	DrawAnimatedLine(anchor.top.x, anchor.top.y, nameEndX, nameEndY, lineP1, out, 0)
+	DrawAnimatedLine(anchor.bottom.x, anchor.bottom.y, descEndX, descEndY, lineP2, out, 0.5)
 
 	-- name: no box, just the title over a line that runs on from the lead line
 	local nameAlpha = 255 * nameP * fade

@@ -204,7 +204,7 @@ function hg.OpenDiscoveriesMenu(opts)
 		descStart = RealTime() + 0.15
 
 		local mdl, bodygroups, hideArms
-		if hg.WeaponHandModel then mdl, bodygroups, hideArms = hg.WeaponHandModel(class) end
+		if hg.WeaponPreviewModel then mdl, bodygroups, hideArms = hg.WeaponPreviewModel(class) end
 		mdl = mdl or WorldModelOf(class)
 		if mdl then
 			model:SetModel(mdl)

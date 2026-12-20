@@ -506,9 +506,62 @@ local VirtualItems = {
             ply:SetNWInt("FracLootPulseDir", dir)
         end
 
+        -- while the loot screen is open your hands really hold what you're
+        -- searching: the normal hands grab (weapon_hands_sh SetCarrying), kept
+        -- up without RMB by hands.fracLootHold. Bodies are held by the torso.
+        local TORSO = { "ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Spine1", "ValveBiped.Bip01_Spine", "ValveBiped.Bip01_Pelvis" }
+
+        local function LootRelease(ply)
+            local hands = ply.fracLootHands
+            ply.fracLootHands = nil
+            if !IsValid(hands) then return end
+            local held = hands.fracLootHold
+            hands.fracLootHold = nil
+            if held ~= nil and hands.CarryEnt == held and hands.SetCarrying then hands:SetCarrying() end
+        end
+
+        local function LootGrab(ply, ent)
+            local hands = ply:GetActiveWeapon()
+            if !IsValid(hands) or hands:GetClass() ~= "weapon_hands_sh" or !hands.SetCarrying then return end
+            if ply:GetNetVar("handcuffed", false) or IsValid(ply.FakeRagdoll) then return end
+            local body = LootBody(ent)
+            if !IsValid(body) or body:IsPlayer() then return end -- a standing (cuffed) player can't be carried
+            if IsValid(hands.CarryEnt) and hands.CarryEnt ~= body then return end -- already holding something else
+            if hands.CanPickup and !hands:CanPickup(body) then return end
+
+            local eye = select(1, hg.eye(ply))
+            local bone, pos = 0, nil
+            if body:IsRagdoll() then
+                for _, name in ipairs(TORSO) do
+                    local b = body:LookupBone(name)
+                    local pb = b and body:TranslateBoneToPhysBone(b)
+                    local phys = pb and pb >= 0 and body:GetPhysicsObjectNum(pb)
+                    if IsValid(phys) then bone, pos = pb, phys:GetPos() break end
+                end
+            else
+                -- a prop: wherever you're reaching for it
+                local phys = body:GetPhysicsObject()
+                if !IsValid(phys) or !phys:IsMoveable() then return end
+                local tr = util.TraceLine({ start = eye, endpos = body:WorldSpaceCenter(), filter = { ply, hg.GetCurrentCharacter(ply) } })
+                pos = (tr.Entity == body) and tr.HitPos or body:WorldSpaceCenter()
+            end
+            if !pos then return end
+
+            if hands.GetFists and hands:GetFists() then hands:SetFists(false) end
+            -- SetCarrying holds it at 70% of the distance given; hand it a
+            -- little more, so the body is gripped and pulled in, not hoisted up
+            local dist = (eye - pos):Length() / 0.7 * 0.85
+            hands:SetCarrying(body, bone, pos, dist)
+            if hands.CarryEnt ~= body then return end
+            hands.fracLootHold = body
+            ply.fracLootHands = hands
+        end
+
         local function SetLooting(ply, ent)
+            LootRelease(ply)
             ply.fracLootEnt = IsValid(ent) and ent or nil
             ply:SetNWEntity("FracLootEnt", IsValid(ent) and ent or NULL)
+            if IsValid(ent) then LootGrab(ply, ent) end
         end
         hg.SetLooting = SetLooting
     --//

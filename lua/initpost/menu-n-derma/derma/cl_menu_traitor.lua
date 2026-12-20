@@ -84,34 +84,115 @@ local function LevelInfo()
     return lvl, frac, rem, need, rank
 end
 
+-- Selection animation. The lists are rebuilt on every change, so each row's
+-- state is kept here by item id: only rows whose state really changed play
+-- the animation, and when many change at once (a preset, randomise) they
+-- cascade down the list one after another.
+local PICK_DUR = 0.5      -- seconds the equip sweep lasts
+local CASCADE_STEP = 0.035 -- delay between rows changing together
+local rowFx = {}
+local cascade = { t = 0, n = 0 }
+local fxArmedAt = 0 -- rows appearing before this (the editor opening) don't animate
+
+local function ResetRowFx()
+    rowFx = {}
+    cascade.t, cascade.n = 0, 0
+    fxArmedAt = RealTime() + 0.6
+end
+
+-- state: the value the row shows now (true/false); returns the fx entry,
+-- with fx.shown = the state to draw (held back until its cascade slot).
+-- initial: what a row seen for the first time is assumed to have been
+-- (once the editor is open), so e.g. switching randomise on animates
+local function RowFxStep(id, state, initial)
+    local now = RealTime()
+    local fx = rowFx[id]
+    if not fx then
+        local was = state
+        if initial ~= nil and now > fxArmedAt then was = initial end
+        fx = { cur = was, shown = was, t = -10, on = was }
+        rowFx[id] = fx
+    end
+    if fx.cur ~= state then
+        -- rows changing in the same moment take the next slot in the cascade
+        if now - cascade.t > 0.08 then cascade.n = 0 else cascade.n = cascade.n + 1 end
+        cascade.t = now
+        fx.cur, fx.on = state, state
+        fx.t = now + math.min(cascade.n, 14) * CASCADE_STEP
+    end
+    if fx.shown ~= fx.cur and now >= fx.t then fx.shown = fx.cur end
+    return fx
+end
+
+-- 0..1 through the sweep, or nil when it isn't playing
+local function RowFxP(fx)
+    local p = (RealTime() - fx.t) / PICK_DUR
+    if p < 0 or p >= 1 then return nil end
+    return p
+end
+
+local function EaseOut(x) return 1 - (1 - x) ^ 3 end
+
+-- a soft band of light running across the row, left to right (or back)
+local function Sweep(w, h, p, r, g, b, a, reverse)
+    local e = EaseOut(p)
+    local bw = w * 0.45
+    local x = reverse and Lerp(e, w, -bw) or Lerp(e, -bw, w)
+    local fade = 1 - p
+    surface.SetMaterial(ROW_GRAD)
+    -- gradient-l is solid on its left: draw it twice, mirrored, for a soft band
+    surface.SetDrawColor(r, g, b, a * fade)
+    surface.DrawTexturedRectUV(x, 0, bw / 2, h, 1, 0, 0, 1)
+    surface.DrawTexturedRect(x + bw / 2, 0, bw / 2, h)
+end
+
 -- one row in the loadout lists: smoked glass; equipped rows get a light wash
 -- from the left, a full-height bar and bright text (preset red while a preset
 -- is in use). Returns the text colour (and false: rows never go dark now).
-local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
+-- fxId: the item's id, for the selection animation (RowFxStep)
+local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom, fxId)
     if isRandom ~= nil then
         -- randomised loadout: every owned item is a blue "might roll" row
+        local fx = fxId and RowFxStep("r:" .. fxId, isRandom and true or false, false)
+        local on = isRandom
+        if fx then on = fx.shown end
         local hot = s:IsHovered()
         s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
+        s.rndK = LerpFT(0.22, s.rndK or (on and 1 or 0), on and 1 or 0)
         surface.SetDrawColor(0, 0, 0, 150)
         surface.DrawRect(0, 0, w, h)
-        if isRandom then
+        if s.rndK > 0.005 then
             surface.SetMaterial(ROW_GRAD)
-            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 90 + 50 * s.hovK)
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, (90 + 50 * s.hovK) * s.rndK)
             surface.DrawTexturedRect(0, 0, w * 0.7, h)
-            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230)
-            surface.DrawRect(0, 0, 3, h)
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230 * s.rndK)
+            -- the bar grows out from the middle
+            local bh = h * s.rndK
+            surface.DrawRect(0, (h - bh) / 2, 3, bh)
         end
+        local p = fx and RowFxP(fx)
+        if p and fx.on then Sweep(w, h, p, 150, 195, 255, 150) end
+        s.pickP, s.pickOn = p, fx and fx.on
         surface.SetDrawColor(255, 255, 255, 22)
         surface.DrawRect(0, h - 1, w, 1)
-        local v = isRandom and 240 or 110
+        local v = Lerp(s.rndK, 110, 240)
         return Color(v, v, v), false
     end
+    local fx = fxId and RowFxStep(fxId, isSelected and true or false)
+    -- randomise is off for this row now: next time it's switched on, the
+    -- blue rows sweep in again
+    if fxId and rowFx["r:" .. fxId] then rowFx["r:" .. fxId] = nil end
+    local shownSel = isSelected
+    if fx then shownSel = fx.shown end
     local hot = s:IsHovered() and not isDisabled
     s.hovK = LerpFT(0.2, s.hovK or 0, hot and 1 or 0)
-    s.selK = LerpFT(0.25, s.selK or 0, isSelected and 1 or 0)
-    local red = presetRedActive and isSelected
-    s.redK = LerpFT(0.25, s.redK or 0, red and 1 or 0)
+    -- a fresh row starts where its item already was, so a rebuild doesn't replay it
+    s.selK = LerpFT(0.25, s.selK or (shownSel and 1 or 0), shownSel and 1 or 0)
+    local red = presetRedActive and shownSel
+    s.redK = LerpFT(0.25, s.redK or (red and 1 or 0), red and 1 or 0)
     local rk, sk, hk = s.redK, s.selK, s.hovK
+    local p = fx and RowFxP(fx)
+    s.pickP, s.pickOn = p, fx and fx.on
 
     surface.SetDrawColor(0, 0, 0, 150)
     surface.DrawRect(0, 0, w, h)
@@ -119,6 +200,18 @@ local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
     if hk > 0.005 then
         surface.SetDrawColor(255, 255, 255, 12 * hk)
         surface.DrawRect(0, 0, w, h)
+    end
+    -- the moment it changes: a flash and a band of light running across
+    if p then
+        if fx.on then
+            surface.SetDrawColor(255, 255, 255, 55 * (1 - p) ^ 2)
+            surface.DrawRect(0, 0, w, h)
+            local cr, cg, cb = Lerp(rk, 255, PRESET_RED.r), Lerp(rk, 255, PRESET_RED.g), Lerp(rk, 255, PRESET_RED.b)
+            Sweep(w, h, p, cr, cg, cb, 170)
+        else
+            -- unequipped: a dimmer band running back out to the left
+            Sweep(w, h, p, 255, 255, 255, 45, true)
+        end
     end
     -- equipped: light washing in from the left (white, or preset red)
     if sk > 0.005 then
@@ -132,12 +225,13 @@ local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom)
         surface.SetDrawColor(cr, cg, cb, 90 * sk)
         surface.DrawRect(0, 0, w, 1)
     end
-    -- left marker: grows on hover, full on equip
+    -- left marker: grows on hover, full on equip (growing out from the middle)
     local mk = math.max(hk * 0.6, sk)
     if mk > 0.005 then
         local mr, mg, mb = Lerp(rk, 240, 255), Lerp(rk, 240, 150), Lerp(rk, 240, 150)
         surface.SetDrawColor(mr, mg, mb, 240 * mk)
-        surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
+        local bh = math.floor(h * math.max(hk * 0.6 > sk and 1 or sk, 0.05))
+        surface.DrawRect(0, math.floor((h - bh) / 2), math.max(1, math.floor(3 * mk)), bh)
     end
     surface.SetDrawColor(255, 255, 255, 20)
     surface.DrawRect(0, h - 1, w, 1)
@@ -347,12 +441,43 @@ local RoleConfigs = {
             weapons = {"weapon_mp-80", "weapon_buck200knife"}
         },
         skillsets = {
-            ["none"] = {cost = 0, name = "None", desc = "You spent time collecting supplies and weapons instead of building a real specialty."},
-            ["infiltrator"] = {cost = 15, name = "Infiltrator", desc = "Break necks and disguise as victims."},
-            ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance. Can quick take loot with right click."},
-            ["brawler"] = {cost = 20, name = "Brawler", desc = "A bit more endurance. Throws, shoves and kicks harder, and hits harder with blunt melee."},
-            ["damned"] = {cost = 30, name = "Damned", desc = "You start with nothing."},
-            ["chemist"] = {cost = 10, name = "Chemist", desc = "Detect chemicals in the air. Immune to poisons and cyanide."}
+            -- details: the preview lists these under the description. Keep them
+            -- in step with the real numbers (sh_homicide.lua ApplyTraitorLoadout,
+            -- sv_subrole_abilities.lua, sv_brawler_traitor.lua, sv_chemist_traitor.lua)
+            ["none"] = {cost = 0, name = "None", desc = "You spent time collecting supplies and weapons instead of building a real specialty.", details = {
+                "No special abilities",
+                "Costs nothing, so every point goes into your gear",
+                "Normal traitor stamina",
+            }},
+            ["infiltrator"] = {cost = 15, name = "Infiltrator", desc = "Break necks and disguise as victims. Quiet, patient, one at a time.", details = {
+                "Neck break: from behind someone, hold Walk (Alt) and hold Use (E)",
+                "Disguise: hold Walk (Alt) and press Reload (R) on a body to swap looks with it",
+                "Whoever's body you took ends up looking like you",
+                "Normal traitor stamina",
+            }},
+            ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance. Takes guns off people and turns them on everyone else.", details = {
+                "Disarm: hold Walk (Alt) and hold Use (E) on someone holding a gun",
+                "Disarms faster from behind, or from the front if they're on the ground",
+                "20% less recoil",
+                "Much more stamina (300, other traitors 220)",
+                "Can quick take loot with right click on bodies and containers",
+            }},
+            ["brawler"] = {cost = 20, name = "Brawler", desc = "A street fighter. A bit more endurance, and everything physical hits harder.", details = {
+                "More stamina (260, other traitors 220)",
+                "Throws props and bodies 25% harder",
+                "Shoves 50% harder and kicks 20% harder",
+                "15% more damage with fists and blunt melee",
+            }},
+            ["damned"] = {cost = 30, name = "Damned", desc = "You start with nothing.", details = {
+                "The only skillset that can perform executions",
+                "Takes your whole point budget: no gear",
+                "Normal traitor stamina",
+            }},
+            ["chemist"] = {cost = 10, name = "Chemist", desc = "Detect chemicals in the air. Immune to poisons and cyanide.", details = {
+                "Immune to every poison and to cyanide",
+                "Senses chemical agents in the air and how strong they are",
+                "Normal traitor stamina",
+            }}
         },
         items = {
             ["weapon_mp-80"] = {cost = 2, name = "MP-80-13T", desc = "Non-lethal .45 Rubber pistol. Free starter weapon."},
@@ -851,6 +976,7 @@ local function CloseToMainMenu(panel)
 end
 
 local function OpenRoleEditor(parentPanel, roleId, returnPanel)
+    ResetRowFx() -- a fresh editor: nothing animates until you change something
     local host = IsValid(parentPanel:GetParent()) and parentPanel:GetParent() or parentPanel
     local editorPanel = vgui.Create("DPanel", host)
     editorPanel:SetPos(0, 0)
@@ -1049,6 +1175,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         self.LabelText = RandomLabel()
         self.OpenTime = CurTime()
         self.QuietDecode = true
+        self.flashT = RealTime()
         if UpdateUI then UpdateUI() end
     end
     randomBtn.Think = function(self)
@@ -1062,12 +1189,25 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         ThinkAnimatedLabel(self)
     end
     randomBtn.Paint = function(self, w, h)
+        -- toggled: a band of light runs across (blue on, grey off)
+        local p = self.flashT and (RealTime() - self.flashT) / PICK_DUR
+        if p and p < 1 then
+            if state.loadout.random then
+                Sweep(w, h, p, RANDOM_BLUE.r + 60, RANDOM_BLUE.g + 60, 255, 140)
+            else
+                Sweep(w, h, p, 255, 255, 255, 50, true)
+            end
+        end
         PaintAnimatedLabel(self, w, h)
-        if state.loadout.random then
+        -- the blue dot pops in (or shrinks away)
+        self.dotK = LerpFT(0.25, self.dotK or (state.loadout.random and 1 or 0), state.loadout.random and 1 or 0)
+        if self.dotK > 0.02 then
             surface.SetFont(self:GetFont())
             local tw = surface.GetTextSize(self:GetText())
-            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230)
-            surface.DrawRect(tw + MenuUnit(10), h / 2 - MenuUnit(4), MenuUnit(8), MenuUnit(8))
+            local pop = (p and p < 1 and state.loadout.random) and (1 + 0.6 * math.sin(math.min(p / 0.5, 1) * math.pi)) or 1
+            local ds = MenuUnit(8) * self.dotK * pop
+            surface.SetDrawColor(RANDOM_BLUE.r, RANDOM_BLUE.g, RANDOM_BLUE.b, 230 * self.dotK)
+            surface.DrawRect(tw + MenuUnit(14) - ds / 2, h / 2 - ds / 2, ds, ds)
         end
         return true
     end
@@ -1089,6 +1229,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             state.loadout = SanitizeLoadout(config, table.Copy(presetData.loadout or {}), XP and XP.UnlocksReady)
             state.presetSig = LoadoutSig(state.loadout)
             state.presetRef = presetData
+            state.presetFlashT = RealTime() -- the preset row lights up (PaintPresetRow)
             SaveLoadout(roleId)
             UpdateUI()
             surface.PlaySound(SOUND_MENU_SELECT)
@@ -1147,10 +1288,18 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 surface.SetDrawColor(PRESET_RED.r, PRESET_RED.g, PRESET_RED.b, 70 * s.uk)
                 surface.DrawRect(0, 0, w, h)
             end
+            -- just applied: a flash and a band of light across it
+            local fp = state.presetRef == presetData and state.presetFlashT and (RealTime() - state.presetFlashT) / PICK_DUR
+            if fp and fp < 1 then
+                surface.SetDrawColor(255, 255, 255, 60 * (1 - fp) ^ 2)
+                surface.DrawRect(0, 0, w, h)
+                Sweep(w, h, fp, 255, 200, 200, 170)
+            end
             local mk = math.max(s.hk * 0.6, s.uk)
             if mk > 0.005 then
                 surface.SetDrawColor(Lerp(s.uk, 240, 255), Lerp(s.uk, 240, 150), Lerp(s.uk, 240, 150), 240 * mk)
-                surface.DrawRect(0, 0, math.max(1, math.floor(3 * mk)), h)
+                local bh = math.floor(h * (s.hk * 0.6 > s.uk and 1 or math.max(s.uk, 0.05)))
+                surface.DrawRect(0, math.floor((h - bh) / 2), math.max(1, math.floor(3 * mk)), bh)
             end
             surface.SetDrawColor(255, 255, 255, 20)
             surface.DrawRect(0, h - 1, w, 1)
@@ -1796,8 +1945,15 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
 
     -- mdl, plus the held weapon's bodygroups / arm hiding (hg.WeaponHandModel)
+    -- same framing as the discoveries menu
+    previewModel.fitMul = 1.75
+
     local function SetPreviewModel(mdl, bodygroups, hideArms)
-        if not isstring(mdl) or mdl == "" or not util.IsValidModel(mdl) then
+        -- the same validity check discoveries uses: util.IsValidModel alone
+        -- says no to models that exist but haven't been loaded yet, which
+        -- left most previews blank
+        local valid = hg.WeaponPreviewValidModel or util.IsValidModel
+        if not isstring(mdl) or mdl == "" or not valid(mdl) then
             previewModel:SetVisible(false)
             return false
         end
@@ -1902,7 +2058,13 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             if info then
                 hover.id, hover.info, hover.skill = id, info, true
                 lblPreviewName:SetText(string.upper(info.name or id))
-                lblPreviewDesc:SetText(info.desc or "")
+                local text = info.desc or ""
+                if istable(info.details) and #info.details > 0 then
+                    local lines = {}
+                    for i, d in ipairs(info.details) do lines[i] = "-  " .. d end
+                    text = text .. "\n\n" .. table.concat(lines, "\n")
+                end
+                lblPreviewDesc:SetText(text)
                 SetPreviewPlayer()
             end
             return
@@ -1941,16 +2103,18 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             if not previewIconMat and isstring(swep.IconOverride) and swep.IconOverride ~= "" then
                 previewIconMat = Material(swep.IconOverride)
             end
-            if hg.WeaponHandModel then
-                SetPreviewModel(hg.WeaponHandModel(id))
+            -- exactly the model the discoveries menu shows
+            if hg.WeaponPreviewModel then
+                SetPreviewModel(hg.WeaponPreviewModel(id))
             else
                 SetPreviewModel(swep.WorldModel)
-            end        elseif info.attachment and hg.attachmentsIcons and hg.attachmentsIcons[info.attachment] then
+            end
+        elseif info.attachment and hg.attachmentsIcons and hg.attachmentsIcons[info.attachment] then
             previewIconMat = Material(hg.attachmentsIcons[info.attachment])
         end
 
-        if not previewModel:IsVisible() and not swep and hg.WeaponHandModel then
-            SetPreviewModel(hg.WeaponHandModel(id)) -- armour
+        if not previewModel:IsVisible() and not swep and hg.WeaponPreviewModel then
+            SetPreviewModel(hg.WeaponPreviewModel(id)) -- armour
         end
         if not previewModel:IsVisible() and isstring(info.model) then
             SetPreviewModel(info.model)
@@ -2039,7 +2203,16 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local by = cy - math.floor(bs / 2)
         surface.SetDrawColor(255, 255, 255, isSelected and 235 or (isDisabled and 25 or 55))
         surface.DrawOutlinedRect(x, by, bs, bs, 1)
-        if isSelected then surface.DrawRect(x + 3, by + 3, bs - 6, bs - 6) end
+        -- the tick fills with s.selK (so it follows the cascade), popping
+        -- slightly past full size as it lands
+        local fill = s.selK or (isSelected and 1 or 0)
+        if fill > 0.02 then
+            local pop = 1
+            if s.pickP and s.pickOn then pop = 1 + 0.45 * math.sin(math.min(s.pickP / 0.5, 1) * math.pi) end
+            local fs = math.max(1, math.floor((bs - 6) * math.min(fill, 1) * pop))
+            local fo = math.floor((bs - fs) / 2)
+            surface.DrawRect(x + fo, by + fo, fs, fs)
+        end
         x = x + bs + MenuUnit(12)
 
         -- icon (space kept even without one, so names line up)
@@ -2352,7 +2525,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                     local isSelected = state.loadout.skillset == skillId
                     local rnd = state.loadout.random and IsUnlockedItem(skillId, skillInfo) or nil
                     if state.loadout.random then rnd = rnd or false isSelected = false end
-                    local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
+                    local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd, "skill:" .. skillId)
                     DrawRowItem(s, w, h, fg, skillInfo.name, skillId, skillInfo, isSelected, false, { noIcon = true })
                 end
                 Born(btn, shownRows)
@@ -2392,7 +2565,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
                 local rnd
                 if state.loadout.random then rnd, isSelected, isDisabled = isUnlocked, false, false end
-                local fg = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd)
+                local fg = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd, id)
                 DrawRowItem(s, w, h, fg, info.name, id, info, isSelected, isDisabled)
             end
             Born(btn, shownRows)
@@ -2445,7 +2618,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                             local isSelected = table.HasValue(state.loadout.weapons, addonKey)
                             local rnd
                             if state.loadout.random then rnd, isSelected = IsUnlockedItem(addonKey, addonInfo), false end
-                            local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd)
+                            local fg = PaintLoadoutRow(s, w, h, isSelected, false, rnd, addonKey)
                             -- attachments hang off their gun: a short elbow line on the left
                             surface.SetDrawColor(255, 255, 255, 45)
                             surface.DrawRect(MenuUnit(10), 0, 1, math.floor(h / 2))

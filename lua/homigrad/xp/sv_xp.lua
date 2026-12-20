@@ -899,6 +899,22 @@ local function FindPlayerByRef(ref)
 	return found
 end
 
+-- Owner's admin log (lua/homigrad/adminlog/sv_adminlog.lua): every stat edit is
+-- recorded as old -> new so it can be reviewed and reverted. Never lets a
+-- logging problem stop the edit itself.
+local function AdminLogSnap(target)
+	local AL = hg and hg.AdminLog
+	if not (AL and AL.StatSnapshot) then return end
+	local ok, snap = xpcall(AL.StatSnapshot, ErrorNoHaltWithStack, target)
+	return ok and snap or nil
+end
+
+local function AdminLogStats(admin, target, before, after, source, label, note)
+	local AL = hg and hg.AdminLog
+	if not (before and after and AL and AL.StatEdit) then return end
+	xpcall(AL.StatEdit, ErrorNoHaltWithStack, admin, target, before, after, source, label, note)
+end
+
 local function IsAdmin(ply)
 	return not IsValid(ply) or ply:IsAdmin() or ply:IsSuperAdmin()
 end
@@ -925,7 +941,9 @@ concommand.Add("hg_xp_give", function(ply, cmd, args)
 		return
 	end
 
+	local logBefore = AdminLogSnap(target)
 	XP.GiveXP(target, math.floor(amount), true, true)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_give", "gave " .. math.floor(amount) .. " XP")
 
 	local msg = "[XP] Gave " .. amount .. " XP to " .. NameOf(target)
 	if IsValid(ply) then ply:ChatPrint(msg) end
@@ -942,12 +960,14 @@ concommand.Add("hg_xp_setxp", function(ply, cmd, args)
 		return
 	end
 
+	local logBefore = AdminLogSnap(target)
 	local data = XP.GetData(target)
 	data.xp = math.floor(amount)
 	local rewarded = tonumber(data.rewardedlevel) or 0
 	data.rewardedlevel = math.max(rewarded, XP.LevelForXP(data.xp))
 	SaveRow(target)
 	XP.Sync(target)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_setxp", "set XP")
 	target:ChatPrint("[XP] Your XP was set to " .. data.xp .. " by an admin")
 
 	local msg = "[XP] Set " .. NameOf(target) .. "'s XP to " .. data.xp
@@ -959,6 +979,7 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	local target = AdminTarget(ply, args[1])
 	if not target then return end
 
+	local logBefore = AdminLogSnap(target)
 	local data = XP.GetData(target)
 	data.xp = 0
 	data.kills = 0
@@ -972,6 +993,7 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	data.discoveries = 0
 	SaveRow(target)
 	XP.Sync(target)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_reset", "wiped XP profile")
 	target:ChatPrint("[XP] Your XP profile was wiped by an admin")
 
 	local msg = "[XP] Reset " .. NameOf(target) .. "'s record"
@@ -1197,6 +1219,7 @@ net.Receive("HG_XPAdminSave", function(_, ply)
 
 	local target = findOnlineBySteamID(steamid)
 	local current
+	local logBefore = AdminLogSnap(IsValid(target) and target or steamid)
 
 	if IsValid(target) then
 		current = XP.GetData(target)
@@ -1273,9 +1296,112 @@ net.Receive("HG_XPAdminSave", function(_, ply)
 		end
 	end
 
+	-- offline karma goes straight to MySQL and its old value isn't known here
+	local karmaNote = (karma and not IsValid(target)) and ("karma set to " .. karma .. " (player offline, previous value unknown, not revertable)") or nil
+	AdminLogStats(ply, IsValid(target) and target or steamid, logBefore, AdminLogSnap(IsValid(target) and target or steamid), "stats editor", "edited stats", karmaNote)
+
 	sendAdminResult(ply, true, "Saved database entry for " .. name)
 
 	timer.Simple(0.2, function()
 		if IsValid(ply) then pushAdminRows(ply) end
 	end)
 end)
+
+-- ---------------------------------------------------------------------------
+-- Admin log support: read / write the admin-editable stats of a player by
+-- entity or SteamID64, online or offline, so the owner's log menu can show a
+-- stat edit as old -> new and put the old values back (Revert).
+-- ---------------------------------------------------------------------------
+local SNAP_FIELDS = {"xp", "kills", "deaths", "beststreak", "fracture", "rewardedlevel", "headshots", "discoveries"}
+
+-- the per-weapon kill table as deterministic text (sorted [[name, kills], ...])
+local function weaponsKey(weapons)
+	local list = {}
+	for name, n in pairs(istable(weapons) and weapons or {}) do
+		list[#list + 1] = {tostring(name), math.max(math.floor(tonumber(n) or 0), 0)}
+	end
+	table.sort(list, function(a, b) return a[1] < b[1] end)
+	return util.TableToJSON(list) or "[]"
+end
+
+local function weaponsFromKey(key)
+	local out = {}
+	local list = isstring(key) and util.JSONToTable(key)
+	if istable(list) then
+		for _, pair in ipairs(list) do
+			if istable(pair) and isstring(pair[1]) then
+				out[pair[1]] = math.max(math.floor(tonumber(pair[2]) or 0), 0)
+			end
+		end
+	end
+	return out
+end
+
+function XP.AdminSnapshot(who)
+	local target = (IsEntity(who) and IsValid(who) and who:IsPlayer()) and who or nil
+	local src
+
+	if target then
+		src = XP.GetData(target)
+	else
+		local steamid = tostring(who or "")
+		target = findOnlineBySteamID(steamid)
+		if IsValid(target) then
+			src = XP.GetData(target)
+		elseif steamid:find("^%d+$") then
+			src = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries FROM hg_xp WHERE steamid = " .. sql.SQLStr(steamid) .. ";")
+			if src then
+				local weapons = (isstring(src.weapons) and src.weapons ~= "" and src.weapons ~= "NULL") and util.JSONToTable(src.weapons) or nil
+				src.weapons = istable(weapons) and weapons or {}
+			else
+				src = blankData() -- no row yet: an edit creates one starting from zero
+			end
+		else
+			return nil
+		end
+	end
+
+	local snap = {}
+	for _, field in ipairs(SNAP_FIELDS) do
+		snap[field] = math.floor(tonumber(src[field]) or 0)
+	end
+	snap.weapons = weaponsKey(src.weapons)
+	return snap
+end
+
+-- values: field -> number (plus optional "weapons" in the AdminSnapshot text form)
+function XP.AdminRestore(steamid, values)
+	if not isstring(steamid) or not steamid:find("^%d+$") or not istable(values) then
+		return false, "invalid player"
+	end
+
+	local clean = {}
+	for _, field in ipairs(SNAP_FIELDS) do
+		if values[field] ~= nil then
+			local minimum = field == "rewardedlevel" and -1 or 0
+			clean[field] = math.Clamp(math.floor(tonumber(values[field]) or 0), minimum, ADMIN_MAX_STAT)
+		end
+	end
+	local weapons = isstring(values.weapons) and weaponsFromKey(values.weapons) or nil
+	if next(clean) == nil and not weapons then return true end
+
+	local target = findOnlineBySteamID(steamid)
+	if IsValid(target) then
+		local data = XP.GetData(target)
+		for field, value in pairs(clean) do data[field] = value end
+		if weapons then data.weapons = weapons end
+		SaveRow(target)
+		XP.Sync(target)
+		target:ChatPrint("[XP] Your XP profile was restored by an admin.")
+		return true
+	end
+
+	sql.Query("INSERT OR IGNORE INTO hg_xp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(steamid) .. ", '', 0, 0, 0, 0, 0, 0);")
+	local sets = {}
+	for field, value in pairs(clean) do sets[#sets + 1] = field .. " = " .. value end -- field is from SNAP_FIELDS, value an integer
+	if weapons then sets[#sets + 1] = "weapons = " .. sql.SQLStr(util.TableToJSON(weapons) or "") end
+	if sql.Query("UPDATE hg_xp SET " .. table.concat(sets, ", ") .. " WHERE steamid = " .. sql.SQLStr(steamid) .. ";") == false then
+		return false, tostring(sql.LastError())
+	end
+	return true
+end

@@ -259,6 +259,18 @@ function hg.WeaponHandModel(class)
 	if ValidMdl(swep.WorldModel) and not PLACEHOLDER[swep.WorldModel] then return swep.WorldModel, nil, false end
 end
 
+-- the model a 3D preview should show for a class: the held-weapon model,
+-- else the plain world / view model. Used by the discoveries menu and the
+-- loadout menus, so both always show the same thing.
+function hg.WeaponPreviewModel(class)
+	local mdl, bodygroups, hideArms = hg.WeaponHandModel(class)
+	if mdl then return mdl, bodygroups, hideArms end
+	local stored = weapons.GetStored(class)
+	local m = stored and stored.WorldModel
+	if not isstring(m) or m == "" then m = stored and stored.ViewModel end
+	if ValidMdl(m) then return m, nil, false end
+end
+
 -- arm / hand bones of viewmodel-style models (not gun parts like "handle",
 -- "handguard" or "charging_handle")
 local ARM_WORDS = { "bip01", "clavicle", "finger", "wrist", "forearm", "upperarm", "uparm", "loarm", "thumb", "palm" }

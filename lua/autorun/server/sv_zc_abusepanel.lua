@@ -63,11 +63,22 @@ local function HasAccess(ply)
 	return false
 end
 
-local function Log(ply, text)
+local function Log(ply, text, group, action, target)
 	local msg = string.format("[abuse] %s (%s) %s", ply:Nick(), ply:SteamID(), text)
 	print(msg)
 	for _, admin in player.Iterator() do
 		if admin ~= ply and HasAccess(admin) then admin:ChatPrint(msg) end
+	end
+
+	-- the owner's admin log (lua/homigrad/adminlog/sv_adminlog.lua). With ULib
+	-- installed, kicks and bans are recorded by ULib's own hooks (with the reason).
+	local AL = hg and hg.AdminLog
+	if AL and AL.Add and not ((action == "kick" or action == "ban") and ULib) then
+		local t = (group == "target" and IsValid(target)) and target or (group == "self" and ply or nil)
+		xpcall(AL.Add, ErrorNoHaltWithStack, {
+			actor = ply, target = t, action = text, key = action,
+			source = "F6 panel (" .. tostring(group) .. ")",
+		})
 	end
 end
 
@@ -743,7 +754,7 @@ net.Receive("zc_abuse_action", function(len, ply)
 		result = ROUND[action](ply, arg)
 	end
 
-	if result then Log(ply, result) end
+	if result then Log(ply, result, group, action, target) end
 end)
 
 -- EndRoundThink runs ZB_PreRoundStart and then reads zb.nextround for the new round

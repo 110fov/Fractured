@@ -1,14 +1,16 @@
 -- Fractured loot screen. Your things on the left, the body / box on the right,
--- the middle left clear so you can watch your own hands do the work.
+-- close together either side of the middle, with a close button between them.
 --
 --   * Things you haven't found yet sit in the right grid as "?" boxes, sized
 --     like what's inside (a rifle is a long box, a pill bottle a small one).
 --     Hold the mouse on one to dig it out; when it's found it shows itself.
 --   * Drag a found thing across to take it, or drag one of yours across to
 --     put it in. Right click moves it straight over.
---   * Your arms really do it: one hand holds the body / box, the other reaches
---     in, and follows the thing you're dragging back to your pocket. Others
---     see your hand go in and out, and the body jolts as things leave it.
+--   * Your arms really do it: with your hands out you really grab the body
+--     (by the torso) or the prop, with the normal hands grab, for as long as
+--     the screen is open (sv_inventory.lua LootGrab). One hand holds it, the
+--     other reaches in and carries things to your pocket on a smooth arc.
+--     Others see your hand go in and out, and the body jolts as things leave.
 --
 -- Server side: sv_inventory.lua (ply_take_item, frac_loot_put,
 -- frac_loot_close, hg.LootShake). The old list: hg_loot_classic 1.
@@ -437,12 +439,26 @@ function hg.OpenLootMenu(ent)
 			local k = (now - side.kick) / 0.3
 			return math.floor(math.sin(k * math.pi * 5) * U(3) * (1 - k))
 		end
-		return {
+		-- the two panels sit close together either side of the middle, with
+		-- room between them for the close button and things flying across
+		local mid = math.floor(U(170) / 2)
+		local cx = math.floor(sw / 2)
+		local G = {
 			cell = cell, gap = gap, step = step, pad = pad, headH = headH, footH = footH,
 			gridW = gridW, gridH = gridH, pw = pw, ph = ph, y = y,
-			mineX = math.floor(U(60) - slide) + Knock(sides.mine),
-			lootX = math.floor(sw - U(60) - pw + slide) + Knock(sides.loot),
+			mineX = math.max(U(20), cx - mid - pw) - math.floor(slide) + Knock(sides.mine),
+			lootX = math.min(sw - U(20) - pw, cx + mid) + math.floor(slide) + Knock(sides.loot),
 		}
+		-- the close button: centred between the panels, level with their titles
+		G.closeS = U(34)
+		G.closeX = cx - math.floor(G.closeS / 2)
+		G.closeY = y + U(14) - math.floor((1 - e) * U(30))
+		return G
+	end
+
+	local function OverClose(G, mx, my)
+		local o = U(6)
+		return mx >= G.closeX - o and mx <= G.closeX + G.closeS + o and my >= G.closeY - o and my <= G.closeY + G.closeS + o
 	end
 
 	local function GridOrigin(G, side)
@@ -527,6 +543,12 @@ function hg.OpenLootMenu(ent)
 	function P:OnMousePressed(code)
 		local G = Geometry()
 		local mx, my = gui.MousePos()
+		if code == MOUSE_LEFT and OverClose(G, mx, my) then
+			self.closeHitAt = RealTime()
+			surface.PlaySound("shitty/tap-resonant.wav")
+			self:StartClose()
+			return
+		end
 		local side = SideAt(G, mx, my)
 		local it = ItemAt(G, side, mx, my)
 		if not it then return end
@@ -657,6 +679,12 @@ function hg.OpenLootMenu(ent)
 			drag.vx = Lerp(math.min(FrameTime() * 10, 1), drag.vx, (nx - drag.x) / math.max(FrameTime(), 0.001))
 			drag.x, drag.y = nx, ny
 			drag.tilt = Lerp(math.min(FrameTime() * 12, 1), drag.tilt, math.Clamp(drag.vx * 0.012, -9, 9))
+			-- where it has been lately, for the light trail behind it
+			drag.hist = drag.hist or {}
+			table.insert(drag.hist, 1, { nx, ny, now })
+			for i = #drag.hist, 1, -1 do
+				if now - drag.hist[i][3] > 0.16 or i > 24 then table.remove(drag.hist, i) end
+			end
 		end
 
 		-- digging for a "?"
@@ -1122,16 +1150,46 @@ function hg.OpenLootMenu(ent)
 		-- darken the sides so the panels read; the middle stays clear
 		surface.SetMaterial(vigL)
 		surface.SetDrawColor(0, 0, 0, 170 * e)
-		surface.DrawTexturedRect(0, 0, G.mineX + G.pw + U(160), sh)
+		surface.DrawTexturedRect(0, 0, G.mineX + G.pw, sh)
 		surface.SetMaterial(vigR)
-		surface.DrawTexturedRect(G.lootX - U(160), 0, sw - G.lootX + U(160), sh)
+		surface.DrawTexturedRect(G.lootX, 0, sw - G.lootX, sh)
 
 		DrawPanel(G, sides.mine, a)
 		DrawPanel(G, sides.loot, a)
 
-		-- ghosts flying into the other side after a drop
 		local now = RealTime()
-		local FLY = 0.36
+
+		-- the close button, between the panels: a box with an X that draws
+		-- itself in on open, corner brackets on hover, "CLOSE" under it
+		do
+			local mx, my = gui.MousePos()
+			local hot = not self.closing and OverClose(G, mx, my)
+			self.closeHv = Lerp(math.min(FrameTime() * 14, 1), self.closeHv or 0, hot and 1 or 0)
+			local hv = self.closeHv
+			local s, x, y = G.closeS, G.closeX, G.closeY
+			local since = now - self.born
+			local box = OutCubic((since - 0.15) / 0.35)
+			local cross = OutCubic((since - 0.3) / 0.3)
+			surface.SetDrawColor(8, 8, 9, (200 + 40 * hv) * e)
+			surface.DrawRect(x, y, s, s)
+			surface.SetDrawColor(255, 255, 255, (40 + 60 * hv) * e)
+			Perimeter(x, y, s, s, box, 1)
+			-- the X: two strokes drawn out from the middle
+			local c = math.floor(s / 2)
+			local r = math.floor(s * 0.22 * cross + U(3) * hv * cross)
+			local v = 190 + 65 * hv
+			surface.SetDrawColor(v, v, v, 255 * e)
+			local th = math.max(1, U(2))
+			for i = -r, r do
+				surface.DrawRect(x + c + i - math.floor(th / 2), y + c + i - math.floor(th / 2), th, th)
+				surface.DrawRect(x + c + i - math.floor(th / 2), y + c - i - math.floor(th / 2), th, th)
+			end
+			if hv > 0.02 then Brackets(x, y, s, s, U(3) + U(4) * (1 - hv), U(7), 210 * hv * e) end
+			draw.SimpleText(Upper(T("Close")), "FracLoot_Hint", x + c, y + s + U(8) + math.floor(U(4) * (1 - hv)), Color(150 + 80 * hv, 150 + 80 * hv, 150 + 80 * hv, (110 + 145 * hv) * e * box), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		end
+
+		-- ghosts flying into the other side after a drop
+		local FLY = 0.42
 		for i = #self.flyers, 1, -1 do
 			local f = self.flyers[i]
 			local t = (now - f.t) / FLY
@@ -1152,15 +1210,50 @@ function hg.OpenLootMenu(ent)
 					local py = Lerp(ease, f.y, ty - h / 2) - math.sin(tt * math.pi) * U(48) + h * (1 - s) / 2
 					return px, py, s
 				end
-				-- a short trail of fading copies behind it
-				for k = 3, 1, -1 do
-					local px, py, s = At(t - k * 0.07)
-					if t - k * 0.07 > 0 then
-						DrawItem(it, px, py, w * s, h * s, a * 0.12 * (4 - k) * (1 - t), false, true)
+				-- white light trails behind it: a bright streak from its centre
+				-- and two thinner ones from its top and bottom edges, all
+				-- thinning and fading towards the tail
+				local TRAIL, STEPS = 0.22, 14
+				local fade = 1 - OutCubic(math.max(t - 0.7, 0) / 0.3)
+				for line = 1, 3 do
+					local oy = line == 1 and 0.5 or (line == 2 and 0.15 or 0.85)
+					local lw = line == 1 and math.max(1, U(3)) or math.max(1, U(1))
+					local la = line == 1 and 200 or 110
+					local lx, ly
+					for k = 0, STEPS do
+						local tt = t - TRAIL * k / STEPS
+						if tt < 0 then break end
+						local px, py, s = At(tt)
+						local cx, cy = px + w * s / 2, py + h * s * oy
+						if lx then
+							local tail = 1 - k / STEPS
+							surface.SetDrawColor(255, 255, 255, la * tail * tail * fade * a / 255)
+							local thick = math.max(1, math.floor(lw * tail + 0.5))
+							-- a line, thickened by stacking it
+							for o = 0, thick - 1 do
+								surface.DrawLine(lx, ly + o - math.floor(thick / 2), cx, cy + o - math.floor(thick / 2))
+							end
+						end
+						lx, ly = cx, cy
+					end
+				end
+				-- specks shed along the way
+				for k = 1, 5 do
+					local tt = t - k * 0.05
+					if tt > 0 then
+						local px, py, s = At(tt)
+						local sz = math.max(1, U(2))
+						local jx = (Hash(it.order * 3 + k) - 0.5) * U(18)
+						local jy = (Hash(it.order * 7 + k) - 0.5) * U(18) + U(10) * k * 0.4
+						surface.SetDrawColor(255, 255, 255, 180 * (1 - k / 6) * fade * a / 255)
+						surface.DrawRect(px + w * s / 2 + jx, py + h * s / 2 + jy, sz, sz)
 					end
 				end
 				local px, py, s = At(t)
 				DrawItem(it, px, py, w * s, h * s, a * (1 - t * 0.6), false, true)
+				-- a white rim on the flying copy
+				surface.SetDrawColor(255, 255, 255, 160 * (1 - t) * a / 255)
+				surface.DrawOutlinedRect(px, py, w * s, h * s, 1)
 			end
 		end
 
@@ -1170,6 +1263,21 @@ function hg.OpenLootMenu(ent)
 			local it = drag.it
 			local w, h = (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
 			local cx, cy = drag.x + w / 2, drag.y + h / 2
+			-- a white trail behind it while it moves (only shows when moving fast)
+			local hist = drag.hist
+			if hist and #hist > 1 then
+				for i = 2, #hist do
+					local p0, p1 = hist[i - 1], hist[i]
+					local age = (now - p1[3]) / 0.16
+					local tail = math.max(0, 1 - age)
+					surface.SetDrawColor(255, 255, 255, 150 * tail * tail * e)
+					local thick = math.max(1, math.floor(U(3) * tail + 0.5))
+					for o = 0, thick - 1 do
+						local d = o - math.floor(thick / 2)
+						surface.DrawLine(p0[1] + w / 2, p0[2] + h / 2 + d, p1[1] + w / 2, p1[2] + h / 2 + d)
+					end
+				end
+			end
 			local m = Matrix()
 			m:Translate(Vector(cx, cy, 0))
 			m:Rotate(Angle(0, drag.tilt, 0))
@@ -1261,57 +1369,79 @@ function hg.LootHands(ply, ent, wpn)
 
 	local eyeAng = ply:EyeAngles()
 	local pelvis = BonePos(ply, "ValveBiped.Bip01_Pelvis") or (ply:GetPos() + vector_up * 36)
-	local pocket = pelvis + eyeAng:Right() * 8 + eyeAng:Forward() * 4 + vector_up * 3
+	local right = eyeAng:Right()
+	local fwd = eyeAng:Forward()
+	local pocket = pelvis + right * 8 + fwd * 4 + vector_up * 3
 
 	local now = CurTime()
 	local eye = ply:EyePos()
-	local right = eyeAng:Right()
 	local gunInHand = wpn.ishgweapon == true
-	local ft = math.min(FrameTime() * 14, 1)
 
-	-- a tug: each take / put yanks the body a little towards you
+	-- a tug: each take / put draws the body a little towards you (one smooth
+	-- swell, not a yank)
 	local tugT
 	if L then
 		tugT = L.kick and (RealTime() - L.kick) or 99
 	else
 		tugT = CurTime() - ply:GetNWFloat("FracLootPulse", -10)
 	end
-	local tug = tugT < 0.5 and math.sin(tugT / 0.5 * math.pi) or 0
+	local tug = tugT < 0.6 and math.sin(tugT / 0.6 * math.pi) ^ 2 or 0
 	local toMe = eye - grab
 	toMe:Normalize()
 
-	-- right hand: digs in and carries things to / from your pocket
-	local jitter = Vector(math.sin(now * 13) * 2.5, math.cos(now * 11) * 2.5, math.sin(now * 17) * 1.5) * rummage
-	local want = LerpVector(k, dig + jitter, pocket)
-	ply.fracLootRH = ply.fracLootRH and LerpVector(ft, ply.fracLootRH, want) or want
-
-	-- left hand: never just parked. It holds the body by the chest and shifts
-	-- its grip, digs alongside the right hand (out of step with it) while you
-	-- search, holds the pocket open while something comes out, and tugs the
-	-- body towards you on every take / put. With a gun in the right hand it
-	-- does the carrying itself, to the other pocket.
-	local leftWant
-	local open = dig + (grab - dig) * 0.35 - right * 5 + vector_up * 2
-	local ljit = Vector(math.sin(now * 12 + math.pi) * 2.5, math.cos(now * 10 + 2) * 2.5, math.sin(now * 15 + 1) * 1.5) * rummage
-	if gunInHand then
-		local pocketL = pelvis - right * 8 + eyeAng:Forward() * 4 + vector_up * 3
-		leftWant = LerpVector(k, dig + ljit, pocketL)
-	else
-		local reach = math.max(0.15, rummage * 0.7, math.Clamp((k - 0.3) / 0.7, 0, 1) * 0.85)
-		leftWant = LerpVector(reach, grab, open) + ljit
+	-- the path between the body and your pocket is an arc (the hand lifts
+	-- out, travels, settles), not a straight slide
+	local function Carry(from, to, f)
+		local p = LerpVector(f, from, to)
+		return p + vector_up * math.sin(f * math.pi) * 7 + fwd * math.sin(f * math.pi) * 3
 	end
-	-- breathing / grip shifts, so it's alive even while you just look
-	leftWant = leftWant + Vector(math.sin(now * 1.3) * 1.2, math.cos(now * 0.9) * 1.2, math.sin(now * 1.7) * 1.0)
-	leftWant = leftWant + (toMe * 6 + vector_up * 2) * tug
-	ply.fracLootLH = ply.fracLootLH and LerpVector(math.min(FrameTime() * 10, 1), ply.fracLootLH, leftWant) or leftWant
 
+	-- searching: the fingers feel around in a slow, wide loop rather than
+	-- shaking on the spot
+	local feel = Vector(math.cos(now * 3.1) * 3, math.sin(now * 3.1) * 3, math.sin(now * 2.2) * 1.2) * rummage
+
+	-- left hand (both hands free): a firm hold on the chest, as the real grab
+	-- holds it. It only breathes, firms up its grip on each take / put and
+	-- leans in a touch while the right hand digs.
+	-- left hand (gun in the right): it does the digging and the carrying.
+	local rightWant, leftWant
+	if gunInHand then
+		local pocketL = pelvis - right * 8 + fwd * 4 + vector_up * 3
+		leftWant = Carry(dig + feel, pocketL, k)
+	else
+		rightWant = Carry(dig + feel, pocket, k)
+		leftWant = grab + toMe * (1.5 + rummage * 1.5) + vector_up * math.sin(now * 1.1) * 0.6
+	end
+	leftWant = leftWant + (toMe * 3 + vector_up * 1) * tug
+
+	-- critically damped springs: they ease out and settle without overshoot
+	-- or jitter, whatever the frame rate
+	local dt = math.min(FrameTime(), 0.05)
+	local function Spring(posKey, velKey, target, freq)
+		local p, v = ply[posKey], ply[velKey]
+		if not p or p:DistToSqr(target) > 120 * 120 then
+			ply[posKey], ply[velKey] = Vector(target), Vector()
+			return ply[posKey]
+		end
+		local w = freq * 2 * math.pi
+		-- exact damped step (stable for any dt)
+		local x = p - target
+		local e = math.exp(-w * dt)
+		local nx = (x + (v + x * w) * dt) * e
+		local nv = (v - (v + x * w) * (w * dt)) * e
+		ply[posKey], ply[velKey] = target + nx, nv
+		return ply[posKey]
+	end
+
+	local lPos = Spring("fracLootLH", "fracLootLHv", leftWant, gunInHand and 2.6 or 2.0)
 	if hg.CanUseLeftHand(ply) then
-		local l = Vector(ply.fracLootLH)
-		hg.DragLeftHand_Ex(ply, wpn, l, (ply.fracLootLH - eye):Angle(), angLH)
+		hg.DragLeftHand_Ex(ply, wpn, Vector(lPos), (lPos - eye):Angle(), angLH)
 	end
 	-- the right hand stays on a held gun
-	if not gunInHand and hg.CanUseRightHand(ply) then
-		local r = Vector(ply.fracLootRH)
-		hg.DragRightHand_Ex(ply, wpn, r, (ply.fracLootRH - eye):Angle(), angRH)
+	if rightWant then
+		local rPos = Spring("fracLootRH", "fracLootRHv", rightWant, 2.6)
+		if hg.CanUseRightHand(ply) then
+			hg.DragRightHand_Ex(ply, wpn, Vector(rPos), (rPos - eye):Angle(), angRH)
+		end
 	end
 end
