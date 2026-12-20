@@ -1,18 +1,19 @@
 -- Fractured: what heat and cold look like from the inside. All client-side,
 -- nothing networked beyond what the game already sends.
 --
---   NEAR FIRE  - a warm glow creeping in from the sides it's on, the air
---                rippling, embers drifting up past you, colours warming.
---                Scales with how big the fires are and how close.
---   ON FIRE    - flames licking up from the bottom of the screen, smoke
---                closing in from the top, a hot pulsing red, heavy embers,
---                the image wobbling with the heat.
---   FREEZING   - frost growing in from the edges as crystal branches that
---                reach further the colder you get, colour draining to blue,
---                your breath fogging in front of you (not while holding it),
---                and the picture shivering in bursts when it's bad.
+--   NEAR FIRE  - a soft warm haze drifting in from the side the fire is on,
+--                with a few embers floating up past you.
+--   ON FIRE    - a thick cloudy orange vignette closing in from every edge,
+--                slowly churning and breathing, darker smoke at the top.
+--   FREEZING   - an icy blue-white mist creeping in from the edges, colour
+--                draining towards blue, your breath fogging in front of you
+--                (not while holding it), the picture shivering when it's bad.
+--
+-- Everything is drawn with soft textures (smoke sprites and smooth
+-- gradients): no hard bands, no screen warping.
 --
 -- Toggle: hg_temperature_fx 0/1
+-- Preview: temperature_fx_test heat|burn|cold <0-1> | off
 
 local cvOn = CreateClientConVar("hg_temperature_fx", "1", true, false, "Screen effects for being near fire, on fire and freezing", 0, 1)
 
@@ -79,55 +80,120 @@ local function OnFire(lply, body)
 	return CurTime() - lply:GetNW2Float("hg_burn_last", -100000) < 0.8
 end
 
----------------------------------------------------------------------------
--- drawing helpers
----------------------------------------------------------------------------
--- a soft glow from one edge (banded, so it needs no gradient textures)
-local function EdgeGlow(edge, size, r, g, b, a, bands)
-	if a <= 0.5 or size <= 0 then return end
-	local sw, sh = ScrW(), ScrH()
-	bands = bands or 18
-	local step = size / bands
-	for i = 0, bands - 1 do
-		local f = 1 - i / bands
-		surface.SetDrawColor(r, g, b, a * f * f / bands * 2.2)
-		local o = math.floor(i * step)
-		if edge == "l" then surface.DrawRect(0, 0, o + step, sh)
-		elseif edge == "r" then surface.DrawRect(sw - o - step, 0, o + step, sh)
-		elseif edge == "t" then surface.DrawRect(0, 0, sw, o + step)
-		else surface.DrawRect(0, sh - o - step, sw, o + step) end
-	end
-end
-
-local circleCache = {}
-local function Circle(x, y, r)
-	local seg = 20
-	local poly = circleCache
-	for i = 1, seg do
-		local a = (i / seg) * math.pi * 2
-		poly[i] = poly[i] or {}
-		poly[i].x, poly[i].y = x + math.cos(a) * r, y + math.sin(a) * r
-	end
-	for i = seg + 1, #poly do poly[i] = nil end
-	surface.DrawPoly(poly)
-end
-
 local function Noise(t, s)
 	return (math.sin(t * 1.7 + s) + math.sin(t * 3.1 + s * 1.3) * 0.5 + math.sin(t * 7.3 + s * 0.7) * 0.25) / 1.75
 end
 
 ---------------------------------------------------------------------------
--- embers (2D particles)
+-- soft drawing: smooth edge gradients and drifting smoke clouds
+---------------------------------------------------------------------------
+local gradL = Material("vgui/gradient-l") -- solid at the left, fading right
+local gradR = Material("vgui/gradient-r")
+local gradU = Material("vgui/gradient-u") -- solid at the top, fading down
+local gradD = Material("vgui/gradient-d")
+
+-- HL2's smoke puff textures, re-wrapped in a plain unlit material: the
+-- originals use the particle shader, which doesn't take a 2D draw colour
+local smoke = {}
+for i = 1, 9 do
+	local src = Material("particle/smokesprites_000" .. i)
+	local tex = src and not src:IsError() and src:GetTexture("$basetexture")
+	if tex and not tex:IsError() then
+		local m = CreateMaterial("FracTempSmoke" .. i, "UnlitGeneric", {
+			["$translucent"] = 1,
+			["$vertexcolor"] = 1,
+			["$vertexalpha"] = 1,
+			["$ignorez"] = 1,
+		})
+		m:SetTexture("$basetexture", tex)
+		smoke[#smoke + 1] = m
+	end
+end
+-- (should never happen: fall back to a soft glow sprite)
+if #smoke == 0 then smoke[1] = Material("sprites/light_glow02_add") end
+
+-- a smooth vignette: each edge fades in over `size`, weighted per side
+local function Vignette(size, r, g, b, a, wl, wr, wt, wb)
+	if a <= 0.5 then return end
+	local sw, sh = ScrW(), ScrH()
+	local sx, sy = size * sw, size * sh
+	surface.SetMaterial(gradL) surface.SetDrawColor(r, g, b, a * (wl or 1)) surface.DrawTexturedRect(0, 0, sx, sh)
+	surface.SetMaterial(gradR) surface.SetDrawColor(r, g, b, a * (wr or 1)) surface.DrawTexturedRect(sw - sx, 0, sx, sh)
+	surface.SetMaterial(gradU) surface.SetDrawColor(r, g, b, a * (wt or 1)) surface.DrawTexturedRect(0, 0, sw, sy)
+	surface.SetMaterial(gradD) surface.SetDrawColor(r, g, b, a * (wb or 1)) surface.DrawTexturedRect(0, sh - sy, sw, sy)
+end
+
+-- puffs placed round the screen edge; each layer gets its own set so the
+-- fire and the frost don't share a pattern
+local function MakePuffs(n, seed)
+	local rng = seed
+	local function R()
+		rng = (rng * 1103515245 + 12345) % 2147483648
+		return rng / 2147483648
+	end
+	local t = {}
+	for i = 1, n do
+		t[i] = {
+			ang = (i - 1 + R() * 0.8) / n * math.pi * 2,
+			size = 0.7 + R() * 0.7,
+			rot = R() * 360,
+			spin = (R() - 0.5) * 8,     -- degrees a second
+			drift = R() * 100,
+			a = 0.55 + R() * 0.45,
+			mat = smoke[1 + math.floor(R() * #smoke)],
+		}
+	end
+	return t
+end
+local firePuffs = MakePuffs(30, 1337)
+local smokePuffs = MakePuffs(16, 4242)
+local frostPuffs = MakePuffs(30, 777)
+
+-- clouds round the edge of the screen, reaching in by `reach` (0..1)
+-- weight(dx, dy) lets one side be heavier (dx/dy: -1..1 screen direction)
+local function Clouds(puffs, reach, scale, r, g, b, a, now, speed, weight)
+	if a <= 0.5 then return end
+	local sw, sh = ScrW(), ScrH()
+	local cx, cy = sw / 2, sh / 2
+	for _, p in ipairs(puffs) do
+		local ang = p.ang + math.sin(now * 0.07 * speed + p.drift) * 0.08
+		local dx, dy = math.cos(ang), math.sin(ang)
+		-- out on an ellipse a little past the screen edge, drawn inwards
+		local breathe = 1 + 0.06 * math.sin(now * 0.6 * speed + p.drift)
+		local edge = 1.12 - reach * 0.42 * breathe
+		local x = cx + dx * sw * 0.5 * edge + math.sin(now * 0.25 * speed + p.drift) * U(25)
+		local y = cy + dy * sh * 0.5 * edge + math.cos(now * 0.2 * speed + p.drift * 1.3) * U(18)
+		local size = sh * scale * p.size * (0.8 + 0.4 * reach)
+		local w = weight and weight(dx, dy) or 1
+		if w > 0.01 then
+			surface.SetMaterial(p.mat)
+			surface.SetDrawColor(r, g, b, math.min(a * p.a * w, 255))
+			surface.DrawTexturedRectRotated(x, y, size, size, p.rot + now * p.spin * speed)
+		end
+	end
+end
+
+local function Additive(on)
+	if on then
+		render.OverrideBlend(true, BLEND_SRC_ALPHA, BLEND_ONE, BLENDFUNC_ADD)
+	else
+		render.OverrideBlend(false)
+	end
+end
+
+---------------------------------------------------------------------------
+-- embers (soft glowing specks floating up)
 ---------------------------------------------------------------------------
 local embers = {}
 local emberAcc = 0
+local glow = Material("sprites/light_glow02_add")
 
 local function UpdateEmbers(dt, rate, hot)
 	local sw, sh = ScrW(), ScrH()
 	emberAcc = emberAcc + rate * dt
-	while emberAcc >= 1 and #embers < 160 do
+	while emberAcc >= 1 and #embers < 90 do
 		emberAcc = emberAcc - 1
-		-- they come from the side the fire is on (or from below when burning)
+		-- from the side the fire is on, or from anywhere below when burning
 		local x
 		if hot then
 			x = math.Rand(0, sw)
@@ -137,9 +203,9 @@ local function UpdateEmbers(dt, rate, hot)
 		end
 		embers[#embers + 1] = {
 			x = x, y = sh + U(10),
-			vx = math.Rand(-30, 30) * U(1) + heatDir * U(20), vy = -math.Rand(90, 260) * U(1),
-			life = 0, dur = math.Rand(1.2, 2.8), size = math.Rand(1.2, 3.2) * U(1),
-			seed = math.Rand(0, 100), bright = math.Rand(0.6, 1),
+			vx = math.Rand(-30, 30) * U(1) + heatDir * U(20), vy = -math.Rand(70, 200) * U(1),
+			life = 0, dur = math.Rand(1.4, 3), size = math.Rand(5, 12) * U(1),
+			seed = math.Rand(0, 100), bright = math.Rand(0.5, 1),
 		}
 	end
 	if emberAcc > 1 then emberAcc = 1 end
@@ -149,113 +215,27 @@ local function UpdateEmbers(dt, rate, hot)
 		if e.life >= e.dur then
 			table.remove(embers, i)
 		else
-			e.vx = e.vx + math.sin(e.life * 3 + e.seed) * U(60) * dt
+			e.vx = e.vx + math.sin(e.life * 2.5 + e.seed) * U(50) * dt
 			e.x, e.y = e.x + e.vx * dt, e.y + e.vy * dt
 		end
 	end
 end
 
 local function DrawEmbers(alpha)
+	if #embers == 0 then return end
+	surface.SetMaterial(glow)
 	for _, e in ipairs(embers) do
 		local k = e.life / e.dur
-		local fl = 0.65 + 0.35 * math.sin(e.life * 18 + e.seed)
-		local a = alpha * e.bright * fl * (1 - k) * math.min(e.life * 4, 1)
-		local s = e.size * (1 - k * 0.5)
-		surface.SetDrawColor(255, 120, 30, a * 0.25)
-		surface.DrawRect(e.x - s * 1.5, e.y - s * 1.5, s * 3, s * 3)
-		surface.SetDrawColor(255, 200 - 90 * k, 90 - 60 * k, a)
-		surface.DrawRect(e.x - s / 2, e.y - s / 2, s, s)
+		local fl = 0.7 + 0.3 * math.sin(e.life * 14 + e.seed)
+		local a = alpha * e.bright * fl * (1 - k) * math.min(e.life * 3, 1)
+		local s = e.size * (1 - k * 0.4)
+		surface.SetDrawColor(255, 150 - 50 * k, 50, a)
+		surface.DrawTexturedRect(e.x - s, e.y - s, s * 2, s * 2)
 	end
 end
 
 ---------------------------------------------------------------------------
--- frost: crystal branches grown once per screen size
----------------------------------------------------------------------------
-local frost, frostW, frostH
-
-local function GrowFrost()
-	local sw, sh = ScrW(), ScrH()
-	frost, frostW, frostH = {}, sw, sh
-	local rng = 1337
-	local function R()
-		rng = (rng * 1103515245 + 12345) % 2147483648
-		return rng / 2147483648
-	end
-	local diag = math.sqrt(sw * sw + sh * sh)
-
-	local function Branch(x, y, ang, len, reach, depth)
-		local steps = math.floor(3 + R() * 4)
-		for _ = 1, steps do
-			local seg = len * (0.6 + R() * 0.6)
-			ang = ang + (R() - 0.5) * 0.5
-			local nx, ny = x + math.cos(ang) * seg, y + math.sin(ang) * seg
-			local nreach = reach + seg / diag
-			frost[#frost + 1] = { x, y, nx, ny, reach, nreach, depth }
-			-- side shoots, like frost ferns
-			if depth < 3 and R() < 0.55 then
-				local s = R() < 0.5 and 1 or -1
-				Branch(nx, ny, ang + s * (0.6 + R() * 0.5), len * 0.55, nreach, depth + 1)
-			end
-			x, y, reach = nx, ny, nreach
-		end
-	end
-
-	-- seeds along the edges, thicker towards the corners
-	local seeds = 70
-	for i = 1, seeds do
-		local t = R()
-		local cornerBias = (R() < 0.6)
-		local edge = math.floor(R() * 4)
-		local x, y, ang
-		if cornerBias then t = (t < 0.5) and (t * t * 2) or (1 - (1 - t) * (1 - t) * 2) end
-		if edge == 0 then x, y, ang = t * sw, 0, math.pi / 2
-		elseif edge == 1 then x, y, ang = t * sw, sh, -math.pi / 2
-		elseif edge == 2 then x, y, ang = 0, t * sh, 0
-		else x, y, ang = sw, t * sh, math.pi end
-		-- corners reach further in
-		local corner = math.abs(t - 0.5) * 2
-		Branch(x, y, ang + (R() - 0.5) * 0.9, U(26) + U(30) * corner * R(), 0, 0)
-	end
-end
-
-local function DrawFrost(cold, now)
-	if not frost or frostW ~= ScrW() or frostH ~= ScrH() then GrowFrost() end
-	-- how far in the frost has grown (fraction of the screen diagonal)
-	local front = 0.03 + 0.2 * cold
-	for _, s in ipairs(frost) do
-		local r0, r1 = s[5], s[6]
-		if r0 < front then
-			local x2, y2 = s[3], s[4]
-			if r1 > front then
-				local f = (front - r0) / math.max(r1 - r0, 1e-4)
-				x2, y2 = Lerp(f, s[1], s[3]), Lerp(f, s[2], s[4])
-			end
-			local edgeFade = math.Clamp((front - r0) / 0.04, 0, 1)
-			local a = (150 - s[7] * 30) * edgeFade * math.min(cold * 2.5, 1)
-			surface.SetDrawColor(225, 240, 255, a)
-			surface.DrawLine(s[1], s[2], x2, y2)
-			if s[7] == 0 then
-				surface.SetDrawColor(200, 225, 255, a * 0.45)
-				surface.DrawLine(s[1] + 1, s[2], x2 + 1, y2)
-			end
-		end
-	end
-	-- glints on the ice
-	local tick = math.floor(now * 3)
-	for i = 1, math.floor(6 + cold * 10) do
-		local s = frost[((tick * 37 + i * 131) % #frost) + 1]
-		if s and s[5] < front then
-			local tw = math.abs(math.sin(now * 4 + i))
-			surface.SetDrawColor(255, 255, 255, 200 * tw * cold)
-			local gx, gy = s[1], s[2]
-			surface.DrawRect(gx - 1, gy - U(4), 2, U(8))
-			surface.DrawRect(gx - U(4), gy - 1, U(8), 2)
-		end
-	end
-end
-
----------------------------------------------------------------------------
--- breath fog
+-- breath fog (soft puffs, not discs)
 ---------------------------------------------------------------------------
 local puffs = {}
 local nextBreath = 0
@@ -263,7 +243,7 @@ local nextBreath = 0
 local function UpdateBreath(dt, cold, holding, now)
 	if cold > 0.12 and not holding and now >= nextBreath then
 		nextBreath = now + math.Rand(2.6, 3.6) * (1 - cold * 0.35)
-		puffs[#puffs + 1] = { t = 0, dur = math.Rand(1.4, 2), x = math.Rand(-0.06, 0.06), k = cold }
+		puffs[#puffs + 1] = { t = 0, dur = math.Rand(1.6, 2.2), x = math.Rand(-0.06, 0.06), k = cold, rot = math.Rand(0, 360), mat = smoke[math.random(#smoke)] }
 	end
 	for i = #puffs, 1, -1 do
 		local p = puffs[i]
@@ -274,46 +254,17 @@ end
 
 local function DrawBreath()
 	local sw, sh = ScrW(), ScrH()
-	draw.NoTexture()
 	for _, p in ipairs(puffs) do
 		local k = p.t / p.dur
 		-- it blows out, rises and spreads, then thins away
 		local grow = 1 - (1 - math.min(k * 2, 1)) ^ 2
 		local cx = sw * (0.5 + p.x) + math.sin(k * 3) * U(20)
-		local cy = sh * (1.02 - 0.22 * grow)
-		local r = U(90) + U(260) * grow
-		local a = 22 * p.k * math.min(k * 6, 1) * (1 - k)
-		for j = 0, 3 do
-			surface.SetDrawColor(235, 240, 248, a)
-			Circle(cx + math.sin(j * 2.1 + k * 2) * r * 0.25, cy + math.cos(j * 1.7) * r * 0.12, r * (0.55 + j * 0.18))
-		end
-	end
-end
-
----------------------------------------------------------------------------
--- flames for when you're burning
----------------------------------------------------------------------------
-local function DrawFlames(burn, now)
-	local sw, sh = ScrW(), ScrH()
-	local n = 26
-	local colW = sw / n
-	for i = 0, n do
-		local s = i * 1.913
-		local h = sh * (0.12 + 0.2 * burn) * (0.55 + 0.45 * (Noise(now * 2.2, s) + 1) / 2)
-		-- the sides of the screen burn higher, the middle stays clearer
-		local edge = math.abs(i / n - 0.5) * 2
-		h = h * (0.55 + 0.6 * edge)
-		local x = i * colW + Noise(now * 1.3, s * 2) * colW * 0.5 - colW * 0.4
-		local bands = 12
-		for b = 0, bands - 1 do
-			local f = b / bands -- 0 at the bottom, 1 at the tip
-			local bh = h / bands
-			local w = colW * 1.8 * (1 - f * 0.75)
-			local sway = math.sin(now * 6 + s + f * 3) * colW * 0.25 * f
-			local r, g, bl = 255, 230 - 170 * f, 120 - 110 * f
-			surface.SetDrawColor(r, g, bl, (90 - 80 * f) * burn)
-			surface.DrawRect(x + (colW * 1.8 - w) / 2 + sway, sh - (b + 1) * bh, w, bh + 1)
-		end
+		local cy = sh * (1.05 - 0.22 * grow)
+		local r = U(260) + U(520) * grow
+		local a = 70 * p.k * math.min(k * 5, 1) * (1 - k)
+		surface.SetMaterial(p.mat)
+		surface.SetDrawColor(235, 242, 250, a)
+		surface.DrawTexturedRectRotated(cx, cy, r, r, p.rot + k * 25)
 	end
 end
 
@@ -350,31 +301,25 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 
 	-- eased: fire flares up fast and dies down slowly, cold creeps both ways
 	heatK = math.Approach(heatK, heatTarget, dt * (heatTarget > heatK and 1.6 or 0.6))
-	burnK = math.Approach(burnK, wantBurn, dt * (wantBurn > burnK and 3 or 0.7))
+	burnK = math.Approach(burnK, wantBurn, dt * (wantBurn > burnK and 2.5 or 0.7))
 	coldK = math.Approach(coldK, wantCold, dt * 0.25)
 	local heat = math.max(heatK, burnK * 0.8)
 
 	if heat < 0.01 and burnK < 0.01 and coldK < 0.01 and #embers == 0 and #puffs == 0 then return end
 
-	-- colour: warmer and punchier near fire, washed-out blue when freezing
+	-- colour: a touch warmer near fire, washed-out blue when freezing
 	if heat > 0.01 or coldK > 0.01 then
-		local flick = 0.85 + 0.15 * Noise(now * 3, 7)
 		DrawColorModify({
-			["$pp_colour_addr"] = 0.03 * heat * flick + 0.05 * burnK * flick,
-			["$pp_colour_addg"] = 0.008 * heat * flick,
-			["$pp_colour_addb"] = 0.03 * coldK,
-			["$pp_colour_brightness"] = 0.02 * burnK * flick - 0.02 * coldK,
-			["$pp_colour_contrast"] = 1 + 0.08 * heat + 0.05 * coldK,
-			["$pp_colour_colour"] = math.max(0.2, 1 + 0.15 * heat - 0.55 * coldK),
+			["$pp_colour_addr"] = 0.02 * heat,
+			["$pp_colour_addg"] = 0.006 * heat,
+			["$pp_colour_addb"] = 0.025 * coldK,
+			["$pp_colour_brightness"] = -0.015 * coldK,
+			["$pp_colour_contrast"] = 1 + 0.03 * heat + 0.04 * coldK,
+			["$pp_colour_colour"] = math.max(0.3, 1 + 0.08 * heat - 0.5 * coldK),
 			["$pp_colour_mulr"] = 0,
 			["$pp_colour_mulg"] = 0,
-			["$pp_colour_mulb"] = 0.2 * coldK,
+			["$pp_colour_mulb"] = 0.15 * coldK,
 		})
-	end
-
-	-- the air ripples in the heat
-	if heat > 0.05 then
-		DrawMaterialOverlay("effects/water_warp01", 0.012 * heat + 0.02 * burnK)
 	end
 
 	-- shivering: the picture jolts in bursts when it's bad
@@ -393,42 +338,47 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 	end
 
 	cam.Start2D()
-		local sw, sh = ScrW(), ScrH()
+		-- fire: one warm cloud layer. Near a fire it gathers on that side;
+		-- on fire it surrounds you, thicker, breathing faster
+		local fire = math.max(heatK * 0.6, burnK)
+		if fire > 0.01 then
+			local flick = 0.85 + 0.15 * Noise(now * 2, 3)
+			local around = burnK
+			local function side(dx, dy)
+				-- on fire: everywhere (a bit heavier low down); near fire: the fire's side
+				local near = math.Clamp(0.35 + dx * heatDir * 0.9 + math.max(dy, 0) * 0.4, 0, 1.4)
+				return Lerp(around, near, 0.8 + math.max(dy, 0) * 0.35)
+			end
+			local speed = 1 + burnK * 1.5
 
-		-- near fire: warmth from the side it's on, flickering
-		if heatK > 0.01 then
-			local flick = 0.8 + 0.2 * Noise(now * 4, 3)
-			local a = 150 * heatK * flick
-			EdgeGlow("l", sw * 0.32 * heatK, 255, 110, 30, a * math.Clamp(1 - heatDir, 0.25, 1.6))
-			EdgeGlow("r", sw * 0.32 * heatK, 255, 110, 30, a * math.Clamp(1 + heatDir, 0.25, 1.6))
-			EdgeGlow("b", sh * 0.35 * heatK, 255, 140, 40, a * 0.8)
+			-- deep orange haze at the edges, smooth
+			Vignette(0.22 + 0.2 * fire, 220, 80, 15, 150 * fire * flick,
+				side(-1, 0), side(1, 0), side(0, -1) * 0.7, side(0, 1))
+
+			-- the clouds: a soft warm body, then a brighter glow added on top
+			Clouds(firePuffs, fire, 0.75, 200, 70, 15, 150 * fire, now, speed, side)
+			Additive(true)
+			Clouds(firePuffs, fire * 0.85, 0.6, 255, 140, 40, 70 * fire * flick, now, speed * 1.3, side)
+			Additive(false)
+
+			-- on fire: darker smoke rolling over the top edge
+			if burnK > 0.01 then
+				Clouds(smokePuffs, burnK * 0.9, 0.9, 45, 30, 22, 140 * burnK, now, 0.8,
+					function(_, dy) return math.Clamp(-dy * 1.4, 0, 1) end)
+			end
 		end
 
-		-- on fire
-		if burnK > 0.01 then
-			local pulse = 0.75 + 0.25 * math.sin(now * 7) * math.sin(now * 3.3)
-			-- smoke closing in from the top
-			EdgeGlow("t", sh * 0.45 * burnK, 25, 20, 18, 230 * burnK, 22)
-			-- hot red at the edges
-			EdgeGlow("l", sw * 0.25, 255, 60, 10, 170 * burnK * pulse)
-			EdgeGlow("r", sw * 0.25, 255, 60, 10, 170 * burnK * pulse)
-			DrawFlames(burnK, now)
-			-- the whole view flushes hot now and then
-			surface.SetDrawColor(255, 90, 20, 18 * burnK * pulse)
-			surface.DrawRect(0, 0, sw, sh)
-		end
-
-		-- embers
-		UpdateEmbers(dt, heatK * 18 + burnK * 70, burnK > 0.3)
+		-- embers drifting up
+		UpdateEmbers(dt, heatK * 12 + burnK * 30, burnK > 0.3)
+		Additive(true)
 		DrawEmbers(255 * math.min(heat * 1.5 + 0.2, 1))
+		Additive(false)
 
-		-- freezing
+		-- freezing: icy mist, a cold blue edge, pale frost clouds over it
 		if coldK > 0.01 then
-			EdgeGlow("l", sw * 0.18 * coldK + U(30), 170, 205, 245, 140 * coldK)
-			EdgeGlow("r", sw * 0.18 * coldK + U(30), 170, 205, 245, 140 * coldK)
-			EdgeGlow("t", sh * 0.2 * coldK + U(20), 190, 215, 250, 120 * coldK)
-			EdgeGlow("b", sh * 0.2 * coldK + U(20), 190, 215, 250, 120 * coldK)
-			DrawFrost(coldK, now)
+			Vignette(0.18 + 0.22 * coldK, 70, 120, 190, 140 * coldK)
+			Clouds(frostPuffs, coldK, 0.7, 150, 190, 235, 140 * coldK, now, 0.6)
+			Clouds(frostPuffs, coldK * 0.75, 0.5, 235, 245, 255, 90 * coldK, now, 0.45)
 		end
 		local holding = org and org.holdingbreath or false
 		UpdateBreath(dt, alive and coldK or 0, holding, now)
