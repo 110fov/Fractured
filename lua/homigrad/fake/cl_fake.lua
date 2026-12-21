@@ -709,6 +709,20 @@ hook.Add("Player Spawn", "fuckingremoveragdoll", function(ply)
 	if ply == lply then
 		fakeTimer = nil
 		follow = nil
+		-- fractured: the own fake body / death camera shrinks the head bone to
+		-- vecPochtiZero (first person). When you die that body stays behind as
+		-- your corpse, but only the NW FakeRagdoll was restored above, so old
+		-- corpses kept a shrunk head bone and every head / face accessory on
+		-- them was skipped (DrawAccesories hides accessories on a shrunk bone).
+		-- Restore every corpse that still has the first-person shrink (exactly
+		-- vecPochtiZero; a removed head is vecZero and stays as it is).
+		for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+			local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+			if bone and (rag.HG_HeadHidden or rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001)) then
+				rag:ManipulateBoneScale(bone, vecFull)
+				rag.HG_HeadHidden = nil
+			end
+		end
 	end
 
 	ply:SetNWEntity("FakeRagdoll", NULL)
@@ -783,6 +797,27 @@ hook.Add("Move","PushAwayRagdolls",function(ply) --// lagging
 		ent.pushCooldown = CurTime() + 0.1
     end
 end)]]
+-- fractured: a body keeps the first-person head shrink (vecPochtiZero) after
+-- the camera has left it, e.g. your fake body became your corpse and you
+-- respawned. That hides the head bone's accessories on the corpse for good.
+-- Twice a second, give every ragdoll that is not the body the camera is in
+-- (or your own live fake body) its head back. A removed head (vecZero) and
+-- decapitation flags are left alone.
+timer.Create("HG_CorpseHeadRestore", 0.5, 0, function()
+	local lp = lply
+	if not IsValid(lp) then return end
+	local ownFake = lp:Alive() and (IsValid(lp.FakeRagdoll) and lp.FakeRagdoll or lp:GetNWEntity("FakeRagdoll")) or nil
+	local viewing = (not lp:Alive()) and follow or nil
+	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+		if rag == ownFake or rag == viewing then continue end
+		local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+		if bone and rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001) then
+			rag:ManipulateBoneScale(bone, vecFull)
+			rag.HG_HeadHidden = nil
+		end
+	end
+end)
+
 -- The local player's own fake ragdoll must never show its head, in first or
 -- third person. CalcView only covers first person and early-returns while the
 -- ragdoll is being created, so close the gap every frame.

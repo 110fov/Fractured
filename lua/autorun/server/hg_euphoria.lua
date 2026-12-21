@@ -696,8 +696,38 @@ local cvDecerebrateRigidityChance = ConVarExists("hg_euphoria_decerebrate_rigidi
 	"hg_euphoria_decerebrate_rigidity_chance", "0.03", FCVAR_ARCHIVE,
 	"Decerebrate rigidity chance on death (0-1)", 0, 1)
 
+-- fractured: master switch for every kind of corpse stiffening (decerebrate
+-- rigidity, rigor mortis, and the brain-death stiffen in hg_stiffening_test).
+-- corpse_stiffening 0 turns them all off and relaxes corpses already stiff.
+-- Living bodies (head-hit / seizure stiffening) are not affected.
+local cvCorpseStiff = ConVarExists("corpse_stiffening") and GetConVar("corpse_stiffening") or CreateConVar(
+	"corpse_stiffening", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+	"Corpse stiffening (rigor mortis, death rigidity): 1 on, 0 off", 0, 1)
+
+function hg.CorpseStiffeningEnabled()
+	return cvCorpseStiff:GetBool()
+end
+
+local function IsCorpse(rag)
+	local owner = rag.ply
+	return not (IsValid(owner) and owner:IsPlayer() and owner:Alive() and owner.FakeRagdoll == rag)
+end
+
+cvars.AddChangeCallback("corpse_stiffening", function(_, _, new)
+	if tonumber(new) == 1 then print("[hg_euphoria] corpse stiffening on") return end
+	local n = 0
+	for rag in pairs(E.Stiffened) do
+		if IsValid(rag) and IsCorpse(rag) then Unstiffen(rag) n = n + 1 end
+	end
+	for rag in pairs(E.Frozen) do
+		if IsValid(rag) and IsCorpse(rag) then E.UnfreezeCorpse(rag) n = n + 1 end
+	end
+	print("[hg_euphoria] corpse stiffening off (" .. n .. " corpses relaxed)")
+end, "hg_corpse_stiffening")
+
 hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 	if not cv:GetBool() or not cvDecerebrateRigidity:GetBool() or not cvStiffen:GetBool() then return end
+	if not cvCorpseStiff:GetBool() then return end
 	if math.random() >= cvDecerebrateRigidityChance:GetFloat() then return end
 
 	timer.Simple(0.2, function()
@@ -748,6 +778,7 @@ hook.Add("RagdollDeath", "hg_euphoria_rigor", function(ply, rag)
 	if not cv:GetBool() or not cvStiffen:GetBool() or not cvRigor:GetBool() then return end
 
 	timer.Simple(cvRigorDelay:GetFloat(), function()
+		if not cvCorpseStiff:GetBool() then return end
 		local body = IsValid(rag) and rag
 			or (IsValid(ply) and (ply.FakeRagdoll or ply:GetRagdollEntity()))
 			or nil

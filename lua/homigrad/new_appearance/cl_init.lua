@@ -526,3 +526,47 @@ function RenderAccessoriesCool(ent,ply)
 		CoolRenderAccessories(ent, ent:GetNetVar("Accessories", "none"))
 	end
 end
+
+-- fractured: hg_corpse_acc_debug - look at a corpse and run it: prints every
+-- reason its accessories could be skipped (same checks as DrawAccesories)
+concommand.Add("hg_corpse_acc_debug", function()
+	local lp = LocalPlayer()
+	local tr = util.TraceLine({ start = EyePos(), endpos = EyePos() + EyeAngles():Forward() * 400, filter = lp })
+	local rag = IsValid(tr.Entity) and tr.Entity:IsRagdoll() and tr.Entity or nil
+	if not rag then
+		local best, bd = nil, 200 * 200
+		for _, r in ipairs(ents.FindByClass("prop_ragdoll")) do
+			local d = r:GetPos():DistToSqr(tr.HitPos)
+			if d < bd then best, bd = r, d end
+		end
+		rag = best
+	end
+	if not rag then print("[corpse acc] no ragdoll in front of you") return end
+	local function p(...) print("[corpse acc] " .. string.format(...)) end
+	local owner = rag:GetNWEntity("ply")
+	local nv = rag:GetNetVar("Accessories")
+	p("ragdoll %s  owner %s  owner alive %s  owner fake %s", tostring(rag), tostring(owner),
+		tostring(IsValid(owner) and owner:Alive()), tostring(IsValid(owner) and owner.FakeRagdoll == rag))
+	p("Accessories netvar: %s   PredictedAccessories: %s", istable(nv) and table.concat(nv, ", ") or tostring(nv),
+		istable(rag.PredictedAccessories) and table.concat(rag.PredictedAccessories, ", ") or tostring(rag.PredictedAccessories))
+	p("shouldTransmit %s  NotSeen %s  RenderOverride %s", tostring(rag.shouldTransmit), tostring(rag.NotSeen), tostring(rag.RenderOverride ~= nil))
+	local hb = rag:LookupBone("ValveBiped.Bip01_Head1")
+	p("head bone %s scale %s (accessories skipped below 0.32)", tostring(hb), hb and tostring(rag:GetManipulateBoneScale(hb)) or "-")
+	p("armors %s", rag.armors and table.ToString(rag.armors, "", false) or "nil")
+	p("head gone: NW %s/%s  organism %s", tostring(rag:GetNWBool("HG_HeadAmputated", false)), tostring(rag:GetNWBool("HG_NoHead", false)),
+		tostring(rag.organism and rag.organism.headamputated))
+	local list = rag:GetNetVar("Accessories") or rag.PredictedAccessories
+	if isstring(list) then list = { list } end
+	for _, name in ipairs(istable(list) and list or {}) do
+		local d = hg.Accessories[name]
+		if not d then p("  %s: unknown accessory", name) continue end
+		local why = "should draw"
+		if d.needcoolRender then why = "drawn by the 'cool' path" end
+		if rag.armors and d.placement and rag.armors[d.placement] then why = "hidden by armor in slot " .. d.placement end
+		local slot = d.placement and hg.EquipmentAppearanceSlots and hg.EquipmentAppearanceSlots[d.placement]
+		local eq = slot and rag:GetEquipmentBySlot(slot)
+		if IsValid(eq) then why = "hidden by equipment " .. tostring(eq) .. " in slot " .. d.placement end
+		local m = rag.modelAccess and rag.modelAccess[name]
+		p("  %s (bone %s, placement %s): %s  model %s", name, tostring(d.bone), tostring(d.placement), why, tostring(m))
+	end
+end)

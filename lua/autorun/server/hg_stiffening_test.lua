@@ -110,8 +110,23 @@ local function Relax(rag)
 	end
 end
 
+-- fractured: corpse_stiffening 0 (hg_euphoria.lua) turns corpse stiffening off
+local function CorpseStiffOn()
+	return not hg.CorpseStiffeningEnabled or hg.CorpseStiffeningEnabled()
+end
+
+cvars.AddChangeCallback("corpse_stiffening", function(_, _, new)
+	if tonumber(new) == 1 then return end
+	local list = {}
+	for rag, info in pairs(stiffened) do
+		local owner = info.owner
+		if not (IsValid(owner) and owner:Alive() and owner.FakeRagdoll == rag) then list[#list + 1] = rag end
+	end
+	for _, rag in ipairs(list) do Relax(rag) end
+end, "hg_stiffening_test_corpses")
+
 hook.Add("RagdollDeath", "hg_stiffening_test", function(ply, rag)
-	if not cv:GetBool() then return end
+	if not cv:GetBool() or not CorpseStiffOn() then return end
 
 	-- Brain-caused only: a body that died of blood loss must not stiffen.
 	local org = IsValid(ply) and ply.organism
