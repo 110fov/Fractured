@@ -617,7 +617,7 @@ net.Receive("hns_ping", function()
 	local len = net.ReadFloat()
 	local n = net.ReadUInt(8)
 	if n == 0 then
-		Popup("YOU WERE REVEALED", "They know where you are.", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
+		Popup("YOU WERE REVEALED", "They know where you are..", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
 		return
 	end
 	local list = {}
@@ -773,7 +773,7 @@ hook.Add("HUDPaint", "HNS_Intro", function()
 	elseif role == ROLE_SEEKER then
 		line, sub, col = "You are a Seeker", "Find every one of them.", Color(190, 40, 40)
 	else
-		line, sub, col = "Hide", "The seekers come for you in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(40, 110, 220)
+		line, sub, col = "Hide", "The seekers arrive in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(40, 110, 220)
 	end
 	draw.SimpleText(line, "HNS_Big", w / 2, h * 0.55, Color(col.r, col.g, col.b, 255 * ra), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	local sa = math.Clamp((e - 3) / 0.8, 0, 1) * fadeOut
