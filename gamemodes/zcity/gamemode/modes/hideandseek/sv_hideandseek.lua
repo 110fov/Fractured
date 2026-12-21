@@ -1,17 +1,30 @@
 local MODE = MODE
 
--- the track lives in the "fractured sound content" addon; also offered for fastdl
-if resource and resource.AddFile then resource.AddFile("sound/fractured/hideandseek.mp3") end
+-- the tracks live in the "fractured sound content" addon; also offered for fastdl
+if resource and resource.AddFile then
+	resource.AddFile("sound/fractured/hideandseek.mp3")
+	resource.AddFile("sound/fractured/hns_ongoing.mp3")
+	resource.AddFile("sound/fractured/hns_pursuit.mp3")
+	resource.AddFile("sound/fractured/hns_ending.ogg")
+end
 
-util.AddNetworkString("hns_start")   -- s->c: role, hide time
+util.AddNetworkString("hns_start")    -- s->c: role, hide time
 util.AddNetworkString("hns_released") -- s->c: the seekers are in
-util.AddNetworkString("hns_end")      -- s->c: winner (0 seekers, 1 hiders, 3 nobody)
+util.AddNetworkString("hns_end")      -- s->c: winner (0 seekers, 1 hiders, 3 nobody) + roster
 util.AddNetworkString("hns_melee")    -- c->s: seeker melee choice
+util.AddNetworkString("hns_ping")     -- s->c: hider positions for the seekers (count 0 = "you were pinged")
+util.AddNetworkString("hns_pursuit")  -- s->c: a seeker is on you (true) / you got away (false)
+util.AddNetworkString("hns_popup")    -- s->c: someone died (kind, name, killer)
 
 local hidetime = CreateConVar("hg_hns_hidetime", "60", FCVAR_ARCHIVE + FCVAR_NOTIFY, "Hide and Seek: seconds the hiders get before the seekers spawn", 10, 300)
 
 local ROLE_HIDER, ROLE_SEEKER, ROLE_LEAD = MODE.HNS_ROLE_HIDER, MODE.HNS_ROLE_SEEKER, MODE.HNS_ROLE_LEAD
 local MASKS = { "mask1", "mask2", "mask3" } -- ballistic mask, M40 gas mask, welding helmet
+local SEEKER_MEDS = { "weapon_bandage_sh", "weapon_painkillers", "weapon_tourniquet" }
+
+local POPUP_HIDER, POPUP_SEEKER = 1, 2
+
+local OwnerOf = MODE.HNSOwnerOf
 
 -- ============================================================================
 -- Loot: heals, hammers, nails and duct tape to help the hiders
@@ -67,8 +80,17 @@ local function CountAlive(list)
 	return n
 end
 
+-- once the seekers are out this stays true for the rest of the round (a flag,
+-- not only a time, so nothing that touches the release time can undo it)
 local function Released()
-	return MODE.HNSReleaseAt and CurTime() >= MODE.HNSReleaseAt
+	if MODE.HNSReleasedFlag then return true end
+	return MODE.HNSReleaseAt and CurTime() >= MODE.HNSReleaseAt or false
+end
+
+local function NameOf(ply)
+	if not IsValid(ply) then return "" end
+	local n = ply.GetPlayerName and ply:GetPlayerName() or ""
+	return n ~= "" and n or ply:Nick()
 end
 
 local function Unfreeze(ply)
@@ -78,11 +100,47 @@ local function Unfreeze(ply)
 	end
 end
 
+local function EndPursuit(ply, send)
+	if not ply.hnsPursuer then return end
+	ply.hnsPursuer, ply.hnsPursuitSeen = nil, nil
+	if send and IsValid(ply) then
+		net.Start("hns_pursuit")
+			net.WriteBool(false)
+		net.Send(ply)
+	end
+end
+
 local function Reset()
 	timer.Remove("HNS_ReleaseSeekers")
+	timer.Remove("HNS_Ping")
+	timer.Remove("HNS_PingClock")
 	MODE.HNSReleaseAt = nil
+	MODE.HNSReleasedFlag = nil
+	MODE.HNSRoundStartAt = nil
+	MODE.HNSPingUntil = nil
+	MODE.HNSNextPing = nil
 	SetGlobalFloat("hns_release_at", 0)
-	for _, ply in player.Iterator() do Unfreeze(ply) end
+	SetGlobalFloat("hns_next_ping", 0)
+	for _, ply in player.Iterator() do
+		Unfreeze(ply)
+		ply.hnsPursuer, ply.hnsPursuitSeen = nil, nil
+	end
+end
+
+-- team colours: the clothes take the player colour (kept on their ragdoll too)
+local function Dress(ply, col)
+	if not IsValid(ply) then return end
+	local vec = Vector(col.r / 255, col.g / 255, col.b / 255)
+	ply:SetPlayerColor(vec)
+	ply:SetNWVector("PlayerColor", vec)
+	if ply.CurAppearance then ply.CurAppearance.AColor = Color(col.r, col.g, col.b) end
+end
+
+local function DressLater(ply, col)
+	Dress(ply, col)
+	-- the appearance can be put back on just after a spawn: dress again
+	timer.Simple(0.3, function() if IsValid(ply) and ply:Alive() then Dress(ply, col) end end)
+	timer.Simple(1.2, function() if IsValid(ply) and ply:Alive() then Dress(ply, col) end end)
 end
 
 local function SetupHider(ply)
@@ -90,6 +148,7 @@ local function SetupHider(ply)
 	ply:SetSuppressPickupNotices(true)
 	if not ply:HasWeapon("weapon_hands_sh") then ply:Give("weapon_hands_sh") end
 	ply:SetSuppressPickupNotices(false)
+	DressLater(ply, MODE.HNS_COL_HIDER)
 end
 
 function MODE:CanLaunch()
@@ -100,13 +159,95 @@ function MODE:CanLaunch()
 	return n >= 2
 end
 
+-- ============================================================================
+-- Waiting seekers can't spectate (the server ignores their spectate keys and
+-- keeps their camera on themselves); once released, a dead seeker spectates
+-- like anyone else
+-- ============================================================================
+
+local function Waiting(ply)
+	return ply.hnsSeeker and not Released() and (MODE.HNSActive() or zb.ROUND_STATE == 0)
+end
+
+local function WrapSpectate()
+	local recv = net.Receivers and net.Receivers["zb_choosespecply"]
+	if not recv or recv == MODE.HNSSpecWrapper then return end
+	local orig = recv
+	MODE.HNSSpecWrapper = function(len, ply, ...)
+		local round = CurrentRound and CurrentRound()
+		if IsValid(ply) and round and round.name == "hideandseek" and Waiting(ply) then return end
+		return orig(len, ply, ...)
+	end
+	net.Receivers["zb_choosespecply"] = MODE.HNSSpecWrapper
+end
+
+-- ============================================================================
+-- No team damage. Every EntityTakeDamage hook (homigrad's organism damage,
+-- explosives, burns...) is wrapped so a hit between two seekers or two hiders
+-- is zeroed whichever hook would run first.
+-- ============================================================================
+
+local function SameSide(a, b)
+	if a.hnsSeeker and b.hnsSeeker then return true end
+	if not a.hnsSeeker and not b.hnsSeeker and a:Team() == 1 and b:Team() == 1 then return true end
+	return false
+end
+
+local function TeamBlocked(ent, dmg)
+	if not MODE.HNSActive() or not dmg then return false end
+	local victim = OwnerOf(ent)
+	if not IsValid(victim) or not victim:IsPlayer() then return false end
+	local atk = dmg:GetAttacker()
+	local attacker = OwnerOf(atk)
+	if (not IsValid(attacker) or not attacker:IsPlayer()) and IsValid(atk) and atk.GetOwner then attacker = OwnerOf(atk:GetOwner()) end
+	if not IsValid(attacker) or not attacker:IsPlayer() or attacker == victim then return false end
+	return SameSide(attacker, victim)
+end
+
+MODE.HNSWrapped = MODE.HNSWrapped or setmetatable({}, { __mode = "k" })
+local function WrapDamageHooks()
+	local all = hook.GetTable().EntityTakeDamage
+	if not all then return end
+	local todo = {}
+	for name, fn in pairs(all) do
+		if isstring(name) and isfunction(fn) and not MODE.HNSWrapped[fn] then todo[name] = fn end
+	end
+	for name, fn in pairs(todo) do
+		local wrapped = function(ent, dmg, ...)
+			if TeamBlocked(ent, dmg) then
+				dmg:SetDamage(0)
+				dmg:ScaleDamage(0)
+				return true
+			end
+			return fn(ent, dmg, ...)
+		end
+		MODE.HNSWrapped[wrapped] = true
+		hook.Add("EntityTakeDamage", name, wrapped)
+	end
+end
+
+hook.Add("InitPostEntity", "HNS_Wraps", function()
+	WrapSpectate()
+	WrapDamageHooks()
+end)
+timer.Simple(1, function()
+	WrapSpectate()
+	WrapDamageHooks()
+end)
+
+-- ============================================================================
+-- Round flow
+-- ============================================================================
+
 function MODE:Intermission()
 	game.CleanUpMap()
 	Reset()
+	WrapSpectate()
+	WrapDamageHooks()
 
 	local pool = {}
 	for _, ply in player.Iterator() do
-		ply.hnsSeeker, ply.hnsLead = false, false
+		ply.hnsSeeker, ply.hnsLead, ply.hnsAnnounced = false, false, nil
 		if ply:Team() ~= TEAM_SPECTATOR then pool[#pool + 1] = ply end
 	end
 
@@ -130,6 +271,8 @@ function MODE:Intermission()
 		-- starts, so the intro opens straight onto their hiding start.
 		if seeker then
 			if ply:Alive() then ply:KillSilent() end
+			ply.chosenSpectEntity = ply
+			ply.viewmode = 1
 		else
 			if not ply:Alive() then
 				ply:Spawn()
@@ -145,12 +288,16 @@ function MODE:Intermission()
 			net.WriteUInt(hidetime:GetInt(), 9)
 		net.Send(ply)
 	end
+
+	-- one ticker for the whole round: waiting seekers' cameras, pursuits
+	timer.Create("HNS_Tick", 0.5, 0, function() MODE:Tick() end)
 end
 
 function MODE:GiveEquipment()
 end
 
 function MODE:RoundStart()
+	WrapDamageHooks()
 	for _, ply in player.Iterator() do
 		if ply:Team() == TEAM_SPECTATOR then continue end
 
@@ -164,40 +311,82 @@ function MODE:RoundStart()
 				ply:Spawn()
 				ply:SetPlayerClass()
 				SetupHider(ply)
+			else
+				DressLater(ply, MODE.HNS_COL_HIDER)
 			end
 			Unfreeze(ply)
-			zb.GiveRole(ply, "Hider", Color(0, 140, 200))
+			zb.GiveRole(ply, "Hider", MODE.HNS_COL_HIDER)
 		end
 	end
 
 	local t = hidetime:GetInt()
+	MODE.HNSRoundStartAt = CurTime()
 	MODE.HNSReleaseAt = CurTime() + t
 	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 	timer.Create("HNS_ReleaseSeekers", t, 1, function() MODE:ReleaseSeekers() end)
+end
+
+-- room for everything: the stock limits (one melee, one heavy melee) made the
+-- second weapon push the first out onto the floor
+local function RaiseWeaponLimits(ply)
+	if not istable(ply.weaponInv) then return end
+	for _, slot in pairs(ply.weaponInv) do
+		if istable(slot) and isnumber(slot.limit) then slot.limit = math.max(slot.limit, 4) end
+	end
+	if hg.weaponInv and hg.weaponInv.Sync then hg.weaponInv.Sync(ply) end
+end
+
+local function GiveIf(ply, class)
+	if not weapons.GetStored(class) then return end
+	if ply:HasWeapon(class) then return ply:GetWeapon(class) end
+	return ply:Give(class)
+end
+
+local function WearVest(ply)
+	local vest = ents.Create("ent_new_armor_vest1")
+	if not IsValid(vest) then return end
+	vest:SetPos(ply:GetPos() + Vector(0, 0, 40))
+	vest:Spawn()
+	if vest.Wear then
+		vest:Wear(ply)
+	else
+		vest:Remove()
+	end
 end
 
 local function GiveSeekerKit(ply)
 	ply:SetSuppressPickupNotices(true)
 	ply.noSound = true
 	ply:SetPlayerClass()
+	RaiseWeaponLimits(ply)
 
 	ply:Give("weapon_hands_sh")
 
-	local choice = MODE.HNS_MELEE[ply.hnsMelee or 1] or MODE.HNS_MELEE[1]
-	local melee = ply:Give(choice.class)
-	if not IsValid(melee) then melee = ply:Give(MODE.HNS_MELEE[1].class) end
-
-	local armor = { MASKS[math.random(#MASKS)] }
+	local inHand
 	if ply.hnsLead then
-		ply:Give("weapon_hg_sledgehammer")
-		if weapons.GetStored("offpv_tablet") then ply:Give("offpv_tablet") end
-		armor[#armor + 1] = "vest2"   -- police vest
-		armor[#armor + 1] = "helmet1" -- police helmet
+		-- the picked weapon goes in the inventory, the sledgehammer in hand
+		local list = MODE.HNS_LEAD_MELEE
+		local choice = list[ply.hnsLeadMelee or 1] or list[1]
+		if not GiveIf(ply, choice.class) then GiveIf(ply, list[1].class) end
+		inHand = GiveIf(ply, "weapon_hg_sledgehammer")
+		GiveIf(ply, "offpv_tablet")
+		GiveIf(ply, "weapon_hg_rgd_tpik")
+		GiveIf(ply, "weapon_hg_smokenade_tpik")
+		GiveIf(ply, "weapon_medkit_sh")
+	else
+		local choice = MODE.HNS_MELEE[ply.hnsMelee or 1] or MODE.HNS_MELEE[1]
+		inHand = GiveIf(ply, choice.class) or GiveIf(ply, MODE.HNS_MELEE[1].class)
 	end
+	for _, class in ipairs(SEEKER_MEDS) do GiveIf(ply, class) end
+
+	-- the lead seeker never gets the gas mask: ballistic mask + police helmet + plate vest
+	local armor = ply.hnsLead and { "mask1", "helmet1" } or { MASKS[math.random(#MASKS)] }
 	hg.AddArmor(ply, armor)
 	if ply.SyncArmor then ply:SyncArmor() end
-
-	if IsValid(melee) then ply:SelectWeapon(melee:GetClass()) end
+	if ply.hnsLead then
+		local ok, err = pcall(WearVest, ply)
+		if not ok then ErrorNoHalt("[hideandseek] plate vest failed: " .. tostring(err) .. "\n") end
+	end
 
 	local inv = ply:GetNetVar("Inventory") or {}
 	inv["Weapons"] = inv["Weapons"] or {}
@@ -208,6 +397,15 @@ local function GiveSeekerKit(ply)
 	local p = ply
 	timer.Simple(0.2, function() if IsValid(p) then p.noSound = false end end)
 
+	if IsValid(inHand) then
+		ply:SelectWeapon(inHand:GetClass())
+		-- some weapons pick themselves on equip: make sure the right one is out
+		local cls = inHand:GetClass()
+		timer.Simple(0.3, function() if IsValid(p) and p:Alive() and p:HasWeapon(cls) then p:SelectWeapon(cls) end end)
+	end
+
+	DressLater(ply, MODE.HNS_COL_SEEKER)
+
 	if ply.hnsLead then
 		zb.GiveRole(ply, "Lead Seeker", Color(200, 30, 30))
 	else
@@ -217,9 +415,14 @@ end
 
 function MODE:ReleaseSeekers()
 	if not MODE.HNSActive() then return end
+	timer.Remove("HNS_ReleaseSeekers")
+	MODE.HNSReleasedFlag = true
+	MODE.HNSReleaseAt = math.min(MODE.HNSReleaseAt or CurTime(), CurTime())
+	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 
 	for _, ply in ipairs(Seekers()) do
 		if ply:Alive() then ply:KillSilent() end
+		ply.chosenSpectEntity = nil
 		ply:Spawn()
 		if ply.GetRandomSpawn then ply:GetRandomSpawn() end
 		local ok, err = pcall(GiveSeekerKit, ply)
@@ -228,6 +431,30 @@ function MODE:ReleaseSeekers()
 
 	net.Start("hns_released")
 	net.Broadcast()
+
+	MODE:SchedulePing(MODE.HNS_PING_EVERY)
+end
+
+-- the next ping is a networked time, so kills can pull it closer
+function MODE:SchedulePing(sec)
+	MODE.HNSNextPing = CurTime() + sec
+	SetGlobalFloat("hns_next_ping", MODE.HNSNextPing)
+	-- its own clock, so nothing else in the round can stop the pings
+	timer.Create("HNS_PingClock", 0.25, 0, function()
+		if not MODE.HNSActive() or not MODE.HNSNextPing then timer.Remove("HNS_PingClock") return end
+		if not Released() or CurTime() < MODE.HNSNextPing then return end
+		MODE.HNSNextPing = CurTime() + MODE.HNS_PING_EVERY
+		SetGlobalFloat("hns_next_ping", MODE.HNSNextPing)
+		local ok, err = pcall(MODE.Ping, MODE)
+		if not ok then ErrorNoHalt("[hideandseek] ping failed: " .. tostring(err) .. "\n") end
+	end)
+end
+
+-- an execution takes 10 s off the wait, any other kill of a hider by a seeker 5 s
+function MODE:CutPing(sec)
+	if not MODE.HNSNextPing then return end
+	MODE.HNSNextPing = math.max(CurTime() + 1, MODE.HNSNextPing - sec)
+	SetGlobalFloat("hns_next_ping", MODE.HNSNextPing)
 end
 
 function MODE:CheckAlivePlayers()
@@ -239,20 +466,43 @@ function MODE:ShouldRoundEnd()
 	local seekers, hiders = Seekers(), Hiders()
 	if #seekers == 0 or #hiders == 0 then return true end -- someone left
 	if CountAlive(hiders) == 0 then return true end
-	if Released() and CountAlive(seekers) == 0 then return true end
+	if CountAlive(seekers) == 0 then
+		-- every seeker dead after the release: the hiders win. The time check
+		-- is a backstop, so a lost release state can never hold the round open.
+		local late = MODE.HNSRoundStartAt and CurTime() > MODE.HNSRoundStartAt + hidetime:GetInt() + 5
+		if Released() or late then
+			print("[hideandseek] every seeker is dead: round over")
+			return true
+		end
+	end
 end
 
 function MODE:EndRound()
 	local seekers, hiders = Seekers(), Hiders()
 	local hidersAlive = CountAlive(hiders)
-	local seekersAlive = Released() and CountAlive(seekers) or #seekers
+	local released = Released()
+	local seekersAlive = released and CountAlive(seekers) or #seekers
 
 	-- hiders win when any of them is still alive (time ran out or the seekers died)
 	local winner = hidersAlive > 0 and 1 or (seekersAlive > 0 and 0 or 3)
 	Reset()
+	timer.Remove("HNS_Tick")
+
+	-- who was who, for the round end (the flags are cleared below)
+	local roster = {}
+	for _, ply in ipairs(seekers) do roster[#roster + 1] = { ply = ply, seeker = true, lead = ply.hnsLead == true, alive = (not released) or ply:Alive() } end
+	for _, ply in ipairs(hiders) do roster[#roster + 1] = { ply = ply, seeker = false, lead = false, alive = ply:Alive() } end
 
 	net.Start("hns_end")
 		net.WriteUInt(winner, 2)
+		net.WriteUInt(math.min(#roster, 255), 8)
+		for i = 1, math.min(#roster, 255) do
+			local r = roster[i]
+			net.WriteEntity(r.ply)
+			net.WriteBool(r.seeker)
+			net.WriteBool(r.lead)
+			net.WriteBool(r.alive)
+		end
 	net.Broadcast()
 
 	for _, ply in player.Iterator() do
@@ -262,11 +512,167 @@ function MODE:EndRound()
 			ply:GiveExp(math.random(15, 30))
 			ply:GiveSkill(math.Rand(0.1, 0.15))
 		end
-		ply.hnsSeeker, ply.hnsLead = false, false
+		ply.hnsSeeker, ply.hnsLead, ply.chosenSpectEntity = false, false, nil
 	end
 end
 
 hook.Add("ZB_PreRoundStart", "HNS_Reset", Reset)
+
+-- ============================================================================
+-- Ticker: waiting seekers' cameras stay on themselves; pursuits end when the
+-- seeker loses the hider (out of sight / far away for a while, or dead)
+-- ============================================================================
+
+local PURSUIT_LOSE = 9    -- seconds out of sight to get away
+local PURSUIT_NEAR = 900  -- within this and in sight = still chased
+
+local function CharPos(ply)
+	local c = hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) or ply
+	if not IsValid(c) then c = ply end
+	return c:WorldSpaceCenter()
+end
+
+local function CanSee(seeker, hider)
+	local from, to = seeker:EyePos(), CharPos(hider)
+	if from:DistToSqr(to) > PURSUIT_NEAR * PURSUIT_NEAR then return false end
+	local tr = util.TraceLine({ start = from, endpos = to, mask = MASK_VISIBLE, filter = { seeker, hider } })
+	return not tr.Hit
+end
+
+function MODE:Tick()
+	local round = CurrentRound and CurrentRound()
+	if not round or round.name ~= "hideandseek" then timer.Remove("HNS_Tick") return end
+
+	-- watchdog: the hiding time is over but the seekers were never let out
+	-- (release timer lost): let them out now instead of leaving them stuck
+	if MODE.HNSActive() and not MODE.HNSReleasedFlag and not timer.Exists("HNS_ReleaseSeekers")
+		and MODE.HNSRoundStartAt and CurTime() > MODE.HNSRoundStartAt + hidetime:GetInt() + 3 then
+		print("[hideandseek] release timer missing: releasing the seekers now")
+		MODE:ReleaseSeekers()
+	end
+
+	for _, ply in player.Iterator() do
+		if ply.hnsSeeker and not ply:Alive() and not Released() then
+			ply.chosenSpectEntity = ply
+			ply.viewmode = 1 -- no free-roam camera while waiting
+		end
+		if ply.hnsPursuer then
+			local s = ply.hnsPursuer
+			if not ply:Alive() then
+				ply.hnsPursuer, ply.hnsPursuitSeen = nil, nil
+			elseif not IsValid(s) or not s:Alive() then
+				EndPursuit(ply, true)
+			else
+				if CanSee(s, ply) then ply.hnsPursuitSeen = CurTime() end
+				if CurTime() - (ply.hnsPursuitSeen or 0) > PURSUIT_LOSE then EndPursuit(ply, true) end
+			end
+		end
+	end
+end
+
+-- a seeker hurting a hider starts the chase music for that hider
+hook.Add("EntityTakeDamage", "HNS_Pursuit", function(ent, dmg)
+	if not MODE.HNSActive() then return end
+	local victim = OwnerOf(ent)
+	if not IsValid(victim) or not victim:IsPlayer() or victim.hnsSeeker or victim:Team() ~= 1 or not victim:Alive() then return end
+	local attacker = OwnerOf(dmg:GetAttacker())
+	if not IsValid(attacker) or not attacker:IsPlayer() or not attacker.hnsSeeker then return end
+	local fresh = not victim.hnsPursuer
+	victim.hnsPursuer = attacker
+	victim.hnsPursuitSeen = CurTime()
+	if fresh then
+		net.Start("hns_pursuit")
+			net.WriteBool(true)
+		net.Send(victim)
+	end
+end)
+
+-- ============================================================================
+-- Ping: every 45 s the seekers see where every hider is for 5 s
+-- ============================================================================
+
+function MODE:Ping()
+	if not MODE.HNSActive() or not Released() then return end
+	local list = {}
+	for _, ply in ipairs(Hiders()) do
+		if ply:Alive() then list[#list + 1] = ply end
+	end
+	local seekers = Seekers()
+	print(string.format("[hideandseek] ping: %d hider(s) shown to %d seeker(s), next in %ds", #list, #seekers, math.Round((MODE.HNSNextPing or CurTime()) - CurTime())))
+	if #list == 0 then return end
+	MODE.HNSPingUntil = CurTime() + MODE.HNS_PING_LEN
+
+	net.Start("hns_ping")
+		net.WriteFloat(MODE.HNS_PING_LEN)
+		net.WriteUInt(math.min(#list, 255), 8)
+		for i = 1, math.min(#list, 255) do
+			net.WriteEntity(list[i])
+			net.WriteVector(CharPos(list[i]))
+		end
+	net.Send(seekers)
+
+	net.Start("hns_ping")
+		net.WriteFloat(MODE.HNS_PING_LEN)
+		net.WriteUInt(0, 8)
+	net.Send(list)
+end
+
+-- while a ping is up the seekers' clients get the hiders (for the outline)
+hook.Add("SetupPlayerVisibility", "HNS_PingPVS", function(ply)
+	if not ply.hnsSeeker then return end
+	-- from a second before the ping until it ends, so the hiders are already
+	-- networked (not dormant) when the outline comes up
+	local soon = MODE.HNSNextPing and CurTime() >= MODE.HNSNextPing - 1.5
+	local up = MODE.HNSPingUntil and CurTime() <= MODE.HNSPingUntil
+	if not soon and not up then return end
+	for _, h in ipairs(Hiders()) do
+		if h:Alive() then AddOriginToPVS(CharPos(h)) end
+	end
+end)
+
+-- ============================================================================
+-- Death popups: a hider found (and by whom), a seeker down
+-- ============================================================================
+
+local function KillerOf(victim, attacker)
+	local who = OwnerOf(attacker)
+	if IsValid(who) and who:IsPlayer() and who ~= victim then return who end
+	local harm = zb.HarmDone and zb.HarmDone[victim]
+	local most, best = 0, nil
+	for p, amt in pairs(harm or {}) do
+		if IsValid(p) and p:IsPlayer() and p ~= victim and amt > most then most, best = amt, p end
+	end
+	return best
+end
+
+local function OnDeath(victim, inflictor, attacker)
+	if not IsValid(victim) or not victim:IsPlayer() or victim.hnsAnnounced then return end
+	if not MODE.HNSActive() then return end
+	local seeker = victim.hnsSeeker
+	if seeker and not Released() then return end
+	if not seeker and victim:Team() ~= 1 then return end
+	victim.hnsAnnounced = true
+	EndPursuit(victim, false)
+
+	-- after the guilt / harm bookkeeping of the kill has landed
+	timer.Simple(0.15, function()
+		if not IsValid(victim) then return end
+		local killer = KillerOf(victim, attacker)
+		if not seeker and IsValid(killer) and killer.hnsSeeker and Released() then
+			local exec = victim.hnsExecBy == killer and CurTime() - (victim.hnsExecAt or 0) < 20
+			MODE:CutPing(exec and 10 or 5)
+		end
+		victim.hnsExecBy, victim.hnsExecAt = nil, nil
+		net.Start("hns_popup")
+			net.WriteUInt(seeker and POPUP_SEEKER or POPUP_HIDER, 2)
+			net.WriteString(NameOf(victim))
+			net.WriteString(IsValid(killer) and NameOf(killer) or "")
+		net.Broadcast()
+	end)
+end
+hook.Add("PlayerDeath", "HNS_DeathPopup", OnDeath)
+hook.Add("Player_Death", "HNS_DeathPopup", function(ply) OnDeath(ply) end)
+hook.Add("PlayerSpawn", "HNS_DeathPopupReset", function(ply) ply.hnsAnnounced = nil end)
 
 -- ============================================================================
 -- Seeker melee choice (waiting screen)
@@ -274,21 +680,19 @@ hook.Add("ZB_PreRoundStart", "HNS_Reset", Reset)
 
 net.Receive("hns_melee", function(_, ply)
 	local idx = net.ReadUInt(2)
+	local lead = net.ReadBool()
 	if (ply.hnsMeleeNext or 0) > CurTime() then return end
 	ply.hnsMeleeNext = CurTime() + 0.2
-	if not MODE.HNS_MELEE[idx] then return end
-	ply.hnsMelee = idx
+	if lead then
+		if MODE.HNS_LEAD_MELEE[idx] then ply.hnsLeadMelee = idx end
+	elseif MODE.HNS_MELEE[idx] then
+		ply.hnsMelee = idx
+	end
 end)
 
 -- ============================================================================
 -- Executions: seekers, ALT + E on a hider (Manhunt executions)
 -- ============================================================================
-
-local function OwnerOf(ent)
-	if not IsValid(ent) then return end
-	if ent:IsPlayer() then return ent end
-	return hg.RagdollOwner and hg.RagdollOwner(ent) or nil
-end
 
 hook.Add("MH_CanExecute", "HNS_SeekerExecutions", function(ply, target)
 	if not MODE.HNSActive() then return end
@@ -300,15 +704,29 @@ hook.Add("MH_CanExecute", "HNS_SeekerExecutions", function(ply, target)
 end)
 
 hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
+	-- the server tells each seeker who they could execute right now; the
+	-- client draws the prompt on that, so prompt and ALT + E always agree
+	if (ply.hnsExecScan or 0) < CurTime() then
+		ply.hnsExecScan = CurTime() + 0.1
+		local tgt = NULL
+		if ply.hnsSeeker and ply:Alive() and MODE.HNSActive() and Released() then
+			local v = MODE.HNSExecTarget(ply, 130)
+			if IsValid(v) and v ~= ply and not v.hnsSeeker then tgt = v end
+		end
+		if ply:GetNWEntity("hns_exec") ~= tgt then ply:SetNWEntity("hns_exec", tgt) end
+	end
+
 	if not ply.hnsSeeker or not ply:Alive() then return end
 	if not (ply:KeyDown(IN_WALK) and ply:KeyPressed(IN_USE)) then return end
 	if not MODE.HNSActive() or not MH or not MH.TryKill then return end
 	if (ply.hnsExecNext or 0) > CurTime() then return end
+	if ply:GetNWFloat("MH_Kill", 0) > CurTime() then return end
 	ply.hnsExecNext = CurTime() + 0.5
 
-	local tr = ply:GetEyeTrace()
-	local victim = OwnerOf(tr.Entity)
+	local victim = MODE.HNSExecTarget(ply, 130)
 	if not IsValid(victim) or victim == ply or victim.hnsSeeker then return end
+	-- remembered so the kill counts as an execution (-10 s off the next ping)
+	victim.hnsExecBy, victim.hnsExecAt = ply, CurTime()
 	MH.TryKill(ply, nil, victim)
 end)
 
@@ -327,11 +745,44 @@ concommand.Add("hns_release_now", function(ply)
 	MODE:ReleaseSeekers()
 end)
 
+-- way out of a stuck round: end it now (the normal round end runs)
+concommand.Add("hns_end_now", function(ply)
+	if not Admin(ply) then return end
+	if not MODE.HNSActive() then print("[hideandseek] no Hide and Seek round running") return end
+	print("[hideandseek] round ended by " .. (IsValid(ply) and ply:Nick() or "console"))
+	zb:EndRound()
+end)
+
+concommand.Add("hns_ping_now", function(ply)
+	if not Admin(ply) then return end
+	if not MODE.HNSActive() then print("[hideandseek] no Hide and Seek round running") return end
+	MODE:SchedulePing(MODE.HNS_PING_EVERY)
+	MODE:Ping()
+end)
+
+-- hns_pursuit_test [0/1]: start / stop the chase music on yourself
+concommand.Add("hns_pursuit_test", function(ply, _, args)
+	if not IsValid(ply) or not ply:IsAdmin() then return end
+	net.Start("hns_pursuit")
+		net.WriteBool(args[1] ~= "0")
+	net.Send(ply)
+end)
+
+-- hns_popup_test: both death popups
+concommand.Add("hns_popup_test", function(ply)
+	if not Admin(ply) then return end
+	local n = IsValid(ply) and NameOf(ply) or "Somebody"
+	net.Start("hns_popup") net.WriteUInt(POPUP_HIDER, 2) net.WriteString(n) net.WriteString("The Lead Seeker") net.Broadcast()
+	timer.Simple(1.5, function()
+		net.Start("hns_popup") net.WriteUInt(POPUP_SEEKER, 2) net.WriteString(n) net.WriteString("") net.Broadcast()
+	end)
+end)
+
 concommand.Add("hns_status", function(ply)
 	if not Admin(ply) then return end
 	local out = IsValid(ply) and function(s) ply:PrintMessage(HUD_PRINTCONSOLE, s) end or print
-	out(("[hideandseek] active %s, released %s"):format(tostring(MODE.HNSActive()), tostring(Released())))
+	out(("[hideandseek] active %s, released %s, ping until %s"):format(tostring(MODE.HNSActive()), tostring(Released()), tostring(MODE.HNSPingUntil)))
 	for _, p in player.Iterator() do
-		out(("  %s: %s%s, alive %s, melee %s"):format(p:Name(), p.hnsSeeker and "seeker" or "hider", p.hnsLead and " (lead)" or "", tostring(p:Alive()), tostring(p.hnsMelee or 1)))
+		out(("  %s: %s%s, alive %s, melee %s, lead melee %s, chased by %s"):format(p:Name(), p.hnsSeeker and "seeker" or "hider", p.hnsLead and " (lead)" or "", tostring(p:Alive()), tostring(p.hnsMelee or 1), tostring(p.hnsLeadMelee or 1), IsValid(p.hnsPursuer) and p.hnsPursuer:Name() or "-"))
 	end
 end)

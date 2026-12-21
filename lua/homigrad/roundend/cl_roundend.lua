@@ -972,7 +972,7 @@ local function DrawFront(card, w, h, now)
 
 	-- caption along the bottom, like writing on the back of a print
 	if s and ty < h - pad * 1.7 then
-		local role = s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander")
+		local role = s.roleName or (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander"))
 		draw.SimpleText(role, F.nick, px, h - pad * 0.7, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		if RE.duration then
 			local sec = math.max(0, math.floor(RE.duration))
@@ -1220,7 +1220,7 @@ local function DrawFrontCard(card, w, h, now)
 	local F = L and { name = "FracRE_L_Name", nick = "FracRE_L_Nick", tag = "FracRE_L_Tag", label = "FracRE_L_Label", num = "FracRE_L_CardNum" }
 		or { name = "FracRE_M_Name", nick = "FracRE_M_Nick", tag = "FracRE_M_Tag", label = "FracRE_M_Label", num = "FracRE_M_CardNum" }
 	local r = math.max(4, w * 0.055)
-	local traitor = s and s.traitor
+	local traitor = s and (s.traitor or s.roleRed)
 	local accent = traitor and Color(150, 28, 28) or Color(235, 235, 235)
 
 	-- body: white edge, black face, a fine inner rule
@@ -1248,7 +1248,7 @@ local function DrawFrontCard(card, w, h, now)
 	draw.NoTexture()
 	surface.SetDrawColor(accent.r, accent.g, accent.b, 255)
 	surface.DrawPoly({ { x = dx, y = dy - dia }, { x = dx + dia, y = dy }, { x = dx, y = dy + dia }, { x = dx - dia, y = dy } })
-	local role = s and (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander")) or ""
+	local role = s and (s.roleName or (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander"))) or ""
 	draw.SimpleText(string.sub(role, 1, 1), F.label, dx, dy, traitor and Color(240, 240, 240) or Color(14, 14, 15), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	draw.SimpleText(Fit(s and s.name or NameOf(ply), F.name, iw - dia * 3), F.name, pad, hy, Color(242, 242, 242), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
@@ -1454,7 +1454,7 @@ local function DrawPhoto(card, w, h)
 	end
 
 	-- role tag on the photo
-	local role = s and (s.traitor and "TRAITOR" or (s.gunner and "HERO" or nil))
+	local role = s and (s.roleName and string.upper(s.roleName) or (s.traitor and "TRAITOR" or (s.gunner and "HERO" or nil)))
 	if (card.mvp or (RE.mvp and s == RE.mvp)) then role = role and (role .. "  /  MVP") or "MVP" end
 	if role then
 		surface.SetFont("FracRE_L_Tag")
@@ -1534,7 +1534,7 @@ local function DrawPhoto(card, w, h)
 		if not BoardMode() then Stamp(txt, "FracRE_L_Stamp", px + pw - sw2 * 0.5, py + pw - sh2 * 0.6, -8 + (card.slot % 5) - 2, col) end
 
 		-- written along the bottom, like the back of a print
-		local roleTxt = s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander")
+		local roleTxt = s.roleName or (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander"))
 		draw.SimpleText(roleTxt, "FracRE_L_Nick", pad, h - pad * 0.6, INK_SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		if RE.duration then
 			local sec = math.max(0, math.floor(RE.duration))
@@ -1822,6 +1822,9 @@ end
 
 function hg.OpenRoundEndScreen(traitors, gunners)
 	if RTVUp() then return end
+	-- fractured: Hide and Seek's red "THE SEEKERS WIN" banner turns into its
+	-- own round end (cl_roundend_hns.lua); the banner opens it when it hands off
+	if hg.HNSRoundEndWanted and hg.HNSRoundEndWanted() and hg.HNSBannerPending and hg.HNSBannerPending() then return end
 	if reTransition and not reTransition.opened then
 		reTransition.traitors, reTransition.gunners = traitors, gunners
 		return
@@ -1832,6 +1835,7 @@ end
 
 OpenRoundEndNow = function(traitors, gunners)
 	if RTVUp() then reTransition = nil return end
+	if hg.HNSRoundEndWanted and hg.HNSRoundEndWanted() and hg.OpenHNSRoundEnd then return hg.OpenHNSRoundEnd() end
 	traitors = traitors or {}
 	if IsValid(hg.FracRoundEndPanel) then hg.FracRoundEndPanel:Remove() end
 
@@ -2574,13 +2578,22 @@ OpenRoundEndNow = function(traitors, gunners)
 	return pnl
 end
 
+-- the card toolkit, for mode-specific round ends (cl_roundend_hns.lua)
+hg.FracRE = {
+	RE = RE, SND = SND, U = U, Ease = Ease, EaseBack = EaseBack, Fit = Fit, NameOf = NameOf,
+	Fresh = Fresh, StatsOf = StatsOf, NewCard = NewCard, DrawCard = DrawCard, DrawCardRaw = DrawCardRaw,
+	DrawFrontStyled = DrawFrontStyled, DrawPhoto = DrawPhoto, HoverSpring = HoverSpring,
+	QueueAvatar = QueueAvatar, QueuePortrait = QueuePortrait, QueueFull = QueueFull,
+	ForgetAvatars = ForgetAvatars, CloseScreen = CloseScreen, Duration = Duration, ScreenCracks = ScreenCracks,
+}
+
 -- a new round always clears it, and forgets last round's stats
 hook.Add("Think", "FracRoundEnd_Cleanup", function()
 	if zb and zb.ROUND_STATE == 1 and RE.list then
 		RE.list, RE.byPly, RE.mvp, RE.endTime = nil, nil, nil, nil
 	end
 	local pnl = hg.FracRoundEndPanel
-	if not IsValid(pnl) or pnl.Closing then return end
+	if not IsValid(pnl) or pnl.Closing or pnl.noAutoClose then return end
 	if zb and zb.ROUND_STATE == 1 and RealTime() - (pnl.OpenTime or 0) > 3 then CloseScreen(pnl) end
 end)
 
