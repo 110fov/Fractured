@@ -57,6 +57,66 @@ local function Formation(center, yaw, count)
 	return slots, ahead, rows
 end
 
+-- the spawns placed for this side with the point editor, shuffled: {pos, ang}
+-- lead: the lead seeker's own points
+local function EditorPoints(kind, lead)
+	local group = kind ~= MODE.HNS_CINE_SEEKER and "HNS_HIDERS" or lead and "HNS_LEAD_SEEKER" or "HNS_SEEKERS"
+	local points = zb.GetMapPoints(group)
+	local list = {}
+	for _, p in ipairs(points or {}) do
+		if istable(p) and isvector(p.pos) then list[#list + 1] = p end
+	end
+	table.Shuffle(list)
+	return list
+end
+
+-- on a placed point the group faces the way the point does, as long as they fit
+-- like that. The first point with room for everybody is taken, so with several
+-- points it is a different one each round.
+local function FindPlacedSpot(points, count)
+	local best
+	for _, p in ipairs(points) do
+		local base = isangle(p.ang) and p.ang.y or 0
+		for k = 0, 7 do
+			local yaw = math.NormalizeAngle(base + k * 45)
+			local slots, ahead, rows = Formation(p.pos, yaw, count)
+			if #slots > 0 and (not best or #slots > #best.slots) then
+				best = { slots = slots, ahead = ahead, yaw = yaw, rows = rows }
+			end
+			if best and #best.slots >= count then return best end
+		end
+	end
+	return best
+end
+
+-- put one player on a spawn of their side, next to whoever already stands there
+function MODE.HNSPlace(ply, kind)
+	local points = EditorPoints(kind, ply.hnsLead)
+	if #points == 0 and ply.hnsLead then points = EditorPoints(kind) end
+	if #points == 0 then
+		if ply.GetRandomSpawn then ply:GetRandomSpawn() end
+		return
+	end
+
+	for _, p in ipairs(points) do
+		local yaw = isangle(p.ang) and p.ang.y or 0
+		for _, slot in ipairs((Formation(p.pos, yaw, 24))) do
+			local free = true
+			for _, other in player.Iterator() do
+				if other ~= ply and other:Alive() and other:GetPos():DistToSqr(slot) < 40 * 40 then free = false break end
+			end
+			if free then
+				ply:SetPos(slot)
+				ply:SetEyeAngles(Angle(0, yaw, 0))
+				return
+			end
+		end
+	end
+
+	-- every point is full or too tight: on the point itself all the same
+	ply:SetPos(points[1].pos + Vector(0, 0, 1))
+end
+
 -- the best of a few spawns and eight directions
 local function FindPlace(spots, count)
 	local best
@@ -96,14 +156,28 @@ end
 function MODE:StageCine(kind, players)
 	if not MODE.HNSCineCvar:GetBool() or #players == 0 then return 0 end
 	local K = MODE.HNS_CINE[kind]
-	local place = FindPlace(Spots(), #players)
+	-- the lead seeker (first in the list) has a spot of their own on this map:
+	-- they get their own camera, the others form up without them
+	local solo = kind == MODE.HNS_CINE_SEEKER and FindPlacedSpot(EditorPoints(kind, true), 1) or nil
+	local skip = solo and 1 or 0
+	local count = #players - skip
+
+	local points = EditorPoints(kind)
+	local place
+	if count > 0 then
+		if #points > 0 then place = FindPlacedSpot(points, count) else place = FindPlace(Spots(), count) end
+	end
 	local now = CurTime()
-	local leader = players[1]
+	local leader = players[1 + skip]
 
 	for i, ply in ipairs(players) do
-		local slot = place and place.slots[i]
+		local slot = place and place.slots[i - skip]
 		local yaw, ahead, rows, focus, lead = 0, 0, 0, nil, leader
-		if slot then
+		if solo and i == 1 then
+			yaw, ahead, rows = solo.yaw, solo.ahead, solo.rows
+			focus, lead = solo.slots[1], ply
+			ply:SetPos(focus)
+		elseif slot then
 			yaw, ahead, rows = place.yaw, place.ahead, place.rows
 			ply:SetPos(slot)
 			focus = place.slots[1]

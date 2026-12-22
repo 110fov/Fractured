@@ -42,6 +42,24 @@ MODE.HNS_PING_LEN = 5
 MODE.HNS_COL_HIDER = Color(35, 75, 190)
 MODE.HNS_COL_SEEKER = Color(185, 25, 25)
 
+-- spawns placed with the point editor tool (or !pointnew <name>). Without any
+-- on the map, that side uses the usual random spawns.
+zb = zb or {}
+zb.Points = zb.Points or {}
+
+zb.Points.HNS_HIDERS = zb.Points.HNS_HIDERS or {}
+zb.Points.HNS_HIDERS.Color = MODE.HNS_COL_HIDER
+zb.Points.HNS_HIDERS.Name = "HNS_HIDERS"
+
+zb.Points.HNS_SEEKERS = zb.Points.HNS_SEEKERS or {}
+zb.Points.HNS_SEEKERS.Color = MODE.HNS_COL_SEEKER
+zb.Points.HNS_SEEKERS.Name = "HNS_SEEKERS"
+
+-- the lead seeker alone; without one they stand in front of the other seekers
+zb.Points.HNS_LEAD_SEEKER = zb.Points.HNS_LEAD_SEEKER or {}
+zb.Points.HNS_LEAD_SEEKER.Color = Color(255, 140, 0)
+zb.Points.HNS_LEAD_SEEKER.Name = "HNS_LEAD_SEEKER"
+
 -- true while a Hide and Seek round is running (both realms)
 function MODE.HNSActive()
 	local round = CurrentRound and CurrentRound()

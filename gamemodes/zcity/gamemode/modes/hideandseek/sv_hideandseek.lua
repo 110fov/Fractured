@@ -171,7 +171,7 @@ local function DressLater(ply, col)
 end
 
 local function SetupHider(ply)
-	if ply.GetRandomSpawn then ply:GetRandomSpawn() end
+	MODE.HNSPlace(ply, MODE.HNS_CINE_HIDER)
 	ply:SetSuppressPickupNotices(true)
 	if not ply:HasWeapon("weapon_hands_sh") then ply:Give("weapon_hands_sh") end
 	ply:SetSuppressPickupNotices(false)
@@ -469,7 +469,7 @@ function MODE:ReleaseSeekers()
 		if ply:Alive() then ply:KillSilent() end
 		ply.chosenSpectEntity = nil
 		ply:Spawn()
-		if ply.GetRandomSpawn then ply:GetRandomSpawn() end
+		MODE.HNSPlace(ply, MODE.HNS_CINE_SEEKER)
 		local ok, err = pcall(GiveSeekerKit, ply)
 		if not ok then ErrorNoHalt("[hideandseek] seeker kit failed: " .. tostring(err) .. "\n") end
 	end
