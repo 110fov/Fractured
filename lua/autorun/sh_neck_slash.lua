@@ -430,10 +430,20 @@ if CLIENT then
     -- The mist belongs to the limb it came from. Every cloud tracks one point on
     -- the head / neck bone (player, fake ragdoll, death ragdoll), and that point
     -- is followed with a lag, so the mist trails the limb instead of being glued
-    -- to it. As a particle ages it lets go of the limb and the wind takes it.
+    -- to it. After MIST_HOLD seconds the whole cloud lets go at once and stays
+    -- where it is: only from then on may it thin out and drift with the wind.
     -- The tracking runs from the particles' own think, once per frame per cloud:
     -- no hook, no list, nothing left over when the last particle is gone.
     local MIST_BREAK_DIST = 96 -- a bigger jump than this is a teleport, not motion
+    NX.MIST_HOLD = 0.5         -- seconds the mist stays with the limb
+    NX.MIST_COAST = 60         -- fastest it may still be gliding when it lets go
+
+    -- let go of the limb for good, keeping a little of its motion for a moment
+    function NX.MistRelease(c, now)
+        c.free, c.freeAt, c.owner, c.body = true, now, nil, nil
+        local speed = c.vel:Length()
+        if speed > NX.MIST_COAST then c.vel = c.vel * (NX.MIST_COAST / speed) end
+    end
 
     -- the body that shows this owner's limb right now, nil while there is none
     function NX.MistBody(owner)
@@ -467,6 +477,8 @@ if CLIENT then
         local dt = math.min(now - c.last, 0.1)
         if dt <= 0 then return end
         c.last = now
+        if c.free then return end
+        if now >= c.release then NX.MistRelease(c, now) return end
         if not c.owner then return end
 
         -- a corpse stays the anchor after its owner respawns; a body that is
@@ -476,63 +488,81 @@ if CLIENT then
         if pos then
             local at = LocalToWorld(c.lpos, angle_zero, pos, ang)
             if at:DistToSqr(c.anchor) > MIST_BREAK_DIST * MIST_BREAK_DIST then
-                c.owner = nil
+                NX.MistRelease(c, now)
                 return
             end
             c.anchor = at
         elseif not IsValid(c.owner) and not IsValid(c.body) then
-            c.owner = nil
+            NX.MistRelease(c, now)
             return
         end
-        c.smooth = c.smooth + (c.anchor - c.smooth) * (1 - math.exp(-9 * dt))
+        local move = (c.anchor - c.smooth) * (1 - math.exp(-14 * dt))
+        c.smooth = c.smooth + move
+        c.vel = move / dt
     end
 
-    -- Three layers: a quick dense burst along the spray, a body that swells and
-    -- drifts, and a faint haze that lingers and rises. Each particle runs its
-    -- own fade curve (holds, then thins out smoothly) and darkens as it thins,
-    -- instead of the engine's straight-line alpha fade.
+    -- Four layers: fine droplets that streak out and fall, a quick dense burst
+    -- along the spray, a body that swells, and a faint haze that lingers. Each
+    -- puff runs its own curve: it blooms in, holds while the cloud is attached,
+    -- then spreads, gets torn apart by the air and thins out smoothly, instead
+    -- of the engine's straight-line alpha fade.
     local function MistThink(p, d)
-        local life = p:GetLifeTime() / math.max(p:GetDieTime(), 0.01)
+        local age = p:GetLifeTime()
+        local life = age / math.max(p:GetDieTime(), 0.01)
         if life >= 1 then return end
 
         local c, now = d.cloud, CurTime()
         NX.MistTrack(c)
         local dt = math.min(now - d.last, 0.1)
         d.last = now
-        -- holds on to the limb at first, has let go completely at 80% of its life
-        local hold = 1 - Smooth((life - 0.3) / 0.5)
-        local wind = Smooth((life - 0.2) / 0.6)
-        local step = (c.smooth - d.seen) * hold + c.wind * (wind * d.windMul * dt)
+        local step
+        if c.free then
+            -- on its own: a breath of leftover motion, then the wind picks it up
+            local since = now - c.freeAt
+            local wind = Smooth(since / 1.3)
+            local gust = 1 + 0.3 * math.sin(now * 1.7 + c.phase)
+            step = c.vel * (math.exp(-8 * since) * dt)
+                + c.wind * (wind * d.windMul * gust * dt)
+                -- each puff wanders its own way, so the cloud tears into wisps
+                + d.out * (wind * dt)
+                + c.side * (math.sin(now * 2.2 + d.phase) * 6 * wind * dt)
+            step.z = step.z + math.sin(now * 1.6 + d.phase * 2) * 2.5 * wind * dt
+        else
+            step = c.smooth - d.seen
+        end
         d.seen = c.smooth
-        -- a slow curl so the cloud shears apart instead of sliding as one sheet
-        step = step + c.side * (math.sin(now * 2.2 + d.phase) * 5 * wind * dt)
         p:SetPos(p:GetPos() + step)
 
-        -- alpha: hold briefly, then ease out (smoothstep from hold..1)
-        local f = Smooth((life - d.hold) / (1 - d.hold))
-        p:SetStartAlpha(d.a * (1 - f))
-        p:SetEndAlpha(d.a * (1 - f))
         -- size: fast swell early, slow spread later (ease-out cubic)
         local s = 1 - (1 - life) ^ 3
         local sz = d.s0 + (d.s1 - d.s0) * s
         p:SetStartSize(sz)
         p:SetEndSize(sz)
+        -- alpha: blooms in over a few frames, holds, then eases out
+        local f = Smooth((life - d.hold) / (1 - d.hold))
+        local a = d.a * (1 - f) * math.min(age / 0.06, 1)
+        p:SetStartAlpha(a)
+        p:SetEndAlpha(a)
         -- thins from blood red towards a dark rust as it spreads
         local k = 1 - 0.45 * f
         p:SetColor(d.r * k, d.g * k + 4 * f, d.b * k + 3 * f)
         p:SetNextThink(now)
     end
 
-    local function MistParticle(em, cloud, pos, vel, die, alpha, s0, s1, hold, grav, drag, rollDelta)
+    local function MistParticle(em, cloud, pos, vel, die, alpha, s0, s1, hold, grav, drag, rollDelta, bright)
         local p = em:Add(mistMats[math.random(#mistMats)], pos)
         if not p then return end
-        local r = math.random(95, 135)
-        local d = { a = alpha, s0 = s0, s1 = s1, hold = hold, r = r, g = math.random(0, 6), b = math.random(0, 6),
+        -- fresh and dense is brighter, the thin outer haze darker
+        local r = math.random(95, 130) * (bright or 1)
+        -- (never starts to fade before the cloud has let go of the limb)
+        local d = { a = alpha, s0 = s0, s1 = s1, hold = math.max(hold, NX.MIST_HOLD / die),
+            r = r, g = math.random(0, 6), b = math.random(0, 6),
             cloud = cloud, seen = cloud.smooth, last = CurTime(),
-            windMul = math.Rand(0.7, 1.3), phase = math.Rand(0, 6.28) }
+            windMul = math.Rand(0.55, 1.35), phase = math.Rand(0, 6.28),
+            out = VectorRand():GetNormalized() * math.Rand(1.5, 5) }
         p:SetVelocity(vel)
         p:SetDieTime(die)
-        p:SetStartAlpha(alpha) p:SetEndAlpha(alpha)
+        p:SetStartAlpha(0) p:SetEndAlpha(0)
         p:SetStartSize(s0) p:SetEndSize(s0)
         p:SetRoll(math.Rand(0, 360))
         p:SetRollDelta(rollDelta)
@@ -556,17 +586,19 @@ if CLIENT then
         return dir * math.Rand(20, 32) + Vector(0, 0, math.Rand(3, 8)), Vector(-dir.y, dir.x, 0)
     end
 
-    local function SpawnNeckMist(pos, dir, size, owner, boneName)
+    -- scale: optional, overrides the overall size of the cloud
+    local function SpawnNeckMist(pos, dir, size, owner, boneName, scale)
         local em = ParticleEmitter(pos, false)
         if not em then return end
         em:SetNearClip(8, 32) -- thins out right in front of the camera
         dir = (isvector(dir) and dir:LengthSqr() > 0.01) and dir:GetNormalized() or Vector(0, 0, 1)
         local n = math.Clamp(math.floor(size), 3, 18)
         -- the small clouds are smaller, not just thinner
-        local sc = math.Clamp(size / 10, 0.45, 1)
+        local sc = scale or math.Clamp(size / 10, 0.45, 1)
 
         local wind, side = NX.MistWind(pos)
-        local cloud = { wind = wind, side = side, anchor = pos, smooth = pos, last = CurTime() }
+        local cloud = { wind = wind * math.max(sc, 0.5), side = side, anchor = pos, smooth = pos, last = CurTime(),
+            release = CurTime() + NX.MIST_HOLD, vel = Vector(0, 0, 0), phase = math.Rand(0, 6.28) }
         local body = NX.MistBody(owner)
         local bpos, bang = NX.MistBone(body, boneName)
         if bpos and bpos:DistToSqr(pos) < MIST_BREAK_DIST * MIST_BREAK_DIST then
@@ -574,32 +606,57 @@ if CLIENT then
             cloud.lpos = WorldToLocal(pos, angle_zero, bpos, bang)
         end
 
-        -- burst: dense, small, shot along the spray and braked hard by the air
-        for _ = 1, n do
-            MistParticle(em, cloud, pos + VectorRand() * 0.6,
-                (dir * math.Rand(18, 46) + VectorRand() * 6) * sc,
-                math.Rand(0.6, 1.0), math.random(95, 135),
-                math.Rand(0.7, 1.6), math.Rand(4, 7) * sc, 0.15,
-                Vector(0, 0, -10), 140, math.Rand(-1.2, 1.2))
+        -- droplets: a few fine specks that streak out of the cloud and fall
+        if NX.mistDrop == nil then
+            local m = Material("effects/blood_drop")
+            NX.mistDrop = m and not m:IsError() and m or false
         end
-        -- body: follows the spray more slowly, swells and starts to drift
-        for _ = 1, math.ceil(n * 0.7) do
-            MistParticle(em, cloud, pos + (dir * math.Rand(1, 4) + VectorRand() * 1.2) * sc,
-                (dir * math.Rand(8, 20) + VectorRand() * 4 + Vector(0, 0, math.Rand(0, 3))) * sc,
-                math.Rand(2.2, 3.4), math.random(55, 80),
-                math.Rand(2, 3.5) * sc, math.Rand(11, 18) * sc, 0.3,
+        if NX.mistDrop then
+            for _ = 1, math.ceil(n * 0.6) do
+                local p = em:Add(NX.mistDrop, pos + VectorRand() * 0.5)
+                if p then
+                    p:SetVelocity((dir * math.Rand(40, 120) + VectorRand() * 28) * math.max(sc, 0.5))
+                    p:SetDieTime(math.Rand(0.35, 0.7))
+                    p:SetStartAlpha(210) p:SetEndAlpha(0)
+                    local sz = math.Rand(0.25, 0.6) * math.max(sc, 0.6)
+                    p:SetStartSize(sz) p:SetEndSize(sz * 0.5)
+                    p:SetStartLength(sz * math.Rand(3, 6)) p:SetEndLength(sz)
+                    p:SetColor(math.random(85, 120), 0, 0)
+                    p:SetGravity(Vector(0, 0, -320)) p:SetAirResistance(60)
+                    p:SetLighting(true) p:SetCollide(false)
+                end
+            end
+        end
+        -- burst: dense, small, shot along the spray and braked hard by the air.
+        -- The puffs leave at different speeds, so it reads as a cone, not a ball
+        for i = 1, n do
+            local far = i / n
+            MistParticle(em, cloud, pos + (dir * far * 2 + VectorRand() * 0.6) * sc,
+                (dir * (14 + 46 * far) + VectorRand() * (4 + 8 * far)) * sc,
+                math.Rand(0.9, 1.35), math.random(100, 140) * (1 - 0.3 * far),
+                math.Rand(0.7, 1.6) * sc, math.Rand(4, 8) * sc, 0.4,
+                Vector(0, 0, -10), 140, math.Rand(-1.2, 1.2), 1.12)
+        end
+        -- body: follows the spray more slowly and swells
+        for _ = 1, math.ceil(n * 0.8) do
+            MistParticle(em, cloud, pos + (dir * math.Rand(1, 5) + VectorRand() * 1.6) * sc,
+                (dir * math.Rand(8, 22) + VectorRand() * 5 + Vector(0, 0, math.Rand(0, 3))) * sc,
+                math.Rand(2.2, 3.6), math.random(45, 72),
+                math.Rand(2, 3.5) * sc, math.Rand(9, 18) * sc, 0.25,
                 Vector(0, 0, -3), 70, math.Rand(-0.5, 0.5))
         end
         -- haze: very faint, large, rises a little and lingers before it's gone
         for _ = 1, math.max(sc < 1 and 1 or 2, math.ceil(n / 3)) do
             MistParticle(em, cloud, pos + (dir * math.Rand(3, 7) + VectorRand() * 2) * sc,
                 (dir * math.Rand(3, 8) + Vector(0, 0, math.Rand(2, 5))) * sc,
-                math.Rand(3.5, 5.0), math.random(22, 34),
-                math.Rand(5, 8) * sc, math.Rand(22, 32) * sc, 0.3,
-                Vector(0, 0, 1.5), 40, math.Rand(-0.25, 0.25))
+                math.Rand(3.5, 5.0), math.random(20, 32),
+                math.Rand(5, 8) * sc, math.Rand(22, 32) * sc, 0.2,
+                Vector(0, 0, 1.5), 40, math.Rand(-0.25, 0.25), 0.85)
         end
         em:Finish()
     end
+    -- also used for the small cloud at the mouth (client/cl_teeth_bloodcloud.lua)
+    ZC_SpawnBloodMist = SpawnNeckMist
 
     -- sent by hg.BloodMist (server part of this file)
     net.Receive("ZC_NeckCloud", function()

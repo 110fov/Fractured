@@ -1,24 +1,19 @@
 -- Fractured: a very small blood cloud at the mouth when a hit knocks teeth out
--- (sent by homigrad/organism/tier_1/modules/sv_teeth.lua). It keeps puffing
--- from wherever the mouth is for a moment, so it follows the player whether
--- they stand, fall into a ragdoll or get up again.
+-- (sent by homigrad/organism/tier_1/modules/sv_teeth.lua). It is the same mist
+-- as the neck slash (sh_neck_slash.lua), only smaller: it stays with the mouth
+-- for half a second, whether they stand or fall into a ragdoll, then lets go,
+-- drifts off and thins out where it is.
 
 if not CLIENT then return end
 
-local MAT = "particle/particle_smokegrenade"
-local clouds = {} -- { owner, untilT, nextT, n }
-local emitter
-
 -- the body showing the face right now (death ragdoll, fake ragdoll, player)
 local function FaceBody(owner)
-	if not IsValid(owner) then return nil end
 	if not owner:IsPlayer() then return owner end
 	local ent = owner:GetNWEntity("RagdollDeath")
-	if not IsValid(ent) then ent = owner:GetNWEntity("FakeRagdoll") end
+	if owner:Alive() or not IsValid(ent) then ent = owner:GetNWEntity("FakeRagdoll") end
 	if not IsValid(ent) then ent = owner end
 	return ent
 end
-
 local function MouthPos(body)
 	local att = body:LookupAttachment("mouth")
 	if att and att > 0 then
@@ -37,57 +32,33 @@ local function MouthPos(body)
 	end
 end
 
+local function MouthCloud(owner, n)
+	if not IsValid(owner) or not ZC_SpawnBloodMist then return end
+	local body = FaceBody(owner)
+	if not IsValid(body) or body:IsDormant() then return end
+	local pos, face = MouthPos(body)
+	if not pos then return end
+	n = math.Clamp(n, 1, 6)
+	ZC_SpawnBloodMist(pos, face or vector_up, 3 + n, owner, "ValveBiped.Bip01_Head1", 0.26 + n * 0.03)
+end
+
 net.Receive("hg_teeth_bloodcloud", function()
 	local owner = net.ReadEntity()
 	local n = net.ReadUInt(4)
-	if not IsValid(owner) then return end
-	local now = CurTime()
-	clouds[owner] = { untilT = now + math.Clamp(0.7 + n * 0.15, 0.7, 1.4), nextT = now, n = n, startT = now }
+	MouthCloud(owner, n)
 end)
 
-hook.Add("Think", "HG_TeethBloodCloud", function()
-	if next(clouds) == nil then return end
-	local now = CurTime()
-
-	for owner, c in pairs(clouds) do
-		if not IsValid(owner) or now > c.untilT then
-			clouds[owner] = nil
-			continue
-		end
-		if now < c.nextT then continue end
-		c.nextT = now + 0.045
-
-		local body = FaceBody(owner)
-		if not IsValid(body) or body:IsDormant() then continue end
-		local pos, face = MouthPos(body)
-		if not pos then continue end
-		face = face or vector_up
-
-		if not IsValid(emitter) then emitter = ParticleEmitter(pos, false) end
-		if not IsValid(emitter) then continue end
-		emitter:SetPos(pos)
-
-		-- thinner as it ends
-		local life = 1 - (now - c.startT) / (c.untilT - c.startT)
-		local bodyVel = body:GetVelocity()
-		local count = (c.n >= 3 and life > 0.5) and 2 or 1
-		for _ = 1, count do
-			local p = emitter:Add(MAT, pos + VectorRand() * 0.6)
-			if p then
-				p:SetVelocity(bodyVel * 0.9 + face * math.Rand(6, 16) + VectorRand() * 4)
-				p:SetAirResistance(120)
-				p:SetGravity(Vector(0, 0, -18))
-				p:SetDieTime(math.Rand(0.45, 0.8))
-				p:SetStartAlpha(math.Rand(90, 140) * (0.5 + 0.5 * life))
-				p:SetEndAlpha(0)
-				p:SetStartSize(math.Rand(0.8, 1.6))
-				p:SetEndSize(math.Rand(3.5, 5.5) + math.min(c.n, 4) * 0.4)
-				p:SetRoll(math.Rand(0, 360))
-				p:SetRollDelta(math.Rand(-1.5, 1.5))
-				local r = math.random(95, 135)
-				p:SetColor(r, 0, 0)
-				p:SetLighting(true)
-			end
-		end
+-- hg_bloodmist_test [mouth]: only you see it. On the player or body you look
+-- at, else on yourself (use third person)
+concommand.Add("hg_bloodmist_test", function(_, _, args)
+	local lply = LocalPlayer()
+	if not IsValid(lply) then return end
+	local ent = lply:GetEyeTrace().Entity
+	if not IsValid(ent) or not (ent:IsPlayer() or ent:IsRagdoll()) then ent = lply end
+	if args[1] == "mouth" then MouthCloud(ent, 3) return end
+	local body = FaceBody(ent)
+	local pos, face = MouthPos(body)
+	if pos and ZC_SpawnBloodMist then
+		ZC_SpawnBloodMist(pos - vector_up * 5, face or vector_up, 12, ent, "ValveBiped.Bip01_Head1")
 	end
 end)

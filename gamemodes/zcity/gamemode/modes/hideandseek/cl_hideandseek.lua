@@ -8,7 +8,7 @@ local meleeCvar = CreateClientConVar("hg_hns_melee", "1", true, false, "Hide and
 local leadMeleeCvar = CreateClientConVar("hg_hns_lead_melee", "1", true, false, "Hide and Seek: lead seeker weapon choice (1 Hammer, 2 Drill, 3 Tri-Dagger)", 1, 3)
 
 local role = ROLE_HIDER
-local introAt = -100
+local introAt = -10000 -- never (the map clock starts near 0, so this must be far back)
 local releasedAt = -100
 local hideTime = 60
 local roundOver = false
@@ -194,7 +194,9 @@ hook.Add("Think", "HNS_Music", function()
 	EndingThink(dt)
 
 	local now = CurTime()
-	local pre = now - introAt < 400 and not Released() and not roundOver
+	-- the hiding phase: only while Hide and Seek is the current mode
+	local round = CurrentRound and CurrentRound()
+	local pre = round and round.name == "hideandseek" and now - introAt < 400 and not Released() and not roundOver
 	local endingOn = ending.started and not roundOver
 	local lp = LocalPlayer()
 	if pursuit and (not IsValid(lp) or not lp:Alive() or IsSeeker()) then pursuit = false end
