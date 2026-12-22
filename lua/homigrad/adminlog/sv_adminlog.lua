@@ -85,6 +85,7 @@ local function Clean(s, max)
 end
 
 local function Q(s) return sql.SQLStr(tostring(s or "")) end
+AL.Clean, AL.Q = Clean, Q
 
 local function LikeArg(s)
 	s = string.gsub(s, "[\\%%_]", "\\%0")
@@ -278,6 +279,11 @@ end
 -- ----------------------------------------------------------------------------
 -- writing entries
 -- ----------------------------------------------------------------------------
+-- what Dante does while hidden (sv_undercover.lua) is still recorded, but only Dante
+-- can see those entries: other owners would learn from them that Dante is online
+local HIDDEN_TAG = "undercover"
+local function Shadow(actor) return hg.IsHidden ~= nil and IsEntity(actor) and hg.IsHidden(actor) end
+
 local pingPending = false
 local ownerWatching = 0 -- CurTime until which the owner's menu is treated as open
 
@@ -316,7 +322,7 @@ function AL.Add(e)
 	local action = Clean(e.action, 300)
 	local reason = Clean(e.reason, 300)
 	local details = Clean(e.details, 1500)
-	local source = Clean(e.source, 48)
+	local source = Clean((Shadow(e.actor) and (HIDDEN_TAG .. " / ") or "") .. tostring(e.source or ""), 48)
 	local data = istable(e.data) and (util.TableToJSON(e.data) or "") or ""
 	local now = os.time()
 	local map = game.GetMap()
@@ -344,6 +350,7 @@ function AL.AddPM(kind, from, to, message, note)
 	if kind == "asay" then tSid, tName = "ADMINS", "(admins)" end
 	message = Clean(message, 1000)
 	note = Clean(note, 200)
+	if Shadow(from) then note = HIDDEN_TAG .. (note ~= "" and (", " .. note) or "") end
 
 	Backup(string.format("[pm:%s] %s (%s) -> %s: %s%s", kind, fName, fSid, tName, message, note ~= "" and (" [" .. note .. "]") or ""))
 	if not dbOK then return end
@@ -386,6 +393,7 @@ local function StoredName(sid)
 	end
 	return sid
 end
+AL.StoredName = StoredName
 
 -- current editable stats of a player (online or offline) + karma when online
 function AL.StatSnapshot(target)
@@ -1157,6 +1165,8 @@ local function NoteIntrusion(ply, what)
 	AL.Add({actor = ply, action = "tried to use the owner's admin logs (" .. what .. ")", category = "security", source = "adminlog"})
 end
 
+AL.NoteIntrusion = NoteIntrusion
+
 local flagged = {} -- players told "you may open the logs"
 
 local function SendOwnerFlag(ply)
@@ -1237,6 +1247,8 @@ local function Str(v, max)
 	return Trunc(string.gsub(tostring(v), "%z", ""), max)
 end
 
+AL.Str = Str
+
 -- keep a page well under the 64 KB net message limit: drop rows from the end
 local PAGE_BUDGET = 48000
 local function FitBudget(out)
@@ -1264,6 +1276,7 @@ end
 local function SendLogPage(ply, reqId, page, search, category, days, actor, target)
 	local where = {}
 	if category ~= "all" then where[#where + 1] = "category = " .. Q(category) end
+	if ply:SteamID64() ~= OWNER_SID64 then where[#where + 1] = "source NOT LIKE '" .. HIDDEN_TAG .. "%'" end
 	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
 	for _, p in ipairs(SearchWhere(search, LOG_SEARCH_COLS)) do where[#where + 1] = p end
 	if actor ~= "" then
@@ -1319,6 +1332,7 @@ local function SendPMPage(ply, reqId, page, search, kind, days, who)
 	elseif kind ~= "all" then
 		where[#where + 1] = "kind = " .. Q(kind)
 	end
+	if ply:SteamID64() ~= OWNER_SID64 then where[#where + 1] = "note NOT LIKE '" .. HIDDEN_TAG .. "%'" end
 	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
 	for _, p in ipairs(SearchWhere(search, PM_SEARCH_COLS)) do where[#where + 1] = p end
 	if who ~= "" then

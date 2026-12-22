@@ -178,6 +178,17 @@ if SERVER then
         end
     end
 
+    -- a very small blood cloud at the mouth that follows the face for a moment
+    -- (drawn client-side: autorun/client/cl_teeth_bloodcloud.lua). The owner is
+    -- sent, not the body, so it follows into / out of a ragdoll.
+    local function MouthMist(owner, pos, n)
+        if not IsValid(owner) then return end
+        net.Start("hg_teeth_bloodcloud")
+        net.WriteEntity(owner)
+        net.WriteUInt(math.Clamp(n, 1, 15), 4)
+        net.SendPVS(pos)
+    end
+
     local function SpawnTooth(pos, ang, vel)
         if #teethProps >= MAX_TEETH_PROPS then
             RemoveTooth(teethProps[1])
@@ -241,15 +252,7 @@ if SERVER then
         end
         body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 75, n > 2 and 170 or 200, 1, CHAN_AUTO)
 
-        -- a very small blood cloud at the mouth that follows the face for a
-        -- moment (drawn client-side: autorun/client/cl_teeth_bloodcloud.lua).
-        -- The owner is sent, not the body, so it follows into / out of a ragdoll.
-        if IsValid(owner) then
-            net.Start("hg_teeth_bloodcloud")
-            net.WriteEntity(owner)
-            net.WriteUInt(math.min(n, 15), 4)
-            net.SendPVS(pos)
-        end
+        MouthMist(owner, pos, n)
 
         -- the mouth bleeds, more with more teeth gone (coagulates via the blood module)
         if org.alive and IsValid(owner) and (not owner:IsPlayer() or owner:Alive()) and hg.organism.AddWoundManual then
@@ -260,25 +263,54 @@ if SERVER then
         return n
     end
 
-    -- called when the jaw takes damage (sv_bone input_list.jaw). Teeth come
-    -- out more easily than they used to, and a hard blunt hit can take
-    -- several at once.
+    -- direction the hit pushes the teeth, nil = straight out of the face
+    local function ThrowDir(dmgInfo)
+        local f = dmgInfo and dmgInfo:GetDamageForce()
+        return (isvector(f) and f:LengthSqr() > 1) and f:GetNormalized() or nil
+    end
+
+    -- the jaw just broke (called once per break by whoever took org.jaw to 1):
+    -- a crack, a small mist at the mouth and a bunch of teeth. The sound and the
+    -- mist come even when there are no teeth left to lose.
+    function hg.organism.JawBreak(org, dmgInfo)
+        if not org then return end
+        local owner = org.owner
+        local body = FaceBody(owner)
+        if not IsValid(body) then return end
+        local pos = hg.organism.MouthPos(body)
+        if not pos then return end
+
+        body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 78, math.random(82, 94), 1, CHAN_AUTO)
+        sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", pos, 72, math.random(105, 118), 0.7)
+        if hg.organism.KnockTeeth(org, math.random(5, 9), { dir = ThrowDir(dmgInfo), speed = 110 }) == 0 then
+            MouthMist(owner, pos, 5)
+        end
+    end
+
+    -- called when the jaw takes damage without breaking (sv_bone
+    -- input_list.jaw). A hard blunt hit takes a bunch at once.
     function hg.organism.TeethOnJawDamage(org, delta, dmgInfo, boneindex)
         if (delta or 0) <= 0 or not dmgInfo then return end
         local club = dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_CRUSH)
         local bullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
-        local chance = club and 2 or (bullet and 6 or 3) -- 1 in N
-        if math.random(chance) ~= 1 then return end
+        local chance = club and 75 or (bullet and 35 or 45) -- percent
+        if math.random(100) > chance then return end
 
-        local count = 1
+        local count = math.random(1, 2)
         if club then
             local hard = delta >= 0.3 or dmgInfo:GetDamage() >= 25
-            count = hard and math.random(2, 5) or math.random(1, 2)
+            count = hard and math.random(4, 7) or math.random(1, 3)
         end
-        local f = dmgInfo:GetDamageForce()
-        local dir = (isvector(f) and f:LengthSqr() > 1) and f:GetNormalized() or nil
-        hg.organism.KnockTeeth(org, count, { dir = dir })
+        hg.organism.KnockTeeth(org, count, { dir = ThrowDir(dmgInfo) })
     end
+
+    -- jawbreak_test  (admin / singleplayer): break your own jaw, with the effects
+    concommand.Add("jawbreak_test", function(ply)
+        if not IsValid(ply) or (not game.SinglePlayer() and not ply:IsAdmin()) then return end
+        if not ply.organism then return end
+        ply.organism.jaw = 1
+        hg.organism.JawBreak(ply.organism)
+    end)
 
     -- teeth_test [count]  (admin / singleplayer): knock teeth out of yourself
     concommand.Add("teeth_test", function(ply, _, args)

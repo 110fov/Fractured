@@ -1,16 +1,15 @@
 local MODE = MODE
 
 --[[ Hide and Seek.
-	Hiders (team 1, blue clothes) spawn at round start with nothing but their
-	hands and have hg_hns_hidetime seconds (60) to hide; the loot pool is
-	heals, hammers, nails and duct tape. Then the seekers (team 0, red clothes,
-	a quarter of the players, at least 1) spawn with the melee weapon they
+	Hiders (team 1, blue plaid or striped clothes) start together with nothing
+	but their hands and have hg_hns_hidetime seconds (60) to hide; the loot pool is
+	heals, hammers, nails and duct tape. Then the seekers (team 0, red formal
+	clothes, endless stamina, a quarter of the players, at least 1) spawn with the melee weapon they
 	picked in the waiting screen, a random armour mask and some medicine. One
 	of them is the lead seeker: sledgehammer in hand, the picked weapon (hammer
-	/ drill / tri-dagger) in the inventory, FPV drone tablet (if that addon is
-	installed), RGD-5 + smoke grenade, plate vest, police helmet and a
+	/ drill / tri-dagger) in the inventory, RGD-5 + smoke grenade, plate vest, police helmet and a
 	ballistic mask. Seekers can execute hiders (Manhunt executions) with
-	ALT + E. Every 45 s the hiders' positions are pinged to the seekers. No
+	ALT + E. Every 45 s the hiders' positions are pinged to everyone. No
 	team damage. The round ends when every hider or every seeker is dead;
 	hiders win when time runs out. ]]
 

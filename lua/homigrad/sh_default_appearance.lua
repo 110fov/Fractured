@@ -14,6 +14,11 @@ local DEFAULT_APPEARANCE_MODES = {
     meleecity = true,
     confusion = true,
     disguised = true,
+    tension = true,
+    framed = true,
+    hitman = true,
+    undercover = true,
+    seenoevil = true, -- its shared look comes from MODE:PlayerAppearance
 
     brawl = true,
     dm = true,

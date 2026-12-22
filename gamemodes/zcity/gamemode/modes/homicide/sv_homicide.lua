@@ -47,7 +47,6 @@ MODE.LootTable = {
 		{0.9,"weapon_betablock"},
 		{0.5,"weapon_adrenaline"},
 
-		{0.65,"ent_armor_mask2"},
 		{0.27, "ent_armor_helmet2"},
 	}},
 	{20,{
@@ -382,6 +381,25 @@ end
 -- fired on the needotrub path and missed head-hit knockouts, which set otrub
 -- directly, so it was replaced by the watcher there.
 
+-- Wild West: the player's own model, face and name in a sand-coloured suit and a stetson
+local function CowboyLook(app)
+	app.AClothes = { main = "formal", pants = "formal", boots = "formal" }
+	app.AColor = Color(255, 176, 137)
+	local worn = { "stetson" }
+	for _, uid in ipairs(istable(app.AAttachments) and app.AAttachments or {}) do
+		local acc = hg.Accessories and hg.Accessories[uid]
+		if acc and uid ~= "none" and uid ~= "stetson" and acc.placement ~= "head" then worn[#worn + 1] = uid end
+	end
+	app.AAttachments = worn
+	return app
+end
+
+-- Asked by the appearance system (new_appearance/sv_init.lua) whenever somebody
+-- is dressed during a homicide round. Every other type keeps the player's own look.
+function MODE:PlayerAppearance(ply, app)
+	if self.Type == "wildwest" then return CowboyLook(app) end
+end
+
 MODE.Types.wildwest = {
 	Chance = 0.05,
 	ChanceFunction = function() return (zb.GetWorldSize() < ZBATTLE_BIGMAP) and (zb.ModesChances["wildwest"] or zb.modes["hmcd"].Types.wildwest.Chance) or 0 end,
@@ -397,7 +415,9 @@ MODE.Types.wildwest = {
 		ply:Give("weapon_hg_type59_tpik")
 		ply:Give("weapon_adrenaline")
 		local revolver = ply:Give(math.random(2) == 2 and "weapon_winchester" or "weapon_revolver2")
-		ply:GiveAmmo(revolver:GetMaxClip1() * 1,revolver:GetPrimaryAmmoType(),true)
+		if IsValid(revolver) then
+			ply:GiveAmmo(revolver:GetMaxClip1() * 1,revolver:GetPrimaryAmmoType(),true)
+		end
 		ply:Give("weapon_traitor_ied")
 		ply:Give("weapon_hg_molotov_tpik")
 		ply:Give("weapon_hg_smokenade_tpik")
@@ -407,7 +427,8 @@ MODE.Types.wildwest = {
 
 		ply:SetNetVar("CurPluv", "pluvfancy")
 
-		local inv = ply:GetNetVar("Inventory")
+		local inv = ply:GetNetVar("Inventory") or {}
+		inv["Weapons"] = inv["Weapons"] or {}
 		inv["Weapons"]["hg_sling"] = true
 		ply:SetNetVar("Inventory",inv)
 	end,
@@ -433,24 +454,6 @@ MODE.Types.wildwest = {
 
 	GunManLoot = function(ply)
 		for k,v in player.Iterator() do
-			timer.Simple(1,function()
-				local Appearance = v:GetNetVar("Accessories",{"none"})
-				if istable(Appearance) then
-					Appearance[1] = "stetson"
-				else
-					Appearance = "stetson"
-				end
-				v:SetNetVar("Accessories", Appearance)
-				local sex = ThatPlyIsFemale(v) and 2 or 1
-				local tbl = v.CurAppearance
-				tbl.AClothes["main"] = "formal"
-				tbl.AClothes["pants"] = "formal"
-				tbl.AClothes["boots"] = "formal"
-				tbl.AColor = Color(1 * 255,0.690196 * 255,0.537255 * 255)
-				hg.Appearance.ForceApplyAppearance(v,tbl)
-				--v:SetSubMaterial(table.Flip(v:GetMaterials())[hg.Appearance.FuckYouModels[sex][v:GetModel()].submatSlots.main] - 1, hg.Appearance.Clothes[sex]["formal"])
-				--v:SetPlayerColor(Vector(1,0.690196,0.537255))
-			end)
 			if v.isTraitor then continue end
 			if v.isGunner then
 				v:Give("weapon_winchester")
@@ -600,7 +603,8 @@ MODE.Types.suicidelunatic = {
 		ply.organism.stamina.range = 250
 		ply.organism.recoilmul = 0.9
 
-		local inv = ply:GetNetVar("Inventory")
+		local inv = ply:GetNetVar("Inventory") or {}
+		inv["Weapons"] = inv["Weapons"] or {}
 		inv["Weapons"]["hg_flashlight"] = true
 		ply:SetNetVar("Inventory",inv)
 	end,
@@ -947,22 +951,7 @@ function MODE:Intermission()
 	end
 
 	if self.Type == "wildwest" then
-		local Appearance = ent:GetNetVar("Accessories", {"none"})
-
-		if istable(Appearance) then
-			Appearance[1] = "stetson"
-		else
-			Appearance = "stetson"
-		end
-	
-		ent:SetNetVar("Accessories", Appearance)
-		local sex = ThatPlyIsFemale(ent) and 2 or 1
-		local tbl = ent.CurAppearance
-		tbl.AClothes["main"] = "formal"
-		tbl.AClothes["pants"] = "formal"
-		tbl.AClothes["boots"] = "formal"
-		tbl.AColor = Color(1 * 255,0.690196 * 255,0.537255 * 255)
-		hg.Appearance.ForceApplyAppearance(ent, tbl)
+		hg.Appearance.ForceApplyAppearance(ent, CowboyLook(ent.CurAppearance))
 
 		for i = 1, 5 do
 			hg.organism.AddWoundManual(ent, 50, vector_origin, angle_zero,"ValveBiped.Bip01_Head1", CurTime() + 2)
@@ -1767,24 +1756,8 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 end
             end
 
-            if MODE.Type == "disguised" then
-                -- Disguised: everyone gets a completely random appearance this
-                -- round. The model MUST be applied too (no noModelChange flag):
-                -- otherwise the body keeps the old model while the new random
-                -- name can be any sex - men with women names and vice versa.
-                -- CachedAppearance is the player's OWN saved appearance (sent
-                -- by their client); overwriting it with this random one made
-                -- them keep wearing a stranger's look in the following rounds.
-                local app = hg.Appearance.GetRandomAppearance()
-                current_ply.CurAppearance = app
-                hg.Appearance.ForceApplyAppearance(current_ply, app)
-            end
-
-            -- fractured: a round type can dress everyone itself (See No Evil: one shared look)
-            if MODE.Types and MODE.Types[MODE.Type] and MODE.Types[MODE.Type].SpawnAppearance then
-                local appOk2, appErr2 = pcall(MODE.Types[MODE.Type].SpawnAppearance, current_ply)
-                if not appOk2 then ErrorNoHalt("[zcity] SpawnAppearance failed: " .. tostring(appErr2) .. "\n") end
-            end
+            -- (round types that dress players themselves - Wild West, Disguised,
+            -- See No Evil - do it in MODE:PlayerAppearance, inside ApplyAppearance)
 
             local spawnOk, spawnErr = pcall(current_ply.Spawn, current_ply)
             if not spawnOk then
@@ -1842,8 +1815,9 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 -- type, not just standard. Types where nobody is really a traitor
                 -- (deception / confusion / tension) still hand out nothing, and in
                 -- melee city the traitor spawns with nothing like everyone else.
-                -- Undercover Cop: no loadouts, every cop gets the round's own kit (TraitorLoot)
-                local noTraitorTypes = { deception = true, confusion = true, tension = true, meleecity = true, undercover = true, hitman = true }
+                -- Undercover Cop, Wild West, Suicide Lunatic: no loadouts, the traitor gets
+                -- the round's own kit (TraitorLoot)
+                local noTraitorTypes = { deception = true, confusion = true, tension = true, meleecity = true, undercover = true, hitman = true, wildwest = true, suicidelunatic = true }
                 local gaveLoadout = false
                 if current_ply.isTraitor and current_ply.MainTraitor and not noTraitorTypes[MODE.Type] then
                     local info = MODE.SubRoles and MODE.SubRoles["traitor_custom"]

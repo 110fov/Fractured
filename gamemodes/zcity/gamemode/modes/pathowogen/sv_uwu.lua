@@ -685,7 +685,6 @@ MODE.LootTable = {
 		{1,"weapon_bat"},
 		{1,"weapon_leadpipe"},
 		{0.65,"weapon_hg_extinguisher"},
-		{0.65,"ent_armor_mask2"},
 
 		{1,"weapon_matches"},--for dumbasses
 

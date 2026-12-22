@@ -1982,6 +1982,7 @@ end
 hook.Add("PlayerSpawn", "Strange_ApplyAppearanceOnSpawn", function(ply)
     local rnd = CurrentRound()
     if not rnd or rnd.name ~= "strange" then return end
+    if OverrideSpawn and ply.hg_fake_exiting then return end -- got up from a fake: keep the look
     if ApplyAppearance then ApplyAppearance(ply) end
 end)
 

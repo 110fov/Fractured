@@ -37,7 +37,6 @@ function hg.IsCurbStomp(rag, pos)
 	return true
 end
 
-util.AddNetworkString("ZC_NeckCloud") -- shared with sh_neck_slash (client draws it)
 
 function hg.DoCurbStomp(rag, attacker)
 	if not IsValid(rag) then return end
@@ -57,12 +56,7 @@ function hg.DoCurbStomp(rag, attacker)
 	end
 
 	-- the blood cloud (same fine mist as the neck slash, at its largest)
-	net.Start("ZC_NeckCloud")
-		net.WriteVector(pos)
-		net.WriteVector(Vector(0, 0, 1))
-		net.WriteUInt(18, 8)
-		net.WriteBool(false)
-	net.SendPVS(pos)
+	if hg.BloodMist then hg.BloodMist(IsValid(owner) and owner or rag, pos, vector_up, 18) end
 
 	-- splatter on whatever the face hit
 	for _ = 1, 3 do

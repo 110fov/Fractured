@@ -707,6 +707,8 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 		return
 	end
 
+	hook.Run("HG_KillCredited", killer, victim) -- emotions (sv_emotion.lua)
+
 	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
 	if killerRec and killerRec.head > killerRec.harm * 0.2 then

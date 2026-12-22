@@ -509,6 +509,13 @@ local TARGET = {
 		pcall(hg.BloodVomit, t, 0.8)
 		return "made " .. t:Nick() .. " vomit blood"
 	end,
+	-- a black figure near them that screams and runs at them (only they see it)
+	figure = function(ply, t)
+		if t:IsBot() then ply:ChatPrint("[abuse] bots can't see the black figure") return end
+		if not t:Alive() or not hg.Emotions or not hg.Emotions.SendFigure then return end
+		hg.Emotions.SendFigure(t, true, ply)
+		return "sent a black figure after " .. t:Nick()
+	end,
 	extinguish = function(ply, t)
 		t:Extinguish()
 		if IsValid(t.FakeRagdoll) then t.FakeRagdoll:Extinguish() end

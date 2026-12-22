@@ -31,6 +31,37 @@ local function IsLivingPlayer(ent)
 	return IsValid(ent) and ent:IsPlayer() and ent:Alive()
 end
 
+-- The engine's "Impact" effect picks its hole from the surface it is told about, not
+-- from what it hits: armour plates and bodies whose model has no flesh surface got
+-- concrete/metal bullet holes on the skin and clothes. It cannot be asked to leave the
+-- decal out, so for a body only its flesh sound is played. The wound, the blood and the
+-- armour sparks come from their own code. Survives a lua refresh without stacking.
+if util.Effect and not util.HG_ImpactGuarded then
+	util.HG_ImpactGuarded = true
+
+	local oldEffect = util.Effect
+	local nextSound = setmetatable({}, { __mode = "k" })
+
+	function util.Effect(name, data, ...)
+		if name == "Impact" and data then
+			local ent = data:GetEntity()
+
+			if IsBody(ent) then
+				-- one sound for all the pellets of a shot
+				local now = CurTime()
+				if (nextSound[ent] or 0) <= now then
+					nextSound[ent] = now + 0.03
+					sound.Play("Flesh.BulletImpact", data:GetOrigin())
+				end
+
+				return
+			end
+		end
+
+		return oldEffect(name, data, ...)
+	end
+end
+
 function util.Decal(name, startPos, endPos, filter)
 	if isstring(name) then
 		local lower = string.lower(name)

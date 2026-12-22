@@ -921,7 +921,7 @@ timer.Create("HGFrac_ContextThoughts", 1, 0, function()
 					if now - s.aloneSince > 12 then
 						Emit(ply, "alone", THOUGHTS.alone, { cooldown = 60 })
 					end
-					if now - s.aloneSince > 60 then
+					if now - s.aloneSince > (ply.isTraitor and 360 or 120) then
 						Emit(ply, "isolation", THOUGHTS.isolation, { cooldown = 90 })
 					end
 				else

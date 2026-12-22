@@ -50,14 +50,15 @@ end
 
 XP.Loadouts = {
 	traitor = {
-		maxPoints = 30,
+		maxPoints = 36,
 		defaultWeapons = {"weapon_mp-80", "weapon_buck200knife"},
 		skillsets = {
 			["none"] = Unlock(0, true),
 			["infiltrator"] = Unlock(15),
 			["assassin"] = Unlock(15),
 			["brawler"] = Unlock(20),
-			["damned"] = Unlock(30),
+			-- takes the whole budget (maxPoints), so Damned really starts with nothing
+			["damned"] = {points = 36, price = 30000},
 			["chemist"] = Unlock(10),
 		},
 		items = {
@@ -68,6 +69,7 @@ XP.Loadouts = {
 			["weapon_taser"] = Unlock(6),
 			["weapon_buck200knife"] = Unlock(2, true),
 			["weapon_sogknife"] = Unlock(2),
+			["weapon_drill"] = {points = 2, price = 1000, level = 1},
 			["weapon_hg_rgd_tpik"] = Unlock(4),
 			["weapon_adrenaline"] = Unlock(3),
 			["weapon_hg_shuriken"] = Unlock(1),
@@ -110,7 +112,11 @@ XP.Loadouts = {
 			["weapon_hk_usp"] = Unlock(5),
 			["weapon_remington870"] = Unlock(8),
 			["weapon_kar98"] = Unlock(8),
+			["weapon_hg_bow"] = {points = 6, price = 6500, level = 5},
+			["weapon_toz106"] = {points = 8, price = 8000, level = 6},
 			["ent_armor_vest3"] = Unlock(4),
+			["ent_armor_vest7"] = {points = 2, price = 1500, level = 2},
+			["ent_armor_helmet4"] = Unlock(1, true),
 			["ent_armor_helmet1"] = Unlock(2),
 			["ent_armor_helmet7"] = Unlock(2),
 			["ent_armor_mask1"] = Unlock(2),
@@ -144,6 +150,8 @@ XP.Loadouts = {
 			["hero_mosin_silencer"] = Unlock(2),
 			["hero_mosin_scope"] = Unlock(2),
 			["hero_mosin_ammo"] = Unlock(2),
+			["hero_bow_arrows"] = {points = 2, price = 2000},
+			["hero_toz106_ammo"] = {points = 2, price = 2000},
 		},
 		exclusions = {},
 	},
@@ -159,6 +167,8 @@ do
 		"weapon_vpo209",
 		"weapon_vpo136",
 		"weapon_mosin",
+		"weapon_hg_bow",
+		"weapon_toz106",
 	}
 
 	for _, weaponId in ipairs(heroWeaponIds) do
@@ -172,7 +182,8 @@ do
 	end
 
 	local armorSlots = {
-		{"ent_armor_helmet1", "ent_armor_helmet7"},
+		{"ent_armor_helmet1", "ent_armor_helmet7", "ent_armor_helmet4"},
+		{"ent_armor_vest3", "ent_armor_vest7"},
 		{"ent_armor_mask1", "ent_armor_mask2", "ent_armor_mask3"},
 	}
 
@@ -218,6 +229,8 @@ do
 			["hero_mosin_silencer"] = "weapon_mosin",
 			["hero_mosin_scope"] = "weapon_mosin",
 			["hero_mosin_ammo"] = "weapon_mosin",
+			["hero_bow_arrows"] = "weapon_hg_bow",
+			["hero_toz106_ammo"] = "weapon_toz106",
 		},
 	}
 

@@ -100,6 +100,8 @@ if CLIENT then
 	end)
 
 	hook.Add("ChatText", "ZChat", function(index, name, text, messageType)
+		-- join / leave / rename lines of a hidden owner (adminlog/cl_undercover.lua)
+		if hg.FracHideChat and hg.FracHideChat(text, messageType) then return true end
 		if (IsValid(hg.chat)) then
 			hg.chat:AddMessage(text)
 		end
@@ -253,6 +255,12 @@ else
 		text = isstring(txtTbl[1]) and txtTbl[1] or text // checks to see if shit hits the ceiling
 
 		if text == "" then return end
+
+		-- a hidden owner's chat reaches nobody (commands above still ran)
+		if hg.IsHidden and hg.IsHidden(ply) then
+			if not string.find(text, "^[!/]") then ply:ChatPrint("You're hidden, so that message wasn't sent.") end
+			return ""
+		end
 
 		if ply:Alive() and ply.organism and ply.organism.otrub then return end
 

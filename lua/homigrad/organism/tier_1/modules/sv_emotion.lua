@@ -3,20 +3,22 @@
 --
 -- Every player has ten meters (0-100) that rise and fall from what happens to
 -- them each second:
---   isolation  alone ~1 min with nobody around -> grey screen, sobbing, paranoia
+--   isolation  alone 2 min with nobody around -> grey screen, sobbing, paranoia
+--              (traitors: 6 min, then five times slower, paranoia too)
 --   sadness    blood loss, suffering, deaths, corpses (beheaded = a lot) -> blue-grey, sobbing
 --   anger      being attacked / fighting
---   happiness  being around people with nothing bad happening
+--   happiness  being around people with nothing bad happening; traitors: killing
 --   joy        long happiness -> sometimes a laugh
 --   anguish    heavy pain, amputations, cut arteries, broken / dislocated limbs
 --   bravery    hero only: fighting anything that threatens them, just after a kill
 --   bloodlust  traitors only: anger, the urge when alone with one person
 --   scared     tragedies seen while already sad or isolated -> real crying
---   paranoia   isolation + fear -> brief shadow figures that fade when looked at
+--   paranoia   isolation + fear -> a black figure behind / beside the player that
+--              is gone the moment they turn to it, or (rarely) charges them
 -- Thoughts go through the ZCity notify system (ply:Notify) with a global
 -- per-player gap, per-emotion cooldowns and no immediate repeats. Nothing is
 -- said in the first part of a round. Low karma makes negative emotions build
--- faster. Active only in homicide modes (base "hmcd") while the round is on,
+-- slightly faster. Active only in homicide modes (base "hmcd") while the round is on,
 -- plus classes listed in E.Classes. Client side: cl_emotion.lua.
 -- ============================================================================
 if not SERVER then return end
@@ -47,7 +49,9 @@ E.ROUND_QUIET = 45       -- no emotion thoughts in the first seconds of a round
 E.THOUGHT_GAP = { 30, 55 }    -- between any two emotion thoughts
 E.EMO_COOLDOWN = { 90, 160 }  -- before the same emotion speaks again
 E.NEAR = 700             -- "with people" distance (needs line of sight)
-E.ALONE_AFTER = 60       -- seconds alone before isolation builds
+E.ALONE_AFTER = 120      -- seconds alone before isolation builds
+E.TRAITOR_ALONE_AFTER = 360 -- the same for traitors: being alone is part of the job
+E.TRAITOR_LONELY_MUL = 0.2  -- traitors: isolation, the sadness it causes and paranoia build at this rate
 
 -- ---------------------------------------------------------------------------
 -- thoughts (many from mcity's emotion module)
@@ -127,6 +131,18 @@ local T = {
 		"For a moment I almost forgot where I was.",
 		"This isn't so bad.",
 	},
+	-- traitors, right after a kill and while the feeling lasts
+	traitor_kill = {
+		"That felt good.",
+		"One down.",
+		"They never saw it coming.",
+		"I should have done that sooner.",
+	},
+	traitor_happy = {
+		"I could get used to this.",
+		"I haven't felt this good in a long time.",
+		"Who's next?",
+	},
 	joy = {
 		"I can't stop smiling.",
 		"I feel great right now.",
@@ -180,7 +196,7 @@ local T = {
 		"I can't breathe..",
 		"I can't do this.",
 		"Something bad is going to happen...",
-		"Why am I so scared? 
+		"Why am I so scared?",
 		"I can't stop shaking.",
 		"I'm drowning in my own thoughts...",
 		"WHY.. WHY?",
@@ -204,14 +220,15 @@ local T = {
 }
 E.Thoughts = T
 
--- crying sounds: sobs for isolation / sadness, real crying for fear / paranoia
+-- crying sounds: sobs for isolation / sadness, harder crying for fear /
+-- paranoia. Not cry1.wav / cry2.wav: those are the horror ones (homicide_fear)
 local SOBS = {
 	male = { "armartery/male/sob_1.mp3", "armartery/male/sob_2.mp3", "armartery/male/sob_3.mp3" },
 	female = { "armartery/female/sob_1.mp3", "armartery/female/sob_2.mp3", "armartery/female/sob_3.mp3" },
 }
 local CRIES = {
-	male = { "cry1.wav", "cry2.wav" },
-	female = { "armartery/female/femalecry.mp3", "cry1.wav", "cry2.wav" },
+	male = SOBS.male,
+	female = { "armartery/female/femalecry.mp3", "armartery/female/sob_1.mp3", "armartery/female/sob_2.mp3" },
 }
 -- no laugh sounds in the content packs: Half-Life 2 ones
 local LAUGHS = {
@@ -265,10 +282,11 @@ local function Female(ply)
 	return ThatPlyIsFemale and ThatPlyIsFemale(ply) and "female" or "male"
 end
 
--- low karma = more vulnerable to negative emotions (karma 100 -> 1x, 20 -> 2x)
+-- low karma = slightly more vulnerable to negative emotions
+-- (karma 100 -> 1x, 50 -> 1.1x, 0 and below -> 1.2x)
 local function Vulnerability(ply)
 	local k = tonumber(ply.Karma) or 100
-	return Clamp(1 + (100 - k) / 80, 0.85, 2)
+	return Clamp(1 + (100 - k) / 500, 0.95, 1.2)
 end
 E.Vulnerability = Vulnerability
 
@@ -346,13 +364,70 @@ local function Laugh(ply, st)
 end
 E.Laugh = Laugh
 
-local function Hallucinate(ply, st)
+E.CHARGE_CHANCE = 0.12 -- how often a figure charges the player instead of vanishing
+E.DIZZY_TIME = 5       -- seconds of dizziness when it reaches them
+local DIZZY_AMOUNT = 5
+
+-- The black figure exists only on that player's screen (cl_emotion.lua picks the
+-- spot and moves it). The client reports back how it ended, once per figure.
+-- by: the admin who sent it, or nil
+local function SendFigure(ply, charge, by)
+	ply.hgEmoFigure = { charge = charge, by = by, untilT = CurTime() + 60 }
 	net.Start("hg_emo_halluc")
+		net.WriteBool(charge)
+		net.WriteBool(by ~= nil)
 	net.Send(ply)
-	st.nextHalluc = CurTime() + Rand(50, 110)
-	timer.Simple(Rand(2.5, 4), function()
-		if IsValid(ply) and ply:Alive() and ply.hgEmo == st then Say(ply, st, "paranoia", "halluc", true) end
+end
+E.SendFigure = SendFigure
+
+-- dizzy for E.DIZZY_TIME seconds, then back to whatever it was
+local function Dizzy(ply)
+	local org = ply.organism
+	if not org then return end
+	local id = "HG_EmoDizzy_" .. ply:EntIndex()
+	if ply.hgEmoDizzy ~= org or not timer.Exists(id) then
+		ply.hgEmoDizzy = org
+		org.disorientation = (tonumber(org.disorientation) or 0) + DIZZY_AMOUNT
+	end
+	local function Push()
+		ply.fullsend = true
+		if hg.send_organism then pcall(hg.send_organism, org, ply) end
+	end
+	timer.Create(id, E.DIZZY_TIME, 1, function()
+		if not IsValid(ply) then return end
+		ply.hgEmoDizzy = nil
+		if ply.organism ~= org then return end
+		-- it wears off by itself at 0.2 a second: take away only what is left
+		org.disorientation = max((tonumber(org.disorientation) or 0) - (DIZZY_AMOUNT - E.DIZZY_TIME * 0.2), 0)
+		Push()
 	end)
+	Push()
+	ply:ViewPunch(Angle(Rand(-14, -8), Rand(-10, 10), Rand(-14, 14)))
+end
+E.Dizzy = Dizzy
+
+-- how a figure ended: 0 = seen and gone, 1 = it reached the player, 2 = no room for it
+net.Receive("hg_emo_halluc", function(_, ply)
+	local result = net.ReadUInt(2)
+	local fig = ply.hgEmoFigure
+	if not fig then return end
+	ply.hgEmoFigure = nil
+	if CurTime() > fig.untilT then return end
+	if result == 2 then
+		if IsValid(fig.by) then fig.by:ChatPrint("[abuse] no room for the black figure near " .. ply:Nick()) end
+		return
+	end
+	if not ply:Alive() then return end
+	if result == 1 and fig.charge then Dizzy(ply) end
+	timer.Simple(result == 1 and 2 or Rand(0.8, 1.8), function()
+		if IsValid(ply) and ply:Alive() then Say(ply, State(ply), "paranoia", "halluc", true) end
+	end)
+end)
+
+local function Hallucinate(ply, st, charge)
+	if charge == nil then charge = math.random() < E.CHARGE_CHANCE end
+	SendFigure(ply, charge)
+	st.nextHalluc = CurTime() + Rand(50, 110)
 end
 E.Hallucinate = Hallucinate
 
@@ -439,7 +514,7 @@ hook.Add("PostEntityTakeDamage", "HG_Emotions", function(ent, dmg, took)
 	end
 	if PlayerFeels(atk, modeOn) then
 		Bump(as, "anger", 5)
-		Bump(as, "happiness", -10)
+		if not atk.isTraitor then Bump(as, "happiness", -10) end
 	end
 end)
 
@@ -454,7 +529,7 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 		local ks = State(killer)
 		ks.lastKill = now
 		if killer.isTraitor then
-			Bump(ks, "bloodlust", -40) -- the urge is fed
+			-- see HG_KillCredited below
 		elseif killer.isGunner then
 			Say(killer, ks, "bravery", "bravery_kill", true)
 		else
@@ -496,6 +571,21 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 	Reset(victim)
 end)
 
+-- A traitor enjoys it. Uses the kill credit from the XP system, so someone who
+-- bleeds out later still counts. Killing a fellow traitor brings nothing.
+hook.Add("HG_KillCredited", "HG_Emotions", function(killer, victim)
+	if not killer.isTraitor or victim.isTraitor or not killer:Alive() then return end
+	if not PlayerFeels(killer, ModeActive()) then return end
+	local ks = State(killer)
+	ks.lastKill = CurTime()
+	ks.killHigh = CurTime() + 90 -- fights nearby don't spoil it for this long
+	Bump(ks, "bloodlust", -40) -- the urge is fed
+	Bump(ks, "happiness", 50)
+	Bump(ks, "joy", 25)
+	Bump(ks, "sadness", -20)
+	Say(killer, ks, "happiness", "traitor_kill", true)
+end)
+
 hook.Add("PlayerSpawn", "HG_Emotions", function(ply)
 	if OverrideSpawn then return end
 	Reset(ply)
@@ -526,6 +616,7 @@ local function UpdatePlayer(ply, st, info, now)
 	local org = ply.organism
 	local vul = Vulnerability(ply)
 	local dt = E.TICK
+	local lonelyMul = ply.isTraitor and E.TRAITOR_LONELY_MUL or 1
 	local near = info.near
 	local alone = near == 0
 	if not alone then st.lastNear = now end
@@ -537,9 +628,12 @@ local function UpdatePlayer(ply, st, info, now)
 	local pain = tonumber(org.pain) or 0
 	local amputated, broken, dislocated, artery = CountInjuries(org)
 
-	-- isolation: builds after ~1 min alone doing nothing, eases with company + talking
+	-- isolation: builds after 2 min alone doing nothing (traitors: 6 min, and
+	-- much slower), eases with company + talking
 	if alone and not inFight then
-		if now - st.lastNear > E.ALONE_AFTER then Bump(st, "isolation", 1.3 * dt, vul) end
+		if now - st.lastNear > (ply.isTraitor and E.TRAITOR_ALONE_AFTER or E.ALONE_AFTER) then
+			Bump(st, "isolation", 1.3 * lonelyMul * dt, vul)
+		end
 	elseif not alone then
 		Bump(st, "isolation", -(talked and 3 or 0.7) * dt)
 	end
@@ -548,7 +642,7 @@ local function UpdatePlayer(ply, st, info, now)
 	local sadGain = 0
 	if blood < 4500 then sadGain = sadGain + (4500 - blood) / 2500 * 0.6 end
 	if pain > 40 then sadGain = sadGain + 0.3 end
-	if m.isolation > 60 then sadGain = sadGain + 0.3 end
+	if m.isolation > 60 then sadGain = sadGain + 0.3 * lonelyMul end
 	if sadGain > 0 then Bump(st, "sadness", sadGain * dt, vul) end
 	local sadFade = 0.12
 	if not alone and m.happiness > 40 then sadFade = sadFade + 0.5 end
@@ -558,8 +652,11 @@ local function UpdatePlayer(ply, st, info, now)
 	-- anger: from fights (hooks); cools off out of combat
 	if not inFight then Bump(st, "anger", -1.5 * dt) end
 
-	-- happiness: company with nothing bad happening
-	if not alone and not disrupted and pain < 20 and blood > 4000 and m.sadness < 50 and m.scared < 40 then
+	-- happiness: company with nothing bad happening, or a traitor's fresh kill
+	local killHigh = ply.isTraitor and st.killHigh and now < st.killHigh
+	if killHigh then
+		Bump(st, "happiness", -0.2 * dt)
+	elseif not alone and not disrupted and pain < 20 and blood > 4000 and m.sadness < 50 and m.scared < 40 then
 		Bump(st, "happiness", (talked and 1.5 or 0.9) * dt)
 	else
 		Bump(st, "happiness", -(disrupted and 3 or 0.6) * dt)
@@ -597,7 +694,7 @@ local function UpdatePlayer(ply, st, info, now)
 
 	-- paranoia: isolation and fear feed it
 	if m.isolation > 50 or m.scared > 40 then
-		Bump(st, "paranoia", (m.isolation * 0.01 + m.scared * 0.015) * dt, vul)
+		Bump(st, "paranoia", (m.isolation * 0.01 + m.scared * 0.015) * lonelyMul * dt, vul)
 	else
 		Bump(st, "paranoia", -(alone and 0.3 or 0.8) * dt)
 	end
@@ -630,13 +727,13 @@ local function UpdatePlayer(ply, st, info, now)
 		if real or m.isolation >= 65 or m.sadness >= 65 then Cry(ply, st, real) end
 	end
 
-	-- joy: a laugh now and then (not often)
-	if m.joy >= 60 and now >= st.nextLaugh and math.random() < 0.04 and not org.otrub then
+	-- joy: a laugh now and then (not often; a traitor doesn't give himself away after a kill)
+	if m.joy >= 60 and not killHigh and now >= st.nextLaugh and math.random() < 0.04 and not org.otrub then
 		Laugh(ply, st)
 	end
 
-	-- paranoia: a shadow at the edge of things
-	if m.paranoia >= 55 and now >= st.nextHalluc and math.random() < 0.06 then
+	-- paranoia: someone standing behind you
+	if m.paranoia >= 55 and now >= st.nextHalluc and not org.otrub and math.random() < 0.06 then
 		Hallucinate(ply, st)
 	end
 
@@ -659,7 +756,7 @@ local function UpdatePlayer(ply, st, info, now)
 		Consider("isolation", m.isolation, 45)
 		Consider("sadness", m.sadness, 45, blood < 3800 and "sadness_blood" or "sadness")
 		Consider("anger", m.anger, 50)
-		Consider("happiness", m.happiness, 70)
+		Consider("happiness", m.happiness, killHigh and 45 or 70, killHigh and "traitor_happy" or "happiness")
 		Consider("joy", m.joy, 50)
 		Consider("anguish", m.anguish, 45, amputated > 0 and math.random() < 0.5 and "anguish_amputated"
 			or artery and math.random() < 0.5 and "anguish_artery"
@@ -809,7 +906,7 @@ concommand.Add("hg_emotion", function(ply, _, args)
 	local function P(s) if IsValid(ply) then ply:ChatPrint(s) end print(s) end
 
 	if cmd == "help" then
-		P("hg_emotion evaluate | set <meter|all> <0-100> | event <death|corpse|behead|kill|hurt> | cry [real] | laugh | halluc | say <meter> | clear")
+		P("hg_emotion evaluate | set <meter|all> <0-100> | event <death|corpse|behead|kill|hurt> | cry [real] | laugh | halluc [charge] | say <meter> | clear")
 		P("meters: " .. table.concat(E.Meters, ", "))
 		P("hg_emotions_force 1 = run outside homicide and skip the round-start quiet time")
 	elseif cmd == "evaluate" or cmd == "eval" then
@@ -835,7 +932,7 @@ concommand.Add("hg_emotion", function(ply, _, args)
 	elseif cmd == "laugh" then
 		Laugh(target, st)
 	elseif cmd == "halluc" then
-		Hallucinate(target, st)
+		Hallucinate(target, st, args[2] == "charge")
 	elseif cmd == "say" then
 		local k = args[2] or "sadness"
 		st.lastThought, st.nextThought, st.cd[k] = 0, 0, 0

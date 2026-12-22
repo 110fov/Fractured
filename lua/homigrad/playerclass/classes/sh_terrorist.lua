@@ -10,17 +10,32 @@ local masks = {
     "bandana"
 }
 
-function CLASS.On(self)
+-- data.keepAccessories (Riot): the player keeps their own accessories, the mask
+-- takes the face slot. Their own mask is kept if they already wear one.
+function CLASS.On(self, data)
     if CLIENT then return end
     ApplyAppearance(self,nil,nil,nil,true)
     timer.Simple(.1,function()
+        if not IsValid(self) or self.PlayerClassName ~= "terrorist" then return end
         local Appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
 
-        Appearance.AAttachments = {
-            masks[math.random(#masks)],
-            "terrorist_band"
-        }
-        self:SetNetVar("Accessories", Appearance.AAttachments or "none")
+        local mask = masks[math.random(#masks)]
+        local kept = {}
+        if data and data.keepAccessories and istable(Appearance.AAttachments) then
+            for _, uid in ipairs(Appearance.AAttachments) do
+                local acc = hg.Accessories and hg.Accessories[uid]
+                if not acc or uid == "none" then continue end
+                if table.HasValue(masks, uid) then
+                    mask = uid
+                elseif acc.placement ~= "face" then
+                    kept[#kept + 1] = uid
+                end
+            end
+        end
+
+        Appearance.AAttachments = { mask, "terrorist_band" }
+        table.Add(Appearance.AAttachments, kept)
+        self:SetNetVar("Accessories", table.Copy(Appearance.AAttachments))
         
         self.CurAppearance = Appearance
     end)

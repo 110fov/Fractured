@@ -90,6 +90,14 @@ function hg.HeadGibSound(rag)
 	hg.HeadGibSoundAt(HeadPos(rag))
 end
 
+-- a melee hit on a skull that is already cracked open (used by sv_input.lua)
+function hg.WetHeadHitSound(pos)
+	if hg_headgib_volume:GetFloat() <= 0 then return end
+	Play("wet", pos, 78, 92, 108, 0.95)
+	Play("crack", pos, 72, 100, 114, 0.45)
+	if math.random(3) == 1 then Play("burst", pos, 74, 98, 110, 0.5) end
+end
+
 -- impact sound for flying head chunks (used by gib/init_sv.lua)
 function hg.GibChunkSound(pos)
 	Play("wet", pos, 68, 105, 125, 0.45 * math.min(hg_headgib_volume:GetFloat(), 1))

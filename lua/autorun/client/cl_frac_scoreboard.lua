@@ -246,7 +246,7 @@ local function SBRow(parent, ply, idx)
 			local c = owner and 15 or 235
 			SBSpaced(tag, "FracSB_Kicker", bx + bw / 2, by + SBU(3), Color(c, c, c, 255 * a), TEXT_ALIGN_CENTER, SBU(2))
 		end
-		local sub = ply:IsBot() and "bot" or (self.talk > 0.5 and "speaking" or (me and "you" or (ply:IsAdmin() and "staff" or "")))
+		local sub = ply:IsBot() and "bot" or (self.talk > 0.5 and "speaking" or (me and (hg.FracSelfHidden and "you  -  hidden from everyone else" or "you") or (ply:IsAdmin() and "staff" or "")))
 		draw.SimpleText(sub, "FracSB_Sub", ax + as + SBU(16), h / 2 + SBU(1), Color(150, 150, 150, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
 		if not SBIsZCity() then

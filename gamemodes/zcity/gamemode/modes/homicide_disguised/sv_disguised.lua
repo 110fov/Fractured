@@ -6,6 +6,15 @@ MODE.GuiltDisabled = true
 
 resource.AddSingleFile("sound/disguised.mp3")
 
+-- MODE.Type stays "disguised" on this table after its round ends: without asking
+-- the current round, the random looks and the ability carried on into every
+-- later mode.
+local function IsDisguisedRound()
+	if MODE.Type ~= "disguised" then return false end
+	local round = CurrentRound and CurrentRound()
+	return istable(round) and round.name == "disguised"
+end
+
 -- Disguise ability for EVERYONE in the "disguised" homicide variation.
 -- This is a 1:1 copy of the infiltrator traitor subrole ability
 -- (modes/homicide/sv_subrole_abilities.lua): hold WALK and press R while
@@ -15,7 +24,7 @@ hook.Add("PlayerPostThink", "HMCD_Disguised_Disguise", function(ply)
 
 	if(ply:Alive() and ply.organism and not ply.organism.otrub)then
 		if(ply:KeyDown(IN_WALK))then
-			if(ply:KeyPressed(IN_RELOAD))then
+			if(ply:KeyPressed(IN_RELOAD) and IsDisguisedRound())then
 				local aim_ent, other_ply = hg.eyeTrace(ply,85).Entity
 				other_ply = hg.RagdollOwner(aim_ent) or aim_ent
 
@@ -55,27 +64,15 @@ hook.Add("PlayerPostThink", "HMCD_Disguised_Disguise", function(ply)
 	end
 end)
 
--- Mid-round respawns in disguised mode must also come back with a random
--- appearance (round start handles it in MODE.SpawnPlayers).
--- BUT fake exits must NOT re-roll: hg.FakeUp restores the appearance the
--- player had before faking (including the round-start random or a disguise
--- swap). This hook fires during that spawn too (OverrideSpawn is set, and the
--- exit runs inside ply.hg_fake_exiting), so skip it there - otherwise the
--- appearance would visibly change right after getting up.
-hook.Add("PlayerSpawn", "HMCD_Disguised_RandomAppearance", function(ply)
-	if MODE.Type ~= "disguised" then return end
-	if OverrideSpawn or ply.hg_fake_exiting then return end
-	if not hg or not hg.Appearance or not hg.Appearance.GetRandomAppearance then return end
-
-	timer.Simple(0.1, function()
-		if not IsValid(ply) or not ply:Alive() then return end
-
-		local app = hg.Appearance.GetRandomAppearance()
-		ply.CurAppearance = app
-		-- (CachedAppearance stays the player's own saved appearance, so the
-		-- next normal round puts it back on)
-		-- Apply the model too: without it the body keeps the old model while
-		-- the new random name can be any sex (men with women names).
-		hg.Appearance.ForceApplyAppearance(ply, app)
-	end)
-end)
+-- Everyone wears a random look, a new one every life. Asked by the appearance
+-- system (new_appearance/sv_init.lua) whenever somebody is dressed during THIS
+-- round; one spawn dresses a player more than once, so the look is kept for a
+-- moment. Getting up from a fake never asks. The saved look is not touched, so
+-- the next normal round puts the player's own one back on.
+function MODE:PlayerAppearance(ply)
+	if not ply.hgDisguisedLook or (ply.hgDisguisedLookAt or -100) + 2 < CurTime() then
+		ply.hgDisguisedLook = hg.Appearance.GetRandomAppearance()
+	end
+	ply.hgDisguisedLookAt = CurTime()
+	return ply.hgDisguisedLook, true
+end

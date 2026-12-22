@@ -512,7 +512,7 @@ hook.Add("Think", "HG_DynamicFabric_Animate", function()
     for ent, data in pairs(tracked) do
         if not IsValid(ent) then
             tracked[ent] = nil
-        elseif data.material then
+        elseif data.material and not ent.NotSeen and not ent:IsDormant() then
             local target = GetSpineBend(ent)
             data.blend = Lerp(lerp, data.blend or 0, target)
             data.material:SetFloat("$detailblendfactor", data.blend * intensity)

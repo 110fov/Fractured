@@ -1020,7 +1020,14 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	local ang, wep = ply:EyeAngles(), ply:GetActiveWeapon()
 	hg.OverrideSpawn(ply)
 	//local pos = ply:GetPos()
+	-- same life, same look (new_appearance/sv_init.lua)
+	local look = hg.Appearance and hg.Appearance.Snapshot and hg.Appearance.Snapshot(ply)
 	ply:Spawn()
+	if look then
+		hg.Appearance.RestoreSnapshot(ply, look)
+		-- once more after anything a spawn hook left for the next tick
+		timer.Simple(0, function() hg.Appearance.RestoreSnapshot(ply, look) end)
+	end
 	//ply:SetPos(pos)
 	ply:SetRenderMode(RENDERMODE_NORMAL)
 	ply.LastFakeUp = CurTime()

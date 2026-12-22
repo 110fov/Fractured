@@ -2,6 +2,17 @@
 hg.armor = {}
 local hg_gopro = ConVarExists("hg_gopro") and GetConVar("hg_gopro") or CreateClientConVar("hg_gopro", "0", true, false, "Toggle GoPro-like first-person camera view", 0, 1)
 
+-- The first-person helmets are placed for the default FOV (75). A wider view would shrink
+-- them until their outside edges show, so they are never drawn wider than that. Zooming in
+-- still carries through. view.fov is already widened for the screen's shape, so the limit is too.
+local HELMET_FOV_TAN = math.tan(math.rad(75 / 2)) * 0.75
+
+function hg.HelmetOverlayFov(view)
+	local aspect = ScrW() / math.max(ScrH(), 1)
+
+	return math.min(view.fov, math.deg(math.atan(HELMET_FOV_TAN * aspect)) * 2)
+end
+
 local vecAdjust2 = Vector(5, -6.3, -5)
 local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 	if ply:GetNetVar("headcrab") then return end
@@ -46,7 +57,9 @@ local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 
 	local gp = hg_gopro:GetBool()
 	local view = render.GetViewSetup()
-	cam.Start3D(view.origin,view.angles,view.fov + fFov,nil,nil,nil,nil,1,10)
+	-- (the GoPro camera sits outside the helmet and keeps the full view)
+	local overlayFov = math.max((gp and view.fov or hg.HelmetOverlayFov(view)) + fFov, 5)
+	cam.Start3D(view.origin,view.angles,overlayFov,nil,nil,nil,nil,1,10)
 		--cam.IgnoreZ(true)
 		local viewpunching = GetViewPunchAngles() / 2
 		local ang = view.angles + viewpunching

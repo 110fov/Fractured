@@ -63,6 +63,9 @@ if zb.modes and zb.modes.hmcd then zb.modes.hmcd.UndercoverKits = Kits end
 hook.Add("PlayerSpawn", "HMCD_Undercover_PocketKnife", function(ply)
 	if MODE.Type ~= "undercover" then return end
 	if OverrideSpawn or ply.hg_fake_exiting then return end
+	-- Type stays set on this table after its round: ask the current round as well
+	local round = CurrentRound and CurrentRound()
+	if not istable(round) or round.name ~= "undercover" then return end
 	timer.Simple(0.3, function()
 		if IsValid(ply) and ply:Alive() and ply:Team() ~= TEAM_SPECTATOR and MODE.Type == "undercover" then
 			Kits.Everyone(ply)

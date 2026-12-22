@@ -84,7 +84,7 @@ local rawSimple
 function P.Start(reason)
 	local now = SysTime()
 	if P.on then P.untilT = now + PROF_LEN return end
-	P.on, P.untilT, P.reason, P.t0 = true, now + PROF_LEN, reason, now
+	P.on, P.untilT, P.reason, P.t0, P.count = true, now + PROF_LEN, reason, now, 0
 	P.acc, P.calls, P.peak, P.frames, P.lastFrame = {}, {}, {}, {}, now
 
 	-- timers made during the window (ZCity sets up a lot of a round in them)
@@ -117,10 +117,93 @@ function P.Start(reason)
 	end
 end
 
+-- ---------------------------------------------------------------------------
+-- Lag test: the same window, plus the hooks that run per player (movement,
+-- voice, health, drawing). They are only wrapped while the test runs, so they
+-- cost nothing the rest of the time.
+--   server: zc_lagtest_sv   (admin)      client: zc_lagtest
+-- The result is printed in the console and added to the profile log.
+-- ---------------------------------------------------------------------------
+local DEEP = SERVER and {
+	"Tick", "PlayerTick", "Player Think", "PlayerPostThink", "StartCommand", "SetupMove", "Move", "FinishMove",
+	"VehicleMove", "HG_MovementCalc", "HG_MovementCalc_2", "Org Think", "Bones", "PlayerCanHearPlayersVoice",
+	"SetupPlayerVisibility", "EntityEmitSound", "PlayerFootstep", "ShouldCollide", "CalcMainActivity",
+	"UpdateAnimation", "EntityTakeDamage", "OnEntityCreated", "EntityRemoved",
+} or {
+	"Tick", "Player Think", "Player-Ragdoll think", "StartCommand", "SetupMove", "Move", "FinishMove", "Bones",
+	"PreRender", "RenderScene", "PrePlayerDraw", "PostPlayerDraw", "PostDrawPlayerRagdoll", "PostDrawAppearance",
+	"PreDrawOpaqueRenderables", "PostDrawOpaqueRenderables", "PreDrawTranslucentRenderables",
+	"PostDrawTranslucentRenderables", "CalcMainActivity", "UpdateAnimation", "EntityEmitSound", "OnNetVarSet",
+	"OnEntityCreated", "EntityRemoved",
+}
+-- drawing a player: timed as functions, they aren't hooks
+local DEEP_FUNCS = SERVER and {} or {
+	{ _G, "DrawPlayerRagdoll" }, { _G, "RenderArmors" }, { hg, "RenderWeapons" }, { hg, "GoreCalc" },
+	{ hg, "MainTPIKFunction" }, { hg, "RenderBandages" }, { hg, "RenderTourniquets" },
+}
+
+local function TimedFn(key, fn)
+	local function done(s, ...)
+		P.Add(key, SysTime() - s)
+		return ...
+	end
+	return function(...) return done(SysTime(), fn(...)) end
+end
+
+function P.DeepStart()
+	if P.undo then return end
+	P.undo = {}
+	-- ULib keeps its own table (with priorities); swap the function in place there
+	local ulib = hook.GetULibTable and hook.GetULibTable()
+	for _, event in ipairs(DEEP) do
+		if ulib then
+			for _, list in pairs(ulib[event] or {}) do
+				for id, entry in pairs(istable(list) and list or {}) do
+					if istable(entry) and isfunction(entry.fn) and not wrappers[entry.fn] then
+						local orig = entry.fn
+						local timed = TimedFn(event .. " / " .. tostring(id), orig)
+						entry.fn = timed
+						P.undo[#P.undo + 1] = function() if entry.fn == timed then entry.fn = orig end end
+					end
+				end
+			end
+		else
+			local list = {}
+			for id, fn in pairs(hook.GetTable()[event] or {}) do list[id] = fn end
+			for id, fn in pairs(list) do
+				if isstring(id) and isfunction(fn) and not wrappers[fn] then
+					local timed = TimedFn(event .. " / " .. id, fn)
+					hook.Add(event, id, timed)
+					P.undo[#P.undo + 1] = function()
+						local now = hook.GetTable()[event]
+						if now and now[id] == timed then hook.Add(event, id, fn) end
+					end
+				end
+			end
+		end
+	end
+	for _, d in ipairs(DEEP_FUNCS) do
+		local tbl, name = d[1], d[2]
+		local orig = tbl and tbl[name]
+		if isfunction(orig) then
+			local timed = TimedFn("function / " .. name, orig)
+			tbl[name] = timed
+			P.undo[#P.undo + 1] = function() if tbl[name] == timed then tbl[name] = orig end end
+		end
+	end
+end
+
+function P.DeepStop()
+	for _, undo in ipairs(P.undo or {}) do undo() end
+	P.undo = nil
+end
+
 local function Fmt(v) return string.format("%7.2f ms", v * 1000) end
 
 function P.Finish()
 	P.on = false
+	local deep = P.undo ~= nil
+	P.DeepStop()
 	if rawSimple then timer.Simple = rawSimple end
 	for name, fn in pairs(P.netOrig or {}) do net.Receivers[name] = fn end
 	P.netOrig = nil
@@ -130,19 +213,31 @@ function P.Finish()
 	table.sort(rows, function(a, b) return a.v > b.v end)
 	local out = { string.format("\n==== %s  %s, %ds window (%s) ====",
 		os.date("%Y-%m-%d %H:%M:%S"), SERVER and "SERVER" or "CLIENT", PROF_LEN, tostring(P.reason)) }
+	local span = math.max(SysTime() - P.t0, 0.001)
+	out[#out + 1] = string.format("-- %d players, %d entities, %.1f %s a second (average %.2f ms)%s",
+		player.GetCount(), ents.GetCount(), (P.count or 0) / span, SERVER and "ticks" or "frames",
+		span / math.max(P.count or 1, 1) * 1000, SERVER and string.format(", a tick is allowed %.2f ms", engine.TickInterval() * 1000) or "")
 	out[#out + 1] = "-- slowest frames/ticks (time since the previous one):"
 	table.sort(P.frames, function(a, b) return a.d > b.d end)
 	for i = 1, math.min(8, #P.frames) do
 		out[#out + 1] = string.format("  %s at +%.2fs", Fmt(P.frames[i].d), P.frames[i].at)
 	end
 	out[#out + 1] = "-- hooks / timers / net messages by total time (total, worst single call, calls):"
-	for i = 1, math.min(30, #rows) do
+	for i = 1, math.min(deep and 60 or 30, #rows) do
 		local r = rows[i]
 		out[#out + 1] = string.format("  %s  %s  x%-5d %s", Fmt(r.v), Fmt(P.peak[r.k] or 0), P.calls[r.k] or 0, r.k)
 	end
 	local text = table.concat(out, "\n") .. "\n"
 	if (file.Size(PROF_LOG, "DATA") or 0) > 300000 then file.Write(PROF_LOG, "") end
 	file.Append(PROF_LOG, text)
+	if deep then
+		-- line by line: a console message has a length limit
+		local to = P.tester
+		for _, line in ipairs(out) do
+			if SERVER and IsValid(to) then to:PrintMessage(HUD_PRINTCONSOLE, line) else print(line) end
+		end
+	end
+	P.tester = nil
 	P.acc, P.calls, P.peak, P.frames = nil, nil, nil, nil
 end
 
@@ -152,6 +247,7 @@ hook.Add("Think", "zc_profiler", function()
 	local now = SysTime()
 	local d = now - (P.lastFrame or now)
 	P.lastFrame = now
+	P.count = (P.count or 0) + 1
 	if d > 0.025 then P.frames[#P.frames + 1] = { d = d, at = now - P.t0 } end
 	if now > P.untilT then P.Finish() end
 end)
@@ -176,6 +272,15 @@ end
 concommand.Add(SERVER and "zc_profile_now_sv" or "zc_profile_now", function(ply)
 	if SERVER and IsValid(ply) and not ply:IsAdmin() then return end
 	P.Start("manual")
+end)
+
+concommand.Add(SERVER and "zc_lagtest_sv" or "zc_lagtest", function(ply)
+	if SERVER and IsValid(ply) and not ply:IsAdmin() then return end
+	local msg = "Lag test running for " .. PROF_LEN .. " seconds, keep playing..."
+	if SERVER and IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, msg) else print(msg) end
+	P.tester = ply
+	P.Start("lag test")
+	P.DeepStart()
 end)
 
 -- No table per call: {xpcall(...)} + unpack allocated garbage on every hook

@@ -540,7 +540,8 @@ players : 1 humans, 0 bots (20 max)
 		if lply:KeyDown(IN_SPEED) and lply:KeyDown(IN_WALK) and vel:LengthSqr() >= 10000 and IsValid(wep) and wep:GetClass() == "weapon_hands_sh" then
 			return (math.max((lply.PlayerClassName == "furry" and 0.2 or 0.25) / ((org.immobilization or 0) / 30 + 1),0.2) * wepMul) * weaponAdjust * stunmul + brainadjust
 		end
-		if isrunning and lply:GetMoveType() ~= MOVETYPE_NOCLIP then
+		-- aiming on the run already has the aiming sensitivity: do not halve it again
+		if isrunning and not (self and self.IsZoom and self:IsZoom()) and lply:GetMoveType() ~= MOVETYPE_NOCLIP then
 			return 0.5 * math.max(1 / ((org.immobilization or 0) / 30 + 1),0.4) * wepMul * weaponAdjust * stunmul + brainadjust
 		end
 
@@ -609,6 +610,10 @@ players : 1 humans, 0 bots (20 max)
 		local view = render_GetViewSetup()
 		local origin = view.origin
 		local angles = view.angles
+		-- the same for every entity, so worked out once
+		local forward = angles:Forward()
+		local farpoint = origin + forward * 9999
+		local mincos = math_cos(math_rad(hg_fov:GetInt()))
 
 		for i = 1, #entities do
 			v = entities[i]
@@ -627,11 +632,11 @@ players : 1 humans, 0 bots (20 max)
 			local min,max = v:GetModelBounds()
 			local len = (max - min):Length()
 			local vPos = v:GetPos()
-			local _, point, _ = util_DistanceToLine(origin, origin + angles:Forward() * 9999, vPos)
+			local _, point, _ = util_DistanceToLine(origin, farpoint, vPos)
 			local vSize = (point - vPos):GetNormalized() * len
 			local diff = (vPos + vSize - origin):GetNormalized()
 
-			if !v.shouldTransmit or (angles:Forward():Dot(diff) <= math_cos(math_rad(hg_fov:GetInt()))) then
+			if !v.shouldTransmit or (forward:Dot(diff) <= mincos) then
 				if not nochange then v.NotSeen = true end
 				if v == lply then LocalPlayerSeen = false end
 			else

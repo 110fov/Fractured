@@ -16,6 +16,7 @@ SWEP.Secondary.Ammo = "none"
 SWEP.Secondary.Automatic = true
 SWEP.ViewModel = ""
 SWEP.HoldType = "slam"
+SWEP.DeploySnd = "" -- must be a string: Deploy plays it every time after the first
 SWEP.supportTPIK = true
 SWEP.weaponPos = Vector(0,0,0)
 SWEP.weaponAng = Angle(0,0,0)

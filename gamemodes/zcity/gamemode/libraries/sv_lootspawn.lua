@@ -323,8 +323,10 @@ function hg.GenerateLoot(ply,ent,func)
 					AmmoCount = math.random(hg.ammoents[ammo].Count or 30)
 				end
 			else
-				local tbl = hg.ammotypeshuy[string.Replace(entName, "ent_ammo_", "")]
-				AmmoCount = math.random(tbl and hg.ammoents[tbl.name] and hg.ammoents[tbl.name].Count or 30)
+				-- fractured: ammoents is keyed by the short name ("nails"); the old lookup
+				-- by display name always missed, so everything rolled 1-30
+				local tbl = hg.ammoents[string.Replace(entName, "ent_ammo_", "")]
+				AmmoCount = math.random(tbl and tbl.Count or 30)
 			end
 		elseif entName == "*attachments*" then
 			local tbl = table.GetKeys(table.Random(hg.validattachments))

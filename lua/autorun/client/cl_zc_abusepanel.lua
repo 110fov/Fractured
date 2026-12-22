@@ -466,7 +466,7 @@ local function OpenPanel()
 	local frame = vgui.Create("SkeetForm")
 	Panel = frame
 	frame.Title = "abuse"
-	frame:SetSize(780, math.min(910, ScrH() - 40))
+	frame:SetSize(780, math.min(936, ScrH() - 40))
 	frame:Center()
 	frame:FracPopup()
 	frame.OnKeyCodePressed = function(f, key)
@@ -561,7 +561,7 @@ local function OpenPanel()
 	local act = right:Add("SkeetGroupBox")
 	act.Title = "Selected player"
 	act:Dock(TOP)
-	act:SetTall(358)
+	act:SetTall(384)
 
 	local nameLine = act:Add("DLabel")
 	nameLine:Dock(TOP)
@@ -586,6 +586,7 @@ local function OpenPanel()
 		{"Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end},
 		{"Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end},
 		{"Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, "copied " .. selected:SteamID()) end end},
+		{"Black figure", T("figure")},
 	})
 	for _, b in ipairs(targetButtons) do
 		local think = b.Think

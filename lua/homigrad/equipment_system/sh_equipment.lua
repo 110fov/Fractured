@@ -111,12 +111,8 @@ if CLIENT then
 
         local gp = false
         local view = render.GetViewSetup()
-        -- The overlay is tuned for the default FOV. Take the player's extra FOV
-        -- (hg_fov above 75) back out, so a high FOV doesn't spread the helmet
-        -- across the screen; zoom and other view changes still carry through.
-        local cvFov = GetConVar("hg_fov")
-        local extra = cvFov and math.max(0, cvFov:GetFloat() - 75) or 0
-        local overlayFov = math.max(view.fov - extra, 30) + fFov
+        -- never drawn wider than the default FOV it is tuned for (sh_armorstuff.lua)
+        local overlayFov = math.max(hg.HelmetOverlayFov(view), 30) + fFov
         cam.Start3D(view.origin,view.angles,overlayFov,nil,nil,nil,nil,1,10)
             --cam.IgnoreZ(true)
             local viewpunching = GetViewPunchAngles() / 2
@@ -188,7 +184,7 @@ end
 
 local function ArmorEffect(placement, armor, dmgInfo, org, hit, prot)
 	if prot < 0 then return end
-	local eff = "Impact"
+	local eff = "MetalSpark" -- ("Impact" stamps a metal bullet hole on the wearer's body)
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()
@@ -197,7 +193,7 @@ local function ArmorEffect(placement, armor, dmgInfo, org, hit, prot)
 	effdata:SetNormal(dir)
 	effdata:SetMagnitude(0.25)
 	effdata:SetRadius(2)
-	effdata:SetScale(0.1)
+	effdata:SetScale(1) -- (whole numbers only: 0.1 would be no sparks at all)
 	effdata:SetNormal(dir)
 	effdata:SetStart((hit and isvector(hit) and hit or dmgInfo:GetDamagePosition()) + dir)
 	effdata:SetEntity(hg.GetCurrentCharacter(org.owner))

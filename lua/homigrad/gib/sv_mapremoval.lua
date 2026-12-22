@@ -137,7 +137,7 @@ local function spawnGibPiece(pool, pos, vel, scale, spread, up, angleSpin)
 		end
 		if squelchBudget < 4 then
 			squelchBudget = squelchBudget + 1
-			ent:EmitSound("flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
+			ent:EmitSound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
 		end
 
 		if data.HitWorld then
@@ -169,7 +169,7 @@ function hg.SpawnFullBodyGibs(pos, vel)
 	-- meaty burst on the pile itself
 	hg.PlaySound("physics/flesh/flesh_bloody_break.wav", pos, 90, 85, 1)
 	hg.PlaySound("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", pos, 85, 95, 1)
-	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
+	hg.PlaySound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
 
 	local main = spawnGibPiece(torsoPool, pos, vel, 1.0, 120, math.Rand(60, 140))
 	spawnGibPiece(torsoPool, pos, vel, math.Rand(0.8, 1.0), 120, math.Rand(40, 100))

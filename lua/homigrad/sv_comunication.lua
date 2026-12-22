@@ -22,13 +22,16 @@ local function ChatLogic(output, input, isChat, teamonly, text)
 		chat_dist = chat_dist_whisper
 	end
 
-	if output:Alive() and input:Alive() and not output.organism.otrub and not input.organism.otrub and output.organism.o2[1] >= 15 and not output.organism.holdingbreath and input:TestPVS( output ) then
-		if input:GetPos():Distance(output:GetPos()) < chat_dist and not teamonly then
-			return true, true
-		else
-			return false
-		end
-	elseif not output:Alive() and not input:Alive() then
+	-- fractured: this runs for every pair of players several times a second, so
+	-- the cheap checks come first and the visibility test last (same answers)
+	local outAlive, inAlive = output:Alive(), input:Alive()
+	if outAlive and inAlive then
+		if teamonly or input:GetPos():DistToSqr(output:GetPos()) >= chat_dist * chat_dist then return false end
+		local outOrg, inOrg = output.organism, input.organism
+		if outOrg.otrub or inOrg.otrub or outOrg.o2[1] < 15 or outOrg.holdingbreath then return false end
+		if input:TestPVS( output ) then return true, true end
+		return false
+	elseif not outAlive and not inAlive then
 		return true
 	else
 		if not input:Alive() and output:Alive() then 
@@ -222,6 +225,9 @@ hook.Add("HG_ReplacePhrase", "BraindeadPhrase", function(ply, phrase, muffed, pi
 end)
 
 hook.Add("PlayerCanHearPlayersVoice", "RealisticVoice", function(listener,speaker)
+	-- a hidden owner is heard by nobody (adminlog/sv_undercover.lua)
+	if hg.IsHidden and listener ~= speaker and hg.IsHidden(speaker) then return false, false end
+
 	local result,is3D = ChatLogic(speaker,listener,false,false)
 	local speak = speaker:IsSpeaking()
 	speaker.IsSpeak = speak

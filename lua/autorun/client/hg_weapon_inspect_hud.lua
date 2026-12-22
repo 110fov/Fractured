@@ -89,7 +89,10 @@ local function USub(s, n)
 	local len = utf8.len(s)
 	if not len then return string.sub(s, 1, n) end
 	if n >= len then return s end
-	return string.sub(s, 1, utf8.offset(s, n + 1) - 1)
+	-- GMod's utf8.offset(s, n) is the start of the letter after the first n
+	-- (n + 1 ran off the end one letter before the last and errored)
+	local stop = utf8.offset(s, n)
+	return stop and string.sub(s, 1, stop - 1) or s
 end
 
 local function Reveal(p, text)
@@ -224,6 +227,12 @@ local function SpringTo(store, key, tx, ty, freq)
 	s.y, s.vy = ty + (y + (vy + y * w) * dt) * e, (vy - (vy + y * w) * w * dt) * e
 	return s.x, s.y
 end
+
+-- the same lines and plates for other readouts (Evaluate, homigrad/cl_evaluate.lua)
+hg.InspectUI = {
+	U = U, T = T, Upper = Upper, EaseOut = EaseOut, Reveal = Reveal,
+	Text = DrawTextLine, Box = DrawBox, Dot = Dot, Line = DrawAnimatedLine, Spring = SpringTo,
+}
 
 local function ScreenOf(pos)
 	if not pos then return end
@@ -439,6 +448,51 @@ local SLOT_NAMES = {
 	underbarrel = "Underbarrel", magwell = "Magazine", agsmag = "Magazine",
 }
 
+-- Where an attachment really is. A model's own position is often well away from
+-- what you see (and its bounding box can be far bigger), so this takes the
+-- middle of the actual mesh, once per model, relative to the bone it hangs on.
+local meshCenters = {} -- [model path] = { bone, pos } or false
+local function MeshCenter(mdl)
+	local cached = meshCenters[mdl]
+	if cached ~= nil then return cached end
+	meshCenters[mdl] = false
+
+	local meshes, binds = util.GetModelMeshes(mdl)
+	if not meshes or not binds then return false end
+
+	-- box around the vertices of each bone; the bone with the most wins
+	local bones, best = {}, nil
+	for _, part in ipairs(meshes) do
+		for _, v in ipairs(part.verticies or part.triangles or {}) do
+			local w = v.weights and v.weights[1]
+			local id = w and w.bone or 0
+			local b = bones[id]
+			if not b then
+				b = { bone = id, n = 0, mins = Vector(math.huge, math.huge, math.huge), maxs = Vector(-math.huge, -math.huge, -math.huge) }
+				bones[id] = b
+			end
+			b.n = b.n + 1
+			local pos, mins, maxs = v.pos, b.mins, b.maxs
+			mins.x, mins.y, mins.z = math.min(mins.x, pos.x), math.min(mins.y, pos.y), math.min(mins.z, pos.z)
+			maxs.x, maxs.y, maxs.z = math.max(maxs.x, pos.x), math.max(maxs.y, pos.y), math.max(maxs.z, pos.z)
+			if not best or b.n > best.n then best = b end
+		end
+	end
+	local bind = best and binds[best.bone]
+	if not bind or not bind.matrix then return false end
+
+	cached = { bone = best.bone, pos = bind.matrix * ((best.mins + best.maxs) * 0.5) }
+	meshCenters[mdl] = cached
+	return cached
+end
+
+local function AttachmentCenter(model)
+	local c = MeshCenter(model:GetModel() or "")
+	local mat = c and model:GetBoneMatrix(c.bone)
+	if mat then return mat * c.pos end
+	return model:LocalToWorld(model:OBBCenter())
+end
+
 -- placed: rects already on screen (the name and description) to keep clear of
 local function DrawAttachmentLabels(wep, elapsed, fade, placed)
 	local atts = wep.attachments
@@ -452,7 +506,7 @@ local function DrawAttachmentLabels(wep, elapsed, fade, placed)
 		local id = att[1]
 		local model = id and wep.modelAtt and wep.modelAtt[plc]
 		if IsValid(model) then
-			local scr = ScreenOf(model:GetPos() + Vector(0, 0, 6))
+			local scr = ScreenOf(AttachmentCenter(model))
 			if scr then
 				entries[#entries + 1] = {
 					index = index,
@@ -474,7 +528,7 @@ local function DrawAttachmentLabels(wep, elapsed, fade, placed)
 			surface.SetFont("FracIns_Tiny")
 			local sw2, sh2 = surface.GetTextSize(e.slot)
 			local bw, bh = math.max(tw, sw2) + U(22), th + sh2 + U(10)
-			local pad = U(24)
+			local pad = U(60) -- the point is on the part itself: keep the plate off it
 
 			local candidates = {
 				{ x = e.x - bw / 2, y = e.y - bh - pad }, -- up

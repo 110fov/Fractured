@@ -1,8 +1,8 @@
 -- Evaluate (traitor radial option, homicide rounds). Unlocks once the round
 -- has run 5 minutes; 30s cooldown. Tells the traitor how many people they've
--- killed this round and where the closest living bystander / hero is.
--- The client looks down at its hands and the readout comes up out of them
--- (cl_evaluate.lua).
+-- killed this round, where the closest living player (not a traitor) is and
+-- how long until the police come. The player looks over their palms and the
+-- readout comes up out of them (cl_evaluate.lua).
 --
 -- Console: hg_evaluate (same as the radial option)
 --          hg_evaluate_test (admin / singleplayer: ignores role, time and cooldown)
@@ -10,7 +10,12 @@
 util.AddNetworkString("hg_evaluate")
 util.AddNetworkString("hg_evaluate_result")
 util.AddNetworkString("hg_evaluate_reset")
+util.AddNetworkString("hg_evaluate_stop")
 
+local cvVisible = CreateConVar("hg_evaluate_visible", "1", FCVAR_ARCHIVE,
+	"Other players see a traitor looking over their palms while they evaluate", 0, 1)
+
+local ANIM_LEN = 6.95 -- LOOK_IN + HOLD in cl_evaluate.lua
 local UNLOCK_AFTER = 300
 local COOLDOWN = 30
 local CREDIT_WINDOW = 60 -- a death within this long of their last hit is credited to that attacker
@@ -60,6 +65,7 @@ local function ResetRound()
 		p.hgEvalKills = 0
 		p.hgEvalNext = 0
 		p.hgEvalLastBy = nil
+		p:SetNWFloat("hgEvalEnd", 0)
 	end
 	net.Start("hg_evaluate_reset")
 	net.Broadcast()
@@ -70,33 +76,47 @@ hook.Add("ZB_EndRound", "hg_evaluate_reset", ResetRound)
 ---------------------------------------------------------------------------
 -- the request
 ---------------------------------------------------------------------------
-local function Reply(ply, ok, reason, kills, target, label, nextAt)
+-- police: 0 = not coming this round, 1 = on the way (policeAt: when), 2 = already here
+local POLICE_NONE, POLICE_COMING, POLICE_HERE = 0, 1, 2
+
+local function Reply(ply, ok, reason, nextAt, kills, target, police, policeAt)
 	net.Start("hg_evaluate_result")
 		net.WriteBool(ok)
 		net.WriteString(reason or "")
-		net.WriteUInt(math.Clamp(kills or 0, 0, 255), 8)
-		net.WriteBool(target ~= nil)
-		if target then net.WriteVector(target) end
-		net.WriteString(label or "")
 		net.WriteFloat(nextAt or 0)
+		if ok then
+			net.WriteUInt(math.Clamp(kills or 0, 0, 255), 8)
+			net.WriteBool(target ~= nil)
+			if target then net.WriteVector(target) end
+			net.WriteUInt(police or POLICE_NONE, 2)
+			net.WriteFloat(policeAt or 0)
+		end
 	net.Send(ply)
 end
 
 local function Closest(ply)
-	local best, bestD, label
+	local best, bestD
 	local from = ply:GetPos()
 	for _, p in player.Iterator() do
 		if p ~= ply and p:Alive() and not p.isTraitor and p:Team() ~= TEAM_SPECTATOR then
 			local body = hg.GetCurrentCharacter and hg.GetCurrentCharacter(p) or p
 			local pos = IsValid(body) and body:GetPos() or p:GetPos()
 			local d = from:DistToSqr(pos)
-			if not bestD or d < bestD then
-				best, bestD = pos, d
-				label = (p.isGunner or p.isPolice) and "HERO" or "BYSTANDER"
-			end
+			if not bestD or d < bestD then best, bestD = pos, d end
 		end
 	end
-	return best, label
+	return best
+end
+
+-- the same conditions the round itself uses (homicide/sv_homicide.lua, RoundThink)
+local function Police()
+	local r = CurrentRound and CurrentRound()
+	if not istable(r) or not r.PoliceAllowed then return POLICE_NONE end
+	if r.PoliceSpawned then return POLICE_HERE end
+	local typ = istable(r.Types) and r.Types[r.Type]
+	local at = istable(r.saved) and tonumber(r.saved.PoliceTime)
+	if not typ or not typ.PoliceAllowed or not at or at - CurTime() > 3600 then return POLICE_NONE end
+	return POLICE_COMING, at
 end
 
 function EV.Run(ply, force)
@@ -114,15 +134,24 @@ function EV.Run(ply, force)
 			return Reply(ply, false, "Too early. " .. math.ceil(UNLOCK_AFTER - since) .. "s.")
 		end
 		if (ply.hgEvalNext or 0) > now then
-			return Reply(ply, false, "Again in " .. math.ceil(ply.hgEvalNext - now) .. "s.", nil, nil, nil, ply.hgEvalNext)
+			return Reply(ply, false, "Again in " .. math.ceil(ply.hgEvalNext - now) .. "s.", ply.hgEvalNext)
 		end
 	end
 	ply.hgEvalNext = now + COOLDOWN
-	local pos, label = Closest(ply)
-	Reply(ply, true, nil, ply.hgEvalKills or 0, pos, label, ply.hgEvalNext)
+	-- the arm pose other players see
+	if cvVisible:GetBool() then
+		ply:SetNWFloat("hgEvalStart", now)
+		ply:SetNWFloat("hgEvalEnd", now + ANIM_LEN)
+	end
+	Reply(ply, true, nil, ply.hgEvalNext, ply.hgEvalKills or 0, Closest(ply), Police())
 end
 
 net.Receive("hg_evaluate", function(_, ply) EV.Run(ply, false) end)
+-- put the hands down early (attacked, jumped)
+net.Receive("hg_evaluate_stop", function(_, ply)
+	local now = CurTime()
+	if ply:GetNWFloat("hgEvalEnd", 0) > now then ply:SetNWFloat("hgEvalEnd", now) end
+end)
 -- (hg_evaluate itself is a client command: cl_evaluate.lua sends the request)
 concommand.Add("hg_evaluate_test", function(ply)
 	if not IsValid(ply) or (not game.SinglePlayer() and not ply:IsAdmin()) then return end

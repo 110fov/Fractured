@@ -961,6 +961,10 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	
 	local dmg_before = dmgInfo:GetDamage()
 
+	-- the head's state before this hit (cracked-skull hits and the head wound
+	-- that pours after death need to know what this very hit changed)
+	local skullBefore, brainBefore = org.skull or 0, org.brain or 0
+
 	local lastPos, hitBoxs, inputHole, outputHole, outputDir, distance, tracePoses = nil,{},{},{},{},nil,nil
 	if dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT+DMG_SLASH+DMG_CLUB+DMG_GENERIC) then
 		lastPos, hitBoxs, inputHole, outputHole, outputDir, distance, tracePoses = hg.organism.Trace(dmgPos, dir, size, maxpen, boxs, pos, sphere, organs, dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT), Trace_Bullet, ent.organism, organs, dmg / 25, dmgInfo, dir)
@@ -1218,11 +1222,19 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		end
 	end
 
+	-- remember the bullet hole: if this shot turns out to be the fatal one, the
+	-- body pours from it (sv_headpour.lua). Shots a helmet stopped do not count.
+	if hitgroup == HITGROUP_HEAD and bit.band(dmgtype, DMG_BULLET + DMG_BUCKSHOT) > 0
+		and hg.organism.NoteHeadShot
+		and ((org.brain or 0) > brainBefore or (org.skull or 0) > skullBefore or skullBefore >= 1) then
+		hg.organism.NoteHeadShot(org, ent, dmgPosRaw, dirCool, (org.brain or 0) > brainBefore)
+	end
+
 	-- bone-crunch + flesh impact sound on melee head hits (the skull organ
 	-- sounds only fire once the skull fully breaks, so normal hits were silent)
 	if hitgroup == HITGROUP_HEAD and bit.band(dmgtype, DMG_CLUB + DMG_SLASH) > 0 then
 		sound.Play("bones/bone" .. math.random(8) .. ".mp3", dmgPos, 75, math.random(95, 105), 1)
-		sound.Play("flesh" .. math.random(1, 10) .. ".wav", dmgPos, 70, math.random(95, 120), 1)
+		sound.Play("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", dmgPos, 70, math.random(95, 120), 1)
 
 		-- heavy melee weapons take the head clean off on a heavy hit, right on
 		-- impact: the check used to sit in the delayed dmgstack timer, so the
@@ -1234,6 +1246,19 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				and (wep.TwoHanded or (wep.weight or 0) >= 1.4)
 				and math.random(10) == 1 then
 				hg.ExplodeHead(ent, dirCool)
+			end
+		end
+
+		-- the skull is already open: every further blow is a wet one and throws
+		-- a small cloud. The blow that cracks it keeps its own effect
+		-- (input_list.skull); the short gate only merges double hits of one swing.
+		if (org.skull or 0) >= 1 and (org.hgWetHeadNext or 0) <= time
+			and not org.headamputated and not ent.headexploded and not ent.noHead
+			and (ent.hgCurbStompAt or 0) <= time then -- a curb stomp has its own, bigger one
+			org.hgWetHeadNext = time + 0.12
+			if skullBefore >= 1 then
+				if hg.WetHeadHitSound then hg.WetHeadHitSound(dmgPosRaw) end
+				if hg.BloodMist then hg.BloodMist(org.owner, dmgPosRaw, vector_up * 0.6 - dirCool, 6) end
 			end
 		end
 	end

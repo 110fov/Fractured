@@ -103,6 +103,14 @@ function MODE:Intermission()
 	net.Broadcast()
 end
 
+-- own look, block colour (asked by the appearance system on every spawn)
+function MODE:PlayerAppearance(ply, app)
+	local block = self.Blocks[ply:Team()]
+	if not block then return end
+	app.AColor = Color(block.color.r, block.color.g, block.color.b)
+	return app
+end
+
 -- the block's colour replaces the player's own clothes colour (and is kept on their ragdoll)
 function MODE:ForceBlockColor(ply)
 	local block = self.Blocks[ply:Team()]

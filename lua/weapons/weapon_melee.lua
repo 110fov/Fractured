@@ -540,7 +540,12 @@ end
                 self:HideEmbeddedHands(WorldModel)
             end
 
-            if not self.cycling then
+            -- winding up a charged attack: its own sequence and cycle
+            local chargeCycle = not pulling and hg.MeleeCharge and hg.MeleeCharge.AnimCycle(self, WorldModel)
+            if chargeCycle then
+                self.lasthuyhuy = SysTime()
+                WorldModel:SetCycle(chargeCycle)
+            elseif not self.cycling then
                 local dtime = SysTime() - (self.lasthuyhuy or SysTime())
                 self.lasthuyhuy = SysTime()
                 
@@ -825,6 +830,10 @@ function SWEP:ModelAnim(model, pos, ang)
 
 	self.timetick2 = SysTime()
 
+    if hg.MeleeCharge then
+        pos, ang = hg.MeleeCharge.Pose(self, pos, ang)
+    end
+
     if self.ModelAnimAdd then
         return self:ModelAnimAdd(model,pos,ang)
     end
@@ -1035,9 +1044,13 @@ function SWEP:SetupDataTables()
 	self:NetworkVar("Bool", 6, "InAttack")
     self:NetworkVar("Float", 7, "AttackLength")
     self:NetworkVar("Float", 8, "AttackTime")
+	-- charged attacks, for everybody but the owner (melee_combat/sh_melee_charge.lua)
+	self:NetworkVar("Int", 9, "ChargeKind")
+	self:NetworkVar("Float", 10, "ChargeStart")
 end
 
 function SWEP:OwnerChanged()
+    if hg.MeleeCharge then hg.MeleeCharge.Clear(self) end
     if IsValid(self:GetOwner()) and self:GetOwner():IsPlayer() then
         self:PlayAnim("deploy",0.5,false,nil,false)
         self:SetHold(self.HoldType)
@@ -1057,6 +1070,7 @@ SWEP.Initialzed = false
 function SWEP:Deploy()
     if SERVER and self.Initialzed and not self:GetOwner().noSound then self:GetOwner():EmitSound(self.DeploySnd,65) end
     self.Initialzed = true
+    if hg.MeleeCharge then hg.MeleeCharge.Clear(self) end
     self:PlayAnim("deploy", 1, false, nil, false)
     self:SetHold(self.HoldType)
 	
@@ -1064,6 +1078,7 @@ function SWEP:Deploy()
 end
 
 function SWEP:Holster(wep)
+    if hg.MeleeCharge then hg.MeleeCharge.Clear(self) end
     self:SetInAttack(false)
     return true
 end
@@ -1126,20 +1141,23 @@ end
 function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
     //if SERVER then owner:SetNetVar("slowDown", owner:GetNetVar("slowDown", 0) + (attacktype and self.DamageSecondary or self.DamagePrimary)) end
     
+    local swing = self.hgSwing -- charged swing multipliers
+
     if not self.FirstAttackTick then 
         if CLIENT then
             if owner == lply and self.viewpunch then
-                ViewPunch(self.ViewPunch1)
+                ViewPunch(swing and self.ViewPunch1 * swing.punch or self.ViewPunch1)
                 self.viewpunch = nil
             end
         else
             self.Penetration = attacktype and self.PenetrationSecondary or self.PenetrationPrimary
+            if swing then self.Penetration = (self.Penetration or 1) * swing.pen end
             self.PenetrationSize = attacktype and self.PenetrationSizeSecondary or self.PenetrationSizePrimary
             
             owner:EmitSound(self.AttackSwing or "weapons/knife/knife_slash1.wav",50,math.random(95,105))
             
             if owner.organism then
-                owner.organism.stamina.subadd = owner.organism.stamina.subadd + (attacktype and self.StaminaSecondary or self.StaminaPrimary) * 0.5 * math.Clamp(vellen / 200, 1, 1.25)
+                owner.organism.stamina.subadd = owner.organism.stamina.subadd + (attacktype and self.StaminaSecondary or self.StaminaPrimary) * (swing and swing.stam or 1) * 0.5 * math.Clamp(vellen / 200, 1, 1.25)
             end
 
             if !attacktype then
@@ -1253,6 +1271,20 @@ function SWEP:PlayEffects(trace, attacktype)
 			owner:ScreenShake(trace.HitPos, 35, 10, 0.5, 150, false)
 		end
     end
+end
+
+-- a charged thrust also bleeds more
+function SWEP:DealMeleeDamage(ent, dmginfo)
+    local bleed = self.hgSwing and self.hgSwing.bleed
+    if not bleed then
+        ent:TakeDamageInfo(dmginfo)
+        return
+    end
+
+    local old = self.BleedMultiplier
+    self.BleedMultiplier = (old or 1) * bleed
+    ent:TakeDamageInfo(dmginfo)
+    self.BleedMultiplier = old
 end
 
 function SWEP:BreakGlass(ent)
@@ -1429,6 +1461,8 @@ function SWEP:CustomThink()
 
     self:SetHold(owner.suiciding and self.SuicideHoldType or self.HoldType)
 
+    if hg.MeleeCharge then hg.MeleeCharge.Think(self, owner) end
+
     if SERVER and owner.organism and owner.organism.rarmamputated then
         self:RemoveFake()
 		
@@ -1506,6 +1540,7 @@ function SWEP:CustomThink()
             local shouldhit = (IsValid(ent) or ent:IsWorld())
 
             local dmg = math.random(self.DamagePrimary - 3, self.DamagePrimary + 3)
+            if self.hgSwing then dmg = dmg * self.hgSwing.dmg end
 
             local soft = self:IsEntSoft(ent)
             if !shouldhit then
@@ -1610,7 +1645,7 @@ function SWEP:CustomThink()
                 dmginfo:SetDamagePosition(trace.HitPos)
                 
                 self.slash = self.MultiDmg1
-                ent:TakeDamageInfo(dmginfo)
+                self:DealMeleeDamage(ent, dmginfo)
                 self.attackedOnce = true
                 self.slash = nil
 
@@ -1663,6 +1698,7 @@ function SWEP:CustomThink()
             local shouldhit = (IsValid(ent) or ent:IsWorld())
 
             local dmg = math.random(self.DamageSecondary - 3, self.DamageSecondary + 3)
+            if self.hgSwing then dmg = dmg * self.hgSwing.dmg end
 
             if !shouldhit then
                 goto meleeskip2
@@ -1723,7 +1759,7 @@ function SWEP:CustomThink()
 
                 self.slash = self.MultiDmg2
                 --print(dmg)
-                ent:TakeDamageInfo(dmginfo)
+                self:DealMeleeDamage(ent, dmginfo)
                 self.attackedOnce = true
                 self.slash = nil
 
@@ -1799,6 +1835,10 @@ function SWEP:PrimaryAttack()
         return
     end
 
+    -- winding up a charged attack: the swing comes when LMB is let go
+    local charge = hg.MeleeCharge
+    if charge and charge.Busy(self) then return end
+
     -- While faked and holding Ctrl the weapon must stay in hand, but cannot swing.
     if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) then return end
 
@@ -1825,22 +1865,25 @@ function SWEP:PrimaryAttack()
     if (self:GetLastAttack() + self:GetAttackWait()) > CurTime() then return end
     if self.lastattack and (self.lastattack + self.attackwait) > CurTime() then return end
 
-    local mul = 1 / math.Clamp((180 - self:GetOwner().organism.stamina[1]) / 90, 1, 2)
+    if charge and charge.Begin(self, ply, 1) then return end
 
-    
+    local mul = 1 / math.Clamp((180 - self:GetOwner().organism.stamina[1]) / 90, 1, 2)
+    local swing = charge and charge.Swing(self, 1) -- timing of a charged swing, nil for a normal one
+    local attackTime = swing and swing.time or self.AttackTime
+
     self.HitEnts = nil
     self.FirstAttackTick = false
     self.AttackHitPlayed = false
     self.HitWorld = false
-    self:PlayAnim("attack", self.AnimTime1 / mul,false,nil,false,false)
+    self:PlayAnim("attack", (swing and swing.anim or self.AnimTime1) / mul,false,nil,false,false, swing and swing.seq, swing and swing.from)
     self:SetAttackType(1)
-    self:SetLastAttack(CurTime() + self.AttackTime / mul)
+    self:SetLastAttack(CurTime() + attackTime / mul)
     self:SetAttackTime(self:GetLastAttack() + (self.AttackTimeLength / mul))
     self:SetAttackLength(self.AttackLen1)
-    self:SetAttackWait(self.WaitTime1 / mul)
+    self:SetAttackWait((swing and swing.wait or self.WaitTime1) / mul)
     self:SetInAttack(true)
-    self.lastattack = CurTime() + self.Attack2Time / mul
-    self.attackwait = self.WaitTime2 / mul
+    self.lastattack = CurTime() + (swing and swing.time or self.Attack2Time) / mul
+    self.attackwait = (swing and swing.wait or self.WaitTime2) / mul
     if CLIENT and not self:IsLocal() and ply.AnimRestartGesture then
         self:GetOwner():AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
     end
@@ -1946,8 +1989,18 @@ function SWEP:SecondaryAttack(override, forceThrow)
         if self.lastattack and (self.lastattack + self.attackwait) > CurTime() then return end
     end
 
+    -- slash mode of the knives (LMB, see CanPrimaryAttack) charges like a stab
+    local charge = hg.MeleeCharge
+    if charge and self.allowsec and not forceThrow and charge.Begin(self, ply, 2) then return end
+    if charge and self.hgCharge then
+        -- a throw or shove out of a wind-up takes over
+        charge.Clear(self)
+        self.hgChargeLock = hg.KeyDown(ply, IN_ATTACK) or nil
+    end
+    local swing = charge and charge.Swing(self, 2)
+
     local mul = 1 / math.Clamp((180 - ply.organism.stamina[1]) / 90, 1, 2)
-    local windup = tonumber(self.Attack2Time) or 0.3
+    local windup = swing and swing.time or tonumber(self.Attack2Time) or 0.3
     local attackWindow = tonumber(self.Attack2TimeLength) or 0.1
     local hatchetThrowAnim = forceThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
     -- Always-throw weapons (hatchet/tomahawk/spears/bottles/...) throw on
@@ -1972,16 +2025,16 @@ function SWEP:SecondaryAttack(override, forceThrow)
     self.AttackHitPlayed = false
     self.HitWorld = false
     local throwForceSeq = (hatchetThrowAnim and not mainThrow) and "Attack_Quick" or nil
-    self:PlayAnim("attack2", (self.AnimTime2 or 0.6) / mul, false, nil, false, false, throwForceSeq)
+    self:PlayAnim("attack2", (swing and swing.anim or self.AnimTime2 or 0.6) / mul, false, nil, false, false, throwForceSeq, swing and swing.from)
     self.hgThrowWindup = nil
     self:SetAttackType(2)
     self:SetLastAttack(CurTime() + windup / mul)
     self:SetAttackTime(self:GetLastAttack() + (attackWindow / mul) )
     self:SetAttackLength(self.AttackLen2 or 30)
-    self:SetAttackWait((self.WaitTime2 or 0.5) / mul)
+    self:SetAttackWait((swing and swing.wait or self.WaitTime2 or 0.5) / mul)
     self:SetInAttack(true)
     self.lastattack = CurTime() + windup / mul
-    self.attackwait = (self.WaitTime2 or 0.5) / mul
+    self.attackwait = (swing and swing.wait or self.WaitTime2 or 0.5) / mul
 
     if CLIENT and ply.AnimRestartGesture then
         if mainThrow then
@@ -2117,7 +2170,7 @@ elseif CLIENT then
 
         if ent.IsLocal and !ent:IsLocal() then
             if IsValid(ent) and ent.PlayAnim then
-                ent:PlayAnim(tbl.anim,tbl.time,tbl.cycling,tbl.callback,tbl.reverse,nil,tbl.forceSeq)
+                ent:PlayAnim(tbl.anim,tbl.time,tbl.cycling,tbl.callback,tbl.reverse,nil,tbl.forceSeq,tbl.from)
                 
                 if (tbl.anim == "attack" or tbl.anim == "attack2") and ent:GetOwner().AnimRestartGesture and IsValid(ent:GetOwner()) and not ent:GetOwner():IsWorld() then
                     local throwAct = tbl.throw
@@ -2130,7 +2183,8 @@ elseif CLIENT then
     end)
 end
 
-function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, forceSeq)
+-- fromCycle: start that far into the sequence (time stays the length of the whole sequence)
+function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, forceSeq, fromCycle)
     if SERVER then
         sendtoclient = sendtoclient or false
         net.Start("melee_attack")
@@ -2141,6 +2195,7 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
                 callback = callback,
                 reverse = reverse,
                 forceSeq = forceSeq,
+                from = fromCycle,
                 throw = self.hgThrowWindup and true or nil,
             }
             net.WriteTable(netTbl) 
@@ -2153,12 +2208,13 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
 		if self.tries > 0 then
 			timer.Simple(0.01,function()
                 if not IsValid(self) then return end
-				self:PlayAnim(anim,time,cycling,callback,reverse,sendtoclient,forceSeq)
+				self:PlayAnim(anim,time,cycling,callback,reverse,sendtoclient,forceSeq,fromCycle)
 			end)
 		end
 		return
 	end
     self.tries = 10
+    if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self) end
 
     local heldModel = self:ResolveWorldModel(true)
     if self:GetWM():GetModel() ~= heldModel then self:GetWM():SetModel(heldModel) end
@@ -2168,7 +2224,7 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
     if seq and seq >= 0 then
         self:GetWM():SetSequence(seq)
     end
-    self.animtime = CurTime() + time
+    self.animtime = CurTime() + time * (1 - (fromCycle or 0))
     self.animspeed = time
     self.cycling = cycling
     self.reverseanim = reverse

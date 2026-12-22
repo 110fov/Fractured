@@ -119,6 +119,46 @@ local function isOurs(sub)
 	return sub ~= nil and sub ~= "" and string.find(sub, "hgburn_", 1, true) ~= nil
 end
 
+-- Fractured: ZCity's clothes are light grey textures, coloured at draw time by a
+-- PlayerColor proxy (only where the texture's alpha says so: $blendtintbybasealpha).
+-- A clone has no proxies, so burning clothes lost their colour and turned white.
+-- The clone keeps the alpha mask now and the wearer's colour goes into its tint.
+local UNSET = Vector(-1, -1, -1)
+local COLOR_DEFAULT = Vector(0.24, 0.35, 0.42) -- what the proxy uses without a colour
+
+local function wearerColor(ent)
+	local col
+	if ent:IsPlayer() then
+		col = ent:GetPlayerColor()
+	else
+		-- Entity:GetPlayerColor() (cl_fake) returns black for "never set": ask directly
+		col = ent:GetNWVector("PlayerColor", UNSET)
+		if col.x < 0 then
+			local owner = ent:GetNWEntity("ply")
+			col = IsValid(owner) and owner:IsPlayer() and owner:GetPlayerColor() or COLOR_DEFAULT
+		end
+	end
+	-- same limits as the Clamp proxy in the clothing materials
+	return math.Clamp(col.x, 0.01, 1.25), math.Clamp(col.y, 0.01, 1.25), math.Clamp(col.z, 0.01, 1.25)
+end
+
+-- does this material take the player colour?
+local coloredCache = {}
+local function isColored(name, mat)
+	if mat:GetInt("$blendtintbybasealpha") == 1 then return true end
+	local c = coloredCache[name]
+	if c == nil then
+		c = false
+		if string.sub(name, 1, 1) ~= "!" then
+			local path = string.lower(string.gsub(name, "%.vmt$", ""))
+			local vmt = file.Read("materials/" .. path .. ".vmt", "GAME")
+			c = vmt ~= nil and string.find(string.lower(vmt), "playercolor", 1, true) ~= nil
+		end
+		coloredCache[name] = c
+	end
+	return c
+end
+
 -- Clone of the body's current sub-material, with the burn overlay on top.
 local function getBurnMat(ent, slot, srcName)
 	local srcMat = Material(srcName)
@@ -126,7 +166,14 @@ local function getBurnMat(ent, slot, srcName)
 	local base = srcMat:GetTexture("$basetexture")
 	if not base then return nil end
 
-	local name = "hgburn_" .. ent:EntIndex() .. "_" .. slot
+	-- these pick the shader variant when the material is made and cannot be changed
+	-- on a reused one, so they are part of the name (a new outfit on the same slot)
+	local masked = srcMat:GetInt("$blendtintbybasealpha") == 1
+	local nocull = srcMat:GetInt("$nocull") == 1
+	local alphatest = srcMat:GetInt("$alphatest") == 1
+	local translucent = srcMat:GetInt("$translucent") == 1
+	local name = "hgburn_" .. ent:EntIndex() .. "_" .. slot .. "_"
+		.. (masked and 1 or 0) .. (nocull and 1 or 0) .. (alphatest and 1 or 0) .. (translucent and 1 or 0)
 	local params = {
 		["$basetexture"]       = base:GetName(),
 		["$model"]             = 1,
@@ -137,17 +184,21 @@ local function getBurnMat(ent, slot, srcName)
 		["$detailblendmode"]   = 2,                -- translucent detail: overlay alpha = coverage
 		["$color2"]            = "[1 1 1]",
 	}
-	if srcMat:GetInt("$nocull") == 1 then params["$nocull"] = 1 end
-	if srcMat:GetInt("$alphatest") == 1 then
+	if masked then
+		params["$blendtintbybasealpha"] = 1
+		params["$blendtintcoloroverbase"] = srcMat:GetFloat("$blendtintcoloroverbase") or 0
+	end
+	if nocull then params["$nocull"] = 1 end
+	if alphatest then
 		params["$alphatest"] = 1
 		params["$alphatestreference"] = srcMat:GetFloat("$alphatestreference") or 0.5
 	end
-	if srcMat:GetInt("$translucent") == 1 then params["$translucent"] = 1 end
+	if translucent then params["$translucent"] = 1 end
 
 	local mat = CreateMaterial(name, "VertexLitGeneric", params)
 	if not mat or mat:IsError() then return nil end
 	mat:SetTexture("$basetexture", base) -- CreateMaterial returns the cached material when the name is reused
-	return mat, name
+	return mat, name, isColored(srcName, srcMat)
 end
 
 local function restoreBody(ent, st)
@@ -190,6 +241,7 @@ local function applyLook(ent, st, heat)
 		cloth = sampleTint("cloth", heat, anchors),
 	}
 	local scale = cl_scale:GetFloat()
+	local wr, wg, wb -- the wearer's colour, looked up once when a slot needs it
 
 	local mats = ent:GetMaterials()
 	if not mats then return end
@@ -215,9 +267,9 @@ local function applyLook(ent, st, heat)
 				local restore = cur
 				if ours then restore = (entry and entry.restore) or "" end
 				local src = (restore ~= "" and restore) or mats[i]
-				local mat, name = getBurnMat(ent, slot, src)
+				local mat, name, colored = getBurnMat(ent, slot, src)
 				if mat then
-					entry = { restore = restore, kind = kind, mat = mat, name = name }
+					entry = { restore = restore, kind = kind, mat = mat, name = name, colored = colored }
 					st.slots[slot] = entry
 					mat:SetFloat("$detailblendfactor", 1)
 					ent:SetSubMaterial(slot, "!" .. name)
@@ -238,6 +290,10 @@ local function applyLook(ent, st, heat)
 					entry.kf = st.kf
 				end
 				local tint = tints[kind]
+				if entry.colored then
+					if not wr then wr, wg, wb = wearerColor(ent) end
+					tint = Vector(tint.x * wr, tint.y * wg, tint.z * wb)
+				end
 				local old = entry.tint
 				if not old or math.abs(old.x - tint.x) + math.abs(old.y - tint.y) + math.abs(old.z - tint.z) > 0.004 then
 					mat:SetVector("$color2", tint)

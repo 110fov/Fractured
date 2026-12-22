@@ -427,6 +427,66 @@ if CLIENT then
         if m and not m:IsError() then mistMats[#mistMats + 1] = m end
     end
     if #mistMats == 0 then mistMats[1] = Material("effects/blood_core") end
+    -- The mist belongs to the limb it came from. Every cloud tracks one point on
+    -- the head / neck bone (player, fake ragdoll, death ragdoll), and that point
+    -- is followed with a lag, so the mist trails the limb instead of being glued
+    -- to it. As a particle ages it lets go of the limb and the wind takes it.
+    -- The tracking runs from the particles' own think, once per frame per cloud:
+    -- no hook, no list, nothing left over when the last particle is gone.
+    local MIST_BREAK_DIST = 96 -- a bigger jump than this is a teleport, not motion
+
+    -- the body that shows this owner's limb right now, nil while there is none
+    function NX.MistBody(owner)
+        if not IsValid(owner) then return nil end
+        if not owner:IsPlayer() then return owner end
+        if not owner:Alive() then
+            local rag = owner:GetNWEntity("RagdollDeath")
+            if not IsValid(rag) then rag = owner:GetNWEntity("FakeRagdoll") end
+            return IsValid(rag) and rag or nil
+        end
+        local rag = owner:GetNWEntity("FakeRagdoll")
+        return IsValid(rag) and rag or owner
+    end
+
+    -- world position / angle of the bone, nil when the body is not set up here
+    function NX.MistBone(body, boneName)
+        if not IsValid(body) or body:IsDormant() then return nil end
+        local b = body:LookupBone(boneName)
+        if not b then return nil end
+        local m = body:GetBoneMatrix(b)
+        local pos, ang
+        if m then pos, ang = m:GetTranslation(), m:GetAngles() else pos, ang = body:GetBonePosition(b) end
+        if not pos or pos:IsEqualTol(body:GetPos(), 0.01) then return nil end
+        return pos, ang
+    end
+
+    -- c.smooth is the lagging copy of the tracked point; particles move by how
+    -- much it moved since they last looked
+    function NX.MistTrack(c)
+        local now = CurTime()
+        local dt = math.min(now - c.last, 0.1)
+        if dt <= 0 then return end
+        c.last = now
+        if not c.owner then return end
+
+        -- a corpse stays the anchor after its owner respawns; a body that is
+        -- gone (got up, turned into the death ragdoll) is looked up again
+        if not IsValid(c.body) or c.body:IsPlayer() then c.body = NX.MistBody(c.owner) end
+        local pos, ang = NX.MistBone(c.body, c.bone)
+        if pos then
+            local at = LocalToWorld(c.lpos, angle_zero, pos, ang)
+            if at:DistToSqr(c.anchor) > MIST_BREAK_DIST * MIST_BREAK_DIST then
+                c.owner = nil
+                return
+            end
+            c.anchor = at
+        elseif not IsValid(c.owner) and not IsValid(c.body) then
+            c.owner = nil
+            return
+        end
+        c.smooth = c.smooth + (c.anchor - c.smooth) * (1 - math.exp(-9 * dt))
+    end
+
     -- Three layers: a quick dense burst along the spray, a body that swells and
     -- drifts, and a faint haze that lingers and rises. Each particle runs its
     -- own fade curve (holds, then thins out smoothly) and darkens as it thins,
@@ -434,9 +494,22 @@ if CLIENT then
     local function MistThink(p, d)
         local life = p:GetLifeTime() / math.max(p:GetDieTime(), 0.01)
         if life >= 1 then return end
+
+        local c, now = d.cloud, CurTime()
+        NX.MistTrack(c)
+        local dt = math.min(now - d.last, 0.1)
+        d.last = now
+        -- holds on to the limb at first, has let go completely at 80% of its life
+        local hold = 1 - Smooth((life - 0.3) / 0.5)
+        local wind = Smooth((life - 0.2) / 0.6)
+        local step = (c.smooth - d.seen) * hold + c.wind * (wind * d.windMul * dt)
+        d.seen = c.smooth
+        -- a slow curl so the cloud shears apart instead of sliding as one sheet
+        step = step + c.side * (math.sin(now * 2.2 + d.phase) * 5 * wind * dt)
+        p:SetPos(p:GetPos() + step)
+
         -- alpha: hold briefly, then ease out (smoothstep from hold..1)
-        local f = math.Clamp((life - d.hold) / (1 - d.hold), 0, 1)
-        f = f * f * (3 - 2 * f)
+        local f = Smooth((life - d.hold) / (1 - d.hold))
         p:SetStartAlpha(d.a * (1 - f))
         p:SetEndAlpha(d.a * (1 - f))
         -- size: fast swell early, slow spread later (ease-out cubic)
@@ -447,14 +520,16 @@ if CLIENT then
         -- thins from blood red towards a dark rust as it spreads
         local k = 1 - 0.45 * f
         p:SetColor(d.r * k, d.g * k + 4 * f, d.b * k + 3 * f)
-        p:SetNextThink(CurTime() + 0.03)
+        p:SetNextThink(now)
     end
 
-    local function MistParticle(em, pos, vel, die, alpha, s0, s1, hold, grav, drag, rollDelta)
+    local function MistParticle(em, cloud, pos, vel, die, alpha, s0, s1, hold, grav, drag, rollDelta)
         local p = em:Add(mistMats[math.random(#mistMats)], pos)
         if not p then return end
         local r = math.random(95, 135)
-        local d = { a = alpha, s0 = s0, s1 = s1, hold = hold, r = r, g = math.random(0, 6), b = math.random(0, 6) }
+        local d = { a = alpha, s0 = s0, s1 = s1, hold = hold, r = r, g = math.random(0, 6), b = math.random(0, 6),
+            cloud = cloud, seen = cloud.smooth, last = CurTime(),
+            windMul = math.Rand(0.7, 1.3), phase = math.Rand(0, 6.28) }
         p:SetVelocity(vel)
         p:SetDieTime(die)
         p:SetStartAlpha(alpha) p:SetEndAlpha(alpha)
@@ -470,49 +545,73 @@ if CLIENT then
         p:SetNextThink(CurTime())
     end
 
-    local function SpawnNeckMist(pos, dir, size)
+    -- one breeze per cloud, picked so it does not blow straight into a wall
+    function NX.MistWind(pos)
+        local dir
+        for _ = 1, 4 do
+            local yaw = math.Rand(0, 6.28)
+            dir = Vector(math.cos(yaw), math.sin(yaw), 0)
+            if not util.TraceLine({ start = pos, endpos = pos + dir * 60, mask = MASK_SOLID_BRUSHONLY }).Hit then break end
+        end
+        return dir * math.Rand(20, 32) + Vector(0, 0, math.Rand(3, 8)), Vector(-dir.y, dir.x, 0)
+    end
+
+    local function SpawnNeckMist(pos, dir, size, owner, boneName)
         local em = ParticleEmitter(pos, false)
         if not em then return end
+        em:SetNearClip(8, 32) -- thins out right in front of the camera
         dir = (isvector(dir) and dir:LengthSqr() > 0.01) and dir:GetNormalized() or Vector(0, 0, 1)
-        local n = math.Clamp(math.floor(size), 6, 18)
-        -- one gentle breeze per cloud, so the haze drifts off together
-        local wind = Vector(math.Rand(-1, 1), math.Rand(-1, 1), 0):GetNormalized() * math.Rand(2, 5)
+        local n = math.Clamp(math.floor(size), 3, 18)
+        -- the small clouds are smaller, not just thinner
+        local sc = math.Clamp(size / 10, 0.45, 1)
+
+        local wind, side = NX.MistWind(pos)
+        local cloud = { wind = wind, side = side, anchor = pos, smooth = pos, last = CurTime() }
+        local body = NX.MistBody(owner)
+        local bpos, bang = NX.MistBone(body, boneName)
+        if bpos and bpos:DistToSqr(pos) < MIST_BREAK_DIST * MIST_BREAK_DIST then
+            cloud.owner, cloud.body, cloud.bone = owner, body, boneName
+            cloud.lpos = WorldToLocal(pos, angle_zero, bpos, bang)
+        end
 
         -- burst: dense, small, shot along the spray and braked hard by the air
         for _ = 1, n do
-            MistParticle(em, pos + VectorRand() * 0.6,
-                dir * math.Rand(18, 46) + VectorRand() * 6,
+            MistParticle(em, cloud, pos + VectorRand() * 0.6,
+                (dir * math.Rand(18, 46) + VectorRand() * 6) * sc,
                 math.Rand(0.6, 1.0), math.random(95, 135),
-                math.Rand(0.7, 1.6), math.Rand(4, 7), 0.15,
+                math.Rand(0.7, 1.6), math.Rand(4, 7) * sc, 0.15,
                 Vector(0, 0, -10), 140, math.Rand(-1.2, 1.2))
         end
         -- body: follows the spray more slowly, swells and starts to drift
         for _ = 1, math.ceil(n * 0.7) do
-            MistParticle(em, pos + dir * math.Rand(1, 4) + VectorRand() * 1.2,
-                dir * math.Rand(8, 20) + VectorRand() * 4 + wind + Vector(0, 0, math.Rand(0, 3)),
-                math.Rand(1.8, 2.8), math.random(55, 80),
-                math.Rand(2, 3.5), math.Rand(11, 18), 0.25,
-                Vector(0, 0, -3) + wind * 0.5, 70, math.Rand(-0.5, 0.5))
+            MistParticle(em, cloud, pos + (dir * math.Rand(1, 4) + VectorRand() * 1.2) * sc,
+                (dir * math.Rand(8, 20) + VectorRand() * 4 + Vector(0, 0, math.Rand(0, 3))) * sc,
+                math.Rand(2.2, 3.4), math.random(55, 80),
+                math.Rand(2, 3.5) * sc, math.Rand(11, 18) * sc, 0.3,
+                Vector(0, 0, -3), 70, math.Rand(-0.5, 0.5))
         end
         -- haze: very faint, large, rises a little and lingers before it's gone
-        for _ = 1, math.max(2, math.ceil(n / 3)) do
-            MistParticle(em, pos + dir * math.Rand(3, 7) + VectorRand() * 2,
-                dir * math.Rand(3, 8) + wind * 1.5 + Vector(0, 0, math.Rand(2, 5)),
+        for _ = 1, math.max(sc < 1 and 1 or 2, math.ceil(n / 3)) do
+            MistParticle(em, cloud, pos + (dir * math.Rand(3, 7) + VectorRand() * 2) * sc,
+                (dir * math.Rand(3, 8) + Vector(0, 0, math.Rand(2, 5))) * sc,
                 math.Rand(3.5, 5.0), math.random(22, 34),
-                math.Rand(5, 8), math.Rand(22, 32), 0.3,
-                Vector(0, 0, 1.5) + wind * 0.6, 40, math.Rand(-0.25, 0.25))
+                math.Rand(5, 8) * sc, math.Rand(22, 32) * sc, 0.3,
+                Vector(0, 0, 1.5), 40, math.Rand(-0.25, 0.25))
         end
         em:Finish()
     end
 
+    -- sent by hg.BloodMist (server part of this file)
     net.Receive("ZC_NeckCloud", function()
+        local owner = net.ReadEntity()
+        local neck = net.ReadBool()
         local pos = net.ReadVector()
-        local dir = net.ReadVector()
-        local size = net.ReadUInt(8)
+        local dir = net.ReadNormal()
+        local size = net.ReadUInt(5)
         local water = net.ReadBool()
-        if water then SpawnWaterCloud(pos, size) else SpawnNeckMist(pos, dir, size) end
+        if water then SpawnWaterCloud(pos, size) return end
+        SpawnNeckMist(pos, dir, size, owner, neck and CFG.NECK_BONE or "ValveBiped.Bip01_Head1")
     end)
-
     -- blood on your own screen while your own neck is pumping: the hands are
     -- right there at the throat, so every hard beat throws some at the face
     local nextSelfSplat = 0
@@ -2804,13 +2903,23 @@ local function Droplet(ply, org, wound, vel)
     q.vels[#q.vels + 1] = vel
 end
 
-local function SendCloud(pos, dir, size, water)
+-- A cloud of blood mist that follows the owner's head (or neck) and then drifts
+-- off with the wind. The only sender of ZC_NeckCloud: the skull crack
+-- (sv_bone), the cracked-skull hits (sv_input) and the curb stomp use it too.
+-- owner: the organism's owner (player, NPC or ragdoll), not the current body,
+-- so the client can follow it into a fake or death ragdoll.
+function hg.BloodMist(owner, pos, dir, size, neck)
+    if not isvector(pos) then return end
+    dir = isvector(dir) and dir:GetNormalized() or vector_up
+    if dir:IsZero() then dir = vector_up end
     net.Start("ZC_NeckCloud")
+    net.WriteEntity(IsValid(owner) and owner or NULL)
+    net.WriteBool(neck and true or false)
     net.WriteVector(pos)
-    net.WriteVector(dir)
-    net.WriteUInt(math.Clamp(math.floor(size), 1, 255), 8)
-    net.WriteBool(water and true or false)
-    net.Broadcast()
+    net.WriteNormal(dir)
+    net.WriteUInt(math.Clamp(math.floor(size), 1, 31), 5)
+    net.WriteBool(bit.band(util.PointContents(pos), CONTENTS_WATER) == CONTENTS_WATER)
+    net.SendPVS(pos)
 end
 
 -- first cut: violent burst of ZCity arterial droplets straight from the neck
@@ -2831,8 +2940,7 @@ local function NeckFountain(ply, st, sev, bullet)
     -- a small cloud of blood mist where the artery opens
     local at = NeckPos(ent)
     if at then
-        local water = bit.band(util.PointContents(at), CONTENTS_WATER) == CONTENTS_WATER
-        SendCloud(at, base, math.floor(8 + 8 * (sev or 0.5)), water)
+        hg.BloodMist(ply, at, base, 8 + 8 * (sev or 0.5), true)
     end
 end
 

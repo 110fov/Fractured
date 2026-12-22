@@ -124,6 +124,15 @@ local function RowFxStep(id, state, initial)
     return fx
 end
 
+-- a preset was picked: every row it equips starts unlit again and sweeps in
+-- down the list, exactly like switching randomise on (even rows that were
+-- already equipped)
+local function ReplayRowFx(loadout)
+    local function Reset(id) rowFx[id] = { cur = false, shown = false, t = -10, on = false } end
+    for _, id in ipairs(loadout.weapons or {}) do Reset(id) end
+    if loadout.skillset then Reset("skill:" .. loadout.skillset) end
+end
+
 -- 0..1 through the sweep, or nil when it isn't playing
 local function RowFxP(fx)
     local p = (RealTime() - fx.t) / PICK_DUR
@@ -204,10 +213,14 @@ local function PaintLoadoutRow(s, w, h, isSelected, isDisabled, isRandom, fxId)
     -- the moment it changes: a flash and a band of light running across
     if p then
         if fx.on then
-            surface.SetDrawColor(255, 255, 255, 55 * (1 - p) ^ 2)
-            surface.DrawRect(0, 0, w, h)
-            local cr, cg, cb = Lerp(rk, 255, PRESET_RED.r), Lerp(rk, 255, PRESET_RED.g), Lerp(rk, 255, PRESET_RED.b)
-            Sweep(w, h, p, cr, cg, cb, 170)
+            if presetRedActive then
+                -- same as a randomise row, in red
+                Sweep(w, h, p, 255, 150, 150, 150)
+            else
+                surface.SetDrawColor(255, 255, 255, 55 * (1 - p) ^ 2)
+                surface.DrawRect(0, 0, w, h)
+                Sweep(w, h, p, 255, 255, 255, 170)
+            end
         else
             -- unequipped: a dimmer band running back out to the left
             Sweep(w, h, p, 255, 255, 255, 45, true)
@@ -432,7 +445,7 @@ local RoleConfigs = {
     traitor = {
         title = "TRAITOR",
         buttonTitle = "Traitor",
-        maxPoints = 30,
+        maxPoints = 36,
         convar = "hmcd_traitor_loadout",
         saveFile = "zcity_traitor_loadout.txt",
         presetFile = "zcity_traitor_presets.txt",
@@ -458,7 +471,7 @@ local RoleConfigs = {
             ["assassin"] = {cost = 15, name = "Assassin", desc = "Better gun control and more endurance. Takes guns off people and turns them on everyone else.", details = {
                 "Disarm: hold Walk (Alt) and hold Use (E) on someone holding a gun",
                 "Disarms faster from behind, or from the front if they're on the ground",
-                "20% less recoil",
+                "20% less recoil, steadier aim while sprinting",
                 "Much more stamina (300, other traitors 220)",
                 "Can quick take loot with right click on bodies and containers",
             }},
@@ -468,7 +481,7 @@ local RoleConfigs = {
                 "Shoves 50% harder and kicks 20% harder",
                 "15% more damage with fists and blunt melee",
             }},
-            ["damned"] = {cost = 30, name = "Damned", desc = "You start with nothing.", details = {
+            ["damned"] = {cost = 36, name = "Damned", desc = "You start with nothing.", details = {
                 "The only skillset that can perform executions",
                 "Takes your whole point budget: no gear",
                 "Normal traitor stamina",
@@ -487,6 +500,7 @@ local RoleConfigs = {
             ["weapon_taser"] = {cost = 6, name = "Taser"},
             ["weapon_buck200knife"] = {cost = 2, name = "Buck 200 Knife"},
             ["weapon_sogknife"] = {cost = 2, name = "SOG Knife"},
+            ["weapon_drill"] = {cost = 2, price = 1000, requiredLevel = 1, name = "Drill"},
             ["weapon_hg_rgd_tpik"] = {cost = 4, name = "RGD-5 Grenade"},
             ["weapon_adrenaline"] = {cost = 3, name = "Epipen"},
             ["weapon_hg_shuriken"] = {cost = 1, name = "Shuriken"},
@@ -550,6 +564,11 @@ local RoleConfigs = {
             ["weapon_hk_usp"] = {cost = 5, name = "HK USP", desc = "Steady .45 pistol with suppressor support."},
             ["weapon_remington870"] = {cost = 8, name = "Remington 870", desc = "Close range stopper with extra shell support."},
             ["weapon_kar98"] = {cost = 8, name = "Karabiner 98k", desc = "Heavy marksman pick that can take a scope and extra rounds."},
+            -- note: shown under the weapon's own description in the preview
+            ["weapon_hg_bow"] = {cost = 6, price = 6500, requiredLevel = 5, name = "\"Deer Hunter\" Bow", desc = "Silent compound bow.", note = "Comes with 6 arrows."},
+            ["weapon_toz106"] = {cost = 8, price = 8000, requiredLevel = 6, name = "TOZ-106", desc = "Bolt-action shotgun chambered in 20/70."},
+            ["ent_armor_vest7"] = {cost = 2, price = 1500, requiredLevel = 2, name = "MF-UNTAR Body Armor", icon = "entities/ent_jack_gmod_ezarmor_untar.png", desc = "Light body armor that soaks torso hits."},
+            ["ent_armor_helmet4"] = {cost = 1, free = true, price = 0, name = "Pot", icon = "entities/ent_jack_gmod_ezarmor_bomber.png", desc = "A cooking pot. Better than nothing on your head."},
             ["ent_armor_vest3"] = {cost = 4, name = "Kevlar IIIA Vest", icon = "vgui/icons/armor01.png", desc = "Body armor that soaks torso hits."},
             ["ent_armor_helmet1"] = {cost = 2, name = "ACH Helmet III", icon = "vgui/icons/helmet.png", desc = "Ballistic helmet that protects the head."},
             ["ent_armor_helmet7"] = {cost = 2, name = "SSh-68 Helmet", icon = "entities/ent_jack_gmod_ezarmor_ssh68.png", desc = "Steel helmet that protects the head."},
@@ -582,7 +601,9 @@ local RoleConfigs = {
             ["hero_vpo136_ammo"] = {cost = 2, name = "VPO-136 Extra Ammo", parent = "weapon_vpo136", desc = "Start with extra magazine."},
             ["hero_mosin_silencer"] = {cost = 2, name = "Mosin Suppressor", parent = "weapon_mosin", attachment = "supressor1", desc = "Suppress the Mosin."},
             ["hero_mosin_scope"] = {cost = 2, name = "Mosin Scope", parent = "weapon_mosin", attachment = "optic12", desc = "Adds a scope to the Mosin."},
-            ["hero_mosin_ammo"] = {cost = 2, name = "Mosin Extra Ammo", parent = "weapon_mosin", desc = "Start with extra rounds."}
+            ["hero_mosin_ammo"] = {cost = 2, name = "Mosin Extra Ammo", parent = "weapon_mosin", desc = "Start with extra rounds."},
+            ["hero_bow_arrows"] = {cost = 2, price = 2000, name = "Bow Extra Arrows", parent = "weapon_hg_bow", desc = "Start with 4 more arrows."},
+            ["hero_toz106_ammo"] = {cost = 2, price = 2000, name = "TOZ-106 Extra Ammo", parent = "weapon_toz106", desc = "Start with an extra magazine."}
         },
         addonOrder = {
             ["weapon_px4beretta"] = {"hero_px4_silencer", "hero_px4_ammo"},
@@ -592,7 +613,9 @@ local RoleConfigs = {
             ["weapon_kar98"] = {"hero_kar98_scope", "hero_kar98_ammo"},
             ["weapon_vpo209"] = {"hero_vpo209_silencer", "hero_vpo209_optic", "hero_vpo209_ammo"},
             ["weapon_vpo136"] = {"hero_vpo136_silencer", "hero_vpo136_optic", "hero_vpo136_ammo"},
-            ["weapon_mosin"] = {"hero_mosin_silencer", "hero_mosin_scope", "hero_mosin_ammo"}
+            ["weapon_mosin"] = {"hero_mosin_silencer", "hero_mosin_scope", "hero_mosin_ammo"},
+            ["weapon_hg_bow"] = {"hero_bow_arrows"},
+            ["weapon_toz106"] = {"hero_toz106_ammo"}
         },
         exclusions = {},
         defaultPresets = {
@@ -648,7 +671,9 @@ do
         "weapon_kar98",
         "weapon_vpo209",
         "weapon_vpo136",
-        "weapon_mosin"
+        "weapon_mosin",
+        "weapon_hg_bow",
+        "weapon_toz106"
     }
 
     for _, weaponId in ipairs(heroWeaponIds) do
@@ -662,7 +687,8 @@ do
 
     -- Armor pieces sharing a body placement can't be worn together, so make them mutually exclusive.
     local armorSlots = {
-        {"ent_armor_helmet1", "ent_armor_helmet7"},
+        {"ent_armor_helmet1", "ent_armor_helmet7", "ent_armor_helmet4"},
+        {"ent_armor_vest3", "ent_armor_vest7"},
         {"ent_armor_mask1", "ent_armor_mask2", "ent_armor_mask3"}
     }
 
@@ -1230,6 +1256,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             state.presetSig = LoadoutSig(state.loadout)
             state.presetRef = presetData
             state.presetFlashT = RealTime() -- the preset row lights up (PaintPresetRow)
+            presetRedActive = true -- red from the first frame, not from the next Think
+            ReplayRowFx(state.loadout)
             SaveLoadout(roleId)
             UpdateUI()
             surface.PlaySound(SOUND_MENU_SELECT)
@@ -2124,6 +2152,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             previewIconMat = Material(info.icon)
         end
 
+        -- extra line about what the loadout gives with it
+        if isstring(info.note) then desc = desc .. "\n\n" .. info.note end
         lblPreviewDesc:SetText(desc)
     end
 

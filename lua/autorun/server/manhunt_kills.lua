@@ -327,7 +327,11 @@ EV.jaw = function(scene)
 	snap(scene, "Head1")
 
 	local org = orgOf(scene)
-	if org then org.jaw = 1 end
+	if org then
+		local broke = (org.jaw or 0) < 1
+		org.jaw = 1
+		if broke and hg.organism.JawBreak then hg.organism.JawBreak(org) end
+	end
 	hurt(scene, 20, DMG_CLUB, "Head1")
 end
 

@@ -724,11 +724,17 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 		if hg.LootHands then
 			hg.LootHands(ply, ent, wpn)
 		end
+
+		-- Evaluate: looking over the palms (cl_evaluate.lua)
+		if hg.EvalHands then
+			hg.EvalHands(ply, ent, wpn)
+		end
         
         //print("DragHands: ", SysTime() - systime)
         hg.DoZManip(ent, ply)
         //local systime = SysTime()
         hg.DoTPIK(ply, ent)
+        if hg.EvalFingers then hg.EvalFingers(ply, ent) end
         --hg._DeprecatedDoTPIK(ply, ent)
         //print("DoTPIK: ", SysTime() - systime)
     end
@@ -900,6 +906,26 @@ local function solve(segments, iter, turn)
     return final
 end
 
+-- fractured: the elbow only needs to know about walls near it. For other
+-- players that is looked up 10 times a second instead of every frame (the
+-- result was already smoothed); your own arms still check every frame.
+local cvDeveloper = GetConVar("developer")
+local function ElbowTrace(ply, ent, key, from, to)
+    local now = CurTime()
+    local store = ply.hgElbowTrace
+    if not store then store = {} ply.hgElbowTrace = store end
+    local c = store[key]
+    if c and ply ~= lply and c.untilT > now and c.untilT - now < 1 then return c.tr end
+    local tr = util.TraceLine({
+        start = from,
+        endpos = to,
+        filter = {ent, ply},
+        mask = MASK_SOLID_BRUSHONLY,
+    })
+    store[key] = { tr = tr, untilT = now + 0.08 + math.random() * 0.04 }
+    return tr
+end
+
 function hg.DoTPIK(ply, ent)
     local ply_spine_index = ent:LookupBone("ValveBiped.Bip01_Head1")
     if !ply_spine_index then return end
@@ -1049,12 +1075,7 @@ function hg.DoTPIK(ply, ent)
             segments[2].Pos = spinepos + eyeang:Right() * 25 - eyeang:Up() * 20 - eyeang:Forward() * 20
             segments[2].Len = limblength
 
-            local tr = util.TraceLine({
-                start = segments[1].Pos,
-                endpos = segments[2].Pos,
-                filter = {ent, ply},
-                mask = MASK_SOLID_BRUSHONLY,
-            })
+            local tr = ElbowTrace(ply, ent, "R", segments[1].Pos, segments[2].Pos)
             
             ply.lerpedsegmenthit = LerpFT(0.1, ply.lerpedsegmenthit or 0, (1 - tr.Fraction))
             ply.oldhitnormal = LerpAngleFT(0.1, ply.oldhitnormal or tr.HitNormal:Angle(), tr.Hit and tr.HitNormal:Angle() or ply.oldhitnormal or Angle())
@@ -1084,7 +1105,7 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = {Pos = Lerp(1 - lerp_rh, ply.last_rh and ply.last_rh:GetTranslation() or segments[3].Pos, ply_r_hand_matrix_old and ply_r_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
-            if lply:IsSuperAdmin() then
+            if cvDeveloper:GetBool() and lply:IsSuperAdmin() then
                 for i = 2, #segments do
                     debugoverlay.Line(segments[i - 1].Pos, segments[i].Pos, 0, color_white, true)
                 end
@@ -1199,12 +1220,7 @@ function hg.DoTPIK(ply, ent)
             segments[2].Pos = spinepos + eyeang:Right() * -25 - eyeang:Up() * 20
             segments[2].Len = limblength
             
-            local tr = util.TraceLine({
-                start = segments[1].Pos,
-                endpos = segments[2].Pos,
-                filter = {ent, ply},
-                mask = MASK_SOLID_BRUSHONLY,
-            })
+            local tr = ElbowTrace(ply, ent, "L", segments[1].Pos, segments[2].Pos)
 
             ply.lerpedsegmenthit2 = LerpFT(0.1, ply.lerpedsegmenthit2 or 0, (1 - tr.Fraction))
             
@@ -1233,7 +1249,7 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = {Pos = Lerp(1 - lerp_lh, ply.last_lh and ply.last_lh:GetTranslation() or segments[3].Pos, ply_l_hand_matrix_old and ply_l_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
-            if lply:IsSuperAdmin() then
+            if cvDeveloper:GetBool() and lply:IsSuperAdmin() then
                 for i = 2, #segments do
                     debugoverlay.Line(segments[i - 1].Pos, segments[i].Pos, 0, color_white, true)
                 end
@@ -2042,6 +2058,22 @@ function hg.ApplyStuckPullPose(ent, ply, wpn)
     local cycle = hg.StuckPullBodyCycle and hg.StuckPullBodyCycle(ply, wpn) or 0.33
     DrivePullGesture(ply, 0, act, math.Clamp(cycle, 0.02, 0.95))
 end
+-- Rotates a bone, with everything attached to it, so that direction "from" ends
+-- up pointing along "to".
+local function SwingBone(ent, bone, from, to)
+    local mat = ent:GetBoneMatrix(bone)
+    if not mat then return end
+    from, to = from:GetNormalized(), to:GetNormalized()
+    local axis = from:Cross(to)
+    if axis:LengthSqr() < 0.000001 then return end
+    local scale = mat:GetScale()
+    local ang = mat:GetAngles()
+    ang:RotateAroundAxis(axis:GetNormalized(), math.deg(math.acos(math.Clamp(from:Dot(to), -1, 1))))
+    mat:SetAngles(ang)
+    mat:SetScale(scale)
+    hg.bone_apply_matrix(ent, bone, mat)
+end
+
 -- Procedural right-leg kick for player models that do not own the extended
 -- DynaBase kick sequences (the common case: models/player/group01/*.mdl).
 -- The authored kick sequence is still preferred by MFPlayClientKick; this
@@ -2162,17 +2194,13 @@ function hg.ApplyKickPose(ent, ply, wep)
     bend:Normalize()
     local knee = base + bend * h
 
-    local thighAng = (knee - hip):Angle()
-    local calfAng = (target - knee):Angle()
-
-    thighMat:SetAngles(thighAng)
-    ent:SetBoneMatrix(thigh, thighMat)
-
-    calfMat:SetTranslation(knee)
-    calfMat:SetAngles(calfAng)
-    ent:SetBoneMatrix(calf, calfMat)
-
-    footMat:SetTranslation(target)
-    footMat:SetAngles(calfAng)
-    ent:SetBoneMatrix(foot, footMat)
+    -- Turn the bones from where they point now instead of giving them fresh
+    -- angles (that lost their roll and twisted the trousers), and carry every
+    -- child bone along: the toe bone used to stay on the ground, which stretched
+    -- the shoe from the raised foot down to the floor.
+    SwingBone(ent, thigh, kneeRest - hip, knee - hip)
+    local calfNow, footNow = ent:GetBoneMatrix(calf), ent:GetBoneMatrix(foot)
+    if not calfNow or not footNow then return end
+    knee = calfNow:GetTranslation()
+    SwingBone(ent, calf, footNow:GetTranslation() - knee, target - knee)
 end

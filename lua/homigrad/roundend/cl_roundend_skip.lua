@@ -43,6 +43,13 @@ local function Attach(pnl)
 	btn.hov = 0
 	btn.pop = 0
 	local function Layout()
+		-- a screen can give it its own place (cl_roundend_hns.lua)
+		local r = pnl.FracSkipRect
+		if r then
+			btn:SetSize(r.w, r.h)
+			btn:SetPos(r.x, r.y)
+			return
+		end
 		local bw, bh = U(300), U(40)
 		-- CONTINUE sits at (W - 36 - 470, H - 36 - 64) with height 70: stay clear above it
 		btn:SetSize(bw, bh)

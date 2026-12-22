@@ -8,7 +8,7 @@ hg.PointShop = hg.PointShop or {}
 local PSmodule = hg.PointShop
 
 local function CheckAttachments(ply,tbl)
-    if !IsValid(ply) or !ply:IsPlayer() then return end
+    if !IsValid(ply) or !ply:IsPlayer() then return tbl end
     --print(ply:PS_HasItem(uid))
     if hg.Appearance.GetAccessToAll(ply) then return tbl end
     for i = 1, #tbl.AAttachments do
@@ -105,16 +105,43 @@ local function ForceApplyAppearance(ply, tbl, noModelChange)
         end
     end
 
-    ply:SetNetVar("Accessories", tbl.AAttachments)
-
-    ply.CurAppearance = {}
-    table.CopyFromTo(tbl, ply.CurAppearance)
+    -- fractured: full copies. table.CopyFromTo only copied the top level, so the
+    -- worn look shared its clothes / accessories tables with the player's saved
+    -- one (CachedAppearance): anything a round changed on the worn look (Wild
+    -- West's suits and hats...) was written into the saved look as well.
+    ply:SetNetVar("Accessories", istable(tbl.AAttachments) and table.Copy(tbl.AAttachments) or tbl.AAttachments)
+    ply.CurAppearance = table.Copy(tbl)
 end
 
+-- fractured: the running round may change or replace a player's own look:
+--   function MODE:PlayerAppearance(ply, app) return look, forced end
+-- app is a private copy of the player's own look (free to edit and return);
+-- forced = true means the look has nothing to do with it (Disguised, See No
+-- Evil). Return nothing to keep the player's own look. Only the CURRENT round is
+-- ever asked, so a mode cannot dress players in somebody else's round.
+local function RoundLook(ply, app)
+    if not ply:IsPlayer() then return app, false end
+    local round = CurrentRound and CurrentRound()
+    if not istable(round) or not isfunction(round.PlayerAppearance) then return app, false end
+    local ok, look, forced = pcall(round.PlayerAppearance, round, ply, app)
+    if not ok then
+        ErrorNoHalt("[appearance] " .. tostring(round.name) .. " PlayerAppearance failed: " .. tostring(look) .. "\n")
+        return app, false
+    end
+    if istable(look) then return look, forced == true end
+    return app, false
+end
 
+-- returns true when the round forced a look of its own
 local function WearAppearance(ply,tbl)
-    local checked = CheckAttachments(ply,tbl)
-    ForceApplyAppearance(ply,checked)
+    local look, forced = RoundLook(ply, table.Copy(CheckAttachments(ply,tbl)))
+    ForceApplyAppearance(ply, look)
+    return forced
+end
+
+local function HasClass(ply)
+    local class = ply.PlayerClassName
+    return class ~= nil and class ~= "" and class ~= "none"
 end
 
 APmodule.ForceApplyAppearance = ForceApplyAppearance
@@ -137,10 +164,10 @@ function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
         if !APmodule.AppearanceValidater(tAppearance) then tAppearance = APmodule.GetRandomAppearance() end
         net.Start("OnlyGet_Appearance")
         net.Send(Client)
-        WearAppearance(Client,tAppearance)
+        local forced = WearAppearance(Client,tAppearance)
         -- remember what this spawn put on, so the client's fresh answer can
         -- replace it if the cache was stale (see OnlyGet_Appearance below)
-        Client.hgCacheWorn = Client.CurAppearance
+        Client.hgCacheWorn = not forced and Client.CurAppearance or nil
         Client.hgCacheWornAt = CurTime()
         return
     end
@@ -150,17 +177,7 @@ function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
         net.Start("Get_Appearance")
         net.Send(Client)
     return end
-    local deadline = tWaitResponse[Client]
-    tWaitResponse[Client] = nil
-    -- The response is only useful while the request is still pending. The
-    -- old check was inverted: it treated a prompt (valid) response as a
-    -- timeout and replaced the player's chosen appearance with a random one.
-    if deadline and deadline < CurTime() then
-        ApplyAppearance(Client,nil,true)
-    return end
-
-    if !tAppearance then ApplyAppearance(Client,nil,true) return end
-    if !APmodule.AppearanceValidater(tAppearance) then ApplyAppearance(Client,nil,true) return end
+    if !tAppearance or !APmodule.AppearanceValidater(tAppearance) then ApplyAppearance(Client,nil,true) return end
 
     WearAppearance(Client,tAppearance)
 end
@@ -168,10 +185,23 @@ end
 net.Receive("Get_Appearance",function(len,client)
     local tAppearance = net.ReadTable()
     local bRandom = net.ReadBool()
-    if !APmodule.AppearanceValidater(tAppearance) then bRandom = true end
+    local deadline = tWaitResponse[client]
+    tWaitResponse[client] = nil
+    if !deadline then return end -- nobody asked
 
-    ApplyAppearance(client,tAppearance, table.IsEmpty(tAppearance) and true or bRandom,true)
+    if !APmodule.AppearanceValidater(tAppearance) then bRandom = true end
+    if !bRandom then client.CachedAppearance = tAppearance end
+
+    -- fractured: a slow answer (map cleanup hitch) used to swap the player's own
+    -- look for a random one. It is only remembered now: the spawn already wears
+    -- the saved look. A class outfit given in the meantime (police, gangs...) is
+    -- never undone either.
+    if deadline < CurTime() or HasClass(client) then return end
+
+    ApplyAppearance(client, tAppearance, bRandom, true)
 end)
+
+hook.Add("PlayerDisconnected", "Appearance_ForgetRequest", function(ply) tWaitResponse[ply] = nil end)
 
 net.Receive("OnlyGet_Appearance",function(len,client)
     local tAppearance = net.ReadTable()
@@ -195,7 +225,7 @@ net.Receive("OnlyGet_Appearance",function(len,client)
         and not (old and util.TableToJSON(old) == util.TableToJSON(tAppearance))
         -- classes (police, SWAT...) set their own model/outfit after the
         -- appearance pass without replacing CurAppearance: never undo those
-        and (not client.PlayerClassName or client.PlayerClassName == "" or client.PlayerClassName == "none")
+        and not HasClass(client)
         and (function()
             local w = client.hgCacheWorn
             local t = w and (APmodule.PlayerModels[1][w.AModel] or APmodule.PlayerModels[2][w.AModel])
@@ -255,17 +285,78 @@ end
 hook.Add("PlayerSpawn","SetAppearance",function(ply)
     local round = CurrentRound and CurrentRound()
     local modeOverride = round and round.OverrideSpawn
-    local override = OverrideSpawn or modeOverride
-    if override and not (IsDefaultAppearanceMode() and not ply.hg_fake_exiting) then return end
+    -- getting up from a fake respawns the player inside hg.FakeUp: same life, same look
+    if OverrideSpawn and ply.hg_fake_exiting then return end
+    if (OverrideSpawn or modeOverride) and not IsDefaultAppearanceMode() then return end
     timer.Simple(0,function()
         if not IsValid(ply) then return end
         -- A mode may assign a class immediately after calling ply:Spawn().
         -- Class On() already applies its own appearance/model; letting this
         -- default pass run afterwards would replace e.g. SWAT/Combine/Gordon
         -- models with a random civilian model.
-        local className = ply.PlayerClassName
-        if className and className ~= "" and className ~= "none" then return end
+        if HasClass(ply) then return end
         ApplyAppearance(ply,nil,nil,nil,true)
         --ply.OldAppearance = false
     end)
+end)
+
+-- fractured: getting up respawns the player entity, and nothing about that may
+-- change how they look. hg.FakeUp takes a snapshot right before the respawn and
+-- puts back whatever came out different right after it.
+function APmodule.Snapshot(ply)
+    local snap = {
+        worn = ply.CurAppearance,
+        class = ply.PlayerClassName,
+        model = ply:GetModel(),
+        skin = ply:GetSkin(),
+        color = ply:GetPlayerColor(),
+        nwColor = ply:GetNWVector("PlayerColor"),
+        name = ply:GetNWString("PlayerName", ""),
+        accessories = ply:GetNetVar("Accessories"),
+        mats = {},
+        groups = {},
+    }
+    for i = 0, math.min(#(ply:GetMaterials() or {}), 32) - 1 do snap.mats[i] = ply:GetSubMaterial(i) or "" end
+    for i = 0, ply:GetNumBodyGroups() - 1 do snap.groups[i] = ply:GetBodygroup(i) end
+    return snap
+end
+
+function APmodule.RestoreSnapshot(ply, snap)
+    if not IsValid(ply) or not snap then return end
+    -- dressed on purpose since the snapshot (new class, disguise): leave it
+    if ply.CurAppearance ~= snap.worn or ply.PlayerClassName ~= snap.class then return end
+
+    if ply:GetModel() ~= snap.model then ply:SetModel(snap.model) end
+    if ply:GetSkin() ~= snap.skin then ply:SetSkin(snap.skin) end
+    for i, mat in pairs(snap.mats) do
+        if (ply:GetSubMaterial(i) or "") ~= mat then ply:SetSubMaterial(i, mat ~= "" and mat or nil) end
+    end
+    for i, num in pairs(snap.groups) do
+        if ply:GetBodygroup(i) ~= num then ply:SetBodygroup(i, num) end
+    end
+    if ply:GetPlayerColor() ~= snap.color then ply:SetPlayerColor(snap.color) end
+    if ply:GetNWVector("PlayerColor") ~= snap.nwColor then ply:SetNWVector("PlayerColor", snap.nwColor) end
+    if ply:GetNWString("PlayerName", "") ~= snap.name then ply:SetNWString("PlayerName", snap.name) end
+    if ply:GetNetVar("Accessories") ~= snap.accessories then ply:SetNetVar("Accessories", snap.accessories) end
+end
+
+-- hg_appearance_info [name]: why a player looks the way they do (admins / server console)
+concommand.Add("hg_appearance_info", function(caller, _, args)
+    if IsValid(caller) and not caller:IsAdmin() then return end
+    local function out(s) if IsValid(caller) then caller:PrintMessage(HUD_PRINTCONSOLE, s .. "\n") else print(s) end end
+    local round, key = nil, nil
+    if CurrentRound then round, key = CurrentRound() end
+    out(string.format("[appearance] round %s (key %s, type %s), round changes looks: %s", tostring(round and round.name), tostring(key),
+        tostring(round and round.Type), tostring(istable(round) and isfunction(round.PlayerAppearance))))
+    local want = args[1] and string.lower(args[1])
+    for _, ply in player.Iterator() do
+        if want and not string.find(string.lower(ply:Nick()), want, 1, true) then continue end
+        local own, worn = ply.CachedAppearance, ply.CurAppearance
+        out(string.format("  %s  class %s  model %s", ply:Nick(), tostring(ply.PlayerClassName), tostring(ply:GetModel())))
+        for label, app in pairs({ saved = own or false, worn = worn or false }) do
+            out("    " .. label .. ": " .. (app and string.format("%s, %s, clothes %s, face %s, wearing %s", tostring(app.AName), tostring(app.AModel),
+                tostring(istable(app.AClothes) and app.AClothes.main), tostring(app.AFacemap),
+                istable(app.AAttachments) and table.concat(app.AAttachments, " / ") or "nothing") or "none"))
+        end
+    end
 end)

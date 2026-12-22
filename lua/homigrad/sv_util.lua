@@ -106,8 +106,14 @@ hook.Add( "OnEntityCreated", "HelicopterGunshipInit", function( ent )
 	end )
 end )
 
+-- fractured: looking for snipers twice a second is enough (it ran every tick)
+local snipers, nextSniperScan = {}, 0
 hook.Add( "Think", "Dumalkasniper", function()
-	for _, sniper in ipairs( ents.FindByClass( "npc_sniper" ) ) do
+	if nextSniperScan <= CurTime() then
+		nextSniperScan = CurTime() + 0.5
+		snipers = ents.FindByClass( "npc_sniper" )
+	end
+	for _, sniper in ipairs( snipers ) do
 		if not IsValid( sniper ) then continue end
 		
 		if (sniper.NextSuppressionCheck or 0) > CurTime() then continue end

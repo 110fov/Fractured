@@ -1,0 +1,390 @@
+--[[ Charged melee attacks: hold LMB to wind up, let go to hit harder.
+
+	A short tap is the weapon's normal swing. Holding winds the weapon up; the longer it is held (up to
+	the full wind-up) the more damage, penetration and stamina the swing uses. RMB, R, E, falling over
+	and putting the weapon away cancel the wind-up.
+
+	Two kinds of animation:
+	  * native - NMRiH view models have their own charge begin / idle / end sequences
+	  * held   - every other model: its normal attack sequence is pulled back slowly, held just before
+	             the strike and let go from there
+
+	A weapon can pick its own values with SWEP.MeleeCharge = {...} (see the profiles below for the
+	fields) or opt out with SWEP.MeleeCharge = false.
+
+	weapon_melee.lua calls: Busy / Begin (attack input), Think, Swing (when a swing starts), AnimCycle
+	and Pose (drawing), Clear (holster, deploy, owner change).
+
+	Based on the workshop addon "Z City Charged Attack".
+]]
+
+hg = hg or {}
+hg.MeleeCharge = hg.MeleeCharge or {}
+local CH = hg.MeleeCharge
+
+CH.Enabled = CreateConVar("hg_melee_charge", "1", {FCVAR_ARCHIVE, FCVAR_REPLICATED, FCVAR_NOTIFY}, "Hold LMB with a melee weapon to charge the attack", 0, 1)
+
+-- ── profiles ────────────────────────────────────────────────────────────────────
+-- wind: seconds to a full charge            min: share of the wind-up from which it counts as charged
+-- delay: seconds held before it winds up    dmg / pen / stam / bleed: multipliers at a full charge
+-- native: len (seconds of the strike), hit (share of it at which the weapon lands)
+-- held:   hold / hit (cycle of the attack sequence it is held at / lands at), slow (sequence length multiplier)
+-- slash: also charges the slash mode of knives
+
+local function native(wind, len, hit, suffix)
+	return {
+		native = true, delay = 0.18, wind = wind, min = 0.45,
+		len = len, hit = hit, suffix = suffix or "",
+		dmg = 2, pen = 1.8, stam = 2,
+	}
+end
+
+-- lengths and hit times are the ones authored in the models
+local NATIVE = {
+	["models/weapons/tfa_nmrih/v_me_bat_metal.mdl"] = native(0.8, 1.6, 0.16),
+	["models/weapons/tfa_nmrih/v_me_hatchet.mdl"] = native(0.85, 1.3, 0.18, "_flashlight"),
+	["models/weapons/tfa_nmrih/v_me_fubar.mdl"] = native(1.1, 1.8, 0.25),
+	["models/weapons/tfa_nmrih/v_me_wrench.mdl"] = native(0.85, 1.3, 0.2),
+	["models/weapons/tfa_nmrih/v_me_sledge.mdl"] = native(1.05, 1.8, 0.165),
+	["models/weapons/tfa_nmrih/v_me_pipe_lead.mdl"] = native(0.9, 1.35, 0.21),
+	["models/weapons/tfa_nmrih/v_me_machete.mdl"] = native(0.8, 1.5, 0.2),
+	["models/weapons/tfa_nmrih/v_me_cleaver.mdl"] = native(0.7, 1.4, 0.21),
+	["models/weapons/tfa_nmrih/v_tool_extinguisher.mdl"] = native(0.85, 1.35, 0.13),
+}
+
+-- thrusts (spears, pitchfork, ram) on NMRiH models: the charge sequences are swings, so the thrust is held
+local THRUST = {delay = 0.12, wind = 0.75, min = 0.4, hold = 0.2, hit = 0.35, slow = 1.05, dmg = 1.4, pen = 1.4, stam = 2, bleed = 1.8}
+
+local KNIFE = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.24, hit = 0.38, slow = 1.7, dmg = 1.9, pen = 1.5, stam = 1.5, slash = true}
+local FAST_KNIFE = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.18, hit = 0.32, slow = 1.3, dmg = 1.85, pen = 1.45, stam = 1.4, slash = true}
+local SHARD = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.1, hit = 0.24, slow = 1.3, dmg = 1.8, pen = 1.3, stam = 1.35}
+
+local HELD = {
+	["models/weapons/combatknife/tactical_knife_iw7_vm.mdl"] = KNIFE,
+	["models/zac/c_kitchenknife.mdl"] = KNIFE,
+	["models/weapons/gleb/c_knife_t.mdl"] = FAST_KNIFE,
+	["models/weapons/salat/reanim/c_s&wch0014.mdl"] = FAST_KNIFE,
+	["models/wm/razor/v.mdl"] = FAST_KNIFE,
+}
+
+-- big swings on other models; hold / hit come from the weapon's own attack timing
+local function heavy(wind, dmg, stam)
+	return {delay = 0.15, wind = wind, min = 0.45, slow = 1.1, dmg = dmg, pen = 1.5, stam = stam or 1.8}
+end
+
+local CLASSES = {
+	weapon_golfclub = heavy(0.7, 1.9),
+	weapon_hg_katana = heavy(0.65, 1.7),
+	weapon_hg_mace = heavy(0.9, 1.8),
+	weapon_hg_zweihander = heavy(1.1, 1.7),
+	weapon_hg_dragonslayer = heavy(1.2, 1.35),
+	weapon_hg_crowbar_gordon = heavy(0.6, 1.8),
+	weapon_hg_cinderblock = heavy(0.9, 1.8),
+
+	weapon_hg_glassshard = SHARD,
+	weapon_hg_glassshard_taped = SHARD,
+
+	-- these have their own attack logic, are thrown, or make no sense wound up
+	weapon_hg_chainsaw = false,
+	weapon_drill = false,
+	weapon_kabar = false,
+	weapon_fiberwire = false,
+	weapon_hg_fiberwire = false,
+	weapon_hg_faultywiring = false,
+	weapon_ballistic_shield = false,
+	weapon_hg_shuriken = false,
+	weapon_hg_throwingknife = false,
+	weapon_thaumaturgic_arm = false,
+}
+
+-- The weapon's profile, or nil when it doesn't charge.
+function CH.GetProfile(wep)
+	local own = wep.MeleeCharge
+	if own == false then return end
+	if istable(own) then return own end
+
+	local class = CLASSES[wep:GetClass()]
+	if class ~= nil then return class or nil end
+
+	local model = wep.WorldModelReal
+	if not isstring(model) then return end
+	model = string.lower(model)
+
+	local prof = NATIVE[model]
+	if prof then
+		return wep.AnimList and wep.AnimList["attack"] == "Shove" and THRUST or prof
+	end
+
+	return HELD[model]
+end
+
+-- ── state ───────────────────────────────────────────────────────────────────────
+-- wep.hgCharge      {kind, prof, start, wound}: on the server and on the owner's client
+-- wep.hgChargeLock  a wind-up was cancelled and LMB is still held: nothing happens until it is let go
+-- wep.hgSwing       multipliers of the running charged swing, nil for a normal one
+-- The wind-up is networked (ChargeKind, ChargeStart) so everybody else sees it.
+
+local function publish(wep, kind, start)
+	if SERVER and wep.SetChargeKind then
+		wep:SetChargeKind(kind)
+		wep:SetChargeStart(start)
+	end
+end
+
+function CH.Clear(wep)
+	if SERVER and wep.hgCharge and wep.hgCharge.wound then publish(wep, 0, 0) end
+	wep.hgCharge = nil
+	wep.hgChargeLock = nil
+	wep.hgChargeRelease = nil
+end
+
+-- Attack input is taken by a wind-up (or by one that was just cancelled).
+function CH.Busy(wep)
+	return wep.hgCharge ~= nil or wep.hgChargeLock == true
+end
+
+-- Called where a swing would start. True: it is a wind-up now, don't swing yet.
+function CH.Begin(wep, ply, kind)
+	if wep.hgChargeRelease ~= nil or not CH.Enabled:GetBool() then return false end
+	-- bots keep the button pressed; scripted attacks don't press it at all: both swing at once
+	if not ply:IsPlayer() or ply:IsBot() or not hg.KeyDown(ply, IN_ATTACK) then return false end
+	if IsValid(ply.FakeRagdoll) or hg.KeyDown(ply, IN_ATTACK2) then return false end
+
+	local prof = CH.GetProfile(wep)
+	if not prof or (kind == 2 and not prof.slash) then return false end
+
+	wep.hgCharge = {kind = kind, prof = prof, start = CurTime() + (prof.delay or 0.15)}
+
+	return true
+end
+
+local function canHold(wep, ply)
+	if not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:GetActiveWeapon() ~= wep then return false end
+	if ply.suiciding or not wep:InUse() or wep:GetBlocking() then return false end
+	if hg.KeyDown(ply, IN_ATTACK2) or hg.KeyDown(ply, IN_RELOAD) then return false end
+
+	local org = ply.organism
+	if org and (org.otrub or (org.larmamputated and wep.TwoHanded)) then return false end
+
+	return true
+end
+
+local function cancel(wep, ply)
+	local wound = wep.hgCharge.wound
+	CH.Clear(wep)
+	wep.hgChargeLock = hg.KeyDown(ply, IN_ATTACK) or nil
+	if wound then wep:PlayAnim("idle", 10, true, nil, false, false) end
+end
+
+local function release(wep, charge)
+	local prof = charge.prof
+	local frac = charge.wound and math.Clamp((CurTime() - charge.start) / prof.wind, 0, 1) or 0
+
+	CH.Clear(wep)
+	-- false: a normal swing. The attack code picks it up in CH.Swing.
+	wep.hgChargeRelease = frac >= prof.min and {frac = frac, prof = prof} or false
+	wep:PrimaryAttack()
+	wep.hgChargeRelease = nil
+end
+
+function CH.Think(wep, ply)
+	if not wep.hgCharge and not wep.hgChargeLock then return end
+	if not ply:IsPlayer() then return CH.Clear(wep) end
+	if CLIENT and (ply ~= LocalPlayer() or not (game.SinglePlayer() or IsFirstTimePredicted())) then return end
+
+	local down = hg.KeyDown(ply, IN_ATTACK)
+	if not down then wep.hgChargeLock = nil end
+
+	local charge = wep.hgCharge
+	if not charge then return end
+
+	if not canHold(wep, ply) then return cancel(wep, ply) end
+	if not down then return release(wep, charge) end
+
+	if not charge.wound and CurTime() >= charge.start then
+		charge.wound = true
+		publish(wep, charge.kind, charge.start)
+	end
+end
+
+-- ── the swing ───────────────────────────────────────────────────────────────────
+
+local function ease(frac)
+	return math.ease.InOutSine(frac)
+end
+
+-- where in the attack sequence a held weapon waits, and where it lands
+local function holdCycles(wep, prof, kind)
+	if prof.hold then return prof.hold, prof.hit end
+
+	local time = kind == 2 and wep.Attack2Time or wep.AttackTime
+	local anim = kind == 2 and wep.AnimTime2 or wep.AnimTime1
+	local hit = math.Clamp((time or 0.3) / math.max(anim or 1, 0.1), 0.15, 0.5)
+
+	return hit * 0.5, hit
+end
+
+--[[ Called by the weapon when a swing starts (kind 1 primary, 2 secondary). Nil for a normal swing.
+	For a charged one: its timing and animation, and wep.hgSwing holds the multipliers. ]]
+function CH.Swing(wep, kind)
+	wep.hgSwing = nil
+
+	local rel = wep.hgChargeRelease
+	if not rel then return end
+
+	local prof = rel.prof
+	-- half of the bonus at the earliest release, all of it at a full charge
+	local power = 0.5 + 0.5 * (rel.frac - prof.min) / math.max(1 - prof.min, 0.01)
+	local function scale(mul) return 1 + ((mul or 1) - 1) * power end
+
+	wep.hgSwing = {
+		dmg = scale(prof.dmg),
+		pen = scale(prof.pen),
+		stam = scale(prof.stam),
+		bleed = prof.bleed and scale(prof.bleed) or nil,
+		punch = 1 + power,
+		power = power,
+	}
+
+	local wait = (kind == 2 and wep.WaitTime2 or wep.WaitTime1) or 0.5
+
+	if prof.native and kind == 1 then
+		return {
+			anim = prof.len,
+			time = prof.len * prof.hit,
+			wait = wait,
+			seq = "Attack_Charge_End" .. prof.suffix,
+		}
+	end
+
+	local hold, hit = holdCycles(wep, prof, kind)
+	local len = ((kind == 2 and wep.AnimTime2 or wep.AnimTime1) or 0.7) * (prof.slow or 1.1)
+	local from = ease(rel.frac) * hold
+	local time = math.max((hit - from) * len, 0.05)
+
+	return {
+		anim = len,
+		from = from,
+		time = time,
+		wait = math.max(wait, (1 - from) * len - time),
+	}
+end
+
+-- ── drawing ─────────────────────────────────────────────────────────────────────
+if SERVER then return end
+
+-- kind (0 = not winding up) and start time, for the owner and for everybody watching
+local function read(wep)
+	if wep:GetOwner() == LocalPlayer() and not game.SinglePlayer() then
+		local charge = wep.hgCharge
+		if charge and charge.wound then return charge.kind, charge.start end
+		return 0, 0
+	end
+
+	if not wep.GetChargeKind then return 0, 0 end
+	local kind, start = wep:GetChargeKind(), wep:GetChargeStart()
+	-- the swing (or the cancel) has been told already, the networked state is late
+	if kind ~= 0 and wep.hgChargeDone == start then return 0, 0 end
+	return kind, start
+end
+
+-- another animation starts on the weapon: the wind-up is over
+function CH.AnimStarted(wep)
+	wep.hgChargePosed = nil
+	if wep.GetChargeStart then wep.hgChargeDone = wep:GetChargeStart() end
+end
+
+local function setSequence(model, name)
+	local seq = model:LookupSequence(name)
+	if not seq or seq < 0 then return false end
+	if model:GetSequence() ~= seq then model:SetSequence(seq) end
+	return true
+end
+
+-- The cycle to draw the weapon at while it winds up (its sequence is set here), else nil.
+function CH.AnimCycle(wep, model)
+	local kind, start = read(wep)
+
+	if kind == 0 then
+		-- no swing or cancel animation followed (out of range when it was sent): back to idle
+		local posed = wep.hgChargePosed
+		if posed and RealTime() - posed > 0.25 then
+			wep.hgChargePosed = nil
+			if wep.AnimList and setSequence(model, wep.AnimList["idle"] or "idle") then
+				wep.animtime, wep.animspeed = CurTime() + 10, 10
+				wep.cycling, wep.reverseanim = true, false
+			end
+		end
+		return
+	end
+
+	local prof = CH.GetProfile(wep)
+	if not prof then return end
+
+	wep.hgChargePosed = RealTime()
+
+	local held = math.max(CurTime() - start, 0)
+
+	if prof.native and kind == 1 then
+		if held < prof.wind then
+			if setSequence(model, "Attack_Charge_Begin" .. prof.suffix) then return math.min(held / prof.wind, 0.99) end
+		elseif setSequence(model, "Attack_Charge_Idle" .. prof.suffix) then
+			return ((held - prof.wind) * 0.5) % 1
+		end
+		return
+	end
+
+	local name = wep.AnimList and wep.AnimList[kind == 2 and "attack2" or "attack"]
+	if not name or not setSequence(model, name) then return end
+
+	return ease(math.min(held / prof.wind, 1)) * (holdCycles(wep, prof, kind))
+end
+
+-- A slight tremble that grows while the weapon is held back.
+function CH.Pose(wep, pos, ang)
+	local kind, start = read(wep)
+	local target = 0
+
+	if kind ~= 0 then
+		local prof = CH.GetProfile(wep)
+		if prof then target = math.Clamp((CurTime() - start) / prof.wind - 0.5, 0, 1) end
+	end
+
+	local s = math.Approach(wep.hgChargeShake or 0, target, FrameTime() * 5)
+	wep.hgChargeShake = s
+	if s < 0.01 then return pos, ang end
+
+	local t = CurTime()
+	pos = pos + ang:Forward() * (math.sin(t * 34) * 0.015 * s)
+		+ ang:Right() * (math.cos(t * 42) * 0.018 * s)
+		+ ang:Up() * (math.sin(t * 30) * 0.015 * s)
+	ang:RotateAroundAxis(ang:Right(), math.sin(t * 38) * 0.14 * s)
+	ang:RotateAroundAxis(ang:Up(), math.cos(t * 33) * 0.14 * s)
+	ang:RotateAroundAxis(ang:Forward(), math.sin(t * 43) * 0.16 * s)
+
+	return pos, ang
+end
+
+concommand.Add("hg_melee_charge_info", function()
+	local wep = LocalPlayer():GetActiveWeapon()
+	if not IsValid(wep) then print("[melee charge] no weapon in hand") return end
+
+	local prof = wep.GetChargeKind and CH.GetProfile(wep)
+	print("[melee charge] " .. wep:GetClass() .. ": " .. (not CH.Enabled:GetBool() and "switched off (hg_melee_charge 0)"
+		or prof and "can charge" or "does not charge"))
+	if not prof then return end
+
+	print(string.format("  %s animation, full after %.2f s, counts from %.2f s, x%.2f damage, x%.2f penetration, x%.2f stamina",
+		prof.native and "own charge" or "held attack", prof.delay + prof.wind, prof.delay + prof.wind * prof.min, prof.dmg, prof.pen or 1, prof.stam or 1))
+
+	local model = wep.GetWM and wep:GetWM()
+	if prof.native and IsValid(model) then
+		for _, part in ipairs({"Begin", "Idle", "End"}) do
+			local name = "Attack_Charge_" .. part .. prof.suffix
+			print("  " .. name .. ": " .. ((model:LookupSequence(name) or -1) >= 0 and "found" or "MISSING"))
+		end
+	end
+
+	local swing = wep.hgSwing
+	print("  last swing: " .. (swing and string.format("charged, power %.0f%%, x%.2f damage", swing.power * 100, swing.dmg) or "normal"))
+end)

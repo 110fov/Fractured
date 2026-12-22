@@ -270,7 +270,9 @@ end
 
 ArmorEffect = function(placement, armor, dmgInfo, org, hit, prot)
 	local armdata = placement and hg.armor[placement] and hg.armor[placement][armor] or {}
-	local eff = prot < 0 and "Impact" or armdata.effect or "Impact"
+	-- ("Impact" stamps a concrete/metal bullet hole on the wearer's body)
+	local eff = armdata.effect or "MetalSpark"
+	if eff == "Impact" then eff = "MetalSpark" end
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()
@@ -290,6 +292,7 @@ ArmorEffect = function(placement, armor, dmgInfo, org, hit, prot)
 end
 
 local ArmorEffectEx = function(ent,dmgInfo,eff,surfaceprop)
+	if not eff or eff == "Impact" then eff = "MetalSpark" end
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()

@@ -22,23 +22,21 @@ local function Dress(ply)
 	hg.Appearance.ForceApplyAppearance(ply, table.Copy(SharedLook()))
 end
 
-MODE.SNE_Dress = Dress
--- SpawnPlayers runs on the base mode's table
-if zb.modes and zb.modes.hmcd then zb.modes.hmcd.SNE_Dress = Dress end
+-- asked by the appearance system (new_appearance/sv_init.lua) whenever somebody
+-- is dressed during THIS round: round start, mid-round respawns, police
+function MODE:PlayerAppearance(ply)
+	return SharedLook(), true
+end
 
 hook.Add("ZB_PreRoundStart", "HMCD_SNE_Reset", function() shared = nil end)
 
+-- MODE.Type is not enough: this mode's table keeps Type = "seenoevil" after its
+-- round ends, so the shared look and the silence carried on into every later mode
 local function Active()
-	return MODE.Type == "seenoevil" and zb.ROUND_STATE == 1
+	if MODE.Type ~= "seenoevil" or zb.ROUND_STATE ~= 1 then return false end
+	local round = CurrentRound and CurrentRound()
+	return istable(round) and round.name == "seenoevil"
 end
-
--- mid-round respawns get the same look (not on getting up from a fake: that restores it)
-hook.Add("PlayerSpawn", "HMCD_SNE_Respawn", function(ply)
-	if MODE.Type ~= "seenoevil" or OverrideSpawn or ply.hg_fake_exiting then return end
-	timer.Simple(0.1, function()
-		if IsValid(ply) and ply:Alive() and MODE.Type == "seenoevil" then Dress(ply) end
-	end)
-end)
 
 -- ============================================================================
 -- No voice or text chat for the living (the dead can still talk to the dead)

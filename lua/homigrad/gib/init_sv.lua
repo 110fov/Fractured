@@ -636,7 +636,7 @@ function hg.AttachStomachGore(target)
     -- zcity content pack, so fall back to the flesh impacts (the same ones
     -- the head gibs use) when they are missing
     local snd = "dismember" .. math.random(1,3) .. ".wav"
-    if not file.Find(snd, "GAME") then snd = "flesh" .. math.random(1,10) .. ".wav" end
+    if not file.Exists("sound/" .. snd, "GAME") then snd = "zcitysnd/player/footsteps/flesh" .. math.random(1,10) .. ".wav" end
     gore:EmitSound(snd, 75, 100, 0.9)
 
     -- simple drip effect similar to head gib

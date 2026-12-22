@@ -1205,12 +1205,23 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
     local oldDmg = org.jaw
     local isBullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
 
-	local result, vecrand = damageBone(org, 0.25, dmg, dmgInfo, "jaw", boneindex, dir, hit, ricochet)
+	-- fractured: jaws break more easily. Blunt hits count 1.75x and bullets
+	-- 1.35x towards the break (only for the bone, not for pain / shock), and a
+	-- solid blow can snap it outright. Slashes are unchanged, so a throat cut
+	-- that clips the jaw box does not break it.
+	local blunt = dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH)
+	local jawDmg = dmg * (blunt and 1.75 or isBullet and 1.35 or 1)
+	if blunt and oldDmg < 1 and dmg >= 0.4 and math.random(100) <= (dmg >= 1 and 30 or 12) then
+		org.jaw = 1
+	end
+
+	local result, vecrand = damageBone(org, 0.25, jawDmg, dmgInfo, "jaw", boneindex, dir, hit, ricochet)
 
 	hg.AddHarmToAttacker(dmgInfo, (org.jaw - oldDmg) * 3, "Jaw bone damage harm")
 
 	if org.jaw == 1 and (org.jaw - oldDmg) > 0 and playerOwner(org) and !hasNewThoughts(org) then org.owner:Notify(jaw_broken_msg[math.random(#jaw_broken_msg)], true, "jaw", 2) end
-	sendThought(org, "Your jaw is broken.", "thought_jaw", 4, Color(255, 210, 210))
+	-- only on the hit that breaks it
+	if org.jaw == 1 and (org.jaw - oldDmg) > 0 then sendThought(org, "Your jaw is broken.", "thought_jaw", 4, Color(255, 210, 210)) end
 
 	local dislocated = (org.jaw - oldDmg) > math.Rand(0.1, 0.3)
 
@@ -1218,14 +1229,15 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
         -- bullet: softer shock on fully broken jaw
         org.shock = org.shock + (isBullet and dmg * 20 or dmg * 40)
         org.avgpain = org.avgpain + dmg * 30
-
-		if oldDmg != 1 then org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO) end
 	end
 
 	-- teeth: sv_teeth decides how many come out (and spawns / despawns them)
     local jawDelta = (org.jaw - oldDmg)
 	if jawDelta > 0 then
-		if hg.organism and hg.organism.TeethOnJawDamage then
+		if org.jaw >= 1 and hg.organism.JawBreak then
+			-- the jaw just broke: sound, a small mist and a bunch of teeth
+			hg.organism.JawBreak(org, dmgInfo)
+		elseif hg.organism and hg.organism.TeethOnJawDamage then
 			-- short human note: connect teeth to jaw damage
 			hg.organism.TeethOnJawDamage(org, jawDelta, dmgInfo, boneindex)
 		end
@@ -1406,287 +1418,6 @@ local function manageTinnitusSound(org, targetPlayer)
 	end
 end
 
-input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet)
-	if dmgInfo:IsDamageType(DMG_BURN) or dmgInfo:IsDamageType(DMG_SLOWBURN) then return 0 end
-	-- fractured: a cut/stab on the throat is not a skull hit (sh_neck_slash)
-	if hg.IsNeckSlashHit and hg.IsNeckSlashHit(org, dmgInfo, hit) then return 0 end
-    local oldDmg = org.skull
-    local isBullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
-    local isSlash = dmgInfo:IsDamageType(DMG_SLASH)
-
-    if isSlash then
-        dmg = dmg * 0.6 -- slash: skull resists more
-    end
-
-    local boneMul = isSlash and 0.35 or 0.25
-    local result, vecrand = damageBone(org, boneMul, dmg, dmgInfo, "skull", boneindex, dir, hit, ricochet)
-
-	hg.AddHarmToAttacker(dmgInfo, (org.skull - oldDmg) * 4, "Skull bone damage harm")
-
-    if org.skull == 1 then
-        -- bullet: softer shock on fully broken skull
-        org.shock = org.shock + (isBullet and dmg * 20 or dmg * 40)
-        org.avgpain = org.avgpain + dmg * 30
-
-		if oldDmg != 1 then 
-			org.owner:EmitSound("bones/bone"..math.random(8)..".mp3", 75, 100, 1, CHAN_AUTO)
-			-- Play flesh sound when skull is fully damaged (open skull exposes brain)
-			org.owner:EmitSound("zcitysnd/player/footsteps/flesh"..math.random(1, 9)..".wav", 75, math.random(95, 120), 1, CHAN_AUTO)
-			-- Play skull opening sound when skull is broken
-			org.owner:EmitSound("gore/skullopen"..math.random(1, 3)..".wav", 75, math.random(95, 110), 1, CHAN_AUTO, 0, 0, 175)
-		end
-	end
-
-    org.shock = org.shock + (isBullet and dmg * 2 or dmg * 3)
-
-    if isSlash then
-        dmgInfo:ScaleDamage(0.85) -- extra reduction vs slashes
-    end
-
-	org.brain = math.min(org.brain + (math.random(10) == 1 and dmg * 0.05 or 0), 1)
-	
-	if (org.skull - oldDmg) > 0.6 then
-		org.brain = math.min(org.brain + 0.1, 1)
-	end
-
-	if dmg > 0.4 then
-		if org.isPly then
-			timer.Simple(0, function()
-				KnockdownLight(org.owner, 1 + dmg, math.Clamp(dmg, 0.3, 1))
-			end)
-		end
-	end
-	
--- bullet: reduce heavy shock spike
-org.shock = org.shock + (isBullet and (dmg > 1 and 35 or dmg * 6) or (dmg > 1 and 50 or dmg * 10))
-
-	-- directional flash for victim on club head hits (and rare slash)
-	if org.isPly then
-		local targetPlayer = org.owner
-		if IsValid(org.owner.FakeRagdoll) then
-			local ragdoll = org.owner.FakeRagdoll
-			if IsValid(ragdoll.ply) then
-				targetPlayer = ragdoll.ply
-			end
-		end
-
-		if IsValid(targetPlayer) and targetPlayer:IsPlayer() then
-            -- melee to skull: club, slash, crush (fists)
-            if dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_SLASH) or dmgInfo:IsDamageType(DMG_CRUSH) then
-                local eyePos = targetPlayer:EyePos()
-                local ang = targetPlayer:EyeAngles()
-                local incomingPos = dmgInfo:GetDamagePosition()
-
-                local incDir = (incomingPos - eyePos):GetNormalized()
-                local dotRight = ang:Right():Dot(incDir)
-                -- scale offset by dot to keep flashes nearer center
-                local offset = ang:Right() * (dotRight * 160)
-                local worldPos = eyePos + offset + ang:Forward() * 16
-
-                    local skullDelta = math.max(org.skull - oldDmg, 0)
-                    local flashTime = math.Clamp(0.3 + skullDelta * 0.9, 0.3, 1.2)
-                    local flashSize = math.Clamp(1400 + skullDelta * 1600, 1400, 3000)
-                    
-                    -- play local head-hit tinnitus for victim only
-                    targetPlayer:PlayCustomTinnitus("headhit.mp3")
-
-                    net.Start("headtrauma_flash")
-                        net.WriteVector(worldPos)
-                        net.WriteFloat(flashTime)
-                        net.WriteInt(flashSize, 20)
-                    net.Send(targetPlayer)
-			end
-		end
-	end
-
-	if org.skull == 1 then
-		if org.isPly then
-			//org.owner:Notify(huyasd["skull"],true,"skull",4)
-		end
-
-		if dir then
-			net.Start("hg_bloodimpact")
-			net.WriteVector(dmgInfo:GetDamagePosition())
-			net.WriteVector(dir / 10)
-			net.WriteFloat(3)
-			net.WriteInt(1,8)
-			net.Broadcast()
-			-- Play flesh sound when skull damage causes blood impact (brain exposed)
-
-			org.owner:EmitSound("zcitysnd/player/footsteps/flesh"..math.random(1, 9)..".wav", 75, math.random(95, 120), 1, CHAN_AUTO)
-		end
-	end
-
-	-- Enhanced head trauma disorientation system for skull damage
-	if (org.skull - oldDmg) > 0.02 then
-		-- Skull gives more disorientation than jaw - REDUCED for balance (1.5x multiplier, max 2.0)
-		local disorientationAdd = math.min(dmg * 1.5, 2.0)
-		org.disorientation = math.min(org.disorientation + disorientationAdd, 1.5)
-
-		-- universal skull flash independent of tinnitus gating
-		if org.isPly then
-			local tp = org.owner
-			if IsValid(org.owner.FakeRagdoll) then
-				local ragdoll = org.owner.FakeRagdoll
-				if IsValid(ragdoll.ply) then
-					tp = ragdoll.ply
-				end
-			end
-			if IsValid(tp) and tp:IsPlayer() then
-				local skullDelta = math.max(org.skull - oldDmg, 0)
-				local baseFlashTime = math.Clamp(0.3 + skullDelta * 0.9, 0.3, 1.2)
-				local baseFlashSize = math.Clamp(1400 + skullDelta * 1600, 1400, 3000)
-
-				-- directional melee flash (club/slash/crush) with cooldown
-				if dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_SLASH) or dmgInfo:IsDamageType(DMG_CRUSH) then
-					local eyePos = tp:EyePos()
-					local ang = tp:EyeAngles()
-					local incomingPos = dmgInfo:GetDamagePosition()
-					local incDir = (incomingPos - eyePos):GetNormalized()
-					local dotRight = ang:Right():Dot(incDir)
-					local offset = (dotRight >= 0) and ang:Right() * 160 or ang:Right() * -160
-					local worldPos = eyePos + offset + ang:Forward() * 16
-
-					tp.HeadDisorientFlashCooldown = tp.HeadDisorientFlashCooldown or 0
-					if tp.HeadDisorientFlashCooldown < CurTime() then
-						net.Start("headtrauma_flash")
-							net.WriteVector(worldPos)
-							net.WriteFloat(baseFlashTime)
-							net.WriteInt(baseFlashSize, 20)
-						net.Send(tp)
-						-- local tinnitus ping
-						tp:PlayCustomTinnitus("headhit.mp3")
-						tp.HeadDisorientFlashCooldown = CurTime() + 0.2
-					end
-				end
-
-				-- fallback flash on disorientation increase (even when tinnitus gating fails)
-				if disorientationAdd > 0.05 then
-					local eyePos2 = tp:EyePos()
-					local ang2 = tp:EyeAngles()
-					local worldPos2 = eyePos2 + ang2:Forward() * 16
-
-					tp.HeadDisorientFlashCooldown = tp.HeadDisorientFlashCooldown or 0
-					if tp.HeadDisorientFlashCooldown < CurTime() then
-						net.Start("headtrauma_flash")
-							net.WriteVector(worldPos2)
-							net.WriteFloat(baseFlashTime)
-							net.WriteInt(baseFlashSize, 20)
-						net.Send(tp)
-						-- local tinnitus ping
-						tp:PlayCustomTinnitus("headhit.mp3")
-						tp.HeadDisorientFlashCooldown = CurTime() + 0.2
-					end
-				end
-			end
-		end
-		
-		-- Play tinnitus sound for head trauma (only to the victim) with damage and chance requirements
-		if org.isPly and disorientationAdd > 0.05 and shouldTriggerTinnitus(dmgInfo, dmg) then
-			-- Get the actual player entity (handle ragdoll case)
-			local targetPlayer = org.owner
-			if IsValid(org.owner.FakeRagdoll) then
-				-- If player is ragdolled, find the real player
-				local ragdoll = org.owner.FakeRagdoll
-				if IsValid(ragdoll.ply) then
-					targetPlayer = ragdoll.ply
-				end
-			end
-			
-			if IsValid(targetPlayer) and targetPlayer:IsPlayer() then
-				-- Debug print for tinnitus trigger
-				-- Play custom tinnitus sound only to victim
-				targetPlayer:PlayCustomTinnitus("tinnitus.wav")
-				
-				-- Manage long tinnitus loop for low skull health
-				manageTinnitusSound(org, targetPlayer)
-
-				-- fallback: flash on skull disorientation increase
-				if disorientationAdd > 0.05 then
-					local eyePos = targetPlayer:EyePos()
-					local ang = targetPlayer:EyeAngles()
-					local worldPos = eyePos + ang:Forward() * 16
-
-					local skullDelta = math.max(org.skull - oldDmg, 0)
-					local flashTime = math.Clamp(0.3 + skullDelta * 0.9, 0.3, 1.2)
-					local flashSize = math.Clamp(1400 + skullDelta * 1600, 1400, 3000)
-
-					-- simple cooldown to avoid doubling with melee block
-					targetPlayer.HeadDisorientFlashCooldown = targetPlayer.HeadDisorientFlashCooldown or 0
-					if targetPlayer.HeadDisorientFlashCooldown < CurTime() then
-						net.Start("headtrauma_flash")
-							net.WriteVector(worldPos)
-							net.WriteFloat(flashTime)
-							net.WriteInt(flashSize, 20)
-						net.Send(targetPlayer)
-						-- local tinnitus ping
-						targetPlayer:PlayCustomTinnitus("headhit.mp3")
-						targetPlayer.HeadDisorientFlashCooldown = CurTime() + 0.2
-					end
-				end
-
-				-- short directional flash on head hit (club), rarely on slash
-                -- melee to skull: club, slash, crush (fists)
-                if dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_SLASH) or dmgInfo:IsDamageType(DMG_CRUSH) then
-                    local eyePos = targetPlayer:EyePos()
-                    local ang = targetPlayer:EyeAngles()
-                    local incomingPos = dmgInfo:GetDamagePosition()
-
-                    -- pick side using incoming direction vs player right
-                    local incDir = (incomingPos - eyePos):GetNormalized()
-                    local dotRight = ang:Right():Dot(incDir)
-                    -- scale offset by dot to keep flashes nearer center
-                    local offset = ang:Right() * (dotRight * 160)
-                    local worldPos = eyePos + offset + ang:Forward() * 16
-
-                    local skullDelta = math.max(org.skull - oldDmg, 0)
-                    local flashTime = math.Clamp(0.3 + skullDelta * 0.9, 0.3, 1.2)
-                    local flashSize = math.Clamp(1400 + skullDelta * 1600, 1400, 3000)
-                    
-                    -- play local head-hit tinnitus for victim only
-                    targetPlayer:PlayCustomTinnitus("headhit.mp3")
-
-                    net.Start("headtrauma_flash")
-                        net.WriteVector(worldPos)
-                        net.WriteFloat(flashTime)
-                        net.WriteInt(flashSize, 20)
-                    net.Send(targetPlayer)
-				end
-			end
-		end
-	elseif org.isPly then
-		-- Check tinnitus management even without new damage (for healing)
-		local targetPlayer = org.owner
-		if IsValid(org.owner.FakeRagdoll) then
-			local ragdoll = org.owner.FakeRagdoll
-			if IsValid(ragdoll.ply) then
-				targetPlayer = ragdoll.ply
-			end
-		end
-		
-		if IsValid(targetPlayer) and targetPlayer:IsPlayer() then
-			manageTinnitusSound(org, targetPlayer)
-		end
-	end
-
-    -- chance to injure an eye from nearby head damage
-    local eyeChance = 0
-    if dmgInfo:IsDamageType(DMG_SLASH) then
-        eyeChance = 45 -- bump: slashes more often catch an eye
-    elseif dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT) then
-        eyeChance = 35 -- bump bullets/buckshot
-    elseif dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_GENERIC) or dmgInfo:IsDamageType(DMG_CRUSH) then
-        eyeChance = 12 -- bump blunt head damage chance
-    end
-
-    if eyeChance > 0 and math.random(100) <= eyeChance then
-        local which = (math.random(2) == 1) and "eyeL" or "eyeR"
-        local eyeFunc = hg.organism.input_list[which]
-        if eyeFunc then eyeFunc(org, 1, dmg, dmgInfo) end
-    end
-
-	return result,vecrand
-end
 
 local ribs = {
 	"MY CHEST... SNAPPED",
@@ -1876,6 +1607,10 @@ if SERVER then
 end
 
 input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet)
+	if dmgInfo:IsDamageType(DMG_BURN) or dmgInfo:IsDamageType(DMG_SLOWBURN) then return 0 end
+	-- fractured: a cut/stab on the throat is not a skull hit (sh_neck_slash)
+	if hg.IsNeckSlashHit and hg.IsNeckSlashHit(org, dmgInfo, hit) then return 0 end
+
     local oldDmg = org.skull
     local isBullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
     local isSlash = dmgInfo:IsDamageType(DMG_SLASH)
@@ -1890,7 +1625,7 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 	hg.AddHarmToAttacker(dmgInfo, (org.skull - oldDmg) * 4, "Skull bone damage harm")
 
 	-- fractured: the skull cracking open throws a small cloud of blood mist
-	-- (same effect as the neck slash, sh_neck_slash ZC_NeckCloud)
+	-- (same effect as the neck slash: hg.BloodMist in sh_neck_slash)
 	if oldDmg < 1 and org.skull >= 1 and IsValid(org.owner) then
 		local body = org.owner
 		if body:IsPlayer() then
@@ -1900,14 +1635,8 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 		end
 		local hb = body:LookupBone("ValveBiped.Bip01_Head1")
 		local hpos = hb and body:GetBonePosition(hb)
-		if hpos then
-			local mdir = isvector(dir) and -dir or vector_up
-			net.Start("ZC_NeckCloud")
-				net.WriteVector(isvector(hit) and hit or hpos)
-				net.WriteVector(mdir)
-				net.WriteUInt(14, 8)
-				net.WriteBool(false)
-			net.SendPVS(hpos)
+		if hpos and hg.BloodMist then
+			hg.BloodMist(org.owner, isvector(hit) and hit or hpos, isvector(dir) and -dir or vector_up, 14)
 		end
 	end
 

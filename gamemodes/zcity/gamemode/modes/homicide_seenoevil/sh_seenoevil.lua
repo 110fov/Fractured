@@ -25,8 +25,7 @@ function MODE:AfterBaseInheritance()
 		return zb.ModesChances and zb.ModesChances["seenoevil"] or 0.05
 	end
 	t.TraitorCount = function() return 1 end
-	-- the shared look (sv_seenoevil.lua), applied in SpawnPlayers
-	t.SpawnAppearance = function(ply) if MODE.SNE_Dress then MODE.SNE_Dress(ply) end end
+	-- (the shared look: MODE:PlayerAppearance in sv_seenoevil.lua)
 
 	local roles = self.Roles and self.Roles.standard
 	if roles then

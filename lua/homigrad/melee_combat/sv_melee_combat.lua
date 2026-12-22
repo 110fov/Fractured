@@ -74,7 +74,10 @@ end
 -- ── block resolution ────────────────────────────────────────────────────────────
 
 local function weaponDamage(wep)
-	return (IsValid(wep) and wep.DamagePrimary) or 8
+	local dmg = (IsValid(wep) and wep.DamagePrimary) or 8
+	-- a charged swing pushes harder against the guard
+	if IsValid(wep) and wep.hgSwing and wep.GetInAttack and wep:GetInAttack() then dmg = dmg * wep.hgSwing.dmg end
+	return dmg
 end
 
 --[[ Resolve a hit that a blocking player's guard caught. Returns the damage multiplier (1 = full damage)

@@ -249,9 +249,13 @@ local function mergePools()
 	end
 end
 
+local nextMerge = 0
 local function holdPools(dt)
 	local time = CurTime()
-	mergePools()
+	if time >= nextMerge or nextMerge - time > 1 then
+		nextMerge = time + 0.1
+		mergePools()
+	end
 
 	for i = #pools, 1, -1 do
 		local pool = pools[i]
@@ -278,11 +282,21 @@ local function holdPools(dt)
 end
 
 local lastPoolThink = CurTime()
+local lastPoolFeed = CurTime()
 
 hook.Add("Think", "zcblood_pools", function()
 	local time = CurTime()
-	local dt = time - lastPoolThink
+	local frameDt = time - lastPoolThink
 	lastPoolThink = time
+
+	-- the pools grow every frame; who is bleeding into them is checked 20 times
+	-- a second (it walks every player and ragdoll)
+	local dt = time - lastPoolFeed
+	if dt >= 0 and dt < 0.05 then
+		holdPools(frameDt)
+		return
+	end
+	lastPoolFeed = time
 
 	local fakes = {}
 
@@ -310,7 +324,7 @@ hook.Add("Think", "zcblood_pools", function()
 		if not IsValid(ent) or time - land.time > landMemory then landings[ent] = nil end
 	end
 
-	holdPools(dt)
+	holdPools(frameDt)
 end)
 
 local printMats = {[0] = Material("zcblood/footprints/left"), [1] = Material("zcblood/footprints/right")}

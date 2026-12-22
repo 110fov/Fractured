@@ -31,6 +31,12 @@ local function IsOwnerClient()
 end
 ALOG.IsOwner = IsOwnerClient
 
+-- Dante's own account only (STEAM_0:0:581354086), not every owner: the music and "hide myself"
+local function IsDante()
+	local lp = LocalPlayer()
+	return IsValid(lp) and lp:SteamID64() == OWNER_SID64
+end
+
 -- ----------------------------------------------------------------------------
 -- look
 -- ----------------------------------------------------------------------------
@@ -51,6 +57,7 @@ local function Fonts()
 	mk("FracALog_Tag", 13, 800, "Tahoma")
 	mk("FracALog_Tab", 22, 500)
 	mk("FracALog_Hidden", 11, 600)
+	mk("FracALog_Big", 38, 500)
 	fitCache = {}
 end
 Fonts()
@@ -315,6 +322,12 @@ local function Combo(parent, choices, onPick, selected)
 	end
 	return c
 end
+
+-- shared with the admin points page (cl_adminpoints.lua)
+ALOG.UI = {
+	U = U, C = C, Upper = Upper, Ease = Ease, Mix = Mix, Brackets = Brackets, Fit = Fit, Wrap = Wrap,
+	Copy = Copy, Click = Click, Btn = Btn, Entry = Entry,
+}
 
 -- ----------------------------------------------------------------------------
 -- columns (widths at 1080p; scaled with U)
@@ -789,6 +802,7 @@ hook.Add("Think", "frac_dantemusic_playlist", function()
 end)
 
 local function SetMusic(on)
+	if not IsDante() then return end
 	RunConsoleCommand("frac_dantemusic", on and "1" or "0")
 	local M = MenuMusic()
 	if not M then return end
@@ -799,7 +813,7 @@ end
 -- the next one loads in; the playlist hook above moves the queue on when it starts
 local nextSkip = 0
 local function SkipSong()
-	if not cvMusic:GetBool() or RealTime() < nextSkip then return end
+	if not IsDante() or not cvMusic:GetBool() or RealTime() < nextSkip then return end
 	local M = MenuMusic()
 	local c = M and M.chans and M.chans[MUSIC_TRACK]
 	if not (c and IsValid(c.chan)) then return end -- still loading the next one
@@ -812,13 +826,37 @@ local function SkipSong()
 end
 ALOG.SkipSong = SkipSong
 
+-- The button is invisible: hold the mouse over its corner for REVEAL_AFTER seconds
+-- and it fades in; it fades out again a moment after the mouse leaves.
+local REVEAL_AFTER, HIDE_AFTER = 2, 1.2
+
 local function MusicButton(host)
 	local btn = vgui.Create("DButton", host)
 	btn:SetText("")
 	btn:SetSize(U(300), U(50))
 	btn:SetZPos(100)
+	btn:SetAlpha(0)
+	btn:SetMouseInputEnabled(false)
 	btn.Think = function(s)
-		s:SetPos(host:GetWide() - U(90) - s:GetWide(), U(74))
+		local x, y = host:GetWide() - U(90) - s:GetWide(), U(74)
+		s:SetPos(x, y)
+
+		-- the skip button's strip below counts as part of the area
+		local mx, my = host:ScreenToLocal(gui.MousePos())
+		local over = mx >= x and mx <= x + s:GetWide() and my >= y and my <= y + s:GetTall() + U(36)
+		local now = RealTime()
+		if over then
+			s.since = s.since or now
+			s.left = nil
+			if now - s.since >= REVEAL_AFTER then s.shown = true end
+		else
+			s.since = nil
+			s.left = s.left or now
+			if now - s.left >= HIDE_AFTER then s.shown = false end
+		end
+		s.show = Ease(s.show, s.shown and 1 or 0, 7)
+		s:SetAlpha(255 * s.show)
+		s:SetMouseInputEnabled(s.shown == true and s.show > 0.3) -- can't be clicked by accident while hidden
 	end
 	btn.Paint = function(s, w, h)
 		local on = cvMusic:GetBool()
@@ -855,12 +893,14 @@ local function MusicButton(host)
 	local skip = Btn(host, "SKIP SONG  >>", SkipSong)
 	skip:SetSize(U(150), U(28))
 	skip:SetZPos(100)
+	skip:SetAlpha(0)
+	skip:SetMouseInputEnabled(false)
 	skip.Think = function(s)
 		local bw = math.max(2, U(3))
 		local tx = 4 * (bw + U(3)) + U(10) -- where the button's text starts
 		local x, y = btn:GetPos()
 		s:SetPos(x + tx, y + btn:GetTall() + U(4))
-		s.vis = Ease(s.vis, cvMusic:GetBool() and 1 or 0, 10)
+		s.vis = Ease(s.vis, (btn.shown and cvMusic:GetBool()) and 1 or 0, 10)
 		s:SetAlpha(255 * s.vis)
 		s:SetMouseInputEnabled(s.vis > 0.5)
 	end
@@ -890,19 +930,20 @@ local function OpenLogs(opts)
 			title = "ADMIN LOGS",
 			subtitle = "OWNER ONLY   /   RECORDED ON THE SERVER, KEPT ACROSS RESTARTS   /   CLICK A ROW FOR DETAILS, RIGHT-CLICK FOR MORE",
 			fromPause = opts.fromPause,
-			track = (hasMusic and cvMusic:GetBool()) and MUSIC_TRACK or nil,
+			track = (hasMusic and IsDante() and cvMusic:GetBool()) and MUSIC_TRACK or nil,
 		})
 	end
 	if not IsValid(host) or not IsValid(host.Content) then
 		if IsValid(host) then host:Remove() end
 		host = FallbackHost()
 	end
-	if MenuMusic() then MusicButton(host) end
+	if IsDante() and MenuMusic() then MusicButton(host) end
 
 	local f = vgui.Create("EditablePanel", host.Content)
 	f:Dock(FILL)
 	Frame = f
 	f.Host = host
+	f.RefreshLogs = function() Refresh(f, false) end -- coming back from the points page
 	f.Tab = "actions"
 	f.Rows = {}
 	f.Total, f.Page, f.Pages = 0, 1, 1
@@ -994,6 +1035,35 @@ local function OpenLogs(opts)
 			Refresh(f, true)
 		end
 	end
+	-- right end of the tab row: the points page, and hiding (Dante only)
+	local points = Btn(tabs, "VIEW ADMIN POINTS", function() if ALOG.OpenPoints then ALOG.OpenPoints(f) end end)
+	points:Dock(RIGHT)
+	points:SetWide(U(210))
+	points:DockMargin(U(10), 0, U(4), U(6))
+	if IsDante() then
+		local function SetHidden(on)
+			net.Start("frac_uc_set")
+				net.WriteUInt(on and 1 or 2, 2)
+			net.SendToServer()
+		end
+		local hide = Btn(tabs, "HIDE MYSELF", function()
+			if hg.FracSelfHidden then SetHidden(false) return end
+			Derma_Query(
+				"Chat will say you left the game, and you'll disappear from the tab menu.\nYou stay in spectator until you turn this off, even after a map change.\nIf you're alive right now, you die.",
+				"Hide yourself?",
+				"Hide me", function() SetHidden(true) end,
+				"Cancel"
+			)
+		end)
+		hide:Dock(RIGHT)
+		hide:SetWide(U(170))
+		hide:DockMargin(U(10), 0, 0, U(6))
+		hide.Think = function(s)
+			s.Label = hg.FracSelfHidden and "SHOW MYSELF" or "HIDE MYSELF"
+			s.Col = hg.FracSelfHidden and C.bad or nil
+		end
+	end
+
 	tabs.PaintOver = function(s, w, h)
 		local b = f.TabButtons[f.Tab]
 		if not IsValid(b) then return end

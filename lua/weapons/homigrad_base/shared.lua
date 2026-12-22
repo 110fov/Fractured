@@ -306,6 +306,53 @@ function SWEP:OnRemove()
 end
 
 local hg_aimtoshoot = ConVarExists("hg_aimtoshoot") and GetConVar("hg_aimtoshoot") or CreateConVar("hg_aimtoshoot", 0, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Toggle DarkRP-like shooting system (aim to shoot): 0 - disabled; 1 - hipfire only; 2 - aiming only", 0, 2)
+local hg_gunbase_air_ads = CreateConVar("hg_gunbase_air_ads", 1, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Allow/Disallow aiming down sights while jumping or falling", 0, 1)
+
+-- jumping / falling on foot (not swimming, on a ladder, in noclip or ragdolled)
+local function CanAimInAir(ply)
+	return hg_gunbase_air_ads:GetBool() and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+		and ply:WaterLevel() < 2 and not IsValid(ply.FakeRagdoll)
+end
+
+-- aiming while sprinting: allowed, but slower and with more recoil
+local hg_gunbase_sprint_ads = CreateConVar("hg_gunbase_sprint_ads", 1, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Allow/Disallow aiming down sights while sprinting", 0, 1)
+local hg_gunbase_sprint_ads_speed = CreateConVar("hg_gunbase_sprint_ads_speed", 0.85, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Sprint speed multiplier while aiming down sights", 0.3, 1)
+local hg_gunbase_sprint_ads_recoil = CreateConVar("hg_gunbase_sprint_ads_recoil", 1.4, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Recoil multiplier while aiming down sights and sprinting", 1, 5)
+
+local hg_gunbase_sprint_ads_assassin_sway = CreateConVar("hg_gunbase_sprint_ads_assassin_sway", 0.4, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Weapon sway multiplier for Assassin traitors while aiming down sights and sprinting (1 = same as everyone)", 0, 1)
+
+local function CanAimSprinting(ply)
+	return hg_gunbase_sprint_ads:GetBool() and ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+		and not IsValid(ply.FakeRagdoll)
+end
+
+function SWEP:IsSprintAiming()
+	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply:IsPlayer() or IsValid(ply.FakeRagdoll) then return false end
+	if not self:KeyDown(IN_SPEED) or ply:Crouching() or ply:GetVelocity():LengthSqr() <= 150 * 150 then return false end
+	return self:IsZoom()
+end
+
+-- recoil multiplier for the shot being fired (sh_spray.lua)
+function SWEP:GetSprintAimRecoil()
+	return self:IsSprintAiming() and hg_gunbase_sprint_ads_recoil:GetFloat() or 1
+end
+
+-- Assassin traitors hold the gun steadier than others while sprinting with the sights up.
+-- (the server and the traitor's own client both know the SubRole)
+function SWEP:GetSprintAimSway()
+	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply.isTraitor or ply.SubRole ~= "traitor_assasin" then return 1 end
+	return self:IsSprintAiming() and hg_gunbase_sprint_ads_assassin_sway:GetFloat() or 1
+end
+
+hook.Add("HG_MovementCalc_2", "HG_SprintAimSlow", function(mul, ply, cmd, mv)
+	if not ply:KeyDown(IN_SPEED) or not ply:KeyDown(IN_ATTACK2) or ply:Crouching() or IsValid(ply.FakeRagdoll) then return end
+	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) or not ishgweapon(wep) or not wep.IsZoom or not wep:IsZoom() then return end
+	mul[1] = mul[1] * hg_gunbase_sprint_ads_speed:GetFloat()
+end)
+
 local owner
 local CurTime = CurTime
 function SWEP:IsZoom()
@@ -339,7 +386,7 @@ function SWEP:IsZoom()
 		return false
 	end
 
-	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner)) or (owner:IsOnGround() or owner:InVehicle())
+	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner)) or (owner:IsOnGround() or owner:InVehicle() or CanAimInAir(owner))
 
 	if not canzoom then
 		return false
@@ -392,6 +439,11 @@ function SWEP:IsSprinting()
 	local isfast = ply:GetVelocity():LengthSqr() > 150 * 150
 	local sprinting = self:KeyDown(IN_SPEED)
 	local validrag = IsValid(ply.FakeRagdoll)
+
+	-- holding aim raises the gun, in the air and while sprinting
+	if self:KeyDown(IN_ATTACK2) and (CanAimInAir(ply) or CanAimSprinting(ply)) then
+		return false
+	end
 
 	if not jumpshoot and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK and isfast then
 		return true
@@ -2166,10 +2218,13 @@ function SWEP:GetAdditionalValues()
 		x = x * 2
 	end
 
+	local swayMul = self:GetSprintAimSway()
+	x, y = x * swayMul, y * swayMul
+
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - walk * lena
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - x * 0.25 * (lena * 3)
 	self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - y * 0.25 * lena
-	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - math.sin(huy) * math.sin(huy) * walk * 1 * lena
+	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - math.sin(huy) * math.sin(huy) * walk * swayMul * lena
 
 	self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + x * 4 * lena
 	self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] - y * 2 * lena

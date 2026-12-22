@@ -23,6 +23,10 @@ local HeroWeaponData = {
 	["weapon_vpo209"] = {extraClips = 0},
 	["weapon_vpo136"] = {extraClips = 0},
 	["weapon_mosin"] = {extraClips = 0, sling = true},
+	-- the bow has no magazine: it spawns with 6 arrows. 5 are given here, the
+	-- bow hands over the 6th itself the first time it's drawn (its Deploy)
+	["weapon_hg_bow"] = {ammo = "Arrow", amount = 5},
+	["weapon_toz106"] = {extraClips = 0, sling = true},
 }
 
 local HeroUpgradeData = {
@@ -47,6 +51,8 @@ local HeroUpgradeData = {
 	["hero_mosin_silencer"] = {parent = "weapon_mosin", type = "attachment", attachment = "supressor1"},
 	["hero_mosin_scope"] = {parent = "weapon_mosin", type = "attachment", attachment = "optic12"},
 	["hero_mosin_ammo"] = {parent = "weapon_mosin", type = "ammo", extraClips = 1},
+	["hero_bow_arrows"] = {parent = "weapon_hg_bow", type = "ammo", ammo = "Arrow", amount = 4},
+	["hero_toz106_ammo"] = {parent = "weapon_toz106", type = "ammo", extraClips = 1},
 }
 
 local function ParseLoadoutString(dataStr)
@@ -214,8 +220,11 @@ local function ApplyHeroLoadout(ply)
 		return
 	end
 
-	if weapon:GetPrimaryAmmoType() >= 0 then
-		local baseInfo = HeroWeaponData[selectedWeapon]
+	local startInfo = HeroWeaponData[selectedWeapon]
+	if startInfo and startInfo.ammo then
+		ply:GiveAmmo(startInfo.amount or 0, startInfo.ammo, true)
+	elseif weapon:GetPrimaryAmmoType() >= 0 then
+		local baseInfo = startInfo
 		local baseClips = baseInfo and baseInfo.extraClips or 0
 		if baseClips > 0 then
 			ply:GiveAmmo(weapon:GetMaxClip1() * baseClips, weapon:GetPrimaryAmmoType(), true)
@@ -262,7 +271,9 @@ local function ApplyHeroLoadout(ply)
 		end
 
 		if upgradeInfo.type == "ammo" then
-			if weapon:GetPrimaryAmmoType() >= 0 then
+			if upgradeInfo.ammo then
+				ply:GiveAmmo(upgradeInfo.amount or 0, upgradeInfo.ammo, true)
+			elseif weapon:GetPrimaryAmmoType() >= 0 then
 				ply:GiveAmmo(upgradeInfo.amount or weapon:GetMaxClip1() * (upgradeInfo.extraClips or 0), weapon:GetPrimaryAmmoType(), true)
 			end
 		elseif upgradeInfo.type == "attachment" and upgradeInfo.attachment then

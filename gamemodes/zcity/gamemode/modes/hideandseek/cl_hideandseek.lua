@@ -31,11 +31,15 @@ local function Fonts()
 	mk("HNS_PopName", 30, 600, true)
 	mk("HNS_Big", 44, 600, true)
 	mk("HNS_Title", 110, 700, true)
+	mk("HNS_Exec", 46, 700, true)
+	mk("HNS_ExecHint", 25, 500, true)
+	mk("HNS_Key", 19, 700)
 end
 Fonts()
 hook.Add("OnScreenSizeChanged", "HNS_Fonts", Fonts)
 
 local function Active() return MODE.HNSActive() end
+local function InCine() return MODE.HNSCineOn ~= nil and MODE.HNSCineOn() end -- a camera intro is playing
 local function IsSeeker() return role ~= ROLE_HIDER end
 local function ReleaseAt() return GetGlobalFloat("hns_release_at", 0) end
 local function Released() local t = ReleaseAt() return t > 0 and CurTime() >= t end
@@ -81,9 +85,9 @@ end
 -- ============================================================================
 
 local VOL = {
-	intro = 0.4,       -- hiders, during the intro
+	intro = 0.6,       -- hiders, during the intro (the song opens quietly)
 	introQuiet = 0.16, -- hiders, after the intro until the seekers come out
-	introSeeker = 0.28, -- seekers, while they wait
+	introSeeker = 0.45, -- seekers, while they wait
 	ongoing = 0.13,
 	pursuit = 0.45,
 	ending = 0.45,
@@ -106,11 +110,20 @@ local function Want(name, vol, fade)
 end
 
 local function LoadTrack(t)
-	if t.loading or (t.failedAt and CurTime() - t.failedAt < 5) then return end
-	t.loading = true
-	sound.PlayFile(t.path, "noplay noblock", function(ch)
-		t.loading = false
-		if not IsValid(ch) then t.failedAt = CurTime() return end
+	if t.failedAt and RealTime() - t.failedAt < 5 then return end
+	-- a load that never answers may not keep the track silent for good
+	if t.loading and RealTime() - t.loading < 8 then return end
+	local mine = RealTime()
+	t.loading = mine
+	sound.PlayFile(t.path, "noplay noblock", function(ch, errId, errName)
+		if t.loading ~= mine then if IsValid(ch) then ch:Stop() end return end -- given up on
+		t.loading = nil
+		if not IsValid(ch) then
+			t.failedAt = RealTime()
+			t.err = tostring(errName or errId)
+			print("[hideandseek] couldn't load " .. t.path .. ": " .. t.err)
+			return
+		end
 		if t.target <= 0 then ch:Stop() return end
 		ch:EnableLooping(t.loop)
 		ch:SetVolume(0)
@@ -206,6 +219,12 @@ hook.Add("Think", "HNS_Music", function()
 	for _, t in pairs(TRACKS) do
 		if t.target > 0 and not IsValid(t.ch) then LoadTrack(t) end
 		if IsValid(t.ch) then
+			-- something outside stopped it (the round end's stopsound): start it again
+			if t.target > 0 and (t.checkAt or 0) < RealTime() then
+				t.checkAt = RealTime() + 0.5
+				local st = t.ch:GetState()
+				if st == GMOD_CHANNEL_STOPPED or st == GMOD_CHANNEL_PAUSED then t.ch:Play() end
+			end
 			t.vol = math.Approach(t.vol, t.target, t.rate * dt)
 			t.ch:SetVolume(t.vol)
 			if t.target <= 0 and t.vol <= 0 then StopTrack(t) end
@@ -230,6 +249,7 @@ local function CloseWait()
 	if IsValid(waitPanel) then waitPanel:Remove() end
 	waitPanel = nil
 end
+MODE.HNSCloseWait = CloseWait -- the camera intro takes over from it
 
 local function Scr(text, delay)
 	local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
@@ -237,7 +257,7 @@ local function Scr(text, delay)
 	return sc
 end
 local function ScrText(sc) return hg.FracScrambleText and hg.FracScrambleText(sc) or sc.text end
-local KIT_LEAD = { "Sledgehammer in hand", "FPV drone tablet", "RGD-5 + smoke grenade", "Plate vest, helmet, ballistic mask" }
+local KIT_LEAD = { "Sledgehammer in hand", "RGD-5 + smoke grenade", "Plate vest, helmet, ballistic mask" }
 local KIT_ALL = { "Bandages", "Painkillers", "Tourniquet" }
 local DESC = {
 	weapon_buck200knife = "Quick, quiet blade",
@@ -458,10 +478,12 @@ local function OpenWait()
 		local m = Matrix()
 		m:Translate(Vector(w / 2, h * 0.42, 0))
 		m:Scale(Vector(pop, pop, 1))
+		-- back to screen coordinates: the panel cuts off anything drawn at negative ones
+		m:Translate(Vector(-w / 2, -h * 0.42, 0))
 		cam.PushModelMatrix(m, true)
 			local txt = left and ("You go in " .. string.FormattedTime(left, "%01i:%02i")) or "Get ready"
-			draw.SimpleText(txt, "HNS_Title", TU(3), TU(4), Color(0, 0, 0, 160 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			draw.SimpleText(txt, "HNS_Title", 0, 0, tcol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(txt, "HNS_Title", w / 2 + TU(3), h * 0.42 + TU(4), Color(0, 0, 0, 160 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(txt, "HNS_Title", w / 2, h * 0.42, tcol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		cam.PopModelMatrix()
 		-- how much of the wait is left
 		if left then
@@ -532,13 +554,17 @@ local function OpenWait()
 		end
 		Tags("EVERY SEEKER", KIT_ALL, y, Color(255, 255, 255))
 		y = y + TU(46)
-		draw.SimpleText("ALT + E behind a hider to execute them.   Their positions are revealed to you every " .. (MODE.HNS_PING_EVERY or 45) .. " seconds.", "HNS_Small", w / 2, y, Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		draw.SimpleText("ALT + E behind a hider, or over one on the floor, to execute them.   Every hider is revealed every " .. (MODE.HNS_PING_EVERY or 45) .. " seconds.", "HNS_Small", w / 2, y, Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 	end
 
-	p.Think = function()
+	p.Think = function(self)
 		local lp = LocalPlayer()
-		if not IsSeeker() or Released() or roundOver or (zb.ROUND_STATE ~= 0 and not Active()) or (IsValid(lp) and lp:Alive() and Active()) then
-			CloseWait()
+		if not IsSeeker() or roundOver or (zb.ROUND_STATE ~= 0 and not Active()) then CloseWait() return end
+		-- let in: the camera intro closes this itself; the short wait is only so
+		-- the map does not flash by if its message is a moment behind
+		if Released() or (IsValid(lp) and lp:Alive() and Active()) then
+			self.doneAt = self.doneAt or RealTime()
+			if RealTime() - self.doneAt > 0.8 then CloseWait() end
 		end
 	end
 end
@@ -608,7 +634,8 @@ net.Receive("hns_popup", function()
 end)
 
 -- ============================================================================
--- Ping: every 45 s the seekers see every hider outlined in red for 5 s
+-- Ping: every 45 s everyone sees every hider outlined in red for 5 s. A hider
+-- who is on it is told so, and gets no marker on themselves.
 -- ============================================================================
 
 local ping -- {at, untilT, list = {{ply, pos}}}
@@ -616,21 +643,21 @@ local ping -- {at, untilT, list = {{ply, pos}}}
 net.Receive("hns_ping", function()
 	local len = net.ReadFloat()
 	local n = net.ReadUInt(8)
-	if n == 0 then
-		Popup("YOU WERE REVEALED", "They know where you are..", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
-		return
-	end
-	local list = {}
+	local list, me = {}, false
 	for i = 1, n do
-		list[i] = { ply = net.ReadEntity(), pos = net.ReadVector() }
+		local p = { ply = net.ReadEntity(), pos = net.ReadVector() }
+		if IsValid(p.ply) and p.ply == LocalPlayer() then me = true else list[#list + 1] = p end
 	end
-	ping = { at = CurTime(), untilT = CurTime() + len, list = list }
+	ping = { at = CurTime(), untilT = CurTime() + len, list = list, total = n }
+	if me then
+		Popup("YOU WERE REVEALED", "They know where you are..", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
+	end
 	print("[hideandseek] ping received: " .. n .. " hider(s) for " .. len .. "s")
 	surface.PlaySound("buttons/blip1.wav")
 end)
 
 local function PingAlive()
-	return ping and CurTime() < ping.untilT and Active() and IsSeeker()
+	return ping and CurTime() < ping.untilT and Active()
 end
 
 local function PingChar(ply)
@@ -677,8 +704,8 @@ hook.Add("HUDPaint", "HNS_PingMarkers", function()
 	surface.SetDrawColor(200, 30, 30, 220 * k)
 	surface.DrawOutlinedRect(w / 2 - bw / 2, TU(104), bw, TU(56), 1)
 	surface.DrawRect(w / 2 - bw / 2, TU(104) + TU(56) - TU(3), bw * math.Clamp(left / (ping.untilT - ping.at), 0, 1), TU(3))
-	draw.SimpleText("THEY ARE REVEALED", "HNS_Cap", w / 2, TU(118), Color(220, 60, 60, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(#ping.list .. (#ping.list == 1 and " hider" or " hiders"), "HNS_Small", w / 2, TU(140), Color(220, 220, 220, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(IsSeeker() and "THEY ARE REVEALED" or "THE HIDERS ARE REVEALED", "HNS_Cap", w / 2, TU(118), Color(220, 60, 60, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(ping.total .. (ping.total == 1 and " hider" or " hiders"), "HNS_Small", w / 2, TU(140), Color(220, 220, 220, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
 	-- a marker on each of them, through walls
 	local eye = IsValid(lp) and lp:EyePos() or vector_origin
@@ -719,6 +746,11 @@ net.Receive("hns_start", function()
 	ping, banner = nil, nil
 	popups = {}
 	ResetMusic()
+	-- the last round's end screen goes now, and its song with it: while that
+	-- plays, every other song is faded to silence
+	if hg.CancelRoundEndScreen then hg.CancelRoundEndScreen() end
+	local menuMusic = hg.settingsUI and hg.settingsUI.Music
+	if menuMusic and menuMusic.current == "roundend" then menuMusic.Stop() end
 
 	if IsSeeker() then
 		SendMelee()
@@ -742,31 +774,66 @@ end)
 -- Intro (everyone) and hider HUD
 -- ============================================================================
 
-hook.Add("HUDPaint", "HNS_Intro", function()
+-- once the camera intro has played, the title's black never comes back
+local cineSeen = false
+hook.Add("Think", "HNS_IntroCine", function()
+	if InCine() then cineSeen = true elseif CurTime() - introAt < 1 then cineSeen = false end
+end)
+
+-- seconds into the title (nil when it isn't up), and how long it holds after it:
+-- for hiders the picture stays black until the camera intro (it starts with the
+-- round) takes over
+local function IntroTime()
 	local e = CurTime() - introAt
-	if e < 0 or e > INTRO_LEN then return end
+	local hold = not IsSeeker() and MODE.HNSCineCvar and MODE.HNSCineCvar:GetBool() and 4 or 0
+	if e < 0 or e > INTRO_LEN + hold or InCine() or cineSeen then return nil, hold end
+	return e, hold
+end
+
+-- no chat over the title or the camera intro. An open chat box stays usable, and
+-- lines that came in meanwhile show up afterwards.
+local chatHidden = false
+hook.Add("Think", "HNS_IntroChat", function()
+	local box = hg.chat
+	if not IsValid(box) then chatHidden = false return end
+	if (IntroTime() or InCine()) and not box:GetActive() then
+		if box:IsVisible() then box:SetVisible(false) end
+		chatHidden = true
+	elseif chatHidden then
+		-- the chat's own round-start hiding may still be running: it shows it then
+		if not box:GetActive() and timer.Exists("ZChat_RoundStartShow") then return end
+		chatHidden = false
+		box:SetVisible(true)
+		if box:GetActive() and IsValid(box.entry) then box.entry:RequestFocus() end
+	end
+end)
+
+local function DrawIntro()
+	local e, hold = IntroTime()
+	if not e then return end
 	local w, h = ScrW(), ScrH()
 
 	-- black, opening letterbox
 	local open = math.Clamp((e - 0.4) / 1.2, 0, 1)
-	local fadeOut = math.Clamp((INTRO_LEN - e) / 1, 0, 1)
+	local fadeOut = math.Clamp((INTRO_LEN + hold - e) / 1, 0, 1)
 	if IsSeeker() then fadeOut = 1 end -- the waiting screen takes over
+	local textOut = IsSeeker() and 1 or math.Clamp((INTRO_LEN - e) / 1, 0, 1)
 	surface.SetDrawColor(0, 0, 0, 255 * fadeOut)
 	surface.DrawRect(0, 0, w, h)
-	local bar = h * 0.5 * (1 - open * 0.62)
+	local bar = h * 0.5 * (1 - open * 0.62 * (hold > 0 and textOut or 1))
 	surface.SetDrawColor(6, 6, 7, 255 * fadeOut)
 	surface.DrawRect(0, 0, w, bar)
 	surface.DrawRect(0, h - bar, w, bar)
-	surface.SetDrawColor(150, 20, 20, 200 * open * fadeOut)
+	surface.SetDrawColor(150, 20, 20, 200 * open * math.min(fadeOut, textOut))
 	surface.DrawRect(0, bar, w, 1)
 	surface.DrawRect(0, h - bar - 1, w, 1)
 
 	-- title tightens in
-	local ta = math.Clamp((e - 0.8) / 1, 0, 1) * fadeOut
+	local ta = math.Clamp((e - 0.8) / 1, 0, 1) * textOut
 	local spacing = Lerp(math.ease.OutCubic(math.Clamp((e - 0.8) / 2.2, 0, 1)), TU(60), TU(10))
 	Spaced("HIDE AND SEEK", "HNS_Title", w / 2, h * 0.42, Color(235, 235, 235, 255 * ta), spacing)
 
-	local ra = math.Clamp((e - 2.2) / 0.8, 0, 1) * fadeOut
+	local ra = math.Clamp((e - 2.2) / 0.8, 0, 1) * textOut
 	local line, sub, col
 	if role == ROLE_LEAD then
 		line, sub, col = "You are the Lead Seeker", "Kill them all.", Color(200, 35, 35)
@@ -776,12 +843,25 @@ hook.Add("HUDPaint", "HNS_Intro", function()
 		line, sub, col = "Hide", "The seekers arrive in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(40, 110, 220)
 	end
 	draw.SimpleText(line, "HNS_Big", w / 2, h * 0.55, Color(col.r, col.g, col.b, 255 * ra), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	local sa = math.Clamp((e - 3) / 0.8, 0, 1) * fadeOut
+	local sa = math.Clamp((e - 3) / 0.8, 0, 1) * textOut
 	draw.SimpleText(sub, "HNS_Small", w / 2, h * 0.61, Color(180, 180, 180, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+end
+
+-- after every HUDPaint hook, so its black covers the whole HUD (the spectator
+-- names used to be drawn over it)
+hook.Remove("HUDPaint", "HNS_Intro")
+hook.Add("PostDrawHUD", "HNS_Intro", function()
+	if not IntroTime() then return end
+	cam.Start2D()
+		render.SetScissorRect(0, 0, 0, 0, false)
+		surface.SetAlphaMultiplier(1)
+		draw.NoTexture()
+		DrawIntro()
+	cam.End2D()
 end)
 
 hook.Add("HUDPaint", "HNS_HiderHUD", function()
-	if not Active() or IsSeeker() then return end
+	if not Active() or IsSeeker() or InCine() then return end
 	local lp = LocalPlayer()
 	if not IsValid(lp) or not lp:Alive() then return end
 	local w = ScrW()
@@ -804,7 +884,7 @@ end)
 
 local lastNextPing, pingCut
 hook.Add("HUDPaint", "HNS_Timers", function()
-	if not Active() or not Released() or roundOver then lastNextPing = nil return end
+	if not Active() or not Released() or roundOver or InCine() then lastNextPing = nil return end
 	local w = ScrW()
 	local now = CurTime()
 	local winLeft = math.max(RoundEndAt() - now, 0)
@@ -860,20 +940,19 @@ end)
 -- never came back.
 -- ============================================================================
 
-local function Shadow(text, x, y, col)
-	draw.SimpleText(text, "HNS_Small", x + 1, y + 1, Color(0, 0, 0, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-	draw.SimpleText(text, "HNS_Small", x, y, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-end
-
 local function CanExecuteWith(wep)
 	if not IsValid(wep) or not MH then return false end
 	local cls = wep:GetClass()
 	return (MH.ByWeapon and MH.ByWeapon[cls]) or (MH.KillsFor and MH.KillsFor[cls])
 end
 
-hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
-	if not Active() or not IsSeeker() then return end
-	local lp = LocalPlayer()
+local EXEC_READY, EXEC_BEHIND, EXEC_WEAPON = 1, 2, 3
+local EXEC_TEXT = { "Execute", "Get behind them", "Take out your melee weapon" }
+local exec = { k = 0, ready = 0 } -- what is shown, easing towards what is true
+
+-- who, and what is missing
+local function ExecState(lp)
+	if not Active() or not IsSeeker() or InCine() then return end
 	if not IsValid(lp) or not lp:Alive() or lp:GetNWFloat("MH_Kill", 0) > CurTime() then return end
 	-- the server picks the target (it knows who seeks); the local guess is only
 	-- a fallback for the moment before the networked value arrives
@@ -883,23 +962,117 @@ hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 		if Released() and MODE.HNSExecTarget then victim = MODE.HNSExecTarget(lp, 130) end
 	end
 	if not IsValid(victim) or victim == lp then return end
-
-	local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim) or victim
-	if not IsValid(char) then char = victim end
-	local pos = char:WorldSpaceCenter():ToScreen()
-	local text, col
+	if victim:GetNWFloat("MH_Kill", 0) > CurTime() then return end -- already in someone's hands
+	-- on the floor: any weapon, any angle (sv_hns_slam.lua)
+	local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim)
+	if IsValid(char) and char:IsRagdoll() then return victim, EXEC_READY end
+	if not CanExecuteWith(lp:GetActiveWeapon()) then return victim, EXEC_WEAPON end
 	local behind = lp:GetPos() - victim:GetPos()
 	behind.z = 0
-	if not CanExecuteWith(lp:GetActiveWeapon()) then
-		text, col = "Hold your melee weapon to execute", Color(150, 150, 150)
-	elseif behind:GetNormalized():Dot(Angle(0, victim:EyeAngles().yaw, 0):Forward()) > -0.4 then
-		text, col = "Get behind them to execute", Color(150, 150, 150)
-	else
-		text, col = "[ALT + E] Execute", Color(230, 60, 60)
-	end
-	Shadow(text, pos.x, pos.y + TU(20), col)
-end)
+	if behind:GetNormalized():Dot(Angle(0, victim:EyeAngles().yaw, 0):Forward()) > -0.4 then return victim, EXEC_BEHIND end
+	return victim, EXEC_READY
+end
 
+-- text with a soft dark edge, readable over anything
+local function Lit(text, font, x, y, col, ax, ay)
+	local o = math.max(1, TU(2))
+	draw.SimpleText(text, font, x + o, y + o, Color(0, 0, 0, col.a * 0.75), ax, ay)
+	draw.SimpleText(text, font, x, y, col, ax, ay)
+end
+
+-- a key: a dark cap with a lighter lip, pushed down on the beat when ready
+local function KeyCap(label, x, y, h, a, push)
+	surface.SetFont("HNS_Key")
+	local w = math.max(h, surface.GetTextSize(label) + TU(20))
+	local lip = TU(4)
+	local dy = lip * 0.75 * push
+	surface.SetDrawColor(90, 14, 14, 255 * a)
+	surface.DrawRect(x, y + lip, w, h)
+	surface.SetDrawColor(16, 14, 15, 255 * a)
+	surface.DrawRect(x, y + dy, w, h)
+	surface.SetDrawColor(235, 60, 60, (150 + 105 * push) * a)
+	surface.DrawOutlinedRect(x, y + dy, w, h, 1)
+	surface.SetDrawColor(255, 255, 255, 26 * a)
+	surface.DrawRect(x + 1, y + dy + 1, w - 2, 1)
+	draw.SimpleText(label, "HNS_Key", x + w / 2, y + dy + h / 2, Color(245, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	return w
+end
+
+hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
+	local lp = LocalPlayer()
+	local victim, state = ExecState(lp)
+	local dt = math.min(FrameTime(), 0.1)
+	exec.k = math.Approach(exec.k, victim and 1 or 0, dt / (victim and 0.16 or 0.22))
+	if victim then
+		if exec.state ~= state or exec.k <= 0.02 then
+			exec.state = state
+			exec.sc = Scr(EXEC_TEXT[state], 0)
+			exec.at = RealTime()
+		end
+		local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim) or victim
+		if not IsValid(char) then char = victim end
+		local sp = char:WorldSpaceCenter():ToScreen()
+		-- glides with them; a new target is jumped to
+		if exec.victim ~= victim or not exec.x then exec.x, exec.y = sp.x, sp.y end
+		exec.victim = victim
+		local f = 1 - math.exp(-18 * dt)
+		exec.x, exec.y = Lerp(f, exec.x, sp.x), Lerp(f, exec.y, sp.y)
+	end
+	exec.ready = math.Approach(exec.ready, (victim and state == EXEC_READY) and 1 or 0, dt / 0.18)
+	if exec.k <= 0 or not exec.sc then return end
+
+	local a = Smooth(exec.k)
+	local r = Smooth(exec.ready)
+	local now = RealTime()
+	local text = ScrText(exec.sc)
+	local cx = math.Clamp(exec.x, TU(260), ScrW() - TU(260))
+	local cy = math.Clamp(exec.y + TU(64), TU(120), ScrH() - TU(140)) + (1 - a) * TU(12)
+
+	if exec.state ~= EXEC_READY then
+		-- not yet: one quiet line between two short rules
+		surface.SetFont("HNS_ExecHint")
+		local tw = surface.GetTextSize(text)
+		Lit(text, "HNS_ExecHint", cx, cy, Color(205, 200, 200, 235 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		surface.SetDrawColor(200, 45, 45, 200 * a)
+		local rl = TU(26) * a
+		surface.DrawRect(cx - tw / 2 - TU(14) - rl, cy, rl, 1)
+		surface.DrawRect(cx + tw / 2 + TU(14), cy, rl, 1)
+		return
+	end
+
+	-- ready: a band of shadow that fades out to both sides, red hairlines, the
+	-- word and its keys
+	local beat = 0.5 + 0.5 * math.sin((now - (exec.at or now)) * 5)
+	local bw, bh = TU(430) * (0.6 + 0.4 * r), TU(112)
+	local x0, y0 = cx - bw / 2, cy - bh / 2
+	surface.SetMaterial(gradSide)
+	surface.SetDrawColor(0, 0, 0, 215 * a)
+	surface.DrawTexturedRectUV(x0, y0, bw / 2, bh, 1, 0, 0, 1)
+	surface.DrawTexturedRect(cx, y0, bw / 2, bh)
+	surface.SetDrawColor(150, 12, 12, (40 + 35 * beat) * r * a)
+	surface.DrawTexturedRectUV(x0, y0, bw / 2, bh, 1, 0, 0, 1)
+	surface.DrawTexturedRect(cx, y0, bw / 2, bh)
+	surface.SetDrawColor(235, 50, 50, 255 * a)
+	for _, ly in ipairs({ y0, y0 + bh - 1 }) do
+		surface.DrawTexturedRectUV(x0, ly, bw / 2, 1, 1, 0, 0, 1)
+		surface.DrawTexturedRect(cx, ly, bw / 2, 1)
+	end
+	draw.NoTexture()
+
+	Lit(text, "HNS_Exec", cx, y0 + TU(35), Color(250, 235 - 45 * beat, 235 - 45 * beat, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+	-- [ALT] + [E], centred
+	surface.SetFont("HNS_Key")
+	local kh = TU(30)
+	local w1 = math.max(kh, surface.GetTextSize("ALT") + TU(20))
+	local w2 = math.max(kh, surface.GetTextSize("E") + TU(20))
+	local plus = TU(28)
+	local kx, ky = cx - (w1 + plus + w2) / 2, y0 + TU(67)
+	local push = math.Clamp((beat - 0.7) / 0.3, 0, 1)
+	KeyCap("ALT", kx, ky, kh, a, lp:KeyDown(IN_WALK) and 1 or push)
+	draw.SimpleText("+", "HNS_Key", kx + w1 + plus / 2, ky + kh / 2, Color(200, 190, 190, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	KeyCap("E", kx + w1 + plus, ky, kh, a, push)
+end)
 -- ============================================================================
 -- Round end: the red "THE SEEKERS WIN" (or blue hiders) banner. It holds,
 -- then the band grows to fill the screen and the title rises and shrinks
@@ -1017,7 +1190,9 @@ hook.Add("Think", "HNS_RoundEndFallback", function()
 	if banner or not hg.HNSRoundEndWanted or not hg.OpenHNSRoundEnd then return end
 	local RE = hg.FracRoundEndData
 	if not RE or not RE.time or CurTime() - RE.time < 2.6 or CurTime() - RE.time > 20 then return end
-	if IsValid(hg.FracRoundEndPanel) or zb.ROUND_STATE == 1 then return end
+	-- it did open (and may be closed again already, by a skip vote): not again
+	if IsValid(hg.FracRoundEndPanel) then hg.HNSFallbackDone = RE.time return end
+	if zb.ROUND_STATE == 1 or introAt > RE.time then return end
 	if hg.HNSRoundEndWanted() and hg.HNSFallbackDone ~= RE.time then
 		hg.HNSFallbackDone = RE.time
 		hg.OpenHNSRoundEnd()
@@ -1100,6 +1275,19 @@ concommand.Add("hns_banner_test", function(_, _, args)
 	end
 	banner = { at = CurTime(), winner = winner, mine = true }
 	hg.HNSResult = { winner = winner, mine = true, time = CurTime(), roster = roster, reason = "time", role = role, test = true }
+end)
+
+-- hns_music_status: what the music is doing right now
+concommand.Add("hns_music_status", function()
+	local M = hg.settingsUI and hg.settingsUI.Music
+	local states = { [0] = "stopped", "playing", "paused", "stalled" }
+	print(("[hideandseek] active %s, released %s, round over %s, %.1f s since the intro; menu song %s, other music at %d%%"):format(
+		tostring(Active()), tostring(Released()), tostring(roundOver), CurTime() - introAt, tostring(M and M.current or "none"), (M and M.duck or 1) * 100))
+	for name, t in pairs(TRACKS) do
+		local on = IsValid(t.ch)
+		print(("  %-8s %s, volume %.2f of %.2f%s%s"):format(name, on and (states[t.ch:GetState()] or "?") .. (" at %.0f s"):format(t.ch:GetTime() or 0) or "not loaded",
+			t.vol, t.target, t.loading and ", loading" or "", t.err and ", last error " .. t.err or ""))
+	end
 end)
 
 -- hns_music_test <intro|ongoing|pursuit|ending|stop>: hear a track (as the director would play it)

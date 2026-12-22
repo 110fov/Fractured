@@ -484,8 +484,8 @@ hg.Appearance.ValidateFunctions = {
 		return not IsInvalidName(str)
 	end,
 	AColor = function(clr)
-		--if !IsColor(clr) then return false end
-		return true
+		-- comes from the client: a missing colour used to error half way through dressing
+		return istable(clr) and isnumber(clr.r) and isnumber(clr.g) and isnumber(clr.b)
 	end,
 	AAttachments = function(tbl)
 		if not istable(tbl) then return false end

@@ -62,7 +62,11 @@ function ENT:Setup(rag, model, seq, opts)
 	self.Rate = math.max(tonumber(opts.rate) or 1, 0.05)
 	self.CycleEnd = math.Clamp(tonumber(opts.cycleEnd) or 1, 0.01, 1)
 	self.FinishFunc = opts.onFinish
-	self.StartTime = CurTime()
+	-- optional: startAt = begin this many seconds into the sequence,
+	-- blend = ease the body from where it lies into the pose over this long
+	self.StartTime = CurTime() - math.max(tonumber(opts.startAt) or 0, 0) / self.Rate
+	self.BlendStart = CurTime()
+	self.Blend = math.max(tonumber(opts.blend) or 0, 0)
 	self.Delta = CurTime()
 
 	self:SetPos(opts.pos or rag:GetPos())
@@ -70,7 +74,7 @@ function ENT:Setup(rag, model, seq, opts)
 	self.GroundZ = self:GetPos().z
 
 	self:ResetSequence(seqId)
-	self:SetCycle(0)
+	self:SetCycle(math.Clamp((CurTime() - self.StartTime) * self.Rate / seqDur, 0, 0.999))
 	self:SetPlaybackRate(1)
 
 	-- Map each physics object to the animator's bone once, instead of doing
@@ -84,7 +88,7 @@ function ENT:Setup(rag, model, seq, opts)
 		if IsValid(phys) and bone and bone >= 0 then
 			phys:EnableMotion(true)
 			phys:Wake()
-			self.PhysMap[#self.PhysMap + 1] = { phys = i, bone = bone }
+			self.PhysMap[#self.PhysMap + 1] = { phys = i, bone = bone, from = phys:GetPos() }
 		end
 	end
 
@@ -100,12 +104,18 @@ function ENT:RefreshBones()
 end
 
 function ENT:DriveRagdoll(rag, dt)
+	local ease = 1
+	if (self.Blend or 0) > 0 then
+		ease = math.Clamp((CurTime() - self.BlendStart) / self.Blend, 0, 1)
+		ease = ease * ease * (3 - 2 * ease)
+	end
 	for _, entry in ipairs(self.PhysMap) do
 		local phys = rag:GetPhysicsObjectNum(entry.phys)
 		if not IsValid(phys) then continue end
 
 		local pos, ang = self:GetBonePosition(entry.bone)
 		if not pos then continue end
+		if ease < 1 and entry.from then pos = LerpVector(ease, entry.from, pos) end
 
 		-- Do not drag a limb through world geometry.
 		local tr = util.TraceLine({

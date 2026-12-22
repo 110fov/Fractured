@@ -12,14 +12,14 @@ util.AddNetworkString("hns_start")    -- s->c: role, hide time
 util.AddNetworkString("hns_released") -- s->c: the seekers are in
 util.AddNetworkString("hns_end")      -- s->c: winner (0 seekers, 1 hiders, 3 nobody) + roster
 util.AddNetworkString("hns_melee")    -- c->s: seeker melee choice
-util.AddNetworkString("hns_ping")     -- s->c: hider positions for the seekers (count 0 = "you were pinged")
+util.AddNetworkString("hns_ping")     -- s->c: hider positions, for everyone
 util.AddNetworkString("hns_pursuit")  -- s->c: a seeker is on you (true) / you got away (false)
 util.AddNetworkString("hns_popup")    -- s->c: someone died (kind, name, killer)
 
 local hidetime = CreateConVar("hg_hns_hidetime", "60", FCVAR_ARCHIVE + FCVAR_NOTIFY, "Hide and Seek: seconds the hiders get before the seekers spawn", 10, 300)
 
 local ROLE_HIDER, ROLE_SEEKER, ROLE_LEAD = MODE.HNS_ROLE_HIDER, MODE.HNS_ROLE_SEEKER, MODE.HNS_ROLE_LEAD
-local MASKS = { "mask1", "mask2", "mask3" } -- ballistic mask, M40 gas mask, welding helmet
+local MASKS = { "mask1", "mask3" } -- ballistic mask, welding helmet (no gas mask)
 local SEEKER_MEDS = { "weapon_bandage_sh", "weapon_painkillers", "weapon_tourniquet" }
 
 local POPUP_HIDER, POPUP_SEEKER = 1, 2
@@ -125,11 +125,38 @@ local function Reset()
 		Unfreeze(ply)
 		ply.hnsPursuer, ply.hnsPursuitSeen = nil, nil
 	end
+	if MODE.StopCine then MODE:StopCine() end
 end
 
--- team colours: the clothes take the player colour (kept on their ragdoll too)
+-- team clothes: red formal wear for the seekers, blue plaid or stripes for the
+-- hiders, over whatever character, face and accessories they picked. Same
+-- result as the appearance system would give, so the ragdoll keeps it too.
+local function Outfit(ply, col)
+	local AP = hg.Appearance
+	local cur = ply.CurAppearance
+	if not AP or not AP.ForceApplyAppearance or not istable(cur) or not istable(cur.AClothes) or not cur.AColor then return end
+	if ply.PlayerClassName == "homer" or ply.PlayerClassName == "bart" then return end
+	local def = AP.PlayerModels[1][cur.AModel] or AP.PlayerModels[2][cur.AModel]
+	if not istable(def) or string.lower(def.mdl or "") ~= string.lower(ply:GetModel() or "") then return end -- not a character with these clothes
+	local style = "formal"
+	if not ply.hnsSeeker then
+		ply.hnsStyle = ply.hnsStyle or (math.random(2) == 1 and "plaid" or "striped")
+		style = ply.hnsStyle
+	end
+	local c = cur.AClothes
+	if c.main == style and c.pants == style and c.boots == style and cur.hnsWorn == ply:GetModel() then return end
+	local look = table.Copy(cur)
+	look.AClothes = { main = style, pants = style, boots = style }
+	look.AColor = Color(col.r, col.g, col.b)
+	look.hnsWorn = ply:GetModel()
+	AP.ForceApplyAppearance(ply, look, true)
+end
+
+-- the clothes take the player colour (kept on their ragdoll too)
 local function Dress(ply, col)
 	if not IsValid(ply) then return end
+	local ok, err = pcall(Outfit, ply, col)
+	if not ok then ErrorNoHalt("[hideandseek] clothes failed: " .. tostring(err) .. "\n") end
 	local vec = Vector(col.r / 255, col.g / 255, col.b / 255)
 	ply:SetPlayerColor(vec)
 	ply:SetNWVector("PlayerColor", vec)
@@ -197,6 +224,8 @@ local function TeamBlocked(ent, dmg)
 	if not MODE.HNSActive() or not dmg then return false end
 	local victim = OwnerOf(ent)
 	if not IsValid(victim) or not victim:IsPlayer() then return false end
+	if (victim.hnsCineUntil or 0) > CurTime() then return true end -- held still by the camera intro
+	if (victim.hnsSlamUntil or 0) > CurTime() then return true end -- in a floor execution (sv_hns_slam.lua)
 	local atk = dmg:GetAttacker()
 	local attacker = OwnerOf(atk)
 	if (not IsValid(attacker) or not attacker:IsPlayer()) and IsValid(atk) and atk.GetOwner then attacker = OwnerOf(atk:GetOwner()) end
@@ -247,7 +276,7 @@ function MODE:Intermission()
 
 	local pool = {}
 	for _, ply in player.Iterator() do
-		ply.hnsSeeker, ply.hnsLead, ply.hnsAnnounced = false, false, nil
+		ply.hnsSeeker, ply.hnsLead, ply.hnsAnnounced, ply.hnsStyle = false, false, nil, nil
 		if ply:Team() ~= TEAM_SPECTATOR then pool[#pool + 1] = ply end
 	end
 
@@ -319,8 +348,20 @@ function MODE:RoundStart()
 		end
 	end
 
-	local t = hidetime:GetInt()
-	MODE.HNSRoundStartAt = CurTime()
+	-- they start together, walking, while the camera comes down on them
+	-- (its few seconds are added on top of the hiding time)
+	local intro = 0
+	local group = Hiders()
+	for i = #group, 1, -1 do if not group[i]:Alive() then table.remove(group, i) end end
+	for i = #group, 2, -1 do
+		local j = math.random(i)
+		group[i], group[j] = group[j], group[i]
+	end
+	local ok, res = pcall(MODE.StageCine, MODE, MODE.HNS_CINE_HIDER, group)
+	if ok then intro = res else ErrorNoHalt("[hideandseek] hider intro failed: " .. tostring(res) .. "\n") end
+
+	local t = hidetime:GetInt() + intro
+	MODE.HNSRoundStartAt = CurTime() + intro
 	MODE.HNSReleaseAt = CurTime() + t
 	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 	timer.Create("HNS_ReleaseSeekers", t, 1, function() MODE:ReleaseSeekers() end)
@@ -420,7 +461,11 @@ function MODE:ReleaseSeekers()
 	MODE.HNSReleaseAt = math.min(MODE.HNSReleaseAt or CurTime(), CurTime())
 	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 
-	for _, ply in ipairs(Seekers()) do
+	local group = Seekers()
+	for i, ply in ipairs(group) do
+		if ply.hnsLead then group[1], group[i] = group[i], group[1] break end -- the lead seeker stands in front
+	end
+	for _, ply in ipairs(group) do
 		if ply:Alive() then ply:KillSilent() end
 		ply.chosenSpectEntity = nil
 		ply:Spawn()
@@ -428,6 +473,11 @@ function MODE:ReleaseSeekers()
 		local ok, err = pcall(GiveSeekerKit, ply)
 		if not ok then ErrorNoHalt("[hideandseek] seeker kit failed: " .. tostring(err) .. "\n") end
 	end
+
+	-- into formation, and the camera falls (before hns_released, so the
+	-- waiting screen gives way straight to it)
+	local ok, err = pcall(MODE.StageCine, MODE, MODE.HNS_CINE_SEEKER, group)
+	if not ok then ErrorNoHalt("[hideandseek] seeker intro failed: " .. tostring(err) .. "\n") end
 
 	net.Start("hns_released")
 	net.Broadcast()
@@ -588,7 +638,7 @@ hook.Add("EntityTakeDamage", "HNS_Pursuit", function(ent, dmg)
 end)
 
 -- ============================================================================
--- Ping: every 45 s the seekers see where every hider is for 5 s
+-- Ping: every 45 s everyone sees where every hider is for 5 s
 -- ============================================================================
 
 function MODE:Ping()
@@ -597,8 +647,7 @@ function MODE:Ping()
 	for _, ply in ipairs(Hiders()) do
 		if ply:Alive() then list[#list + 1] = ply end
 	end
-	local seekers = Seekers()
-	print(string.format("[hideandseek] ping: %d hider(s) shown to %d seeker(s), next in %ds", #list, #seekers, math.Round((MODE.HNSNextPing or CurTime()) - CurTime())))
+	print(string.format("[hideandseek] ping: %d hider(s) shown, next in %ds", #list, math.Round((MODE.HNSNextPing or CurTime()) - CurTime())))
 	if #list == 0 then return end
 	MODE.HNSPingUntil = CurTime() + MODE.HNS_PING_LEN
 
@@ -609,17 +658,12 @@ function MODE:Ping()
 			net.WriteEntity(list[i])
 			net.WriteVector(CharPos(list[i]))
 		end
-	net.Send(seekers)
-
-	net.Start("hns_ping")
-		net.WriteFloat(MODE.HNS_PING_LEN)
-		net.WriteUInt(0, 8)
-	net.Send(list)
+	net.Broadcast()
 end
 
--- while a ping is up the seekers' clients get the hiders (for the outline)
+-- while a ping is up everyone's client gets the hiders (for the outline)
 hook.Add("SetupPlayerVisibility", "HNS_PingPVS", function(ply)
-	if not ply.hnsSeeker then return end
+	if not MODE.HNSActive() then return end
 	-- from a second before the ping until it ends, so the hiders are already
 	-- networked (not dormant) when the outline comes up
 	local soon = MODE.HNSNextPing and CurTime() >= MODE.HNSNextPing - 1.5
@@ -657,7 +701,8 @@ local function OnDeath(victim, inflictor, attacker)
 	-- after the guilt / harm bookkeeping of the kill has landed
 	timer.Simple(0.15, function()
 		if not IsValid(victim) then return end
-		local killer = KillerOf(victim, attacker)
+		local by = victim.hnsExecBy
+		local killer = IsValid(by) and CurTime() - (victim.hnsExecAt or 0) < 20 and by or KillerOf(victim, attacker)
 		if not seeker and IsValid(killer) and killer.hnsSeeker and Released() then
 			local exec = victim.hnsExecBy == killer and CurTime() - (victim.hnsExecAt or 0) < 20
 			MODE:CutPing(exec and 10 or 5)
@@ -703,6 +748,15 @@ hook.Add("MH_CanExecute", "HNS_SeekerExecutions", function(ply, target)
 	return true
 end)
 
+-- seekers never tire: topped up every tick, so no sprint, jump or swing costs them
+hook.Add("PlayerPostThink", "HNS_SeekerStamina", function(ply)
+	if not ply.hnsSeeker or not ply:Alive() or not MODE.HNSActive() then return end
+	local st = ply.organism and ply.organism.stamina
+	if not istable(st) then return end
+	st[1] = st.max or st[1]
+	st.sub, st.subadd = 0, 0
+end)
+
 hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 	-- the server tells each seeker who they could execute right now; the
 	-- client draws the prompt on that, so prompt and ALT + E always agree
@@ -718,16 +772,23 @@ hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 
 	if not ply.hnsSeeker or not ply:Alive() then return end
 	if not (ply:KeyDown(IN_WALK) and ply:KeyPressed(IN_USE)) then return end
-	if not MODE.HNSActive() or not MH or not MH.TryKill then return end
+	if not MODE.HNSActive() or not Released() then return end
 	if (ply.hnsExecNext or 0) > CurTime() then return end
 	if ply:GetNWFloat("MH_Kill", 0) > CurTime() then return end
 	ply.hnsExecNext = CurTime() + 0.5
 
 	local victim = MODE.HNSExecTarget(ply, 130)
 	if not IsValid(victim) or victim == ply or victim.hnsSeeker then return end
+	-- on the floor and alive: a wrestling move (sv_hns_slam.lua), no weapon and
+	-- no angle needed; standing: the Manhunt execution
+	local done
+	if MODE.HNSDowned(victim) then
+		done = MODE:HNSSlam(ply, victim)
+	else
+		done = MH and MH.TryKill and MH.TryKill(ply, nil, victim)
+	end
 	-- remembered so the kill counts as an execution (-10 s off the next ping)
-	victim.hnsExecBy, victim.hnsExecAt = ply, CurTime()
-	MH.TryKill(ply, nil, victim)
+	if done then victim.hnsExecBy, victim.hnsExecAt = ply, CurTime() end
 end)
 
 -- ============================================================================

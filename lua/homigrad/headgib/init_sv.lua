@@ -214,7 +214,7 @@ local function PhysCallback(ent, data)
 	end
 	if sndBudget < 3 then
 		sndBudget = sndBudget + 1
-		ent:EmitSound("flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
+		ent:EmitSound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
 	end
 
 	if data.HitWorld ~= false then
@@ -687,7 +687,7 @@ function hg.SpawnHeadShotBits(rag, dir, pos)
 	if hg.PlayFleshHitSound then
 		hg.PlayFleshHitSound(rag, "physics/flesh/flesh_impact_hard" .. math.random(1, 6) .. ".wav", pos, 0.18)
 	else
-		hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 115), 0.8)
+		hg.PlaySound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 115), 0.8)
 	end
 
 	-- small spray back out of the head towards the attacker
