@@ -1556,6 +1556,7 @@ function SWEP:CustomThink()
 			-- and the test was > 0.4, so the default knife never got a stop animation.
 			if CLIENT and IsFirstTimePredicted() and (!self.stopanim or (!soft and !self.HitWorld)) and !hg_nomeleestop:GetBool() then
 				if !soft or self.AnimAlwaysBack or self.HitWorld then   
+                    if hg.MeleeCharge then hg.MeleeCharge.Bounce(self) end
                     local mul = 5
                     self.animspeed = self.animspeed * mul
 
@@ -2214,7 +2215,7 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
 		return
 	end
     self.tries = 10
-    if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self) end
+    if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self, forceSeq) end
 
     local heldModel = self:ResolveWorldModel(true)
     if self:GetWM():GetModel() ~= heldModel then self:GetWM():SetModel(heldModel) end

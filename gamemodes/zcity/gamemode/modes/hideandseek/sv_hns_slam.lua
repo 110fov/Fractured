@@ -229,6 +229,9 @@ function MODE:HNSSlam(killer, victim, want)
 		return false
 	end
 
+	-- a choke holds the head and would fight the animation: let go first
+	if (vrag.StrangleLocked or vrag.Strangler) and hg.BreakChoke then hg.BreakChoke(vrag) end
+
 	local yaw = dir:Angle().yaw
 	local ang = Angle(0, yaw + move.flip, 0)
 	local at = Vector(move.at.x, move.at.y, 0)
@@ -285,6 +288,13 @@ function MODE:HNSSlam(killer, victim, want)
 	print("[hideandseek] floor execution: " .. name)
 	return true
 end
+
+-- bare hands choke a downed player with ALT + E, the same keys: for seekers those
+-- keys only ever execute, and nobody chokes someone who is in a move
+hook.Add("HG_CanChoke", "HNS_Slam", function(ply, victim)
+	if not MODE.HNSActive() then return end
+	if ply.hnsSeeker or SceneOf(ply) or SceneOf(victim) then return false end
+end)
 
 -- the seeker dies, leaves or respawns, or the victim leaves: called off. A
 -- victim who dies during the move just goes through the rest of it as a body.

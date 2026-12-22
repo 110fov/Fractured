@@ -784,6 +784,7 @@ hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 	local done
 	if MODE.HNSDowned(victim) then
 		done = MODE:HNSSlam(ply, victim)
+		if not done then print("[hideandseek] floor execution refused: " .. NameOf(ply) .. " on " .. NameOf(victim)) end
 	else
 		done = MH and MH.TryKill and MH.TryKill(ply, nil, victim)
 	end

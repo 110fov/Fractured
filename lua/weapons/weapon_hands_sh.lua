@@ -1420,6 +1420,8 @@ function SWEP:StartChoke(rag)
 	if not ragOwner or not ragOwner:IsPlayer() then return end
 	if ragOwner == owner then return end
 	if not ragOwner:Alive() then return end
+	-- modes that use Alt+E on a downed player for something else return false
+	if hook.Run("HG_CanChoke", owner, ragOwner, rag) == false then return end
 	if ragOwner.FakeRagdoll ~= rag
 		and (not ragOwner.GetNWEntity or ragOwner:GetNWEntity("FakeRagdoll") ~= rag) then
 		return

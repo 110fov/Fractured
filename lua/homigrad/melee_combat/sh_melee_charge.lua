@@ -289,8 +289,10 @@ local function read(wep)
 end
 
 -- another animation starts on the weapon: the wind-up is over
-function CH.AnimStarted(wep)
+function CH.AnimStarted(wep, forceSeq)
 	wep.hgChargePosed = nil
+	-- the weapon's own charged swing is playing: it has to be brought back to idle
+	wep.hgChargeEnd = isstring(forceSeq) and string.StartWith(forceSeq, "Attack_Charge_End") or nil
 	if wep.GetChargeStart then wep.hgChargeDone = wep:GetChargeStart() end
 end
 
@@ -299,6 +301,31 @@ local function setSequence(model, name)
 	if not seq or seq < 0 then return false end
 	if model:GetSequence() ~= seq then model:SetSequence(seq) end
 	return true
+end
+
+local function toIdle(wep, model)
+	wep.hgChargeEnd = nil
+	if wep.AnimList and setSequence(model, wep.AnimList["idle"] or "idle") then
+		wep.animtime, wep.animspeed = CurTime() + 10, 10
+		wep.cycling, wep.reverseanim = true, false
+	end
+end
+
+--[[ The swing is about to bounce off something: the weapon plays its animation backwards from here.
+	The first frame of a normal attack is the idle pose, but the first frame of the charged clip is
+	the wound-up one, so the weapon stayed there. Bounce back along the normal attack instead. ]]
+function CH.Bounce(wep)
+	if not wep.hgChargeEnd then return end
+	local model = wep:GetWM()
+	if not IsValid(model) then return end
+
+	wep.hgChargeEnd = nil
+	if not setSequence(model, wep.AnimList and wep.AnimList["attack"] or "attack") then return toIdle(wep, model) end
+
+	local len = math.max(wep.AnimTime1 or 0.7, 0.1)
+	local hit = math.Clamp((wep.AttackTime or 0.3) / len, 0.15, 0.6)
+	wep.animspeed = len
+	wep.animtime = CurTime() + len * (1 - hit)
 end
 
 -- The cycle to draw the weapon at while it winds up (its sequence is set here), else nil.
@@ -310,10 +337,10 @@ function CH.AnimCycle(wep, model)
 		local posed = wep.hgChargePosed
 		if posed and RealTime() - posed > 0.25 then
 			wep.hgChargePosed = nil
-			if wep.AnimList and setSequence(model, wep.AnimList["idle"] or "idle") then
-				wep.animtime, wep.animspeed = CurTime() + 10, 10
-				wep.cycling, wep.reverseanim = true, false
-			end
+			toIdle(wep, model)
+		elseif wep.hgChargeEnd and not wep.stopanim and CurTime() >= wep.animtime then
+			-- the charged swing has played out
+			toIdle(wep, model)
 		end
 		return
 	end
