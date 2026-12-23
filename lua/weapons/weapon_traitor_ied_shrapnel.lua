@@ -33,6 +33,7 @@ SWEP.WorkWithFake = true
 SWEP.offsetVec = Vector(3, -3, 0)
 SWEP.offsetAng = Angle(0, 0, 0)
 SWEP.ModelScale = 0.4
+SWEP.CanWallAttach = true
 
 SWEP.traceLen = 5
 
@@ -190,7 +191,7 @@ local function ExplodeTheItem(self,ent)
 			net.Broadcast()
 
 			if self:WaterLevel() == 0 then
-				ParticleEffect("pcf_jack_groundsplode_medium",ent:GetPos(),-vector_up:Angle())
+				ParticleEffect("of_jb_explosion", ent:GetPos(), Angle(0, math.random(0, 360), 0))
 			else
 				local effectdata = EffectData()
 				effectdata:SetOrigin(ent:GetPos())
@@ -334,16 +335,7 @@ function SWEP:SecondaryAttack(calledFrom)
 			local Owner = self:GetOwner()
 			local Tr = self:GetEyeTrace()
 
-			local bomb = ents.Create("prop_physics")
-			bomb:SetModel("models/props_junk/cardboard_jox004a.mdl")
-			bomb:SetPos(Tr.HitPos + Tr.HitNormal * 4)
-			bomb:SetModelScale(0.4)
-			bomb:Spawn()
-			bomb:Activate()
-
-			if IsValid(bomb:GetPhysicsObject()) then
-				bomb:GetPhysicsObject():SetMass(20)
-			end
+			local bomb = hg.SpawnIEDBomb(Owner, Tr, self.CanWallAttach)
 
 			self.Planted = true
 			self.HaveTheBomb = bomb

@@ -15,6 +15,7 @@ ENT.IconOverride = "vgui/inventory/weapon_rpg7"
 
 ENT.BlastDamage = 200
 ENT.BlastDis = 7
+ENT.ExplosionEffect = "of_rtbr_explosion_rpg"
 
 ENT.UseType = SIMPLE_USE
 

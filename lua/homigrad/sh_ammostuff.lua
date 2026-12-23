@@ -260,7 +260,7 @@ local function onstopped_explosive(self, last_unsure_penetration_pos, reason, tr
 			util.ScreenShake(self.Pos, 35, 1, 1, 3000)
 
 			timer.Simple(.01,function()
-				ParticleEffect("pcf_jack_airsplode_small3",pos + vector_up * 1,-vector_up:Angle())
+				ParticleEffect("of_hd_explosion", pos + vector_up * 1, Angle(0, math.random(0, 360), 0))
 			end)
 
 			net.Start("projectileFarSound")

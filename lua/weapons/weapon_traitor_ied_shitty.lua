@@ -5,6 +5,7 @@ SWEP.Instructions = "A poorly made C4 explosive stuffed in a cardboard box. The 
 SWEP.Category = "Weapons - Explosive"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
+SWEP.CanWallAttach = false
 
 SWEP.BlastDis = 12 * 0.43
 SWEP.BlastDamage = 350 * 0.43

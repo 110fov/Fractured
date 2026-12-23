@@ -85,52 +85,6 @@ end
 
 local hg_firstperson_death = ConVarExists("hg_firstperson_death") and GetConVar("hg_firstperson_death") or CreateClientConVar("hg_firstperson_death", "0", "first person death", true, false, 0, 1)
 
--- Drawing anything the engine merges onto a body puts that body back into its plain
--- animation, without the punches, kicks and falls that bent it: the head would slide out
--- of its mask, and whatever is drawn after it would miss as well. So where the bones are
--- is written down first, and everything worn goes there.
-local wornBones = {} -- which bones that takes, for each body model
-local laid, laidOf = {}, nil
-local shared = {}
-
-local function WriteDown(ent)
-	for k in pairs(laid) do laid[k] = nil end
-	for b in pairs(wornBones[ent:GetModel() or ""] or laid) do laid[b] = ent:GetBoneMatrix(b) end
-	laidOf = ent
-end
-
-local function WornBone(ent, bone)
-	local mdl = ent:GetModel() or ""
-	wornBones[mdl] = wornBones[mdl] or {}
-	wornBones[mdl][bone] = true
-	return laidOf == ent and laid[bone] or ent:GetBoneMatrix(bone)
-end
-
-local function LayOn(model)
-	local ent = laidOf
-	if not IsValid(ent) or model.hgWornBy ~= ent then return end
-	local a, b = model:GetModel() or "", ent:GetModel() or ""
-	shared[a] = shared[a] or {}
-	local list = shared[a][b]
-	if not list then
-		list = {}
-		wornBones[b] = wornBones[b] or {}
-		for i = 0, (model:GetBoneCount() or 0) - 1 do
-			local on = ent:LookupBone(model:GetBoneName(i) or "")
-			if on then
-				list[#list + 1] = { i, on }
-				wornBones[b][on] = true
-			end
-		end
-		if #list > 0 then shared[a][b] = list end
-		return
-	end
-	for i = 1, #list do
-		local m = laid[list[i][2]]
-		if m then model:SetBoneMatrix(list[i][1], m) end
-	end
-end
-
 function RenderAccessories(ply, accessories, setup)
 
 	if not IsValid(ply) or not accessories then return end
@@ -183,7 +137,6 @@ function RenderAccessories(ply, accessories, setup)
 		return
 	end
 
-	WriteDown(ent)
 	if istable(accessories) then
 		for k = 1, #accessories do
 			local accessoriess = accessories[k]
@@ -195,11 +148,11 @@ function RenderAccessories(ply, accessories, setup)
 		end
 	else
 		local accessData = hg.Accessories[accessories]
-		if accessData and not accessData.needcoolRender then
-			DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup)
-		end
+		if not accessData then return end
+		if accessData.needcoolRender then return end
+
+		DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup)
 	end
-	laidOf = nil
 end
 
 local huy_addvec = Vector(0.4,0,0.4)
@@ -232,7 +185,6 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		model.hgParentBone = ent:LookupBone(accessData["bone"])
 		if accessData.bonemerge then
 			model:AddEffects(EF_BONEMERGE)
-			model:AddCallback("BuildBonePositions", LayOn)
 		end
 		if accessData["bSetColor"] then
 			if ply.GetPlayerColor then 
@@ -330,7 +282,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		local bone = ent:LookupBone(accessData["bone"])
 		if not bone then return end
 		if not seenOutside and ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
-		local matrix = WornBone(ent, bone)
+		local matrix = ent:GetBoneMatrix(bone)
 		if not matrix then return end
 
 		local bonePos, boneAng = matrix:GetTranslation(), matrix:GetAngles()
@@ -352,10 +304,6 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 			render.SetColorModulation( colorDraw[1],colorDraw[2],colorDraw[3] )
 		end
 		
-		if accessData.bonemerge then
-			model.hgWornBy = ent
-			model:InvalidateBoneCache()
-		end
 		model:DrawModel()
 		
 		if accessData["bSetColor"] then

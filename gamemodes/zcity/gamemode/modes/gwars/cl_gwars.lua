@@ -3,20 +3,23 @@ local MODE = MODE
 
 local playstart
 local ended
+local IntroHandle
+local EndHandle
 
 local MusicVolume = GetConVar("snd_musicvolume")
 
 net.Receive("gwars_start", function()
-	if IsValid(GWARS_IntroStation) then GWARS_IntroStation:Stop() end
-	sound.PlayFile("sound/zbattle/nigshit.mp3", "noblock", function(station)
-		if IsValid(station) then
-			GWARS_IntroStation = station
-			station:SetVolume(0.8)
-			station:Play()
-		else
-			surface.PlaySound("zbattle/nigshit.mp3")
-		end
-	end)
+	if zb.CROUND ~= "gwars" then return end
+
+	-- drop whatever was still fading from the previous round
+	if IntroHandle then IntroHandle:FadeOut(1.0) end
+	if EndHandle then EndHandle:FadeOut(1.0) end
+	if IsValid(GWARS_LoopStation) then GWARS_LoopStation:Stop() end
+	if IsValid(GWARS_LoopStation2) then GWARS_LoopStation2:Stop() end
+	GWARS_LoopStation, GWARS_LoopStation2 = nil, nil
+
+	IntroHandle = hg.PlayFadeSound("sound/fractured/music/gangwarintro.mp3", 0.8, 1.5)
+
 	zb.RemoveFade()
 	playstart = true
 	ended = nil
@@ -78,7 +81,7 @@ surface.CreateFont("timer_Font2", {
 local fftBuf = {}
 local beatEnv = 0
 function GWARS_Beat()
-	local st = GWARS_IntroStation
+	local st = IntroHandle and IntroHandle.ch
 	local target = 0
 	if IsValid(st) and st:GetState() == GMOD_CHANNEL_PLAYING then
 		local n = st:FFT(fftBuf, FFT_512)
@@ -133,7 +136,13 @@ function MODE:HUDPaint()
 		end
 
 		lerpsnd = LerpFT(0.01, lerpsnd, !ended and (lply:Alive() and lply.organism and !lply.organism.otrub and lply.organism.fear and math.Clamp(lply.organism.fear + 0.3 + (timeBeforeSWAT <= 0 and 2 or 0), 0, 1) or 0.3) or 0)
-		
+
+		if ended and lerpsnd < 0.004 then
+			if IsValid(GWARS_LoopStation) then GWARS_LoopStation:Stop() end
+			if IsValid(GWARS_LoopStation2) then GWARS_LoopStation2:Stop() end
+			GWARS_LoopStation, GWARS_LoopStation2 = nil, nil
+		end
+
 		if zb.ROUND_START + 12 < CurTime() then
 			if IsValid(GWARS_LoopStation) then
 				GWARS_LoopStation:SetVolume(lerpsnd * MusicVolume:GetFloat())
@@ -190,7 +199,22 @@ end
 
 local CreateEndMenu
 net.Receive("gwars_roundend", function()
+	if zb.CROUND ~= "gwars" then return end
+
 	ended = true
+	if IntroHandle then IntroHandle:FadeOut(1.2) end
+	-- loops fade out through lerpsnd in HUDPaint; if they never started, drop them now
+	if IsValid(GWARS_LoopStation) and GWARS_LoopStation:GetState() ~= GMOD_CHANNEL_PLAYING then
+		GWARS_LoopStation:Stop()
+		GWARS_LoopStation = nil
+	end
+	if IsValid(GWARS_LoopStation2) and GWARS_LoopStation2:GetState() ~= GMOD_CHANNEL_PLAYING then
+		GWARS_LoopStation2:Stop()
+		GWARS_LoopStation2 = nil
+	end
+	if EndHandle then EndHandle:FadeOut(0.8) end
+	EndHandle = hg.PlayFadeSound("sound/fractured/music/gangwarend.mp3", 0.8, 1.5)
+
 	CreateEndMenu()
 end)
 

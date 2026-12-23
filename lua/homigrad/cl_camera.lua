@@ -773,7 +773,6 @@ local function renderscene(pos, angle, fov)
 	angle = eyeangles(lply)
 	local view = CalcView(lply, pos, angle, fov)
 	viewOverride = view
-	hg.viewAt = view and view.origin -- (hg.ThroughOwnEyes in cl_fist_pose.lua)
 	
 	local invert = invertCam:GetBool()
 	

@@ -54,11 +54,7 @@ function ENT:Detonate()
 	self.Detonated = true
 	local Pos, Ground, Attacker = self:LocalToWorld(self:OBBCenter()) + Vector(0, 0, 5), self:NearGround(), self:GetOwner()
 
-	if Ground then
-		ParticleEffect("pcf_jack_groundsplode_small3", Pos, vector_up:Angle())
-	else
-		ParticleEffect("pcf_jack_airsplode_small3", Pos, VectorRand():Angle())
-	end
+	ParticleEffect("of_hd_explosion", Pos, Angle(0, math.random(0, 360), 0))
 	util.ScreenShake( Pos, 35, 200, 3, 1000 )
 	local Foom = EffectData()
 	Foom:SetOrigin(Pos)

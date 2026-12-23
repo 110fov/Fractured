@@ -17,9 +17,10 @@
 --   0  cracked glass: crack, light, white, then straight to spectating (or a
 --      respawn in the lobby, sv_death_shatter.lua). No text.
 --   1  text: no glass; sight closes, fades to black, the name is crossed out.
+--   2  death report: cl_death_report.lua takes over instead of this file.
 
 local cvar = CreateClientConVar("hg_death_shatter", "1", true, false, "Cinematic death sequence", 0, 1)
-local styleCvar = CreateClientConVar("hg_death_style", "0", true, false, "Death screen: 0 = cracked glass, 1 = text", 0, 1)
+local styleCvar = CreateClientConVar("hg_death_style", "0", true, false, "Death screen: 0 = cracked glass, 1 = text, 2 = death report", 0, 2)
 
 hg.ForceFirstPersonDeath = true
 function hg.FirstPersonDead()
@@ -281,6 +282,8 @@ end
 
 local function Start()
 	StopSounds()
+	-- the death report (style 2) replaces these screens
+	if styleCvar:GetInt() == 2 then S = nil return end
 	if not cvar:GetBool() then S = nil return end
 	local lp = LocalPlayer()
 	local name = lp.GetPlayerName and lp:GetPlayerName() or ""

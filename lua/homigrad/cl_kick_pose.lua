@@ -218,6 +218,7 @@ end
 ---------------------------------------------------------------------------
 -- your own eyes go with the body
 ---------------------------------------------------------------------------
+local cvThird
 local cvCam = CreateClientConVar("hg_kick_camera", "1", true, false, "How much the view moves with a kick (0 = not at all)", 0, 2)
 
 local function CamMul(ply, wep)
@@ -328,7 +329,8 @@ local function Stomp(ent, ply, wep, style, t, len)
 	local sink = Hump(t, 0.72, 0.42, 1.12, 0.95)
 	local air = style.hop > 0 and math.sin(math.Clamp((t - 0.36) / 0.62, 0, 1) * math.pi) ^ 1.5 * style.hop or 0
 
-	local own = ply == LocalPlayer() and hg.ThroughOwnEyes()
+	cvThird = cvThird or GetConVar("hg_thirdperson")
+	local own = ply == LocalPlayer() and not (cvThird and cvThird:GetBool())
 	local armed = IsValid(wep) and not wep.GetFists
 	local lean = Lerp(Ease((t - 0.5) / 0.62), style.lean[1], style.lean[2]) * weight
 	-- a squat before the jump
@@ -452,7 +454,8 @@ function hg.StyledKick(ent, ply, wep, style)
 	local flat = Angle(0, look.y, 0)
 	local f, r = flat:Forward(), flat:Right()
 
-	local own = ply == LocalPlayer() and hg.ThroughOwnEyes()
+	cvThird = cvThird or GetConVar("hg_thirdperson")
+	local own = ply == LocalPlayer() and not (cvThird and cvThird:GetBool())
 	local armed = IsValid(wep) and not wep.GetFists
 	-- curled over the knee first, then thrown open
 	local lean = Lerp(back, -10, style.lean) * weight - 13 * over

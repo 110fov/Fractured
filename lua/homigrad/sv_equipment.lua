@@ -271,6 +271,8 @@ local function protec(org, bone, dmg, dmgInfo, placement, armor, scale, scalepro
 	return 0.9
 end
 
+hg.ArmorProtec = protec
+
 ArmorEffect = function(placement, armor, dmgInfo, org, hit, prot)
 	local armdata = placement and hg.armor[placement] and hg.armor[placement][armor] or {}
 	-- ("Impact" stamps a concrete/metal bullet hole on the wearer's body)

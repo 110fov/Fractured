@@ -419,18 +419,20 @@ local BLINK_COUNT_MAX = 4
             local lp = LocalPlayer()
             local alive = IsValid(lp) and lp:Alive()
             -- no squinting while no-clipping (flying around should not close the eyes)
+            -- or while bhopping (bhop speed must not trigger the wind squint)
             local noclipping = alive and (lp:GetMoveType() == MOVETYPE_NOCLIP)
+            local bhopping = alive and hg and hg.BhopActive and hg.BhopActive(lp)
             local vlen = 0
-            if alive and not noclipping then
+            if alive and not noclipping and not bhopping then
                 vlen = getEffectiveSpeed()
             end
             local minS = eye.windSpeedMin or 120
             local maxS = eye.windSpeedMax or 480
             local t = 0
-            if (not noclipping) and maxS > minS then
+            if (not noclipping) and (not bhopping) and maxS > minS then
                 t = math.Clamp((vlen - minS) / (maxS - minS), 0, 1); t = t ^ (eye.windCurve or 1.4) -- gentle start, ramps up at high speed
             end
-            local targetWind = noclipping and 0 or ((eye.windMax or 0.35) * t)
+            local targetWind = (noclipping or bhopping) and 0 or ((eye.windMax or 0.35) * t)
             local kWind = math.Clamp(ft * 3.0, 0, 1) -- slower, smoother easing
             eye.windFrac = Lerp(kWind, eye.windFrac, targetWind)
         end

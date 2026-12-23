@@ -76,6 +76,7 @@ Make("survivor", 25, "Be alive at the end of 25 Homicide rounds as an innocent."
 Make("wolf", 1, "Win a Homicide round as the traitor.", "Wolf in the Fold", GROUP_GENERAL)
 Make("wolfpack", 10, "Win 10 Homicide rounds as the traitor.", "Apex", GROUP_GENERAL)
 Make("speedrun", 1, "Die within 10 seconds of a round starting.", "Speedrun", GROUP_GENERAL)
+Make("sideways", 1, "Hit a headshot while bhopping quickly.", "Too much for Zblock", GROUP_GENERAL)
 
 -- the older ones and v golovu go under general too
 for _, key in ipairs({ "brain", "drugs", "illbeback", "killemall", "deadlygambling", "lobotomygaming", "hotpotato", "bking", "brawler", "vgolovu" }) do

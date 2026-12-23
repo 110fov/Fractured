@@ -71,3 +71,7 @@ traitor suit; impact grenade
 - [x] (2026-12-20) Both re-added on top of the Fractured-main cl_hideandseek.lua (kept its texts) after it replaced the git copy
 - [x] (2026-12-20) Round intro: everyone was respawned at the shared spawns and walked around during the intro; seekers now
       wait from the intro on, hiders are placed on their own spawn and frozen until the round starts
+
+## Planned: blocking / parry rework (2026-12-23, later)
+- [ ] Blocking an incoming attack within the 300 ms early window = parry: attacker is stunned for ~1.3 s; a normal (timed) block reduces incoming attack damage by 80%.
+- [ ] Applies to dropkicks too: parrying a dropkick makes it completely ineffective and keeps the attacker ragdolled for an extra 2 seconds, plus some pain and a lot of stamina loss. A normal block on a dropkick prevents the victim from being launched and reduces dropkick damage by 80%.

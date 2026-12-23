@@ -216,6 +216,9 @@ local function LevelOf(xp)
 	return "?"
 end
 
+local achWin
+local OpenAchievements
+
 function Sub.Stats()
 	if IsValid(statsWin) then statsWin:Remove() end
 	local f = Window("stats", 760, 540)
@@ -283,6 +286,14 @@ function Sub.Stats()
 	save:DockMargin(0, 8, 0, 0)
 	save.Highlight = true
 	save.Think = function(s) s.ButtonEnabled = selected ~= nil end
+
+	local achBtn = Btn(right, "Achievements...", function()
+		if not selected then return end
+		OpenAchievements(selected)
+	end)
+	achBtn:Dock(TOP)
+	achBtn:DockMargin(0, 6, 0, 0)
+	achBtn.Think = function(s) s.ButtonEnabled = selected ~= nil end
 
 	local function Show(row)
 		selected = row
@@ -358,13 +369,173 @@ hook.Add("HG_XPAdminSaved", "ZC_AbuseStats", function(ok, msg)
 end)
 
 -- ----------------------------------------------------------------------------
+-- player stats -> achievements (toggle completed / removed per achievement)
+-- ----------------------------------------------------------------------------
+OpenAchievements = function(row)
+	if not row then return end
+	if IsValid(achWin) then achWin:Remove() end
+
+	local f = Window("achievements", 480, 500)
+	achWin = f
+	f.steamid = tostring(row.steamid or "")
+
+	local box = f:Add("SkeetGroupBox")
+	box.Title = "Achievements - " .. tostring(row.name or row.steamid)
+	box:Dock(FILL)
+
+	local sub = Label(box, f.steamid .. (row.active and "  |  online" or "  |  offline"), DIM)
+	sub:DockMargin(0, 4, 0, 2)
+
+	local status = Label(box, "loading...", DIM)
+	local list
+
+	local defsByKey, values, desired = {}, {}, {}
+	local buttons = {}
+	local save
+
+	local function origDone(def)
+		local v = values[def.key]
+		return v ~= nil and v >= (tonumber(def.needed_value) or 1)
+	end
+
+	local function labelFor(def)
+		local done = desired[def.key]
+		if done == nil then done = origDone(def) end
+		local text = (done and "[x] " or "[ ] ") .. tostring(def.name or def.key)
+		local desc = tostring(def.description or "")
+		if desc ~= "" then text = text .. "  -  " .. desc end
+		if #text > 112 then text = text:sub(1, 109) .. "..." end
+		return text
+	end
+
+	local function refreshButtons()
+		for key, b in pairs(buttons) do
+			local def = defsByKey[key]
+			if def and IsValid(b) then b.Label = labelFor(def) end
+		end
+	end
+
+	f.SetData = function(_, payload)
+		defsByKey, values, desired = {}, {}, {}
+		for _, def in ipairs(payload.defs or {}) do
+			if isstring(def.key) and def.key ~= "" then defsByKey[def.key] = def end
+		end
+		for key, val in pairs(payload.values or {}) do
+			local n = tonumber(val)
+			if n then values[tostring(key)] = n end
+		end
+
+		list:Clear()
+		buttons = {}
+
+		local keys = {}
+		for key in pairs(defsByKey) do keys[#keys + 1] = key end
+		table.sort(keys, function(a, b)
+			local da, db = defsByKey[a], defsByKey[b]
+			local ga = (da.group or "GENERAL") == "GENERAL" and 0 or 1
+			local gb = (db.group or "GENERAL") == "GENERAL" and 0 or 1
+			if ga ~= gb then return ga < gb end
+			return string.lower(tostring(da.name or a)) < string.lower(tostring(db.name or b))
+		end)
+
+		for _, key in ipairs(keys) do
+			local k = key
+			local def = defsByKey[k]
+			local b = list:Add("SkeetButton")
+			b:Dock(TOP)
+			b:DockMargin(0, 0, 4, 3)
+			b.Label = labelFor(def)
+			b.OnPress = function(s)
+				local done = desired[k]
+				if done == nil then done = origDone(def) end
+				desired[k] = not done
+				s.Label = labelFor(def)
+				status:SetText("")
+			end
+			buttons[k] = b
+		end
+
+		status:SetText(#keys .. " achievements")
+		status:SetTextColor(DIM)
+		if IsValid(save) then save.ButtonEnabled = #keys > 0 end
+	end
+
+	save = Btn(box, "Save achievements", function()
+		local changes, count = {}, 0
+		for key, want in pairs(desired) do
+			local def = defsByKey[key]
+			if def and want ~= origDone(def) then
+				changes[key] = want
+				count = count + 1
+			end
+		end
+		if count == 0 then
+			status:SetText("no changes")
+			status:SetTextColor(DIM)
+			return
+		end
+
+		net.Start("HG_AchAdminSave")
+			net.WriteString(f.steamid)
+			net.WriteTable(changes)
+		net.SendToServer()
+		f.pendingChanges = changes
+		status:SetText("saving...")
+		status:SetTextColor(DIM)
+	end)
+	save:Dock(TOP)
+	save:DockMargin(0, 6, 0, 0)
+	save.Highlight = true
+	save.ButtonEnabled = false
+	list = Scroll(box)
+
+	f.OnResult = function(_, ok, msg)
+		status:SetText(msg or (ok and "saved" or "failed"))
+		status:SetTextColor(ok and ACCENT or Color(220, 100, 90))
+		if ok then
+			for key, want in pairs(f.pendingChanges or {}) do
+				local def = defsByKey[key]
+				if def then
+					if want then values[key] = tonumber(def.needed_value) or 1
+					else values[key] = nil end
+				end
+			end
+			desired = {}
+			f.pendingChanges = nil
+			refreshButtons()
+		end
+	end
+
+	net.Start("HG_AchAdminRequest")
+		net.WriteString(f.steamid)
+	net.SendToServer()
+end
+
+net.Receive("HG_AchAdminData", function()
+	local sid = net.ReadString()
+	local payload = util.JSONToTable(net.ReadString() or "")
+	if not istable(payload) then payload = {} end
+	if IsValid(achWin) and achWin.steamid == sid and achWin.SetData then
+		achWin:SetData(payload)
+	end
+end)
+
+net.Receive("HG_AchAdminResult", function()
+	local ok = net.ReadBool()
+	local msg = net.ReadString()
+	if IsValid(achWin) and achWin.OnResult then
+		achWin:OnResult(ok, msg)
+	end
+end)
+
+-- ----------------------------------------------------------------------------
 -- Fractured test / debug console commands. Server commands are not visible
 -- to the client, so the list is kept here (every test/debug concommand in
 -- the Fractured lua at the time of writing). Left click runs it (no
 -- arguments), right click copies it so you can add arguments in the console.
 -- ----------------------------------------------------------------------------
 local COMMANDS = {
-	"armartery_test", "bandage_wrap_test", "bloodvomit_test", "brawl_debug_gear", "brawl_debug_respawn",
+	"armartery_test", "bandage_wrap_test", "bhop_test", "bloodvomit_test", "brawl_debug_gear", "brawl_debug_respawn",
 	"burnfake_test", "burnmark_test", "conv_menu_test", "crash_debug", "crash_debug_stop", "curbstomp_test",
 	"defense_test_boss_banner", "disarm_test", "dislocation_minigame_test", "dropkick_selftest", "electrocute_test",
 	"face_pain_test", "face_wince_test", "fall_scream_test", "faultywiring_test", "implode_test", "female_burn_test", "fibular_test",

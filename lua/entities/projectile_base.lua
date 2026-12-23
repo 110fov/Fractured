@@ -21,7 +21,7 @@ ENT.BlastDis = 30
 
 ENT.ThrustEffect = "eff_jack_rockettrust"
 ENT.TrailEffect = "eff_jack_rockettrail"
-ENT.ExplosionEffect = "pcf_jack_airsplode_medium"
+ENT.ExplosionEffect = "of_hd_explosion"
 ENT.WaterExplosionEffect = "eff_jack_genericboom"
 ENT.ShrapnelEffect = "eff_jack_hmcd_shrapnel"
 
@@ -214,7 +214,7 @@ if SERVER then
 				end
 			end
 			if self:WaterLevel() == 0 then
-				ParticleEffect(self.ExplosionEffect,SelfPos+vector_up*1,-vector_up:Angle())
+				ParticleEffect(self.ExplosionEffect, SelfPos + vector_up * 1, Angle(0, math.random(0, 360), 0))
 			else
 				local effectdata = EffectData()
 				effectdata:SetOrigin(SelfPos)

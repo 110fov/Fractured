@@ -100,7 +100,7 @@ local function BodyBusy(ply, rag)
 	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or ply.GetupRaising or (ply.WWE_HoldDownUntil or 0) > time then return "an animation has the body" end
 	if (ply.MH_HoldUntil or 0) > time then return "execution" end
 	if IsValid(rag.Strangler) or rag.StrangleLocked or rag.hgChoke then return "being choked" end
-	if rag.fakeLegKick or rag.fracKicking or ply:GetNWFloat("InLegKick", 0) > time then return "kicking" end
+	if rag.fakeLegKick or rag.fracKicking or rag.leftKickStartTime or rag.rightKickStartTime or ply:GetNWFloat("InLegKick", 0) > time or ply:GetNWFloat("InDropkick", 0) > time then return "kicking" end
 	if hg.RagdollCombatInUse and hg.RagdollCombatInUse(ply) then return "ragdoll combat" end
 	if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 4) then return "a reflex has the body" end
 
@@ -1181,9 +1181,9 @@ local function KindOf(ply, dmgInfo, bullet, time)
 	local att, inf = dmgInfo:GetAttacker(), dmgInfo:GetInflictor()
 	if IsValid(att) and att:IsPlayer() then
 		if IsValid(inf) and inf == att then inf = att:GetActiveWeapon() end
-		if att:GetNWFloat("InLegKick", 0) > time then return "kick" end
+		if att:GetNWFloat("InLegKick", 0) > time or att:GetNWFloat("InDropkick", 0) > time then return "kick" end
 		local rag = att.FakeRagdoll
-		if IsValid(rag) and rag.fracKicking then return "legs" end
+		if IsValid(rag) and (rag.fracKicking or rag.leftKickStartTime or rag.rightKickStartTime) then return "legs" end
 		if IsValid(inf) and FISTS[inf:GetClass()] then return "punch" end
 	end
 	return "blunt"

@@ -895,6 +895,7 @@ function hg.GetArmorPlacementNum(armor)
 	return stringToNum[hg.GetArmorPlacement(armor)]
 end
 
+hg.InitArmor = initArmor
 initArmor()
 hook.Add("Initialize", "init-atts", initArmor)
 
