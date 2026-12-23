@@ -146,13 +146,15 @@ local function BoardMode()
 	local m = string.lower(RE.modeName or "")
 	if m == "brawl" then return "brawl" end
 	if m == "gun game" or m == "gungame" then return "gungame" end
+	if m == "neighborhood war" then return "nwar" end
 end
 local function Board()
 	local B = RE.board
 	if B and CurTime() - (B.time or 0) < 60 then return B end
 end
-function hg.FracRoundEndBoard(mode, winner, rows)
-	RE.board = { mode = mode, winner = winner, rows = rows or {}, time = CurTime() }
+-- lines: the mode's own words for the result (optional). A row may have a color
+function hg.FracRoundEndBoard(mode, winner, rows, lines)
+	RE.board = { mode = mode, winner = winner, rows = rows or {}, lines = lines, time = CurTime() }
 	local p = hg.FracRoundEndPanel
 	if IsValid(p) and not p.Closing and p.OnBoard then p:OnBoard() end
 end
@@ -1414,7 +1416,9 @@ local function SummaryLines(traitors)
 		local game = bm == "brawl" and "the brawl" or "gun game"
 		local lines = {}
 		local win = B and B.winner
-		if IsValid(win) then
+		if bm == "nwar" then
+			lines = B and B.lines and table.Copy(B.lines) or { "The war is over" }
+		elseif IsValid(win) then
 			local ws = StatsOf(win)
 			lines[1] = (ws and ws.name or NameOf(win)) .. " won " .. game
 		else
@@ -1749,7 +1753,7 @@ OpenRoundEndNow = function(traitors, gunners)
 		end
 		if yours then yours.mvp = (mvp == me) end
 		if mvp and (not mvpCard or mvpCard.ply ~= mvp) then
-			mvpCard = NewCard(mvp, BoardMode() and "Winner" or "MVP", "M", true)
+			mvpCard = NewCard(mvp, BoardMode() and BoardMode() ~= "nwar" and "Winner" or "MVP", "M", true)
 			mvpCard.dealAt = math.max(RealTime(), t0 + 1.0)
 			mvpCard.flipAt = mvpCard.dealAt + 0.55
 		end
@@ -1785,8 +1789,11 @@ OpenRoundEndNow = function(traitors, gunners)
 		local at = math.max(RealTime(), t0 + 1.2)
 		for i, r in ipairs(B.rows) do
 			if IsValid(r.ply) then
-				local c = NewCard(r.ply, i == 1 and "Winner" or nil, "M", i == 1)
+				local c = NewCard(r.ply, i == 1 and (B.mode == "nwar" and "MVP" or "Winner") or nil, "M", i == 1)
 				c.row, c.rank = r, i
+				-- the shared count takes each victim once; there the dead come back
+				local s = B.mode == "nwar" and StatsOf(r.ply)
+				if s then s.kills = r.kills end
 				c.dealAt = at + (#boardCards) * 0.07
 				c.flipAt, c.flipDoneAt = c.dealAt, c.dealAt
 				boardCards[#boardCards + 1] = c
@@ -1909,7 +1916,6 @@ OpenRoundEndNow = function(traitors, gunners)
 				end
 				h2 = best
 			end
-			if h2 ~= hovered and h2 then surface.PlaySound(SND.select) end
 			hovered = h2
 			self:SetCursor(hovered and "hand" or "arrow")
 		end
@@ -2114,7 +2120,7 @@ OpenRoundEndNow = function(traitors, gunners)
 			local stageX = right - U(130)
 			draw.SimpleText("Kills", "FracRE_Hint", right, top - U(6), Color(130, 130, 130, 255 * hk), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 			if showStage then
-				draw.SimpleText(BoardMode() == "gungame" and "Level" or "Stage", "FracRE_Hint", stageX, top - U(6), Color(130, 130, 130, 255 * hk), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+				draw.SimpleText(BoardMode() == "gungame" and "Level" or BoardMode() == "nwar" and "Deaths" or "Stage", "FracRE_Hint", stageX, top - U(6), Color(130, 130, 130, 255 * hk), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 			end
 			top = top + U(4)
 			if #boardCards == 0 then
@@ -2159,6 +2165,10 @@ OpenRoundEndNow = function(traitors, gunners)
 							surface.SetDrawColor(255, 255, 255, 255 * ra)
 							surface.DrawTexturedRect(ax, ay, as, as)
 							draw.NoTexture()
+						end
+						if c.row.color then
+							surface.SetDrawColor(c.row.color.r, c.row.color.g, c.row.color.b, 255 * ra)
+							surface.DrawRect(ax + as, ay, U(5), as)
 						end
 						-- names
 						local s = StatsOf(c.ply)

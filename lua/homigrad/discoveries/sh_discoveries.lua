@@ -488,6 +488,7 @@ function hg.SetupWeaponPreview(panel, mdl, bodygroups, hideArms)
 	local ent = panel.Entity
 	if not IsValid(ent) then return end
 	if isstring(bodygroups) and bodygroups ~= "" then ent:SetBodyGroups(bodygroups) end
+	if hg.FixArmorSkin then hg.FixArmorSkin(ent, mdl) end
 	if hideArms then
 		local seq = ent:LookupSequence("idle")
 		if not seq or seq < 0 then seq = ent:LookupSequence("idle1") end

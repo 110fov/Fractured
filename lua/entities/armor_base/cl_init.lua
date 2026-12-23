@@ -2,6 +2,14 @@ include("shared.lua")
 ENT.HowToUseInstructions = "<font=ZCity_Tiny>"..string.upper( (input.LookupBinding("+use") or "BIND YOUR +USE KEY PLEASE. WRITE \"bind e +use\" IN CONSOLE FOR THE LOVE OF GOD") ).." to wear</font>"
 
 function ENT:Draw()
+	-- parts of the model without a texture of their own (a moment after the server dressed it)
+	if not self.skinFixed and CurTime() - self:GetCreationTime() > 0.5 then
+		self.skinFixed = true
+		if hg.FixArmorSkin then
+			hg.FixArmorSkin(self)
+			if IsValid(self.model) then hg.FixArmorSkin(self.model) end
+		end
+	end
 	if not self.PhysModel then
 		self:DrawModel()
 		return

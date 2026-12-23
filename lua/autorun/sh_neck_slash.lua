@@ -3432,7 +3432,10 @@ local function ClaimNeckPriority(ply, st)
             org.shock = math.min(org.shock, CFG.SHOCK_CEIL)
         end
 
-        if org.otrub and (org.uncon_timer or 0) < 2 then
+        -- Only what this very cut did. Somebody who lay there unconscious before
+        -- it was woken up and put on their feet here, throat open and all.
+        local fresh = CurTime() - (ply.hgOutAt or -10) < 0.6 and not (st and st.wasOut)
+        if org.otrub and (org.uncon_timer or 0) < 2 and fresh then
             org.otrub = false
             org.needotrub = false
             org.unconUntil = nil
@@ -3445,7 +3448,7 @@ local function ClaimNeckPriority(ply, st)
 
             -- If the spike already faked the body during the trigger delay,
             -- stand it back up. The neck cut will drop it on its own timing.
-            if IsValid(ply.FakeRagdoll) and hg.FakeUp then
+            if IsValid(ply.FakeRagdoll) and hg.FakeUp and CurTime() - (ply.hgFakedAt or -10) < 0.6 then
                 pcall(hg.FakeUp, ply, true, true)
             end
         end
@@ -3545,6 +3548,8 @@ local function DoFall(ply, bullet, sev)
     end)
 end
 
+NX.Fall = DoFall
+
 local function SetupBody(st, ply, rag, profile)
     st.rag = rag
     st.ply = ply
@@ -3614,6 +3619,117 @@ function NX.PostureDeathTick(ply, st, rag, now, id)
     return true
 end
 
+-- A hard blow to the head, or being knocked out by anything else than the blood
+-- loss, ends the fight for air: the hands come off, the body drops and is limp.
+-- The claim on the body is given up, so posturing or a seizure may follow. Someone
+-- who comes round again goes back to holding their neck.
+function NX.Knock(ply, secs)
+    local st = IsValid(ply) and ply.ZC_Neck
+    if not st then return end
+    st.knockUntil = math.max(st.knockUntil or 0, CurTime() + secs)
+end
+
+function NX.Knocked(ply, st, org, now)
+    local is = now < (st.knockUntil or 0) or (org.otrub and not st.out and org.blood > CFG.PASS_OUT_BLOOD and not st.postureDeathStarted) or false
+    if is == (st.knocked or false) then return is end
+    st.knocked = is
+    ply:SetNWBool("ZC_NeckActive", not is)
+    ply:SetNWBool("ZC_NeckBoth", not is and st.dropped == true)
+    if is then
+        st.standUntil = nil
+        ResetStandingArm(ply)
+        if hg.NeckAnim then hg.NeckAnim.Fingers(ply, 0, 0, 0) end
+        org.hgNeckSlashActive, org.hgNeckSlashAt = nil, nil
+        local rag = ply.FakeRagdoll
+        if IsValid(rag) then
+            if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "hit in the head") end
+            rag.hgStiffenSuppressedUntil = nil
+            st.fallen, st.goneDown = true, true
+            ply:SetNWBool("ZC_NeckDown", true)
+        elseif not st.fallen then
+            st.goneDown = true
+            NX.Fall(ply, st.isBullet, st.sev or 0.5)
+            if IsValid(ply.FakeRagdoll) and hg.StopRagdollStumble then hg.StopRagdollStumble(ply.FakeRagdoll, "hit in the head") end
+        end
+        if st.dropDelay and not st.dropped then st.dropDelay = 0 end
+    else
+        if hg.StopSeizure then hg.StopSeizure(org) end
+        if hg.ClearPosture then hg.ClearPosture(org) end
+        st.rag = nil -- set up again from the pose it lies in
+    end
+    return is
+end
+
+-- down with an open throat: nothing puts them back on their feet (hg.FakeUp)
+function hg.NeckKeepsDown(ply)
+    local st = ply.ZC_Neck
+    return st ~= nil and st.fallen == true and ply:Alive() and CFG.LOCK_GET_UP and true or false
+end
+
+hook.Add("HG_OnOtrub", "ZC_NeckOutAt", function(ply)
+    if IsValid(ply) then ply.hgOutAt = CurTime() end
+end)
+
+-- hit or kicked over from the side a moment ago: which way that sends them
+function NX.FromSide(ply, st, rag)
+    local h = st.sideHit
+    if h and CurTime() - h.at < 1 then return h.dir end
+    local phys = IsValid(rag) and rag:GetPhysicsObjectNum(0)
+    if not IsValid(phys) or st.isBullet then return end
+    local v = phys:GetVelocity() - (st.runVel or vector_origin)
+    v.z = 0
+    if v:Length() < 110 then return end
+    v:Normalize()
+    local right = Angle(0, ply:EyeAngles().y, 0):Right()
+    if math.abs(v:Dot(right)) > 0.7 then return v end
+end
+
+local SIDE_HIT = 10
+hook.Add("HomigradDamage", "ZC_NeckSideHit", function(victim, dmgInfo, hitgroup)
+    if not IsValid(victim) then return end
+    local ply = victim:IsPlayer() and victim or hg.RagdollOwner and hg.RagdollOwner(victim)
+    local st = IsValid(ply) and ply:IsPlayer() and ply.ZC_Neck
+    if not st or st.knocked or CurTime() - st.start < 0.3 then return end
+    if not dmgInfo:IsDamageType(bit.bor(DMG_CLUB, DMG_CRUSH)) then return end
+    local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+    local att = dmgInfo:GetAttacker()
+    if dmg < SIDE_HIT or not IsValid(att) or att == ply or not att:IsPlayer() then return end
+    local anim, rag = hg.NeckAnim, ply.FakeRagdoll
+    local lying = st.fallen and st.anim and (st.anim.act or st.anim.lock)
+    if lying then
+        if anim and anim.Hurt then anim.Hurt(st, dmg >= 25) end
+        return
+    end
+    local d = (IsValid(rag) and rag or ply):GetPos() - att:GetPos()
+    d.z = 0
+    if d:LengthSqr() < 1 then return end
+    d:Normalize()
+    if math.abs(d:Dot(Angle(0, ply:EyeAngles().y, 0):Right())) < 0.6 then return end
+    st.sideHit = { dir = d, at = CurTime() }
+    -- not from inside the damage
+    timer.Simple(0, function()
+        if not IsValid(ply) or not ply:Alive() or ply.ZC_Neck ~= st then return end
+        if not st.fallen then NX.Fall(ply, st.isBullet, st.sev or 0.5) return end
+        -- still reeling on their feet: that is the end of it, two times in three
+        rag = ply.FakeRagdoll
+        if st.sideWay or not st.goneDown or not st.anim or not anim or not IsValid(rag) or math.random(3) == 1 then return end
+        st.sideWay = math.random(2) == 1 and "topple" or "fold"
+        if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "knocked over from the side") end
+        anim.SideFall(st, d, st.sideWay)
+    end)
+end)
+
+local HARD_HEAD_HIT = 20
+hook.Add("HomigradDamage", "ZC_NeckHeadHit", function(victim, dmgInfo, hitgroup)
+    if hitgroup ~= HITGROUP_HEAD or not IsValid(victim) then return end
+    local ply = victim:IsPlayer() and victim or hg.RagdollOwner and hg.RagdollOwner(victim)
+    local st = IsValid(ply) and ply:IsPlayer() and ply.ZC_Neck
+    if not st or CurTime() - st.start < 0.3 then return end
+    if dmgInfo:IsDamageType(DMG_SLASH) and not dmgInfo:IsBulletDamage() then return end
+    local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+    if dmg >= HARD_HEAD_HIT then NX.Knock(ply, math.Clamp(1.6 + dmg * 0.03, 2, 5)) end
+end)
+
 local function Tick(ply)
     local id = "ZC_Neck_" .. (IsValid(ply) and ply:EntIndex() or 0)
     local st = IsValid(ply) and ply.ZC_Neck
@@ -3635,8 +3751,10 @@ local function Tick(ply)
 
     -- Keep the claim fresh for the whole effect: brain posturing, seizures and
     -- stiffening check this flag and stay off the body.
-    org.hgNeckSlashActive = true
-    org.hgNeckSlashAt = now
+    if not st.knocked then
+        org.hgNeckSlashActive = true
+        org.hgNeckSlashAt = now
+    end
     local elapsed = now - st.start
     local ent = Ent(ply)
 
@@ -3685,6 +3803,7 @@ local function Tick(ply)
     if type(org.avgpain) == "number" then
         org.avgpain = math.max(org.avgpain, painFrac * CFG.PAIN_CAP)
     end
+    local knocked = NX.Knocked(ply, st, org, now)
     if CFG.HOLD_SHOCK and not out and org.blood > CFG.PASS_OUT_BLOOD + 300 and type(org.shock) == "number" then
         org.shock = math.min(org.shock, CFG.SHOCK_CEIL)
     end
@@ -3699,6 +3818,8 @@ local function Tick(ply)
     local grace = st.pocketArtery and not st.fallen and now < (st.graceUntil or 0)
     local mult = (out and CFG.UNCON_DRAIN_MULT or 1) * profile.drainMult
     if grace then mult = mult * CFG.POCKET_ARTERY_DRAIN end
+    -- (knocked out of it the normal bleeding of the artery does this, sv_blood)
+    if knocked then mult = 0 end
     org.blood = math.max(org.blood - CFG.DRAIN_PER_SEC * pressure * mult * (0.5 + 0.5 * wave) * dt, 1)
     if grace then org.blood = math.max(org.blood, CFG.DEATH_BLOOD + 120) end
     PulseGate(org, now, bpm, ph, profile.pulseDuty)
@@ -3839,6 +3960,12 @@ local function Tick(ply)
     end
     -- the stand-up animation moves the body itself
     if IsValid(ply.GetupAnim) or IsValid(rag.AnimModule) then return end
+    if knocked then
+        -- nothing of this moves the body: it is limp, or the brain has it
+        if not st.fallTime then st.fallTime = now end
+        SetTorsoMass(st, 1)
+        return
+    end
     if st.rag ~= rag then SetupBody(st, ply, rag, profile) end
     if not (st.ready and st.head and st.spine and st.pelvis and st.hands[1] and st.hands[2]) then return end
 
@@ -3945,7 +4072,17 @@ local function Tick(ply)
             if st.wasOnGround and not st.wasDowned and not st.air then
                 local cal = st.isBullet and profile.caliber or nil
                 local dir = st.stumbleDir or -ply:GetForward()
-                if cal and cal ~= "light" and math.random() < (cal == "heavy" and 0.7 or 0.55) then
+                local side = NX.FromSide(ply, st, rag)
+                if side then
+                    local way = math.random(3)
+                    st.sideWay = way == 1 and "topple" or way == 2 and "fold" or "reel"
+                    if way == 3 and hg.RagdollStumble then
+                        hg.RagdollStumble(ply, rag, side, math.Rand(90, 150), true, math.Rand(0.8, 2),
+                            { neck = true, noRecover = true, kind = "sharp", vel = side * math.Rand(70, 120), skill = 0.45 })
+                    else
+                        anim.SideFall(st, side, st.sideWay)
+                    end
+                elseif cal and cal ~= "light" and math.random() < (cal == "heavy" and 0.7 or 0.55) then
                     anim.Lock(st, dir)
                 elseif hg.RagdollStumble then
                     local small, big = profile.name == "small", profile.name == "large" or cal == "heavy"
@@ -4146,6 +4283,8 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
         DebugPrint(ply, "[neckslash] no organism - is the ZCity gamemode running?")
         return false
     end
+    -- halfway up when the blade came: that is over
+    if hg.InGetup and hg.InGetup(ply) then hg.CancelGetup(ply) end
 
     local now = CurTime()
 
@@ -4217,6 +4356,7 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
                     or math.Rand(profile.stumbleMin, profile.stumbleMax))),
         nextThought = now + math.Rand(1.5, 2.5),
         out = org.otrub and true or false, -- slashed already out: no sounds
+        wasOut = org.otrub and CurTime() - (ply.hgOutAt or -10) > 0.6 or nil,
         suicide = suicide and true or false,
         hammer = hammer and true or false,
         pain = profile.painBurst,

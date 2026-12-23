@@ -23,8 +23,8 @@
 --     left in dmgInfo by then is close to zero, so hits used to count as
 --     tiny: half strength, and never enough to cut the cooldown short.
 --   * On top of the sequence the back, shoulders and head are knocked the way
---     the hit went (hg.HurtJolt): the sequences alone are small, and a weapon
---     in the hands hides most of them.
+--     the hit went (hg.HurtBody, hg.HurtArms: springs that swing out): the
+--     sequences alone are small, and a weapon in the hands hides most of them.
 -- The original convars are kept, so its settings still work.
 
 local NET = "HG_HurtFlinch"
@@ -70,7 +70,7 @@ end
 local KIND_OTHER, KIND_BULLET, KIND_SLASH, KIND_BLUNT = 0, 1, 2, 3
 
 if CLIENT then
-	local JOLT_LEN = 0.75
+	local JOLT_LEN = 1.3
 
 	net.Receive(NET, function()
 		local ply = net.ReadEntity()
@@ -95,88 +95,252 @@ if CLIENT then
 		ply.hgJolts = list
 		list[#list + 1] = { at = CurTime(), dir = dir, k = 0.35 + 0.85 * power, group = group,
 			side = math.random(2) == 1 and 1 or -1 }
-		if #list > 3 then table.remove(list, 1) end
+		if #list > 4 then table.remove(list, 1) end
 	end)
 
-	local function Turn(ent, name, axis, deg)
-		if math.abs(deg) < 0.05 then return end
-		local id = ent:LookupBone(name)
-		local m = id and ent:GetBoneMatrix(id)
-		if not m then return end
-		local ang = m:GetAngles()
-		ang:RotateAroundAxis(axis, deg)
-		m:SetAngles(ang)
-		hg.bone_apply_matrix(ent, id, m)
+	local B = "ValveBiped.Bip01_"
+	local UP = Vector(0, 0, 1)
+	local NONE = Vector()
+
+	-- A thing on a spring that has been knocked: out quickly, back past the middle and
+	-- still again. hz: how fast it swings, damp: how soon that is over. The highest point is 1
+	local function Ring(t, hz, damp)
+		if t <= 0 then return 0 end
+		local w = hz * 6.2832
+		local wd = w * math.sqrt(1 - damp * damp)
+		local peak = math.atan2(wd, damp * w) / wd
+		local top = math.exp(-damp * w * peak) * math.sin(wd * peak)
+		-- (and really still at the end)
+		return math.exp(-damp * w * t) * math.sin(wd * t) / top * math.Clamp((JOLT_LEN - t) / 0.3, 0, 1)
 	end
 
-	-- a sharp knock, a smaller swing back, then still
-	local function Curve(t)
-		if t < 0 then return 0 end
-		if t < 0.055 then return math.ease.OutQuad(t / 0.055) end
-		t = t - 0.055
-		return math.exp(-t * 6.5) * math.cos(t * 9)
+	-- there and back once, without swinging: knees that give
+	local function Give(t, inn, out)
+		if t <= 0 then return 0 end
+		if t < inn then return math.ease.InOutSine(t / inn) end
+		return 1 - math.ease.InOutSine(math.min((t - inn) / out, 1))
 	end
 
-	-- called while the body is drawn, before the arms are put on the weapon
-	-- (homigrad/fake/sh_render.lua)
-	local cvThird, cvGopro
-	function hg.HurtJolt(ent, ply)
+	local LIMB = { [HITGROUP_LEFTARM] = "L", [HITGROUP_RIGHTARM] = "R", [HITGROUP_LEFTLEG] = "L", [HITGROUP_RIGHTLEG] = "R" }
+
+	-- the hits that are still ringing: calls fn(j, t, flat, bend) for each
+	local function Each(ent, ply, fn, ...)
 		local list = ply.hgJolts
 		if not list then return end
-		if ent ~= ply or not hg.bone_apply_matrix then ply.hgJolts = nil return end
-		-- not on the body you are looking out of
-		if ply == LocalPlayer() and GetViewEntity() == ply then
-			cvThird, cvGopro = cvThird or GetConVar("hg_thirdperson"), cvGopro or GetConVar("hg_gopro")
-			if not (cvThird and cvThird:GetBool()) and not (cvGopro and cvGopro:GetBool()) then return end
-		end
-
-		local up = Vector(0, 0, 1)
+		if ent ~= ply or not hg.bone_apply_matrix or not hg.PoseTools then ply.hgJolts = nil return end
 		for i = #list, 1, -1 do
 			local j = list[i]
 			local t = CurTime() - j.at
 			if t > JOLT_LEN or t < -1 then
 				table.remove(list, i)
-			else
-				local flat = Vector(j.dir.x, j.dir.y, 0)
-				if flat:LengthSqr() < 0.01 then flat = -ply:GetAngles():Forward() end
-				flat:Normalize()
-				local bend = up:Cross(flat) -- turning around this leans the body the way it was hit
-				local a, late = Curve(t) * j.k, Curve(t - 0.05) * j.k
-				local g = j.group
-
-				if g == HITGROUP_HEAD then
-					Turn(ent, "ValveBiped.Bip01_Spine2", bend, 6 * late)
-					Turn(ent, "ValveBiped.Bip01_Neck1", bend, 11 * a)
-					Turn(ent, "ValveBiped.Bip01_Head1", bend, 16 * a)
-					Turn(ent, "ValveBiped.Bip01_Head1", up, 9 * j.side * a)
-				elseif g == HITGROUP_LEFTARM or g == HITGROUP_RIGHTARM then
-					-- the shoulder is thrown back, the rest turns with it
-					local s = g == HITGROUP_LEFTARM and 1 or -1
-					if flat:Dot(ply:GetAngles():Forward()) > 0 then s = -s end
-					Turn(ent, "ValveBiped.Bip01_Spine1", up, 9 * s * a)
-					Turn(ent, "ValveBiped.Bip01_Spine2", up, 11 * s * a)
-					Turn(ent, "ValveBiped.Bip01_Head1", up, -9 * s * late)
-				elseif g == HITGROUP_STOMACH then
-					-- folds over it
-					local fold = up:Cross(ply:GetAngles():Forward())
-					Turn(ent, "ValveBiped.Bip01_Spine", fold, 7 * a)
-					Turn(ent, "ValveBiped.Bip01_Spine2", fold, 9 * a)
-					Turn(ent, "ValveBiped.Bip01_Head1", fold, 6 * late)
-				elseif g == HITGROUP_LEFTLEG or g == HITGROUP_RIGHTLEG then
-					local s = g == HITGROUP_LEFTLEG and 1 or -1
-					local fwd = ply:GetAngles():Forward()
-					Turn(ent, "ValveBiped.Bip01_Spine", fwd, -6 * s * a)
-					Turn(ent, "ValveBiped.Bip01_Spine2", up:Cross(fwd), 7 * a)
-				else
-					Turn(ent, "ValveBiped.Bip01_Spine1", bend, 6 * a)
-					Turn(ent, "ValveBiped.Bip01_Spine2", bend, 8 * a)
-					Turn(ent, "ValveBiped.Bip01_Spine2", up, 4 * j.side * a)
-					Turn(ent, "ValveBiped.Bip01_Head1", bend, -9 * late) -- the head stays behind
+			elseif t > 0 then
+				if not j.flat then
+					local flat = Vector(j.dir.x, j.dir.y, 0)
+					if flat:LengthSqr() < 0.01 then flat = -Angle(0, ply:EyeAngles().y, 0):Forward() end
+					flat:Normalize()
+					j.flat, j.bend = flat, UP:Cross(flat) -- turning around "bend" leans the way it was hit
+					-- struck from the side the face is turned with it
+					local across = flat:Dot(Angle(0, ply:EyeAngles().y, 0):Right())
+					j.twist = math.abs(across) > 0.3 and -across or j.side * 0.3
 				end
+				fn(j, t, ent, ply, ...)
 			end
 		end
 		if #list == 0 then ply.hgJolts = nil end
 	end
+
+	-- what one hit adds, gathered up so that several at once stay one movement
+	local sum = {}
+	local function Lean(part, axis, deg)
+		if math.abs(deg) < 0.03 then return end
+		sum[part] = (sum[part] or NONE) + axis * deg
+	end
+
+	local function Gather(j, t, ent, ply)
+		local g, k = j.group, j.k
+		local flat, bend = j.flat, j.bend
+		local fwd = Angle(0, ply:EyeAngles().y, 0):Forward()
+		local right = Angle(0, ply:EyeAngles().y, 0):Right()
+
+		if g == HITGROUP_HEAD or HITGROUP_NECK and g == HITGROUP_NECK then
+			-- it snaps away, swings back and wobbles out. The shoulders and then the hips
+			-- are pulled along after it
+			local a = Ring(t, 2.5, 0.27) * k
+			local neck = Ring(t - 0.025, 2.3, 0.32) * k
+			local late, hips = Ring(t - 0.06, 1.7, 0.42) * k, Ring(t - 0.11, 1.4, 0.5) * k
+			Lean("Head1", bend, 15 * a)
+			Lean("Head1", UP, 17 * j.twist * a)
+			Lean("Head1", right, 12 * math.Clamp(j.dir.z, -0.6, 0.8) * a) -- from below: chin up
+			Lean("Neck1", bend, 12 * neck)
+			Lean("Neck1", UP, 7 * j.twist * neck)
+			Lean("Spine2", bend, 7 * late)
+			Lean("Spine2", UP, 6 * j.twist * late)
+			Lean("Spine1", bend, 4 * hips)
+			sum.move = (sum.move or NONE) + flat * (2.2 * hips)
+			sum.drop = (sum.drop or 0) + 2.6 * Give(t - 0.08, 0.16, 0.6) * k * k
+		elseif g == HITGROUP_LEFTARM or g == HITGROUP_RIGHTARM then
+			-- that shoulder is thrown the way it was hit, the rest turns with it
+			local s = g == HITGROUP_LEFTARM and 1 or -1
+			local turn = -flat:Dot(fwd) * s
+			if math.abs(turn) < 0.35 then turn = 0.35 * (turn < 0 and -1 or 1) end
+			local a, late = Ring(t, 2, 0.4) * k, Ring(t - 0.07, 1.8, 0.45) * k
+			Lean("Spine2", UP, 19 * turn * a)
+			Lean("Spine1", UP, 11 * turn * late)
+			Lean("Spine2", bend, 5 * a)
+			Lean("Spine1", fwd, 3 * s * late) -- and drops
+			Lean("Head1", UP, -15 * turn * late)
+		elseif g == HITGROUP_STOMACH then
+			-- folds over it, whichever way it came; the hips go with the blow
+			local fold = Give(t, 0.13, 0.85) * k
+			local a = Ring(t, 1.8, 0.5) * k
+			Lean("Spine", right, -8 * fold)
+			Lean("Spine2", right, -11 * fold)
+			Lean("Head1", right, -8 * Give(t - 0.05, 0.16, 0.8) * k)
+			Lean("Spine1", bend, 3 * a)
+			sum.move = (sum.move or NONE) + flat * (3 * a)
+			sum.drop = (sum.drop or 0) + 2.8 * fold * k
+		elseif g == HITGROUP_LEFTLEG or g == HITGROUP_RIGHTLEG then
+			-- that knee gives and the body goes down over it
+			local s = g == HITGROUP_LEFTLEG and 1 or -1
+			local give = Give(t, 0.12, 0.6) * k
+			local a = Ring(t, 1.7, 0.45) * k
+			sum.drop = (sum.drop or 0) + 5 * give
+			sum.move = (sum.move or NONE) + flat * (2 * a) - right * (1.8 * s * give)
+			Lean("Pelvis", fwd, -6 * s * give)
+			Lean("Spine2", fwd, 7 * s * give) -- the shoulders catch it
+			Lean("Spine1", right, -8 * give)
+			Lean("Head1", right, 6 * give)
+		else
+			-- the chest gives where it was hit, the head stays behind and follows
+			local a, late = Ring(t, 2.1, 0.4) * k, Ring(t - 0.08, 1.9, 0.38) * k
+			Lean("Spine1", bend, 6 * a)
+			Lean("Spine2", bend, 9 * a)
+			Lean("Spine2", UP, 8 * j.twist * a)
+			Lean("Neck1", bend, -7 * a + 4 * late)
+			Lean("Head1", bend, -6 * a + 7 * late)
+			sum.move = (sum.move or NONE) + flat * (2.4 * late)
+			sum.drop = (sum.drop or 0) + 1.6 * Give(t - 0.06, 0.15, 0.55) * k * k
+		end
+	end
+
+	local ORDER = { "Spine", "Spine1", "Spine2", "Neck1", "Head1" }
+	local function Bend(ent, part, most)
+		local by = sum[part]
+		if not by then return end
+		local deg = by:Length()
+		if deg < 0.05 then return end
+		local id = ent:LookupBone(B .. part)
+		local m = id and ent:GetBoneMatrix(id)
+		if not m then return end
+		local ang = m:GetAngles()
+		ang:RotateAroundAxis(by / deg, math.min(deg, most))
+		local scale = m:GetScale()
+		m:SetAngles(ang)
+		m:SetScale(scale)
+		hg.bone_apply_matrix(ent, id, m)
+	end
+
+	local feet = { {}, {} }
+	-- called while the body is drawn, before the arms are put on the weapon (cl_move_pose.lua)
+	function hg.HurtBody(ent, ply)
+		if not ply.hgJolts then return end
+		-- not on the body you are looking out of
+		if ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes() then return end
+		for key in pairs(sum) do sum[key] = nil end
+		Each(ent, ply, Gather)
+		if not next(sum) then return end
+
+		-- the hips go with the blow and the knees give, the feet stay where they are
+		local pelvis = ent:LookupBone(B .. "Pelvis")
+		local mp = pelvis and ent:GetBoneMatrix(pelvis)
+		local drop, move = math.min(sum.drop or 0, 8), sum.move or NONE
+		if mp and ply:IsOnGround() and (drop > 0.1 or move:LengthSqr() > 0.05) then
+			local got = true
+			for i = 1, 2 do
+				local b = ent:LookupBone(B .. (i == 1 and "R" or "L") .. "_Foot")
+				local m = b and ent:GetBoneMatrix(b)
+				feet[i].b, feet[i].pos, feet[i].ang = b, m and m:GetTranslation(), m and m:GetAngles()
+				got = got and m
+			end
+			if got then
+				local len = move:Length()
+				if len > 5 then move = move * (5 / len) end
+				mp:SetTranslation(mp:GetTranslation() + move - UP * drop)
+				hg.bone_apply_matrix(ent, pelvis, mp)
+				Bend(ent, "Pelvis", 14)
+				local flat = Angle(0, ply:EyeAngles().y, 0)
+				local fwd, right = flat:Forward(), flat:Right()
+				for i = 1, 2 do
+					hg.ReachLeg(ent, i == 1 and "R" or "L", feet[i].pos, fwd + right * (i == 1 and 0.25 or -0.25))
+					local m = ent:GetBoneMatrix(feet[i].b)
+					if m then
+						m:SetAngles(feet[i].ang)
+						hg.bone_apply_matrix(ent, feet[i].b, m)
+					end
+				end
+			end
+		end
+		for _, part in ipairs(ORDER) do Bend(ent, part, part == "Head1" and 40 or 26) end
+	end
+
+	-- the arms, after they have been put on what they hold: one that holds nothing is
+	-- flung with the blow and swings out, the other lags behind the body
+	local function Fling(j, t, ent, ply, side, mul)
+		local mine = LIMB[j.group] == side and (j.group == HITGROUP_LEFTARM or j.group == HITGROUP_RIGHTARM)
+		local up = mine and 26 * Ring(t, 2, 0.34) or -7 * Ring(t - 0.05, 1.6, 0.4)
+		local low = mine and 20 * Ring(t - 0.05, 2.3, 0.32) or -6 * Ring(t - 0.09, 1.9, 0.38)
+		for i = 1, 2 do
+			local deg = (i == 1 and up or low) * j.k * mul
+			local b = math.abs(deg) > 0.05 and ent:LookupBone(B .. side .. (i == 1 and "_UpperArm" or "_Forearm"))
+			local m = b and ent:GetBoneMatrix(b)
+			if m then
+				-- an arm hangs: what pushes it one way lifts it that way
+				local ang = m:GetAngles()
+				ang:RotateAroundAxis(j.bend, -deg)
+				m:SetAngles(ang)
+				hg.bone_apply_matrix(ent, b, m)
+			end
+		end
+	end
+
+	function hg.HurtArms(ent, ply, wep)
+		if not ply.hgJolts then return end
+		local bare = not IsValid(wep) or wep.GetFists ~= nil or wep:GetClass() == "weapon_hg_coolhands"
+		local own = ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes()
+		-- raised fists give less than arms that hang
+		local mul = own and 0.45 or bare and IsValid(wep) and wep.GetFists and wep:GetFists() and 0.65 or 1
+		if bare then Each(ent, ply, Fling, "R", mul) end
+		if bare or wep.ismelee and not wep.lhandik then Each(ent, ply, Fling, "L", mul) end
+	end
+
+	-- through your own eyes: a knock on the head tilts what you see and rocks it out
+	hook.Add("PostHGCalcView", "HG_HurtWobble", function(ply, view)
+		local list = ply.hgJolts
+		if not list or not view.angles then return end
+		if hg.ThroughOwnEyes and not hg.ThroughOwnEyes() then return end
+		local yaw = Angle(0, view.angles.y, 0)
+		local fwd, right = yaw:Forward(), yaw:Right()
+		local p, r = 0, 0
+		for i = #list, 1, -1 do
+			local j = list[i]
+			local t = CurTime() - j.at
+			if t > JOLT_LEN or t < -1 then
+				-- (your own body may not be drawn to clear them away)
+				table.remove(list, i)
+			else
+				local head = j.group == HITGROUP_HEAD or HITGROUP_NECK and j.group == HITGROUP_NECK
+				local a = Ring(t, head and 2.1 or 1.9, head and 0.28 or 0.45) * j.k * (head and 3.4 or 1.1)
+				p = p - j.dir:Dot(fwd) * -a * 0.7
+				r = r + (j.dir:Dot(right) + j.side * 0.25) * a
+			end
+		end
+		if #list == 0 then ply.hgJolts = nil end
+		view.angles.p = view.angles.p + math.Clamp(p, -5, 5)
+		view.angles.r = view.angles.r + math.Clamp(r, -6, 6)
+	end)
+
+	hg = hg or {}
+	hg.HurtJolt = nil -- (was called from sh_render.lua; hg.HurtBody takes its place)
 	return
 end
 

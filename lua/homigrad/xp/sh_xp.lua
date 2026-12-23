@@ -76,6 +76,7 @@ XP.Loadouts = {
 			["weapon_hg_smokenade_tpik"] = Unlock(2),
 			["weapon_hg_beartrap"] = {points = 5, price = 5000, level = 5},
 			["weapon_hg_faultywiring"] = {points = 4, price = 4500, level = 6},
+			["weapon_fiberwire"] = {points = 4, price = 5000, level = 5},
 			["weapon_hg_grenade_impact"] = {points = 7, price = 7000, level = 10},
 			["weapon_hg_throwingknife"] = {points = 2, price = 350},
 			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},

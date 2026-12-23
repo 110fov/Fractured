@@ -53,7 +53,12 @@ local FIRST_PLAY = {
 }
 
 local GROUP_MODES = "GAMEMODES"
-local GROUP_GENERAL = "GENERAL"
+-- the categories of the list (names in cl_achievement.lua)
+local GROUP_HOMICIDE = "HOMICIDE"
+local GROUP_FIGHT = "FIGHT"
+local GROUP_BODY = "BODY"
+local GROUP_ROUNDS = "ROUNDS"
+local GROUP_ODD = "ODD"
 
 local function Make(key, need, desc, name, group)
 	A.CreateAchievementType(key, need, 0, desc, name, nil, need > 1)
@@ -69,6 +74,7 @@ end
 Make("win_indian_war", 1, "Muhammed Insaf Rafiq would be proud", "Insaf Rafiq", GROUP_MODES)
 
 local TOURIST = 10
+<<<<<<< Updated upstream
 Make("tourist", TOURIST, "Play " .. TOURIST .. " different gamemodes or Homicide types.", "Tourist", GROUP_GENERAL)
 Make("regular", 100, "Play 100 rounds.", "Regular", GROUP_GENERAL)
 Make("veteran", 1000, "Play 1000 rounds.", "Part of the Furniture", GROUP_GENERAL)
@@ -77,11 +83,45 @@ Make("wolf", 1, "Win a Homicide round as the traitor.", "Wolf in the Fold", GROU
 Make("wolfpack", 10, "Win 10 Homicide rounds as the traitor.", "Apex", GROUP_GENERAL)
 Make("speedrun", 1, "Die within 10 seconds of a round starting.", "Speedrun", GROUP_GENERAL)
 Make("sideways", 1, "Hit a headshot while bhopping quickly.", "Too much for Zblock", GROUP_GENERAL)
+=======
+Make("tourist", TOURIST, "Play " .. TOURIST .. " different gamemodes or Homicide types.", "Tourist", GROUP_ROUNDS)
+Make("regular", 100, "Play 100 rounds.", "Regular", GROUP_ROUNDS)
+Make("veteran", 1000, "Play 1000 rounds.", "Part of the Furniture", GROUP_ROUNDS)
+Make("survivor", 25, "Be alive at the end of 25 Homicide rounds as an innocent.", "Still Breathing", GROUP_HOMICIDE)
+Make("wolf", 1, "Win a Homicide round as the traitor.", "Wolf in the Fold", GROUP_HOMICIDE)
+Make("wolfpack", 10, "Win 10 Homicide rounds as the traitor.", "Apex", GROUP_HOMICIDE)
+Make("speedrun", 1, "Die within 10 seconds of a round starting.", "Speedrun", GROUP_ROUNDS)
+>>>>>>> Stashed changes
 
--- the older ones and v golovu go under general too
-for _, key in ipairs({ "brain", "drugs", "illbeback", "killemall", "deadlygambling", "lobotomygaming", "hotpotato", "bking", "brawler", "vgolovu" }) do
+Make("regret", 1, "End your own life as the traitor.", "I regret nothing", GROUP_HOMICIDE)
+
+Make("brainkill", 1, "Kill someone while you have severe brain damage.", "Nobody Home", GROUP_FIGHT)
+Make("barehands", 1, "Kill someone with nothing but your hands.", "Personal", GROUP_FIGHT)
+Make("homerun", 1, "Kill someone with a baseball bat.", "Home Run", GROUP_FIGHT)
+Make("longshot", 1, "Kill someone from more than 60 metres away.", "Good Eyes", GROUP_FIGHT)
+Make("spree", 1, "Kill three people within 20 seconds.", "Busy Evening", GROUP_FIGHT)
+Make("afteryou", 1, "You and someone else kill each other, less than 10 seconds apart.", "After You", GROUP_FIGHT)
+
+Make("losthead", 1, "Lose your head.", "Head Over Heels", GROUP_BODY)
+Make("onearm", 1, "Kill someone with one of your arms missing.", "Single-Handed", GROUP_BODY)
+Make("legless", 1, "Have both of your legs broken or gone at once, and be alive to notice.", "Not a Leg to Stand On", GROUP_BODY)
+Make("dentist", 1, "Lose ten teeth in one life.", "Soup for a Month", GROUP_BODY)
+Make("nottoday", 1, "Have your heart stop, and start again.", "Not Today", GROUP_BODY)
+Make("welldone", 1, "Die covered in severe burns.", "Well Done", GROUP_BODY)
+Make("empty", 1, "Be alive at the end of a round with two litres of your blood missing.", "Running on Empty", GROUP_BODY)
+
+Make("sleeper", 1, "Be unconscious, but alive, when a round ends.", "Did I Miss Anything", GROUP_ROUNDS)
+Make("hoisted", 1, "Blow yourself up.", "Too Short a Fuse", GROUP_ODD)
+
+-- where the older ones belong
+for key, group in pairs({
+	killemall = GROUP_HOMICIDE, lobotomygaming = GROUP_HOMICIDE, hotpotato = GROUP_HOMICIDE,
+	vgolovu = GROUP_FIGHT, brawler = GROUP_FIGHT,
+	brain = GROUP_BODY, drugs = GROUP_BODY, illbeback = GROUP_BODY,
+	bking = GROUP_ODD, deadlygambling = GROUP_ODD,
+}) do
 	local t = A.achievements_data.created_achevements[key]
-	if t then t.group = t.group or GROUP_GENERAL end
+	if t then t.group = group end
 end
 
 ---------------------------------------------------------------------------
@@ -192,5 +232,129 @@ end)
 hook.Add("PlayerDeath", "hg_ach_more_speedrun", function(ply)
 	if zb and zb.ROUND_STATE == 1 and roundStart > 0 and CurTime() - roundStart < 10 then
 		Add(ply, "speedrun")
+	end
+end)
+
+---------------------------------------------------------------------------
+-- kills. HG_KillCredited (xp/sv_xp.lua) names the player who did most of the harm;
+-- it does not run for people who died by their own hand.
+---------------------------------------------------------------------------
+local SEVERE_BRAIN = 0.15 -- the point where speech falls apart
+local HANDS, BATS = "weapon_hands_sh", { "weapon_bat", "weapon_batmetal" }
+local FAR = (60 * 39.37) ^ 2
+
+local function NamedLike(name, class)
+	local wep = weapons.GetStored(class)
+	return wep ~= nil and name ~= nil and wep.PrintName == name
+end
+
+hook.Add("HG_KillCredited", "hg_ach_more_kill", function(killer, victim, rec)
+	if not IsValid(killer) or not killer:IsPlayer() or not IsValid(victim) then return end
+	local now = CurTime()
+	victim.achKiller, victim.achKilledAt = killer, now
+
+	local org = killer.organism
+	if org and killer:Alive() then
+		if (tonumber(org.brain) or 0) >= SEVERE_BRAIN then Add(killer, "brainkill") end
+		if org.larmamputated or org.rarmamputated then Add(killer, "onearm") end
+	end
+
+	if rec then
+		local wep = killer:GetActiveWeapon()
+		local held = IsValid(wep) and wep:GetClass() or ""
+		if rec.melee and (NamedLike(rec.weaponName, HANDS) or not rec.weaponName and held == HANDS) then Add(killer, "barehands") end
+		for _, class in ipairs(BATS) do
+			if rec.melee and NamedLike(rec.weaponName, class) then Add(killer, "homerun") end
+		end
+		if (rec.dist or 0) > FAR then Add(killer, "longshot") end
+	end
+
+	-- three within the time
+	local times = killer.achKillTimes or {}
+	killer.achKillTimes = times
+	times[#times + 1] = now
+	while times[1] and now - times[1] > 20 do table.remove(times, 1) end
+	if #times >= 3 then Add(killer, "spree") end
+
+	-- the one who dies now had killed their killer a moment ago
+	if killer.achKiller == victim and now - (killer.achKilledAt or -100) < 10 then
+		Add(killer, "afteryou")
+		Add(victim, "afteryou")
+	end
+end)
+
+---------------------------------------------------------------------------
+-- by your own hand
+---------------------------------------------------------------------------
+hook.Add("HomigradDamage", "hg_ach_more_self", function(ply, dmg)
+	if not IsValid(ply) then return end
+	if ply:IsRagdoll() then ply = hg.RagdollOwner(ply) end
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local by = dmg:GetAttacker()
+	if IsValid(by) and by:IsRagdoll() then by = hg.RagdollOwner(by) end
+	if by ~= ply then return end
+	ply.achSelfHarm = CurTime()
+	if dmg:IsDamageType(DMG_BLAST) then ply.achSelfBlast = CurTime() end
+end)
+hook.Add("CanPlayerSuicide", "hg_ach_more_self", function(ply) ply.achSelfHarm = CurTime() end)
+
+hook.Add("PlayerDeath", "hg_ach_more_self", function(ply)
+	local now = CurTime()
+	local traitor, running = ply.isTraitor, zb and zb.ROUND_STATE == 1
+	local burnt = (ply.achBurnStage or 0) >= 2
+	local own = ply.suiciding or now - (ply.achSelfHarm or -100) < 60
+	local blast = now - (ply.achSelfBlast or -100) < 8
+	if burnt then Add(ply, "welldone") end
+	ply.achSelfHarm, ply.achSelfBlast = nil, nil
+	-- the kill is credited in the same frame, before or after this hook
+	timer.Simple(0, function()
+		if not IsValid(ply) or ply.achKilledAt == now then return end
+		if blast then Add(ply, "hoisted") end
+		if own and traitor and running then Add(ply, "regret") end
+	end)
+end)
+
+---------------------------------------------------------------------------
+-- the state of your body
+---------------------------------------------------------------------------
+hook.Add("hg_head_amputated", "hg_ach_more_head", function(rag, org)
+	local ply = IsValid(rag) and (hg.RagdollOwner(rag) or rag.ply) or nil
+	if not (IsValid(ply) and ply:IsPlayer()) then ply = org and org.owner end
+	if IsValid(ply) and ply:IsPlayer() then Add(ply, "losthead") end
+end)
+
+hook.Add("HG_BurnStageChanged", "hg_ach_more_burn", function(ent, stage)
+	if IsValid(ent) and ent:IsPlayer() then ent.achBurnStage = stage end
+end)
+
+hook.Add("PlayerSpawn", "hg_ach_more_body", function(ply)
+	ply.achHeartStopped, ply.achBurnStage = nil, nil
+end)
+
+local function LegGone(org, leg) return org[leg .. "amputated"] or (tonumber(org[leg]) or 0) >= 1 end
+
+timer.Create("hg_ach_more_body", 1, 0, function()
+	for _, ply in player.Iterator() do
+		local org = ply.organism
+		if not org or not ply:Alive() then continue end
+		if ply.suiciding then ply.achSelfHarm = CurTime() end
+		if LegGone(org, "lleg") and LegGone(org, "rleg") then Add(ply, "legless") end
+		if (tonumber(org.teeth_broken) or 0) >= 10 then Add(ply, "dentist") end
+		if org.heartstop then
+			ply.achHeartStopped = (ply.achHeartStopped or 0) + 1
+		elseif ply.achHeartStopped then
+			-- a real stop (not a one-frame flicker) that beats again
+			if ply.achHeartStopped >= 2 and (tonumber(org.pulse) or 0) > 10 then Add(ply, "nottoday") end
+			ply.achHeartStopped = nil
+		end
+	end
+end)
+
+hook.Add("ZB_EndRound", "hg_ach_more_state", function()
+	for _, ply in player.Iterator() do
+		local org = ply.organism
+		if not org or not Playing(ply) then continue end
+		if org.otrub then Add(ply, "sleeper") end
+		if (tonumber(org.blood) or 5000) <= 3000 then Add(ply, "empty") end
 	end
 end)

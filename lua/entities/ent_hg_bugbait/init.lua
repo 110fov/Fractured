@@ -6,7 +6,7 @@ util.AddNetworkString("HG_PoopSplat")
 util.AddNetworkString("HG_PoopSplash")
 
 local POOP_IMPACT_SOUND = "poop_impact.mp3"
-local POOP_MATERIAL = "zcity/poop_brown"
+local POOP_MATERIAL = "zcity/poop_lump"
 if SERVER then
 	resource.AddFile("sound/" .. POOP_IMPACT_SOUND)
 	resource.AddFile("materials/" .. POOP_MATERIAL .. ".vmt")
@@ -214,15 +214,9 @@ end)
 function ENT:Initialize()
 	self.spawnTime = CurTime()
 
-	local model = "models/mmod/weapons/w_bugbait.mdl"
-	if not file.Exists(model, "GAME") then
-		model = "models/weapons/w_bugbait.mdl"
-	end
-	self:SetModel(model)
-	if file.Exists("materials/" .. POOP_MATERIAL .. ".vmt", "GAME") then
-		self:SetMaterial(POOP_MATERIAL)
-	end
-	self:SetColor(Color(145, 92, 40, 255))
+	self:SetModel("models/props_junk/rock001a.mdl")
+	self:SetModelScale(0.55)
+	self:SetMaterial(POOP_MATERIAL)
 	self:PhysicsInit(SOLID_VPHYSICS)
 	self:SetMoveType(MOVETYPE_VPHYSICS)
 	self:SetSolid(SOLID_VPHYSICS)
@@ -238,6 +232,9 @@ function ENT:Initialize()
 		phys:SetMass(3)
 		phys:Wake()
 	end
+	self:Activate() -- the collision follows the scale
+	phys = self:GetPhysicsObject()
+	if IsValid(phys) then phys:SetMass(3) phys:Wake() end
 end
 
 function ENT:PhysicsCollide(data, physobj)

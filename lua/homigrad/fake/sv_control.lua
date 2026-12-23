@@ -429,6 +429,32 @@ function hg.FakeLegAttack(ply)
 	}
 end
 
+-- The player goes where their body goes, always. While a stand-up animation or a
+-- stumble had the body nobody moved them: they stayed where they were knocked down,
+-- and that is where they came from when they were on their feet again.
+-- upright: height of the feet when the body stands (or nearly)
+-- Never lower than the ground: a player under the floor is not sent to anybody, and
+-- without the player their body is not drawn (invisible while they fell out of a stumble).
+local floorTr = {mask = MASK_PLAYERSOLID_BRUSHONLY}
+local function FeetHeight(ply, ragdoll, hips, upright)
+	floorTr.start = hips
+	floorTr.endpos = Vector(hips.x, hips.y, math.min(upright, hips.z) - 2)
+	floorTr.filter = {ply, ragdoll}
+	local tr = util.TraceLine(floorTr)
+	if tr.StartSolid then return hips.z end
+	return tr.Hit and math.max(upright, tr.HitPos.z + 1) or upright
+end
+
+local function FollowBody(ply, ragdoll, upright)
+	if ply:InVehicle() then return end
+	local hips = ragdoll:GetPhysicsObjectNum(0)
+	if not IsValid(hips) then return end
+	local pos = hips:GetPos()
+	if not hg.RagdollCombatInUse(ply) then hg.SetFreemove(ply, false) end
+	if upright then pos.z = FeetHeight(ply, ragdoll, pos, upright) end
+	ply:SetPos(pos)
+end
+
 hook.Add("Think", "Fake", function()
 	hg.humans_cached = player_GetHumans()
 	local curTime = CurTime()
@@ -456,6 +482,12 @@ hook.Add("Think", "Fake", function()
 			end
 		end
 
+		-- they are up already, this is only what fades out (hg.FakeUp)
+		if ply.FakeRagdoll ~= ragdoll then
+			if hg.RagdollKicks then hg.RagdollKicks.Stop(ragdoll) end
+			continue
+		end
+
 		local org = ply.organism
 		if not org then continue end
 		local wep = ply:GetActiveWeapon()
@@ -466,6 +498,8 @@ hook.Add("Think", "Fake", function()
 			//ply:SetNetVar("lastFake",0)
 			if hg.RagdollKicks then hg.RagdollKicks.Stop(ragdoll) end
 			ragdoll.lastCallTime = sysTime
+			local hips = ragdoll:GetPhysicsObjectNum(0)
+			FollowBody(ply, ragdoll, IsValid(hips) and hg.IsStumbling and hg.IsStumbling(ply) and hips:GetPos().z - 38 or nil)
 			continue
 		end
 
@@ -475,6 +509,8 @@ hook.Add("Think", "Fake", function()
 			ragdoll.fakeLegKick = nil
 			if hg.RagdollKicks then hg.RagdollKicks.Stop(ragdoll) end
 			ragdoll.lastCallTime = sysTime
+			local up = ply.GetupAnim
+			FollowBody(ply, ragdoll, IsValid(up) and up.FloorZ or nil)
 			continue
 		end
 

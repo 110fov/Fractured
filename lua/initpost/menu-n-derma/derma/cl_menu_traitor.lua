@@ -351,6 +351,7 @@ local RoleConfigs = {
             ["weapon_hg_smokenade_tpik"] = {cost = 2, name = "Smoke Grenade"},
             ["weapon_hg_beartrap"] = {cost = 5, name = "Beartrap", desc = "Deployable steel trap that clamps down on anyone who steps on it, immobilizing them."},
             ["weapon_hg_faultywiring"] = {cost = 4, price = 4500, requiredLevel = 6, name = "Faulty Wiring", desc = "Rig a metal melee weapon lying on the ground. Whoever picks it up is electrocuted, and if it kills them it stays live in their hand."},
+            ["weapon_fiberwire"] = {cost = 4, price = 5000, requiredLevel = 5, name = "Fiber Wire", desc = "Strangle somebody from behind. While they choke, press E again and again to saw through the neck."},
             ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, requiredLevel = 10, name = "Impact Grenade", desc = "Explodes on contact."},
             ["weapon_hg_throwingknife"] = {cost = 2, price = 350, name = "Throwing Knife", desc = "Silent throwable blade."},
             ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
@@ -987,7 +988,9 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local function PresetInUse(presetData)
             return presetRedActive and state.presetRef == presetData
         end
-        presetsScroll.Think = function()
+        presetsScroll.Think = function(s)
+            if (s.sigAt or 0) > RealTime() then return end -- sorting a list every frame adds up
+            s.sigAt = RealTime() + 0.1
             presetRedActive = state.presetSig ~= nil and LoadoutSig(state.loadout) == state.presetSig
         end
         presetsScroll.OnRemove = function() presetRedActive = false end
@@ -1029,12 +1032,12 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             draw.SimpleText(label or presetData.name, TRAITOR_MENU_FONT, MenuUnit(14), h / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
             if s.noCost then return end
             local lo = presetData.loadout or {}
-            local pts = GetLoadoutPoints(config, lo)
             -- a set of your own can hold things you no longer have; a ready-made one is free
             local locked = 0
             if not s.lockT or s.lockT < RealTime() then
-                s.lockT = RealTime() + 0.5
+                s.lockT = RealTime() + 1
                 s.locked = 0
+                s.pts = GetLoadoutPoints(config, lo)
                 local keep = SanitizeLoadout(config, lo, XP and XP.UnlocksReady)
                 for _, wid in ipairs(lo.weapons or {}) do
                     if not table.HasValue(keep.weapons, wid) then s.locked = s.locked + 1 end
@@ -1042,6 +1045,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                 if lo.skillset and lo.skillset ~= keep.skillset then s.locked = s.locked + 1 end
             end
             locked = s.locked
+            local pts = s.pts
             local rx = w - (s.rightPad or MenuUnit(12))
             local over = pts > (config.maxPoints or 0)
             draw.SimpleText(pts .. " points", "ZCity_Traitor_Small", rx, h / 2, over and Color(170, 100, 100) or Color(140, 140, 140), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
@@ -1153,11 +1157,15 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             local ply = LocalPlayer()
             local lvl = IsValid(ply) and ply.GetXPLevel and ply:GetXPLevel() or 1
             local bal = IsValid(ply) and ply.GetFracture and ply:GetFracture() or 0
-            local owned, total = 0, 0
-            for id, info in pairs(config.items or {}) do
-                total = total + 1
-                if IsUnlockedItem(id, info) then owned = owned + 1 end
+            if (s.countAt or 0) < RealTime() then
+                s.countAt = RealTime() + 0.5
+                s.owned, s.total = 0, 0
+                for id, info in pairs(config.items or {}) do
+                    s.total = s.total + 1
+                    if IsUnlockedItem(id, info) then s.owned = s.owned + 1 end
+                end
             end
+            local owned, total = s.owned, s.total
             local rows = {
                 { "Level", tostring(lvl) },
                 { "Money", FormatMoney(bal) },
@@ -1195,18 +1203,20 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     header.Paint = function(s, w, h)
         draw.SimpleText("What the " .. string.lower(config.title or roleId) .. " carries", TRAITOR_POINTS_FONT, 0, MenuUnit(4), Color(235, 232, 225), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
         -- counters on the right
-        local owned, total = 0, 0
-        for _, id in ipairs(config.itemOrder or {}) do
-            local info = config.items[id]
-            if info then
-                total = total + 1
-                if IsUnlockedItem(id, info) then owned = owned + 1 end
+        if (s.countAt or 0) < RealTime() then
+            s.countAt = RealTime() + 0.1
+            local owned, total = 0, 0
+            for _, id in ipairs(config.itemOrder or {}) do
+                local info = config.items[id]
+                if info then
+                    total = total + 1
+                    if IsUnlockedItem(id, info) then owned = owned + 1 end
+                end
             end
+            s.countText = string.format("%d of %d owned     %d equipped     %d of %d points", owned, total, #(state.loadout.weapons or {}),
+                GetLoadoutPoints(config, state.loadout), config.maxPoints or 0)
         end
-        local eq = #(state.loadout.weapons or {})
-        local txt = string.format("%d of %d owned     %d equipped     %d of %d points", owned, total, eq,
-            GetLoadoutPoints(config, state.loadout), config.maxPoints or 0)
-        draw.SimpleText(txt, TRAITOR_MENU_FONT, w, MenuUnit(8), Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        draw.SimpleText(s.countText, TRAITOR_MENU_FONT, w, MenuUnit(8), Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
     end
 
     local search = vgui.Create("DTextEntry", header)
@@ -1817,6 +1827,23 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
     end
 
     local SMALL = "ZCity_Traitor_Small"
+    -- status colours of the rows
+    local ST = {
+        eq = Color(250, 248, 243), own = Color(170, 166, 159), buy = Color(245, 243, 238),
+        lvl = Color(115, 113, 108), need = Color(176, 92, 88), off = Color(110, 108, 104),
+    }
+    local PTS_SOME, PTS_NONE = Color(200, 200, 200), Color(120, 120, 120)
+    -- owned, blocked by another item: asked a few times a second, not once a frame for
+    -- every row. A click rebuilds the rows, so those are never late
+    local function RowState(s, id, info)
+        if (s.stateAt or 0) > RealTime() then return s.isSel, s.isOwn, s.isOff end
+        s.stateAt = RealTime() + 0.2
+        s.statusAt = nil
+        s.isSel = table.HasValue(state.loadout.weapons, id)
+        s.isOwn = IsUnlockedItem(id, info)
+        s.isOff = s.isOwn and not s.isSel and HasWeaponConflict(config, state.loadout.weapons, id)
+        return s.isSel, s.isOwn, s.isOff
+    end
 
     -- the inside of a row: tick box, icon, name; points badge and status
     -- pill on the right. opt: indent, noIcon, prefix
@@ -1853,23 +1880,23 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local rx = w - MenuUnit(10)
         local bw, bh = MenuUnit(62), MenuUnit(24)
         local cost = tonumber(info.cost) or 0
-        draw.SimpleText(cost .. (cost == 1 and " point" or " points"), SMALL, rx, cy, cost > 0 and Color(200, 200, 200) or Color(120, 120, 120), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+        draw.SimpleText(cost .. (cost == 1 and " point" or " points"), SMALL, rx, cy, cost > 0 and PTS_SOME or PTS_NONE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
         rx = rx - bw - MenuUnit(8)
 
         -- status pill
-        local text, kind = RowStatus(id, info, isSelected, isDisabled)
-        surface.SetFont(SMALL)
-        local tw = surface.GetTextSize(text)
+        if not s.statusAt or s.statusAt < RealTime() or s.statusSel ~= isSelected or s.statusOff ~= isDisabled then
+            s.statusAt, s.statusSel, s.statusOff = RealTime() + 0.25, isSelected, isDisabled
+            s.stText, s.stKind = RowStatus(id, info, isSelected, isDisabled)
+            surface.SetFont(SMALL)
+            s.stW = surface.GetTextSize(s.stText)
+        end
+        local text, kind, tw = s.stText, s.stKind, s.stW
         local pw = tw + MenuUnit(18)
         local px, py = rx - pw, cy - bh / 2
         if kind == "eq" then
-            draw.SimpleText(text, SMALL, px + pw / 2, cy, Color(250, 248, 243), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(text, SMALL, px + pw / 2, cy, ST.eq, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         else
-            local tc = Color(170, 166, 159)
-            if kind == "buy" then tc = Color(245, 243, 238)
-            elseif kind == "lvl" then tc = Color(115, 113, 108)
-            elseif kind == "need" then tc = Color(176, 92, 88)
-            elseif kind == "off" then tc = Color(110, 108, 104) end
+            local tc = ST[kind] or ST.own
             if kind == "lvl" then
                 -- tiny padlock before the level
                 local lx, ly = px - MenuUnit(14), cy - MenuUnit(2)
@@ -2155,9 +2182,7 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
             btn:DockMargin(0, 0, 0, MenuUnit(TRAITOR_BUTTON_SPACING))
             btn:SetText("")
             btn.Paint = function(s, w, h)
-                local isSelected = table.HasValue(state.loadout.weapons, id)
-                local isUnlocked = IsUnlockedItem(id, info)
-                local isDisabled = isUnlocked and not isSelected and HasWeaponConflict(config, state.loadout.weapons, id)
+                local isSelected, isUnlocked, isDisabled = RowState(s, id, info)
                 local rnd
                 if state.loadout.random then rnd, isSelected, isDisabled = isUnlocked, false, false end
                 local fg = PaintLoadoutRow(s, w, h, isSelected, isDisabled, rnd, id)
@@ -2501,6 +2526,7 @@ function hg.OpenLoadoutMenu(opts)
     host:SetSize(ScrW(), ScrH())
     host.FromPause = opts.fromPause and true or false
     host.FracBackground = true
+    hg.Kit.CoverWorld(host)
     host.Paint = function(self, w, h)
         hg.Kit.Ground(w, h, 0.5, 0.42, 1)
         -- festive colours, when a theme is on

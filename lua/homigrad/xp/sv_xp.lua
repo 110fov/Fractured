@@ -44,6 +44,10 @@ if columns then
 	if not has.discoveries then
 		sql.Query("ALTER TABLE hg_xp ADD COLUMN discoveries INTEGER NOT NULL DEFAULT 0;")
 	end
+	-- rounds, wins per role, best round...: a JSON record (sv_xp_stats.lua)
+	if not has.stats then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN stats TEXT DEFAULT '';")
+	end
 end
 
 sql.Query([[CREATE TABLE IF NOT EXISTS hg_xp_unlocks (
@@ -117,12 +121,14 @@ local function LoadRow(ply)
 
 	if ply:IsBot() then return blankData() end
 
-	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries, stats FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
 	if row then
+		local more = (isstring(row.stats) and row.stats ~= "" and row.stats ~= "NULL") and util.JSONToTable(row.stats) or nil
 		local weapons = (isstring(row.weapons) and row.weapons ~= "" and row.weapons ~= "NULL") and util.JSONToTable(row.weapons) or nil
 		return {
 			headshots = math.max(tonumber(row.headshots) or 0, 0),
 			weapons = istable(weapons) and weapons or {},
+			more = istable(more) and more or nil,
 			discoveries = math.max(tonumber(row.discoveries) or 0, 0),
 			xp = math.max(tonumber(row.xp) or 0, 0),
 			kills = math.max(tonumber(row.kills) or 0, 0),
@@ -571,6 +577,7 @@ hook.Add("PlayerDisconnected", "hg_xp_save", function(ply)
 	local key = keyOf(ply)
 	if XP.Data[key] then
 		SaveRow(ply)
+		if XP.SaveRecord then XP.SaveRecord(ply) end
 		XP.Data[key] = nil
 	end
 
@@ -588,6 +595,7 @@ end)
 hook.Add("ShutDown", "hg_xp_shutdown", function()
 	for _, ply in player.Iterator() do
 		SaveRow(ply)
+		if XP.SaveRecord then XP.SaveRecord(ply) end
 	end
 end)
 
@@ -707,7 +715,7 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 		return
 	end
 
-	hook.Run("HG_KillCredited", killer, victim) -- emotions (sv_emotion.lua)
+	hook.Run("HG_KillCredited", killer, victim, killerRec) -- emotions (sv_emotion.lua)
 
 	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
@@ -811,6 +819,7 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 			if IsValid(atk) and atk ~= killer and atk ~= victim and rec.harm >= killerRec.harm * Config.AssistFraction then
 				XP.GiveXP(atk, Config.AssistXP)
 				XP.GiveFracture(atk, Config.FractureAssist)
+				hook.Run("HG_AssistCredited", atk, victim)
 
 				net.Start(XP.Net.Assist)
 					net.WriteString(victimName)
@@ -993,7 +1002,9 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	data.headshots = 0
 	data.weapons = {}
 	data.discoveries = 0
+	data.more = {}
 	SaveRow(target)
+	if XP.SaveRecord then XP.SaveRecord(target) end
 	XP.Sync(target)
 	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_reset", "wiped XP profile")
 	target:ChatPrint("[XP] Your XP profile was wiped by an admin")

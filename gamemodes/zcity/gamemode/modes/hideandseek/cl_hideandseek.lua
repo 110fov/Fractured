@@ -4,8 +4,8 @@ local MODE = MODE
 local ROLE_HIDER, ROLE_SEEKER, ROLE_LEAD = 0, 1, 2
 local INTRO_LEN = 7.5
 
-local meleeCvar = CreateClientConVar("hg_hns_melee", "1", true, false, "Hide and Seek: seeker melee choice (1 Buck 120, 2 Fire Axe, 3 Hatchet)", 1, 3)
-local leadMeleeCvar = CreateClientConVar("hg_hns_lead_melee", "1", true, false, "Hide and Seek: lead seeker weapon choice (1 Hammer, 2 Drill, 3 Tri-Dagger)", 1, 3)
+local meleeCvar = CreateClientConVar("hg_hns_melee", "1", true, false, "Hide and Seek: seeker melee choice (1 Buck 120, 2 Fire Axe, 3 Hatchet, 4 Machete, 5 Crowbar, 6 Bat)", 1, 8)
+local leadMeleeCvar = CreateClientConVar("hg_hns_lead_melee", "1", true, false, "Hide and Seek: lead seeker weapon choice (1 Hammer, 2 Drill, 3 Tri-Dagger, 4 Machete, 5 Katana, 6 Crowbar)", 1, 8)
 
 local role = ROLE_HIDER
 local introAt = -10000 -- never (the map clock starts near 0, so this must be far back)
@@ -27,7 +27,7 @@ local function Fonts()
 	end
 	mk("HNS_Cap", 19, 400)
 	mk("HNS_Small", 22, 400)
-	mk("HNS_ExecHint", 25, 400)
+	mk("HNS_ExecHint", 23, 400)
 	local function head(n, s)
 		surface.CreateFont(n, { font = hg.Kit and hg.Kit.HEAD or face, size = math.max(10, TU(s)), weight = 400, antialias = true, extended = true })
 	end
@@ -35,7 +35,7 @@ local function Fonts()
 	head("HNS_PopName", 34)
 	head("HNS_Big", 46)
 	head("HNS_Title", 118)
-	head("HNS_Exec", 46)
+	head("HNS_Exec", 32)
 end
 Fonts()
 hook.Add("OnScreenSizeChanged", "HNS_Fonts", Fonts)
@@ -53,7 +53,7 @@ local function MeleeCvar() return role == ROLE_LEAD and leadMeleeCvar or meleeCv
 
 local function SendMelee()
 	net.Start("hns_melee")
-		net.WriteUInt(math.Clamp(MeleeCvar():GetInt(), 1, 3), 2)
+		net.WriteUInt(math.Clamp(MeleeCvar():GetInt(), 1, #MeleeList()), 4)
 		net.WriteBool(role == ROLE_LEAD)
 	net.SendToServer()
 end
@@ -244,6 +244,10 @@ local DESC = {
 	weapon_hammer = "Fast and blunt",
 	weapon_drill = "Slow and vicious",
 	weapon_tridagger = "Fast, deep stabs",
+	weapon_hg_machete = "Wide cuts",
+	weapon_hg_crowbar = "Steady. It pries things open",
+	weapon_bat = "Long reach, knocks them over",
+	weapon_hg_katana = "Long and very sharp",
 }
 
 -- The wait before the seekers go in: the three weapons under a lamp. Point at
@@ -263,19 +267,27 @@ local function OpenWait()
 	local W, H = ScrW(), ScrH()
 	local list = MeleeList()
 	local cvar = MeleeCvar()
-	local colW = math.floor(W * 0.28)
-	local midY = H * 0.47
+	-- up to four in a row, two rows when there are more
+	local rows = #list > 4 and 2 or 1
+	local cols = math.ceil(#list / rows)
+	local colW = math.floor(W * (rows == 1 and math.min(0.28, 0.92 / cols) or 0.27))
+	local rowH = rows == 1 and H * 0.52 or H * 0.31
+	local nameFont = rows == 1 and "FracK_Head" or "FracK_Sub"
 	local picks = {}
 	local lastTick
 
 	for i, m in ipairs(list) do
-		local c = { m = m, hov = 0, sel = cvar:GetInt() == i and 1 or 0, hit = -10, cx = W / 2 + (i - (#list + 1) / 2) * colW }
+		local c = { m = m, hov = 0, sel = cvar:GetInt() == i and 1 or 0, hit = -10 }
+		local row = math.floor((i - 1) / cols)
+		local inRow = math.min(cols, #list - row * cols)
+		c.cx = W / 2 + ((i - 1) % cols + 1 - (inRow + 1) / 2) * colW
+		c.cy = rows == 1 and H * 0.47 or H * 0.315 + row * rowH
 		c.mdl = K.WeaponModel(m.class)
 		picks[i] = c
 		local b = vgui.Create("DButton", p)
 		b:SetText("")
-		b:SetSize(colW - U(20), H * 0.52)
-		b:SetPos(c.cx - colW / 2 + U(10), H * 0.27)
+		b:SetSize(colW - U(20), rowH - U(6))
+		b:SetPos(c.cx - colW / 2 + U(10), rows == 1 and H * 0.27 or c.cy - rowH * 0.46)
 		b.Paint = function() return true end
 		b.OnCursorEntered = function()
 			if cvar:GetInt() ~= i then surface.PlaySound("ui/buttonrollover.wav") end
@@ -299,10 +311,12 @@ local function OpenWait()
 		-- knocked when you click it: swings on its hook and settles
 		local swing = hit < 1.6 and math.exp(-hit * 3) * math.sin(hit * 13) or 0
 		local mw = colW * (0.84 + 0.05 * c.hov + 0.14 * c.sel)
-		local mh = H * 0.36
-		local lit = 0.14 + 0.4 * c.hov * (1 - c.sel) + 0.86 * c.sel
+		local midY = c.cy
+		local mh = rows == 1 and H * 0.36 or rowH * 0.74
+		if rows == 2 then mw = mw * 0.8 end
+		local lit = 0.42 + 0.3 * c.hov * (1 - c.sel) + 0.58 * c.sel
 
-		K.Glow(c.cx, midY, colW * 0.62, H * 0.3, 150, 34, 24, 120 * c.sel * a)
+		K.Glow(c.cx, midY, colW * 0.62, rowH * 0.58, 150, 34, 24, 120 * c.sel * a)
 		local shown = K.Model(c.mdl, c.cx - mw / 2, midY - mh / 2, mw, mh, {
 			light = lit * a,
 			yaw = math.sin(now * 0.6 + i * 1.9) * 9 + swing * 16,
@@ -314,13 +328,13 @@ local function OpenWait()
 		end
 
 		-- the name, on a stroke of red once it's yours
-		local ny = H * 0.695
-		local nw, nh = K.TextW(c.m.name, "FracK_Head"), draw.GetFontHeight("FracK_Head")
+		local ny = rows == 1 and H * 0.695 or midY + rowH * 0.34
+		local nw, nh = K.TextW(c.m.name, nameFont), draw.GetFontHeight(nameFont)
 		K.Stroke(c.cx - nw / 2 - U(34), ny - nh * 0.62, nw + U(80), nh * 1.24, K.Out(c.sel), 158, 26, 20, 255 * a)
 		local v = Lerp(math.max(c.sel, c.hov), 120, 240)
-		draw.SimpleText(c.m.name, "FracK_Head", c.cx, ny, Color(v, v, v, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(c.m.name, nameFont, c.cx, ny, Color(v, v, v, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		local dv = Lerp(math.max(c.sel, c.hov), 95, 175)
-		draw.SimpleText(DESC[c.m.class] or "", "FracK_Small", c.cx, ny + U(46), Color(dv, dv, dv, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(DESC[c.m.class] or "", "FracK_Small", c.cx, ny + (rows == 1 and U(46) or nh * 0.5 + U(14)), Color(dv, dv, dv, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
 	p.Paint = function(s, w, h)
@@ -602,16 +616,146 @@ hook.Add("Think", "HNS_IntroChat", function()
 	end
 end)
 
+-- The hiders' own: you are already in the closet. Light falls through the slats
+-- of the door, and somebody walks past outside.
+local SHADOW_FROM, SHADOW_TIME = 1.1, 3.6
+local shadow = {}
+local function DropShadow()
+	for _, k in ipairs({ "ent", "wep" }) do if IsValid(shadow[k]) then shadow[k]:Remove() end end
+	shadow = {}
+end
+local function DrawShadow(k, w, h, dt)
+	if not IsValid(shadow.ent) then
+		if shadow.tried then return end
+		shadow.tried = true
+		local mdl = LocalPlayer():GetModel()
+		for _, p in player.Iterator() do if p:GetNWBool("hns_lead") then mdl = p:GetModel() break end end
+		local ent = ClientsideModel(mdl or "models/player/group01/male_07.mdl", RENDERGROUP_OTHER)
+		if not IsValid(ent) then return end
+		ent:SetNoDraw(true)
+		ent:ResetSequence(ent:LookupSequence("walk_all"))
+		ent:SetPoseParameter("move_x", 0.75)
+		ent:SetPoseParameter("head_pitch", 8)
+		local wep = ClientsideModel("models/weapons/w_crowbar.mdl", RENDERGROUP_OTHER)
+		if IsValid(wep) then
+			wep:SetNoDraw(true)
+			wep:SetParent(ent)
+			wep:AddEffects(EF_BONEMERGE)
+		end
+		shadow.ent, shadow.wep = ent, wep
+	end
+	local ent = shadow.ent
+	ent:SetPos(Vector(0, Lerp(k, 100, -100), 0))
+	ent:SetAngles(Angle(0, -90, 0))
+	-- looks at the door for a moment as it goes by
+	ent:SetPoseParameter("head_yaw", 62 * math.sin(math.Clamp((k - 0.25) / 0.5, 0, 1) * math.pi))
+	ent:FrameAdvance(dt)
+	ent:InvalidateBoneCache()
+	ent:SetupBones()
+	cam.Start3D(Vector(112, 0, 50), Angle(0, 180, 0), 56, 0, 0, w, h, 2, 600)
+		render.SuppressEngineLighting(true)
+		render.ResetModelLighting(0, 0, 0)
+		render.SetColorModulation(0, 0, 0)
+		ent:DrawModel()
+		if IsValid(shadow.wep) then shadow.wep:DrawModel() end
+		render.SetColorModulation(1, 1, 1)
+		render.SuppressEngineLighting(false)
+	cam.End3D()
+end
+
+local function HiderIntro(e, hold)
+	local K = hg.Kit
+	local w, h = ScrW(), ScrH()
+	local cine = hold > 0
+	-- without the camera intro the black has to be gone at INTRO_LEN
+	local out = cine and INTRO_LEN - 0.3 or INTRO_LEN - K.INTRO_OPEN
+	if e >= out and not cine then
+		if hg.IntroCamera then hg.IntroCamera(INTRO_LEN - e) end
+		K.Reveal(K.IntroOpen(e, INTRO_LEN))
+		return
+	end
+	surface.SetDrawColor(0, 0, 0, 255)
+	surface.DrawRect(0, 0, w, h)
+	if e > out then return end
+	local a = math.Clamp((out - e) / 0.5, 0, 1)
+
+	local light = Smooth((e - 0.25) / 1.1) * a
+	local k = math.Clamp((e - SHADOW_FROM) / SHADOW_TIME, 0, 1)
+	if light > 0 then
+		-- the room outside
+		surface.SetDrawColor(30 * light, 37 * light, 46 * light, 255)
+		surface.DrawRect(0, 0, w, h)
+		K.Glow(w * 0.5, h * 0.36, w * 0.52, h * 0.62, 176, 192, 210, 215 * light)
+		if k > 0 and k < 1 then
+			DrawShadow(k, w, h, math.min(RealFrameTime(), 0.1))
+			local step = math.floor((e - SHADOW_FROM) / 0.56)
+			if step ~= shadow.step then
+				shadow.step = step
+				LocalPlayer():EmitSound("player/footsteps/wood" .. (step % 4 + 1) .. ".wav", 60, 88, 0.12 + 0.3 * math.sin(k * math.pi))
+			end
+		end
+		-- the door: slats, each with the light lying on its upper edge
+		local step = math.floor(h / 17)
+		local wood = math.floor(step * 0.56)
+		for i = -1, 17 do
+			local y = i * step
+			surface.SetDrawColor(9, 8, 8, 255)
+			surface.DrawRect(0, y, w, wood)
+			K.Grad("d", 0, y + wood * 0.55, w, wood * 0.45, 58, 60, 62, 120 * light)
+			surface.SetDrawColor(120, 130, 142, 60 * light)
+			surface.DrawRect(0, y + wood - 1, w, 1)
+		end
+		-- its frame
+		surface.SetDrawColor(5, 5, 5, 255)
+		surface.DrawRect(0, 0, w * 0.13, h)
+		surface.DrawRect(w * 0.87, 0, w * 0.13, h)
+		K.Grad("l", w * 0.13, 0, w * 0.17, h, 5, 5, 5, 255)
+		K.Grad("r", w * 0.7, 0, w * 0.17, h, 5, 5, 5, 255)
+	end
+	K.Grad("d", 0, h * 0.4, w, h * 0.27, 0, 0, 0, 255)
+	surface.SetDrawColor(0, 0, 0, 255)
+	surface.DrawRect(0, h * 0.67 - 1, w, h * 0.33 + 2)
+
+	-- the words, under the door
+	local mid = TEXT_ALIGN_CENTER
+	local cap = K.Out((e - 0.3) / 0.6) * a
+	K.Text("Hide and Seek", "FracK_Head", w / 2, h * 0.672, Color(150, 166, 188, 255 * cap), mid, mid, 0.6)
+	if e > 0.9 then
+		K.Text(K.Say("hns_hider_role", "You are a hider", 0, 0.9), "FracK_Title", w / 2, h * 0.745, Color(238, 235, 228, 255 * a * K.Out((e - 0.9) / 0.4)), mid, mid, 0.6)
+	end
+	local with, against = 0, 0
+	for _, p in player.Iterator() do
+		if p ~= LocalPlayer() and p:Alive() then
+			if p:Team() == 0 then against = against + 1 elseif p:Team() == 1 then with = with + 1 end
+		end
+	end
+	local gk = K.Out((e - 2) / 0.7) * a
+	draw.SimpleText("The seekers come in " .. hideTime .. " seconds. Barricade, heal, stay quiet.", "FracK_Large", w / 2, h * 0.822, Color(206, 202, 194, 255 * gk), mid, mid)
+	local nk = K.Out((e - 2.7) / 0.7) * a
+	if against > 0 then
+		local who = (with == 0 and "You hide alone" or (with == 1 and "One other hides" or with .. " others hide") .. " with you")
+			.. (against == 1 and ", one seeker is looking" or ", " .. against .. " seekers are looking")
+		draw.SimpleText(who, "FracK_Text", w / 2, h * 0.87, Color(140, 150, 166, 255 * nk), mid, mid)
+	end
+	K.Grain(0, 0, w, h, 4 * a)
+end
+hook.Add("Think", "HNS_IntroShadow", function()
+	if IsValid(shadow.ent) and not IntroTime() then DropShadow() end
+	if shadow.tried and not IntroTime() then shadow = {} end
+end)
+
 local function DrawIntro()
 	local e, hold = IntroTime()
 	if not e then return end
-	local name, goal, col
+	if not IsSeeker() then
+		local ok, err = pcall(HiderIntro, e, hold)
+		if not ok and not shadow.err then shadow.err = true ErrorNoHalt("[hideandseek] hider intro: " .. tostring(err) .. "\n") end
+		return
+	end	local name, goal, col
 	if role == ROLE_LEAD then
 		name, goal, col = "Lead Seeker", "Kill them all.", Color(176, 26, 22)
-	elseif role == ROLE_SEEKER then
-		name, goal, col = "Seeker", "Find every one of them.", Color(176, 26, 22)
 	else
-		name, goal, col = "Hider", "The seekers arrive in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(48, 98, 176)
+		name, goal, col = "Seeker", "Find every one of them.", Color(176, 26, 22)
 	end
 	hg.Kit.Intro(e, {
 		len = INTRO_LEN,
@@ -619,14 +763,8 @@ local function DrawIntro()
 		role = name,
 		col = col,
 		goal = goal,
-		-- seekers go on to pick a weapon, hiders wait in the dark for the camera
-		-- intro; without either the black tears open
-		keep = IsSeeker() or hold > 0,
+		keep = true, -- they go on to pick a weapon
 	})
-	if e > INTRO_LEN and hold > 0 then
-		surface.SetDrawColor(0, 0, 0, 255 * math.Clamp((INTRO_LEN + hold - e) / 1, 0, 1))
-		surface.DrawRect(0, 0, ScrW(), ScrH())
-	end
 end
 -- after every HUDPaint hook, so its black covers the whole HUD (the spectator
 -- names used to be drawn over it)
@@ -720,11 +858,12 @@ end)
 local function CanExecuteWith(wep)
 	if not IsValid(wep) or not MH then return false end
 	local cls = wep:GetClass()
-	return (MH.ByWeapon and MH.ByWeapon[cls]) or (MH.KillsFor and MH.KillsFor[cls])
+	return (MH.ByWeapon and MH.ByWeapon[cls]) or (MH.KillsFor and MH.KillsFor[cls]) or (MH.NewFor and MH.NewFor[cls])
 end
 
 local EXEC_READY, EXEC_BEHIND, EXEC_WEAPON = 1, 2, 3
 local EXEC_TEXT = { "Execute", "Get behind them", "Take out your melee weapon" }
+local EXEC_KEYS = { "Alt", "E" }
 local exec = { k = 0, ready = 0 } -- what is shown, easing towards what is true
 
 -- who, and what is missing
@@ -750,58 +889,91 @@ local function ExecState(lp)
 	return victim, EXEC_READY
 end
 
--- text with a soft dark edge, readable over anything
-local function Lit(text, font, x, y, col, ax, ay)
-	local o = math.max(1, TU(2))
-	draw.SimpleText(text, font, x + o, y + o, Color(0, 0, 0, col.a * 0.75), ax, ay)
-	draw.SimpleText(text, font, x, y, col, ax, ay)
+-- how far round them you are: the open side of the ring is where you have to be,
+-- the dot is you
+local function Ring(cx, cy, r, a, victim, lp)
+	local K = hg.Kit
+	local to = lp:GetPos() - victim:GetPos()
+	local off = math.rad(math.AngleDifference(to:Angle().y, victim:EyeAngles().y)) -- 0 = right in front of them
+	for i = 0, 23 do
+		local a1, a2 = i / 24 * math.pi * 2, (i + 1) / 24 * math.pi * 2
+		local back = math.cos((a1 + a2) / 2) < -0.4
+		K.Line(cx - math.sin(a1) * r, cy - math.cos(a1) * r, cx - math.sin(a2) * r, cy - math.cos(a2) * r, TU(back and 4 or 2),
+			back and 214 or 120, back and 60 or 116, back and 52 or 110, (back and 255 or 120) * a)
+	end
+	K.Disc(cx - math.sin(off) * r, cy - math.cos(off) * r, TU(6), 240, 236, 228, 255 * a)
 end
 
+-- A scrap of dark paper hung beside them on a line: which execution it will be,
+-- and the keys. Not ready yet, the same scrap says what is missing.
 hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 	local lp = LocalPlayer()
 	local victim, state = ExecState(lp)
 	local dt = math.min(FrameTime(), 0.1)
-	exec.k = math.Approach(exec.k, victim and 1 or 0, dt / (victim and 0.16 or 0.22))
+	exec.k = math.Approach(exec.k, victim and 1 or 0, dt / (victim and 0.2 or 0.16))
 	if victim then
-		if exec.state ~= state or exec.k <= 0.02 then
-			exec.state = state
-			exec.sc = EXEC_TEXT[state]
-			exec.at = RealTime()
-		end
+		local name = lp:GetNWString("hns_exec_name", "")
+		exec.title = state == EXEC_READY and (name ~= "" and name or EXEC_TEXT[1]) or EXEC_TEXT[state]
+		exec.state = state
 		local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim) or victim
 		if not IsValid(char) then char = victim end
-		local sp = char:WorldSpaceCenter():ToScreen()
+		local b = char:LookupBone("ValveBiped.Bip01_Spine2")
+		local pos = b and char:GetBonePosition(b) or char:WorldSpaceCenter()
+		local sp = pos:ToScreen()
 		-- glides with them; a new target is jumped to
-		if exec.victim ~= victim or not exec.x then exec.x, exec.y = sp.x, sp.y end
+		if exec.victim ~= victim or not exec.x then exec.x, exec.y, exec.w = sp.x, sp.y, nil end
 		exec.victim = victim
 		local f = 1 - math.exp(-18 * dt)
 		exec.x, exec.y = Lerp(f, exec.x, sp.x), Lerp(f, exec.y, sp.y)
 	end
-	exec.ready = math.Approach(exec.ready, (victim and state == EXEC_READY) and 1 or 0, dt / 0.18)
-	if exec.k <= 0 or not exec.sc then return end
+	exec.ready = math.Approach(exec.ready, (victim and state == EXEC_READY) and 1 or 0, dt / 0.2)
+	if exec.k <= 0 or not exec.title then exec.w = nil return end
 
-	local a = Smooth(exec.k)
-	local r = Smooth(exec.ready)
-	local now = RealTime()
-	local text = exec.sc
-	local cx = math.Clamp(exec.x, TU(260), ScrW() - TU(260))
-	local cy = math.Clamp(exec.y + TU(64), TU(120), ScrH() - TU(140)) + (1 - a) * TU(12)
+	local K = hg.Kit
+	local a, r = Smooth(exec.k), Smooth(exec.ready)
+	local ready = exec.state == EXEC_READY
+	local pad = TU(22)
+	local font = ready and "HNS_Exec" or "HNS_ExecHint"
+	local ring = exec.state == EXEC_BEHIND and TU(58) or 0
+	local tw = K.TextW(exec.title, font)
+	local want = math.max(tw, ready and TU(150) or 0) + pad * 2 + ring
+	local f = 1 - math.exp(-16 * dt)
+	exec.w = exec.w and Lerp(f, exec.w, want) or want
+	local w, full = exec.w, Lerp(r, TU(66), TU(118))
+	local h = full * a
 
-	if exec.state ~= EXEC_READY then
-		-- not yet: one quiet line
-		Lit(text, "HNS_ExecHint", cx, cy, Color(214, 208, 200, 235 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- beside them, on whichever side there is room
+	local side = exec.x > ScrW() * 0.62 and -1 or 1
+	exec.side = exec.side and Lerp(1 - math.exp(-10 * dt), exec.side, side) or side
+	local cx = math.Clamp(exec.x + exec.side * (TU(110) + w / 2), w / 2 + TU(20), ScrW() - w / 2 - TU(20))
+	local cy = math.Clamp(exec.y - TU(46), TU(150), ScrH() - TU(170))
+	local x, y = cx - w / 2, cy - h / 2
+
+	-- the line to them, drawn out from their back
+	local ex, ey = cx - exec.side * w / 2, cy
+	K.Line(exec.x, exec.y, Lerp(a, exec.x, ex), Lerp(a, exec.y, ey), TU(2), Lerp(r, 170, 214), Lerp(r, 165, 54), Lerp(r, 158, 46), 200 * a)
+	K.Disc(exec.x, exec.y, TU(4), Lerp(r, 200, 226), Lerp(r, 196, 62), Lerp(r, 188, 54), 235 * a)
+
+	K.Plate(x, y, w, h, 244 * a, 5)
+	if a < 0.55 then return end
+	local ta = (a - 0.55) / 0.45
+	if not ready then
+		draw.SimpleText(K.Say("hns_exec_h", exec.title), font, x + pad + ring, cy, Color(216, 210, 201, 255 * ta), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		if ring > 0 and IsValid(exec.victim) then Ring(x + pad + TU(20), cy, TU(18), ta, exec.victim, lp) end
 		return
 	end
 
-	-- ready: the word on a stroke of red that swells a little, its keys below
-	local K = hg.Kit
-	local beat = 0.5 + 0.5 * math.sin((now - (exec.at or now)) * 5)
-	local tw = K.TextW(text, "HNS_Exec")
-	K.Glow(cx, cy, tw * 1.1, TU(80), 0, 0, 0, 170 * a)
-	local sw, sh = tw * 1.3 + TU(60), TU(58 + 4 * beat)
-	K.Stroke(cx - sw / 2 + TU(6), cy - TU(18) - sh / 2, sw, sh, r, 150 + 40 * beat, 22, 18, 255 * a)
-	Lit(text, "HNS_Exec", cx, cy - TU(18), Color(246, 240, 232, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	Lit("Alt + E", "HNS_ExecHint", cx, cy + TU(30), Color(230, 224, 216, (170 + 85 * beat) * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- the name of it, underlined in red as it becomes possible
+	draw.SimpleText(K.Say("hns_exec_t", exec.title), font, x + pad, y + h * 0.33, Color(240, 235, 227, 255 * ta), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	K.Stroke(x + pad - TU(4), y + h * 0.5, tw + TU(14), TU(8), K.Out(r), 196, 34, 28, 255 * ta)
+	local kx, ky = x + pad, y + h * 0.61
+	for i, key in ipairs(EXEC_KEYS) do
+		kx = kx + K.Key(kx, ky, key, 255 * ta, true) + TU(6)
+		if i == 1 then
+			draw.SimpleText("+", "HNS_Cap", kx, ky + TU(13), Color(180, 175, 168, 255 * ta), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			kx = kx + TU(16)
+		end
+	end
 end)
 -- ============================================================================
 -- Round end: the red "THE SEEKERS WIN" (or blue hiders) banner. It holds,
@@ -813,7 +985,8 @@ end)
 local BANNER_HOLD, BANNER_MORPH = 3.0, 1.2
 local BANNER_HANDOFF = BANNER_HOLD + BANNER_MORPH
 local TITLE_SCALE = 0.56
-local function TitleY() return TU(96) end
+local function TitleY() return TU(88) end
+local TITLE_LEFT = 110
 
 hg.HNSResult = hg.HNSResult or {}
 
@@ -847,7 +1020,12 @@ function hg.HNSDrawTitle(cx, cy, scale, alpha, winner, sweep)
 	render.PopFilterMin()
 	DisableClipping(clip)
 end
-function hg.HNSTitleLayout() return ScrW() / 2, TitleY(), TITLE_SCALE end
+-- it comes to rest top left, over the round end's timeline
+function hg.HNSTitleLayout(winner)
+	local res = hg.HNSResult or {}
+	local _, title = BannerText(winner or res.winner, res.reason)
+	return TU(TITLE_LEFT) + hg.Kit.TextW(title, "HNS_Title") * TITLE_SCALE / 2, TitleY(), TITLE_SCALE
+end
 function hg.HNSBannerText(winner)
 	local res = hg.HNSResult or {}
 	return BannerText(winner or res.winner, res.reason)
@@ -888,9 +1066,16 @@ end
 
 net.Receive("hns_end", function()
 	local winner = net.ReadUInt(2)
+	local lasted, wait = net.ReadUInt(12), net.ReadUInt(9)
 	local roster = {}
 	for i = 1, net.ReadUInt(8) do
-		roster[i] = { ply = net.ReadEntity(), seeker = net.ReadBool(), lead = net.ReadBool(), alive = net.ReadBool() }
+		local r = { ply = net.ReadEntity(), seeker = net.ReadBool(), lead = net.ReadBool(), alive = net.ReadBool() }
+		if r.seeker then
+			r.found, r.execs = net.ReadUInt(8), net.ReadUInt(8)
+		elseif net.ReadBool() then
+			r.fate = { t = net.ReadUInt(12), by = net.ReadString(), exec = net.ReadBool(), how = net.ReadString() }
+		end
+		roster[i] = r
 	end
 	CloseWait()
 	roundOver = true
@@ -908,7 +1093,7 @@ net.Receive("hns_end", function()
 	local mine
 	if winner == 0 then mine = seeker elseif winner == 1 then mine = not seeker end
 	banner = { at = CurTime(), winner = winner, mine = mine }
-	hg.HNSResult = { winner = winner, mine = mine, time = CurTime(), roster = roster, reason = reason, role = role }
+	hg.HNSResult = { winner = winner, mine = mine, time = CurTime(), roster = roster, reason = reason, role = role, lasted = lasted, wait = wait }
 	surface.PlaySound(winner == 1 and "ambient/alarms/warningbell1.wav" or "ambient/machines/thumper_hit.wav")
 
 	if winner == 1 then
@@ -982,7 +1167,8 @@ hook.Add("DrawOverlay", "HNS_EndBanner", function()
 	hg.Kit.Sheet(0, cy - bh / 2 - te, w, te, 0, 0, 0, Lerp(mk, 225, 255) * a, 4, false, te)
 	hg.Kit.Sheet(0, cy + bh / 2, w, te, 0, 0, 0, Lerp(mk, 225, 255) * a, 9, true, te)
 
-	local tx, ty, ts = w / 2, Lerp(mk, h * 0.47, TitleY()), Lerp(mk, 1, TITLE_SCALE)
+	local rx, ry = hg.HNSTitleLayout(banner.winner)
+	local tx, ty, ts = Lerp(mk, w / 2, rx), Lerp(mk, h * 0.47, ry), Lerp(mk, 1, TITLE_SCALE)
 	hg.HNSDrawTitle(tx, ty, ts, a, banner.winner, hg.Kit.Out((e - 0.25) / 0.6))
 
 	local sa = a * (1 - math.Clamp(mk * 2.5, 0, 1))
@@ -1004,12 +1190,18 @@ concommand.Add("hns_banner_test", function(_, _, args)
 	local first = true
 	for _, p in player.Iterator() do
 		if p:Team() ~= TEAM_SPECTATOR then
-			roster[#roster + 1] = { ply = p, seeker = first, lead = first, alive = winner == 0 and first or not first }
+			local n = #roster
+			local r = { ply = p, seeker = first, lead = first, alive = first or (winner == 1 and n % 2 == 0), found = 0, execs = 0 }
+			roster[n + 1] = r
+			if not r.alive then
+				r.fate = { t = math.min(62 + n * 27, 290), by = roster[1].ply:Nick(), exec = n % 3 == 1, how = n % 3 == 1 and "Torn throat" or "" }
+				roster[1].found, roster[1].execs = roster[1].found + 1, roster[1].execs + (r.fate.exec and 1 or 0)
+			end
 			first = false
 		end
 	end
 	banner = { at = CurTime(), winner = winner, mine = true }
-	hg.HNSResult = { winner = winner, mine = true, time = CurTime(), roster = roster, reason = "time", role = role, test = true }
+	hg.HNSResult = { winner = winner, mine = true, time = CurTime(), roster = roster, reason = "time", role = role, test = true, lasted = 300, wait = 60 }
 end)
 
 -- hns_music_status: what the music is doing right now

@@ -151,6 +151,8 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 
 		if IsValid(victim) and victim:IsPlayer() and victim:Alive() then
 			local org = victim.organism
+			-- what comes through a guard may shove, but never floors (melee_combat/sv_melee_combat.lua)
+			local guarded = CurTime() - (victim.hgGuardedAt or -1) < 0.1
 
 			-- stagger: push them in the swing direction, heavier weapon = bigger shove
 			if not IsValid(victim.FakeRagdoll) and victim:OnGround() then
@@ -167,7 +169,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 				if headhit and blunt then
 					org.disorientation = (org.disorientation or 0) + math.Clamp(force / 12, 0.3, 4)
 
-					if hg_meleeknockdown:GetBool() and force > 32 and not IsValid(victim.FakeRagdoll) and math.random() < math.Clamp((force - 32) / 40 + 0.25, 0, 0.9) then
+					if hg_meleeknockdown:GetBool() and force > 32 and not guarded and not IsValid(victim.FakeRagdoll) and math.random() < math.Clamp((force - 32) / 40 + 0.25, 0, 0.9) then
 						timer.Simple(0, function()
 							if IsValid(victim) and victim:Alive() and hg.LightStunPlayer then
 								hg.LightStunPlayer(victim, math.Clamp(force / 25, 1, 3))
@@ -179,7 +181,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 							end
 						end)
 					end
-				elseif blunt and force > 40 and not IsValid(victim.FakeRagdoll) and hg_meleeknockdown:GetBool() and math.random() < 0.2 then
+				elseif blunt and force > 40 and not guarded and not IsValid(victim.FakeRagdoll) and hg_meleeknockdown:GetBool() and math.random() < 0.2 then
 					-- huge body blow can floor you too
 					timer.Simple(0, function()
 						if IsValid(victim) and victim:Alive() and hg.LightStunPlayer then

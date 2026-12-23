@@ -228,6 +228,29 @@ local function ScreenOf(pos)
 	end
 end
 
+-- A melee weapon is swung about while you look at it: the two ends of the lines glide after
+-- it, the upper one always belongs to the title, and they never leave the screen or get
+-- under the plates. Out of sight for a moment (or put away): they stay where they were.
+local function MeleeAnchor(now, right)
+	local e = state.ends
+	if now then
+		if not e then e = {} state.ends = e end
+		local a, b = now.top, now.bottom
+		if e.swap then a, b = b, a end
+		-- (not back and forth while it lies level)
+		if a.y > b.y + U(26) then
+			e.swap = not e.swap
+			a, b = b, a
+		end
+		e.ax, e.ay, e.bx, e.by = a.x, a.y, b.x, b.y
+	end
+	if not e then return end
+	local m = U(24)
+	local ax, ay = SpringTo(e, "a", math.Clamp(e.ax, m, right), math.Clamp(e.ay, m, ScrH() - m), 3)
+	local bx, by = SpringTo(e, "b", math.Clamp(e.bx, m, right), math.Clamp(e.by, m, ScrH() - m), 3)
+	return { x = (ax + bx) * 0.5, y = (ay + by) * 0.5, top = { x = ax, y = ay }, bottom = { x = bx, y = by } }
+end
+
 local function PackAnchor(scr, topScr, bottomScr)
 	return {
 		x = scr.x,
@@ -251,7 +274,11 @@ local function WeaponAnchor(wep)
 	-- a melee weapon: one line from its head, one from just above the hand
 	if wep.ismelee2 and hg.MeleeInspect and hg.MeleeInspect.Middle(wep, 0) then
 		local mid = MeleePoint(wep, 0.5) or ScreenOf(hg.MeleeInspect.Middle(wep, 0))
-		if mid then return PackAnchor(mid, MeleePoint(wep, 0.78) or mid, MeleePoint(wep, 0.22) or mid) end
+		local seen = mid and PackAnchor(mid, MeleePoint(wep, 0.78) or mid, MeleePoint(wep, 0.22) or mid) or nil
+		local held = MeleeAnchor(seen, ScrW() * 0.68 - U(70))
+		if held then return held end
+	elseif wep.ismelee2 and state.ends then
+		return MeleeAnchor(nil, ScrW() * 0.68 - U(70))
 	end
 	local wm = wep.GetWM and wep:GetWM()
 	if IsValid(wm) then
@@ -369,6 +396,7 @@ local function ResetInspect()
 	state.earlyFadeStart = nil
 	state.boxAnchor = nil
 	state.springs = nil
+	state.ends = nil
 	state.attSprings = nil
 end
 
@@ -384,6 +412,7 @@ local function GetInspectState(wep, now)
 		state.earlyFadeStart = nil
 		state.boxAnchor = nil
 		state.springs = nil
+		state.ends = nil
 		state.attSprings = nil
 		state.nameStr = Upper(T(WeaponName(wep)))
 		state.nameSc = hg.FracScramble and hg.FracScramble(state.nameStr) or nil

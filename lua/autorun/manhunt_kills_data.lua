@@ -2,10 +2,10 @@ MH = MH or {}
 MH.MODEL = "models/fuzyaker/manhunt/kills_anim.mdl"
 
 MH.Kills = {
-	["Bat_Sneak_Attack2"] = { hit = 1.40, len = 2.93, blow = 0.53, blows = {0.53, 1.17}, parts = {"Head1", "Head1"}, cloth = {{0.23, 0.47}, {0.83, 1.17}, {1.33, 2.83}} },
+	["Bat_Sneak_Attack2"] = { hit = 1.40, len = 2.93, blow = 0.53, blows = {0.53, 1.27}, parts = {"Head1", "Head1"}, cloth = {{0.23, 0.47}, {0.83, 1.17}, {1.33, 2.83}} },
 	["Bat_Sneak_Attack3"] = { hit = 2.73, len = 3.73, blow = 0.50, blows = {0.50, 2.47}, parts = {"Head1", "Head1"}, cloth = {{0.17, 0.50}, {0.83, 1.33}, {1.50, 2.17}, {2.67, 3.33}}, events = {{ t = 2.50, k = "neck" }} },
-	["Bat_Sneak_Attack4"] = { hit = 8.20, len = 9.93, blow = 7.70, blows = {7.70}, parts = {"Head1"}, cloth = {{0.50, 5.33}, {6.00, 7.00}}, events = {{ t = 7.70, k = "gib", chance = 0.5 }} },
-	["BlackJack_Sneak_Attack2"] = { hit = 4.00, len = 5.10, blow = 0.93, blows = {0.93, 1.73, 2.77, 3.67}, parts = {"Head1", "Head1", "Head1", "Head1"}, cloth = {{0.43, 0.83}, {1.33, 1.67}, {2.33, 2.67}, {3.33, 3.67}}, events = {{ t = 3.67, k = "gib", chance = 0.15, alt = "stun" }} },
+	["Bat_Sneak_Attack4"] = { hit = 8.20, len = 9.93, blow = 7.70, blows = {7.70}, parts = {"Head1"}, cloth = {{0.50, 5.33}, {6.00, 7.00}}, events = {{ t = 7.70, k = "gib" }} },
+	["BlackJack_Sneak_Attack2"] = { hit = 4.00, len = 5.10, blow = 0.93, blows = {0.93, 1.73, 2.77, 3.67}, parts = {"Head1", "Head1", "Head1", "Head1"}, cloth = {{0.43, 0.83}, {1.33, 1.67}, {2.33, 2.67}, {3.33, 3.67}}, events = {{ t = 3.67, k = "gib", chance = 0.5, alt = "stun" }} },
 	["BlackJack_Sneak_Attack3"] = { hit = 4.63, len = 6.40, blow = 0.67, blows = {0.67}, parts = {"Head1"}, cloth = {{0.33, 0.67}, {1.83, 4.33}}, events = {{ t = 2.00, k = "choke", till = 4.50 }}, soft = true },
 	["BlackJack_Sneak_Attack4"] = { hit = 3.77, len = 4.77, blow = 0.77, blows = {0.77, 1.33}, parts = {"Head1", "Head1"}, cloth = {{0.33, 0.67}, {1.00, 1.33}, {1.67, 2.33}, {2.50, 4.00}}, events = {{ t = 3.00, k = "chest" }}, soft = true },
 	["Cleaver_Sneak_Attack2"] = { hit = 6.17, len = 7.20, blow = 0.87, blows = {0.87, 3.73, 4.83, 5.93}, parts = {"Neck1", "Neck1", "Neck1", "Neck1"}, cloth = {{0.17, 2.00}, {2.50, 3.50}, {4.33, 4.67}, {5.33, 6.33}}, events = {{ t = 6.00, k = "behead" }} },
@@ -17,7 +17,7 @@ MH.Kills = {
 	["Hammer_Sneak_Attack2"] = { hit = 2.30, len = 3.57, blow = 1.00, blows = {1.00}, parts = {"Head1"}, cloth = {{0.00, 1.00}, {1.50, 2.00}}, events = {{ t = 1.03, k = "jaw" }} },
 	["Hammer_Sneak_Attack3"] = { hit = 4.80, len = 6.43, blow = 0.67, blows = {0.67, 4.03}, parts = {"Head1", "Head1"}, cloth = {{0.00, 0.67}, {1.33, 3.67}, {4.50, 5.50}}, events = {{ t = 0.70, k = "spine", chance = 0.5 }, { t = 4.03, k = "neck", chance = 0.5 }} },
 	["Hammer_Sneak_Attack4"] = { hit = 4.03, len = 5.10, blow = 0.73, blows = {0.73, 3.17}, parts = {"Head1", "Head1"}, cloth = {{0.00, 0.67}, {1.33, 3.00}, {3.50, 4.50}}, events = {{ t = 0.73, k = "gut" }, { t = 3.17, k = "jaw" }}, soft = true },
-	["IceAxe_Sneak_Attack2"] = { hit = 2.87, len = 3.57, blow = 1.47, blows = {1.47}, parts = {"Head1"}, cloth = {{0.00, 1.33}, {2.00, 3.33}}, events = {{ t = 1.57, k = "bleed", bone = "Neck1" }, { t = 1.57, k = "stun" }} },
+	["IceAxe_Sneak_Attack2"] = { hit = 2.87, len = 3.57, blow = 1.40, blows = {1.40}, parts = {"Head1"}, cloth = {{0.00, 1.33}, {2.00, 3.33}}, events = {{ t = 1.57, k = "bleed", bone = "Neck1" }, { t = 1.57, k = "stun" }} },
 	["IceAxe_Sneak_Attack3"] = { hit = 3.23, len = 5.27, blow = 0.57, blows = {0.57, 3.00}, parts = {"Head1", "Head1"}, cloth = {{0.00, 0.50}, {1.00, 2.83}, {3.67, 4.33}}, events = {{ t = 0.60, k = "spine" }, { t = 0.60, k = "bleed", bone = "Spine2" }} },
 	["IceAxe_Sneak_Attack4"] = { hit = 3.50, len = 4.57, blow = 0.67, blows = {0.67}, parts = {"Head1"}, cloth = {{0.00, 0.50}, {1.17, 1.67}, {2.00, 2.50}, {3.00, 3.67}}, events = {{ t = 0.67, k = "spine" }, { t = 0.67, k = "tear", till = 3.13, bone = "Spine2" }} },
 	["Knife_Sneak_Attack2"] = { hit = 2.50, len = 4.23, blow = 0.60, blows = {0.60}, parts = {"Neck1"}, cloth = {{0.00, 0.67}, {1.00, 2.50}, {2.83, 3.50}} },
@@ -78,4 +78,28 @@ MH.GripClass = {
 	["weapon_sogknife"] = { pos2 = Vector(1.24, 0.5, -0.25), ang2 = Angle(90.0, 2.8, 0.0) },
 	["weapon_table_leg"] = { pos2 = Vector(-0.5, -0.75, 4.22), ang2 = Angle(-0.6, -81.1, 9.5) },
 	["weapon_tomahawk"] = { pos2 = Vector(-1.24, -0.99, -1.74), ang2 = Angle(0.0, -90.0, 90.0) },
+}
+
+-- what the execution prompt calls them
+MH.Titles = {
+	["Bat_Sneak_Attack2"] = "Two to the skull",
+	["Bat_Sneak_Attack3"] = "Broken neck",
+	["Bat_Sneak_Attack4"] = "Home run",
+	["BlackJack_Sneak_Attack2"] = "Beaten down",
+	["BlackJack_Sneak_Attack3"] = "Choked out",
+	["BlackJack_Sneak_Attack4"] = "Crushed chest",
+	["Cleaver_Sneak_Attack2"] = "Chopping block",
+	["Cleaver_Sneak_Attack3"] = "Butchered",
+	["Cleaver_Sneak_Attack4"] = "Off with it",
+	["Crowbar_Sneak_Attack2"] = "Hook and pull",
+	["Crowbar_Sneak_Attack3"] = "Torn throat",
+	["Crowbar_Sneak_Attack4"] = "Split skull",
+	["Hammer_Sneak_Attack2"] = "Broken jaw",
+	["Hammer_Sneak_Attack3"] = "Hammered down",
+	["Hammer_Sneak_Attack4"] = "Gut and jaw",
+	["IceAxe_Sneak_Attack2"] = "Through the neck",
+	["IceAxe_Sneak_Attack3"] = "Backbreaker",
+	["IceAxe_Sneak_Attack4"] = "Dragged down",
+	["Knife_Sneak_Attack2"] = "Cut throat",
+	["Knife_Sneak_Attack3"] = "Four in the back",
 }

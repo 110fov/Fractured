@@ -83,6 +83,7 @@ if SERVER then
 		local ht = wep.GetHoldType and wep:GetHoldType() or ""
 		return ONE_HANDED[ht] == true
 	end
+	hg.LeftHandFree = LeftHandFree -- sv_screen_blood.lua: wiping the face
 
 	local WIPE_CHANCE = 0.35 -- per check (every 6-12 s while bleeding): not every time
 

@@ -58,6 +58,7 @@ function hg.FracScreen(opts)
     host:SetSize(w, h)
     host.FromPause = opts.fromPause and true or false
     host.OpenTime = RealTime()
+    hg.Kit.CoverWorld(host)
 
     local UI = hg.settingsUI
     local K = hg.Kit

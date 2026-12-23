@@ -6,6 +6,7 @@ local IsValid, math_Clamp = IsValid, math.Clamp
 --\\ Smooth UnRagdoll
 	local vecSmall = Vector(0.01, 0.01, 0.01)
 	function hg.SmoothUnfake(ent, ply)
+		if hg.UnfakeBlend and hg.UnfakeBlend(ent, ply) then return end
 		if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 and IsValid(ply) then
 			for i = 0, ent:GetBoneCount() - 1 do
 				local m1 = ent:GetBoneMatrix(i)
@@ -178,6 +179,8 @@ end
 		local gunUp = inGetup and ply.GetNWBool and ply:GetNWBool("GetupAim", false)
 		-- knocked about by a hit (autorun/sh_hurt_flinch.lua)
 		if CLIENT and ply.hgJolts and hg.HurtJolt then hg.HurtJolt(ent, ply) end
+		if CLIENT and hg.WalkBody and not inGetup then hg.WalkBody(ent, ply) end
+		if CLIENT and hg.MoveBody and not inGetup then pcall(hg.MoveBody, ent, ply, wep) end
 		if (not inGetup or gunUp) and not skipArmPose then
 			hg.MainTPIKFunction(ent, ply, wep)
 			-- The wrapper in cl_fakefists also calls this; RunPostTPIK
@@ -219,6 +222,7 @@ end
 			pcall(hg.ApplyKickPose, ent, ply, wep)
 		end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
+		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.MoveArms, ent, ply, wep) end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end

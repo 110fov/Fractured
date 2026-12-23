@@ -290,7 +290,7 @@ function hg.BuildFracAppearance(scr)
 	-------------------------------------------------------------------
 	local function AccSlot(id, label, idx, places, focus)
 		return {
-			id = id, label = label, focus = focus, kind = "acc",
+			id = id, label = label, focus = focus, kind = "acc", idx = idx,
 			get = function() return tbl.AAttachments[idx] or "none" end,
 			set = function(v)
 				-- no gaps: accessories are walked with ipairs, so a hole hides later ones
@@ -316,7 +316,7 @@ function hg.BuildFracAppearance(scr)
 	end
 	local function ClothSlot(id, label, key, focus)
 		return {
-			id = id, label = label, focus = focus, kind = "list",
+			id = id, label = label, focus = focus, kind = "list", key = key,
 			get = function() return tbl.AClothes[key] or "normal" end,
 			set = function(v) tbl.AClothes[key] = v end,
 			options = function()
@@ -443,6 +443,7 @@ function hg.BuildFracAppearance(scr)
 		if Refill then Refill() end
 	end
 
+	local shown -- what the figure wears right now (further down)
 	local cam = { z = FOCUS.All.z, dist = FOCUS.All.dist }
 	function viewer:Think()
 		local f = FOCUS[state.focus] or FOCUS.All
@@ -485,8 +486,9 @@ function hg.BuildFracAppearance(scr)
 		ent:FrameAdvance(dt)
 		if ent:GetCycle() >= 0.99 then ent:SetCycle(0) end
 		ent.GetPlayerColor = OwnColor
-		if not Dress(ent, tbl) then
-			local want = ModelData(tbl)
+		self.StepFx()
+		if not Dress(ent, shown) then
+			local want = ModelData(shown)
 			if want then self:SetModel(want.mdl) end
 		end
 
@@ -545,9 +547,182 @@ function hg.BuildFracAppearance(scr)
 		return w / 2 + d:Dot(r) / z * k, h / 2 - d:Dot(u) / z * k
 	end
 
-	function viewer:PostDrawModel(ent)
-		WearAccessories(ent, tbl.AAttachments)
+	-------------------------------------------------------------------
+	-- putting things on and taking them off: `shown` is what the figure really wears.
+	-- When a part of the look changes, that part of the picture loses its signal, the
+	-- old thing breaks up in it and the new one comes back out of it
+	-------------------------------------------------------------------
+	local FX_LEN, FX_SWAP = 0.72, 0.26
+	shown = table.Copy(tbl)
+	local fx = {}
+	local function Read(look, s)
+		if s.idx then return look.AAttachments and look.AAttachments[s.idx] or "none" end
+		if s.key then return look.AClothes and look.AClothes[s.key] or "normal" end
+		if s.id == "gloves" then return look.ABodygroups and look.ABodygroups.HANDS or "None" end
+		if s.id == "facemap" then return look.AFacemap or "Default" end
+		return look.AModel
 	end
+	local function Write(look, s, v)
+		if s.idx then
+			for i = 1, s.idx - 1 do if look.AAttachments[i] == nil then look.AAttachments[i] = "none" end end
+			look.AAttachments[s.idx] = v
+		elseif s.key then look.AClothes[s.key] = v
+		elseif s.id == "gloves" then look.ABodygroups.HANDS = v
+		elseif s.id == "facemap" then look.AFacemap = v
+		else look.AModel = v end
+	end
+	local function StepFx()
+		local now = RealTime()
+		shown.AColor = tbl.AColor
+		local n = 0
+		for _, s in ipairs(slots) do
+			if s.kind ~= "colour" then
+				local want, f = Read(tbl, s), fx[s.id]
+				if want ~= (f and f.to or Read(shown, s)) then
+					if f and not f.done then
+						f.to = want -- it had not changed over yet
+					else
+						f = { from = Read(shown, s), to = want, at = now + n * 0.045, seed = math.random(1, 60) }
+						fx[s.id] = f
+						s.twang = f.at + FX_SWAP
+						n = n + 1
+					end
+				end
+				if f then
+					if not f.done and now >= f.at + FX_SWAP then
+						f.done = true
+						Write(shown, s, f.to)
+					end
+					if now > f.at + FX_LEN then fx[s.id] = nil end
+				end
+			end
+		end
+	end
+	-- how badly it is broken, 0..1
+	local function FxBad(f)
+		local t = RealTime() - f.at
+		if t <= 0 then return 0 end
+		if t < FX_SWAP then return K.Out(t / FX_SWAP) end
+		return 1 - K.InOut((t - FX_SWAP) / (FX_LEN - FX_SWAP))
+	end
+
+	-- where each part sits: bones, how far it reaches (units), and the way out of the bone
+	local PLACE = {
+		model = { { "ValveBiped.Bip01_Spine" }, 21, 40, Vector(0, 0, -3) },
+		facemap = { { "ValveBiped.Bip01_Head1" }, 7, 7, Vector(0, 0, 2.5) },
+		hat = { { "ValveBiped.Bip01_Head1" }, 9, 7, Vector(0, 0, 6) },
+		face = { { "ValveBiped.Bip01_Head1" }, 7, 5, Vector(0, 0, 3) },
+		face2 = { { "ValveBiped.Bip01_Head1" }, 7, 5, Vector(0, 0, 1.5) },
+		body = { { "ValveBiped.Bip01_Spine2" }, 13, 14, Vector(0, 0, 1) },
+		jacket = { { "ValveBiped.Bip01_L_UpperArm", "ValveBiped.Bip01_R_UpperArm" }, 17, 19, Vector(0, 0, -2) },
+		gloves = { { "ValveBiped.Bip01_L_Hand", "ValveBiped.Bip01_R_Hand" }, 6, 7, Vector(0, 0, -2) },
+		pants = { { "ValveBiped.Bip01_L_Calf", "ValveBiped.Bip01_R_Calf" }, 13, 19, Vector(0, 0, 6) },
+		boots = { { "ValveBiped.Bip01_L_Foot", "ValveBiped.Bip01_R_Foot" }, 10, 6, Vector(0, 0, 0) },
+	}
+	-- a bone in the figure's picture, and how many pixels a unit is there
+	local function BoneAt(name, up, w, h)
+		local ent = viewer.Entity
+		local b = IsValid(ent) and ent:LookupBone(name)
+		local m = b and ent:GetBoneMatrix(b)
+		if not m or not state.camPos then return end
+		local pos = m:GetTranslation() + up
+		local x, y = Project(pos, w, h)
+		if not x then return end
+		local z = (pos - state.camPos):Dot(state.camAng:Forward())
+		return x, y, (w / 2) / math.tan(math.rad(viewer:GetFOV()) / 2) / z
+	end
+
+	-- the picture behind it slips in strips, two of them drag their colours along
+	local slipMat = CreateMaterial("frac_ap_slip", "UnlitGeneric", { ["$basetexture"] = "_rt_FullFrameFB", ["$ignorez"] = 1, ["$vertexcolor"] = 1 })
+	local slipAdd = CreateMaterial("frac_ap_slip_add", "UnlitGeneric", { ["$basetexture"] = "_rt_FullFrameFB", ["$ignorez"] = 1, ["$vertexcolor"] = 1, ["$additive"] = 1 })
+	local function Slip(x, y, w, h, bad, seed)
+		x, y, w, h = math.floor(x), math.floor(y), math.floor(w), math.floor(h)
+		if w < 4 or h < 4 or bad <= 0.02 then return end
+		local sx, sy = viewer:LocalToScreen(x, y)
+		local SW, SH = ScrW(), ScrH()
+		local step = math.floor(RealTime() * 22) + seed * 7
+		local n = math.Clamp(math.floor(h / U(13)), 5, 22)
+		local top = 0
+		for i = 1, n do
+			local bottom = i == n and h or math.floor(h * (i + (K.Hash(step, i + 11) - 0.5) * 0.7) / n)
+			local sh = bottom - top
+			if sh > 0 and K.Hash(step, i) < bad * 0.85 then
+				local off = math.floor((K.Hash(step, i + 31) - 0.5) * w * 0.75 * bad)
+				local u0, v0, u1, v1 = sx / SW, (sy + top) / SH, (sx + w) / SW, (sy + bottom) / SH
+				surface.SetMaterial(slipMat)
+				local v = 255 * (1 - 0.35 * K.Hash(step, i + 91))
+				surface.SetDrawColor(v, v, v, 255)
+				surface.DrawTexturedRectUV(x + off, y + top, w, sh, u0, v0, u1, v1)
+				if i % 3 == step % 3 then
+					surface.SetMaterial(slipAdd)
+					if i % 2 == 0 then surface.SetDrawColor(170 * bad, 34 * bad, 26 * bad, 255) else surface.SetDrawColor(30 * bad, 90 * bad, 150 * bad, 255) end
+					surface.DrawTexturedRectUV(x + off + U(14) * (i % 2 == 0 and 1 or -1), y + top, w, sh, u0, v0, u1, v1)
+				end
+			end
+			top = bottom
+		end
+		draw.NoTexture()
+		K.Glitch(x, y, w, h, bad * 0.8)
+	end
+	local function DrawFx(w, h)
+		if not next(fx) then return end
+		local copied
+		for _, s in ipairs(slots) do
+			local f, p = fx[s.id], PLACE[s.id]
+			local bad = f and p and FxBad(f) or 0
+			if bad > 0.02 then
+				if not copied then copied = true render.UpdateScreenEffectTexture() end
+				local two = s.id == "gloves"
+				local mx, my, mk, c = 0, 0, 0, 0
+				for _, bone in ipairs(p[1]) do
+					local x, y, k = BoneAt(bone, p[4], w, h)
+					if x then
+						if two then Slip(x - p[2] * k, y - p[3] * k, p[2] * 2 * k, p[3] * 2 * k, bad, f.seed) end
+						mx, my, mk, c = mx + x, my + y, mk + k, c + 1
+					end
+				end
+				if c > 0 and not two then
+					mx, my, mk = mx / c, my / c, mk / c
+					Slip(mx - p[2] * mk, my - p[3] * mk, p[2] * 2 * mk, p[3] * 2 * mk, bad, f.seed)
+				end
+			end
+		end
+	end
+
+	-- a hat that is on its way in or out: only the strips that have found their place
+	local function WearFx(ent, s, f)
+		local t = RealTime() - f.at
+		local name = f.done and f.to or f.from
+		local data = name ~= "none" and hg.Accessories and hg.Accessories[name]
+		if not data or not DrawAccesories then return end
+		local there = f.done and math.Clamp((t - FX_SWAP) / (FX_LEN - FX_SWAP) * 1.25, 0, 1) or 1 - math.Clamp(t / FX_SWAP, 0, 1)
+		if there <= 0 then return end
+		local p, w, h = PLACE[s.id], viewer:GetSize()
+		local _, y, k = BoneAt(p[1][1], p[4], w, h)
+		if there >= 1 or not y then DrawAccesories(ent, ent, name, data, false, true) return end
+		local _, sy = viewer:LocalToScreen(0, 0)
+		local y0, tall, n = sy + y - p[3] * k * 1.4, p[3] * k * 2.8, 7
+		local step = math.floor(RealTime() * 18) + f.seed
+		for i = 0, n - 1 do
+			if K.Hash(step, i + 5) < there then
+				render.SetScissorRect(0, math.floor(y0 + tall * i / n), ScrW(), math.floor(y0 + tall * (i + 1) / n), true)
+				DrawAccesories(ent, ent, name, data, false, true)
+			end
+		end
+		local x0 = viewer:LocalToScreen(0, 0)
+		render.SetScissorRect(x0, sy, x0 + w, sy + h, true)
+	end
+	local worn = {}
+	function viewer:PostDrawModel(ent)
+		local list = shown.AAttachments
+		for i = 1, #worn do worn[i] = nil end
+		for i, name in ipairs(list) do worn[i] = name end
+		for _, s in ipairs(slots) do if s.idx and fx[s.id] and worn[s.idx] then worn[s.idx] = "none" end end
+		WearAccessories(ent, worn)
+		ent.PredictedAccessories = list
+		for _, s in ipairs(slots) do if s.idx and fx[s.id] then WearFx(ent, s, fx[s.id]) end end
+	end
+	viewer.StepFx = StepFx
 	-- the lamp above them and the pool it leaves on the floor
 	local basePaint = viewer.Paint
 	function viewer:Paint(w, h)
@@ -578,6 +753,7 @@ function hg.BuildFracAppearance(scr)
 		K.Glow(w / 2, h * 0.93, w * 0.14, h * 0.014, 0, 0, 0, 220)
 		DisableClipping(old)
 		basePaint(self, w, h)
+		DrawFx(w, h)
 		-- close up the legs go into the dark instead of being cut off
 		local near = math.Clamp((150 - cam.dist) / 30, 0, 1)
 		if near > 0 then
@@ -591,6 +767,82 @@ function hg.BuildFracAppearance(scr)
 	-------------------------------------------------------------------
 	local current = slots[3]
 	local rowH = math.min(math.floor((lowY - topY) / #slots), U(66))
+
+	-------------------------------------------------------------------
+	-- red string, as on a pin board: from each part in the list to where it sits on you.
+	-- It hangs behind the photographs and follows you as you turn
+	-------------------------------------------------------------------
+	local strings = vgui.Create("Panel", scr)
+	strings:SetSize(W, H)
+	strings:SetPos(0, 0)
+	strings:SetMouseInputEnabled(false)
+	-- the end nearest to the list, so it never runs across the body
+	local function Tied(s)
+		local p = PLACE[s.id]
+		local w, h = viewer:GetSize()
+		local bx, by, bk
+		for _, bone in ipairs(p[1]) do
+			local x, y, k = BoneAt(bone, p[4], w, h)
+			if x and (not bx or x < bx) then bx, by, bk = x, y, k end
+		end
+		if not bx then return end
+		local side = s.id == "hat" and 3.5 or s.id == "body" and 5 or s.id == "pants" and 2.5 or s.id == "jacket" and 1 or (s.id == "face" or s.id == "face2" or s.id == "facemap") and 3 or 0
+		local see = math.Clamp((h * 0.95 - by) / U(40), 0, 1) * math.Clamp((by + U(20)) / U(40), 0, 1) * math.Clamp(bx / U(40), 0, 1)
+		return viewer:GetX() + bx - side * bk, viewer:GetY() + by, see
+	end
+	strings.Paint = function(self, w, h)
+		local now, dt = RealTime(), math.min(RealFrameTime(), 0.1)
+		for i, s in ipairs(slots) do
+			if s.kind ~= "colour" and s.id ~= "model" then
+				local value = Read(tbl, s)
+				local bare = value == "none" or value == "None"
+				local want = not bare and now > openT + 0.45 + i * 0.07
+				local st = s.str
+				if not st then st = { k = 0, a = 0, lit = 0 } s.str = st end
+				st.k = math.Approach(st.k, want and 1 or 0, dt * (want and 1.7 or 2.8))
+				if st.k > 0 then
+					local tx, ty, see = Tied(s)
+					if tx then
+						st.x, st.y = K.To(st.x or tx, tx, 18), K.To(st.y or ty, ty, 18)
+						st.a = K.To(st.a, see, 9)
+						st.lit = K.To(st.lit, (current == s or (s.hovK or 0) > 0.4) and 1 or 0, 10)
+					end
+					if st.x and st.a > 0.01 then
+						local e = K.InOut(st.k)
+						if st.k >= 1 then st.land = st.land or now else st.land = nil end
+						local x0, y0 = listX + listW + U(7), topY + (i - 1) * rowH + rowH * 0.42
+						local dx, dy = st.x - x0, st.y - y0
+						local len = math.sqrt(dx * dx + dy * dy)
+						-- plucked when what it holds changes
+						local since = now - math.max(s.twang or 0, st.land or 0)
+						local pluck = since > 0 and since < 1.2 and math.sin(since * 38) * math.exp(-since * 5) * U(13) or 0
+						local sag = len * 0.035 * (1 + (1 - e) * 2) + pluck
+						local a = st.a * (0.5 + 0.5 * st.lit)
+						local th = Lerp(st.lit, U(1.7), U(2.7))
+						local px, py = x0, y0
+						local n = 18
+						for j = 1, n do
+							local t = j / n * e
+							local x, y = x0 + dx * t, y0 + dy * t + sag * 4 * t * (1 - t)
+							K.Line(px + U(2), py + U(4), x + U(2), y + U(4), th * 1.3, 0, 0, 0, 105 * a)
+							K.Line(px, py, x, y, th, Lerp(st.lit, 142, 190), Lerp(st.lit, 26, 34), Lerp(st.lit, 23, 29), 255 * a)
+							px, py = x, y
+						end
+						K.Disc(x0 + U(1), y0 + U(2), U(5), 0, 0, 0, 120 * a)
+						K.Disc(x0, y0, U(4.5), 168, 30, 26, 255 * a)
+						K.Disc(x0 - U(1), y0 - U(1), U(1.5), 240, 170, 160, 200 * a)
+						if st.land then
+							local r = U(5) * (1 + 1.2 * (1 - K.Out((now - st.land) / 0.25)))
+							K.Disc(st.x + U(1), st.y + U(3), r, 0, 0, 0, 130 * a)
+							K.Disc(st.x, st.y, r, 184, 34, 29, 255 * a)
+							K.Disc(st.x - r * 0.28, st.y - r * 0.3, r * 0.34, 246, 186, 176, 210 * a)
+						end
+					end
+				end
+			end
+		end
+		draw.NoTexture()
+	end
 	local function Choose(s)
 		if s == current then
 			-- once more: back to the whole of you, or closer again
@@ -614,6 +866,7 @@ function hg.BuildFracAppearance(scr)
 			if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
 			self.was = hot
 			self.k = K.To(self.k, hot and 1 or 0, 14)
+			s.hovK = self.k
 			self.on = K.To(self.on, current == s and 1 or 0, 13)
 			local k = K.Out(math.max(self.k * 0.999, self.on))
 			surface.SetAlphaMultiplier(come)

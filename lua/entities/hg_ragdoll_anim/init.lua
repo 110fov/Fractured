@@ -427,6 +427,88 @@ function ENT:AimPose(ply, pose)
 	end
 end
 
+-- turned so that it points along `to`, the short way, without twisting
+local function PointAlong(ang, to)
+	local from = ang:Forward()
+	local axis = from:Cross(to)
+	local out = Angle(ang)
+	if axis:LengthSqr() < 1e-6 then return out end
+	local by = math.deg(math.acos(math.Clamp(from:Dot(to), -1, 1)))
+	axis:Normalize()
+	out:RotateAroundAxis(axis, by)
+	return out
+end
+
+-- Something in reach of an arm: the hand comes to lie on it, as it does against a
+-- wall while stumbling, instead of going through. The arm finds its own way; it
+-- never brings the body down, that is for the head and the chest (RunsInto).
+local ARM_HULL = Vector(1.6, 1.6, 1.6)
+local HAND_LEN = 5
+local ARM_IN, ARM_OUT = 9, 5
+function ENT:ArmContact(rag, ply, pose, dt)
+	if not self.ArmFilter then self.ArmFilter = ObstacleFilter(rag, ply) end
+	local low = (self.FloorZ or 0) + 4
+	for _, arm in pairs(self.Arms) do
+		local up, fore, hand = pose[arm[1]], pose[arm[2]], pose[arm[3]]
+		if not (up and fore and hand) then continue end
+		local shoulder, elbow, wrist = up.pos, fore.pos, hand.pos
+		local tip = wrist + hand.ang:Forward() * HAND_LEN
+
+		local hit
+		if self.AimW < 0.1 then
+			for i = 1, 2 do
+				local from, to = i == 1 and shoulder or elbow, i == 1 and elbow or tip
+				local tr = util.TraceHull({ start = from, endpos = to, mins = -ARM_HULL, maxs = ARM_HULL, filter = self.ArmFilter, mask = MASK_PLAYERSOLID })
+				if tr.StartSolid then break end
+				-- the floor is what the hands push off from
+				if tr.Hit and not (tr.HitNormal.z > 0.6 and tr.HitPos.z < low) then hit = tr break end
+			end
+		end
+
+		if hit then
+			local n = hit.HitNormal
+			local L = arm.len1 + arm.len2
+			local h = math.max((shoulder - hit.HitPos):Dot(n) - 1.8, 0)
+			-- along the surface, towards where the hand was going
+			local foot = shoulder - n * h
+			local along = wrist - foot
+			along = along - n * along:Dot(n)
+			if along:LengthSqr() < 4 then along = vector_up - n * n.z end
+			along:Normalize()
+			local reach = math.Clamp(shoulder:Distance(wrist), L * 0.55, L * 0.96)
+			local goal = foot + along * math.sqrt(math.max(reach * reach - h * h, 0))
+			arm.goal = arm.goal and LerpVector(math.min(dt * 12, 1), arm.goal, goal - shoulder) or goal - shoulder
+			arm.normal = arm.normal and LerpVector(math.min(dt * 12, 1), arm.normal, n) or Vector(n)
+		end
+		arm.w = math.Approach(arm.w or 0, hit and 1 or 0, dt * (hit and ARM_IN or ARM_OUT))
+		if arm.w <= 0 or not arm.goal then arm.goal, arm.normal = nil, nil continue end
+
+		local w = Smooth(arm.w)
+		local n = arm.normal:GetNormalized()
+		local to = LerpVector(w, wrist, shoulder + arm.goal)
+		local line = to - shoulder
+		local d = math.Clamp(line:Length(), math.abs(arm.len1 - arm.len2) + 2, arm.len1 + arm.len2 - 0.3)
+		line:Normalize()
+		-- the elbow bends where it did, but away from the surface
+		local a = (arm.len1 ^ 2 - arm.len2 ^ 2 + d * d) / (2 * d)
+		local out = (elbow - shoulder) + n * (14 * w)
+		out = out - line * out:Dot(line)
+		if out:LengthSqr() < 0.01 then out = n - line * n:Dot(line) end
+		out:Normalize()
+		local bend = shoulder + line * a + out * math.sqrt(math.max(arm.len1 ^ 2 - a * a, 0))
+		wrist = shoulder + line * d
+
+		up.ang = PointAlong(up.ang, (bend - shoulder):GetNormalized())
+		fore.pos, fore.ang = bend, PointAlong(fore.ang, (wrist - bend):GetNormalized())
+		hand.pos = wrist
+		-- the fingers lie along it
+		local flat = hand.ang:Forward()
+		flat = flat - n * math.min(flat:Dot(n), 0)
+		if flat:LengthSqr() > 0.05 then hand.ang = BlendAngle(w, hand.ang, PointAlong(hand.ang, flat:GetNormalized())) end
+		self.Touching = hit and CurTime() or self.Touching
+	end
+end
+
 function ENT:GetWobbleAmount()
 	local amount = self.Wobble or 0
 
@@ -778,6 +860,7 @@ function ENT:Think()
 	self:BlendIn(pose, blend)
 
 	self:AimPose(ply, pose)
+	self:ArmContact(rag, ply, pose, dt)
 
 	local blocked, push = self:RunsInto(rag, ply, pose, blend, cycle)
 	if blocked then

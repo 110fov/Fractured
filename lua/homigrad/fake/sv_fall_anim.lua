@@ -25,7 +25,7 @@ local function Free(ply, rag)
 	if ply.ZC_Neck or org.seizureActive then return false end -- both have their own way of falling
 	if (org.stun or 0) - CurTime() > 1.5 or (org.consciousness or 1) < 0.3 then return false end
 	if hg.IsStumbling and hg.IsStumbling(ply) then return false end
-	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or rag.hgChoke or rag.fracKicking or rag.hgLegsSlick then return false end
+	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or rag.hgChoke or rag.fracKicking or rag.hgLegsSlick or rag.hgLedge or rag.hgTumble then return false end
 	if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 4) then return false end
 	return not rag:IsPlayerHolding() and rag:WaterLevel() < 1 and not ply:InVehicle()
 		and not IsValid(rag.ConsLH) and not IsValid(rag.ConsRH)

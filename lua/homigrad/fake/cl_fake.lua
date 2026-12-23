@@ -385,9 +385,10 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	view.fov = math.Clamp(hg_fov:GetFloat(),75,120) + lerpfovadd + lerpfovadd2
 	view.znear = 1
 
-	if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 then
-		local k = 1 - (ply.gettingup + 1 - CurTime())
-		local k2 = math.max(k - 0.5, 0) * 2
+	local fade = ply.hgUpFade or 1
+	if ply.gettingup and (ply.gettingup + fade - CurTime()) > 0 then
+		local k2 = math_Clamp((CurTime() - ply.gettingup) / fade, 0, 1)
+		k2 = k2 * k2 * (3 - 2 * k2)
 		//view.origin = LerpVector(k2, view.origin, oldorigin)
 		view.angles = LerpAngle(k2, view.angles, oldangles)
 	end
@@ -455,8 +456,63 @@ net.Receive("Player Ragdoll", function()
 	local ragdoll = IsValid(ragdoll) and ragdoll
 	--print(ragdoll)
 
+	if ragdoll_index == 0 and IsValid(ply) then
+		local fade = net.ReadFloat()
+		hg.KeepLastPose(ply, fade > 0 and fade or 0.8)
+	end
+
 	ply.ragdoll_index = ragdoll_index
 end)
+
+-- Getting up ends with the body handed over to the player. The last pose of the
+-- body is kept and carried along with the player, so it changes into their own
+-- pose wherever they walk. (Following the old ragdoll instead dragged the body
+-- behind, or back to where it had been.)
+function hg.KeepLastPose(ply, fade)
+	local rag = ply.FakeRagdoll
+	ply.hgUpFade, ply.hgUpBody, ply.hgUpPose = fade, rag, nil
+	if not IsValid(rag) or rag:IsDormant() then return end
+	local pose, some = {}, false
+	for i = 0, rag:GetBoneCount() - 1 do
+		local m = rag:GetBoneMatrix(i)
+		if m then pose[i] = {m:GetTranslation(), m:GetAngles()} some = true end
+	end
+	if some then ply.hgUpPose = pose end
+end
+
+local fadeMat, fadeA, fadeB = Matrix(), Matrix(), Matrix()
+local headSmall = Vector(0.01, 0.01, 0.01)
+-- true when it did the job of hg.SmoothUnfake (sh_render.lua)
+function hg.UnfakeBlend(ent, ply)
+	local pose, from = ply.hgUpPose, ply.gettingup
+	if not pose or not from or ply.hgUpBody ~= ent or ent == ply then return end
+	local fade = ply.hgUpFade or 0.8
+	-- where they stood when it began: walking on takes the kept pose along
+	if ply.hgUpFrom ~= from then
+		ply.hgUpFrom, ply.hgUpAnchor = from, ply:GetPos()
+	end
+	local moved = ply:GetPos() - ply.hgUpAnchor
+	local k = math_Clamp((CurTime() - from) / fade, 0, 1)
+	k = k * k * (3 - 2 * k)
+
+	local head = ply == lply and lply == GetViewEntity() and ent:LookupBone("ValveBiped.Bip01_Head1")
+	for i = 0, ent:GetBoneCount() - 1 do
+		local a, m2 = pose[i], ply:GetBoneMatrix(i)
+		if not a or not m2 then continue end
+		fadeA:SetAngles(a[2])
+		fadeB:SetAngles(m2:GetAngles())
+		local q1, q2 = Quaternion(), Quaternion()
+		q1:SetMatrix(fadeA)
+		q2:SetMatrix(fadeB)
+		fadeMat:Identity()
+		fadeMat:SetTranslation(LerpVector(k, a[1] + moved, m2:GetTranslation()))
+		fadeMat:SetAngles(q1:SLerp(q2, k):Angle())
+		fadeMat:SetScale(i == head and headSmall or m2:GetScale())
+		ent:SetBoneMatrix(i, fadeMat)
+		ply:SetBoneMatrix(i, fadeMat)
+	end
+	return true
+end
 
 hook.Add("NetworkEntityCreated", "HG_GiveRenderOverride", function(ragdoll)
 	if ragdoll:GetClass() == "prop_ragdoll" then

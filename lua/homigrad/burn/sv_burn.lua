@@ -268,7 +268,13 @@ timer.Simple(0, wrapAppearanceRagdoll)
 -- ply:Spawn() with the global OverrideSpawn set, which is not a real respawn.
 hook.Add("PlayerSpawn", "hg_burn_reset", function(ply)
 	if OverrideSpawn then return end
-	Burn.Clear(ply)
+	burning[ply] = nil
+	if ply:IsOnFire() then ply:Extinguish() end
+	-- the player only: Burn.Clear would clean the old body as well
+	local oldStage = Burn.StageFromHeat(ply.hgBurnHeat or 0)
+	store(ply, 0, true)
+	ply:SetNW2Float("hg_burn_last", -100000)
+	if oldStage ~= 0 then hook.Run("HG_BurnStageChanged", ply, 0, oldStage) end
 end)
 
 -- NOTE: burns are deliberately NOT cleared by "Org Clear": the defibrillator calls it on a revive,

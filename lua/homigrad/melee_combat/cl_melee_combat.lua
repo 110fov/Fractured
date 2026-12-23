@@ -213,6 +213,8 @@ local function impactFx(tier, pos, normal, blockerMat, attackerMat)
 	if blockerMat == "flesh" then return end
 
 	local intensity = INTENSITY[tier] or 1
+	-- a parry always throws sparks, whatever met
+	if tier == MC.TIER.parry and not (blockerMat == "metal" and attackerMat == "metal") then metalClash(pos, normal, 0.9, true) end
 	local big = tier >= MC.TIER.parry
 
 	if blockerMat == "metal" and attackerMat == "metal" then
@@ -294,6 +296,11 @@ net.Receive("hg_meleefx", function()
 	local blockerMat = MC.MAT_NAME[net.ReadUInt(3)] or "flesh"
 	local attackerMat = MC.MAT_NAME[net.ReadUInt(3)] or "flesh"
 	local blockerWep, attackerWep = net.ReadEntity(), net.ReadEntity()
+	local stumbles = net.ReadUInt(2)
+	local off = stumbles == 1 and blockerWep or stumbles == 2 and attackerWep or nil
+	off = IsValid(off) and off:GetOwner()
+	-- the body leans back for it (cl_item_hands.lua)
+	if IsValid(off) and off:IsPlayer() then off.fracStumble = { at = CurTime(), side = math.random(2) == 1 and 1 or -1 } end
 
 	weaponsReact(tier, blockerWep, attackerWep)
 	impactFx(tier, pos, normal, blockerMat, attackerMat)

@@ -17,6 +17,7 @@ local C = hg.Choke
 
 local cvTime = CreateConVar("hg_choke_time", "16", FCVAR_ARCHIVE + FCVAR_NOTIFY, "Seconds in a chokehold until a healthy person passes out", 4, 90)
 local cvEscape = CreateConVar("hg_choke_escape", "1", FCVAR_ARCHIVE + FCVAR_NOTIFY, "How much every E press helps to get out of a chokehold (0 = no escape)", 0, 5)
+local cvTraitor = CreateConVar("hg_choke_traitor", "0.6", FCVAR_ARCHIVE + FCVAR_NOTIFY, "What an E press is still worth when a traitor / assassin holds them (1 = no difference)", 0, 1)
 local cvBots = CreateConVar("hg_choke_bots", "1", FCVAR_ARCHIVE, "Bots struggle in a chokehold", 0, 1)
 local cvBotsOut = CreateConVar("hg_choke_bots_escape", "0", FCVAR_ARCHIVE + FCVAR_NOTIFY, "Bots can get out of a chokehold (0 = they only struggle)", 0, 1)
 
@@ -400,6 +401,7 @@ local function Press(S, now)
 	S.heat = min((S.heat or 0) + 0.2, 1)
 	S.kick = { side = S.kick and S.kick.side == "R" and "L" or "R", at = now }
 	local fair = clamp(Fitness(S.ply) / Fitness(S.by), 0.55, 1.6)
+	if S.kind == "arm" and S.by.isTraitor then fair = fair * cvTraitor:GetFloat() end -- they know how to hold somebody
 	S.meter = min(S.meter + 0.062 * cvEscape:GetFloat() * fair * (0.35 + 0.65 * (S.energy or 1)), 1)
 	if S.ply:IsBot() and not cvBotsOut:GetBool() then S.meter = min(S.meter, 0.55) end
 	if org.stamina and org.stamina.subadd ~= nil then org.stamina.subadd = org.stamina.subadd + 0.8 end

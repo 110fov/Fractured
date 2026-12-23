@@ -492,9 +492,21 @@ end
 -- past the hand on either side. All in the space of the right hand
 function MI.Measure(wep)
 	local class = wep:GetClass()
+	-- (a hammer lies the other way round in its second mode)
+	if wep.ModePoses then class = class .. wep:GetNetVar("AttackMode", 1) end
 	local m = measured[class]
 	if m ~= nil then return m or nil end
 	local hm = wep.hgDrawnHand
+	-- drawn, swung or turned over right now: that is not how it is held, and the numbers
+	-- are kept for the whole game
+	local moving = wep.hgSwapAt or not wep.cycling and (wep.animtime or 0) > CurTime()
+	if wep.hgStillAt and CurTime() - wep.hgStillAt > 4 then wep.hgStillAt = nil end
+	if moving and CurTime() - (wep.hgStillAt or CurTime()) < 1.5 then
+		wep.hgStillAt = wep.hgStillAt or CurTime()
+		wep.hgDrawnHand = nil
+		return
+	end
+	wep.hgStillAt = nil
 	if not hm then wep.hgWantMeasure = true return end -- the next time it is drawn
 	wep.hgWantMeasure, wep.hgDrawnHand = nil, nil
 	local holder = wep.worldModel
@@ -723,7 +735,7 @@ end
 
 local function Busy(wep, ply)
 	if wep.GetInAttack and wep:GetInAttack() or wep.GetBlocking and wep:GetBlocking() then return true end
-	if ply.suiciding or ply:GetNWFloat("InLegKick", 0) > CurTime() or wep.hgChargeStart then return true end
+	if ply.suiciding or ply:GetNWFloat("InLegKick", 0) > CurTime() or wep.hgCharge or wep.hgSwapAt then return true end
 	return hg.KeyDown(ply, IN_ATTACK) or hg.KeyDown(ply, IN_ATTACK2) or hg.KeyDown(ply, IN_RELOAD) or ply:IsSprinting()
 end
 
@@ -1140,6 +1152,7 @@ function hg.MeleeInspectHands(ply, ent, wpn)
 		-- measured as it is drawn: it takes a frame the very first time
 		wpn.hgMeasure = MI.Measure(wpn)
 		if not wpn.hgMeasure and wpn.hgWantMeasure and now - (wpn.hgAsked or 0) > 1 then wpn.hgAsked = now end
+		if not wpn.hgMeasure and wpn.hgStillAt then return end
 		if wpn.hgWantMeasure and now - (wpn.hgAsked or now) < 0.3 then return end
 		local kind = MI.Kind(wpn)
 		-- again before the last one is over: from wherever the hands are now

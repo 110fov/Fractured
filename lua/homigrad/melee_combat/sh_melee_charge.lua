@@ -61,7 +61,7 @@ NATIVE["models/weapons/tfa_nmrih/v_me_wrench.mdl"].from = 0.155
 -- thrusts (spears, pitchfork, ram) on NMRiH models: the charge sequences are swings, so the thrust is held
 local THRUST = {delay = 0.12, wind = 0.75, min = 0.4, hold = 0.2, hit = 0.35, slow = 1.05, dmg = 1.4, pen = 1.4, stam = 2, bleed = 1.8}
 
-local KNIFE = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.24, hit = 0.38, slow = 1.7, dmg = 1.9, pen = 1.5, stam = 1.5, slash = true}
+local KNIFE = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.24, hit = 0.38, slow = 1.7, dmg = 1.9, pen = 1.5, stam = 1.5, slash = true, eyes = 0.25}
 local FAST_KNIFE = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.18, hit = 0.32, slow = 1.3, dmg = 1.85, pen = 1.45, stam = 1.4, slash = true}
 local SHARD = {delay = 0.1, wind = 0.45, min = 0.35, hold = 0.1, hit = 0.24, slow = 1.3, dmg = 1.8, pen = 1.3, stam = 1.35}
 
@@ -297,7 +297,13 @@ local function read(wep)
 end
 
 -- another animation starts on the weapon: the wind-up is over
-function CH.AnimStarted(wep, forceSeq)
+function CH.AnimStarted(wep, forceSeq, anim)
+	-- let go: from where the arm is now, through the blow (cancelled: it only sinks back)
+	local arm = wep.hgArm
+	if arm and arm.wind and arm.wind > 0.01 then
+		arm.from, arm.at, arm.wind = arm.wind, CurTime(), nil
+		arm.hit = anim ~= "idle"
+	end
 	wep.hgChargePosed = nil
 	-- the weapon's own charged swing is playing: it has to be brought back to idle
 	wep.hgChargeEnd = isstring(forceSeq) and string.StartWith(forceSeq, "Attack_Charge_End") or nil
@@ -362,10 +368,87 @@ function CH.AnimCycle(wep, model)
 	return ease(math.min(held / prof.wind, 1)) * (holdCycles(wep, prof, kind))
 end
 
+-- What the arm of a knife does on top of its own animation: {forward, right, up, pitch, yaw,
+-- roll} drawn back, and after the blow. The body's part of it is in CH.Body.
+local ARM = {
+	-- a slash: out to the side and up behind the shoulder, right across and down
+	slash = { back = { -4.2, 3.6, 2.4, -9, -15, 17 }, past = { 4.6, -4.4, -2.8, 9, 17, -15 }, twist = 17, lean = 6 },
+	-- a stab: elbow back, low at the ribs, then the whole arm behind the point
+	stab = { back = { -5.6, 1.4, -1.6, -5, -4, 9 }, past = { 6, -1.2, 0.6, 4, 3, -6 }, twist = 14, lean = 11 },
+}
+local OVER = 0.62 -- seconds until the arm is home again after the blow
+
+local function smooth(x)
+	x = math.Clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+
+-- how far it is drawn back (1) and how far past the blow (1), now
+local function Phase(wep)
+	local arm = wep.hgArm
+	if not arm then return 0, 0 end
+	if arm.wind then return arm.wind, 0, arm end
+	local t = CurTime() - (arm.at or 0)
+	if t > OVER or t < 0 then wep.hgArm = nil return 0, 0 end
+	if not arm.hit then return arm.from * (1 - smooth(t / 0.3)), 0, arm end
+	return arm.from * (1 - smooth(t / 0.13)), arm.from * smooth((t - 0.04) / 0.15) * (1 - smooth((t - 0.2) / (OVER - 0.2))), arm
+end
+
+local function ArmPose(wep, kind, start, pos, ang)
+	local prof = kind ~= 0 and CH.GetProfile(wep)
+	if prof and prof.slash then
+		local arm = wep.hgArm
+		if not arm or not arm.wind then
+			arm = { wind = 0, base = arm and select(1, Phase(wep)) or 0 }
+			wep.hgArm = arm
+		end
+		arm.def = (kind == 2 or wep:GetNetVar("mode")) and ARM.slash or ARM.stab
+		-- (its own animation goes far up already: in your own eyes it would be out of sight)
+		arm.eyes = prof.eyes or 1
+		-- most of it quickly, the last bit slowly
+		local x = math.Clamp((CurTime() - start) / prof.wind, 0, 1)
+		arm.wind = math.max(arm.base * (1 - smooth(x * 3)), smooth(math.min(x * 1.25, 1)) * 0.88 + 0.12 * smooth(x))
+	elseif wep.hgArm and wep.hgArm.wind then
+		-- the wind-up is over and no swing was heard of: it sinks back
+		local arm = wep.hgArm
+		arm.gone = arm.gone or CurTime()
+		if CurTime() - arm.gone > 0.2 then arm.from, arm.at, arm.wind, arm.hit = arm.wind, CurTime(), nil, false end
+	end
+	if prof and wep.hgArm then wep.hgArm.gone = nil end
+
+	local back, past, arm = Phase(wep)
+	if not arm or not arm.def then return pos, ang end
+	local owner = wep:GetOwner()
+	if not IsValid(owner) then return pos, ang end
+	local b, p = arm.def.back, arm.def.past
+	if hg.InOwnEyes and hg.InOwnEyes(owner) then
+		back = back * (arm.eyes or 1)
+		-- held lower, in the corner of the eye
+		if arm.eyes < 1 then pos = pos - owner:EyeAngles():Up() * (5 * back / arm.eyes) end
+	end
+	local eye = owner:EyeAngles()
+	local f, r, u = eye:Forward(), eye:Right(), eye:Up()
+	pos = pos + f * (b[1] * back + p[1] * past) + r * (b[2] * back + p[2] * past) + u * (b[3] * back + p[3] * past)
+	ang:RotateAroundAxis(r, -(b[4] * back + p[4] * past))
+	ang:RotateAroundAxis(u, b[5] * back + p[5] * past)
+	ang:RotateAroundAxis(f, b[6] * back + p[6] * past)
+	return pos, ang
+end
+
+-- the weight behind it, for hg.BodyDip (cl_item_hands.lua): lean, twist, knees
+function CH.Body(wep)
+	if not wep.hgArm then return end
+	local back, past, arm = Phase(wep)
+	if not arm or not arm.def then return end
+	local d = arm.def
+	return d.lean * (past - 0.55 * back), d.twist * (past * 0.9 - back), 1.4 * back + 1.8 * past
+end
+
 -- A slight tremble that grows while the weapon is held back.
 function CH.Pose(wep, pos, ang)
 	local kind, start = read(wep)
 	local target = 0
+	pos, ang = ArmPose(wep, kind, start, pos, ang)
 
 	if kind ~= 0 then
 		local prof = CH.GetProfile(wep)

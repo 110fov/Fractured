@@ -620,6 +620,8 @@ function SWEP:SetHandPos(noset)
 	if claws and not IsValid(self.worldModel) then return end
 	if not ply.shouldTransmit or ply.NotSeen then return end
 	ply:SetupBones()
+	if hg.WalkBody and not IsValid(ply.FakeRagdoll) then hg.WalkBody(ply, ply) end -- (cl_walk_pose.lua)
+	if hg.MoveBody and not IsValid(ply.FakeRagdoll) then pcall(hg.MoveBody, ply, ply, self) end
 
 	local ent = ply:GetNWEntity("carryent")
 	local twohands = (ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15

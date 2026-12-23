@@ -309,11 +309,11 @@ function PANEL:Paint(w, h)
     local lit = 1 - side
     if lit > 0.01 then
         K.Glow(w * 0.73, h * 0.45, w * 0.3, h * 0.7, 120, 114, 106, 60 * lit)
-        -- turned away from the list, looking back at you over the shoulder; comes in
+        -- a little turned towards the dark, looking at you; comes in
         -- like a bad signal every time the menu opens
         local you = self.You or { span = 68, z = 41, tint = WARM, look = true }
         self.You = you
-        you.light, you.yaw, you.nod = lit, 54 - self.turn * 18, self.lift * 10
+        you.light, you.yaw, you.nod = lit, 27 - self.turn * 18, self.lift * 10
         K.PersonIn(age - (self.fade0 and 0.22 or 0.1), w * 0.48 + U(40) * side, 0, w * 0.5, h, you)
         -- lost in the dark from the knees down; right across the screen, or its
         -- side shows as an edge

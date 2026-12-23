@@ -323,16 +323,19 @@ local function DriveArms(A, st, ply, ang, k, now, dt, up, front, left, pain, blo
 		hold[key] = armed and LOOSE or A.tense > 0.45 and (w.neck > 0.5 and NECK or FIST)
 			or w.neck > 0.55 and NECK or w.reach > 0.5 and SPLAY or GRASP
 	end
+	-- a fresh wound somewhere else takes one hand off the throat (sv_wound_hold.lua)
+	if hg.WoundHold then hg.WoundHold.Arms(body, ang, k, { neck = true }) end
 	Fingers(ply, hold.R, hold.L, pain)
 end
 
 ---------------------------------------------------------------------------
 -- a bullet through the neck can lock every muscle at once: the body goes stiff,
 -- arms drawn up in front of the chest, and tips over the way it stood
+-- (after: what it does on the floor then)
 ---------------------------------------------------------------------------
 local LOCKED = { gain = 12, top = 420, spin = 900, push = 6000, up = false, lift = 0.45 }
 
-function NA.Lock(st, dir, secs)
+function NA.Lock(st, dir, secs, after)
 	local A = st.anim
 	if not A then return end
 	local BD = hg.BodyDrive
@@ -343,7 +346,37 @@ function NA.Lock(st, dir, secs)
 	dir = dir and Vector(dir.x, dir.y, 0) or -front
 	if dir:LengthSqr() < 0.01 then dir = -front end
 	dir:Normalize()
-	A.lock = { at = CurTime(), hold = secs or rand(0.25, 0.6), dir = dir, front = front, legs = rand(0.6, 1) }
+	A.lock = { at = CurTime(), hold = secs or rand(0.25, 0.6), dir = dir, front = front, legs = rand(0.6, 1), after = after }
+end
+
+-- Knocked over from the side with the throat open. No two of them alike: stiff as
+-- a board onto the shoulder, or the knees go and the body turns in on itself.
+-- (the third way, reeling across, is hg_stumble.lua)
+local SIDE_ACTS = { "clutch", "kick", "roll", "clutch" }
+function NA.SideFall(st, dir, how)
+	local A = st.anim
+	if not A then return end
+	local act = SIDE_ACTS[random(#SIDE_ACTS)]
+	if how == "topple" then NA.Lock(st, dir, rand(0.06, 0.2), act) return end
+	A.nextAct = act
+	local twist = (random(2) == 1 and 1 or -1) * rand(90, 170)
+	for name, part in pairs(A.parts) do
+		local p = part.phys
+		if IsValid(p) then
+			local legs = name:find("^th") or name:find("^ca") or name:find("^ft")
+			-- the feet stay behind, the shoulders go
+			p:AddVelocity(dir * (legs and -10 or name == "pelvis" and 90 or 190) - WUP * 30)
+			if name == "spine" or name == "pelvis" then p:AddAngleVelocity(p:WorldToLocalVector(WUP * twist)) end
+		end
+	end
+end
+
+-- kicked while down: what it was doing breaks off, it curls up or rolls over
+function NA.Hurt(st, hard)
+	local A = st.anim
+	if not A or A.lock or not A.act then return end
+	A.hurt = hard and "spasm" or random(2) == 1 and "clutch" or "roll"
+	A.actUntil = math.min(A.actUntil or 0, CurTime() + 0.08)
 end
 
 local function DriveLock(A, st, ply, now, dt, low, pain)
@@ -352,7 +385,7 @@ local function DriveLock(A, st, ply, now, dt, low, pain)
 	local tip = clamp((t - L.hold) / 0.8, 0, 1) ^ 1.7
 	if t > L.hold + 1.5 or (low and low < 12 and t > 0.4) then
 		A.lock = nil
-		A.nextAct = "brace"
+		A.nextAct = L.after or "brace"
 		return
 	end
 	A.shake = A.shake + dt * 70
@@ -457,7 +490,8 @@ function NA.Awake(ply, st, rag, now, dt)
 		A.X = nil
 	end
 	if now >= A.actUntil then
-		local nextAct = Pick(A, pain, energy)
+		local nextAct = A.hurt or Pick(A, pain, energy)
+		A.hurt = nil
 		if A.act == "brace" and energy > 0.4 then nextAct = "flail" end
 		StartAct(A, now, nextAct, pain, energy)
 	end

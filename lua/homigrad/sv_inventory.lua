@@ -496,6 +496,9 @@ local VirtualItems = {
                 return
             end
 
+            -- held by the clothes: tugged at instead (sh_loot_pull.lua)
+            if hg.LootPullTug and hg.LootPullTug(body, strength) then return end
+
             local toward = IsValid(ply) and (ply:WorldSpaceCenter() - body:WorldSpaceCenter()):GetNormalized() or vector_origin
             if body:IsRagdoll() then
                 for _, name in ipairs({ "ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Pelvis" }) do
@@ -529,6 +532,7 @@ local VirtualItems = {
         local TORSO = { "ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Spine1", "ValveBiped.Bip01_Spine", "ValveBiped.Bip01_Pelvis" }
 
         local function LootRelease(ply)
+            if hg.LootPullStop then hg.LootPullStop(ply) end
             local hands = ply.fracLootHands
             ply.fracLootHands = nil
             if !IsValid(hands) then return end
@@ -544,6 +548,12 @@ local VirtualItems = {
             local body = LootBody(ent)
             if !IsValid(body) or body:IsPlayer() then return end -- a standing (cuffed) player can't be carried
             if IsValid(hands.CarryEnt) and hands.CarryEnt ~= body then return end -- already holding something else
+            -- somebody on the floor is pulled up by the chest (sh_loot_pull.lua)
+            if body:IsRagdoll() and hg.LootPullStart and hg.LootPullStart(ply, body) then
+                if hands.GetFists and hands:GetFists() then hands:SetFists(false) end
+                ply.fracLootTry = nil
+                return
+            end
             if hands.CanPickup and !hands:CanPickup(body) then return end
 
             local eye = select(1, hg.eye(ply))
@@ -724,6 +734,7 @@ local VirtualItems = {
         ent:SyncArmor()
 
         hg.LootShake(ent, ply, 1)
+        if hg.LootSpot then ply:SetNWInt("FracLootSpot", hg.LootSpot(tab, key)) end
         LootPulse(ply, 1, model)
     end)
 
@@ -851,6 +862,7 @@ local VirtualItems = {
         ent:SetNetVar("Inventory", ent.inventory)
 
         hg.LootShake(ent, ply, 0.8)
+        if hg.LootSpot then ply:SetNWInt("FracLootSpot", hg.LootSpot(tab, key)) end
         LootPulse(ply, -1, model)
     end)
 
@@ -859,6 +871,7 @@ local VirtualItems = {
         if (ply.fracLootDigCd or 0) > CurTime() and ply:GetNWBool("FracLootDig", false) == false then return end
         ply.fracLootDigCd = CurTime() + 0.1
         ply:SetNWBool("FracLootDig", net.ReadBool() and ply.fracLootEnt ~= nil)
+        ply:SetNWInt("FracLootSpot", net.ReadUInt(4))
     end)
 
     net.Receive("frac_loot_close", function(len, ply)

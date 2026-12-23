@@ -22,12 +22,7 @@ SWEP.AutoSwitchTo = false
 SWEP.AutoSwitchFrom = false
 SWEP.DrawAmmo = false
 SWEP.DrawCrosshair = false
-SWEP.WorldModel = "models/mmod/weapons/w_bugbait.mdl"
--- The old custom bugbait content is optional. If it is not mounted, use the
--- stock HL2 poop/bugbait model instead of showing an ERROR prop in the hand.
-if not file.Exists(SWEP.WorldModel, "GAME") then
-	SWEP.WorldModel = "models/weapons/w_bugbait.mdl"
-end
+SWEP.WorldModel = "models/props_junk/rock001a.mdl" -- a lump, painted brown
 SWEP.throwsound = "poop_throw.mp3"
 
 -- Poop is an Indian-class power. Only Indian players may carry or use the

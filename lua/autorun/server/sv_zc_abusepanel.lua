@@ -118,21 +118,76 @@ local function AimPoint(ply)
 	return tr.HitPos + tr.HitNormal * 20
 end
 
+-- The game itself resets most of these (the body system, spawning, the movement
+-- code), so what an admin set is remembered and put back by the timer below.
 local function ToggleInvisible(t)
-	local on = not t:GetNoDraw()
+	local on = not t.zcInvisible
+	t.zcInvisible = on or nil
+	t:SetNWBool("zc_invisible", on)
 	t:SetNoDraw(on)
 	t:DrawShadow(not on)
 	local wep = t:GetActiveWeapon()
 	if IsValid(wep) then wep:SetNoDraw(on) end
+	if not on and IsValid(t.FakeRagdoll) then t.FakeRagdoll:SetNoDraw(false) end
 	return on
+end
+
+local function ApplyView(t, s)
+	t:SetViewOffset(Vector(0, 0, 64 * s))
+	t:SetViewOffsetDucked(Vector(0, 0, 38 * s))
 end
 
 local function SetScale(t, s)
 	s = math.Clamp(s, 0.3, 3)
 	t:SetModelScale(s, 0.25)
-	t:SetViewOffset(Vector(0, 0, 64 * s))
-	t:SetViewOffsetDucked(Vector(0, 0, 28 * s))
+	if not IsValid(t.FakeRagdoll) then ApplyView(t, s) end
 	t.zcScale = s
+end
+
+-- The engine's god mode alone did nothing: wounds, bleeding and pain come from
+-- the body system, which has its own switch.
+local function SetGod(t, on)
+	t.zcGod = on or nil
+	t:SetNWBool("zc_god", on)
+	if on then
+		if t:Alive() then Heal(t) end
+		t:GodEnable()
+	else
+		t:GodDisable()
+	end
+	if t.organism then t.organism.godmode = on or nil end
+	return on
+end
+local function IsGod(t) return t.zcGod or t:HasGodMode() end
+
+local function SetSpeed(t, v)
+	t.zcSpeed = v ~= 1 and v or nil
+	t:SetLaggedMovementValue(v)
+end
+
+local function SetGrav(t, v)
+	t.zcGravity = v ~= 1 and v or nil
+	t:SetGravity(v)
+end
+
+-- a multiplier on the game's jump: the movement code sets the jump power itself
+-- every tick, the Move hook below comes after it
+local function SetJump(t, power)
+	t:SetNWFloat("zc_jumpmul", power / (DEFAULT_JUMP_POWER or 200))
+end
+
+local function ResetPlayer(t)
+	SetSpeed(t, 1)
+	SetGrav(t, 1)
+	SetJump(t, DEFAULT_JUMP_POWER or 200)
+	SetScale(t, 1)
+	t.zcScale = nil
+	if t.zcInvisible then ToggleInvisible(t) end
+	if IsGod(t) then SetGod(t, false) end
+	t.zcInfAmmo, t.zcNoFall = nil, nil
+	t:SetNWBool("zc_infammo", false)
+	t:SetNWBool("zc_nofall", false)
+	t:Freeze(false)
 end
 
 local function RefillAmmo(t)
@@ -163,8 +218,7 @@ end
 -- actions on the admin themselves
 local SELF = {
 	god = function(ply)
-		if ply:HasGodMode() then ply:GodDisable() else ply:GodEnable() end
-		return ply:HasGodMode() and "enabled god mode" or "disabled god mode"
+		return SetGod(ply, not IsGod(ply)) and "enabled god mode" or "disabled god mode"
 	end,
 	noclip = function(ply)
 		UnFake(ply)
@@ -173,12 +227,7 @@ local SELF = {
 		return on and "enabled noclip" or "disabled noclip"
 	end,
 	invisible = function(ply)
-		local on = not ply:GetNoDraw()
-		ply:SetNoDraw(on)
-		ply:DrawShadow(not on)
-		local wep = ply:GetActiveWeapon()
-		if IsValid(wep) then wep:SetNoDraw(on) end
-		return on and "went invisible" or "became visible"
+		return ToggleInvisible(ply) and "went invisible" or "became visible"
 	end,
 	heal = function(ply)
 		Heal(ply)
@@ -186,7 +235,7 @@ local SELF = {
 	end,
 	speed = function(ply, arg)
 		local mul = math.Clamp(tonumber(arg) or 1, 0.25, 5)
-		ply:SetLaggedMovementValue(mul)
+		SetSpeed(ply, mul)
 		return "set their speed to x" .. math.Round(mul, 2)
 	end,
 	give = function(ply, arg)
@@ -210,12 +259,12 @@ local SELF = {
 	end,
 	gravity = function(ply, arg)
 		local g = math.Clamp(tonumber(arg) or 1, 0.1, 2)
-		ply:SetGravity(g)
+		SetGrav(ply, g)
 		return "set their gravity to x" .. math.Round(g, 2)
 	end,
 	jump = function(ply, arg)
 		local j = math.Clamp(tonumber(arg) or 200, 0, 1000)
-		ply:SetJumpPower(j)
+		SetJump(ply, j)
 		return "set their jump power to " .. math.Round(j)
 	end,
 	scale = function(ply, arg)
@@ -240,14 +289,7 @@ local SELF = {
 		return "stripped themself"
 	end,
 	reset = function(ply)
-		ply:SetLaggedMovementValue(1)
-		ply:SetGravity(1)
-		ply:SetJumpPower(200)
-		SetScale(ply, 1)
-		if ply:GetNoDraw() then ToggleInvisible(ply) end
-		ply.zcInfAmmo, ply.zcNoFall = nil, nil
-		ply:SetNWBool("zc_infammo", false)
-		ply:SetNWBool("zc_nofall", false)
+		ResetPlayer(ply)
 		return "reset their speed, gravity, jump, size and toggles"
 	end,
 }
@@ -374,8 +416,10 @@ local TARGET = {
 		return "lobotomized " .. t:Nick() .. " (" .. pct .. "%)"
 	end,
 	knockout = function(ply, t)
-		if not hg.StunPlayer then return end
+		local org = OrgOf(t)
+		if not org or not hg.StunPlayer then return end
 		pcall(hg.StunPlayer, t, 8)
+		org.unconUntil = math.max(org.unconUntil or 0, CurTime() + 12) -- really out, not only on the floor
 		return "knocked out " .. t:Nick()
 	end,
 	fixbody = function(ply, t)
@@ -444,8 +488,31 @@ local TARGET = {
 		return "refilled " .. t:Nick() .. "'s ammo"
 	end,
 	god = function(ply, t)
-		if t:HasGodMode() then t:GodDisable() else t:GodEnable() end
-		return (t:HasGodMode() and "gave god mode to " or "took god mode from ") .. t:Nick()
+		return (SetGod(t, not IsGod(t)) and "gave god mode to " or "took god mode from ") .. t:Nick()
+	end,
+	infammo = function(ply, t)
+		t.zcInfAmmo = not t.zcInfAmmo
+		t:SetNWBool("zc_infammo", t.zcInfAmmo)
+		return (t.zcInfAmmo and "gave infinite ammo to " or "took infinite ammo from ") .. t:Nick()
+	end,
+	speed = function(ply, t, arg)
+		local v = math.Clamp(tonumber(arg) or 1, 0.25, 5)
+		SetSpeed(t, v)
+		return "set " .. t:Nick() .. "'s speed to x" .. math.Round(v, 2)
+	end,
+	jump = function(ply, t, arg)
+		local v = math.Clamp(tonumber(arg) or 200, 0, 1000)
+		SetJump(t, v)
+		return "set " .. t:Nick() .. "'s jump power to " .. math.Round(v)
+	end,
+	gravity = function(ply, t, arg)
+		local v = math.Clamp(tonumber(arg) or 1, 0.1, 2)
+		SetGrav(t, v)
+		return "set " .. t:Nick() .. "'s gravity to x" .. math.Round(v, 2)
+	end,
+	reset = function(ply, t)
+		ResetPlayer(t)
+		return "reset " .. t:Nick() .. "'s speed, gravity, jump, size and toggles"
 	end,
 	invisible = function(ply, t)
 		return (ToggleInvisible(t) and "made " .. t:Nick() .. " invisible" or "made " .. t:Nick() .. " visible")
@@ -460,10 +527,12 @@ local TARGET = {
 	end,
 	mute = function(ply, t)
 		t.zcAbuseMuted = not t.zcAbuseMuted
+		t:SetNWBool("zc_muted", t.zcAbuseMuted)
 		return (t.zcAbuseMuted and "muted " or "unmuted ") .. t:Nick()
 	end,
 	gag = function(ply, t)
 		t.zcAbuseGagged = not t.zcAbuseGagged
+		t:SetNWBool("zc_gagged", t.zcAbuseGagged)
 		return (t.zcAbuseGagged and "gagged " or "ungagged ") .. t:Nick()
 	end,
 	-- arg = reason (from the kick dialog)
@@ -574,6 +643,8 @@ local TARGET = {
 		if not org then return end
 		org.disorientation = 0
 		org.consciousness = 1
+		org.unconUntil = 0
+		org.stun, org.lightstun = 0, 0
 		org.shock = 0
 		org.painadd = 0
 		UnFake(t)
@@ -693,7 +764,11 @@ local ROUND = {
 		return "killed everyone"
 	end,
 	unmuteall = function(ply)
-		for _, t in player.Iterator() do t.zcAbuseMuted, t.zcAbuseGagged = nil, nil end
+		for _, t in player.Iterator() do
+			t.zcAbuseMuted, t.zcAbuseGagged = nil, nil
+			t:SetNWBool("zc_muted", false)
+			t:SetNWBool("zc_gagged", false)
+		end
 		return "unmuted and ungagged everyone"
 	end,
 	restartmap = function(ply)
@@ -731,6 +806,44 @@ timer.Create("zc_abuse_infammo", 0.25, 0, function()
 		end
 	end
 end)
+-- puts back what the game reset (getting up, spawning, switching weapons)
+timer.Create("zc_abuse_keep", 0.25, 0, function()
+	for _, t in player.Iterator() do
+		if not t:Alive() then continue end
+		if t.zcGod then
+			if t.organism then t.organism.godmode = true end
+			if not t:HasGodMode() then t:GodEnable() end
+		end
+		if t.zcInvisible then
+			local body = t.FakeRagdoll
+			if IsValid(body) and not body:GetNoDraw() then body:SetNoDraw(true) end
+			if not t:GetNoDraw() then t:SetNoDraw(true) t:DrawShadow(false) end
+			local wep = t:GetActiveWeapon()
+			if IsValid(wep) and not wep:GetNoDraw() then wep:SetNoDraw(true) end
+		end
+		if t.zcSpeed and t:GetLaggedMovementValue() ~= t.zcSpeed then t:SetLaggedMovementValue(t.zcSpeed) end
+		if t.zcGravity and t:GetGravity() ~= t.zcGravity then t:SetGravity(t.zcGravity) end
+		if t.zcScale and t.zcScale ~= 1 and not IsValid(t.FakeRagdoll) then
+			if t:GetModelScale() ~= t.zcScale then t:SetModelScale(t.zcScale, 0) end
+			if math.abs(t:GetViewOffset().z - 64 * t.zcScale) > 0.5 then ApplyView(t, t.zcScale) end
+		end
+	end
+end)
+
+-- jump power and soft landings; the same hook runs in cl_zc_abusepanel for prediction
+hook.Add("Move", "zc_abuse_move", function(t, mv)
+	local mul = t:GetNWFloat("zc_jumpmul", 1)
+	if mul ~= 1 then t:SetJumpPower(t:GetJumpPower() * mul) end
+	if t:GetNWBool("zc_nofall", false) and t:GetMoveType() == MOVETYPE_WALK then
+		local v = mv:GetVelocity()
+		if v.z < -260 then
+			local from = mv:GetOrigin()
+			local tr = util.TraceLine({ start = from, endpos = from + Vector(0, 0, v.z * FrameTime() * 3 - 8), filter = t, mask = MASK_PLAYERSOLID })
+			if tr.Hit then v.z = -220 mv:SetVelocity(v) end
+		end
+	end
+end)
+
 hook.Add("GetFallDamage", "zc_abuse_nofall", function(t)
 	if t.zcNoFall then return 0 end
 end)
@@ -742,6 +855,13 @@ hook.Add("PlayerCanHearPlayersVoice", "zc_abuse_mute", function(listener, talker
 end)
 hook.Add("PlayerSay", "zc_abuse_gag", function(t)
 	if t.zcAbuseGagged then return "" end
+end)
+-- the game's own chat and voice ask these; whichever of the hooks above ran first
+hook.Add("HG_PlayerSay", "zc_abuse_gag", function(t, txt)
+	if t.zcAbuseGagged and istable(txt) then txt[1] = "" return "" end
+end)
+hook.Add("HG_PlayerCanHearPlayersVoice", "zc_abuse_mute", function(listener, talker)
+	if talker.zcAbuseMuted then return false end
 end)
 
 net.Receive("zc_abuse_action", function(len, ply)

@@ -755,6 +755,11 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 			hg.NoseHands(ply, ent, wpn)
 		end
 
+		-- turning it over in the hand (melee_combat/cl_melee_swap.lua)
+		if wpn.hgSwapAt and hg.MeleeSwap then
+			hg.MeleeSwap.Hands(ply, wpn)
+		end
+
 		-- picking something up, letting something go (cl_item_hands.lua)
 		if hg.ItemHands then
 			hg.ItemHands(ply, ent, wpn)

@@ -179,6 +179,19 @@ for name, tbl in pairs(loot_boxes) do
 end
 
 local developer = GetConVar("developer")
+
+-- nails for the hammer turn up in every mode: a pool that has none of its own
+-- gives them now and then
+local NAILS, NAIL_CHANCE = "ent_ammo_nails", 0.04
+local function HasNails(tab, depth)
+	for _, entry in ipairs(tab) do
+		local what = istable(entry) and entry[2]
+		if what == NAILS then return true end
+		if istable(what) and (depth or 0) < 3 and HasNails(what, (depth or 0) + 1) then return true end
+	end
+	return false
+end
+
 function hg.GenerateLoot(ply,ent,func)
 	local curRound, rtype = CurrentRound()
 	
@@ -230,6 +243,7 @@ function hg.GenerateLoot(ply,ent,func)
 	//ply.Profession == "cook"
 	
 	local tab
+	local pool -- the whole table the item comes from
 
 	-- Fractured owns a randomised per-round pool. Resolve it straight from
 	-- the running mode instead of going through the generic Type/Types
@@ -244,6 +258,7 @@ function hg.GenerateLoot(ply,ent,func)
 		if chances then
 			local _, tier = hg.WeightedRandomSelect(chances, mul)
 			tab = tier
+			pool = chances
 		end
 	end
 
@@ -255,6 +270,7 @@ function hg.GenerateLoot(ply,ent,func)
 		local _, tabs = hg.WeightedRandomSelect(chances, mul)
 
 		tab = tabs
+		pool = chances
 		
 		if curRound.name == "pathowogen" and time < 90 then
 			tab = chances[1][2]
@@ -273,6 +289,9 @@ function hg.GenerateLoot(ply,ent,func)
 		entName = inner
 	end
 	if not isstring(entName) then return end
+
+	pool = pool or tab
+	if istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then
 		entName = "weapon_pluviska"

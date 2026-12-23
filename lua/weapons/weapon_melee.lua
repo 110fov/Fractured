@@ -488,6 +488,8 @@ end
             pullUntil = owner:GetNWFloat("HG_StuckPullUntil", 0) or 0
         end
         local pulling = pullUntil > CurTime()
+        -- being thrown: it hangs on the hand that swings it (homigrad/cl_item_hands.lua)
+        local tossing = (self.hgTossHand or 0) > CurTime()
 
         local function ApplyPullTiming(timing)
             if not pulling then
@@ -586,6 +588,10 @@ end
             
             local pos, ang = self:ModelAnim(WorldModel)
             if pos and ang then pos, ang = self:HitStopPose(pos, ang) end
+            if hg.MeleeSwap then
+                hg.MeleeSwap.Check(self, owner)
+                if pos and ang and self.hgSwapAt then pos, ang = hg.MeleeSwap.Pose(self, owner, pos, ang) end
+            end
             if pos and ang and self.hgBlockAt and hg.MeleeCombat and hg.MeleeCombat.BlockPose then
                 pos, ang = hg.MeleeCombat.BlockPose(self, pos, ang)
             end
@@ -611,7 +617,7 @@ end
 
         -- where the hands hold it. The hands are placed from this (SetHandPos): while
         -- it hangs on the hand itself they would be chasing each other
-        if inuse and not pulling and IsValid(owner) and (self.hgLook or self.hgWantMeasure) then
+        if inuse and not pulling and IsValid(owner) and (self.hgLook or self.hgWantMeasure or tossing) then
             local hold = {}
             for i = 0, WorldModel:GetBoneCount() - 1 do hold[i] = WorldModel:GetBoneMatrix(i) end
             self.hgHold = hold
@@ -623,7 +629,7 @@ end
         -- InUse true for the whole minigame, which used to freeze the weapon at
         -- the idle hold position instead of the attack follow-through.
         -- (looked over, it hangs on the hand too: cl_melee_inspect.lua)
-        if IsValid(owner) and (!inuse or pulling or self.hgLook or self.hgWantMeasure) then
+        if IsValid(owner) and (!inuse or pulling or self.hgLook or self.hgWantMeasure or tossing) then
             local bon = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             if not bon then return end
             local mat = ent:GetBoneMatrix(bon)
@@ -664,6 +670,7 @@ end
         end
 
         if not self.WorldModelExchange then
+            if self.hgSwapAt and hg.MeleeSwap then hg.MeleeSwap.TurnBones(self, WorldModel) end
             WorldModel:DrawModel()
         end
 
@@ -691,6 +698,10 @@ end
             if (IsValid(self:GetOwner()) or self.DontChangeDropped) then
                 local mat = self.worldModel:GetBoneMatrix(self.basebone or 1)
                 pos,ang = LocalToWorld(self.weaponPos,self.weaponAng,huy and mat and mat:GetTranslation() or self.worldModel:GetPos(),huy and mat and mat:GetAngles() or self.worldModel:GetAngles())
+                if hg.MeleeSwap and huy and mat and IsValid(owner) then
+                    if self.ModePoses then pos, ang = hg.MeleeSwap.HammerPose(self, mat)
+                    elseif self.hgSwapAt then pos, ang = hg.MeleeSwap.TurnModel(self, self.worldModel, pos, ang) end
+                end
             end
 
             self.worldModel2:SetModelScale(self.modelscale)
@@ -2129,6 +2140,13 @@ function SWEP:SecondaryAttack(override, forceThrow)
         windup = math.max(windup, 0.42)
         self.hgThrowForceUntil = CurTime() + windup + attackWindow + 0.5
     end
+    -- standing, the arm itself throws it, each time a little different (homigrad/sv_item_hands.lua)
+    local armThrow = forceThrow and hg.TossFrom and not IsValid(ply.FakeRagdoll) and not ply:InVehicle()
+    if CLIENT and forceThrow and hg.ItemMoves and not IsValid(ply.FakeRagdoll) and not ply:InVehicle() then armThrow = true end
+    if armThrow then
+        windup = 0.35
+        if SERVER then hg.WeaponToss(ply, self, mul) end
+    end
     local mainThrow = not forceThrow and MAIN_NATIVE_THROW[self:GetClass()] == true
     self.hgThrowWindup = (throwing and not mainThrow) and true or nil
 
@@ -2141,7 +2159,9 @@ function SWEP:SecondaryAttack(override, forceThrow)
     -- the arm is on its way forward, not yet all the way there, when the weapon leaves
     -- the hand: that is 25% into the clip
     if forceThrow and throwForceSeq then clip = windup / 0.25 end
-    self:PlayAnim("attack2", clip / mul, false, nil, false, false, throwForceSeq, swing and swing.from)
+    if not armThrow then
+        self:PlayAnim("attack2", clip / mul, false, nil, false, false, throwForceSeq, swing and swing.from)
+    end
     self.hgThrowWindup = nil
     self:SetAttackType(2)
     self:SetLastAttack(CurTime() + windup / mul)
@@ -2152,7 +2172,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
     self.lastattack = CurTime() + windup / mul
     self.attackwait = (swing and swing.wait or self.WaitTime2 or 0.5) / mul
 
-    if CLIENT and ply.AnimRestartGesture then
+    if CLIENT and ply.AnimRestartGesture and not armThrow then
         if mainThrow then
             if not self:IsLocal() then
                 ply:AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
@@ -2333,7 +2353,7 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
     -- a lagging client runs the same attack again and again until the server has seen it
     if GetPredictionPlayer and IsValid(GetPredictionPlayer()) and not IsFirstTimePredicted() then return end
     if hg.MeleeHit then hg.MeleeHit.Started(self, anim, time, not forceSeq and not fromCycle and not cycling and not reverse) end
-    if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self, forceSeq) end
+    if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self, forceSeq, anim) end
 
     local heldModel = self:ResolveWorldModel(true)
     if self:GetWM():GetModel() ~= heldModel then self:GetWM():SetModel(heldModel) end
@@ -2750,7 +2770,18 @@ function SWEP:ThrowWeapon(ply)
 	ent.WorldModelFallback = ThrowModelHasPhysics(self.WorldModel) and self.WorldModel
 		or (ThrowModelHasPhysics(self.WorldModelReal) and self.WorldModelReal or nil)
 	ent.PointFirst = not blunt
-	ent:SetPos(select(1, hg.eye(ply, 60, hg.GetCurrentCharacter(ply))) - ply:GetAimVector() * 2)
+	local eyeAt = select(1, hg.eye(ply, 60, hg.GetCurrentCharacter(ply)))
+	local aim = ply:GetAimVector()
+	-- out of the hand that threw it, and to where you look
+	local dir = aim
+	if self.fracToss and hg.TossFrom and not IsValid(ply.FakeRagdoll) then
+		local hand = hg.TossFrom(ply, self, self.fracToss)
+		local to = util.TraceLine({ start = eyeAt, endpos = eyeAt + aim * 3000, filter = { ply, self }, mask = MASK_SHOT }).HitPos
+		ent:SetPos(hand)
+		if to:DistToSqr(eyeAt) > 120 * 120 then dir = (to - hand):GetNormalized() end
+	else
+		ent:SetPos(eyeAt - aim * 2)
+	end
 
 	local throwAng = ply:EyeAngles()
 	local angOffset = self.ThrowAngOffset
@@ -2779,8 +2810,7 @@ function SWEP:ThrowWeapon(ply)
 
 	-- Resolve a point-blank throw directly. A physics object spawned inside the
 	-- target's hull otherwise stops above the body and appears to float.
-	local start = ent:GetPos()
-	local aim = ply:GetAimVector()
+	local start = eyeAt - aim * 2
 	local close = util.TraceLine({
 		start = start,
 		endpos = start + aim * 90,
@@ -2823,7 +2853,7 @@ function SWEP:ThrowWeapon(ply)
 
 	local phys = ent:GetPhysicsObject()
 	if IsValid(phys) then
-		phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed)
+		phys:SetVelocity(dir * ent.MaxSpeed)
 		if blunt then
 			local eye = ply:EyeAngles()
 			local pose = THROW_POSE[ent.wep]
@@ -2831,7 +2861,7 @@ function SWEP:ThrowWeapon(ply)
 				local a = pose(eye:Forward(), eye:Right(), eye:Up())
 				ent:SetAngles(a)
 				phys:SetAngles(a)
-				phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed + Vector(0, 0, 45))
+				phys:SetVelocity(dir * ent.MaxSpeed + Vector(0, 0, 45))
 			end
 			phys:SetAngleVelocity(phys:WorldToLocalVector(eye:Right()) * -TUMBLE)
 			-- nothing slows the turning down in the air

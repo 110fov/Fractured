@@ -41,6 +41,19 @@ SM.Moves = {
 	blaze  = { secs = {0.9, 2.0}, speed = {165, 228}, way = {0, 35},  both = true, wander = 95, weave = {45, 105}, freq = {3.5, 6}, lean = 0.13, run = 1, wild = 1, high = 5, face = true },
 	whirl  = { secs = {0.5, 1.1}, speed = {60, 105},  way = {0, 40},  both = true, spin = {190, 320}, lean = 0.10, sway = 0.16, wild = 1, high = 2, face = true },
 	beat   = { secs = {0.4, 0.8}, speed = {15, 50},   way = {0, 180}, both = true, wander = 120, sway = 0.28, bend = 0.2, sag = {2, 7}, wild = 1, wide = 3 },
+	-- kicked: bent over it, short steps one after the other, on in the direction of the
+	-- kick (along). No arms in the air
+	catch  = { secs = {0.5, 1.0}, speed = {48, 84},   way = {0, 16},  both = true, along = true, wander = 25, sag = {2, 5}, bend = 0.16, sway = 0.05, wild = 0.1 },
+	hunch  = { secs = {0.5, 1.1}, speed = {6, 26},    way = {0, 40},  both = true, along = true, wander = 40, sag = {4, 8}, bend = 0.3, sway = 0.12, wild = 0.1, wide = 1.5 },
+	totter = { secs = {0.6, 1.2}, speed = {32, 60},   way = {0, 25},  both = true, along = true, wander = 60, weave = {14, 30}, freq = {3, 5}, sag = {2, 6}, bend = 0.2, sway = 0.1, wild = 0.15 },
+	-- knocked sideways: one leg across the other
+	crossing = { secs = {0.5, 0.95}, speed = {72, 108}, way = {0, 9}, both = true, along = true, cross = true, lean = 0.13, sag = {1, 4}, bend = 0.05, wild = 0.12, high = 0.5 },
+	sidecatch = { secs = {0.45, 0.8}, speed = {34, 62}, way = {0, 14}, both = true, along = true, cross = true, sag = {4, 8}, bend = 0.12, sway = 0.1, wild = 0.2, wide = 3 },
+	-- a limb gone: bent over it, turning away from it
+	recoil = { secs = {0.4, 0.8}, speed = {34, 70},   way = {90, 170}, both = true, spin = {50, 110}, sag = {5, 10}, bend = 0.3, sway = 0.08, wild = 0.15, wide = 1 },
+	-- hit again and again: hardly standing any more
+	buckle = { secs = {0.35, 0.75}, speed = {18, 50}, way = {0, 70},  both = true, wander = 60, sag = {8, 14}, bend = 0.26, sway = 0.2, wild = 0.4, wide = 4 },
+	reeling = { secs = {0.5, 1.0}, speed = {55, 95},  way = {0, 110}, both = true, wander = 70, weave = {20, 50}, freq = {2.5, 4}, sag = {4, 9}, bend = 0.18, lean = 0.2, sway = 0.18, wild = 0.55, wide = 3 },
 	-- the blow itself carries them, they only try to get their feet under it
 	reel   = { secs = {0.25, 0.55}, carried = true, wild = 0.9, high = 1.5 },
 	-- got it: feet together, up straight
@@ -51,7 +64,10 @@ SM.Decks = {
 	blunt    = { drift = 3, circle = 3, dip = 3, hold = 2, veer = 2, weave = 2, back = 1 },
 	sharp    = { back = 3, veer = 3, hold = 2, drift = 2, lurch = 1, dip = 1 },
 	punch    = { hold = 3, dip = 3, drift = 3, circle = 2, veer = 2, back = 1 },
-	kick     = { hold = 2, veer = 3, lurch = 2, back = 2, drift = 2, dip = 1 },
+	kick     = { catch = 4, hunch = 3, totter = 3 },
+	side     = { crossing = 4, sidecatch = 3 },
+	stump    = { recoil = 4, hunch = 2 },
+	worn     = { buckle = 4, reeling = 4, dip = 1, totter = 1.5 },
 	drop     = { lurch = 4, veer = 2, back = 2, weave = 1 },
 	legs     = { limp = 5, dip = 3, veer = 2, lurch = 1, hold = 1 },
 	bullet   = { dip = 3, veer = 2, lurch = 2, hold = 2, drift = 2, back = 1 },
@@ -86,6 +102,7 @@ function SM.Set(st, name, time, yaw)
 	-- not three times to the same side
 	if M.both and st.lastSide == side and random() < 0.6 then side = -side end
 	st.lastSide = side
+	if M.along and st.push then face = st.push:Angle().y end
 	local m = {
 		name = name, def = M, at = time, till = time + Range(M.secs),
 		speed = Range(M.speed), yaw = yaw or face + Range(M.way) * side,
@@ -127,16 +144,20 @@ function SM.LookAt(st, ent, time, secs)
 	st.look = { ent = ent, from = time + rand(0.15, 0.45), till = time + (secs or rand(0.9, 1.9)) }
 end
 
--- something new hit them: the chain starts again from there
+-- something new hit them: thrown off what they were doing, and on from there
 function SM.Hit(st, kind, time)
 	if SM.Decks[kind] and not st.neck and not st.fire then st.kind = kind end
 	SM.Set(st, "reel", time)
+	-- already going: it only cuts into what they were doing
+	st.move.till = time + rand(0.14, 0.3)
 end
 
 function SM.Think(st, time, dt)
 	local m = st.move
 	if time >= m.till and not st.fall then
 		local deck = SM.Decks[st.kind]
+		if st.side and time < st.side.till - 0.3 and not st.neck and not st.fire then deck = SM.Decks.side
+		elseif st.worn > 0.3 and not st.neck and not st.fire and random() < st.worn then deck = SM.Decks.worn end
 		SM.Set(st, Pick(deck, m.name), time)
 		m = st.move
 	end
@@ -187,7 +208,7 @@ function SM.Think(st, time, dt)
 	mv.sag = mv.sag + (m.sag - mv.sag) * n
 	mv.sway = mv.sway + ((M.sway or 0.04) - mv.sway) * n
 	mv.wild = mv.wild + ((st.teeter and 1 or M.wild or 0.3) - mv.wild) * n
-	mv.wide = mv.wide + ((M.wide or 0) - mv.wide) * n
+	mv.wide = mv.wide + ((M.wide or 0) + 3.5 * st.worn - mv.wide) * n
 	mv.run = mv.run + ((M.run or 0) - mv.run) * Near(dt, 3)
 	mv.high = mv.high + ((M.high or 0) - mv.high) * n
 	mv.bend = mv.bend + ((M.bend or 0) - mv.bend) * n
@@ -253,6 +274,17 @@ SM.Falls = {
 		local deg = 84 * u ^ 1.9
 		local r = math.rad(deg)
 		return max(z0 * math.cos(r), 7), deg, z0 * 0.6 * sin(r)
+	end },
+	-- an arm gone: the knees give at once, and from there onto the shoulder that is still whole
+	stump = { secs = {0.95, 1.25}, f = function(u, z0)
+		local a, b = Smooth(u / 0.42), Smooth((u - 0.36) / 0.64)
+		return Lerp(b, Lerp(a, z0, 18), 7), 15 * a + 70 * b ^ 1.5, 3 * a + 9 * b
+	end },
+	-- a leg gone: nothing there to step on, straight over that side
+	topple = { secs = {0.65, 0.85}, f = function(u, z0)
+		local deg = 84 * u ^ 1.6
+		local r = math.rad(deg)
+		return max(z0 * math.cos(r) * (1 - 0.35 * sin(math.pi * u)), 7), deg, z0 * 0.42 * sin(r)
 	end },
 	-- one leg folds and they go down over that side
 	side = { secs = {0.85, 1.25}, f = function(u, z0)

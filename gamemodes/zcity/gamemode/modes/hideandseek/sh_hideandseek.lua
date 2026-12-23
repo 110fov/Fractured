@@ -6,8 +6,8 @@ local MODE = MODE
 	heals, hammers, nails and duct tape. Then the seekers (team 0, red formal
 	clothes, endless stamina, a quarter of the players, at least 1) spawn with the melee weapon they
 	picked in the waiting screen, a random armour mask and some medicine. One
-	of them is the lead seeker: sledgehammer in hand, the picked weapon (hammer
-	/ drill / tri-dagger) in the inventory, RGD-5 + smoke grenade, plate vest, police helmet and a
+	of them is the lead seeker: sledgehammer in hand, the picked weapon (hammer, drill,
+	tri-dagger, machete, katana or crowbar) in the inventory, RGD-5 + smoke grenade, plate vest, police helmet and a
 	ballistic mask. Seekers can execute hiders (Manhunt executions) with
 	ALT + E. Every 45 s the hiders' positions are pinged to everyone. No
 	team damage. The round ends when every hider or every seeker is dead;
@@ -26,6 +26,9 @@ MODE.HNS_MELEE = {
 	{ class = "weapon_buck200knife", name = "Buck 120" },
 	{ class = "weapon_hg_fireaxe", name = "Fire Axe" },
 	{ class = "weapon_hatchet", name = "Hatchet" },
+	{ class = "weapon_hg_machete", name = "Machete" },
+	{ class = "weapon_hg_crowbar", name = "Crowbar" },
+	{ class = "weapon_bat", name = "Bat" },
 }
 
 -- the lead seeker picks one of these (the sledgehammer is always in hand)
@@ -33,7 +36,21 @@ MODE.HNS_LEAD_MELEE = {
 	{ class = "weapon_hammer", name = "Hammer" },
 	{ class = "weapon_drill", name = "Drill" },
 	{ class = "weapon_tridagger", name = "Tri-Dagger" },
+	{ class = "weapon_hg_machete", name = "Machete" },
+	{ class = "weapon_hg_katana", name = "Katana" },
+	{ class = "weapon_hg_crowbar", name = "Crowbar" },
 }
+
+-- the lead seeker is tougher and hits harder than the others
+MODE.HNS_LEAD = {
+	speed = 1.05,  -- how fast they move
+	taken = 0.7,   -- how much of a hit gets through to them
+	dealt = 1.25,  -- melee and kicks
+	pain = 0.55,   -- how much of new pain they feel
+}
+hook.Add("HG_MovementCalc_2", "HNS_LeadSpeed", function(mul, ply)
+	if ply:GetNWBool("hns_lead", false) and MODE.HNSActive() then mul[1] = mul[1] * MODE.HNS_LEAD.speed end
+end)
 
 MODE.HNS_ROLE_HIDER, MODE.HNS_ROLE_SEEKER, MODE.HNS_ROLE_LEAD = 0, 1, 2
 MODE.HNS_PING_EVERY = 45

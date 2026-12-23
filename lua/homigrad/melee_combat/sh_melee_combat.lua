@@ -1,11 +1,12 @@
 --[[ Melee combat: timed blocks, parries, clashes and kick catching (shared part)
 
 	Block timing (time since the guard went up when the hit lands):
-	  * parry  - within ParryWindow, only with a melee weapon: no damage, the attacker is staggered,
-	             sparks (metal) or wood chips (wood) fly out
+	  * parry  - within ParryWindow, only with a melee weapon: no damage, sparks fly (and wood chips),
+	             the attacker stumbles back and can't swing for a moment
 	  * strong - within StrongWindow: stops StrongStop of the damage
-	  * weak   - held longer than that (or the guard came back up on its own): stops WeakStop,
-	             and the guard breaks for a moment
+	  * weak   - held for WeakTime or longer (or the guard came back up on its own): stops WeakStop,
+	             the guard breaks for a moment and the blocker may stumble back a step (never falls)
+	  In between the arms get tired: the share that is stopped slides from one to the other.
 	A guard only counts as freshly timed when the block button was just pressed.
 
 	Weapon size (MC.ClassSizes, or SWEP.MeleeSize) decides what a guard can hold at all:
@@ -30,9 +31,11 @@ local MC = hg.MeleeCombat
 
 -- timing / strength
 MC.ParryWindow = 0.2     -- seconds after raising the guard that count as a perfect parry (melee only)
-MC.StrongWindow = 0.65   -- seconds after raising the guard that still count as a strong block
-MC.StrongStop = 0.8      -- share of damage a strong block stops
+MC.StrongWindow = 2      -- seconds after raising the guard that still count as a strong block
+MC.WeakTime = 5          -- a guard held this long is as weak as it gets
+MC.StrongStop = 0.85     -- share of damage a strong block stops
 MC.WeakStop = 0.4        -- share of damage a weak block stops
+MC.WeakStumble = 0.45    -- chance to stumble back after the weakest block
 MC.FreshPressTime = 0.25 -- the guard must come up this soon after pressing block to count as timed
 MC.ParryStagger = 0.7    -- how long a parried attacker can't swing
 MC.ClashLead = 0.25      -- the other swing must be this close to landing to clash
@@ -220,9 +223,13 @@ function MC.GetBlockTier(wep)
 	local t = CurTime() - started
 
 	if MC.CanParry(wep) and t <= MC.ParryWindow then return "parry", t end
-	if t <= MC.StrongWindow then return "strong", t end
+	return MC.GuardStrength(t) >= 0.5 and "strong" or "weak", t
+end
 
-	return "weak", t
+-- 1 for a guard that has just gone up, 0 for one that has been held for ages
+function MC.GuardStrength(t)
+	local x = math.Clamp((t - MC.StrongWindow) / (MC.WeakTime - MC.StrongWindow), 0, 1)
+	return 1 - x * x * (3 - 2 * x)
 end
 
 -- Call when a weapon's guard goes up. Only a guard raised right after pressing block counts as
@@ -230,7 +237,7 @@ end
 function MC.MarkGuardRaised(wep, pressTime)
 	if not wep.SetStartedBlocking then return end
 	local fresh = (CurTime() - (pressTime or 0)) <= MC.FreshPressTime
-	wep:SetStartedBlocking(fresh and CurTime() or (CurTime() - MC.StrongWindow - 5))
+	wep:SetStartedBlocking(fresh and CurTime() or (CurTime() - MC.WeakTime - 1))
 end
 
 -- track when the block button was last pressed (call every think, server and predicting client)

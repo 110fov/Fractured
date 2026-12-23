@@ -233,6 +233,17 @@ local function TeamBlocked(ent, dmg)
 	return SameSide(attacker, victim)
 end
 
+-- the lead seeker takes less and deals more. Only on the hook that turns damage
+-- into injuries, so a hit is never counted twice
+local MELEE_DMG = bit.bor(DMG_CLUB, DMG_SLASH, DMG_CRUSH)
+local function LeadDamage(ent, dmg)
+	if not MODE.HNSActive() or not dmg then return end
+	local victim, attacker = OwnerOf(ent), OwnerOf(dmg:GetAttacker())
+	if not IsValid(victim) or not victim:IsPlayer() then return end
+	if victim.hnsLead then dmg:ScaleDamage(MODE.HNS_LEAD.taken) end
+	if IsValid(attacker) and attacker ~= victim and attacker.hnsLead and dmg:IsDamageType(MELEE_DMG) then dmg:ScaleDamage(MODE.HNS_LEAD.dealt) end
+end
+
 MODE.HNSWrapped = MODE.HNSWrapped or setmetatable({}, { __mode = "k" })
 local function WrapDamageHooks()
 	local all = hook.GetTable().EntityTakeDamage
@@ -248,6 +259,7 @@ local function WrapDamageHooks()
 				dmg:ScaleDamage(0)
 				return true
 			end
+			if name == "homigrad-damage" then LeadDamage(ent, dmg) end
 			return fn(ent, dmg, ...)
 		end
 		MODE.HNSWrapped[wrapped] = true
@@ -277,6 +289,8 @@ function MODE:Intermission()
 	local pool = {}
 	for _, ply in player.Iterator() do
 		ply.hnsSeeker, ply.hnsLead, ply.hnsAnnounced, ply.hnsStyle = false, false, nil, nil
+		ply.hnsFate, ply.hnsFound, ply.hnsExecDone, ply.hnsPlan, ply.hnsPlanKey = nil, 0, 0, nil, nil
+		ply:SetNWBool("hns_lead", false)
 		if ply:Team() ~= TEAM_SPECTATOR then pool[#pool + 1] = ply end
 	end
 
@@ -291,6 +305,7 @@ function MODE:Intermission()
 		local seeker = i <= count
 		ply.hnsSeeker = seeker
 		ply.hnsLead = (i == 1)
+		ply:SetNWBool("hns_lead", i == 1)
 		ply:SetupTeam(seeker and 0 or 1)
 
 		-- the round system has just respawned everyone at the shared spawns.
@@ -536,6 +551,11 @@ function MODE:EndRound()
 
 	-- hiders win when any of them is still alive (time ran out or the seekers died)
 	local winner = hidersAlive > 0 and 1 or (seekersAlive > 0 and 0 or 3)
+	-- the clock of the round, for the round end: how long it went on, and how much
+	-- of it was only hiding
+	local began = MODE.HNSRoundStartAt or CurTime()
+	local lasted = math.max(CurTime() - began, 1)
+	local wait = MODE.HNSReleaseAt and math.Clamp(MODE.HNSReleaseAt - began, 0, lasted) or 0
 	Reset()
 	timer.Remove("HNS_Tick")
 
@@ -546,6 +566,8 @@ function MODE:EndRound()
 
 	net.Start("hns_end")
 		net.WriteUInt(winner, 2)
+		net.WriteUInt(math.Clamp(math.Round(lasted), 0, 4095), 12)
+		net.WriteUInt(math.Clamp(math.Round(wait), 0, 511), 9)
 		net.WriteUInt(math.min(#roster, 255), 8)
 		for i = 1, math.min(#roster, 255) do
 			local r = roster[i]
@@ -553,6 +575,19 @@ function MODE:EndRound()
 			net.WriteBool(r.seeker)
 			net.WriteBool(r.lead)
 			net.WriteBool(r.alive)
+			if r.seeker then
+				net.WriteUInt(math.min(r.ply.hnsFound or 0, 255), 8)
+				net.WriteUInt(math.min(r.ply.hnsExecDone or 0, 255), 8)
+			else
+				local f = r.ply.hnsFate
+				net.WriteBool(f ~= nil)
+				if f then
+					net.WriteUInt(math.Clamp(math.Round(f.t), 0, 4095), 12)
+					net.WriteString(f.by)
+					net.WriteBool(f.exec)
+					net.WriteString(f.how)
+				end
+			end
 		end
 	net.Broadcast()
 
@@ -564,6 +599,7 @@ function MODE:EndRound()
 			ply:GiveSkill(math.Rand(0.1, 0.15))
 		end
 		ply.hnsSeeker, ply.hnsLead, ply.chosenSpectEntity = false, false, nil
+		ply:SetNWBool("hns_lead", false)
 	end
 end
 
@@ -698,12 +734,28 @@ local function OnDeath(victim, inflictor, attacker)
 	if not seeker and victim:Team() ~= 1 then return end
 	victim.hnsAnnounced = true
 	EndPursuit(victim, false)
+	local diedAt = CurTime() - (MODE.HNSRoundStartAt or CurTime())
+	-- how they went, for the round end; who did it is only settled a moment later
+	local function Settle(count)
+		local by = victim.hnsExecBy
+		local exec = IsValid(by) and CurTime() - (victim.hnsExecAt or 0) < 20
+		local killer = exec and by or KillerOf(victim, attacker)
+		if not IsValid(killer) then killer = nil end
+		if not seeker then
+			victim.hnsFate = { t = math.max(diedAt, 0), by = killer and NameOf(killer) or "", exec = exec or false, how = exec and victim.hnsExecHow or "" }
+			if count and killer and killer.hnsSeeker then
+				killer.hnsFound = (killer.hnsFound or 0) + 1
+				if exec then killer.hnsExecDone = (killer.hnsExecDone or 0) + 1 end
+			end
+		end
+		return killer
+	end
+	Settle(false)
 
 	-- after the guilt / harm bookkeeping of the kill has landed
 	timer.Simple(0.15, function()
 		if not IsValid(victim) then return end
-		local by = victim.hnsExecBy
-		local killer = IsValid(by) and CurTime() - (victim.hnsExecAt or 0) < 20 and by or KillerOf(victim, attacker)
+		local killer = Settle(true)
 		if not seeker and IsValid(killer) and killer.hnsSeeker and Released() then
 			local exec = victim.hnsExecBy == killer and CurTime() - (victim.hnsExecAt or 0) < 20
 			MODE:CutPing(exec and 10 or 5)
@@ -725,7 +777,7 @@ hook.Add("PlayerSpawn", "HNS_DeathPopupReset", function(ply) ply.hnsAnnounced = 
 -- ============================================================================
 
 net.Receive("hns_melee", function(_, ply)
-	local idx = net.ReadUInt(2)
+	local idx = net.ReadUInt(4)
 	local lead = net.ReadBool()
 	if (ply.hnsMeleeNext or 0) > CurTime() then return end
 	ply.hnsMeleeNext = CurTime() + 0.2
@@ -756,7 +808,34 @@ hook.Add("PlayerPostThink", "HNS_SeekerStamina", function(ply)
 	if not istable(st) then return end
 	st[1] = st.max or st[1]
 	st.sub, st.subadd = 0, 0
+	-- the lead seeker shrugs off part of every new pain
+	if ply.hnsLead then
+		local org = ply.organism
+		local now, was = org.painadd or 0, ply.hnsPainWas or 0
+		if now > was then
+			now = was + (now - was) * MODE.HNS_LEAD.pain
+			org.painadd = now
+		end
+		ply.hnsPainWas = now
+	end
 end)
+
+-- which execution it would be: decided while they stand there, so the prompt can
+-- say it and ALT + E does exactly that one
+local function PlanExecution(ply, victim)
+	if not IsValid(victim) then ply.hnsPlan, ply.hnsPlanKey = nil, nil return "" end
+	if MODE.HNSDowned(victim) then ply.hnsPlan, ply.hnsPlanKey = nil, nil return "Finish them on the floor" end
+	if not MH or not MH.Pick then return "" end
+	local wep = ply:GetActiveWeapon()
+	local key = (IsValid(wep) and wep:GetClass() or "") .. victim:EntIndex()
+	if key ~= ply.hnsPlanKey or (ply.hnsPlanCheck or 0) < CurTime() then
+		ply.hnsPlanCheck = CurTime() + 0.4
+		if key ~= ply.hnsPlanKey or not ply.hnsPlan or not MH.Fits(ply, ply.hnsPlan) then ply.hnsPlan = MH.Pick(ply) end
+		ply.hnsPlanKey = key
+	end
+	local k = ply.hnsPlan and MH.Kills[ply.hnsPlan]
+	return k and (k.title or (MH.Titles and MH.Titles[ply.hnsPlan])) or ""
+end
 
 hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 	-- the server tells each seeker who they could execute right now; the
@@ -769,6 +848,10 @@ hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 			if IsValid(v) and v ~= ply and not v.hnsSeeker then tgt = v end
 		end
 		if ply:GetNWEntity("hns_exec") ~= tgt then ply:SetNWEntity("hns_exec", tgt) end
+		if ply.hnsSeeker then
+			local title = PlanExecution(ply, tgt)
+			if title ~= "" and ply:GetNWString("hns_exec_name") ~= title then ply:SetNWString("hns_exec_name", title) end
+		end
 	end
 
 	if not ply.hnsSeeker or not ply:Alive() then return end
@@ -783,15 +866,20 @@ hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 	-- on the floor and alive: a wrestling move (sv_hns_slam.lua), no weapon and
 	-- no angle needed; standing: the Manhunt execution
 	local done
-	if MODE.HNSDowned(victim) then
+	local planned, standing = ply.hnsPlan, not MODE.HNSDowned(victim)
+	if not standing then
 		local ok, res = pcall(MODE.HNSSlam, MODE, ply, victim)
 		if not ok then ErrorNoHalt("[hideandseek] floor execution failed: " .. tostring(res) .. "\n") end
 		done = ok and res or MODE:HNSStomp(ply, victim)
 		if not done then print("[hideandseek] floor execution refused: " .. NameOf(ply) .. " on " .. NameOf(victim)) end
 	else
-		done = MH and MH.TryKill and MH.TryKill(ply, nil, victim)
+		done = MH and MH.TryKill and MH.TryKill(ply, ply.hnsPlan, victim)
 	end
 	-- remembered so the kill counts as an execution (-10 s off the next ping)
+	if done then
+		victim.hnsExecHow = standing and planned and MH.Kills[planned] and (MH.Kills[planned].title or MH.Titles[planned]) or ""
+		ply.hnsPlan, ply.hnsPlanKey = nil, nil
+	end
 	if done then victim.hnsExecBy, victim.hnsExecAt = ply, CurTime() end
 end)
 

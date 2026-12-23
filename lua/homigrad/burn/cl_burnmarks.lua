@@ -85,8 +85,9 @@ net.Receive("hg_burnmark", function()
 	if not IsValid(ply) then return end
 	if slot == 31 then
 		-- respawned: the new life starts clean
-		if store[ply] then ply:RemoveAllDecals() end
 		store[ply] = nil
+		if hg.Burn and hg.Burn.ResetBody then hg.Burn.ResetBody(ply) end
+		ply:RemoveAllDecals()
 		return
 	end
 

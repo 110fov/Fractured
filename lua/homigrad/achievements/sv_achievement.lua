@@ -161,6 +161,7 @@ function hg.achievements.SetPlayerAchievement(ply, key, val)
         net.Start("hg_NewAchievement")
             net.WriteString(ach.name)
             net.WriteString(ach.img)
+            net.WriteString(ach.description or "")
         net.Send(ply)
     end
 

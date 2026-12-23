@@ -16,6 +16,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 	--  * the clips have no root motion (ground speed 0), so the engine can't
 	--    drive move_x/move_y or the playback rate; we do both here.
 	local hg_deadrealm_movement = CreateConVar("hg_deadrealm_movement", "1", {FCVAR_ARCHIVE, FCVAR_REPLICATED, FCVAR_NOTIFY}, "Play the Dead Realm walk animation while alt-walking (unarmed)")
+	local hg_creep_walk = CreateConVar("hg_creep_walk", "1", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Creep while alt-walking, also with something in your hands", 0, 1)
 	-- Older builds referenced this global name.
 	hg_deadrealm_anims = hg_deadrealm_movement
 
@@ -78,10 +79,20 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		return true
 	end
 
+	-- The slow walk is a crouched creep now (cl_walk_pose.lua), whatever is held in the hands:
+	-- the ordinary walk of that weapon, with the back, hips and legs bent on top of it.
+	-- hg_creep_walk 0 brings the walk above back.
+	function hg.WalkCreeps(ply, speed)
+		return hg_creep_walk:GetBool() and (speed or ply:GetVelocity():Length2D()) > STAND_SPEED
+			and hg.KeyDown(ply, IN_WALK) and not hg.KeyDown(ply, IN_SPEED)
+			and ply:IsOnGround() and not ply:Crouching()
+			and ply.PlayerClassName ~= "furry" and ply.PlayerClassName ~= "headcrabzombie"
+	end
+
 	-- True while the Dead Realm alt-walk should drive the player this frame.
 	-- Computed directly (not cached) so every hook that asks agrees.
 	local function isDeadRealmAltWalking(ply, vel)
-		if not hg_deadrealm_movement:GetBool() then return false end
+		if not hg_deadrealm_movement:GetBool() or hg_creep_walk:GetBool() then return false end
 		if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return false end
 		-- Sprint wins over alt-walk in sh_inertia, so sprinting with alt held
 		-- keeps ZCity's run animation.

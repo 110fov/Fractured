@@ -4,6 +4,7 @@ if !SERVER then return end
 MH = MH or {}
 
 AddCSLuaFile("autorun/manhunt_kills_data.lua")
+AddCSLuaFile("autorun/manhunt_kills_data2.lua")
 AddCSLuaFile("autorun/client/cl_manhunt_kills.lua")
 AddCSLuaFile("entities/mh_anim/shared.lua")
 AddCSLuaFile("entities/mh_anim/cl_init.lua")
@@ -67,10 +68,12 @@ for i = 1, 5 do
 	CLOTH[#CLOTH + 1] = string.format("fzk/me_cloth_sidestep%d.wav", i)
 end
 
-local BLADE = { Knife = true, Cleaver = true, IceAxe = true }
+local BLADE = { Knife = true, Cleaver = true, IceAxe = true,
+	cleaver = true, katana = true, fireaxe = true, shard = true, sickle = true, razor = true }
 
 local function famOf(name)
-	return string.match(name, "^(%a+)_") or "Bat"
+	local k = MH.Kills[name]
+	return (k and k.fam) or string.match(name, "^(%a+)_") or "Bat"
 end
 
 local HEAVY = 2
@@ -78,7 +81,7 @@ local EXTRA = 0.15
 
 local function costOf(ply, wep, k)
 	local per = (IsValid(wep) and wep.StaminaPrimary) or 10
-	local cost = per * HEAVY * (1 + EXTRA * (#k.blows - 1))
+	local cost = per * HEAVY * (1 + EXTRA * (#(k.blows or k.hits or {}) - 1))
 
 	local org = ply.organism
 	local max = org and org.stamina and org.stamina.max
@@ -216,6 +219,80 @@ local function gore(scene, bone, scale)
 	util.Decal("Blood", at, at - Vector(random(-20, 20), random(-20, 20), 80), ent)
 end
 
+-- The weapon meeting the body. Everything here belongs to the moment of contact:
+-- blood thrown along the blow, a mark on whatever is behind it, a short stop in
+-- the motion and a knock to both cameras. power: 0.8 a scratch, 1 a hit, 1.5 a heavy one
+local function strike(scene, bone, power)
+	local now = CurTime()
+	if (scene.nextStrike or 0) > now then return end
+	scene.nextStrike = now + 0.06
+
+	local at, ent = spot(scene, bone)
+	if !at then return end
+
+	local head = bone == "Head1"
+	if head then
+		-- the bone sits at the base of the skull
+		local b = ent:LookupBone("ValveBiped.Bip01_Head1")
+		local _, ang = ent:GetBonePosition(b or 0)
+		if ang then at = at + ang:Forward() * 4 end
+	end
+
+	local dir = Vector(0, 0, 0)
+	local kb = IsValid(scene.kbody) and scene.kbody:LookupBone("ValveBiped.Bip01_R_Hand")
+	local hand = kb and scene.kbody:GetBonePosition(kb)
+	if hand then dir = at - hand end
+	if dir:LengthSqr() < 1 then dir = Vector(math.Rand(-1, 1), math.Rand(-1, 1), 0.3) end
+	dir:Normalize()
+
+	local blade = BLADE[famOf(scene.name)]
+	if head or blade then
+		net.Start("hg_bloodimpact")
+			net.WriteVector(at)
+			-- the client sprays against the vector it gets
+			net.WriteVector(-(dir * 0.45 + Vector(0, 0, head and 0.4 or 0.2)))
+			net.WriteFloat((head and 1.5 or 1) * power)
+			net.WriteInt(math.Clamp(math.Round((head and 5 or 3) * power), 1, 10), 8)
+		net.SendPVS(at)
+
+		local ed = EffectData()
+		ed:SetOrigin(at)
+		ed:SetNormal(dir)
+		ed:SetScale(power * (head and 1.2 or 0.8))
+		ed:SetMagnitude(1)
+		util.Effect("BloodImpact", ed, true, true)
+
+		-- on the floor under them, and on whatever stood behind the blow
+		local skip = { ent, scene.kbody, scene.killer, scene.victim }
+		local function mark(to)
+			local tr = util.TraceLine({ start = at, endpos = to, filter = skip, mask = MASK_SOLID })
+			if tr.Hit then util.Decal("Blood", tr.HitPos + tr.HitNormal, tr.HitPos - tr.HitNormal, skip) end
+		end
+		mark(at + Vector(random(-16, 16), random(-16, 16), -90))
+		if head then mark(at + dir * 95 + Vector(random(-20, 20), random(-20, 20), -14)) end
+	end
+
+	-- a head that was hit keeps bleeding
+	if head and IsValid(scene.victim) and scene.victim.organism and isfunction(hg.organism.AddWoundManual)
+		and (scene.headWounds or 0) < 4 then
+		scene.headWounds = (scene.headWounds or 0) + 1
+		hg.organism.AddWoundManual(scene.victim, random(12, 22) * power, Vector(3, 0, 0), angle_zero,
+			"ValveBiped.Bip01_Head1", now)
+	end
+
+	if power >= 1 then
+		for _, e in ipairs(scene.anims) do
+			if IsValid(e) then e:HitStop(0.03 + 0.03 * power) end
+		end
+	end
+
+	util.ScreenShake(at, 2.2 * power, 14, 0.22, 170)
+	local side = random(2) == 1 and 1 or -1
+	if IsValid(scene.killer) then scene.killer:ViewPunch(Angle(1.6 * power, 0.8 * side * power, 0)) end
+	local v = scene.victim
+	if IsValid(v) and v:IsPlayer() then v:ViewPunch(Angle((head and 6 or 3) * power, 4 * side * power, 3 * side * power)) end
+end
+
 local function hurt(scene, amount, dtype, bone)
 	local body, victim = scene.vbody, scene.victim
 	if !IsValid(victim) or !victim:Alive() then return end
@@ -287,6 +364,33 @@ EV.neck = function(scene)
 	knockout(scene)
 end
 
+-- the kill belongs to the one holding the weapon, whoever hurt them before
+local function credit(scene)
+	local killer, victim = scene.killer, scene.victim
+	if !zb or !istable(zb.HarmDone) or !IsValid(killer) or !IsValid(victim) or !victim:IsPlayer() then return end
+	local harm = zb.HarmDone[victim] or {}
+	zb.HarmDone[victim] = harm
+	local most = 0
+	for p, amt in pairs(harm) do
+		if p != killer and isnumber(amt) and amt > most then most = amt end
+	end
+	harm[killer] = math.max(harm[killer] or 0, most + 1)
+end
+
+-- the head comes off through the project's own head gib code
+local function headOff(scene)
+	local v, body = scene.victim, scene.vbody
+	if !gore_cv:GetBool() or !isfunction(hg.ExplodeHead) then return false end
+	if !IsValid(v) or !IsValid(body) or body.noHead or body.headexploded then return false end
+
+	credit(scene)
+	local kb = IsValid(scene.kbody) and scene.kbody:LookupBone("ValveBiped.Bip01_R_Hand")
+	local hand = kb and scene.kbody:GetBonePosition(kb)
+	local at = spot(scene, "Head1")
+	hg.ExplodeHead(body, hand and (at - hand) or nil)
+	return true
+end
+
 EV.behead = function(scene)
 	snap(scene, "Neck1")
 	snap(scene, "Neck1", "physics/flesh/flesh_bloody_break.wav")
@@ -295,17 +399,13 @@ EV.behead = function(scene)
 	local org = orgOf(scene)
 	if org then org.spine1 = 1 end
 
-	knockout(scene)
+	if !headOff(scene) then knockout(scene) end
 end
 
 EV.gib = function(scene)
-	local v = scene.victim
-	if !IsValid(v) or v.noHead or !isfunction(hg.ExplodeHead) then return end
-	if !gore_cv:GetBool() then knockout(scene) return end
-
-	hg.ExplodeHead(v)
+	if IsValid(scene.vbody) and scene.vbody.noHead then return end
+	if !headOff(scene) then knockout(scene) return end
 	snap(scene, "Head1", "physics/flesh/flesh_bloody_break.wav")
-	gore(scene, "Head1", 12)
 end
 
 EV.skull = function(scene)
@@ -459,11 +559,24 @@ local function thud(scene, swing, bone, ev)
 		sound.Play(FLESH[random(#FLESH)], pos, 68, random(90, 110), 0.6)
 	end
 
-	if !BLUNT_FAM[fam] then gore(scene, bone or "Spine2", 2) end
+	strike(scene, bone or "Spine2", scene.knock and 1.6 or (BLADE[fam] and 1.1 or 1.3))
 
 	wound(scene, bone or "Spine2")
 	if scene.knock then knockout(scene) end
+end
 
+-- a contact of one of the newer scenes: they carry their own sound track, so
+-- only the effects and the injury belong here
+local function contact(scene, bone, power)
+	strike(scene, bone, power)
+
+	local left = scene.hurtLeft or 55
+	local amount = math.min(8 * power, left)
+	if amount > 0 then
+		scene.hurtLeft = left - amount
+		hurt(scene, amount, BLADE[famOf(scene.name)] and DMG_SLASH or DMG_CLUB, bone)
+	end
+	if !scene.track then sound.Play(hitSound(IsValid(scene.killer) and scene.killer:GetActiveWeapon(), famOf(scene.name)), spot(scene, bone) or vector_origin, 72, random(92, 108), 0.7) end
 end
 
 local function loose(rag, on)
@@ -531,14 +644,27 @@ local function downNPC(npc, pos, ang, dur)
 	return rag
 end
 
-local function animator(pos, ang, seq, rag)
+local function animator(pos, ang, seq, rag, model, pose)
 	local e = ents.Create("mh_anim")
 	e:SetPos(pos)
 	e:SetAngles(ang)
 	e:Spawn()
-	if !e:Play(seq) then e:Remove() return end
+	if !e:Play(seq, model) then e:Remove() return end
+	if pose then e:BlendFrom(pose) end
 	e:Drive(rag)
 	return e
+end
+
+-- where every bone is right now, so a scene can ease in from it
+local function poseOf(ent)
+	local src = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent
+	local out = {}
+	for i = 0, src:GetBoneCount() - 1 do
+		local name = src:GetBoneName(i)
+		local pos, ang = src:GetBonePosition(i)
+		if name and string.StartWith(name, "ValveBiped") and pos and pos:DistToSqr(src:GetPos()) < 14400 then out[name] = { pos, ang } end
+	end
+	return out
 end
 
 local function finish(scene, kill)
@@ -548,6 +674,7 @@ local function finish(scene, kill)
 		if IsValid(e) then e:Remove() end
 	end
 	if IsValid(scene.nocollide) then scene.nocollide:Remove() end
+	if !kill and scene.track then scene.track:Stop() end
 	for _, t in ipairs(scene.timers) do timer.Remove(t) end
 	for who, s in pairs(live) do
 		if s == scene then live[who] = nil end
@@ -615,6 +742,7 @@ local function finish(scene, kill)
 		return
 	end
 
+	credit(scene)
 	local k = MH.Kills[scene.name]
 	local body, parts = scene.vbody, k and k.parts
 	local blade = BLADE[famOf(scene.name)]
@@ -662,6 +790,11 @@ end
 hook.Add("PlayerDeath", "manhunt_kills_dead", function(ply)
 	local scene = live[ply]
 	if !scene then return end
+	-- the one doing it dropped dead: whoever was in their hands is let go
+	if scene.killer == ply then
+		timer.Simple(0, function() if live[ply] == scene then finish(scene, false) end end)
+		return
+	end
 
 	timer.Simple(0.05, function()
 		if live[ply] != scene then return end
@@ -671,6 +804,41 @@ hook.Add("PlayerDeath", "manhunt_kills_dead", function(ply)
 		if IsValid(now) and IsValid(ours) and now != ours then finish(scene, false) end
 	end)
 end)
+
+-- spawned again, or the map is being cleaned: nothing may be left holding on
+hook.Add("PlayerSpawn", "manhunt_kills_spawn", function(ply)
+	local scene = live[ply]
+	if scene and IsValid(scene.kbody) and IsValid(scene.vbody)
+		and (scene.kbody == ply.FakeRagdoll or scene.vbody == ply.FakeRagdoll) then return end -- getting up counts as a spawn
+	if scene then finish(scene, false) end
+end)
+
+function MH.StopAll()
+	local done = {}
+	for _, scene in pairs(live) do done[scene] = true end
+	for scene in pairs(done) do finish(scene, false) end
+end
+hook.Add("PreCleanupMap", "manhunt_kills_clean", function() MH.StopAll() end)
+hook.Add("ZB_PreRoundStart", "manhunt_kills_clean", function() MH.StopAll() end)
+
+-- is there floor and air where this one takes them?
+local function solid(e) return !(e:IsPlayer() or e:IsRagdoll() or e:IsWeapon() or e:IsNPC()) end
+function MH.Fits(killer, name)
+	local k = MH.Kills[name]
+	if !k or !k.path then return true end
+	local base = killer:GetPos()
+	local from = base + Vector(0, 0, 38)
+	local yaw = Angle(0, killer:EyeAngles().yaw, 0)
+	for _, p in ipairs(k.path) do
+		local at = Vector(p[1], p[2], 0)
+		at:Rotate(yaw)
+		local tr = util.TraceHull({ start = from, endpos = from + at, mins = Vector(-9, -9, -9), maxs = Vector(9, 9, 9), mask = MASK_SOLID, filter = solid })
+		if tr.Hit then return false end
+		tr = util.TraceLine({ start = from + at, endpos = from + at - Vector(0, 0, 62), mask = MASK_SOLID, filter = solid })
+		if !tr.Hit then return false end
+	end
+	return true
+end
 
 function MH.Play(killer, victim, name)
 	local k = MH.Kills[name]
@@ -694,19 +862,38 @@ function MH.Play(killer, victim, name)
 	local pos = killer:GetPos()
 	local dur = k.len + 0.5
 
+	-- the newer scenes do not start at their own origin: turn and shift them so
+	-- the killer begins where they stand, facing where they look
+	local sang, spos, vpos = ang, pos, pos
+	if k.m2 then
+		sang = Angle(0, ang.yaw - k.yaw, 0)
+		local off = Vector(k.at[1], k.at[2], 0)
+		off:Rotate(sang)
+		spos = pos - off
+		vpos = Vector(k.vat[1], k.vat[2], 0)
+		vpos:Rotate(sang)
+		vpos = spos + vpos
+	end
+	local kpose, vpose = poseOf(killer), poseOf(victim)
+
 	local kbody = down(killer, pos, ang, dur)
-	local vbody = victim:IsPlayer() and down(victim, pos, ang, dur)
-		or downNPC(victim, pos, ang, dur)
-	if !IsValid(kbody) or !IsValid(vbody) then return false, "could not put them down" end
+	local vbody = victim:IsPlayer() and down(victim, vpos, ang, dur)
+		or downNPC(victim, vpos, ang, dur)
+	if !IsValid(kbody) or !IsValid(vbody) then
+		-- one of them would not go down: let go of whoever did
+		finish({ killer = killer, victim = victim, kbody = kbody, vbody = vbody, anims = {}, timers = {}, name = name, ang = ang }, false)
+		return false, "could not put them down"
+	end
 
 	local nocollide = constraint.NoCollide(kbody, vbody, 0, 0)
-	local ka = animator(pos, ang, name, kbody)
-	local va = animator(pos, ang, "Damage_" .. name, vbody)
+	local ka = animator(spos, sang, name, kbody, k.m2 and MH.MODEL_K or MH.MODEL, kpose)
+	local va = animator(spos, sang, k.m2 and name or ("Damage_" .. name), vbody, k.m2 and MH.MODEL_V or MH.MODEL, vpose)
 
 	if !ka or !va then
 		if IsValid(nocollide) then nocollide:Remove() end
 		if IsValid(ka) then ka:Remove() end
 		if IsValid(va) then va:Remove() end
+		finish({ killer = killer, victim = victim, kbody = kbody, vbody = vbody, anims = {}, timers = {}, name = name, ang = ang }, false)
 		return false, "no sequences in " .. MH.MODEL
 	end
 
@@ -715,7 +902,7 @@ function MH.Play(killer, victim, name)
 		killer = killer, victim = victim,
 		kbody = kbody, vbody = vbody,
 		anims = { ka, va }, nocollide = nocollide,
-		name = name, ang = ang,
+		name = name, ang = Angle(0, ang.yaw + (k.turn or 0), 0),
 		knock = KNOCK[IsValid(wep) and wep:GetClass() or ""],
 		timers = { "mh_hit_" .. id, "mh_end_" .. id }
 	}
@@ -723,10 +910,37 @@ function MH.Play(killer, victim, name)
 	live[victim] = scene
 	drain(killer, cost)
 
+	killer:SetNWString("MH_Name", name)
+	timer.Create(scene.timers[2], k.len, 1, function() finish(scene, true) end)
+
+	if k.m2 then
+		local path = "miaushow/manhunt/" .. k.snd .. ".mp3"
+		if file.Exists("sound/" .. path, "GAME") then
+			scene.track = CreateSound(vbody, path)
+			scene.track:SetSoundLevel(72)
+			scene.track:PlayEx(0.8, 100)
+		end
+		local marks, last = {}, 0
+		for _, c in ipairs(k.hits) do
+			marks[#marks + 1] = { t = c[1], bone = c[2], ev = c[3] }
+			last = math.max(last, c[1])
+		end
+		if k.gib then
+			marks[#marks + 1] = { t = k.gib, ev = { k = "gib" } }
+			last = math.max(last, k.gib)
+		end
+		-- a scene without blows (a strangling) goes dark as it ends
+		marks[#marks + 1] = { t = last > 0 and math.min(last + 0.05, k.len - 0.1) or k.len - 0.6, ev = { k = "black" } }
+		ka:HitsAt(marks, function(_, _, bone, ev)
+			if istable(ev) then fire(scene, ev) else contact(scene, bone, ev) end
+		end)
+		if k.cloth then ka:ClothAt(k.cloth, function() rustle(scene) end) end
+		return true
+	end
+
 	timer.Create(scene.timers[1], k.hit, 1, function()
 		if IsValid(va) then va:Play("Die_" .. name) end
 	end)
-	timer.Create(scene.timers[2], k.len, 1, function() finish(scene, true) end)
 
 	local marks = {}
 	for i, at in ipairs(k.blows) do
@@ -768,13 +982,17 @@ local function pick(ply, want)
 
 	if #set == 0 then
 		local fams = MH.ByWeapon[cls]
-		if !fams then return nil, "you cannot finish anyone with that" end
+		if !fams and !(MH.NewFor and MH.NewFor[cls]) then return nil, "you cannot finish anyone with that" end
 
-		for _, fam in ipairs(fams) do
+		for _, fam in ipairs(fams or {}) do
 			for n in pairs(MH.Kills) do
 				if string.StartWith(n, fam .. "_") then set[#set + 1] = n end
 			end
 		end
+	end
+	-- the newer ones for this weapon, where there is room for them
+	for _, n in ipairs(MH.NewFor and MH.NewFor[cls] or {}) do
+		if MH.Kills[n] and MH.Fits(ply, n) then set[#set + 1] = n end
 	end
 	if #set == 0 then return nil, "no kills compiled for that weapon" end
 
@@ -790,6 +1008,7 @@ local function pick(ply, want)
 
 	return set[random(#set)]
 end
+MH.Pick = pick
 
 local function aimAt(ply)
 	local function whois(e)
@@ -861,6 +1080,8 @@ function MH.TryKill(ply, want, target)
 	end
 
 	local name, why = pick(ply, want)
+	-- the one that was promised (gone by now: too little room, another weapon)
+	if !name and want then name, why = pick(ply) end
 	if !name then ply:ChatPrint(why or "no kill") return end
 
 	local ok, err = MH.Play(ply, target, name)

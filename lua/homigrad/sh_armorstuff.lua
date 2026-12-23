@@ -45,6 +45,7 @@ local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 	
 	if setMat and !mdl.matseted1 then
 		mdl:SetSubMaterial(0,setMat)
+		if hg.FixArmorSkin then hg.FixArmorSkin(mdl, strModel) end
 		mdl.matseted = false
 		mdl.matseted1 = true
 		--print('huy')
@@ -825,6 +826,46 @@ local armorIcons = {
 	["helmet6"] = "vgui/icons/helmet.png",
 }
 hg.armorIcons = armorIcons
+
+-- some armour models ask for textures nobody ships (Kevlar IIIA, ACH III: purple and
+-- black). Any part of the model that has none gets one of the armour's own cloths instead
+if CLIENT then
+	local ok = {}
+	local function Works(path)
+		if ok[path] == nil then
+			local mat = Material(path)
+			local tex = mat and not mat:IsError() and mat:GetTexture("$basetexture")
+			ok[path] = tex ~= nil and tex ~= false and not tex:IsError()
+		end
+		return ok[path]
+	end
+	-- the first cloth of this armour that is really there
+	function hg.ArmorCloth(data)
+		local list = istable(data.material) and data.material or { data.material }
+		for _, path in ipairs(list) do if Works(path) then return path end end
+	end
+	function hg.FixArmorSkin(ent, mdl)
+		mdl = mdl or ent:GetModel()
+		local cloth
+		for i, path in ipairs(ent:GetMaterials()) do
+			local set = ent:GetSubMaterial(i - 1)
+			if not Works(set ~= "" and set or path) then
+				if cloth == nil then
+					cloth = false
+					for _, group in pairs(hg.armor or {}) do
+						for _, data in pairs(group) do
+							if istable(data) and data.material and (data[2] == mdl or data.model == mdl) then cloth = hg.ArmorCloth(data) or false end
+							if cloth then break end
+						end
+						if cloth then break end
+					end
+				end
+				if not cloth then return end
+				ent:SetSubMaterial(i - 1, cloth)
+			end
+		end
+	end
+end
 
 local entityMeta = FindMetaTable("Entity")
 function entityMeta:SyncArmor()

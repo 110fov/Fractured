@@ -1,7 +1,7 @@
 -- Full-screen skill tree (bystander).
 --
---   left   : the board. A row for each trade: switch its ability on, play its
---            tree, and every step as the thing it gives you
+--   left   : the tree. You at the root, a branch for each trade: switch its ability
+--            on, play it, and every step as the thing it gives you
 --   right  : the picked step written out, what it needs, hold to unlock
 hg.occs = hg.occs or {}
 local O = hg.occs
@@ -76,43 +76,41 @@ local function CloseSkillsMenu(skipPause)
 end
 
 ---------------------------------------------------------------------------
--- the board: one row for each trade. Its name with the two things you can do
--- with it (switch the ability on, play its tree), then what every step gives
--- you, as the thing itself. Paint runs along the row as far as you have got.
+-- the tree. What stands at each step is the thing it gives you; paint runs along
+-- the branches as far as you have got
 ---------------------------------------------------------------------------
-local ROWS = { "doctor", "cook", "builder", "huntsman", "engineer" }
 
 -- what stands for each step: a few words and the thing (first model that exists)
 local STEP = {
 	doctor = {
-		base = { "Steady hands", "weapon_medkit_sh" },
-		t1 = { "Painkillers", "weapon_painkillers", "models/props_lab/jar01b.mdl" },
-		t2 = { "Read a pulse", "weapon_scalpel", "weapon_hg_scalpel" },
-		t3 = { "Field kit", "weapon_bigbandage_sh", "weapon_tourniquet", "weapon_bandage_sh" },
+		base = { "Triage", "weapon_medkit_sh" },
+		t1 = { "House call", "weapon_painkillers", "models/props_lab/jar01b.mdl" },
+		t2 = { "Bonesetter", "weapon_scalpel", "weapon_hg_scalpel" },
+		t3 = { "Vital signs", "weapon_bigbandage_sh", "weapon_tourniquet", "weapon_bandage_sh" },
 	},
 	cook = {
-		base = { "Smell cyanide", "weapon_pan" },
-		t1 = { "Spot poison", "weapon_ducksoup", "models/props_junk/garbage_milkcarton002a.mdl" },
-		t2 = { "Kitchen knife", "weapon_kknife", "weapon_kitchenknife", "weapon_pocketknife" },
-		t3 = { "Pot helmet", "models/props_interiors/pot02a.mdl" },
+		base = { "Bitter almonds", "weapon_pan" },
+		t1 = { "Taste tester", "weapon_ducksoup", "models/props_junk/garbage_milkcarton002a.mdl" },
+		t2 = { "Kitchen raid", "weapon_kknife", "weapon_kitchenknife", "weapon_pocketknife" },
+		t3 = { "Hard boiled", "models/props_interiors/pot02a.mdl" },
 	},
 	builder = {
-		base = { "Nails and tape", "weapon_hammer" },
-		t1 = { "Molotovs", "weapon_hg_molotov_tpik", "models/props_junk/garbage_glassbottle003a.mdl" },
-		t2 = { "Save nails", "weapon_ducttape", "models/props_junk/cardboard_box004a.mdl" },
-		t3 = { "Strong arm", "models/props_junk/cinderblock01a.mdl" },
+		base = { "Handyman", "weapon_hammer" },
+		t1 = { "Home brew", "weapon_hg_molotov_tpik", "models/props_junk/garbage_glassbottle003a.mdl" },
+		t2 = { "Waste not", "weapon_ducttape", "models/props_junk/cardboard_box004a.mdl" },
+		t3 = { "Wrecking crew", "models/props_junk/cinderblock01a.mdl" },
 	},
 	huntsman = {
-		base = { "See footprints", "models/maxofs2d/lamp_flashlight.mdl" },
-		t1 = { "Long legs", "models/props_junk/shoe001a.mdl" },
-		t2 = { "Bayonet", "weapon_bayonet", "weapon_hg_bayonet", "weapon_sogknife" },
-		t3 = { "Bear trap", "weapon_hg_beartrap", "models/props_junk/sawblade001a.mdl" },
+		base = { "Tracker", "models/maxofs2d/lamp_flashlight.mdl" },
+		t1 = { "Second wind", "models/props_junk/shoe001a.mdl" },
+		t2 = { "Cold steel", "weapon_bayonet", "weapon_hg_bayonet", "weapon_sogknife" },
+		t3 = { "Big game", "weapon_hg_beartrap", "models/props_junk/sawblade001a.mdl" },
 	},
 	engineer = {
-		base = { "Use scrap", "weapon_hg_wrench" },
-		t1 = { "Screwdriver", "models/props_c17/tools_wrench01a.mdl" },
-		t2 = { "Pot and luck", "models/props_interiors/pot02a.mdl" },
-		t3 = { "Every recipe", "models/props_lab/clipboard.mdl" },
+		base = { "Scavenger", "weapon_hg_wrench" },
+		t1 = { "Loose screws", "models/props_c17/tools_wrench01a.mdl" },
+		t2 = { "Short fuse", "models/props_interiors/pot02a.mdl" },
+		t3 = { "Blueprints", "models/props_lab/clipboard.mdl" },
 	},
 }
 local function StepModel(role, key)
@@ -137,39 +135,77 @@ local function BuildBoard(frame, x, y, w, h)
 	canvas:SetPos(x, y)
 	canvas:SetSize(w, h)
 
-	local footH = U(30)
-	local rowH = (h - footH) / #ROWS
-	local headW, passW, gap = U(330), U(92), U(24)
-	local cw = math.floor((w - headW - passW - gap * 3) / 4)
-	local ch = math.floor(rowH * 0.76)
-	local nodes, rows = {}, {}
-	for r, role in ipairs(ROWS) do
-		local cy = math.floor(rowH * (r - 1) + ch / 2 + U(4))
-		rows[r] = { role = role, y = cy, nodes = {}, k = 0, on = 0, hov = 0 }
-		local col = 0
-		for _, node in ipairs(O.NodesFor(role)) do
-			local n = { role = role, key = node.key, node = node, y = cy, row = rows[r], idx = #nodes + 1, k = 0 }
-			if node.checkpoint then
-				n.x, n.w, n.h = headW + passW / 2 - U(6), U(76), math.floor(ch * 0.56)
-			else
-				n.x, n.w, n.h = headW + passW + col * (cw + gap) + cw / 2, cw, ch
-				col = col + 1
-			end
-			-- pinned up by hand: nothing hangs quite straight
-			n.tilt = ((n.idx * 37) % 9 - 4) * 0.32
+	-- a tree lying on its side: you at the root, a branch for each trade. The two behind
+	-- a checkpoint really grow out of the trade they need
+	local footH = U(44)
+	local rowH = (h - footH) / #O.TreeOrder
+	local R = math.min(U(34), math.floor(rowH * 0.215))
+	local rootX, rootR = U(44), U(34)
+	local colW = (w - rootX - rootR - R - U(18)) / 6
+	local root = { x = rootX, y = 0, r = rootR }
+	local nodes, rows, byKey = {}, {}, {}
+	for i, role in ipairs(O.TreeOrder) do
+		local list = O.NodesFor(role)
+		local cy = math.floor(rowH * (i - 1) + U(40) + R)
+		local row = { role = role, y = cy, nodes = {}, on = 0 }
+		rows[i] = row
+		local gated = list[1] and list[1].checkpoint
+		for c, node in ipairs(list) do
+			local n = { role = role, key = node.key, node = node, row = row, idx = #nodes + 1, k = 0, grow = nil, y = cy }
+			n.x = math.floor(rootX + rootR + (c + (gated and 1 or 0) - 0.42) * colW)
+			n.r = node.checkpoint and math.floor(R * 0.72) or R
 			nodes[#nodes + 1] = n
-			rows[r].nodes[#rows[r].nodes + 1] = n
+			row.nodes[c] = n
+			byKey[role .. "_" .. node.key] = n
 		end
 	end
+	root.y = byKey.cook_base and byKey.cook_base.y or h / 2
 
-	-- the two switches under a trade's name
+	-- the branch into each step: from the one it needs, or from you. An S when it changes lane
+	for _, n in ipairs(nodes) do
+		local pr, pk = O.PrereqOf(n.role, n.key)
+		n.from = pr and byKey[pr .. "_" .. pk] or root
+		local x0, x1 = n.from.x + n.from.r, n.x - n.r
+		local pts, steps = {}, n.from.y == n.y and 5 or 16
+		for s = 0, steps do
+			local t = s / steps
+			local e = t * t * (3 - 2 * t)
+			pts[s + 1] = { x0 + (x1 - x0) * t, n.from.y + (n.y - n.from.y) * e }
+		end
+		n.pts = pts
+	end
+	-- part of a branch, a..b of 0..1
+	local function Branch(n, a, b, th, r, g, bl, al, wob)
+		local pts = n.pts
+		local steps = #pts - 1
+		local px, py
+		for s = 1, steps do
+			local t = s / steps
+			local t0 = (s - 1) / steps
+			if t > a and t0 < b then
+				local p, q = pts[s], pts[s + 1]
+				local u0, u1 = math.max((a - t0) * steps, 0), math.min((b - t0) * steps, 1)
+				px, py = p[1] + (q[1] - p[1]) * u0, p[2] + (q[2] - p[2]) * u0
+				local ex, ey = p[1] + (q[1] - p[1]) * u1, p[2] + (q[2] - p[2]) * u1
+				K.Line(px, py, ex, ey, wob and th * (0.82 + 0.36 * K.Hash(n.idx, s)) or th, r, g, bl, al)
+				px, py = ex, ey
+			end
+		end
+		return px, py
+	end
+	local function Round(cx, cy, r, cr, cg, cb, a)
+		draw.RoundedBox(r, cx - r, cy - r, r * 2, r * 2, Color(cr, cg, cb, a))
+	end
+
+	-- the two switches beside a trade's name
 	for _, row in ipairs(rows) do
 		local role = row.role
-		local bx = 0
-		local function Switch(width, isOn, words, click)
+		local bx = row.nodes[1].x - R + K.TextW(O.Info[role].name, "FracSK_Role") + U(14)
+		local function Switch(isOn, words, widest, click)
 			local b = vgui.Create("DButton", canvas)
-			b:SetPos(bx, row.y + U(8))
-			b:SetSize(width, U(38))
+			local width = K.TextW(widest, "FracK_Small") + U(38)
+			b:SetPos(bx, row.y - R - U(39))
+			b:SetSize(width, U(32))
 			b:SetText("")
 			b.k, b.hov = 0, 0
 			b.Paint = function(self, bw, bh)
@@ -180,22 +216,20 @@ local function BuildBoard(frame, x, y, w, h)
 				self.was = hot
 				self.k = K.To(self.k, on and 1 or 0, 11)
 				self.hov = K.To(self.hov, hot and 1 or 0, 14)
-				local k = K.Out(self.k)
 				local text = words(on)
-				local tw = K.TextW(text, "FracSK_Switch")
-				K.Stroke(0, U(3), tw + U(58), bh - U(6), k, 218, 213, 202, 255)
-				local v = Lerp(k, 132 + 90 * self.hov, 18)
-				draw.SimpleText(text, "FracSK_Switch", U(16), bh / 2, Color(v, v * 0.985, v * 0.955), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+				K.Stroke(0, U(2), K.TextW(text, "FracK_Small") * 1.1 + U(38), bh - U(4), K.Out(self.k), 218, 213, 202, 255)
+				local v = Lerp(K.Out(self.k), 132 + 90 * self.hov, 18)
+				draw.SimpleText(text, "FracK_Small", U(12), bh / 2, Color(v, v * 0.985, v * 0.955), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 				return true
 			end
 			b.Think = function(self) self:SetMouseInputEnabled(O.Owned(ply, role, "base")) end
 			b.DoClick = function() surface.PlaySound("shitty/tap_release.wav") click() end
 			bx = bx + width
 		end
-		Switch(U(164), function() return O.Toggled(ply, role) end, function(on)
+		Switch(function() return O.Toggled(ply, role) end, function(on)
 			return on and ("Ability " .. math.Round(O.Power(ply, role) * 100) .. "%") or "Ability off"
-		end, function() Send("hg_occ_toggle", role, not O.Toggled(ply, role)) end)
-		Switch(U(150), function() return O.SelectedTree(ply) == role end, function(on) return on and "Playing it" or "Play it" end, function()
+		end, "Ability 100%", function() Send("hg_occ_toggle", role, not O.Toggled(ply, role)) end)
+		Switch(function() return O.SelectedTree(ply) == role end, function(on) return on and "Playing it" or "Play it" end, "Playing it", function()
 			-- playing a tree needs its ability on, so switch it on too
 			if not O.Toggled(ply, role) then Send("hg_occ_toggle", role, true) end
 			Send("hg_occ_tree", role)
@@ -204,11 +238,13 @@ local function BuildBoard(frame, x, y, w, h)
 
 	local hovered
 	canvas.Think = function(self)
-		local mx, my = self:ScreenToLocal(gui.MousePos())
 		local h2
 		if self:IsHovered() then
+			local mx, my = self:ScreenToLocal(gui.MousePos())
 			for _, n in ipairs(nodes) do
-				if math.abs(mx - n.x) <= n.w / 2 + 4 and math.abs(my - n.y) <= n.h / 2 + 4 then h2 = n break end
+				local dx, dy = mx - n.x, my - n.y
+				-- the words under it count too
+				if dx * dx + dy * dy <= (n.r + U(8)) ^ 2 or (math.abs(dx) < colW * 0.45 and dy > 0 and dy < n.r + U(52)) then h2 = n break end
 			end
 		end
 		if h2 ~= hovered and h2 then surface.PlaySound("ui/buttonrollover.wav") end
@@ -224,103 +260,164 @@ local function BuildBoard(frame, x, y, w, h)
 
 	local openT = RealTime() + 0.1
 	canvas.Paint = function(self, pw, ph)
-		local now = RealTime()
+		local now, dt = RealTime(), math.min(RealFrameTime(), 0.1)
 		local age = now - openT
 		local old = DisableClipping(true)
 		local sx, sy = self:LocalToScreen(0, 0)
+		local lv, money = LevelAndMoney(ply)
 
-		for r, row in ipairs(rows) do
-			local a = K.Out((age - r * 0.05) / 0.35)
-			if a <= 0 then continue end
-			local role = row.role
-			local owned = O.Owned(ply, role, "base")
-			local playing = O.SelectedTree(ply) == role
-			row.on = K.To(row.on, playing and 1 or 0, 6)
-			-- the lamp is on the one you play
-			if row.on > 0.01 then K.Glow(headW * 0.42, row.y, U(330), rowH * 0.72, 255, 236, 200, 30 * row.on * a) end
-			local v = owned and Lerp(row.on, 196, 240) or 92
-			K.Text(O.Info[role].name, "FracSK_Trade", U(14), row.y + U(6), Color(v, v * 0.985, v * 0.95, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-			if not owned then
-				draw.SimpleText(O.Info[role].desc, "FracK_Note", U(16), row.y + U(14), Color(98, 95, 91, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		-- the branches first, everything else stands on them
+		for _, n in ipairs(nodes) do
+			local come = K.InOut((age - (n.x / w) * 0.55) / 0.35)
+			n.st = O.NodeState(ply, n.role, n.key, lv, money)
+			local owned = n.st == "owned"
+			-- learned while you watch: paint runs out to it first, then it lights up
+			if n.grow == nil then n.grow = owned and 1 or 0 n.quiet = owned end
+			n.grow = owned and math.min(1, n.grow + dt / 0.55) or 0
+			if owned and n.grow >= 1 and not n.quiet then
+				n.quiet = true
+				n.burst = now
+				if hg.settingsUI and hg.settingsUI.PlayGlassShot then hg.settingsUI.PlayGlassShot() end
+			elseif not owned then n.quiet = false end
+			if come > 0 then
+				Branch(n, 0, come, U(3), 62, 59, 55, 255)
+				if n.st == "available" then
+					-- dashes walking towards what you can have
+					local off = (now * 0.35) % 0.25
+					for d = 0, 4 do
+						local a, b = math.max(d * 0.25 + off - 0.25, 0), math.min(d * 0.25 + off - 0.13, 1)
+						if b > a and b <= come then Branch(n, a, b, U(4), 214, 208, 195, 210) end
+					end
+				end
+				if n.grow > 0 then
+					local ex, ey = Branch(n, 0, math.min(come, K.InOut(n.grow)), U(8), 158, 28, 24, 255, true)
+					if n.grow < 1 and ex then
+						K.Glow(ex, ey, U(46), U(46), 255, 120, 96, 170)
+						Round(ex, ey, U(6), 248, 226, 206, 255)
+					end
+				end
 			end
+		end
 
-			-- how far you have come: a dark line all the way, red paint over it
-			local list = row.nodes
-			local x0 = headW - U(10)
-			local x1 = list[#list].x
-			K.Line(x0, row.y, x1, row.y, U(2), 70, 66, 62, 200 * a)
-			local far
-			for _, n in ipairs(list) do if O.Owned(ply, role, n.key) then far = n.x end end
-			row.k = K.To(row.k, far and (far - x0) / (x1 - x0) or 0, 5)
-			if row.k > 0.01 then
-				local full = (x1 - x0) * 1.06
-				K.Stroke(x0, row.y - U(15), full, U(30), row.k * K.InOut((age - 0.2 - r * 0.06) / 0.7), 158, 28, 24, 255 * a)
+		-- you
+		local ra = K.Out(age / 0.3)
+		K.Glow(root.x, root.y, rootR * 2.4, rootR * 2.4, 255, 236, 200, 34 * ra)
+		Round(root.x, root.y, rootR, 158, 28, 24, 255 * ra)
+		draw.SimpleText(lv, "FracSK_Role", root.x, root.y, Color(244, 238, 226, 255 * ra), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("You", "FracSK_Cap", root.x, root.y + rootR + U(6), Color(214, 210, 201, 255 * ra), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+
+		-- the trades
+		for i, row in ipairs(rows) do
+			local a = K.Out((age - 0.15 - i * 0.05) / 0.35)
+			local owned = O.Owned(ply, row.role, "base")
+			row.on = K.To(row.on, O.SelectedTree(ply) == row.role and 1 or 0, 6)
+			-- the lamp is on the one you play
+			local first, final = row.nodes[1], row.nodes[#row.nodes]
+			if row.on > 0.01 then K.Glow((first.x + final.x) / 2, row.y, (final.x - first.x) * 0.75, rowH * 0.62, 255, 236, 200, 26 * row.on * a) end
+			local v = owned and Lerp(row.on, 206, 244) or 118
+			K.Text(O.Info[row.role].name, "FracSK_Role", first.x - R, row.y - R - U(22), Color(v, v * 0.985, v * 0.95, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			if not owned then
+				draw.SimpleText(K.Fit(O.Info[row.role].desc, "FracK_Small", w - first.x - U(140)), "FracK_Small", first.x - R + K.TextW(O.Info[row.role].name, "FracSK_Role") + U(18), row.y - R - U(20), Color(112, 108, 103, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 			end
 		end
 
 		for _, n in ipairs(nodes) do
-			local a = K.Out((age - 0.1 - n.idx * 0.022) / 0.3)
+			local a = K.Out((age - 0.1 - (n.x / w) * 0.55) / 0.3)
 			if a > 0 then
-				local st = State(ply, n.role, n.key)
-				local owned, avail = st == "owned", st == "available"
+				local owned = n.st == "owned" and n.grow >= 1
+				local avail = n.st == "available"
+				local pr, pk = O.PrereqOf(n.role, n.key)
+				local near = n.st == "locked" and (not pr or O.Owned(ply, pr, pk)) -- only level or money missing
 				local sel = selected.role == n.role and selected.key == n.key
-				n.k = K.To(n.k, hovered == n and 1 or sel and 0.7 or 0, 12)
-
-				-- just unlocked while the menu is open: it lights up with a bang
-				if n.wasOwned == false and owned then
-					n.burst = now
-					if hg.settingsUI and hg.settingsUI.PlayGlassShot then hg.settingsUI.PlayGlassShot() end
-				end
-				n.wasOwned = owned
-				local hit = n.burst and math.max(0, 1 - (now - n.burst) / 0.7) or 0
-
+				n.k = K.To(n.k, hovered == n and 1 or sel and 0.6 or 0, 12)
+				local hit = n.burst and math.max(0, 1 - (now - n.burst) / 0.8) or 0
+				local r = n.r * (1 + 0.09 * n.k + 0.3 * hit ^ 3 - 0.25 * (1 - a))
 				local pulse = 0.5 + 0.5 * math.sin(now * 3)
-				local cr, cg, cb = 34, 32, 31
-				if owned then cr, cg, cb = 224, 218, 204 elseif avail then cr, cg, cb = 104 + 22 * pulse, 98 + 21 * pulse, 88 + 19 * pulse end
-				if n.node.checkpoint then
-					if owned then cr, cg, cb = 118, 152, 204 elseif avail then cr, cg, cb = 60 + 14 * pulse, 78 + 18 * pulse, 108 + 24 * pulse else cr, cg, cb = 28, 35, 48 end
-				end
-				if sel or hit > 0 then K.Glow(n.x, n.y, n.w * 0.85, n.h * 1.15, 255, 240, 212, ((sel and 74 or 0) + 90 * hit) * a) end
 
-				local grow = 1 + 0.045 * n.k + 0.2 * hit ^ 3 - 0.1 * (1 - a)
-				K.Tilt(self, n.x, n.y, n.tilt * (1 - 0.8 * n.k), grow)
-				local px, py = n.x - n.w / 2, n.y - n.h / 2
-				K.Paper(px, py, n.w, n.h, cr, cg, cb, 255 * a, n.idx, 1 + n.k)
-				local ink = (owned or avail) and INK or Color(128, 122, 114)
-				local ic = Color(ink.r, ink.g, ink.b, 255 * a)
+				if sel then K.Glow(n.x, n.y, n.r * 2.2, n.r * 2.2, 255, 240, 212, 62 * a) end
+				if hit > 0 then
+					K.Glow(n.x, n.y, n.r * 3.4, n.r * 3.4, 255, 190, 160, 190 * hit)
+					K.Glitch(n.x - n.r * 2, n.y - n.r * 1.4, n.r * 4, n.r * 2.8, hit)
+				end
+				Round(n.x + U(2), n.y + U(4), r + U(2), 0, 0, 0, 120 * a)
+				-- the rim says it at a glance: red and lit, pale, or hardly there
+				if owned then Round(n.x, n.y, r + U(4), 158, 28, 24, 255 * a)
+				elseif avail then local v = 170 + 60 * pulse Round(n.x, n.y, r + U(3), v, v * 0.97, v * 0.9, 255 * a)
+				else local v = near and 104 or 56 Round(n.x, n.y, r + U(2), v, v * 0.96, v * 0.92, 255 * a) end
+				if owned then Round(n.x, n.y, r, 222, 215, 200, 255 * a)
+				elseif avail then Round(n.x, n.y, r, 70, 66, 60, 255 * a)
+				else Round(n.x, n.y, r, 24, 23, 22, 255 * a) end
+
 				if n.node.checkpoint then
-					draw.SimpleText("Pass", "FracSK_Switch", n.x, n.y, ic, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+					-- a padlock, open once it is yours
+					local v = owned and 40 or avail and 226 or near and 150 or 92
+					local s = n.r * 0.42
+					surface.SetDrawColor(v, v * 0.97, v * 0.92, 255 * a)
+					surface.DrawRect(n.x - s, n.y - s * 0.1, s * 2, s * 1.3)
+					local up = owned and s * 0.35 or 0
+					K.Line(n.x - s * 0.6, n.y, n.x - s * 0.6, n.y - s * 0.8 - up, U(3), v, v * 0.97, v * 0.92, 255 * a)
+					K.Line(n.x - s * 0.7, n.y - s * 0.85 - up, n.x + s * 0.7, n.y - s * 0.85 - up, U(3), v, v * 0.97, v * 0.92, 255 * a)
+					if not owned then K.Line(n.x + s * 0.6, n.y, n.x + s * 0.6, n.y - s * 0.8, U(3), v, v * 0.97, v * 0.92, 255 * a) end
 				else
-					-- a dark ground for the thing to stand out from
-					if owned then K.Glow(n.x, py + n.h * 0.38, n.w * 0.42, n.h * 0.36, 60, 44, 26, 60 * a) end
-					draw.SimpleText(K.Fit(StepName(n.role, n.key), "FracSK_Cap", n.w - U(20)), "FracSK_Cap", n.x, py + n.h - U(22), ic, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				end
-				K.TiltEnd()
-
-				if not n.node.checkpoint then
 					local mdl = StepModel(n.role, n.key)
 					if mdl then
-						K.Model(mdl, sx + n.x - n.w * 0.4 * grow, sy + n.y - n.h * 0.46 * grow, n.w * 0.8 * grow, n.h * 0.68 * grow,
-							{ light = (owned and 1.05 or avail and 0.62 or 0.14) * a, yaw = 14 + (hovered == n and math.sin(now * 1.6) * 24 or 0), tilt = n.tilt })
+						local b = r * 0.8
+						K.Model(mdl, sx + n.x - b, sy + n.y - b, b * 2, b * 2, { light = (owned and 1.05 or avail and 0.95 or near and 0.42 or 0.2) * a, yaw = 14 + (hovered == n and math.sin(now * 1.6) * 24 or 0), tilt = -8 })
 					end
 				end
 
-				-- what it costs, under it
-				if not owned then
-					local info = n.node.checkpoint and ("Level " .. n.node.level) or ("Level " .. n.node.level .. (n.node.price > 0 and (", " .. Money(n.node.price) .. "$") or ", free"))
-					local c = avail and PALE or FAINT
-					draw.SimpleText(info, "FracK_Note", n.x, n.y + n.h / 2 + U(5), Color(c.r, c.g, c.b, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+				-- what it is, and the one thing you need to know about it
+				local room = colW - U(8)
+				local ty = n.y + n.r + (n.st == "owned" and U(8) or U(15))
+				local v = owned and 226 or avail and 240 or near and 168 or 104
+				draw.SimpleText(K.Fit(StepName(n.role, n.key), "FracSK_Cap", room), "FracSK_Cap", n.x, ty, Color(v, v * 0.985, v * 0.95, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+				local text, col = nil, Color(112, 108, 103, 255 * a)
+				if n.st == "owned" then text = nil
+				elseif lv < n.node.level then
+					text = "Level " .. n.node.level
+					if near then col = Color(206, 84, 74, 255 * a) end
+				else
+					text = n.node.price > 0 and Money(n.node.price) .. "$" or "Free"
+					if avail then col = Color(222, 217, 206, 255 * a) elseif near then col = Color(206, 84, 74, 255 * a) end
+				end
+				if text then
+					-- a tag over the lower edge, so the rows keep apart
+					local tw = K.TextW(text, "FracK_Small") + U(18)
+					local th = U(22)
+					local tx, tty = math.floor(n.x - tw / 2), math.floor(n.y + n.r - U(8))
+					if avail then
+						draw.RoundedBox(U(4), tx, tty, tw, th, Color(226, 219, 205, 255 * a))
+						col = Color(26, 23, 21, 255 * a)
+					else
+						draw.RoundedBox(U(4), tx, tty, tw, th, Color(20, 19, 18, 245 * a))
+					end
+					draw.SimpleText(text, "FracK_Small", n.x, tty + th / 2, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 				end
 			end
 		end
 
+		-- how to read it, and what is switched on
+		local ly = ph - U(9)
+		local lx = pw
+		local function Key(text, r1, g1, b1, r2, g2, b2)
+			lx = lx - K.TextW(text, "FracK_Small")
+			draw.SimpleText(text, "FracK_Small", lx, ly, SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			lx = lx - U(18)
+			Round(lx, ly + U(1), U(9), r1, g1, b1, 255)
+			Round(lx, ly + U(1), U(6), r2, g2, b2, 255)
+			lx = lx - U(30)
+		end
+		Key("Not yet", 72, 69, 65, 24, 23, 22)
+		Key("Yours to learn", 226, 219, 205, 70, 66, 60)
+		Key("Learned", 158, 28, 24, 222, 215, 200)
 		local n = O.CountToggled(ply)
 		local text = (O.IsHero(ply) and "The hero has no occupation this round.")
 			or (n == 1 and "One ability on, at full power.")
-			or (n > 1 and (n .. " abilities on, sharing the power: " .. math.Round(100 / n) .. "% each.")) or "No abilities on."
-		draw.SimpleText(text .. " The tree you play brings its loadout and steps.", "FracK_Small", U(16), ph - U(8), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+			or (n > 1 and (n .. " abilities on, " .. math.Round(100 / n) .. "% each.")) or "No abilities on."
+		draw.SimpleText(K.Fit(text .. " The tree you play brings its loadout.", "FracK_Small", lx - U(20)), "FracK_Small", U(10), ly, SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		DisableClipping(old)
 	end
+	return canvas
 end
 ---------------------------------------------------------------------------
 -- right: the picked scrap, written out
@@ -485,6 +582,7 @@ function hg.OpenSkillsMenu(opts)
 
 	local W, H = ScrW(), ScrH()
 	local frame = vgui.Create("EditablePanel")
+	K.CoverWorld(frame)
 	skillsFrame = frame
 	frame:SetSize(W, H)
 	frame:SetPos(0, 0)
@@ -499,8 +597,8 @@ function hg.OpenSkillsMenu(opts)
 
 	frame.Paint = function(self, fw, fh)
 		K.Ground(fw, fh, 0.52, 0.3)
-		K.Text("Skill tree", "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
-		draw.SimpleText("What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		K.Text(K.Say("skills title", self.Record and "Your record" or "Skill tree", 0.05), "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+		draw.SimpleText(self.Record and "What " .. self.PlayerName .. " has done so far" or "What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		local lv, money = LevelAndMoney(ply)
 		draw.SimpleText("Level " .. lv, "FracK_Head", fw - U(90), U(72), PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		draw.SimpleText(Money(money) .. " fracture$ to spend", "FracK_Text", fw - U(90), U(128), SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
@@ -518,23 +616,42 @@ function hg.OpenSkillsMenu(opts)
 
 	-- layout
 	local top, bottom = U(214), H - U(124)
-	local detailW = U(430)
+	local detailW = math.min(U(430), math.floor(W * 0.27))
 	local detailX = W - U(80) - detailW
-	BuildBoard(frame, U(76), top, detailX - U(40) - U(76), bottom - top)
+	local board = BuildBoard(frame, U(76), top, detailX - U(40) - U(76), bottom - top)
 	BuildDetail(frame, detailX, top, detailW, bottom - top)
 
-	local back = K.Button(frame, { text = "Return", font = "FracK_Sub", click = function() CloseSkillsMenu() end })
+	-- your record opens in here: same screen, same music
+	function frame:ShowRecord(on)
+		if self.Closing or on == IsValid(self.Record) then return end
+		K.Swap(function()
+			if not IsValid(self) then return end
+			if IsValid(self.Record) then self.Record:Remove() end
+			self.Record = nil
+			if on and hg.DrawPlayerRecord then
+				local card = hg.DrawPlayerRecord(self)
+				card:SetPos(U(90), U(206))
+				card:SetSize(W - U(180), H - U(206) - U(124))
+				self.Record = card
+			end
+			board:SetVisible(not on)
+			self.Detail:SetVisible(not on)
+		end, { down = not on })
+	end
+
+	local back = K.Button(frame, { text = "Return", font = "FracK_Sub", click = function()
+		if frame.Record then frame:ShowRecord(false) else CloseSkillsMenu() end
+	end })
 	back:SetPos(U(90) - U(18), H - U(92))
-	local stats = K.Button(frame, { text = "Your stats", font = "FracK_Sub", align = 2, click = function()
-		if frame.Closing then return end
-		K.GoTo(frame, function() RunConsoleCommand("hg_xp") end)
+	local stats = K.Button(frame, { text = function() return frame.Record and "Skill tree" or "Your stats" end, font = "FracK_Sub", align = 2, click = function()
+		frame:ShowRecord(not frame.Record)
 	end })
 	stats:SetPos(W - U(80) - stats:GetWide(), H - U(92))
 end
 -- Esc in game while it's open goes back instead of opening the pause menu
 hook.Add("OnShowZCityPause", "FracSkillsMenu", function()
 	if IsValid(skillsFrame) then
-		CloseSkillsMenu()
+		if skillsFrame.Record then skillsFrame:ShowRecord(false) else CloseSkillsMenu() end
 		return false
 	end
 end)

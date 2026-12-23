@@ -7,11 +7,11 @@
 -- sorted into title / role / extra lines / objective, and redrawn here in the
 -- black and white serif look, over a black screen.
 --
--- Homicide (and its variants), Slasher, Gang Wars, Indian War and Hide and
--- Seek draw their own intro; they are left alone.
+-- Homicide (and its variants), Slasher, Gang Wars, Indian War, Hide and Seek and
+-- Neighborhood War draw their own intro; they are left alone.
 
 local INTRO_END = 8.5 -- seconds after the round starts
-local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true, hideandseek = true } -- these have their own intro
+local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true, hideandseek = true, nwar = true } -- these have their own intro
 
 local function ModeKey()
 	return zb and (zb.CROUND_MAIN or zb.CROUND) or nil

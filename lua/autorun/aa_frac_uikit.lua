@@ -507,6 +507,7 @@ local function ModelOf(path)
 				ent:SetNoDraw(true)
 				ent:SetPos(vector_origin)
 				ent:SetAngles(angle_zero)
+				if hg.FixArmorSkin then hg.FixArmorSkin(ent, path) end
 				local mn, mx = ent:GetRenderBounds()
 				local ax = { { Vector(1, 0, 0), mx.x - mn.x }, { Vector(0, 1, 0), mx.y - mn.y }, { Vector(0, 0, 1), mx.z - mn.z } }
 				table.sort(ax, function(a, b) return a[2] < b[2] end)
@@ -589,6 +590,25 @@ end
 local swap
 function K.Swapping() return swap ~= nil end
 function K.Covered() return swap ~= nil and swap.running == true end
+
+-- a menu that fills the screen and lets nothing through says so with K.CoverWorld(panel);
+-- while it is all there, cl_camera.lua leaves the world behind it undrawn
+local covers = {}
+local cvWorld = CreateClientConVar("hg_menu_skip_world", "1", true, false, "Do not draw the world behind menus that cover the whole screen", 0, 1)
+function K.CoverWorld(pnl)
+	pnl.hgCoverAt = RealTime() + 1.2
+	covers[#covers + 1] = pnl
+end
+function hg.WorldCovered()
+	if #covers == 0 then return false end
+	local yes = false
+	for i = #covers, 1, -1 do
+		local p = covers[i]
+		if not IsValid(p) then table.remove(covers, i)
+		elseif not p.Closing and p:IsVisible() and p:GetAlpha() >= 255 and RealTime() > p.hgCoverAt then yes = true end
+	end
+	return yes and not swap and cvWorld:GetBool()
+end
 
 local function SwapRun(s)
 	if s.ran then return end

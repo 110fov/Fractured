@@ -10,7 +10,8 @@ local hg_melee_debug = CreateConVar("hg_melee_debug", "0", FCVAR_NONE, "Print ho
 
 -- ── effects (particles and weapon recoil are done by cl_melee_combat.lua) ───────
 
-function MC.Fx(tier, pos, normal, blockerMat, attackerMat, blockerWep, attackerWep)
+-- stumbles: 0 nobody, 1 the blocker, 2 the attacker steps back out of balance
+function MC.Fx(tier, pos, normal, blockerMat, attackerMat, blockerWep, attackerWep, stumbles)
 	net.Start("hg_meleefx", true)
 		net.WriteVector(pos)
 		net.WriteNormal(normal)
@@ -19,7 +20,27 @@ function MC.Fx(tier, pos, normal, blockerMat, attackerMat, blockerWep, attackerW
 		net.WriteUInt(MC.MAT[attackerMat] or MC.MAT.flesh, 3)
 		net.WriteEntity(IsValid(blockerWep) and blockerWep or NULL)
 		net.WriteEntity(IsValid(attackerWep) and attackerWep or NULL)
+		net.WriteUInt(stumbles or 0, 2)
 	net.SendPVS(pos)
+end
+
+-- A step or two backwards, on the feet: three pushes that get weaker, so the legs walk it
+-- off. The body's part of it is drawn by the clients (cl_item_hands.lua: BodyDip)
+function MC.StumbleBack(ply, from, power)
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:InVehicle() then return false end
+	if not ply:OnGround() or (ply.hgStumbledAt or 0) > CurTime() - 0.7 then return false end
+	ply.hgStumbledAt = CurTime()
+	local dir = ply:GetPos() - from
+	dir.z = 0
+	if dir:LengthSqr() < 1 then dir = -ply:GetForward() end
+	dir:Normalize()
+	for i = 0, 2 do
+		timer.Simple(i * 0.1, function()
+			if not IsValid(ply) or not ply:Alive() or IsValid(ply.FakeRagdoll) or not ply:OnGround() then return end
+			ply:SetVelocity(dir * (power or 1) * (190 - i * 50))
+		end)
+	end
+	return true
 end
 -- roughly where the blocking weapon is: in front of the blocker's face
 local function guardPos(ply)
@@ -80,7 +101,9 @@ local KICK = {parry = 2, strong = 4, weak = 9, broken = 11, smash = 14}
 function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 	opts = opts or {}
 
-	local timing = MC.GetBlockTier(victimWep)
+	local timing, held = MC.GetBlockTier(victimWep)
+	local strength = MC.GuardStrength(held)
+	local stumbles = 0
 	local fails, sizeDiff = MC.GuardFails(attackerWep, victimWep)
 	local tier = fails or timing
 	local now = CurTime()
@@ -97,7 +120,7 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 		if fails then
 			stop = (fails == "smash" and MC.SmashStop or MC.BrokenStop)[timing]
 		else
-			stop = timing == "strong" and MC.StrongStop or MC.WeakStop
+			stop = Lerp(strength, MC.WeakStop, MC.StrongStop)
 			-- a bigger weapon pushes more of the hit through
 			if sizeDiff > 0 then stop = stop * 0.8 end
 		end
@@ -123,17 +146,13 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 		end
 
 		MC.Stagger(attacker, attackerWep, MC.ParryStagger)
-
-		if IsValid(attacker) and attacker:IsPlayer() then
-			local push = (attacker:GetPos() - victim:GetPos())
-			push.z = 0
-			attacker:SetVelocity(push:GetNormalized() * 160)
-		end
+		if MC.StumbleBack(attacker, victim:GetPos(), 1) then stumbles = 2 end
 	else
+		victim.hgGuardedAt = now
 		if isFists and victimWep.HandleBlockStamina then
 			victimWep:HandleBlockStamina(attacker, hitForce(attackerWep))
 		elseif stamina then
-			local cost = hitForce(attackerWep) * 0.2 * (tier == "strong" and 0.6 or 1.4) * (opts.mul or 1)
+			local cost = hitForce(attackerWep) * 0.2 * (fails and 1.4 or Lerp(strength, 1.4, 0.6)) * (opts.mul or 1)
 			stamina.subadd = (stamina.subadd or 0) + cost
 		end
 
@@ -151,11 +170,10 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 		-- too big to hold: the blocker is driven back, and thrown off balance by a smash
 		if fails then
 			if fails == "smash" then MC.Stagger(victim, victimWep, MC.SmashStagger) end
-			if IsValid(attacker) then
-				local push = victim:GetPos() - attacker:GetPos()
-				push.z = 0
-				victim:SetVelocity(push:GetNormalized() * (fails == "smash" and 200 or 120))
-			end
+			if IsValid(attacker) and MC.StumbleBack(victim, attacker:GetPos(), fails == "smash" and 1.15 or 0.8) then stumbles = 1 end
+		elseif IsValid(attacker) and math.random() < MC.WeakStumble * (1 - strength) * (0.7 + 0.15 * MC.GetSize(attackerWep)) then
+			-- tired arms: it goes through to the body and takes them back a step
+			if MC.StumbleBack(victim, attacker:GetPos(), 0.8) then stumbles = 1 end
 		end
 	end
 
@@ -175,15 +193,15 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 		sound.Play(victimWep.BlockImpactSound, pos, 60, math.random(95, 105), 1)
 	end
 
-	MC.Fx(tier, pos, normal, blockerMat, attackerMat, victimWep, attackerWep)
+	MC.Fx(tier, pos, normal, blockerMat, attackerMat, victimWep, attackerWep, stumbles)
 
 	if victimWep.SetLastBlockTime then victimWep:SetLastBlockTime(now) end
 	hook.Run("HG_MeleeBlocked", attacker, victim, tier, dmgMul)
 
 	if hg_melee_debug:GetBool() then
-		print(string.format("[melee block] %s (size %d, %s) hit %s (size %d, %s): timing %s, result %s, %d%% of the damage goes through",
+		print(string.format("[melee block] %s (size %d, %s) hit %s (size %d, %s): timing %s after %.2f s, result %s, %d%% of the damage goes through, stumble %d",
 			IsValid(attackerWep) and attackerWep:GetClass() or "?", MC.GetSize(attackerWep), attackerMat,
-			victimWep:GetClass(), MC.GetSize(victimWep, true), blockerMat, timing, tier, math.Round(dmgMul * 100)))
+			victimWep:GetClass(), MC.GetSize(victimWep, true), blockerMat, timing, held, tier, math.Round(dmgMul * 100), stumbles))
 	end
 
 	return dmgMul, tier

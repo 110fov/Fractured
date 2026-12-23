@@ -466,10 +466,12 @@ local function NET_Fake2(num, ply, send)
 	end
 end
 
-local function NET_Up(ply, send)
+-- fade: seconds the clients take from the last pose of the body into the player (hg.UnfakeBlend, cl_fake.lua)
+local function NET_Up(ply, send, fade)
 	net.Start("Player Ragdoll")
 	net.WriteEntity(ply)
 	net.WriteEntity(NULL)
+	net.WriteFloat(fade or 0)
 	--net.WriteInt(0,32)
 	if IsValid(send) and send:IsPlayer() then
 		net.Send(send)
@@ -1133,7 +1135,8 @@ function hg.Fake(ply, huyragdoll, no_freemove, force)
 	--end)
 
 	timer.Simple(0, function() -- bandaid shitfix for now
-		ply:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
+		-- not when they are up again by now: they stayed a ghost
+		if IsValid(ply) and ply.FakeRagdoll == ragdoll then ply:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE) end
 	end)
 
 	if ply:FlashlightIsOn() then ply:Flashlight(false) end
@@ -1235,11 +1238,43 @@ hook.Add("CanControlFake","stunnednocontrol",function(ply,rag)
 	if (ply.organism.stun - CurTime()) > 0 then return false end
 end)
 
+-- What a player on their feet has to be. Anything left over from the ragdoll (the
+-- tiny hull, the vehicle collision group, noclip) made them a ghost.
+local STAND_HULL = 10
+local function MakeSolid(ply)
+	if ply:GetCollisionGroup() ~= COLLISION_GROUP_PLAYER then ply:SetCollisionGroup(COLLISION_GROUP_PLAYER) end
+	if ply:GetMoveType() ~= MOVETYPE_WALK then ply:SetMoveType(MOVETYPE_WALK) end
+	if ply:GetSolid() ~= SOLID_BBOX then ply:SetSolid(SOLID_BBOX) end
+	ply:RemoveSolidFlags(FSOLID_NOT_SOLID)
+	local _, top = ply:GetHull()
+	if top.x < STAND_HULL - 0.1 then
+		ply:SetHull(Vector(-STAND_HULL, -STAND_HULL, 0), Vector(STAND_HULL, STAND_HULL, 72))
+		ply:SetHullDuck(Vector(-STAND_HULL, -STAND_HULL, 0), Vector(STAND_HULL, STAND_HULL, 36))
+		ply:SetViewOffset(Vector(0, 0, 64))
+		ply:SetViewOffsetDucked(Vector(0, 0, 38))
+	end
+end
+hg.MakeSolid = MakeSolid
+
+-- the last step of getting up: the old body goes and the player is all there is
+local function FinishFakeUp(ply, ragdoll)
+	if IsValid(ragdoll) then ragdoll:Remove() end
+	if not IsValid(ply) or IsValid(ply.FakeRagdoll) then return end
+	ply:SetNWEntity("FakeRagdoll", NULL)
+	hg.ragdollFake[ply] = nil
+	if not ply:Alive() then return end
+	ply:DrawShadow(true)
+	ply:SetRenderMode(RENDERMODE_NORMAL)
+	if not ply:InVehicle() then MakeSolid(ply) end
+end
+
 local util_TraceLine = util.TraceLine
 function hg.FakeUp(ply, forced, instant, noDuck)
 	local ragdoll = ply.FakeRagdoll
 	
 	if !IsValid(ragdoll) then return end
+	-- a slit throat on the floor: nobody gets up from that, whoever asks
+	if not ply:InVehicle() and hg.NeckKeepsDown and hg.NeckKeepsDown(ply) then return false end
 
 	if ragdoll.welds then
 		if ply:InVehicle() then
@@ -1382,37 +1417,28 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 		ragdoll.override = true
 		
-		NET_Up(ply)
+		-- standing already (get-up animation, caught their balance): a short fade
+		local fade = noDuck and 0.45 or 0.8
+		NET_Up(ply, nil, fade)
+		ply:SetNWFloat("hgUpAt", CurTime())
 
 		if not instant then
+			-- Only the picture of the old body is needed for the fade. It stays
+			-- where it was let go, and nothing hits it instead of the player.
+			ragdoll:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
+			ragdoll:SetNotSolid(true)
+			for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+				local phys = ragdoll:GetPhysicsObjectNum(i)
+				if IsValid(phys) then phys:EnableMotion(false) end
+			end
+			MakeSolid(ply)
 			ply:SetRenderMode(RENDERMODE_NORMAL)
 			--ply:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
 			--ply:SetSolidFlags(bit.bor(ply:GetSolidFlags(), FSOLID_NOT_SOLID, FSOLID_TRIGGER, FSOLID_USE_TRIGGER_BOUNDS))
 			ply:DrawShadow(false)
 
-			timer.Create("faking_up"..ply:EntIndex(), 1, 1, function()
-				if IsValid(ragdoll) then
-					local posit = ragdoll:GetBoneMatrix(ragdoll:LookupBone("ValveBiped.Bip01_Spine4")):GetTranslation()
-					//pos = hg.GetUpPos(ply, posit, 50, 50) or oldpos
-				end
-
-				if IsValid(ragdoll) then
-					ragdoll:Remove()
-				end
-
-				ply:SetNWEntity("FakeRagdoll",NULL)
-
-				ply:DrawShadow(true)
-				ply:SetRenderMode(RENDERMODE_NORMAL)
-				ply:SetCollisionGroup(COLLISION_GROUP_PLAYER)
-
-				--ply:SetSolidFlags(bit.band(ply:GetSolidFlags(), bit.bnot(FSOLID_NOT_SOLID), bit.bnot(FSOLID_TRIGGER), bit.bnot(FSOLID_USE_TRIGGER_BOUNDS)))
-				hg.ragdollFake[ply] = nil
-				ply:SetMoveType(MOVETYPE_WALK)
-
-				if pos then
-					--ply:SetPos(pos)
-				end
+			timer.Create("faking_up"..ply:EntIndex(), fade + 0.05, 1, function()
+				FinishFakeUp(ply, ragdoll)
 			end)
 		else
 			ply:DrawShadow(true)
@@ -1649,10 +1675,10 @@ function hg.GetUpPos(target,pos,tries,starttries)
 
 		return vec
 	end
-	tries = tries - 1
-
-
+	-- the first try is the very spot the body is at. (The count went down before
+	-- this was asked, so it never was, and everybody stood up some 10 units off.)
 	local offset = tries == starttries and vector_origin or VectorRand(-32,32)
+	tries = tries - 1
 	local newpos = pos + offset
 
 	local t = {}

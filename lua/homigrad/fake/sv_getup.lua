@@ -682,6 +682,9 @@ hook.Add("HomigradDamage", "HG-GetupAnim", function(victim, dmginfo)
 	local att, inf = dmginfo:GetAttacker(), dmginfo:GetInflictor()
 	if (dmginfo:IsDamageType(DMG_CRUSH) or dmginfo:IsDamageType(DMG_FALL))
 		and (not IsValid(att) or att == ply or att == ply.FakeRagdoll) then return end
+	-- an arm that meets a crate or a door on the way: thrown things count below,
+	-- by how fast they came
+	if dmginfo:IsDamageType(DMG_CRUSH) and not att:IsPlayer() and not att:IsNPC() and not att:IsRagdoll() then return end
 
 	local dir = dmginfo:GetDamageForce()
 	dir.z = 0
@@ -730,6 +733,13 @@ hook.Add("Ragdoll Collide", "HG-GetupAnim", function(rag, data)
 	if not IsValid(theirs) or theirs:GetMass() < 4 then return end
 	local speed = data.TheirOldVelocity and data.TheirOldVelocity:Length() or 0
 	if speed < IMPACT_MIN then return end
+	-- the arms give way, only the head, the back and the hips bring one down
+	local arms = IsValid(ply.GetupAnim) and ply.GetupAnim.Arms
+	if arms and IsValid(data.PhysObject) then
+		for _, arm in pairs(arms) do
+			for i = 1, 3 do if rag:GetPhysicsObjectNum(arm[i]) == data.PhysObject then return end end
+		end
+	end
 
 	target.Disrupt = (target.Disrupt or 0) + (speed - IMPACT_MIN) * IMPACT_MUL
 	if target.Disrupt >= DISRUPT_MAX then

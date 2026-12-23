@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Fiber Wire"
-SWEP.Instructions = "This is a single cylindrical, flexible strand of metal connected to two ergonomic grips made of carbon fibre and metal. Use it to strange people.\n\nLMB to swing.\nWhen strangling, press LMB to stop strangling."
+SWEP.Instructions = "This is a single cylindrical, flexible strand of metal connected to two ergonomic grips made of carbon fibre and metal. Use it to strange people.\n\nLMB to swing.\nWhen strangling, press E again and again to saw through the neck, LMB to stop strangling."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -250,6 +250,7 @@ local function StartStrangle(self, victim)
             self:SetStrangling(true)
             foundRag.Strangler, foundRag.StrangleLocked = owner, true
             self.StrangleRag = foundRag
+    self:SetNW2Entity("hgSawRag", foundRag)
             self.VictimPlayer = nil 
 
             local physCount = foundRag:GetPhysicsObjectCount()
@@ -294,10 +295,13 @@ local function StartStrangle(self, victim)
     -- Mark strangling state
     self:SetStrangling(true)
     self.StrangleRag = rag
+    self:SetNW2Entity("hgSawRag", rag)
+    self:SetNW2Float("hgSaw", 0)
+    self._fw_use, self._fw_saw_at, self._fw_saw_want, self._fw_saw_done = true, nil, nil, nil
 
 
     -- === НОВОЕ: инициализация звуков ===
-    self.nextBreathSound = CurTime() + math.Rand(3, 5)
+    self.nextBreathSound = CurTime() + 0.35
     self.breathStage = 0        -- 0 = вдохи, 1 = агональное дыхание
     self.inhaleCount = 0
     
@@ -438,8 +442,19 @@ local function StopStrangle(self)
     self.InitialHeadAng = nil
     self._fw_last_victim_o2 = nil
     
-    self.SlittingArteryTime = nil
-    self.ArterySlitDone = nil
+    self:SetNW2Float("hgSaw", 0)
+    self._fw_saw_done = nil
+    if IsValid(rag) and self._fw_choke then rag:StopSound(self._fw_choke) end
+    self._fw_choke = nil
+    -- what the strokes hurt comes all at once afterwards: no cry of pain on every press
+    local hurt = self._fw_hurt or 0
+    self._fw_hurt = nil
+    if hurt > 0 then
+        local ply = GetFiberwireVictimPlayer(rag)
+        if IsValid(ply) and ply:Alive() and ply.organism then
+            ply.organism.painadd = (ply.organism.painadd or 0) + hurt
+        end
+    end
 
 
     if CLIENT or (IsValid(owner) and owner:IsPlayer()) then
@@ -474,6 +489,224 @@ local function StopStrangle(self)
 
 end
 -- ========================================================================
+
+-- Slitting the neck: every press of E is one stroke of the wire, from one side to the
+-- other. hgSaw (0..1) is how far through it is, hgSawN counts the strokes for the clients.
+local STROKES = 12       -- presses until it is through
+local STROKE_TIME = 0.24 -- the arms are not faster than that
+
+if SERVER then
+    for i = 1, 3 do resource.AddFile("sound/cleaver/hit" .. i .. ".mp3") end
+
+    local function NeckOf(rag)
+        local b = rag:LookupBone("ValveBiped.Bip01_Neck1") or rag:LookupBone("ValveBiped.Bip01_Head1")
+        local pos = b and rag:GetBonePosition(b)
+        return pos or rag:WorldSpaceCenter()
+    end
+
+    local function Slit(self, rag, victim)
+        local owner = self:GetOwner()
+        local pos = NeckOf(rag)
+        local dmg = DamageInfo()
+        dmg:SetDamage(10)
+        dmg:SetDamageType(DMG_SLASH)
+        dmg:SetAttacker(owner)
+        dmg:SetInflictor(self)
+        dmg:SetDamagePosition(pos)
+        sound.Play("cleaver/hit" .. math.random(3) .. ".mp3", pos, 80, math.random(86, 92), 1)
+        if hg.BloodMist then hg.BloodMist(victim or rag, pos, owner:GetAimVector(), 14, true, 1) end
+        owner:ViewPunch(Angle(-3, math.Rand(-2, 2), math.Rand(-3, 3)))
+        if victim and victim:Alive() then
+            -- Deliberate cut: force the carotid even though melee cannot open it
+            -- through the normal organ gate.
+            if victim.organism and hg.organism and hg.organism.ForceCarotid then
+                hg.organism.ForceCarotid(victim.organism, 16, dmg, owner:GetAimVector(), pos)
+            end
+            WriteFiberwireKarma(self, rag, HITGROUP_NECK, zb and zb.MaximumHarm or 16, dmg)
+        end
+        StopStrangle(self)
+        if victim and victim:Alive() and ZC_NeckSlash then ZC_NeckSlash(victim, "weapon_fiberwire", false, 0.55) end
+    end
+
+    local function Stroke(self, rag, victim, now)
+        local owner = self:GetOwner()
+        self._fw_saw_at, self._fw_saw_want = now, nil
+        local n = (self:GetNW2Int("hgSawN", 0) + 1) % 1024
+        self:SetNW2Int("hgSawN", n)
+        -- worn out, the strokes get shorter
+        local stam = owner.organism and owner.organism.stamina
+        local power = 1
+        if stam and stam[1] then
+            power = math.Clamp(0.55 + stam[1] / 120, 0.55, 1)
+            stam[1] = math.max(stam[1] - 1.5, 0)
+        end
+        local cut = math.min(self:GetNW2Float("hgSaw", 0) + power / STROKES, 1)
+        if cut > 0.999 then cut = 1 end
+        self:SetNW2Float("hgSaw", cut)
+
+        local pos, aim = NeckOf(rag), owner:GetAimVector()
+        local s = n % 2 == 0 and 1 or -1
+        local side = owner:GetRight() * s
+        -- the cleaver going into somebody, on every stroke
+        sound.Play("cleaver/hit" .. math.random(3) .. ".mp3", pos, 70, math.random(97, 109), 0.6 + 0.3 * cut)
+        if cut > 0.2 then
+
+            -- blood: a few drops first, more the deeper it gets
+            local ed = EffectData()
+            ed:SetOrigin(pos + aim * 3 + side * 2)
+            ed:SetNormal((side + aim * 0.5):GetNormalized())
+            ed:SetEntity(rag)
+            util.Effect("BloodImpact", ed, true, true)
+            if hg.BloodMist and cut > 0.45 then hg.BloodMist(victim or rag, pos, side + aim * 0.6, 2 + math.floor(6 * cut), true, 0) end
+            if cut > 0.35 then util.Decal("Blood", pos, pos + side * 40 - Vector(0, 0, 70), { rag, owner }) end
+        end
+        owner:ViewPunch(Angle(0.35, s * -0.9, s * 0.8))
+
+        -- the head is dragged along with the wire
+        local b = rag:LookupBone("ValveBiped.Bip01_Head1")
+        local pb = b and rag:TranslateBoneToPhysBone(b) or -1
+        local phys = pb >= 0 and rag:GetPhysicsObjectNum(pb)
+        if IsValid(phys) then
+            -- only a tug: pushed harder, the neck swings out of the wire
+            phys:AddVelocity(side * 24)
+            phys:AddAngleVelocity(VectorRand() * 18)
+        end
+        local org = victim and victim:Alive() and victim.organism
+        if org then
+            self._fw_hurt = (self._fw_hurt or 0) + 3.5
+            if not org.otrub then
+                victim:ViewPunch(Angle(math.Rand(-2, 1), s * 2.4, math.Rand(-2, 2)))
+                victim:Notify("It's cutting into my throat..", 6, "fiberwire_saw", 0, nil, Color(200, 40, 40))
+            end
+        end
+        if cut >= 1 then self._fw_saw_done = now + STROKE_TIME * 0.7 end
+    end
+
+    -- true: it is over, nothing left to hold
+    function SWEP:SawThink()
+        local owner, rag, now = self:GetOwner(), self.StrangleRag, CurTime()
+        if not IsValid(owner) or not IsValid(rag) or not rag:IsRagdoll() then return end
+        local victim = GetFiberwireVictimPlayer(rag)
+        if self._fw_saw_done then
+            if now < self._fw_saw_done then return end
+            self._fw_saw_done = nil
+            Slit(self, rag, victim)
+            return true
+        end
+        local use = owner:KeyDown(IN_USE)
+        local pressed = use and not self._fw_use
+        self._fw_use = use
+        if IsValid(owner.FakeRagdoll) or (self._fw_lock_until or 0) > now then return end
+        -- a press a little early is not lost, it follows on
+        if pressed then self._fw_saw_want = now + 0.3 end
+        local last = self._fw_saw_at or 0
+        if self._fw_saw_want and now <= self._fw_saw_want and now - last >= STROKE_TIME then
+            Stroke(self, rag, victim, now)
+        elseif now - last > 1.6 and now > (self._fw_saw_fade or 0) and self:GetNW2Float("hgSaw", 0) > 0 then
+            -- left alone, it slips out of the groove little by little
+            self._fw_saw_fade = now + 0.5
+            self:SetNW2Float("hgSaw", math.max(self:GetNW2Float("hgSaw", 0) - 0.02, 0))
+        end
+    end
+end
+
+if CLIENT then
+    local NeckFix
+    local WIRE = { "Wire005", "Wire007", "Wire008", "Wire009", "Wire", "Wire001", "Wire002", "Wire004", "Wire003" }
+    local REACH = 13 -- further than this the arms would have to stretch
+
+    -- how far the model has to move so the wire runs through the neck (nil: cannot tell)
+    function NeckFix(self, s, pos, ang, cut)
+        local owner, rag = self:GetOwner(), self:GetNW2Entity("hgSawRag")
+        local wm = IsValid(self.worldModel) and self.worldModel or IsValid(self.model) and self.model or nil
+        if not wm or not IsValid(owner) or not IsValid(rag) then return end
+        local neck, head = rag:LookupBone("ValveBiped.Bip01_Neck1"), rag:LookupBone("ValveBiped.Bip01_Head1")
+        local nm, hm = neck and rag:GetBoneMatrix(neck), head and rag:GetBoneMatrix(head)
+        if not nm or not hm then return end
+        local throat = LerpVector(0.55, nm:GetTranslation(), hm:GetTranslation())
+
+        local fwd = owner:EyeAngles()
+        fwd.p, fwd.r = 0, 0
+        local right = fwd:Right()
+        fwd = fwd:Forward()
+
+        -- the part of the wire that is furthest round the front, as the model last stood
+        if s.model ~= wm:GetModel() then
+            s.model, s.bones, s.at0 = wm:GetModel(), {}, nil
+            for _, name in ipairs(WIRE) do s.bones[#s.bones + 1] = wm:LookupBone(name) end
+        end
+        local mid, front, n = Vector(), nil, 0
+        for _, b in ipairs(s.bones) do
+            local m = wm:GetBoneMatrix(b)
+            if m then
+                local at = m:GetTranslation()
+                mid:Add(at)
+                n = n + 1
+                local d = at:Dot(fwd)
+                if not front or d > front then front = d end
+            end
+        end
+        if n == 0 then return end
+        mid:Div(n)
+        mid = mid + fwd * (front - mid:Dot(fwd))
+        local at0 = WorldToLocal(mid, angle_zero, wm:GetPos(), wm:GetAngles())
+        if at0:LengthSqr() > 6400 then return end
+        s.at0 = s.at0 and LerpVector(1 - math.exp(-FrameTime() * 14), s.at0, at0) or at0
+
+        -- skin of the throat first, deeper with every stroke; each stroke bites in the middle
+        local bite = 1 - math.min(math.abs(s.x), 1)
+        local to = throat + fwd * (2.5 - 1.7 * cut - 0.5 * bite * s.w) + right * (s.x * 3.6)
+        local fix = to - LocalToWorld(s.at0, angle_zero, pos, ang)
+        local len = fix:Length()
+        if len > 45 then return end
+        if len > REACH then fix:Mul(REACH / len) end
+        s.hold = math.Approach(s.hold or 0, 1, FrameTime() * 4)
+        return fix * s.hold
+    end
+
+    -- The stroke itself: hands and wire run across from one side to the other on a
+    -- spring, so quick presses flow into each other. (Called for everybody whose wire
+    -- is drawn; the hands are placed from this model.)
+    function SWEP:HitStopPose(pos, ang)
+        pos, ang = self.BaseClass.HitStopPose(self, pos, ang)
+        if not self:GetStrangling() then self.hgSawPose = nil return pos, ang end
+        local now = CurTime()
+        local s = self.hgSawPose
+        if not s then
+            s = { x = 0, v = 0, w = 0, n = self:GetNW2Int("hgSawN", 0), at = 0, t = now }
+            self.hgSawPose = s
+        end
+        local n = self:GetNW2Int("hgSawN", 0)
+        if n ~= s.n then s.n, s.at = n, now end
+        local dt = math.Clamp(now - s.t, 0, 0.1)
+        s.t = now
+        local busy = now - s.at < 0.7
+        local to = busy and (n % 2 == 0 and 1 or -1) or 0
+        local stiff, damp = busy and 330 or 70, busy and 27 or 14
+        s.w = Lerp(1 - math.exp(-dt * 8), s.w, busy and 1 or 0)
+        while dt > 0 do
+            local h = math.min(dt, 0.01)
+            s.v = s.v + ((to - s.x) * stiff - s.v * damp) * h
+            s.x = s.x + s.v * h
+            dt = dt - h
+        end
+        local cut = self:GetNW2Float("hgSaw", 0)
+        ang = Angle(ang)
+        ang:RotateAroundAxis(ang:Up(), s.x * -6)
+        ang:RotateAroundAxis(ang:Forward(), s.x * 8)
+        pos = pos + Vector(0, 0, math.sin(now * 61) * 0.05 * s.w)
+
+        -- The wire lies on the throat and runs through it from side to side: where it is
+        -- on the model comes from its own bones, where it belongs from the neck.
+        local fix = NeckFix(self, s, pos, ang, cut)
+        if fix then
+            pos = pos + fix
+        else
+            pos = pos + ang:Right() * (s.x * 3.1) - ang:Forward() * (1.1 * s.w + 0.7 * math.abs(s.x))
+        end
+        return pos, ang
+    end
+end
 
 -- Public release hook for the choke minigame: StopStrangle is file-local, so
 -- the minigame needs a method that can reach it from another file.
@@ -621,14 +854,6 @@ function SWEP:PrimaryAttack()
     if self:GetStrangling() then
         if (self._fw_lock_until or 0) > CurTime() then return end
         
-        local owner = self:GetOwner()
-        if IsValid(owner) and owner:KeyDown(IN_USE) then
-            if not self.SlittingArteryTime then
-                self.SlittingArteryTime = CurTime()
-            end
-            return
-        end
-        
         if SERVER then StopStrangle(self) end
         return
     end
@@ -703,62 +928,10 @@ function SWEP:CustomThink()
     end
 
     if self:GetStrangling() then
-        local shakeMag = 0.015
-        
-        local owner = self:GetOwner()
-        if IsValid(owner) then
-            if owner:KeyDown(IN_USE) then
-                -- Holding +use starts the neck cut on its own, no LMB needed.
-                if not self.SlittingArteryTime then self.SlittingArteryTime = CurTime() end
-            else
-                self.SlittingArteryTime = nil
-            end
-        end
-        
-        if self.SlittingArteryTime then
-            local elapsed = CurTime() - self.SlittingArteryTime
-            shakeMag = shakeMag + math.Clamp(elapsed / 1.2, 0, 1) * 0.4
-            
-            if SERVER and elapsed >= 1.2 and not self.ArterySlitDone then
-                self.ArterySlitDone = true
-                
-                local rag = self.StrangleRag
-                local ragPly = hg and hg.RagdollOwner and hg.RagdollOwner(rag) or nil
-                
-                local owner = self:GetOwner()
-                
-                local dmg = DamageInfo()
-                dmg:SetDamage(10)
-                dmg:SetDamageType(DMG_SLASH)
-                dmg:SetAttacker(owner)
-                dmg:SetInflictor(self)
-                local hitPos = rag and rag:GetPos() or owner:GetPos()
-                if IsValid(rag) then
-                    local headPhys = hg and hg.realPhysNum and hg.realPhysNum(rag, 10)
-                    if headPhys then
-                        local phys = rag:GetPhysicsObjectNum(headPhys)
-                        if IsValid(phys) then
-                            hitPos = phys:GetPos()
-                        end
-                    end
-                end
-                dmg:SetDamagePosition(hitPos)
-                
-                if IsValid(ragPly) and ragPly:IsPlayer() then
-                    -- Deliberate aimed cut: force the carotid even though melee
-                    -- cannot open it through the normal organ gate.
-                    if ragPly.organism and hg and hg.organism and hg.organism.ForceCarotid then
-                        hg.organism.ForceCarotid(ragPly.organism, 16, dmg, owner:GetAimVector(), hitPos)
-                    end
-                    sound.Play("weapons/blades/slash.mp3", hitPos, 78, math.random(95, 105), 0.9)
-                    WriteFiberwireKarma(self, rag, HITGROUP_NECK, zb and zb.MaximumHarm or 16, dmg)
-                end
-                
-                StopStrangle(self)
-                return
-            end
-        end
-        
+        local cut = self:GetNW2Float("hgSaw", 0)
+        local shakeMag = 0.015 + 0.03 * cut
+        if SERVER and self:SawThink() then return end
+
         local shake = Vector(math.Rand(-shakeMag, shakeMag), math.Rand(-shakeMag, shakeMag), math.Rand(-shakeMag, shakeMag))
         self.HoldPos = Vector(-4.85, -2, 0) + shake
     else
@@ -830,32 +1003,27 @@ function SWEP:CustomThink()
                         isFemale = ThatPlyIsFemale(ragPly)
                     end
 
-                    if self.breathStage == 0 then
-                        -- Вдохи (inhale)
-                        if isFemale then
-                            local r = math.random(1, 5)
-                            soundToPlay = "breathing/inhale/female/inhale_0" .. r .. ".wav"
-                        else
-                            local r = math.random(1, 4)
-                            soundToPlay = "breathing/inhale/male/inhale_0" .. r .. ".wav"
-                        end
-                        self.inhaleCount = (self.inhaleCount or 0) + 1
-                        if self.inhaleCount >= 5 then
-                            self.breathStage = 1   -- после пяти вдохов переключаемся на агональное дыхание
-                        end
+                    -- fighting for air the whole time; the further through the wire is,
+                    -- the more it turns into drowning. Always the victim's own voice.
+                    self.inhaleCount = (self.inhaleCount or 0) + 1
+                    local her = isFemale and "female" or "male"
+                    local sawn = self:GetNW2Float("hgSaw", 0)
+                    if sawn > 0.45 and self.inhaleCount % 2 == 0 then
+                        soundToPlay = "zcitysnd/real_sonar/" .. her .. "_drown" .. math.random(5) .. ".mp3"
+                    elseif self.inhaleCount % 2 == 0 then
+                        soundToPlay = "zcitysnd/real_sonar/" .. her .. "_wheeze" .. math.random(5) .. ".mp3"
                     else
-                        -- Агональное дыхание (общие звуки)
-                        local r = math.random(1, 13)
-                        soundToPlay = "breathing/agonalbreathing_" .. r .. ".wav"
+                        soundToPlay = "breathing/inhale/" .. her .. "/inhale_0" .. math.random(isFemale and 5 or 4) .. ".wav"
                     end
-
                     if soundToPlay then
                         -- Проигрываем звук от регдолла жертвы с невысокой громкостью (уровень 50)
-                        rag:EmitSound(soundToPlay, 50, 100)
+                        if self._fw_choke then rag:StopSound(self._fw_choke) end
+                        self._fw_choke = soundToPlay
+                        rag:EmitSound(soundToPlay, 62, math.random(97, 103), 1, CHAN_VOICE)
                     end
 
                     -- Устанавливаем следующий интервал (3-5 секунд)
-                    self.nextBreathSound = CurTime() + math.Rand(3, 5)
+                    self.nextBreathSound = CurTime() + math.Rand(1.2, 1.9)
                 end
             end
         end
@@ -1044,17 +1212,142 @@ if SERVER then
 end
 
 if CLIENT then
+    -- The prompt: a big E with the wire going through it. Every press drags the wire to the
+    -- other side, tears the letter further apart and shakes the lot.
+    local K = hg and hg.Kit
+    if K and K.Fonts then
+        K.Fonts("fwsaw", function(mk)
+            mk("FracSawKey", 170, 400, K.HEAD)
+            mk("FracSawLine", 34, 400, K.HEAD)
+        end)
+    end
+    local GRAD_L, GRAD_R = Material("vgui/gradient-l"), Material("vgui/gradient-r")
+    local GRAD_U, GRAD_D = Material("vgui/gradient-u"), Material("vgui/gradient-d")
+    local INK, KEY, SUB = Color(8, 4, 4), Color(236, 230, 218), Color(236, 230, 218)
+
+    local function Key(text, x, y)
+        draw.SimpleText(text, "FracSawKey", x + 5, y + 6, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(text, "FracSawKey", x, y, KEY, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    end
+
+    function SWEP:DrawSawPrompt()
+        if not K then return end
+        local W, H = ScrW(), ScrH()
+        local s, ft, now = H / 1080, math.min(FrameTime(), 0.05), CurTime()
+        local cut, n = self:GetNW2Float("hgSaw", 0), self:GetNW2Int("hgSawN", 0)
+        local h = self.hgSawUI
+        if not h or now - h.t > 0.5 then
+            h = { kick = 0, shown = cut, n = n, x = 0, v = 0, was = -10, t = now, open = 0 }
+            self.hgSawUI = h
+        end
+        h.t = now
+        if n ~= h.n then h.n, h.kick, h.was = n, 1, now end
+        h.kick = math.max(h.kick - ft * 4.2, 0)
+        h.open = math.min(h.open + ft * 5, 1)
+        h.shown = Lerp(1 - math.exp(-ft * 14), h.shown, cut)
+        local kick, shown = h.kick * h.kick, h.shown
+
+        -- the wire swings over with every press; left alone it shows the movement by itself
+        local busy = now - h.was < 0.7
+        local to = busy and (n % 2 == 0 and 1 or -1) or math.sin(now * 3.4) * 0.5
+        local left = ft
+        while left > 0 do
+            local step = math.min(left, 0.01)
+            h.v = h.v + ((to - h.x) * (busy and 420 or 60) - h.v * (busy and 24 or 13)) * step
+            h.x = h.x + h.v * step
+            left = left - step
+        end
+
+        -- red closes in from the edges
+        local edge = math.min(26 + 60 * shown + 110 * kick, 200) * h.open
+        surface.SetDrawColor(120, 4, 4, edge)
+        local ew, eh = W * (0.13 + 0.05 * kick), H * (0.16 + 0.06 * kick)
+        surface.SetMaterial(GRAD_L) surface.DrawTexturedRect(0, 0, ew, H)
+        surface.SetMaterial(GRAD_R) surface.DrawTexturedRect(W - ew, 0, ew, H)
+        surface.SetMaterial(GRAD_U) surface.DrawTexturedRect(0, 0, W, eh)
+        surface.SetMaterial(GRAD_D) surface.DrawTexturedRect(0, H - eh, W, eh)
+
+        -- it never quite holds still, and a press throws it about
+        local beat = math.max(math.sin(now * 7.5), 0) ^ 6
+        local shake = (1.2 + 3 * shown + 17 * kick) * s
+        local x = W / 2 + math.Rand(-shake, shake) + h.x * 9 * s
+        local y = H * 0.68 + math.Rand(-shake, shake) * 0.7
+        local size = (1 + 0.05 * beat + 0.3 * kick) * Lerp(h.open, 1.5, 1)
+
+        -- slashes of blood behind it, one more every few strokes
+        for i = 1, 1 + math.floor(shown * 4.01) do
+            local w = (300 + 46 * i) * s * size
+            local yy = y + (i % 2 == 0 and 1 or -1) * (i - 1) * 17 * s
+            -- each one slashed across at its own angle
+            local turn = Matrix()
+            turn:Translate(Vector(x, yy, 0))
+            turn:Rotate(Angle(0, (i % 2 == 0 and 1 or -1) * (4 + i * 4), 0))
+            turn:Translate(Vector(-x, -yy, 0))
+            cam.PushModelMatrix(turn, true)
+            local tall = (92 - 11 * i) * s * size
+            K.Stroke(x - w / 2, yy - tall / 2, w, tall, i == 1 and h.open or 1, 96 + 14 * i, 6, 6, 205 - 18 * i)
+            cam.PopModelMatrix()
+        end
+
+        -- the letter, sawn in two along the wire
+        local key = (input.LookupBinding("+use") or "e"):upper()
+        local gap = (3 + 15 * shown + 9 * kick) * s
+        local slip = (h.x * (5 + 12 * shown + 12 * kick)) * s
+        KEY.g, KEY.b = Lerp(math.max(shown * 0.8, kick), 230, 52), Lerp(math.max(shown * 0.8, kick), 218, 44)
+        local m = Matrix()
+        m:Translate(Vector(x, y, 0))
+        m:Scale(Vector(size, size, 1))
+        m:Rotate(Angle(0, h.x * 3 + kick * math.Rand(-5, 5), 0))
+        m:Translate(Vector(-x, -y, 0))
+        cam.PushModelMatrix(m, true)
+        render.SetScissorRect(0, 0, W, y, true)
+        Key(key, x - slip, y - gap * 0.5)
+        render.SetScissorRect(0, y, W, H, true)
+        Key(key, x + slip, y + gap * 0.5)
+        render.SetScissorRect(0, 0, 0, 0, false)
+        cam.PopModelMatrix()
+
+        -- the wire: runs far across, trembles, red as far as it is through
+        local half, wx = 250 * s, x + h.x * 120 * s
+        local tilt = h.x * 16 * s
+        local sag = math.Rand(-1, 1) * (1 + 5 * kick) * s
+        K.Line(wx - half, y - tilt + 3 * s, wx + half, y + tilt + 3 * s, 5 * s, 0, 0, 0, 190)
+        K.Line(wx - half, y - tilt, x, y + sag, 3 * s, 226, 222, 214, 255)
+        K.Line(x, y + sag, wx + half, y + tilt, 3 * s, 226, 222, 214, 255)
+        local red = half * (0.12 + 0.88 * shown)
+        local ra, rb = math.max(x - red, wx - half), math.min(x + red, wx + half)
+        K.Line(ra, y + tilt * (ra - wx) / half, rb, y + tilt * (rb - wx) / half, (4 + 5 * shown + 5 * kick) * s, 205, 14, 12, 255)
+        surface.SetDrawColor(24, 22, 22, 255)
+        surface.DrawRect(wx - half - 12 * s, y - tilt - 24 * s, 13 * s, 48 * s)
+        surface.DrawRect(wx + half - s, y + tilt - 24 * s, 13 * s, 48 * s)
+
+        -- it runs down from the cut
+        for i = 1, 9 do
+            local len = math.max(shown * 1.25 - (i * 0.37 % 1) * 0.55, 0) * (60 + (i * 53 % 70)) * s
+            if len > 1 then
+                local dx = x + (i - 5) * 25 * s + math.sin(i * 4.7) * 9 * s
+                surface.SetDrawColor(150, 8, 8, 235)
+                surface.DrawRect(dx, y, math.max((2 + i % 3) * s, 1), len)
+                K.Disc(dx + (1 + i % 3 * 0.5) * s, y + len, (2.4 + i % 3) * s, 150, 8, 8, 235)
+            end
+        end
+
+        SUB.a = 235 * h.open
+        SUB.g, SUB.b = Lerp(kick, 230, 60), Lerp(kick, 218, 50)
+        INK.a = 255
+        local line = shown > 0.75 and "Finish it" or "Slit the neck"
+        local jx, jy = math.Rand(-1, 1) * 9 * kick * s, math.Rand(-1, 1) * 6 * kick * s
+        local ty = H * 0.68 + 150 * s
+        draw.SimpleText(line, "FracSawLine", W / 2 + jx + 2, ty + jy + 3, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(line, "FracSawLine", W / 2 + jx, ty + jy, SUB, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    end
+
     function SWEP:DrawHUD()
         if GetViewEntity() ~= LocalPlayer() then return end
         if LocalPlayer():InVehicle() then return end
         
         if self:GetStrangling() then
-            local x = ScrW() / 2
-            local y = ScrH() / 2
-            
-            local xrand, yrand = math.random(-1, 1), math.random(-1, 1)
-            draw.SimpleText("Hold E to cut the neck", "HomigradFontMedium", x + 2 + xrand, y + 26 + yrand, color_black, TEXT_ALIGN_CENTER)
-            draw.SimpleText("Hold E to cut the neck", "HomigradFontMedium", x + xrand, y + 25 + yrand, Color(226, 74, 62), TEXT_ALIGN_CENTER)
+            self:DrawSawPrompt()
         end
     end
 end

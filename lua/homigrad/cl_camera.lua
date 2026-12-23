@@ -767,6 +767,11 @@ local eyeangles = entmeta.EyeAngles
 local fLPly = LocalPlayer
 local IsValid = IsValid
 local function renderscene(pos, angle, fov)
+	-- a menu nobody can see through: do not draw the world for nothing
+	if hg.WorldCovered and hg.WorldCovered() then
+		render.Clear(0, 0, 0, 255, true, true)
+		return true
+	end
 	lply = IsValid(lply) and lply or fLPly()
 	
 	pos = eyepos(lply)

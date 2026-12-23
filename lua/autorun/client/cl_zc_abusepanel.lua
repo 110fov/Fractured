@@ -42,17 +42,16 @@ local function ShadowText(text, font, x, y, col, ax, ay)
 	draw.SimpleText(text, font, x, y, col, ax, ay)
 end
 
--- horizontal 3-stop gradient line, drawn in 1px columns
+-- horizontal 3-stop gradient line, drawn in 4px steps
 local function GradientLine(x, y, w, darker)
 	local c = skeet.Gradient
-	for i = 0, w - 1 do
+	local k = darker and 0.5 or 1
+	for i = 0, w - 1, 4 do
 		local t = i / math.max(w - 1, 1)
 		local a, b, f
 		if t < 0.5 then a, b, f = c[1], c[2], t * 2 else a, b, f = c[2], c[3], (t - 0.5) * 2 end
-		local col = Color(Lerp(f, a.r, b.r), Lerp(f, a.g, b.g), Lerp(f, a.b, b.b))
-		if darker then col = skeet.Brightness(col, -0.5) end
-		surface.SetDrawColor(col)
-		surface.DrawRect(x + i, y, 1, 1)
+		surface.SetDrawColor(Lerp(f, a.r, b.r) * k, Lerp(f, a.g, b.g) * k, Lerp(f, a.b, b.b) * k)
+		surface.DrawRect(x + i, y, math.min(4, w - i), 1)
 	end
 end
 
@@ -417,31 +416,6 @@ local function Button(parent, label, onPress)
 	return b
 end
 
--- lays out buttons in a grid inside a group box
-local function ButtonGrid(parent, cols, defs)
-	local grid = parent:Add("DPanel")
-	grid:Dock(TOP)
-	grid:DockMargin(0, 4, 0, 0)
-	grid.Paint = nil
-	local rows = math.ceil(#defs / cols)
-	grid:SetTall(rows * 26)
-
-	local buttons = {}
-	for i, def in ipairs(defs) do
-		buttons[i] = Button(grid, def[1], def[2])
-	end
-
-	grid.PerformLayout = function(g, w, h)
-		local bw = (w - (cols - 1) * 4) / cols
-		for i, b in ipairs(buttons) do
-			local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
-			b:SetPos(math.floor(c * (bw + 4)), r * 26)
-			b:SetSize(math.floor(bw), 22)
-		end
-	end
-	return grid, buttons
-end
-
 local function BuildPlayerList(list)
 	list:Clear()
 	local players = player.GetAll()
@@ -467,231 +441,285 @@ local function BuildPlayerList(list)
 	end
 end
 
-local function OpenPanel()
-	if IsValid(Panel) then Panel:Remove() return end
+-- ----------------------------------------------------------------------------
+-- The entries. Every one belongs to a category and a section; the page and the
+-- search are both built from this list.
+--   kind: nil = button, "check", "slider", "custom"
+--   need: only works with a player selected
+--   desc: shown in the line at the bottom while the mouse is over it
+-- ----------------------------------------------------------------------------
+local CATEGORIES = {
+	{"me", "Me"}, {"powers", "Player powers"}, {"heal", "Healing"}, {"hurt", "Injuries"},
+	{"punish", "Punish"}, {"tele", "Teleport"}, {"items", "Items"}, {"mod", "Moderation"},
+	{"round", "Rounds"}, {"world", "Server"}, {"test", "Test commands"},
+}
+local CATEGORY_NAME = {}
+for _, c in ipairs(CATEGORIES) do CATEGORY_NAME[c[1]] = c[2] end
 
-	local frame = vgui.Create("SkeetForm")
-	Panel = frame
-	frame.Title = "abuse"
-	frame:SetSize(780, math.min(936, ScrH() - 40))
-	frame:Center()
-	frame:FracPopup()
-	frame.OnKeyCodePressed = function(f, key)
-		if key == KEY_ESCAPE then f:Remove() end
+local page = "me" -- remembered while you play
+local limb = "rarm"
+local giveTo = "me"
+local LIMBS = {{"Left arm", "larm"}, {"Right arm", "rarm"}, {"Left leg", "lleg"}, {"Right leg", "rleg"}}
+
+local function TellMe(text) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, text) end
+
+local function SelfDo(action) return function() Send("self", action) end end
+local function T(action) return function() if IsValid(selected) then Send("target", action, selected) end end end
+local function L(action) return function() if IsValid(selected) then Send("target", action, selected, limb) end end end
+local function R(action) return function() Send("round", action) end end
+local function MyFlag(name) return function() local p = LocalPlayer() return IsValid(p) and p:GetNWBool(name, false) end end
+local function Flag(name) return function() return IsValid(selected) and selected:GetNWBool(name, false) end end
+
+local function Slider(cat, section, label, group, action, min, max, value, decimals, suffix, desc)
+	return {cat, section, label, nil, desc, kind = "slider", need = group == "target", min = min, max = max, value = value,
+		decimals = decimals, suffix = suffix, release = function(v)
+			if group == "target" then
+				if IsValid(selected) then Send("target", action, selected, v) end
+			else
+				Send(group, action, nil, v)
+			end
+		end}
+end
+
+local function JumpOf(p) return IsValid(p) and p:GetNWFloat("zc_jumpmul", 1) * (DEFAULT_JUMP_POWER or 200) or 200 end
+
+local ENTRIES = {
+	-- me
+	{"me", "Toggles", "God mode", SelfDo("god"), "Nothing can hurt you: no damage, wounds, bleeding or pain.", kind = "check", state = MyFlag("zc_god")},
+	{"me", "Toggles", "Noclip", SelfDo("noclip"), "Fly through everything.", kind = "check", state = function() return LocalPlayer():GetMoveType() == MOVETYPE_NOCLIP and not IsValid(LocalPlayer().FakeRagdoll) end},
+	{"me", "Toggles", "Invisible", SelfDo("invisible"), "Nobody sees you or what you hold.", kind = "check", state = MyFlag("zc_invisible")},
+	{"me", "Toggles", "Infinite ammo", SelfDo("infammo"), "The gun in your hands never runs empty.", kind = "check", state = MyFlag("zc_infammo")},
+	{"me", "Toggles", "No fall damage", SelfDo("nofall"), "You land softly from any height.", kind = "check", state = MyFlag("zc_nofall")},
+	Slider("me", "Movement and size", "Speed", "self", "speed", 0.25, 5, function() return LocalPlayer():GetLaggedMovementValue() end, 2, "x", "How fast you move."),
+	Slider("me", "Movement and size", "Jump power", "self", "jump", 0, 1000, function() return JumpOf(LocalPlayer()) end, 0, "", "How high you jump. 200 is normal."),
+	Slider("me", "Movement and size", "Gravity", "self", "gravity", 0.1, 2, function() local v = LocalPlayer():GetGravity() return v > 0 and v or 1 end, 2, "x", "Lower means floatier jumps."),
+	Slider("me", "Movement and size", "Size", "self", "scale", 0.3, 3, function() return LocalPlayer():GetModelScale() end, 2, "x", "How big you are."),
+	{"me", "Quick actions", "Heal myself", SelfDo("heal"), "Full health, every wound gone."},
+	{"me", "Quick actions", "Respawn myself", SelfDo("respawn"), "Spawns you again."},
+	{"me", "Quick actions", "Reset myself", SelfDo("reset"), "Speed, gravity, jump, size and all toggles back to normal."},
+	{"me", "Quick actions", "Refill ammo", SelfDo("ammo"), "Full magazines and spare ammo for your weapons."},
+	{"me", "Quick actions", "Strip myself", SelfDo("strip"), "Takes away all your weapons."},
+	{"me", "Quick actions", "Teleport to aim", SelfDo("tpaim"), "Puts you where you are looking."},
+
+	-- powers for the selected player
+	{"powers", "Toggles", "God mode", T("god"), "No damage, wounds, bleeding or pain for them.", need = true, on = Flag("zc_god")},
+	{"powers", "Toggles", "Invisible", T("invisible"), "Nobody sees them.", need = true, on = Flag("zc_invisible")},
+	{"powers", "Toggles", "Infinite ammo", T("infammo"), "Their gun never runs empty.", need = true, on = Flag("zc_infammo")},
+	{"powers", "Size", "Shrink", T("shrink"), "Half size. Press again for normal.", need = true},
+	{"powers", "Size", "Grow", T("grow"), "Nearly double size. Press again for normal.", need = true},
+	{"powers", "Size", "Reset player", T("reset"), "Speed, gravity, jump, size and toggles back to normal.", need = true},
+	Slider("powers", "Movement", "Speed", "target", "speed", 0.25, 5, function() return IsValid(selected) and selected:GetLaggedMovementValue() or 1 end, 2, "x", "How fast they move."),
+	Slider("powers", "Movement", "Jump power", "target", "jump", 0, 1000, function() return JumpOf(selected) end, 0, "", "How high they jump. 200 is normal."),
+	Slider("powers", "Movement", "Gravity", "target", "gravity", 0.1, 2, function() return 1 end, 2, "x", "Lower means floatier jumps."),
+
+	-- healing
+	{"heal", "Selected player", "Heal", T("heal"), "Full health, every wound gone.", need = true, words = "health"},
+	{"heal", "Selected player", "Fix body", T("fixbody"), "Mends bones, limbs and organs.", need = true},
+	{"heal", "Selected player", "Wake up", T("wakeup"), "Ends unconsciousness, shock and pain and stands them up.", need = true},
+	{"heal", "Selected player", "Extinguish", T("extinguish"), "Puts out the fire on them.", need = true},
+	{"heal", "Selected player", "Clear burns", T("unburn"), "Puts them out and removes the burn marks.", need = true},
+	{"heal", "Selected player", "Respawn", T("respawn"), "Spawns them again, dead or alive.", need = true, words = "revive"},
+	{"heal", "Everyone", "Heal everyone", R("healall"), "Heals every living player."},
+	{"heal", "Everyone", "Respawn dead", R("respawnall"), "Spawns every dead player who is not a spectator.", words = "revive"},
+
+	-- injuries
+	{"hurt", "Limb", "Limb", nil, "The limb the three buttons below work on.", kind = "custom", build = "limbs", tall = 22, words = "arm leg"},
+	{"hurt", "Limb", "Break limb", L("breaklimb"), "Breaks the chosen limb.", need = true, words = "bone fracture"},
+	{"hurt", "Limb", "Dislocate", L("dislocate"), "Pops the chosen joint out.", need = true},
+	{"hurt", "Limb", "Amputate", L("amputate"), "Takes the chosen limb off.", need = true, words = "cut"},
+	{"hurt", "Limb", "Break all limbs", T("breakall"), "Both arms and both legs.", need = true},
+	{"hurt", "Limb", "Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end, "Both arms and both legs come off.", need = true},
+	{"hurt", "Limb", "Break spine", T("spine"), "One part of the spine per press, three in total.", need = true},
+	{"hurt", "Head", "Concuss", T("concuss"), "A hard knock to the head: flash, ringing, stumbling.", need = true},
+	{"hurt", "Head", "Lobotomize", T("lobotomize"), "10% brain damage per press.", need = true, words = "brain damage"},
+	{"hurt", "Head", "Knock out", T("knockout"), "Unconscious for about 12 seconds.", need = true, words = "unconscious sleep"},
+	{"hurt", "Body", "Cause pain", T("pain"), "A wave of pain.", need = true},
+	{"hurt", "Body", "Shock", T("shock"), "Puts them into shock.", need = true},
+	{"hurt", "Body", "Drain blood", T("drainblood"), "Takes 1500 ml of blood per press.", need = true},
+	{"hurt", "Body", "Vomit blood", T("bloodvomit"), "They throw up blood.", need = true},
+	{"hurt", "Body", "Make drunk", T("drunk"), "Dizzy, swaying view.", need = true},
+
+	-- punish
+	{"punish", "Playful", "Slap", T("slap"), "Knocks them a few steps away.", need = true},
+	{"punish", "Playful", "Launch", T("launch"), "Throws them high into the air.", need = true},
+	{"punish", "Playful", "Ragdoll", T("ragdoll"), "Drops them; press again to stand them up.", need = true},
+	{"punish", "Playful", "Fake", T("fake"), "Drops them; they get up on their own.", need = true, words = "ragdoll fall"},
+	{"punish", "Playful", "Blind", T("blind"), "Black screen for about 8 seconds.", need = true},
+	{"punish", "Playful", "Black figure", T("figure"), "Only they see it: a figure that screams and runs at them.", need = true, words = "scare"},
+	{"punish", "Hold", "Freeze", T("freeze"), "They can't move. Press again to let go.", need = true, on = function() return IsValid(selected) and selected:IsFrozen() end},
+	{"punish", "Hold", "Strip weapons", T("strip"), "Leaves them with bare hands.", need = true},
+	{"punish", "Hold", "Ignite", T("ignite"), "Sets them on fire for 6 seconds.", need = true, words = "burn fire"},
+	{"punish", "Deadly", "Slay", T("slay"), "Kills them.", need = true, words = "kill"},
+	{"punish", "Deadly", "Explode", T("explode"), "Blows them up. Hurts people nearby.", need = true, words = "kill bomb"},
+	{"punish", "Deadly", "Rocket", T("rocket"), "Shoots them up, then blows them up.", need = true, words = "kill"},
+	{"punish", "Deadly", "Implode", T("implode"), "Crushes them from the inside.", need = true, words = "kill"},
+
+	-- teleport
+	{"tele", "Me", "Teleport to aim", SelfDo("tpaim"), "Puts you where you are looking.", words = "tp"},
+	{"tele", "Me", "Go to player", T("goto"), "Puts you behind the selected player.", need = true, words = "goto tp"},
+	{"tele", "Selected player", "Bring", T("bring"), "Puts them in front of you.", need = true, words = "tp"},
+	{"tele", "Selected player", "Send to aim", T("tpaim"), "Puts them where you are looking.", need = true, words = "tp"},
+	{"tele", "Selected player", "Swap places", T("swap"), "You two change places.", need = true, words = "tp"},
+	{"tele", "Everyone", "Bring everyone", R("bringall"), "Puts all living players around you.", words = "tp"},
+
+	-- items
+	{"items", "Give", "Give to", nil, "Who gets the item you press below.", kind = "custom", build = "giveto", tall = 22, words = "weapon"},
+	{"items", "Give", "Find an item", nil, "Type a name or class, then press the item to give it.", kind = "custom", build = "items", tall = 322, words = "weapon give class"},
+	{"items", "Ammo and weapons", "Refill their ammo", T("ammo"), "Full magazines and spare ammo.", need = true},
+	{"items", "Ammo and weapons", "Refill my ammo", SelfDo("ammo"), "Full magazines and spare ammo."},
+	{"items", "Ammo and weapons", "Strip weapons", T("strip"), "Leaves them with bare hands.", need = true},
+
+	-- moderation
+	{"mod", "Selected player", "Mute voice", T("mute"), "Nobody hears their microphone.", need = true, on = Flag("zc_muted")},
+	{"mod", "Selected player", "Gag chat", T("gag"), "Their chat messages reach nobody.", need = true, on = Flag("zc_gagged")},
+	{"mod", "Selected player", "Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) TellMe("copied " .. selected:SteamID()) end end, "Puts it on your clipboard.", need = true},
+	{"mod", "Selected player", "Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end, "Asks for a reason first.", need = true},
+	{"mod", "Selected player", "Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end, "Asks for a reason and a length first.", need = true},
+	{"mod", "Everyone", "Unmute all", R("unmuteall"), "Ends every voice mute and chat gag."},
+	{"mod", "Everyone", "Player stats...", function() if ZC_AbuseSub then ZC_AbuseSub.Stats() end end, "XP, level, money, karma and kills of every player.", words = "xp level karma"},
+
+	-- rounds
+	{"round", "Next round", "Next round", nil, "Pick a mode, then set it as next or start it now.", kind = "custom", build = "modes", tall = 44, words = "mode gamemode play now set next"},
+	{"round", "Next round", "Mode queue...", function() if ZC_AbuseSub then ZC_AbuseSub.Queue() end end, "Reorder, add and remove the coming modes.", words = "gamemode"},
+	{"round", "Next round", "Reroll queue", R("rerollqueue"), "A new random list of modes.", words = "gamemode"},
+	{"round", "This round", "End round", R("endround"), "Ends the running round now."},
+	{"round", "This round", "Respawn dead", R("respawnall"), "Spawns every dead player who is not a spectator."},
+	{"round", "This round", "Kill everyone", R("killall"), "Everyone except you."},
+
+	-- server
+	{"world", "Map", "Clean up map", R("cleanup"), "Puts the map back as it was at the start."},
+	{"world", "Map", "Clear decals", R("decals"), "Removes blood and bullet marks for everyone.", words = "blood"},
+	{"world", "Map", "Restart map", R("restartmap"), "Loads the map again. Everyone reconnects."},
+	{"world", "Everyone", "Freeze all", R("freezeall"), "Everyone except you."},
+	{"world", "Everyone", "Unfreeze all", R("unfreezeall"), "Lets everyone move again."},
+	{"world", "Everyone", "Strip everyone", R("stripall"), "Everyone except you is left with bare hands."},
+	Slider("world", "Time", "Time scale", "round", "timescale", 0.1, 2, function() return game.GetTimeScale() end, 2, "x", "Slow motion below 1, fast above."),
+	{"world", "Announcement", "Announce", nil, "A banner on everyone's screen.", kind = "custom", build = "announce", tall = 22, words = "message banner"},
+}
+
+-- the test commands join the list (cl_zc_abuse_sub.lua keeps them)
+local allEntries
+local function AllEntries()
+	if allEntries then return allEntries end
+	allEntries = {}
+	for i, e in ipairs(ENTRIES) do allEntries[i] = e end
+	for _, group in ipairs(ZC_AbuseSub and ZC_AbuseSub.CommandGroups or {}) do
+		for _, cmd in ipairs(group[2]) do
+			allEntries[#allEntries + 1] = {"test", group[1], cmd, function()
+				RunConsoleCommand(cmd)
+				TellMe("ran " .. cmd)
+			end, "Runs it. Right click copies it, so you can add arguments in the console.", copy = cmd}
+		end
 	end
-
-	local columns = frame:Add("DPanel")
-	columns:Dock(FILL)
-	columns.Paint = nil
-
-	-- left: self
-	local left = columns:Add("SkeetGroupBox")
-	left.Title = "Self"
-	left:Dock(LEFT)
-	left:SetWide(200)
-	left:DockMargin(0, 0, 8, 0)
-
-	local me = LocalPlayer()
-	local checks = {
-		{"God mode", "god", function() return me:HasGodMode() end},
-		{"Noclip", "noclip", function() return me:GetMoveType() == MOVETYPE_NOCLIP end},
-		{"Invisible", "invisible", function() return me:GetNoDraw() end},
-		{"Infinite ammo", "infammo", function() return me:GetNWBool("zc_infammo", false) end},
-		{"No fall damage", "nofall", function() return me:GetNWBool("zc_nofall", false) end},
-	}
-	for _, def in ipairs(checks) do
-		local cb = left:Add("SkeetCheckbox")
-		cb.Label = def[1]
-		cb:Dock(TOP)
-		cb:DockMargin(0, 4, 0, 2)
-		cb.Checked = def[3]()
-		cb.OnToggle = function() Send("self", def[2]) end
+	for _, e in ipairs(allEntries) do
+		e.find = string.lower(table.concat({CATEGORY_NAME[e[1]], e[2], e[3], e[5] or "", e.words or ""}, " "))
 	end
+	return allEntries
+end
 
-	local function SelfSlider(title, action, min, max, value, decimals, suffix, top)
-		local s = left:Add("SkeetSlider")
-		s.Title = title
-		s.Min, s.Max, s.Value, s.Decimals, s.Suffix = min, max, value, decimals, suffix
-		s:Dock(TOP)
-		s:DockMargin(-10, top or 2, -10, 2)
-		s.OnRelease = function(_, v) Send("self", action, nil, v) end
-		return s
-	end
-	SelfSlider("Speed", "speed", 0.25, 5, 1, 2, "x", 10)
-	SelfSlider("Gravity", "gravity", 0.1, 2, 1, 2, "x")
-	SelfSlider("Jump power", "jump", 0, 1000, me:GetJumpPower(), 0, "")
-	SelfSlider("Size", "scale", 0.3, 3, me:GetModelScale(), 2, "x")
-
-	ButtonGrid(left, 1, {
-		{"Heal myself", function() Send("self", "heal") end},
-		{"Respawn myself", function() Send("self", "respawn") end},
-		{"Teleport to aim", function() Send("self", "tpaim") end},
-		{"Refill ammo", function() Send("self", "ammo") end},
-		{"Strip myself", function() Send("self", "strip") end},
-		{"Reset myself", function() Send("self", "reset") end},
-	})
-
-	local giveSelf = left:Add("SkeetEntry")
-	giveSelf:Dock(TOP)
-	giveSelf:DockMargin(0, 8, 0, 0)
-	giveSelf.Hint = "weapon class"
-	ButtonGrid(left, 1, {
-		{"Give to myself", function() Send("self", "give", nil, giveSelf:GetText()) end},
-	})
-
-	-- middle: players
-	local mid = columns:Add("SkeetGroupBox")
-	mid.Title = "Players"
-	mid:Dock(LEFT)
-	mid:SetWide(200)
-	mid:DockMargin(0, 0, 8, 0)
-
-	local scroll = mid:Add("DScrollPanel")
-	scroll:Dock(FILL)
-	scroll:DockMargin(0, 4, 0, 0)
+local function SlimScroll(parent)
+	local scroll = parent:Add("DScrollPanel")
 	local bar = scroll:GetVBar()
 	bar:SetWide(6)
 	bar:SetHideButtons(true)
 	bar.Paint = function(b, w, h) Rect(0, 0, w, h, Color(25, 25, 25)) end
 	bar.btnGrip.Paint = function(b, w, h) Rect(0, 0, w, h, Color(60, 60, 60)) Outline(0, 0, w, h, color_black) end
-	BuildPlayerList(scroll)
+	return scroll
+end
 
-	local refresh = Button(mid, "Refresh list", function() BuildPlayerList(scroll) end)
-	refresh:Dock(BOTTOM)
-	refresh:DockMargin(0, 4, 0, 0)
+local function PlainRow(parent)
+	local r = parent:Add("DPanel")
+	r.Paint = nil
+	return r
+end
 
-	local cvOwners = GetConVar("frac_admin_hide_owners")
-	if cvOwners then
-		local hideOwners = mid:Add("SkeetCheckbox")
-		hideOwners.Label = "Hide owner / co-owner"
-		hideOwners:Dock(BOTTOM)
-		hideOwners:DockMargin(0, 6, 0, 2)
-		hideOwners.Checked = cvOwners:GetBool()
-		hideOwners.OnToggle = function(_, on)
-			cvOwners:SetBool(on)
-			BuildPlayerList(scroll)
+local itemList -- every weapon that has a name, sorted
+local function Items()
+	if itemList then return itemList end
+	itemList = {}
+	for _, w in ipairs(weapons.GetList()) do
+		local class, name = w.ClassName, w.PrintName
+		if isstring(class) and not string.find(class, "_base", 1, true) and (w.Spawnable or w.AdminSpawnable or w.AdminOnly) then
+			name = isstring(name) and name ~= "" and language.GetPhrase(name) or class
+			itemList[#itemList + 1] = {class = class, name = name, find = string.lower(name .. " " .. class)}
 		end
 	end
+	table.sort(itemList, function(a, b) return a.name:lower() < b.name:lower() end)
+	return itemList
+end
 
-	-- right: actions on the selected player, then round controls
-	local right = columns:Add("DPanel")
-	right:Dock(FILL)
-	right.Paint = nil
-
-	local act = right:Add("SkeetGroupBox")
-	act.Title = "Selected player"
-	act:Dock(TOP)
-	act:SetTall(384)
-
-	local nameLine = act:Add("DLabel")
-	nameLine:Dock(TOP)
-	nameLine:SetFont("skeet_text")
-	nameLine:SetTall(16)
-	nameLine.Think = function(l)
-		l:SetText(IsValid(selected) and ("> " .. selected:Nick()) or "> nobody selected")
-		l:SetTextColor(IsValid(selected) and skeet.Accent or skeet.TextOff)
+local function GiveItem(class)
+	if giveTo == "player" then
+		if IsValid(selected) then Send("target", "give", selected, class) else TellMe("select a player first") end
+	else
+		Send("self", "give", nil, class)
 	end
+end
 
-	local function T(action) return function() if IsValid(selected) then Send("target", action, selected) end end end
-	local _, targetButtons = ButtonGrid(act, 3, {
-		{"Heal", T("heal")}, {"Slay", T("slay")}, {"Respawn", T("respawn")},
-		{"Ragdoll", T("ragdoll")}, {"Freeze", T("freeze")}, {"Slap", T("slap")},
-		{"Bring", T("bring")}, {"Goto", T("goto")}, {"Send to aim", T("tpaim")},
-		{"Swap places", T("swap")}, {"Ignite", T("ignite")}, {"Launch", T("launch")},
-		{"Explode", T("explode")}, {"Rocket", T("rocket")}, {"Blind", T("blind")},
-		{"Strip weapons", T("strip")}, {"Refill ammo", T("ammo")}, {"God", T("god")},
-		{"Invisible", T("invisible")}, {"Shrink", T("shrink")}, {"Grow", T("grow")},
-		{"Mute voice", T("mute")}, {"Gag chat", T("gag")}, {"Fake", T("fake")},
-		{"Vomit blood", T("bloodvomit")}, {"Extinguish", T("extinguish")}, {"Clear burns", T("unburn")},
-		{"Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end},
-		{"Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end},
-		{"Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, "copied " .. selected:SteamID()) end end},
-		{"Black figure", T("figure")}, {"Implode", T("implode")},
-	})
-	for _, b in ipairs(targetButtons) do
-		local think = b.Think
-		b.Think = function(s)
-			s.ButtonEnabled = IsValid(selected)
-			if think then think(s) end
+-- rows that are more than one button
+local CUSTOM = {}
+
+function CUSTOM.limbs(row)
+	for i, def in ipairs(LIMBS) do
+		local b = Button(row, def[1], function() limb = def[2] end)
+		b.Think = function(s) s.Highlight = limb == def[2] end
+	end
+	row.PerformLayout = function(r, w, h)
+		local kids = r:GetChildren()
+		local bw = (w - 12) / 4
+		for i, b in ipairs(kids) do b:SetPos(math.floor((i - 1) * (bw + 4)), 0) b:SetSize(math.floor(bw), 22) end
+	end
+end
+
+function CUSTOM.giveto(row)
+	local a = Button(row, "Give to me", function() giveTo = "me" end)
+	local b = Button(row, "Give to selected player", function() giveTo = "player" end)
+	a.Think = function(s) s.Highlight = giveTo == "me" end
+	b.Think = function(s) s.Highlight = giveTo == "player" end
+	row.PerformLayout = function(r, w)
+		local bw = math.floor((w - 4) / 2)
+		a:SetPos(0, 0) a:SetSize(bw, 22)
+		b:SetPos(bw + 4, 0) b:SetSize(bw, 22)
+	end
+end
+
+function CUSTOM.items(row)
+	local entry = row:Add("SkeetEntry")
+	entry:Dock(TOP)
+	entry.Hint = "item name or class"
+	local list = SlimScroll(row)
+	list:Dock(FILL)
+	list:DockMargin(0, 5, 0, 0)
+	local function Fill()
+		list:Clear()
+		local needle = string.lower(string.Trim(entry:GetText()))
+		local shown = 0
+		for _, it in ipairs(Items()) do
+			if needle == "" or string.find(it.find, needle, 1, true) then
+				shown = shown + 1
+				if shown > 150 then break end
+				local b = Button(list, it.name .. "   " .. it.class, function() GiveItem(it.class) end)
+				b:Dock(TOP)
+				b:DockMargin(0, 0, 4, 3)
+			end
+		end
+		-- a class that is no listed weapon can still be typed in full
+		if shown == 0 and needle ~= "" then
+			local b = Button(list, "give class: " .. needle, function() GiveItem(needle) end)
+			b:Dock(TOP)
+			b:DockMargin(0, 0, 4, 3)
 		end
 	end
+	entry:SetUpdateOnType(true)
+	entry.OnValueChange = Fill
+	Fill()
+end
 
-	local giveRow = act:Add("DPanel")
-	giveRow:Dock(TOP)
-	giveRow:DockMargin(0, 4, 0, 0)
-	giveRow:SetTall(22)
-	giveRow.Paint = nil
-	local giveEntry = giveRow:Add("SkeetEntry")
-	giveEntry:Dock(FILL)
-	giveEntry:DockMargin(0, 1, 4, 1)
-	giveEntry.Hint = "weapon class"
-	local giveBtn = Button(giveRow, "Give", function()
-		if IsValid(selected) then Send("target", "give", selected, giveEntry:GetText()) end
-	end)
-	giveBtn:Dock(RIGHT)
-	giveBtn:SetWide(70)
-
-	-- body: limb picker + organism actions on the selected player
-	local body = right:Add("SkeetGroupBox")
-	body.Title = "Body"
-	body:Dock(TOP)
-	body:SetTall(204)
-	body:DockMargin(0, 8, 0, 0)
-
-	local limb = "rarm"
-	local limbDefs = {{"L arm", "larm"}, {"R arm", "rarm"}, {"L leg", "lleg"}, {"R leg", "rleg"}}
-	local limbGrid = {}
-	for i, def in ipairs(limbDefs) do
-		limbGrid[i] = {def[1], function() limb = def[2] end}
-	end
-	local _, limbButtons = ButtonGrid(body, 4, limbGrid)
-	for i, b in ipairs(limbButtons) do
-		b.Think = function(s) s.Highlight = limb == limbDefs[i][2] end
-	end
-
-	local function L(action) return function() if IsValid(selected) then Send("target", action, selected, limb) end end end
-	local _, bodyButtons = ButtonGrid(body, 3, {
-		{"Break limb", L("breaklimb")}, {"Dislocate", L("dislocate")}, {"Amputate", L("amputate")},
-		{"Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end},
-		{"Break spine", T("spine")}, {"Concuss", T("concuss")},
-		{"Lobotomize", T("lobotomize")}, {"Knock out", T("knockout")}, {"Fix body", T("fixbody")},
-		{"Break all limbs", T("breakall")}, {"Cause pain", T("pain")}, {"Drain blood", T("drainblood")},
-		{"Make drunk", T("drunk")}, {"Shock", T("shock")}, {"Wake up", T("wakeup")},
-	})
-	for _, b in ipairs(bodyButtons) do
-		b.Think = function(s) s.ButtonEnabled = IsValid(selected) end
-	end
-
-	local round = right:Add("SkeetGroupBox")
-	round.Title = "Round"
-	round:Dock(FILL)
-	round:DockMargin(0, 8, 0, 0)
-
-	ButtonGrid(round, 3, {
-		{"End round", function() Send("round", "endround") end},
-		{"Respawn dead", function() Send("round", "respawnall") end},
-		{"Heal everyone", function() Send("round", "healall") end},
-		{"Clean up map", function() Send("round", "cleanup") end},
-		{"Clear decals", function() Send("round", "decals") end},
-		{"Bring everyone", function() Send("round", "bringall") end},
-		{"Freeze all", function() Send("round", "freezeall") end},
-		{"Unfreeze all", function() Send("round", "unfreezeall") end},
-		{"Strip everyone", function() Send("round", "stripall") end},
-		{"Kill everyone", function() Send("round", "killall") end},
-		{"Unmute all", function() Send("round", "unmuteall") end},
-		{"Restart map", function() Send("round", "restartmap") end},
-		{"Player stats...", function() if ZC_AbuseSub then ZC_AbuseSub.Stats() end end},
-		{"Mode queue...", function() if ZC_AbuseSub then ZC_AbuseSub.Queue() end end},
-		{"Reroll queue", function() Send("round", "rerollqueue") end},
-		{"Commands...", function() if ZC_AbuseSub and ZC_AbuseSub.Commands then ZC_AbuseSub.Commands() end end},
-	})
-
-	local nextRow = round:Add("DPanel")
-	nextRow:Dock(TOP)
-	nextRow:DockMargin(0, 6, 0, 0)
-	nextRow:SetTall(22)
-	nextRow.Paint = nil
-	local combo = nextRow:Add("SkeetCombo")
+function CUSTOM.modes(row, frame)
+	local top = PlainRow(row)
+	top:Dock(TOP)
+	top:SetTall(22)
+	local combo = top:Add("SkeetCombo")
 	combo:Dock(FILL)
 	combo:DockMargin(0, 1, 4, 1)
 	combo:SetValue("next round...")
@@ -700,59 +728,304 @@ local function OpenPanel()
 		local text, data = combo:GetSelected()
 		return data or text
 	end
-	local nowBtn = Button(nextRow, "Play now", function()
+	local nowBtn = Button(top, "Play now", function()
 		local key = Picked()
 		if key then Send("round", "playnow", nil, key) end
 	end)
 	nowBtn:Dock(RIGHT)
-	nowBtn:SetWide(64)
-	local setBtn = Button(nextRow, "Set next", function()
+	nowBtn:SetWide(90)
+	local setBtn = Button(top, "Set next", function()
 		local key = Picked()
 		if key then Send("round", "nextround", nil, key) end
 	end)
 	setBtn:Dock(RIGHT)
 	setBtn:DockMargin(0, 0, 4, 0)
-	setBtn:SetWide(64)
+	setBtn:SetWide(90)
 
 	-- what the server says is running and coming next (refreshed after every pick)
-	local status = round:Add("DLabel")
+	local status = row:Add("DLabel")
 	status:Dock(TOP)
-	status:DockMargin(0, 6, 0, 0)
+	status:DockMargin(0, 5, 0, 0)
 	status:SetFont("skeet_text")
 	status:SetTall(16)
 	status:SetTextColor(skeet.TextOff)
 	status:SetText("now: ...   next: ...")
 	frame.ModeStatus = status
 
-	local ts = round:Add("SkeetSlider")
-	ts.Title = "Time scale"
-	ts.Min, ts.Max, ts.Value, ts.Decimals, ts.Suffix = 0.1, 2, game.GetTimeScale(), 2, "x"
-	ts:Dock(TOP)
-	ts:DockMargin(-10, 4, -10, 2)
-	ts.OnRelease = function(_, v) Send("round", "timescale", nil, v) end
-
-	local annRow = round:Add("DPanel")
-	annRow:Dock(TOP)
-	annRow:DockMargin(0, 4, 0, 0)
-	annRow:SetTall(22)
-	annRow.Paint = nil
-	local annEntry = annRow:Add("SkeetEntry")
-	annEntry:Dock(FILL)
-	annEntry:DockMargin(0, 1, 4, 1)
-	annEntry.Hint = "announcement"
-	local annBtn = Button(annRow, "Announce", function()
-		local text = string.Trim(annEntry:GetText())
-		if text ~= "" then Send("round", "announce", nil, text) annEntry:SetText("") end
-	end)
-	annBtn:Dock(RIGHT)
-	annBtn:SetWide(70)
-
-	-- extras such as the owner's hidden "logs" button (lua/homigrad/adminlog/cl_adminlog.lua)
-	hook.Run("ZC_AdminMenuBuilt", frame, "abuse")
-
 	net.Start("zc_abuse_modes")
 	net.SendToServer()
 end
+
+function CUSTOM.announce(row)
+	local entry = row:Add("SkeetEntry")
+	entry:Dock(FILL)
+	entry:DockMargin(0, 1, 4, 1)
+	entry.Hint = "announcement"
+	local function Say()
+		local text = string.Trim(entry:GetText())
+		if text ~= "" then Send("round", "announce", nil, text) entry:SetText("") end
+	end
+	entry.OnEnter = Say
+	local b = Button(row, "Announce", Say)
+	b:Dock(RIGHT)
+	b:SetWide(110)
+end
+
+local TALL = {check = 18, slider = 36}
+local SPAN = {check = 2, slider = 3, custom = 6} -- of 6 columns
+
+local function BuildEntry(box, e, frame)
+	local kind = e.kind
+	local p
+	if kind == "check" then
+		p = box:Add("SkeetCheckbox")
+		p.Label = e[3]
+		p.Checked = e.state() and true or false
+		local hold = 0
+		p.OnToggle = function() e[4]() hold = RealTime() + 0.6 end
+		p.Think = function(s) if RealTime() > hold then s.Checked = e.state() and true or false end end
+	elseif kind == "slider" then
+		p = box:Add("SkeetSlider")
+		p.Title = e[3]
+		p.Min, p.Max, p.Decimals, p.Suffix = e.min, e.max, e.decimals, e.suffix
+		p.Value = math.Clamp(e.value() or 1, e.min, e.max)
+		p.OnRelease = function(_, v) e.release(v) end
+	elseif kind == "custom" then
+		p = PlainRow(box)
+		CUSTOM[e.build](p, frame)
+	else
+		p = Button(box, e[3], e[4])
+		p.Think = function(s)
+			s.ButtonEnabled = not e.need or IsValid(selected)
+			s.Highlight = e.on ~= nil and e.on() or false
+		end
+		if e.copy then
+			p.DoRightClick = function()
+				SetClipboardText(e.copy)
+				TellMe("copied " .. e.copy)
+			end
+		end
+	end
+	p.EntrySpan = SPAN[kind] or 2
+	p.EntryTall = e.tall or TALL[kind] or 22
+	p.EntryDesc = e[5]
+	p.EntryNeed = e.need
+	return p
+end
+
+-- the items of a section flow left to right over six columns
+local function LayoutSection(box, w)
+	local inner = w - 24
+	local col, y, rowTall = 0, 18, 0
+	for _, p in ipairs(box.Entries) do
+		if col + p.EntrySpan > 6 then col, y, rowTall = 0, y + rowTall + 5, 0 end
+		local unit = (inner + 4) / 6
+		p:SetPos(math.floor(12 + col * unit), y)
+		p:SetSize(math.floor(p.EntrySpan * unit - 4), p.EntryTall)
+		col = col + p.EntrySpan
+		rowTall = math.max(rowTall, p.EntryTall)
+	end
+	local tall = y + rowTall + 10
+	if box:GetTall() ~= tall then box:SetTall(tall) end
+end
+
+local function BuildPage(frame, needle)
+	local scroll = frame.Content
+	scroll:Clear()
+	scroll:GetVBar():SetScroll(0)
+	frame.ModeCombo, frame.ModeStatus = nil, nil
+
+	local words = {}
+	for w in string.gmatch(needle, "%S+") do words[#words + 1] = w end
+	local searching = #words > 0
+	local counts, sections, order, total = {}, {}, {}, 0
+	for _, e in ipairs(AllEntries()) do
+		local hit = true
+		for _, w in ipairs(words) do
+			if not string.find(e.find, w, 1, true) then hit = false break end
+		end
+		if hit then counts[e[1]] = (counts[e[1]] or 0) + 1 end
+		if hit and (searching or e[1] == page) then
+			local key = searching and (CATEGORY_NAME[e[1]] .. " / " .. e[2]) or e[2]
+			local box = sections[key]
+			if not box then
+				box = scroll:Add("SkeetGroupBox")
+				box.Title = key
+				box.Entries = {}
+				box:Dock(TOP)
+				box:DockMargin(0, 0, 6, 8)
+				box.PerformLayout = function(b, w) LayoutSection(b, w) end
+				sections[key] = box
+				order[#order + 1] = box
+			end
+			box.Entries[#box.Entries + 1] = BuildEntry(box, e, frame)
+			total = total + 1
+		end
+	end
+	frame.Counts = counts
+	frame.Searching = searching
+	frame.Found = total
+
+	-- items can be found from the main search as well
+	if searching and #needle >= 3 then
+		local box, n
+		for _, it in ipairs(Items()) do
+			if string.find(it.find, needle, 1, true) then
+				if not box then
+					box = scroll:Add("SkeetGroupBox")
+					box.Title = "Items / give"
+					box.Entries = {}
+					box:Dock(TOP)
+					box:DockMargin(0, 0, 6, 8)
+					box.PerformLayout = function(b, w) LayoutSection(b, w) end
+					order[#order + 1] = box
+					n = 0
+				end
+				n = n + 1
+				if n > 30 then break end
+				box.Entries[n] = BuildEntry(box, {"items", "Give", it.name, function() GiveItem(it.class) end, "Gives " .. it.class .. " to " .. (giveTo == "player" and "the selected player." or "you."), }, frame)
+				frame.Found = frame.Found + 1
+			end
+		end
+	end
+
+	-- the sections come in one after the other
+	for i, box in ipairs(order) do
+		box:SetAlpha(0)
+		box:AlphaTo(255, 0.14, math.min((i - 1) * 0.03, 0.2))
+	end
+	scroll:InvalidateLayout()
+end
+
+local function OpenPanel()
+	if IsValid(Panel) then Panel:Remove() return end
+
+	local frame = vgui.Create("SkeetForm")
+	Panel = frame
+	frame.Title = "abuse"
+	frame:SetSize(math.min(960, ScrW() - 20), math.min(680, ScrH() - 40))
+	frame:Center()
+	frame:FracPopup()
+	frame.OnKeyCodePressed = function(f, key)
+		if key == KEY_ESCAPE then f:Remove() end
+	end
+	frame.Counts = {}
+
+	-- search over everything
+	local search = frame:Add("SkeetEntry")
+	search:Dock(TOP)
+	search:DockMargin(0, 0, 0, 8)
+	search:SetTall(24)
+	search.Hint = "search everything: jump, heal, ammo, a weapon, a test command..."
+	search:SetUpdateOnType(true)
+
+	-- what the entry under the mouse does
+	local info = frame:Add("DLabel")
+	info:Dock(BOTTOM)
+	info:DockMargin(2, 6, 0, 0)
+	info:SetFont("skeet_text")
+	info:SetTall(16)
+	info:SetText("")
+	info.Think = function(l)
+		local text, col = nil, skeet.Text
+		local h = vgui.GetHoveredPanel()
+		for _ = 1, 4 do
+			if not IsValid(h) or text then break end
+			if h.EntryDesc then
+				text = h.EntryDesc
+				if h.EntryNeed and not IsValid(selected) then text, col = "Select a player on the left first.   " .. text, skeet.TextOff end
+			end
+			h = h:GetParent()
+		end
+		if not text then
+			text = frame.Searching and (frame.Found .. " found") or ("selected: " .. (IsValid(selected) and selected:Nick() or "nobody"))
+			col = skeet.TextOff
+		end
+		if l:GetText() ~= text then l:SetText(text) end
+		l:SetTextColor(col)
+	end
+
+	-- players
+	local left = frame:Add("SkeetGroupBox")
+	left.Title = "Players"
+	left:Dock(LEFT)
+	left:SetWide(190)
+	left:DockMargin(0, 0, 8, 0)
+	local players = SlimScroll(left)
+	players:Dock(FILL)
+	players:DockMargin(0, 4, 0, 0)
+	BuildPlayerList(players)
+
+	local refresh = Button(left, "Refresh list", function() BuildPlayerList(players) end)
+	refresh:Dock(BOTTOM)
+	refresh:DockMargin(0, 4, 0, 0)
+
+	local cvOwners = GetConVar("frac_admin_hide_owners")
+	if cvOwners then
+		local hideOwners = left:Add("SkeetCheckbox")
+		hideOwners.Label = "Hide owner / co-owner"
+		hideOwners:Dock(BOTTOM)
+		hideOwners:DockMargin(0, 6, 0, 2)
+		hideOwners.Checked = cvOwners:GetBool()
+		hideOwners.OnToggle = function(_, on)
+			cvOwners:SetBool(on)
+			BuildPlayerList(players)
+		end
+	end
+
+	-- categories
+	local rail = frame:Add("SkeetGroupBox")
+	rail.Title = "Categories"
+	rail:Dock(LEFT)
+	rail:SetWide(160)
+	rail:DockMargin(0, 0, 8, 0)
+	for i, c in ipairs(CATEGORIES) do
+		local b = Button(rail, c[2], function()
+			page = c[1]
+			search:SetText("")
+			BuildPage(frame, "")
+		end)
+		b:Dock(TOP)
+		b:DockMargin(0, i == 1 and 4 or 0, 0, 4)
+		b:SetTall(26)
+		b.Think = function(s)
+			s.Highlight = not frame.Searching and page == c[1]
+			s.Label = frame.Searching and (c[2] .. "  (" .. (frame.Counts[c[1]] or 0) .. ")") or c[2]
+		end
+		-- a bar slides in on the chosen one
+		b.PaintOver = function(s, w, h)
+			s.Mark = Lerp(math.min(FrameTime() * 14, 1), s.Mark or 0, s.Highlight and 1 or 0)
+			if s.Mark > 0.02 then
+				local mh = math.floor((h - 4) * s.Mark)
+				Rect(2, math.floor((h - mh) / 2), 2, mh, skeet.Accent)
+			end
+		end
+	end
+
+	frame.Content = SlimScroll(frame)
+	frame.Content:Dock(FILL)
+
+	search.OnValueChange = function(_, text) BuildPage(frame, string.lower(string.Trim(text or ""))) end
+	frame.Search = search
+	BuildPage(frame, "")
+
+	-- extras such as the owner's hidden "logs" button (lua/homigrad/adminlog/cl_adminlog.lua)
+	hook.Run("ZC_AdminMenuBuilt", frame, "abuse")
+end
+
+-- jump power and soft landings, predicted (the server runs the same in sv_zc_abusepanel.lua)
+hook.Add("Move", "zc_abuse_move", function(t, mv)
+	local mul = t:GetNWFloat("zc_jumpmul", 1)
+	if mul ~= 1 then t:SetJumpPower(t:GetJumpPower() * mul) end
+	if t:GetNWBool("zc_nofall", false) and t:GetMoveType() == MOVETYPE_WALK then
+		local v = mv:GetVelocity()
+		if v.z < -260 then
+			local from = mv:GetOrigin()
+			local tr = util.TraceLine({ start = from, endpos = from + Vector(0, 0, v.z * FrameTime() * 3 - 8), filter = t, mask = MASK_PLAYERSOLID })
+			if tr.Hit then v.z = -220 mv:SetVelocity(v) end
+		end
+	end
+end)
 
 net.Receive("zc_abuse_modes", function()
 	local current = net.ReadString()

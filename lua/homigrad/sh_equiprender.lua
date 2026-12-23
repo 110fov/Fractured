@@ -156,6 +156,11 @@ if CLIENT then
 					model.materialset = ply:GetNWString("ArmorMaterials" .. armor, fallback_mat)
 					model:SetSubMaterial(0, ply:GetNWString("ArmorMaterials" .. armor, fallback_mat))
 				end
+				-- once for every model, and again when its material changes
+				if hg.FixArmorSkin and model.skinFixed ~= (model.materialset or "") then
+					model.skinFixed = model.materialset or ""
+					hg.FixArmorSkin(model, armorData.model)
+				end
 
 				if ent:GetNWInt("ArmorSkins" .. armor, 0) and not model.skinset then
 					model.skinset = true

@@ -1,6 +1,7 @@
 -- Fractured: what comes up when you look at something you can act on.
---   doors      which key opens it how, with a plan of the door that shows how far
---              it will swing (hold walk and look up / down for a crack)
+--   doors      how it stands (open, shut, nailed, locked once you tried it) and which key
+--              does what, with a plan that shows the leaf now and where it will go
+--              (hold walk and look up / down for a crack)
 --   poison     hg.PoisonLook, called from the poison weapons' DrawHUD
 --   curare     hg.OpenCurareMenu: pick what to lace, hold to coat it
 -- Server side of the poison messages: homigrad/sv_frac_poison.lua
@@ -68,35 +69,79 @@ end
 ---------------------------------------------------------------------------
 local hg_hints = GetConVar("hg_hints")
 local DOORS = { prop_door_rotating = true, func_door_rotating = true }
-local door = { open = 0, at = 0, swing = 0, pos = {} }
+local door = { open = 0, at = 0, pos = {} }
+local know = setmetatable({}, { __mode = "k" }) -- what the server told about a door
+local SHUT, OPENING, OPEN, CLOSING, AJAR = 0, 1, 2, 3, 4
 
--- the door from above, drawn by hand: wall, frame, and the leaf standing where it
--- will end up
-local function DoorPlan(x, y, s, deg, ghost, a, shake)
+net.Receive("frac_door_look", function()
+	local ent = net.ReadEntity()
+	local info = {
+		state = net.ReadUInt(3), nails = net.ReadUInt(5), tape = net.ReadUInt(5),
+		locked = net.ReadBool(), yaw = net.ReadFloat(),
+	}
+	if IsValid(ent) then know[ent] = info end
+end)
+
+-- the door from above, drawn by hand: wall, frame, the leaf where it stands right now
+-- and, faintly, where your key would put it
+local function DoorPlan(x, y, s, deg, want, a, shake, barred)
 	local K = hg.Kit
 	local hx, hy = x + U(12), y + s - U(16) -- the hinge
 	local r = s - U(30)
 	K.Line(x - U(2), hy, hx, hy, U(5), 150, 144, 134, a)
 	K.Line(hx + r, hy, hx + r + U(14), hy, U(5), 150, 144, 134, a)
-	-- the arc it can travel, red as far as it will go
+	-- the arc it travels, red between here and there
+	local lo, hi = math.min(deg, want), math.max(deg, want)
 	local px, py
 	for i = 0, 18 do
 		local d = i * 5
 		local rad = math.rad(d)
 		local cx, cy = hx + math.cos(rad) * r, hy - math.sin(rad) * r
 		if px then
-			if d <= deg + 1 then K.Line(px, py, cx, cy, U(2.6), 176, 34, 28, a) else K.Line(px, py, cx, cy, U(1.4), 232, 226, 214, a * 0.2) end
+			if not barred and d <= hi + 1 and d > lo then K.Line(px, py, cx, cy, U(2.6), 176, 34, 28, a) else K.Line(px, py, cx, cy, U(1.4), 232, 226, 214, a * 0.2) end
 		end
 		px, py = cx, cy
 	end
 	K.Line(hx, hy, hx + r, hy, U(1.4), 232, 226, 214, a * 0.2)
+	if not barred and math.abs(want - deg) > 2 then
+		local rad = math.rad(want)
+		K.Line(hx, hy, hx + math.cos(rad) * r, hy - math.sin(rad) * r, U(2.2), 236, 230, 218, a * 0.35)
+	end
 	local rad = math.rad(deg + (shake or 0))
 	K.Line(hx, hy, hx + math.cos(rad) * r, hy - math.sin(rad) * r, U(4.5), 236, 230, 218, a)
 	K.Disc(hx, hy, U(4), 236, 230, 218, a)
-	if ghost then
-		draw.SimpleText(ghost, "FracK_Num", x + s / 2 + U(6), y - U(2), Color(236, 230, 218, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	-- held shut: struck across where it meets the frame
+	if barred then
+		local bx, by = hx + r - U(6), hy
+		K.Line(bx - U(11), by - U(11), bx + U(11), by + U(11), U(3.4), 190, 38, 32, a)
+		K.Line(bx - U(11), by + U(11), bx + U(11), by - U(11), U(3.4), 190, 38, 32, a)
 	end
 end
+
+-- the side of the leaf that is not the hinge, about where a handle is: the note hangs
+-- there and goes along when the door swings
+local function HandleOf(ent)
+	local mins, maxs = ent:OBBMins(), ent:OBBMaxs()
+	local x = math.abs(maxs.x) > math.abs(mins.x) and maxs.x or mins.x
+	local y = math.abs(maxs.y) > math.abs(mins.y) and maxs.y or mins.y
+	if math.abs(x) > math.abs(y) then x, y = x * 0.86, (mins.y + maxs.y) / 2 else x, y = (mins.x + maxs.x) / 2, y * 0.86 end
+	return ent:LocalToWorld(Vector(x, y, Lerp(0.46, mins.z, maxs.z)))
+end
+
+local function Ask(ent, wait)
+	if (door.ask or 0) > RealTime() then return end
+	door.ask = RealTime() + wait
+	net.Start("frac_door_look")
+		net.WriteEntity(ent)
+	net.SendToServer()
+end
+
+local rows = { {}, {}, {} } -- kept, filled every frame: key, text, lit
+local function SetRow(i, key, text, lit)
+	local r = rows[i]
+	r[1], r[2], r[3] = key, text, lit
+end
+
 hook.Add("HUDPaint", "FracDoorLook", function()
 	hg_hints = hg_hints or GetConVar("hg_hints")
 	local lply = LocalPlayer()
@@ -108,46 +153,101 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 		local tr = hg.eyeTrace(lply)
 		if tr and IsValid(tr.Entity) and DOORS[tr.Entity:GetClass()] then
 			target = tr.Entity
-			local scr = tr.HitPos:ToScreen()
-			door.tx, door.ty = scr.x, scr.y
+			door.dist = tr.HitPos:Distance(tr.StartPos)
+			-- between the handle and where you look, so it is never out of sight
+			door.at3 = LerpVector(0.35, HandleOf(target), tr.HitPos)
 		end
 	end
 	if target and target ~= door.ent then
-		door.ent, door.at, door.open, door.pos, door.swing = target, RealTime(), 0, {}, 0
+		door.ent, door.at, door.open, door.pos, door.ask = target, RealTime(), 0, {}, 0
+		door.deg, door.want, door.h, door.near = nil, nil, nil, nil
 	end
 	door.open = math.Approach(door.open, target and 1 or 0, FrameTime() * (target and 9 or 5))
-	if door.open <= 0 or not door.tx then door.ent = nil return end
+	local ent = door.ent
+	if door.open <= 0 or not IsValid(ent) or not door.at3 then door.ent = nil return end
+	if target then
+		if lply:KeyPressed(IN_USE) then door.used, door.ask = RealTime(), RealTime() + 0.12 end
+		Ask(ent, 0.4)
+	end
 
-	local ax, ay = ui.Spring(door.pos, "p", door.tx, door.ty, 3)
+	-- fades with the distance, and comes closer as you do
+	local near = 1 - math.Clamp(((door.dist or 0) - 48) / 44, 0, 1)
+	door.near = hg.Kit.To(door.near or near, near, 9)
+	local fade = door.open * Lerp(door.near, 0.45, 1)
+
+	local scr = door.at3:ToScreen()
+	local ax, ay = ui.Spring(door.pos, "p", math.Clamp(scr.x, U(20), ScrW() - U(20)), math.Clamp(scr.y, U(20), ScrH() - U(20)), 3)
 	ax, ay = math.floor(ax), math.floor(ay)
-	local w, h = U(376), U(158)
-	local x, y, a = Callout(door, ax, ay, w, h, door.open)
-	if not x or a <= 0 then return end
+
+	-- how it stands
+	local info = know[ent]
+	local deg = info and math.min(math.abs(math.AngleDifference(ent:GetAngles().y, info.yaw)), 120) or 0
+	door.deg = door.deg and hg.Kit.To(door.deg, deg, 20) or deg
+	local state = info and info.state or SHUT
+	local held = info and state == SHUT and (info.nails > 0 or info.tape > 0)
+	local locked = info and state == SHUT and info.locked
+	local barred = held or locked
+	local word, note
+	if held then
+		word = info.nails > 0 and "Nailed shut" or "Taped shut"
+		note = info.nails > 0 and (info.nails == 1 and "One nail" or info.nails .. " nails") or nil
+		if note and info.tape > 0 then note = note .. ", and tape" end
+	elseif locked then
+		word, note = "Locked", "It would not open for you"
+	elseif state == OPENING then word = "Opening"
+	elseif state == CLOSING then word = "Closing"
+	elseif deg > 3 then word = deg > 78 and "Open" or "Ajar"
+	else word = "Closed" end
+	local isOpen = not barred and (state == OPEN or state == OPENING or deg > 3)
 
 	local slow = lply:KeyDown(IN_WALK) and not lply:KeyDown(IN_SPEED)
 	local fast = lply:KeyDown(IN_SPEED)
 	-- same number the server uses (FastOpenDoor / StealthOpenDoor in sv_util.lua)
 	local part = 1 - math.min(math.abs(lply:EyeAngles().p) / 60, 1)
-	local want = slow and 90 * part or 90
-	door.swing = Lerp(1 - math.exp(-FrameTime() * (fast and 26 or slow and 9 or 6)), door.swing, want)
-	local since = RealTime() - (door.fastAt or 0)
-	if fast and not door.wasFast then door.fastAt, door.swing = RealTime(), 0 end
-	door.wasFast = fast
-	local shake = fast and since < 0.7 and math.sin(since * 60) * 5 * (1 - since / 0.7) or 0
+	local want = isOpen and 0 or slow and 90 * part or 90
+	door.want = hg.Kit.To(door.want or door.deg, want, fast and 22 or 11)
+	-- a tug at a door that does not give
+	local since = RealTime() - (door.used or -10)
+	local shake = barred and since < 0.6 and math.sin(since * 62) * 5 * (1 - since / 0.6) or 0
 
-	local plan = U(118)
-	DoorPlan(x + U(16), y + U(18), plan, door.swing, slow and math.Round(part * 100) .. "%" or nil, a, shake)
-
+	-- what you can do about it
 	local use, walk, speed = KeyName("+use", "E"), KeyName("+walk", "ALT"), KeyName("+speed", "SHIFT")
-	local rx, ry = x + plan + U(38), y + U(14)
-	draw.SimpleText(T("Door"), "FracK_Sub", rx, ry, Color(236, 230, 218, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	ry = ry + U(40)
-	local rows = {
-		{ nil, "Open", not slow and not fast },
-		{ walk, "Ease it open", slow },
-		{ speed, "Throw it open", fast },
-	}
-	for _, row in ipairs(rows) do
+	local n
+	if barred then
+		n = 1
+		SetRow(1, nil, "Try it again", true)
+	elseif isOpen then
+		n = 1
+		SetRow(1, nil, "Close it", true)
+	else
+		n = 3
+		SetRow(1, nil, "Open", not slow and not fast)
+		SetRow(2, walk, slow and T("Ease it open") .. "  " .. math.Round(part * 100) .. "%" or "Ease it open", slow)
+		SetRow(3, speed, "Throw it open", fast)
+	end
+
+	local wantH = math.max(U(62) + (note and U(26) or 0) + n * U(31) + U(12), U(136))
+	door.h = hg.Kit.To(door.h or wantH, wantH, 13)
+	local w, h = U(388), math.floor(door.h)
+	local x, y, a = Callout(door, ax, ay, w, h, fade)
+	if not x or a <= 0 then return end
+
+	local plan = U(112)
+	DoorPlan(x + U(16), y + (h - plan) / 2 + U(2), plan, door.deg, door.want, a, shake, barred)
+
+	render.SetScissorRect(x, y, x + w, y + h, true)
+	local rx, ry = x + plan + U(40), y + U(12)
+	local K = hg.Kit
+	local said = K.Say("frac door", T(word), 0.06, 0.22)
+	if barred then K.Stroke(rx - U(12), ry + U(1), K.TextW(T(word), "FracK_Sub") * 1.12 + U(34), U(36), K.Out((RealTime() - door.at - 0.2) / 0.35), 160, 30, 26, a * 0.9) end
+	draw.SimpleText(said, "FracK_Sub", rx, ry, Color(236, 230, 218, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	ry = ry + U(42)
+	if note then
+		draw.SimpleText(T(note), "FracLook_Tag", rx, ry, Color(178, 172, 162, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		ry = ry + U(26)
+	end
+	for i = 1, n do
+		local row = rows[i]
 		local on = row[3]
 		local ra = a * (on and 1 or 0.5)
 		local kx = rx
@@ -157,11 +257,11 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 		draw.SimpleText(T(row[2]), "FracLook_Body", kx, ry + U(13), Color(c, c * 0.985, c * 0.95, ra), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		ry = ry + U(31)
 	end
-	if slow then
+	render.SetScissorRect(0, 0, 0, 0, false)
+	if slow and not isOpen and not barred then
 		draw.SimpleText(T("Look up or down: how far"), "FracLook_Tag", x + w, y + h + U(5), Color(190, 190, 190, a * 0.8), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	end
 end)
-
 ---------------------------------------------------------------------------
 -- poisoning something you're looking at
 ---------------------------------------------------------------------------

@@ -35,7 +35,6 @@ MODE.LootTable = {
 		{5,"weapon_bloodbag"},
 		{4,"weapon_walkie_talkie"},
 		{3,"hg_flashlight"},
-		{3,"hg_melee_belt"},
 		{3,"weapon_bigbandage_sh"},
 		{2,"weapon_medkit_sh"},
 
@@ -57,6 +56,7 @@ MODE.LootTable = {
 		{10,"weapon_pocketknife"},
 
 		{4,"weapon_bat"},
+		{4,"hg_melee_belt"}, -- as rare as the bat
 		{4,"weapon_leadpipe"},
 		{3,"weapon_hg_extinguisher"},
 
@@ -67,8 +67,13 @@ MODE.LootTable = {
 		{0.4,"weapon_hg_sledgehammer"},
 
 		{0.2,"hg_brassknuckles"},
-		{0.13,"weapon_hg_spear"},
-		{0.13, "weapon_hg_spear_pro"},
+		{0.6,"weapon_hg_cleaver"},
+		{0.45,"weapon_hg_fubar"},
+		{0.45,"weapon_hg_kukri"},
+		{0.4,"weapon_hg_spear"},
+		{0.3,"weapon_hg_spear_pro"},
+		{0.3,"weapon_hg_katana"},
+		{0.15,"weapon_hg_shovel"},
 	}},
 	{11,{
 		{10,"*sight*"},
@@ -144,7 +149,6 @@ MODE.LootTableStandard = {
 		{6,"weapon_painkillers"},
 		{5,"weapon_bloodbag"},
 		{4,"hg_flashlight"},
-		{4,"hg_melee_belt"},
 		{1,"weapon_matches"},--for dumbasses
 	}},
 	{35, {
@@ -153,6 +157,7 @@ MODE.LootTableStandard = {
 		{1,"weapon_brick"},
 		{1,"weapon_pocketknife"},
 		{0.32,"weapon_bat"},
+		{0.32,"hg_melee_belt"}, -- as rare as the bat
 		{0.3,"weapon_leadpipe"},
 
 		{0.15,"weapon_hg_extinguisher"},
@@ -162,8 +167,33 @@ MODE.LootTableStandard = {
 		{0.10,"weapon_hg_axe"},
 		{0.09,"weapon_hg_sledgehammer"},
 		{0.07,"weapon_hg_machete"},
+		{0.07,"weapon_hg_cleaver"},
+		{0.05,"weapon_hg_fubar"},
+		{0.05,"weapon_hg_kukri"},
+		{0.05,"weapon_hg_spear"},
+		{0.04,"weapon_hg_spear_pro"},
+		{0.04,"weapon_hg_katana"},
+		{0.02,"weapon_hg_shovel"},
 	}},
 }
+
+-- the MPL50 comes with an addon of its own: only on servers that have it
+do
+	local big, standard = MODE.LootTable, MODE.LootTableStandard
+	hook.Add("InitPostEntity", "hmcd_loot_mpl50", function()
+		if not weapons.GetStored("weapon_mpl50") then return end
+		for _, d in ipairs({ { big, 0.45 }, { standard, 0.05 } }) do
+			for _, tier in ipairs(d[1]) do
+				local melee, has = false, false
+				for _, item in ipairs(tier[2]) do
+					if item[2] == "weapon_hg_fubar" then melee = true end
+					if item[2] == "weapon_mpl50" then has = true end
+				end
+				if melee and not has then table.insert(tier[2], { d[2], "weapon_mpl50" }) end
+			end
+		end
+	end)
+end
 
 -- MODE.TraitorWords = {
 	-- "пистолет",

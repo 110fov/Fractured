@@ -225,6 +225,9 @@ end
 
 -- the whole body ------------------------------------------------------------------
 local function General(m, t, now, dt, w, add, len)
+	-- one side always has it worse, by how much shifts as it goes on
+	m.lean = m.lean or rand(0.14, 0.34) * (random(2) == 1 and 1 or -1)
+	local lean = m.lean + 0.12 * Drift(m, now, 0.45, 31)
 	local BEND, STIFF = 2.6, 11
 	if t < STIFF then
 		-- tonic: bent for a breath, then stretched out as far as it goes
@@ -244,8 +247,10 @@ local function General(m, t, now, dt, w, add, len)
 		local grow = Smooth((t - 4) / (STIFF - 4))
 		m.phase = (m.phase or 0) + dt * Lerp(grow, 9, 5)
 		local a = Lerp(grow, 1.4, 7) * Jerk(m.phase)
-		add.eR, add.eL, add.aR, add.aL = a, a * 1.1, a * 0.5, a * 0.5
-		add.bR, add.bL, add.sf, add.hf = a, a, a * 0.4, a * 0.6
+		local aR, aL = a * (1 + lean), a * (1 - lean)
+		add.eR, add.eL, add.aR, add.aL = aR, aL * 1.1, aR * 0.5, aL * 0.5
+		add.bR, add.bL, add.sf, add.hf = aR, aL, a * 0.4, a * 0.6
+		w.st = lean * 26 * st -- pulled round towards the stronger side
 		w.kAR, w.kAL = 0.78 - 0.1 * (1 - ends), 0.78 - 0.1 * (1 - ends)
 		Fist(m, true)
 		Settle(m, dt, 5)
@@ -254,13 +259,17 @@ local function General(m, t, now, dt, w, add, len)
 
 	-- clonic: everything pulls together, rests, pulls again
 	local x = clamp((t - STIFF) / math.max(len - STIFF, 1), 0, 1)
-	m.phase = (m.phase or 0) + dt * Lerp(x ^ 0.7, 4.6, 0.75)
+	-- slower and slower, never like a clock: it stumbles, and leaves gaps near the end
+	if (m.gap or 0) < now then m.phase = (m.phase or 0) + dt * Lerp(x ^ 0.7, 4.6, 0.75) * (1 + 0.22 * Drift(m, now, 1.3, 32)) end
 	m.rate = 6
 	local p = m.phase % 1
 	local amp = Lerp(Smooth(x / 0.35), 0.35, 1) * (1 - 0.55 * Smooth((x - 0.8) / 0.2))
 	-- no two jerks are the same size
 	local n = math.floor(m.phase)
-	if m.beat ~= n then m.beat, m.beatPow, m.beatSide = n, rand(0.72, 1.12), rand(-0.18, 0.18) end
+	if m.beat ~= n then
+		m.beat, m.beatPow, m.beatSide = n, rand(0.62, 1.15), lean + rand(-0.16, 0.16)
+		if x > 0.6 and random() < 0.3 then m.gap = now + rand(0.3, 1.1) * x end
+	end
 	amp = amp * m.beatPow
 	local pull = Jerk(p)
 	Both(w, { a = 24, o = 16, r = 26, e = 52, w = 36, p = 45, h = 14, b = 20, t = 36, q = 5 })
@@ -270,13 +279,44 @@ local function General(m, t, now, dt, w, add, len)
 	Tone(w, rest + (0.72 - rest) * math.max(pull, p < 0.3 and 0.8 or 0))
 	for i = 1, 2 do
 		local side = i == 1 and "R" or "L"
-		local j = Jerk(p - (i == 1 and 0 or 0.03)) * amp * (1 + (i == 1 and m.beatSide or -m.beatSide))
+		-- the weaker side comes a moment after the other
+		local j = Jerk(p - ((lean > 0) == (i == 1) and 0 or 0.03 + 0.05 * x)) * amp * (1 + (i == 1 and m.beatSide or -m.beatSide))
 		add["e" .. side], add["a" .. side], add["w" .. side], add["o" .. side] = 42 * j, 17 * j, 18 * j, 6 * j
 		add["h" .. side], add["b" .. side], add["t" .. side] = 17 * j, 30 * j, -16 * j
 	end
-	add.sf, add.hf = 9 * pull * amp, 15 * pull * amp
+	-- air is only had between two jerks, in short snorts
+	local snort = math.max(sin((p - 0.45) / 0.55 * math.pi), 0) * (p > 0.45 and 1 or 0) * x
+	add.sf, add.hf = 9 * pull * amp - 7 * snort, 15 * pull * amp - 4 * snort
+	w.kT = math.max(w.kT, 0.26 * snort)
 	add.ht = (m.side == "L" and 1 or -1) * 7 * pull * amp
 	Fist(m, true)
+	Settle(m, dt, 5)
+end
+
+-- hit in the head in the middle of it: the rhythm is gone. The arms and legs lock
+-- out straight and turn in, shivering, give way all at once, lock again. Every
+-- further blow leaves less of it.
+function FOCAL.broken(m, t, now, dt, w, add)
+	local z = m.data.info
+	local left = z.left or 1
+	if not m.lockEnd or now > m.lockEnd + m.give then
+		m.lockAt = now
+		m.lockEnd = now + rand(0.7, 2.2) * (0.5 + 0.5 * left)
+		m.give = rand(0.25, 0.8) + (1 - left) * rand(0.4, 1.4)
+		m.weak = random(2) == 1 and "R" or "L"
+	end
+	local on = Smooth((now - m.lockAt) / 0.22) * Smooth((m.lockEnd - now) / 0.16) * (0.35 + 0.65 * left)
+	m.rate = 7
+	Both(w, { a = 14, o = 10 + 8 * on, r = 20 + 34 * on, e = 34 - 24 * on, w = 46 * on, p = 70 * on, h = 8 - 10 * on, b = 16 - 13 * on, t = 20 + 28 * on, q = 3 })
+	w.sf, w.hf = -16 * on, 6 - 28 * on
+	w.ht = (m.side == "L" and 1 or -1) * 24 * on
+	Tone(w, 0.05 + 0.68 * on)
+	-- one arm drops out of it
+	w["kA" .. m.weak] = w["kA" .. m.weak] * 0.45
+	local b = 3.2 * on
+	add.eR, add.eL, add.bR, add.bL = b * sin(now * 61), b * sin(now * 57), b * sin(now * 52), b * sin(now * 48)
+	add.hf, add.sf = b * 0.8 * sin(now * 44), b * 0.5 * sin(now * 50)
+	Fist(m, on > 0.3)
 	Settle(m, dt, 5)
 end
 
@@ -369,7 +409,13 @@ INIT.seizure = function(m)
 end
 PROG.seizure = function(m, t, now, dt, w, add)
 	local z = m.data.info
-	if z.spread and t >= z.spread then
+	if (z.limpUntil or 0) > now then -- the blow itself: everything lets go
+		m.rate = 9
+		Tone(w, 0.02)
+		m.phase, m.lockEnd = 0, nil
+	elseif z.broken then
+		FOCAL.broken(m, t, now, dt, w, add)
+	elseif z.spread and t >= z.spread then
 		if not m.spreading then m.spreading, m.phase, m.gain, m.top = true, 0, 12, 720 end
 		General(m, t - z.spread, now, dt, w, add, z.len - z.spread)
 	else
@@ -385,13 +431,30 @@ PROG.spent = function(m, t, now, dt, w, add)
 	local left = 1 - clamp(t / m.dur, 0, 1)
 	Tone(w, 0.04)
 	w.kT = 0.2
-	w.sf = 5 + 4.5 * sin(now * 2.5)
+	-- gasping at first, then slower and deeper
+	m.breath = (m.breath or 0) + dt * Lerp(clamp(t / m.dur, 0, 1), 4.6, 2)
+	w.sf = 5 + 5.5 * sin(m.breath + 0.5 * sin(m.breath))
+	w.hf = 3 * sin(m.breath - 0.6)
+	w.kH = 0.1
 	if now >= (m.nextJerk or 0) then m.nextJerk, m.jerkAt, m.jerkSide = now + rand(1.5, 4), now, random(2) == 1 and "R" or "L" end
 	local x = (now - (m.jerkAt or 0)) / 0.35
 	if x < 1 then
 		w["kA" .. m.jerkSide] = 0.3
 		add["w" .. m.jerkSide], add["e" .. m.jerkSide] = 22 * Jerk(x) * left, 12 * Jerk(x) * left
 	end
+	Fist(m, false)
+end
+
+-- beaten out of it: a few shallow breaths further and further apart, then nothing
+PRIO.gone = 4
+PROG.gone = function(m, t, now, dt, w, add)
+	m.rate = 3
+	Tone(w, 0.02)
+	m.breath = (m.breath or 0) + dt * Lerp(clamp(t / m.dur, 0, 1), 0.55, 0.2)
+	local p = m.breath % 1
+	local gasp = p < 0.35 and sin(p / 0.35 * math.pi) or 0
+	w.kT, w.kH = 0.2 * gasp, 0.12 * gasp
+	w.sf, w.hf = 4 - 9 * gasp * (1 - t / m.dur), -8 * gasp * (1 - t / m.dur)
 	Fist(m, false)
 end
 
@@ -453,14 +516,48 @@ end
 
 function hg.SeizureEnd(owner, org)
 	org.hgSeizure = nil
+	local over = (org.hgSeizureOver or 0) > CurTime()
 	local rag = IsValid(owner) and owner.FakeRagdoll
 	local m = IsValid(rag) and M.Get(rag)
 	if not m or m.name ~= "seizure" then return end
 	M.Stop(rag, 0)
 	timer.Simple(0.05, function()
-		if IsValid(rag) and IsValid(owner) and owner.FakeRagdoll == rag then M.Start(rag, "spent", { time = 7 }) end
+		if IsValid(rag) and IsValid(owner) and owner.FakeRagdoll == rag then M.Start(rag, over and "gone" or "spent", { time = 7 }) end
 	end)
 end
+
+-- Hit in the head while it runs. The first blows knock it into something else
+-- (FOCAL.broken), then the brain has nothing left to do it with: the body goes
+-- still, and with enough damage by then it does not come back.
+local HIT_MIN, HITS_MAX, SUM_MAX = 8, 4, 110
+local BRAIN_DEEP, BRAIN_DEAD = 0.35, 0.7 -- sv_pulse.lua stops the heart from 0.6 on
+hook.Add("HomigradDamage", "hg_seizure_headhit", function(victim, dmgInfo, hitgroup)
+	if hitgroup ~= HITGROUP_HEAD or not IsValid(victim) then return end
+	local ply = victim:IsPlayer() and victim or hg.RagdollOwner and hg.RagdollOwner(victim)
+	local org = IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.organism
+	local z = org and org.seizureActive and org.hgSeizure
+	if not z then return end
+	local now = CurTime()
+	local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+	if dmg < HIT_MIN or now - (z.hitAt or 0) < 0.15 then return end
+	z.hitAt, z.hits, z.sum = now, (z.hits or 0) + 1, (z.sum or 0) + dmg
+	z.left = clamp(1 - math.max(z.hits / HITS_MAX, z.sum / SUM_MAX), 0, 1)
+	z.broken = true
+	z.limpUntil = now + rand(0.35, 0.6) + z.hits * 0.25
+	if z.left > 0 then return end
+	org.hgSeizureOver = now + 30
+	org.unconUntil = math.max(org.unconUntil or 0, now + rand(12, 20)) -- out cold, not getting up
+	if not org.hgSeizureTest and (org.brain or 0) >= BRAIN_DEEP then org.brain = math.max(org.brain, BRAIN_DEAD) end
+	timer.Simple(0, function() if IsValid(ply) and ply.organism == org and org.seizureActive then hg.StopSeizure(org) end end)
+end)
+
+-- the damage of those blows must not start the next one at once
+hook.Add("Org Think", "hg_seizure_over", function(_, org)
+	if org and org.hgSeizureOver then
+		if org.hgSeizureOver > CurTime() then org.seizure = 0 else org.hgSeizureOver = nil end
+	end
+end)
+hook.Add("Org Clear", "hg_seizure_over", function(org) org.hgSeizureOver = nil end)
 
 concommand.Add("hg_seizure_test", function(ply, _, args)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end

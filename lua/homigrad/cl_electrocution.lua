@@ -181,3 +181,66 @@ hook.Add("RenderScreenspaceEffects", "hg_electro_fx", function()
 		util.ScreenShake(EyePos(), 2.5 * flash, 40, 0.1, 64)
 	end
 end)
+
+-- a rigged weapon on the floor gives itself away: a few small sparks, a quiet crackle
+local function TellSparks(ent, first)
+	if not IsValid(ent) or ent:IsDormant() or IsValid(ent:GetOwner()) then return end
+	-- somewhere along its length
+	local lo, hi = ent:OBBMins(), ent:OBBMaxs()
+	local at = (lo + hi) * 0.5
+	local size = hi - lo
+	local axis = size.x >= size.y and size.x >= size.z and 1 or size.y >= size.z and 2 or 3
+	at[axis] = at[axis] + size[axis] * math.Rand(-0.35, 0.35)
+	local pos = ent:LocalToWorld(at)
+	local em = ParticleEmitter(pos, false)
+	if not em then return end
+	for _ = 1, math.random(3, 6) do
+		local p = em:Add("effects/spark", pos)
+		if p then
+			local dir = VectorRand()
+			dir.z = math.abs(dir.z) + 0.35
+			p:SetVelocity(dir * math.Rand(18, 52))
+			p:SetDieTime(math.Rand(0.18, 0.5))
+			p:SetStartAlpha(210)
+			p:SetEndAlpha(0)
+			p:SetStartSize(math.Rand(0.25, 0.55))
+			p:SetEndSize(0)
+			p:SetStartLength(math.Rand(0.8, 2.2))
+			p:SetEndLength(0.2)
+			p:SetGravity(Vector(0, 0, -260))
+			p:SetAirResistance(30)
+			p:SetCollide(true)
+			p:SetBounce(0.35)
+			p:SetColor(205, 225, 255)
+		end
+	end
+	local g = em:Add("sprites/light_glow02_add", pos)
+	if g then
+		g:SetDieTime(0.07)
+		g:SetStartAlpha(120)
+		g:SetEndAlpha(0)
+		g:SetStartSize(3)
+		g:SetEndSize(1)
+		g:SetColor(150, 190, 255)
+	end
+	em:Finish()
+	if LocalPlayer():EyePos():DistToSqr(pos) < 600 * 600 then
+		local d = DynamicLight(ent:EntIndex())
+		if d then
+			d.pos = pos + Vector(0, 0, 3)
+			d.r, d.g, d.b = 140, 180, 255
+			d.brightness, d.decay, d.size, d.dietime = 0.8, 1800, 55, CurTime() + 0.08
+		end
+	end
+	sound.Play("ambient/energy/spark" .. math.random(1, 6) .. ".wav", pos, first and 58 or 52, math.random(118, 140), first and 0.3 or 0.16)
+end
+
+net.Receive("hg_electro_tell", function()
+	local ent = net.ReadEntity()
+	if not IsValid(ent) or EyePos():DistToSqr(ent:GetPos()) > 1500 * 1500 then return end
+	local at = 0
+	for i = 1, math.random(2, 4) do
+		timer.Simple(at, function() TellSparks(ent, i == 1) end)
+		at = at + math.Rand(0.05, 0.22)
+	end
+end)

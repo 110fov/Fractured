@@ -371,8 +371,15 @@ end
 --\\ nocollide player
 	function ActivateNoCollision(target, min) // gmodwiki my beloved
 		if !IsValid(target) then return end
+		-- knocked down or seated already: what they have now belongs to that
+		if IsValid(target.FakeRagdoll) or target:InVehicle() then return end
 
 		local oldCollision = target:GetCollisionGroup()
+		-- spawned again before the last one was over: what is set now is ours, not theirs
+		-- (they stayed walk-through for good)
+		if oldCollision == COLLISION_GROUP_PASSABLE_DOOR then oldCollision = target.hgOldCollision or COLLISION_GROUP_PLAYER end
+		if oldCollision == COLLISION_GROUP_IN_VEHICLE then oldCollision = COLLISION_GROUP_PLAYER end
+		target.hgOldCollision = oldCollision
 		target:SetCollisionGroup(COLLISION_GROUP_PASSABLE_DOOR)
 
 		timer.Simple(min or 0, function()
@@ -397,7 +404,7 @@ end
 
 				if (!penetrating and !tooNearPlayer) or i >= (math.Round(time / checkdtime) - 1) then
 					if target:GetCollisionGroup() == COLLISION_GROUP_PASSABLE_DOOR then -- if it somehow changed, we shouldn't touch it
-						target:SetCollisionGroup(oldCollision)
+						target:SetCollisionGroup(target.hgOldCollision or COLLISION_GROUP_PLAYER)
 					end
 
 					timer.Destroy(target:SteamID64().."_checkBounds_cycle")
@@ -429,6 +436,26 @@ end
 	end
 	local hg_movement_ladderclimbspeed = CreateConVar("hg_movement_ladderclimbspeed", 100, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes leader climb speed, new default - 100 old - 150", 0, 9999)
 	local hg_movement_crouchwalkspeed = CreateConVar("hg_movement_crouchwalkspeed", 60, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes crouch walk speed, default 60", 0, 9999)
+
+	local function DrawBody(self, flags)
+		if not IsValid(self) or self:IsDormant() then return end
+		local p,a = self:GetBonePosition(1)
+		if not p or p:IsEqualTol(self:GetPos(), 0.01) then return end
+		local ent = self.FakeRagdoll
+		if IsValid(ent) then return end
+
+		hg.renderOverride(self, ent, flags)
+	end
+
+	-- whoever had spawned before you joined was drawn without any of it (no hands on the
+	-- weapon, no poses) until they died
+	if CLIENT then
+		timer.Create("hg_draw_everybody", 2, 0, function()
+			for _, ply in player.Iterator() do
+				if not ply.RenderOverride and ply:Alive() and not ply:IsDormant() then ply.RenderOverride = DrawBody end
+			end
+		end)
+	end
 
 	hook.Add("player_spawn", "homigrad-spawn3", function(data)
 		local ply = Player(data.userid)
@@ -499,15 +526,7 @@ end
 		ply:RemoveFlags(FL_NOTARGET)
 
 
-		ply.RenderOverride = function(self, flags)
-			if not IsValid(self) or self:IsDormant() then return end
-			local p,a = self:GetBonePosition(1)
-			if not p or p:IsEqualTol(self:GetPos(), 0.01) then return end
-			local ent = self.FakeRagdoll
-			if IsValid(ent) then return end
-
-			hg.renderOverride(self, ent, flags)
-		end
+		ply.RenderOverride = DrawBody
 
 		hook.Run("Player Getup", ply)
 

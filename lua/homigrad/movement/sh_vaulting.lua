@@ -1,6 +1,7 @@
 --[[ Z-City vaulting (rewritten from scratch)
 	Uses the VManip vaulting animations (addons/vaulting, copied to models/zcity_vault + sound/zcity_vault):
-	  arms: c_vmanipvault "vault"  (played through Z-City's ZManip, on every vault)
+	  body: posed in movement/cl_vault_pose.lua, five ways picked by height and speed (PickStyle)
+	  arms: c_vmanipvault "vault"  (through Z-City's ZManip, only with hg_vault_pose 0)
 	  legs: c_vmaniplegs  "test"   (on a vault over, like the vaulting addon)
 	        your first person -> legs drawn in front of the camera (VManip's VMLegs)
 	        everyone else / third person -> the anim is put on the body's legs
@@ -142,7 +143,7 @@ end
 local up = Vector(0, 0, 1)
 local probeMins, probeMaxs = Vector(-6, -6, 0), Vector(6, 6, 6)
 
--- returns vault type, where we end up, how high the obstacle is
+-- returns vault type, where we end up, how high the obstacle is, its top, how far away its front is
 function Vault.Find(ply, origin, fwd, onground)
 	local mins, maxs = ply:GetHull()
 	local dmins, dmaxs = ply:GetHullDuck()
@@ -202,7 +203,7 @@ function Vault.Find(ply, origin, fwd, onground)
 					mins = dmins, maxs = dmaxs, filter = ply, mask = MASK_PLAYERSOLID,
 				})
 				if not clear.Hit and not over.Hit then
-					return VAULT_OVER, landpos, height + 4
+					return VAULT_OVER, landpos, height + 4, down.HitPos.z, dist + 6
 				end
 			end
 		end
@@ -214,7 +215,7 @@ function Vault.Find(ply, origin, fwd, onground)
 	if room.Hit then return end
 	if onground and height < 40 then return end
 
-	return VAULT_MANTLE, stand, height
+	return VAULT_MANTLE, stand, height, down.HitPos.z, dist + 6
 end
 
 --\\ starting a vault
@@ -222,14 +223,24 @@ if SERVER then
 	util.AddNetworkString("zc_vault_play")
 end
 
-local function StartVault(ply, mv, vaulttype, from, to, arc)
+-- how it looks (cl_vault_pose.lua): 1 one hand and the legs to the side, 2 both hands and the
+-- knees through, 3 dived over, 4 a step up, 5 a climb
+local function PickStyle(ply, vaulttype, height, speed)
+	if vaulttype == VAULT_MANTLE then return height < 38 and 4 or 5 end
+	-- at a run it is dived over, but not the same way every time
+	if speed > 230 and height > 24 and ply.zcLastVaultStyle ~= 3 then return 3 end
+	if height < 36 then return 1 end
+	return ply.zcLastVaultStyle == 2 and height < 44 and 1 or 2
+end
+
+local function StartVault(ply, mv, vaulttype, from, to, arc, top, dist)
 	local speed = mv:GetVelocity():Length2D()
-	local dist = Vector(from.x, from.y, 0):Distance(Vector(to.x, to.y, 0))
+	local far = Vector(from.x, from.y, 0):Distance(Vector(to.x, to.y, 0))
 	local dur
 
 	if vaulttype == VAULT_OVER then
 		-- cross at the speed we came in with
-		dur = math.Clamp(dist / math.max(speed, 160), 0.28, 0.5)
+		dur = math.Clamp(far / math.max(speed, 160), 0.28, 0.5)
 	else
 		dur = 0.55 * math.Clamp(arc / 50, 0.8, 1.4)
 	end
@@ -240,7 +251,8 @@ local function StartVault(ply, mv, vaulttype, from, to, arc)
 	ply:ZCSetVaultReleased(false)
 	ply:ZCSetVaultFrom(from)
 	ply:ZCSetVaultTo(to)
-	ply:ZCSetVaultArc(arc)
+	-- (climbing up: how far it is to the wall)
+	ply:ZCSetVaultArc(vaulttype == VAULT_MANTLE and dist - 17 or arc)
 	ply:ZCSetVaultStart(CurTime())
 	ply:ZCSetVaultDuration(dur)
 	ply:ZCSetVaultState(vaulttype)
@@ -276,6 +288,8 @@ local function StartVault(ply, mv, vaulttype, from, to, arc)
 	ply:EmitSound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 55)
 
 	-- tell everyone who can see it (you included) to play the animations
+	local style = PickStyle(ply, vaulttype, top - from.z, speed)
+	ply.zcLastVaultStyle = style
 	local rf = RecipientFilter()
 	rf:AddPVS(ply:GetPos())
 	rf:AddPlayer(ply)
@@ -283,9 +297,14 @@ local function StartVault(ply, mv, vaulttype, from, to, arc)
 		net.WritePlayer(ply)
 		net.WriteUInt(vaulttype, 2)
 		net.WriteFloat(dur)
+		net.WriteUInt(style, 3)
+		net.WriteVector(from)
+		net.WriteVector(to)
+		net.WriteFloat(top)
+		net.WriteFloat(dist)
 	net.Send(rf)
 
-	Log(("%s vault started: type %d, height %.0f, dur %.2f"):format(ply:Nick(), vaulttype, arc, dur))
+	Log(("%s vault started: type %d, style %d, height %.0f, dur %.2f"):format(ply:Nick(), vaulttype, style, arc, dur))
 end
 
 --\\ movement
@@ -304,7 +323,8 @@ hook.Add("SetupMove", "zc_vault", function(ply, mv, cmd)
 	if onground then
 		trigger = mv:KeyPressed(IN_JUMP)             -- run at it + space
 	else
-		trigger = mv:GetVelocity().z > -600          -- jumped into a ledge
+		-- jumped into a ledge (not still coming down from the last one)
+		trigger = mv:GetVelocity().z > -600 and CurTime() - ply:ZCVaultStart() - ply:ZCVaultDuration() > 0.35
 	end
 	if not trigger or not Vault.CanVault(ply) then return end
 
@@ -312,11 +332,11 @@ hook.Add("SetupMove", "zc_vault", function(ply, mv, cmd)
 	local ang = mv:GetAngles()
 	ang.p, ang.r = 0, 0
 
-	local vaulttype, to, arc = Vault.Find(ply, origin, ang:Forward(), onground)
+	local vaulttype, to, arc, top, dist = Vault.Find(ply, origin, ang:Forward(), onground)
 	if not vaulttype then return end
-	if onground and vaulttype == VAULT_OVER and mv:GetVelocity():Length2D() < 90 then return end
+	if onground and vaulttype == VAULT_OVER and mv:GetVelocity():Length2D() < 60 then return end
 
-	StartVault(ply, mv, vaulttype, origin, to, arc)
+	StartVault(ply, mv, vaulttype, origin, to, arc, top, dist)
 end)
 
 hook.Add("Move", "zc_vault", function(ply, mv)
@@ -363,7 +383,9 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 	if state == VAULT_MANTLE then
 		-- pull up first, then roll forward onto the ledge
 		local kz = math.ease.OutCubic(math.min(frac * 1.5, 1))
-		local kxy = math.ease.InOutSine(math.Clamp((frac - 0.35) / 0.65, 0, 1))
+		-- up to the wall first, then over the edge
+		local near = math.Clamp(ply:ZCVaultArc() / math.max(math.Distance(from.x, from.y, to.x, to.y), 1), 0, 0.8)
+		local kxy = near * math.ease.InOutSine(math.min(frac / 0.4, 1)) + (1 - near) * math.ease.InOutSine(math.Clamp((frac - 0.4) / 0.6, 0, 1))
 		pos = LerpVector(kxy, from, to)
 		pos.z = Lerp(kz, from.z, to.z)
 	else
@@ -643,13 +665,14 @@ timer.Simple(0, function() if hg.ZC_WrapTPIK then hg.ZC_WrapTPIK() end end)
 hook.Add("InitPostEntity", "zc_vault_wraptpik", function() if hg.ZC_WrapTPIK then hg.ZC_WrapTPIK() end end)
 
 hook.Add("ZC_PostTPIK", "zc_vault_legs", function(ent, ply)
-	if not IsValid(ply) or not ply:IsPlayer() or ent ~= ply or not ply.zc_vanim then return end
+	if not IsValid(ply) or not ply:IsPlayer() or ent ~= ply or not ply.zc_vanim or ply.hgVaultPose then return end
 	if LocalFirstPerson(ply) then return end -- first person uses the camera legs
 	Safe("body legs", ApplyBodyLegs, ent, ply)
 end)
 
 --\\ the server says: play it
-function Vault.Play(ply, vaulttype, dur)
+-- pose: style, from, to, top, dist (cl_vault_pose.lua)
+function Vault.Play(ply, vaulttype, dur, pose)
 	if not IsValid(ply) then return end
 
 	local from, to = ply:ZCVaultFrom(), ply:ZCVaultTo()
@@ -662,15 +685,24 @@ function Vault.Play(ply, vaulttype, dur)
 		yaw = dir:LengthSqr() > 1 and dir:Angle().y or ply:EyeAngles().y,
 	}
 
-	local arms = "?"
-	Safe("arms", function() arms = PlayArms(ply) end)
+	local posed = false
+	if pose and hg.StartVaultPose then
+		pose.dur = math.max(dur or 0, 0.1)
+		pose.height = pose.top - pose.from.z
+		Safe("pose", function() posed = hg.StartVaultPose(ply, pose) end)
+	end
+	local arms = posed and "posed" or "?"
+	if not posed then Safe("arms", function() arms = PlayArms(ply) end) end
 
 	if ply ~= LocalPlayer() then return end
 
 	local legs = "not a vault over"
 	if vaulttype == VAULT_OVER then
-		if LocalFirstPerson(ply) then
+		if posed and pose.style == 3 then
+			legs = "behind you" -- diving over it
+		elseif LocalFirstPerson(ply) then
 			Safe("start first person legs", function() legs = StartViewLegs(ply) end)
+			if posed then pose.viewlegs = legs == "ok" end
 		else
 			legs = "third person, body legs"
 		end
@@ -680,14 +712,15 @@ function Vault.Play(ply, vaulttype, dur)
 		ViewPunch(vaulttype == VAULT_OVER and Angle(-4, 0, 3) or Angle(3, 0, -2))
 	end
 
-	Log(("my vault: type %d  arms=%s  legs=%s  firstperson=%s"):format(vaulttype, tostring(arms), tostring(legs), tostring(LocalFirstPerson(ply))))
+	Log(("my vault: type %d  style=%s  arms=%s  legs=%s  firstperson=%s"):format(vaulttype, tostring(pose and pose.style), tostring(arms), tostring(legs), tostring(LocalFirstPerson(ply))))
 end
 
 net.Receive("zc_vault_play", function()
 	local ply = net.ReadPlayer()
 	local vaulttype = net.ReadUInt(2)
 	local dur = net.ReadFloat()
-	Safe("play", Vault.Play, ply, vaulttype, dur)
+	local pose = { style = net.ReadUInt(3), from = net.ReadVector(), to = net.ReadVector(), top = net.ReadFloat(), dist = net.ReadFloat() }
+	Safe("play", Vault.Play, ply, vaulttype, dur, pose)
 end)
 
 hook.Add("ShutDown", "zc_vault_cleanup", RemoveViewLegs)

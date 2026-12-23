@@ -28,6 +28,16 @@ local cvRecover = CreateConVar("hg_stumble_recover", "0.55", {FCVAR_ARCHIVE, FCV
 local cvLegs = CreateConVar("hg_stumble_legshots", "1", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Shots in the legs make people stumble", 0, 1)
 local cvManual = CreateConVar("hg_manual_stumble", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Pressing the fake key twice quickly stumbles", 0, 1)
 
+-- An older version was saved as off in the server's settings, and a saved 0 beats the
+-- default above: switched on once. After that, whatever the owner sets stays.
+local function TurnOnOnce()
+	if cookie.GetNumber("hg_stumble_build", 0) >= 5 then return end
+	cookie.Set("hg_stumble_build", "5")
+	cvEnabled:SetBool(true)
+	cvChance:SetFloat(1)
+end
+TurnOnOnce()
+
 local function SDebug(msg)
 	if cvDebug:GetBool() then print("[hg_stumble] " .. msg) end
 end
@@ -66,6 +76,7 @@ local function Smooth(x)
 end
 local function Near(dt, rate) return 1 - exp(-dt * rate) end
 local function Finite(v) return v.x == v.x and v.y == v.y and v.z == v.z end
+local function Other(side) return side == "R" and "L" or "R" end
 
 local function GetBonePhys(rag, boneName)
 	local boneID = rag:LookupBone(boneName)
@@ -84,14 +95,14 @@ local function LegGone(org, side)
 end
 
 -- Is something else moving this body, or can it not stand at all? Returns why.
-local function BodyBusy(ply, rag)
+local function BodyBusy(ply, rag, amputee)
 	local time = CurTime()
 	local org = ply.organism
 
 	if not org then return "no organism" end
 	if org.otrub then return "unconscious" end
 	if not org.canmove or (org.spine1 or 0) >= (hg.organism and hg.organism.fake_spine1 or 1) then return "paralysed" end
-	if org.llegamputated or org.rlegamputated then return "leg amputated" end
+	if (org.llegamputated or org.rlegamputated) and not amputee then return "leg amputated" end
 	if LegGone(org, "L") and LegGone(org, "R") then return "both legs broken" end
 	if org.seizureActive then return "seizure" end
 	if hg.IsForcedDown and hg.IsForcedDown(ply) then return "forced down" end
@@ -150,7 +161,7 @@ end
 ---------------------------------------------------------------------------
 -- hit = {part = "head"|"chest"|"gut"|"legL"|"legR"|"armL"|"armR"|"body", dir, damage, bullet}
 -- most speed a blow can give, whatever it was: nobody flies off a tap on the head
-local SHOVE = {blunt = 105, sharp = 80, punch = 95, kick = 165, drop = 215, legs = 85, bullet = 110, shove = 190}
+local SHOVE = {blunt = 105, sharp = 80, punch = 95, kick = 150, drop = 215, legs = 85, bullet = 110, shove = 190, stump = 80}
 local function TakeHit(st, hit)
 	local dir = hit.dir and Flat2(hit.dir) or ZERO
 	if dir:LengthSqr() > 0.0001 then dir:Normalize() st.push = dir end
@@ -158,8 +169,36 @@ local function TakeHit(st, hit)
 	local shove = min(hit.speed or (hit.bullet and 40 + d * 0.8 or 34 + d * 1.5), SHOVE[hit.kind or "blunt"] or 120)
 	local part = hit.part or "body"
 	local lean = d / 60
+	local across = dir:Dot(st.left) -- + = pushed to their left
+	local now = CurTime()
 
-	if part == "head" then
+	-- from the side: the feet have to cross over to get under them
+	if abs(across) > 0.72 and part ~= "legL" and part ~= "legR" and not st.neck and not st.fire then
+		st.side = {s = across > 0 and 1 or -1, at = now, till = now + rand(1, 1.7), kicked = hit.kind == "kick"}
+		-- ribs first: they bend towards the side it came from
+		if part ~= "head" then st.fold = {dir = -dir, at = now, k = 0.3 + 0.2 * lean} end
+	end
+
+	if hit.kind == "stump" then
+		-- the shoulder is wrenched round with the arm; the rest of them folds up over it
+		st.V = st.V + dir * shove
+		st.twistV = st.twistV + (part == "armL" and 1 or part == "armR" and -1 or 0) * (dir:Dot(st.front) < 0.2 and 1 or -1) * rand(190, 270)
+		st.leanV = st.leanV + st.front * 3.2 + dir * 1.5
+		st.nodV = st.nodV + 220
+		st.tuck = 1
+	elseif hit.kind == "kick" and part ~= "legL" and part ~= "legR" then
+		-- a foot in the body: the middle is driven away and everything else stays
+		-- behind for a moment, so they fold round the place that was hit
+		-- (nobody folds backwards as far as forwards)
+		if dir ~= ZERO then st.fold = {dir = -dir, at = now, k = (part == "head" and 0.4 or 0.85) * rand(0.9, 1.1) * (dir:Dot(st.front) > 0.5 and 0.42 or 1)} end
+		st.V = st.V + dir * shove
+		st.tuck, st.short = 1, 1
+		st.twistV = st.twistV + clamp(hit.turn or rand(-50, 50), -90, 90) * 0.5
+		if part == "head" then
+			st.nodV = st.nodV + 260 * (dir:Dot(st.front) >= 0 and 1 or -1)
+			st.daze, st.headHit = min(st.daze + 0.35, 1), true
+		end
+	elseif part == "head" then
 		-- the head goes first and takes the shoulders with it, the feet have to catch up
 		st.leanV = st.leanV + dir * (1.8 + 4.2 * lean)
 		st.nodV = st.nodV + 420 * (0.4 + lean) * (dir:Dot(st.front) >= 0 and 1 or -1)
@@ -190,11 +229,7 @@ local function TakeHit(st, hit)
 	end
 	st.skill = clamp(st.skill - d * (hit.bullet and 0.0016 or 0.0024), 0.2, 1.15)
 
-	-- a hand goes where it hurts
-	if not st.neck and part ~= "legL" and part ~= "legR" and random() < (hit.kind == "sharp" and 0.8 or 0.5) then
-		local side = part == "armL" and "R" or part == "armR" and "L" or random(2) == 1 and "L" or "R"
-		st.clutch = {side = side, part = part, from = CurTime() + rand(0.1, 0.35), till = CurTime() + rand(0.9, 2.8)}
-	end
+	-- (the hands go where it hurts by themselves: homigrad/fake/sv_wound_hold.lua)
 	-- and they look round for who it was, more often when it came from behind
 	local att = hit.from
 	if IsValid(att) and hg.StumbleMoves then
@@ -221,7 +256,7 @@ local function TryStart(rag, ply, hit, force, duration, o)
 
 	local time = CurTime()
 	if not force and (rag.stumbleCD or 0) > time then return false, "cooldown" end
-	local busy = BodyBusy(ply, rag)
+	local busy = BodyBusy(ply, rag, o and o.amputee)
 	if busy then return false, busy end
 	if BeingCarried(rag) then return false, "being carried" end
 
@@ -255,6 +290,7 @@ local function TryStart(rag, ply, hit, force, duration, o)
 		X = Flat2(at), V = Flat2(vel), front = front, left = WUP:Cross(front),
 		z = at.z, zv = clamp(vel.z, -60, 20), floor = floor,
 		lean = Flat2(pup) * 0.7, leanV = Vector(0, 0, 0), twist = 0, twistV = 0, nod = 0, nodV = 0, turn = 0,
+		amputee = o.amputee, worn = 0, level = 1, short = 0, tuck = 0, bent = Vector(0, 0, 0),
 		weak = {L = LegGone(org, "L") and 1.2 or (org.lleg or 0) * 0.5, R = LegGone(org, "R") and 1.2 or (org.rleg or 0) * 0.5},
 		gone = {L = LegGone(org, "L"), R = LegGone(org, "R")},
 		skill = o.skill or Shape(org) * rand(0.5, 0.95), daze = 0, bad = 0,
@@ -285,6 +321,8 @@ local function TryStart(rag, ply, hit, force, duration, o)
 
 	-- what hit them, and whether they will still be standing at the end of it
 	local kind = o.fire and "fire" or o.neck and (st.V:Length() > 130 and "neckrun" or "neck") or hit and hit.kind or "shove"
+	-- shot in the leg: that is a limp, whatever it was
+	if (kind == "bullet" or kind == "sharp") and hit and (hit.part == "legL" or hit.part == "legR") then kind = "legs" st.limpLeg = hit.part == "legL" and "L" or "R" end
 	SM.Begin(st, kind, time)
 	if hit then TakeHit(st, hit) end
 	local odds = hit and hit.fall or Cfg.Fall[kind]
@@ -352,10 +390,26 @@ local function StartFall(st, time, why, trip)
 	else
 		name, path, secs = hg.StumbleMoves.PickFall(st, dir)
 	end
+	if st.amputee and not trip then
+		local arm = st.amputee == "larm" or st.amputee == "rarm"
+		local s = string.sub(st.amputee, 1, 1) == "l" and 1 or -1
+		dir = arm and st.front * 0.5 - st.left * (s * 0.85) or st.left * (s * 0.9) + st.front * 0.35
+		dir:Normalize()
+		name = arm and "stump" or "topple"
+		path, secs = hg.StumbleMoves.Falls[name].f, rand(unpack(hg.StumbleMoves.Falls[name].secs))
+	end
 	if st.kind == "legs" and name == "dive" and random() < 0.5 then name, path = "knees", hg.StumbleMoves.Falls.knees.f end
 	st.fall = {at = time, dir = dir, why = why, name = name, path = path, secs = secs * (1.1 - 0.15 * st.daze) * (name ~= "kneel" and 1 - 0.45 * st.low or 1), z0 = max(st.z - st.floor, st.crouch and 15 or 20), off = 0,
 		roll = rand(-32, 32), sink = clamp(st.weak.L + st.weak.R + st.daze * 0.6, 0, 1), side = random(2) == 1 and "L" or "R", hand = random(3) > 1 and (random(2) == 1 and "L" or "R") or nil}
 	st.fall.trip = trip
+	-- one hand may stay on a bad wound all the way down, the other one meets the floor
+	local WH = hg.WoundHold
+	if WH then
+		local hold = random(2) == 1 and "R" or "L"
+		if not WH.Claim(st.rag, hold) then hold = Other(hold) end
+		local w = WH.Claim(st.rag, hold)
+		if w and (w.stump or w.power > 0.7 and random() < 0.6) then st.keep, st.fall.hand = hold, Other(hold) end
+	end
 	SDebug(string.format("%s: losing it: %s (%s)", IsValid(st.ply) and st.ply:Nick() or "?", why, name))
 end
 
@@ -413,6 +467,19 @@ function hg.GetStumbleState(ply)
 end
 function hg.IsStumbling(ply) return hg.GetStumbleState(ply) ~= nil end
 
+-- an arm or a leg came off in the middle of it (homigrad/fake/sv_amputee.lua)
+function hg.StumbleLoseLimb(ply, limb)
+	local st = hg.GetStumbleState(ply)
+	if not st then return end
+	local time = CurTime()
+	st.amputee, st.willFall, st.noRecover = limb, true, true
+	if limb == "lleg" or limb == "rleg" then st.gone[limb == "lleg" and "L" or "R"] = true end
+	if st.fall then return end
+	TakeHit(st, {part = limb == "larm" and "armL" or limb == "rarm" and "armR" or "body", kind = "stump", dir = st.push, damage = 45, speed = 40})
+	st.endTime = min(st.endTime, time + rand(0.15, 0.8))
+	hg.StumbleMoves.Hit(st, "stump", time)
+end
+
 -- Something shoved this player (a push, a thrown thing) and they are about to go
 -- down: which way, and how hard (0-100). No damage is needed for a stumble.
 -- kind: what it was (StumbleMoves.Decks), fall: how likely it ends on the floor (0-1)
@@ -448,8 +515,6 @@ end
 ---------------------------------------------------------------------------
 -- walking
 ---------------------------------------------------------------------------
-local function Other(side) return side == "R" and "L" or "R" end
-
 -- where the ankle of a standing foot is, and which way its toes point. The heel
 -- comes up when the leg gets too short for it, like at the end of a real step.
 local function Planted(body, foot)
@@ -477,9 +542,17 @@ local function StartStep(st, side, time)
 	local v = st.V:Length()
 	-- in a hurry when it is going fast, and off a leg that hurts
 	local t = clamp(0.33 - v * 0.0008, 0.15, 0.33) * (st.weak[Other(side)] > 0.4 and 0.72 or 1) * (1 + 0.25 * st.daze)
+	t = t * (1 - 0.2 * (st.short or 0))
 	foot.planted = false
-	foot.swing = {from = ank, t = 0, time = t, to = Vector(foot.pos), high = rand(2.6, 5.2) + v * 0.012 + st.mv.high * rand(0.6, 1.3),
-		sloppy = Vector(rand(-1, 1), rand(-1, 1), 0) * (1.5 + 5 * (1.1 - st.skill) + 4 * st.daze)}
+	foot.swing = {from = ank, t = 0, time = t, to = Vector(foot.pos), high = (rand(2.6, 5.2) + v * 0.012 + st.mv.high * rand(0.6, 1.3)) * (1 - 0.45 * (st.short or 0)),
+		sloppy = Vector(rand(-1, 1), rand(-1, 1), 0) * (1.5 + 5 * (1.1 - st.skill) + 4 * st.daze + 2.5 * st.worn)}
+	-- going sideways the foot behind has to pass the other one: in front of it, next time behind it
+	local over = st.V:Dot(st.left)
+	if (st.side or st.move and st.move.def.cross) and abs(over) > 28 and (over > 0) == (side == "R") then
+		st.crossed = -(st.crossed or (random(2) == 1 and 1 or -1))
+		foot.swing.cross = st.crossed
+		foot.swing.high = foot.swing.high + 1.5
+	end
 	foot.lift = 0
 	st.lastStep, st.steps = side, (st.steps or 0) + 1
 end
@@ -501,15 +574,21 @@ local function Aim(st, foot, other, w, left)
 	local pace = foot.swing.time + 0.05
 	local half = st.go * (pace * 0.5)
 	local arrive = half * (w / math.tanh(max(w * pace * 0.5, 0.05)))
-	local step = (v - arrive) * (judge / w) + half + st.left * ((foot.side == "L" and 1 or -1) * (4.2 + st.mv.wide)) + (foot.swing.sloppy or ZERO)
+	local cross = foot.swing.cross
+	local step = (v - arrive) * (judge / w) + half + (foot.swing.sloppy or ZERO)
+	if cross then step = step + st.front * (cross * 6.5)
+	else step = step + st.left * ((foot.side == "L" and 1 or -1) * (4.2 + st.mv.wide)) end
 	n = step:Length()
-	local reach = Cfg.Reach * (st.weak[foot.side] > 0.4 and 0.72 or 1)
+	local reach = Cfg.Reach * (st.weak[foot.side] > 0.4 and 0.72 or 1) * (1 - 0.25 * (st.short or 0))
 	if n > reach then step = step * (reach / n) end
 	local to = body + step
 
 	-- not on top of the other foot: past it, on the side this leg belongs to
 	local gap = Vector(to.x - s.x, to.y - s.y, 0)
-	if gap:LengthSqr() < 8 * 8 then
+	if cross then
+		local clear = gap:Dot(st.front) * cross
+		if clear < 6 and abs(gap:Dot(st.left)) < 9 then to = to + st.front * (cross * (6 - clear)) end
+	elseif gap:LengthSqr() < 8 * 8 then
 		local side = st.left * (foot.side == "L" and 1 or -1)
 		to = to + side * (8 - min(gap:Dot(side), 8)) * 0.8
 	end
@@ -656,9 +735,9 @@ local function ArmGoal(st, side, time, fw, sd, need)
 	else
 		-- backwards they go up and round, for something to push against
 		local b = -fw
-		a, o, e = a + (58 + 34 * sin(ph)) * b, o + (44 + 24 * cos(ph)) * b, e - 14 * b
+		a, o, e = a + (50 + 30 * sin(ph)) * b, o + (17 + 17 * cos(ph)) * b, e + 4 * b
 	end
-	if out > 0 then o, e, a = o + 46 * out, e - 14 * out, a + 8 * out
+	if out > 0 then o, e, a = o + 24 * out, e - 6 * out, a + 8 * out
 	else o, a, e = o - 62 * out, a - 26 * out, e + 6 * out end
 	-- against the legs, as in walking
 	local step = 0
@@ -672,8 +751,8 @@ local function ArmGoal(st, side, time, fw, sd, need)
 		local p1 = time * (5.2 + 1.4 * sin(st.seed + s)) + st.seed * s
 		local p2 = time * 3.7 + st.seed * 1.7 - s
 		a = a + mv.wild * (26 * sin(p1) + 12 * sin(p2 * 1.9))
-		o = o + mv.wild * (30 + 20 * cos(p1 * 0.9) + 10 * sin(p2))
-		e = e + mv.wild * 14 * sin(p2)
+		o = o + mv.wild * (13 + 15 * cos(p1 * 0.9) + 8 * sin(p2))
+		e = e + mv.wild * (12 + 14 * sin(p2))
 	end
 	if mv.run > 0.05 then
 		-- still running: elbows bent, pumping with the legs, and coming apart at it
@@ -681,10 +760,27 @@ local function ArmGoal(st, side, time, fw, sd, need)
 		a, o, e = Lerp(mv.run, a, 12 + 46 * step + loose), Lerp(mv.run, o, 16 + loose), Lerp(mv.run, e, 82 - 20 * step)
 		need = max(need, mv.run)
 	end
+	-- kicked, or knocked over sideways: nobody spreads their arms then. They come in and
+	-- down in front, ready for the floor, going against the short steps
+	local from = st.side
+	local sideways = from and 1 - Smooth((time - from.till + 0.5) / 0.5) or 0
+	local tuck = max(st.tuck, sideways)
+	if tuck > 0.02 then
+		local ta, tout, tr, te = 42 + 9 * sin(ph * 0.5) + 14 * step + 22 * max(fw, 0), 9 + 4 * sin(ph * 0.37 + s), 15, 58 - 14 * step
+		if sideways > 0 then
+			local ga, go, gr, ge = 6 + 7 * step, 5 + 3 * sin(ph * 0.4), 8, from.kicked and 68 or 26 -- the side that was hit
+			-- low and out over there, where the floor is going to be
+			if from.s == s then ga, go, gr, ge = 22 + 10 * step, 21 + 7 * sin(ph * 0.45), -4, 42 end
+			ta, tout, tr, te = Lerp(sideways, ta, ga), Lerp(sideways, tout, go), Lerp(sideways, tr, gr), Lerp(sideways, te, ge)
+		end
+		a, o, r, e = Lerp(tuck, a, ta), Lerp(tuck, o, tout), Lerp(tuck, r, tr), Lerp(tuck, e, te)
+		need = max(need, tuck)
+	end
 	local g = 0.35 + 0.65 * max(need, mv.wild * 0.8)
 	return 20 + (a - 20) * g, 14 + (o - 14) * g, r * g, 34 + (e - 34) * g
 end
 
+local BOTH, ONLY_L, ONLY_R = {R = true, L = true}, {L = true}, {R = true}
 local function Arms(st, ang, k, time, dt, up, front, left, strong)
 	local body, ply, org = st.body, st.ply, st.ply.organism or {}
 	local P, BD = body.parts, hg.BodyDrive
@@ -708,8 +804,6 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 			local shoulder = LocalToWorld(up_.off, angle_zero, spineAt, spineAng)
 			local w = 0.42 * strong
 
-			local clutch = st.clutch
-			if clutch and time > clutch.till then st.clutch, clutch = nil, nil end
 			if st.neck and not (fall and fall.reach and fall.hand == side) and not (st.wallHand == side and st.wall and st.wall.dist < 26) then
 				-- the throat comes first, whatever the feet are doing
 				local armed = side == "R" and IsValid(ply:GetActiveWeapon()) and ply:GetNWBool("ZC_NeckBoth", false) == false and ply:GetActiveWeapon():GetClass() ~= "weapon_hands_sh"
@@ -741,23 +835,6 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 					BD.ArmPose(ang, side, up, front, left, 60, 50, 0, 50)
 					w = 0.3 * fall.arms
 				end
-			elseif clutch and clutch.side == side and time > clutch.from and st.mv.run < 0.5 then
-				-- holding the place that hurts
-				local at, elbow
-				if clutch.part == "head" then
-					at = LocalToWorld(P.head.off, angle_zero, spineAt, spineAng) + up * 4 + left * (s * 3.2) + front * 1.5
-					elbow = left * (s * 0.9) + front * 0.4
-				elseif clutch.part == "gut" then
-					at, elbow = spineAt - up * 7.5 + front * 6.5 + left * (s * 1.5), left * s - front * 0.3
-				elseif clutch.part == "armL" or clutch.part == "armR" then
-					local other = P["up" .. (side == "L" and "R" or "L")]
-					at = (other and LocalToWorld(other.off, angle_zero, spineAt, spineAng) or spineAt) - up * 6 + front * 3.5
-					elbow = -up + front * 0.3
-				else
-					at, elbow = spineAt + up * 1.5 + front * 7 + left * (s * 1.2), left * s - up * 0.5
-				end
-				BD.Arm(body, ang, side, shoulder, at, elbow, spineAt - at, nil)
-				w = 0.5
 			elseif st.wall and (st.wall.to - shoulder):LengthSqr() < (body.arm * 1.25) ^ 2 then
 				local to = st.wall.to + st.wall.along * (s * 7 * (st.wall.along:Dot(left) >= 0 and 1 or -1)) + st.wall.normal * 1.5
 				BD.Arm(body, ang, side, shoulder, to, left * s * 0.6 - WUP * 0.5, -st.wall.normal, (WUP - st.wall.normal * 0.2 + left * s * 0.2):GetNormalized())
@@ -771,6 +848,14 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 			end
 			k["up" .. side], k["fo" .. side], k["ha" .. side] = w * power, w * power, w * 0.8 * power
 		end
+	end
+	-- hands on what hurts, as far as the balance and the floor leave them any
+	local WH = hg.WoundHold
+	if WH and not st.fire then
+		local busy
+		if st.teeter then busy = BOTH
+		elseif fall and fall.reach then busy = st.keep == "R" and ONLY_L or st.keep == "L" and ONLY_R or BOTH end
+		WH.Arms(body, ang, k, {neck = st.neck, busy = busy, strong = strong * (fall and fall.arms or 1)})
 	end
 	if st.neck and hg.NeckAnim and hg.NeckAnim.Fingers then
 		hg.NeckAnim.Fingers(ply, ply:GetNWBool("ZC_NeckBoth", false) and 1 or 0, 1, ply.ZC_Neck and ply.ZC_Neck.pain or 0.6)
@@ -814,6 +899,21 @@ local function Update(rag, st, time, dt)
 		if time - st.airSince > 0.12 then return "off the ground" end
 	end
 
+	-- folded round the place that was hit, and slowly out of it again
+	local fold = st.fold
+	if fold then
+		local t = time - fold.at
+		st.bent = LerpVector(Near(dt, 20), st.bent, fold.dir * (fold.k * Smooth(t / 0.12) * exp(-max(t - 0.3, 0) * 1.8)))
+		if t > 2.4 then st.fold = nil end
+	else
+		st.bent = st.bent * exp(-dt * 4)
+	end
+	if st.side and time > st.side.till then st.side = nil end
+	st.short = max(st.short - dt * 0.6, 0)
+	st.tuck = max(st.tuck - dt * 0.2, st.kind == "kick" and 0.6 or 0)
+	local downTo, sideTo = 0, 0
+	if hg.WoundHold and not st.fire then downTo, sideTo = hg.WoundHold.Bend(rag) end
+
 	-- springs: chest, twist, head. The chest is thrown by hits and by the feet stopping
 	for _ = 1, 2 do
 		local h = dt / 2
@@ -822,9 +922,10 @@ local function Update(rag, st, time, dt)
 		local goal = st.V * 0.0013 + st.front * (0.06 + (fw < 0 and -fw * 0.0032 or 0) + 0.12 * st.daze)
 		if st.neck then goal = goal + st.front * 0.2 end
 		goal = goal + st.front * (st.low * 0.6)
-		goal = goal + st.mv.lean * 1.5 + st.front * (st.mv.bend * 1.3)
+		goal = goal + st.mv.lean * 1.5 + st.front * (st.mv.bend * 1.3 + downTo * 0.5) + st.left * (sideTo * 0.3)
+		if st.side and not st.fold then goal = goal + st.left * (st.side.s * 0.12) end
 		-- nobody stands like a post with their head ringing or their legs going
-		local sway = 0.03 + 0.18 * st.daze + 0.08 * (1.1 - st.skill) + st.mv.sway * 1.15
+		local sway = 0.03 + 0.18 * st.daze + 0.08 * (1.1 - st.skill) + st.mv.sway * 1.15 + 0.12 * st.worn
 		goal = goal + st.left * (sin(time * 2.3 + st.seed) * sway) + st.front * (sin(time * 1.7 + st.seed * 2) * sway)
 		st.leanV = st.leanV + ((goal - st.lean) * 46 - st.leanV * (7.5 - 2.5 * st.daze)) * h
 		st.lean = st.lean + st.leanV * h
@@ -852,6 +953,14 @@ local function Update(rag, st, time, dt)
 	local ang, k = {}, {}
 	local trip = not st.fall and hg.StumbleTrip and hg.StumbleTrip.Find(st, time)
 	if trip then StartTrip(st, time, trip) end
+	-- steps going down that way: one of them is missed
+	local stairs = not st.fall and hg.StairsFall and hg.StairsFall.Find(st, time)
+	if stairs then
+		st.V = stairs.dir * clamp(stairs.speed, 85, 170)
+		st.leanV = st.leanV + stairs.dir * 2.5
+		StartFall(st, time, "missed a step")
+		st.fall.dir, st.fall.edge, st.fall.stairs = stairs.dir, true, true
+	end
 	local fall = st.fall
 	if not fall then hg.StumbleMoves.Think(st, time, dt) end
 
@@ -861,6 +970,13 @@ local function Update(rag, st, time, dt)
 		local d = fall.dir
 		local u = clamp(t / fall.secs, 0, 1)
 		local high, deg, off = fall.path(u, fall.z0)
+		-- well over by now: the rest is up to the steps
+		if fall.stairs and (deg > 38 or u > 0.6) then
+			local ply = st.ply
+			EndStumble(rag, "down the stairs")
+			hg.StairsFall.Tumble(ply, rag, d)
+			return
+		end
 		local tip = clamp(deg / 80, 0, 1)
 		-- the way they were going carries on under it
 		st.V = st.V * exp(-dt * (fall.edge and 0.2 or fall.name == "dive" and 1.6 or 2.8))
@@ -889,7 +1005,7 @@ local function Update(rag, st, time, dt)
 			local side = i == 1 and "R" or "L"
 			local foot = st.feet[side]
 			local hip = LocalToWorld(P["th" .. side].off, angle_zero, root, ang.pelvis)
-			if (fall.name == "knees" or fall.name == "kneel") and u > (fall.name == "kneel" and 0.05 or 0.12) then
+			if (fall.name == "knees" or fall.name == "kneel" or fall.name == "stump") and u > (fall.name == "kneel" and 0.05 or 0.12) then
 				-- onto the knees: the feet slide back behind them, on the toes
 				local s2 = side == "L" and 1 or -1
 				local to = Flat2(hip) - pf * 13 + st.left * (s2 * 1.5)
@@ -918,7 +1034,11 @@ local function Update(rag, st, time, dt)
 
 		local low = at.z - st.floor < 14 and P.spine.phys:GetPos().z - st.floor < 18
 		fall.low = low and (fall.low or time) or nil
-		if (fall.low and time - fall.low > 0.25 and u > 0.8) or t > fall.secs + 0.6 then return "down: " .. fall.why end
+		if (fall.low and time - fall.low > 0.25 and u > 0.8) or t > fall.secs + 0.6 then
+			-- fell right at the top of a flight of stairs
+			if st.V:Length() > 45 and hg.StairsFall and hg.StairsFall.Ahead(at.x, at.y, st.floor, d) then hg.StairsFall.Tumble(st.ply, rag, d) end
+			return "down: " .. fall.why
+		end
 		return
 	end
 
@@ -946,7 +1066,7 @@ local function Update(rag, st, time, dt)
 
 	-- how high the hips can be: weak knees, tired legs, and never higher than the legs reach
 	local life = clamp((time - st.startTime) / (st.endTime - st.startTime), 0, 1)
-	local sag = 1.8 + st.mv.sag + st.V:Length() * 0.012 + 3.5 * st.daze + 5 * max(life - 0.6, 0) / 0.4 * (1.15 - st.skill)
+	local sag = 1.8 + 3.5 * st.worn + 3 * st.bent:Length() + st.mv.sag + st.V:Length() * 0.012 + 3.5 * st.daze + 5 * max(life - 0.6, 0) / 0.4 * (1.15 - st.skill)
 	st.low = st.low + (st.lowTo - st.low) * Near(dt, 2.4)
 	local goal = max(st.floor + body.hip * (1 - st.low) - sag, st.floor + 15)
 	for _, foot in pairs(st.feet) do
@@ -985,11 +1105,11 @@ local function Update(rag, st, time, dt)
 			swing = sin(clamp(foot.swing.t, 0, 1) * pi)
 		end
 	end
-	local pelvisUp = Lean(st, WUP, 0.42) - st.left * (side * swing * 0.12)
+	local pelvisUp = Lean(st, WUP, 0.42) - st.left * (side * swing * 0.12) - st.bent * 0.28
 	pelvisUp:Normalize()
 	local pf = BD.Flat(BD.Turn(st.front, WUP, st.twist * 0.25 - side * swing * 7), pelvisUp)
 	pf:Normalize()
-	local chestUp = Lean(st, WUP, 1) + st.left * (side * swing * 0.05)
+	local chestUp = Lean(st, WUP, 1) + st.left * (side * swing * 0.05) + st.bent
 	chestUp:Normalize()
 	local cf = BD.Flat(BD.Turn(st.front, WUP, st.twist + side * swing * 9), chestUp)
 	cf:Normalize()
@@ -1017,6 +1137,7 @@ local function Update(rag, st, time, dt)
 			local to = Vector(sw.to.x, sw.to.y, sw.to.z + body.ankle)
 			ank = LerpVector(u, sw.from, to)
 			ank.z = ank.z + (sw.high or 4) * sin(clamp(t * 1.05, 0, 1) * pi) + max(sw.to.z + body.ankle - sw.from.z, 0) * sin(t * pi) * 0.6
+			if sw.cross then ank = ank + st.front * (sw.cross * 5 * sin(t * pi)) end -- round the other shin
 			-- toes hang at first and come up for the landing
 			local pitch = math.rad(24 + 30 * (1 - u) * sin(min(t * 2, 1) * pi * 0.5) - 12 * u * (1 - Smooth((t - 0.8) / 0.2)))
 			toe = st.front * cos(pitch) - WUP * sin(pitch)
@@ -1065,6 +1186,26 @@ local function Update(rag, st, time, dt)
 	end
 end
 
+-- hit again while they stumble: it does not start over, it gets worse. Lower, wider,
+-- less and less control, and after a few of them the floor
+local LEVEL_FALL = {0, 0.1, 0.35, 0.65, 0.88, 1}
+local function Worsen(st, time, dmg, heavy)
+	st.level = st.level + 1
+	st.worn = min(st.worn + 0.16 + dmg * 0.002 + (heavy and 0.08 or 0), 1)
+	st.lowTo = min(st.lowTo + 0.05 + dmg * 0.0006, 0.32)
+	st.skill = max(st.skill * 0.86, 0.2)
+	st.daze = min(st.daze + 0.1, 1)
+	local odds = (LEVEL_FALL[st.level] or 1) + (heavy and 0.15 or 0)
+	if random() < odds then
+		-- that one was too much: a step or two, and down
+		st.willFall = true
+		st.endTime = min(st.endTime, time + rand(0.15, 0.7))
+	elseif st.level < 4 and not st.headHit then
+		st.endTime = max(st.endTime, time + rand(0.6, 1.4))
+	end
+	SDebug(string.format("%s: hit again, stage %d, worn %.2f%s", IsValid(st.ply) and st.ply:Nick() or "?", st.level, st.worn, st.willFall and ", will fall" or ""))
+end
+
 local function EndReason(rag, st, time)
 	local ply = st.ply
 	if not IsValid(ply) or not ply:Alive() or ply.FakeRagdoll ~= rag then return "died or got up" end
@@ -1072,7 +1213,7 @@ local function EndReason(rag, st, time)
 		st.nextBusyCheck = time + 0.1
 		-- (no crouch key here: the game holds it down by itself for everyone in a
 		-- ragdoll, which ended every stumble after 0.3 seconds)
-		return BodyBusy(ply, rag) or (BeingCarried(rag) and "picked up") or nil
+		return BodyBusy(ply, rag, st.amputee) or (BeingCarried(rag) and "picked up") or nil
 	end
 end
 
@@ -1134,6 +1275,7 @@ hook.Add("Fake", "hg_reactions_stumble", function(ply, rag)
 	timer.Simple(0, function()
 		if not IsValid(ply) or not IsValid(rag) or ply.FakeRagdoll ~= rag then return end
 		if rag.hgStumbleTest or ply.ZC_Neck then return end -- the neck cut starts its own
+		if hg.Amputee and hg.Amputee.Fall(ply, rag) then return end
 
 		local hit = ply.hgStumbleHit
 		if hit and CurTime() - hit.time > 1 then hit = nil end
@@ -1258,7 +1400,8 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 	local st = stumbling[rag]
 	if not st then return end
 	-- the same bullet reaches this hook once for every organ it went through
-	if st.hitAt == time and st.hitPart == part then dmg = dmg * 0.3 end
+	local fresh = st.hitAt == time -- nothing new, only more of the same blow
+	if fresh and st.hitPart == part then dmg = dmg * 0.3 end
 	st.hitAt, st.hitPart = time, part
 	if dmg < 2 then return end
 
@@ -1266,16 +1409,12 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 	local kicked = kind == "kick" or kind == "legs" or kind == "drop"
 	if dir then
 		TakeHit(st, {part = part, dir = dir, damage = kicked and max(dmg, 45) or dmg, bullet = bullet, kind = kind, from = from})
-		-- a light tap only shakes them, a real one starts it all over
+		-- a light tap only shakes them, a real one makes it worse
 		if dmg > 8 or kicked then
 			hg.StumbleMoves.Hit(st, kind, time)
 			st.settleAt, st.still = nil, nil
-			st.combo = (st.combo or 0) + 1
-			-- every further hit makes it less likely that they stay up
-			odds = odds or Cfg.Fall[kind] or 0.3 + 0.12 * st.combo
-			if random() < odds or kicked and st.crouch then st.willFall = true end
-			-- and there is a bit more of it, up to a point
-			if st.combo < 5 and not st.headHit then st.endTime = max(st.endTime, time + rand(0.6, 1.5)) end
+			if not fresh then Worsen(st, time, dmg, kicked) end
+			if kicked and st.crouch then st.willFall = true end
 		end
 	end
 	st.disrupt = st.disrupt + dmg * (dmgInfo:IsDamageType(DMG_CLUB) and 1.2 or 1)
@@ -1301,14 +1440,7 @@ cvars.AddChangeCallback("stumbling_enabled", function(_, _, new)
 end, "hg_stumble_master")
 
 hook.Add("InitPostEntity", "hg_stumble_setup", function()
-	-- the server still had a saved "0" from when stumbling was switched off, and
-	-- some addons block RunConsoleCommand, so it is set directly.
-	-- Once only: after this, whatever the owner sets stays.
-	if cookie.GetNumber("hg_stumble_build", 0) < 4 then
-		cookie.Set("hg_stumble_build", "4")
-		cvEnabled:SetBool(true)
-		cvChance:SetFloat(1)
-	end
+
 	print("[hg_stumble] stumbling is " .. (cvEnabled:GetBool() and "on" or "OFF (stumbling_enabled 1 turns it on)"))
 
 	-- the workshop Fedhoria takes over every ragdoll and fights this

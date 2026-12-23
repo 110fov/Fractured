@@ -4,9 +4,10 @@
 	Without a holster: big melee weapons (two handed, or heavy like bats / crowbars / axes / machetes) can't be
 	                   stowed, switching away from one drops it (same idea as rifles without a sling).
 	                   Small stuff (knives, bottles...) still fits in your pockets.
-	With a holster:    every melee you carry is stowed on your body (big ones across the back, small ones on the hip)
-	                   and you can see them. Getting stunned / knocked out puts your melee back in the holster
-	                   instead of throwing it on the floor.
+	With a holster:    every melee you carry is stowed on your body: big ones across the back, one-handed ones that
+	                   fit in no pocket (hatchet, lead pipe...) on the hip, and you can see them. Knives, hammers and
+	                   anything else for a pocket is never seen: it would give a traitor away. Getting stunned /
+	                   knocked out puts your melee back in the holster instead of throwing it on the floor.
 	hg_meleeholsters 0 disables the "drop without holster" rule (the holster itself still works).
 
 	Per weapon tuning (optional): SWEP.HolsterLarge = true/false, SWEP.HolsterAngOffset = Angle(), SWEP.HolsterPosOffset = Vector()
@@ -28,6 +29,20 @@ function hg.IsLargeMelee(wep)
 	if not IsValid(wep) or not wep.ismelee2 then return false end
 	if wep.HolsterLarge ~= nil then return wep.HolsterLarge end
 	return wep.TwoHanded or (wep.weight or 0) >= 1.4
+end
+
+-- Where a stowed melee weapon is seen: "back", "hip", or nil (in a pocket, not seen at all)
+local SEEN = { weapon_chair_leg = "hip", weapon_hg_metalpot = "hip", weapon_hg_crowbar_gordon = "back" }
+function hg.MeleeStowSpot(wep)
+	if not IsValid(wep) or not wep.ismelee2 then return end
+	local class = wep:GetClass()
+	if SEEN[class] then return SEEN[class] end
+	-- (size: melee_combat/sh_melee_combat.lua. 1 and 2 are knives, hammers, bottles)
+	local MC = hg.MeleeCombat
+	local size = MC and MC.GetSize and MC.GetSize(wep) or wep.TwoHanded and 4 or 2
+	if wep.HolsterLarge or wep.TwoHanded or size >= 4 then return "back" end
+	if size < 3 or not wep.NoHolster then return end
+	return (wep.setlh or hg.IsLargeMelee(wep)) and "back" or "hip"
 end
 
 if SERVER then
@@ -175,7 +190,8 @@ local function GetModel(wep)
 	mdl:SetModelScale(wep.WorldModelExchange and (wep.modelscale or 1) or (wep.modelscale2 or 1))
 	cache[wep] = mdl
 
-	wep:CallOnRemove("zc_meleeholster_mdl", function()
+	wep:CallOnRemove("zc_meleeholster_mdl", function(gone)
+		cache[gone] = nil
 		if IsValid(mdl) then mdl:Remove() end
 	end)
 
@@ -225,12 +241,15 @@ hook.Add("PostDrawOpaqueRenderables", "zc_meleeholster", function(depth, sky)
 		local frame
 
 		for _, wep in ipairs(ply:GetWeapons()) do
-			if wep == active or not wep.ismelee2 then continue end
+			if wep == active then continue end
+			local spot = hg.MeleeStowSpot(wep)
+			-- (or still in the hand that picked it up: cl_item_hands.lua)
+			if not spot or (ply.fracGrabHideAt or 0) > CurTime() and ply.fracGrabHide == wep:EntIndex() then continue end
 
 			frame = frame or BodyFrame(hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) or ply)
 			if not frame then break end
 
-			if hg.IsLargeMelee(wep) then
+			if spot == "back" then
 				back = back + 1
 				if back <= 2 then DrawStowed(wep, frame, "back" .. back) end
 			else

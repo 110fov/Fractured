@@ -419,11 +419,13 @@ hook.Add("Player Think", "homigrad-dropholstered", function(ply)
 	local activewep = ply:GetActiveWeapon()
 	local weps = ply:GetWeapons()
 	local wep
+	-- a melee belt holds them (equipment_system/sh_meleeholster.lua)
+	local belt = hg.HasMeleeHolster and hg.HasMeleeHolster(ply)
 	for i = 1, #weps do
 		wep = weps[i]
 		
 		-- just picked up: the hand is still bringing it in (sv_item_hands.lua)
-		if wep.NoHolster and activewep ~= wep and wep.picked and (wep.fracComing or 0) < CurTime() then 
+		if wep.NoHolster and activewep ~= wep and wep.picked and (wep.fracComing or 0) < CurTime() and not (belt and wep.ismelee2) then 
 			ply:DropWeapon(wep)
 		end
 	end

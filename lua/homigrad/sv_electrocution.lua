@@ -17,21 +17,26 @@
 --   faultywiring_test            rig the weapon you are looking at
 --   electrocute_test [0|1|jolt]  shock the player you look at (or yourself);
 --                                1 = force death, 0 = force survival
+--                                a second word picks how they go down (fake/sv_electro_moves.lua):
+--                                plank buckle kneel arch stagger throw
 
 local cvDeath = CreateConVar("hg_faultywiring_death", "0.7", FCVAR_ARCHIVE,
 	"Chance (0-1) that picking up a rigged weapon kills.", 0, 1)
 local cvSparks = CreateConVar("hg_faultywiring_sparks", "1", FCVAR_ARCHIVE,
-	"Rigged weapons lying around give off a tiny spark now and then (a tell).", 0, 1)
+	"Rigged weapons lying around spark a little now and then: every 10 seconds, one time in four (a tell).", 0, 1)
 
 util.AddNetworkString("hg_electro_fx")
 
-local rigged = {} -- [wep] = true
+util.AddNetworkString("hg_electro_tell")
+
+local TELL_EVERY, TELL_CHANCE = 10, 0.25
+local rigged = {} -- [wep] = when it may give itself away next
 
 function hg.RigFaultyWeapon(wep, rigger)
 	if not IsValid(wep) then return end
 	wep:SetNWBool("hgFaultyWired", true)
 	wep.hgFaultyBy = IsValid(rigger) and rigger or nil
-	rigged[wep] = true
+	rigged[wep] = CurTime() + math.Rand(0.5, 1) * TELL_EVERY
 	wep:CallOnRemove("hg_faultywired", function(e) rigged[e] = nil end)
 end
 
@@ -113,6 +118,29 @@ function hg.Electrocute(ply, opts)
 
 	if ply:InVehicle() then ply:ExitVehicle() end
 
+	-- what they took hold of is in the hand from the first moment, and stays there
+	local held = opts.weapon
+	if IsValid(held) and held:GetOwner() == ply then
+		held.fracComing = nil
+		if ply:GetActiveWeapon() ~= held then ply:SetActiveWeapon(held) end
+	else
+		held = nil
+	end
+	local function LetGo(flung)
+		if not IsValid(ply) or not IsValid(held) or held:GetOwner() ~= ply then return end
+		local rag = ply.FakeRagdoll
+		ply:DropWeapon(held)
+		if not IsValid(rag) then return end
+		held:SetPos(HandPos(rag))
+		constraint.NoCollide(held, rag, 0, 0)
+		local phys = held:GetPhysicsObject()
+		if IsValid(phys) then
+			phys:Wake()
+			phys:SetVelocity(flung and Vector(0, 0, 150) + VectorRand() * 60 or VectorRand() * 15)
+			if flung then phys:AddAngleVelocity(VectorRand() * 300) end
+		end
+	end
+
 	-- severe pain, shock, can't get up or control the body while it lasts
 	org.painadd = (org.painadd or 0) + (jolt and 22 or lethal and 90 or 60)
 	org.shock = math.min((org.shock or 0) + (jolt and 8 or lethal and 40 or 25), 90)
@@ -163,7 +191,7 @@ function hg.Electrocute(ply, opts)
 				if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "electrocuted") end
 				-- on their feet first, then down and seizing (fake/sv_body_motor.lua)
 				if hg.Motor then
-					hg.Motor.Start(rag, "electro", { time = math.max(left, 0.2) + 0.9, power = lethal and 1.5 or jolt and 0.9 or 1.2, grip = IsValid(opts.weapon),
+					hg.Motor.Start(rag, "electro", { time = math.max(left, 0.2) + 0.9, power = lethal and 1.5 or jolt and 0.9 or 1.2, grip = IsValid(held), fall = opts.fall, thrown = not lethal and IsValid(held) and function() LetGo(true) end or nil,
 						stay = jolt and math.Rand(0.3, 0.5) or lethal and math.Rand(1.1, 1.9) or math.Rand(0.8, 1.4) })
 				end
 			end
@@ -185,6 +213,8 @@ function hg.Electrocute(ply, opts)
 		if o then o.avgpain = (o.avgpain or 0) + 0.02 end
 
 		if i >= ticks and ply:Alive() then
+			-- survived: only now does the hand let go of whatever it was holding
+			if not lethal then LetGo() end
 			if lethal then
 				if o then o.heartstop = true end
 				ply.hgElectroKilled = true
@@ -202,16 +232,6 @@ function hg.Electrocute(ply, opts)
 		end
 	end)
 
-	-- survived: the hand lets go of whatever it was holding
-	if not lethal and IsValid(opts.weapon) then
-		local wep = opts.weapon
-		timer.Simple(0.1, function()
-			if IsValid(ply) and IsValid(wep) and wep:GetOwner() == ply then
-				ply:DropWeapon(wep)
-				if IsValid(ply.FakeRagdoll) then wep:SetPos(HandPos(ply.FakeRagdoll)) end
-			end
-		end)
-	end
 	ply.hgElectroWep = lethal and opts.weapon or nil
 	return lethal
 end
@@ -275,15 +295,22 @@ end)
 -- the taser's darts: the same light and arcs, no burns
 function hg.ElectroFx(body, seconds) SendFx(body, seconds, seconds, false) end
 
--- a rigged weapon lying around gives off a tiny spark now and then
+-- a rigged weapon lying around: every 10 seconds, one time in four, a few small sparks
+-- (drawn and heard by whoever is near, cl_electrocution.lua)
+function hg.FaultySparks(wep)
+	net.Start("hg_electro_tell", true)
+		net.WriteEntity(wep)
+	net.SendPVS(wep:WorldSpaceCenter())
+end
 timer.Create("hg_faultywiring_sparks", 1, 0, function()
 	if not cvSparks:GetBool() or next(rigged) == nil then return end
-	for wep in pairs(rigged) do
+	local now = CurTime()
+	for wep, at in pairs(rigged) do
 		if not IsValid(wep) then
 			rigged[wep] = nil
-		elseif not IsValid(wep:GetOwner()) and math.random(6) == 1 then
-			Spark(wep:WorldSpaceCenter(), 0.4)
-			if math.random(3) == 1 then wep:EmitSound("ambient/energy/spark" .. math.random(1, 6) .. ".wav", 55, math.random(110, 130), 0.5) end
+		elseif now >= at then
+			rigged[wep] = now + TELL_EVERY
+			if not IsValid(wep:GetOwner()) and not wep:GetNoDraw() and math.random() < TELL_CHANCE then hg.FaultySparks(wep) end
 		end
 	end
 end)
@@ -309,6 +336,6 @@ concommand.Add("electrocute_test", function(ply, _, args)
 	if not IsValid(target) or not target:IsPlayer() then target = ply end
 	local a = args[1]
 	local lethal = (a == "1" and true) or (a == "0" and false) or nil
-	local r = hg.Electrocute(target, { lethal = lethal, force = true, jolt = a == "jolt" })
+	local r = hg.Electrocute(target, { lethal = lethal, force = true, jolt = a == "jolt", fall = args[2] })
 	ply:ChatPrint("[electrocute_test] " .. target:Nick() .. " lethal=" .. tostring(r))
 end)

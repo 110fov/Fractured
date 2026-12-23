@@ -501,12 +501,32 @@ end
 -- Main loops
 -- ---------------------------------------------------------------------------
 
+-- A new life (cl_burnmarks.lua gets the word from the server): the burns go at once
+-- instead of easing away over the next seconds, along with any burnt material that
+-- nobody is keeping track of any more.
+local stale = setmetatable({}, { __mode = "k" }) -- [ply] = heat of the last life, until it reads 0
+
+function Burn.ResetBody(ply)
+	local st = tracked[ply]
+	if st then restoreBody(ply, st) end
+	tracked[ply] = nil
+	for slot = 0, #(ply:GetMaterials() or {}) - 1 do
+		if isOurs(ply:GetSubMaterial(slot)) then ply:SetSubMaterial(slot, nil) end
+	end
+	local h = Burn.GetHeat(ply)
+	stale[ply] = h > 0 and { h, RealTime() + 3 } or nil
+end
+
 -- finds burnt bodies (players + ragdolls) and starts tracking them
 local function scan()
 	if not Burn.cv.enabled:GetBool() then return end
 	for _, ply in ipairs(player.GetAll()) do
 		if not tracked[ply] then
 			local h = Burn.GetHeat(ply)
+			local old = stale[ply]
+			if old then
+				if h == old[1] and RealTime() < old[2] then h = 0 else stale[ply] = nil end
+			end
 			if h > 0 then tracked[ply] = newState(h) end
 		end
 	end
@@ -567,6 +587,7 @@ end
 timer.Create("hg_burn_scan", 0.25, 0, scan)
 timer.Create("hg_burn_update", 0.04, 0, update)
 
-hook.Add("EntityRemoved", "hg_burn_forget", function(ent)
+hook.Add("EntityRemoved", "hg_burn_forget", function(ent, fullUpdate)
+	if fullUpdate then return end -- still there, and still wearing it
 	tracked[ent] = nil
 end)

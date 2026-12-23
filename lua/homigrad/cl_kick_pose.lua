@@ -256,6 +256,7 @@ end
 
 -- called at the end of the camera (cl_camera.lua)
 function hg.KickView(ply, view, mul)
+	if hg.FistPose and hg.FistPose.View then hg.FistPose.View(ply, view) end
 	if ply:GetNWFloat("InLegKick", 0) <= CurTime() or IsValid(ply:GetNWEntity("FakeRagdoll")) then return end
 	local anim = ply:GetNWString("hg_CustomAnim", "")
 	local style = hg.KickStyleOf(ply) or anim == "curbstomp_base" and STOMPS[4] or string.StartWith(anim, "kick_") and KICKS[3]

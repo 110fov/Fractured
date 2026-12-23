@@ -13,7 +13,14 @@ local K = hg.Kit
 local function U(n) return math.floor(n * ScrH() / 1080) end
 local Ease = K.Out
 local INK, INKSOFT = Color(26, 23, 21), Color(92, 84, 76)
-local GROUP_NAMES = { GENERAL = "Anywhere", GAMEMODES = "In a game mode" }
+-- the categories, in the order they are listed
+local GROUPS = {
+	{ "HOMICIDE", "Homicide" }, { "FIGHT", "Fighting" }, { "BODY", "Your body" },
+	{ "ROUNDS", "Rounds" }, { "ODD", "Odd things" }, { "GAMEMODES", "Game modes" }, { "GENERAL", "Other" },
+}
+local GROUP_NAMES, GROUP_ORDER = {}, {}
+for i, def in ipairs(GROUPS) do GROUP_NAMES[def[1]], GROUP_ORDER[def[1]] = def[2], i end
+local folded = {} -- category -> true, remembered while you play
 K.Fonts("FracAch", function(mk)
 	mk("FracAch_Body", 23, 400)
 	mk("FracAch_Italic", 21, 400, nil, true)
@@ -49,9 +56,8 @@ end
 local function Sorted()
 	local list = {}
 	for _, ach in pairs(hg.achievements.achievements_data.created_achevements or {}) do list[#list + 1] = ach end
-	local GROUP_ORDER = { GENERAL = 1, GAMEMODES = 2 }
 	table.sort(list, function(a, b)
-		local ga, gb = GROUP_ORDER[a.group or "GENERAL"] or 3, GROUP_ORDER[b.group or "GENERAL"] or 3
+		local ga, gb = GROUP_ORDER[a.group or "GENERAL"] or 99, GROUP_ORDER[b.group or "GENERAL"] or 99
 		if ga ~= gb then return ga < gb end
 		if (a.key == FEATURED) ~= (b.key == FEATURED) then return a.key == FEATURED end
 		local _, _, ua = Progress(a)
@@ -131,25 +137,64 @@ function hg.DrawAchievmentsMenu(parent)
 
 	function root:UpdateValues()
 		scroll:Clear()
+		root.rows = {}
 		local list = Sorted()
 		local lastGroup
+		local have, all = {}, {} -- per category
+		for _, ach in ipairs(list) do
+			local group = ach.group or "GENERAL"
+			local _, _, done = Progress(ach)
+			all[group] = (all[group] or 0) + 1
+			if done then have[group] = (have[group] or 0) + 1 end
+		end
 		for i, ach in ipairs(list) do
 			-- a heading when the group changes
 			local group = ach.group or "GENERAL"
 			if group ~= lastGroup then
 				lastGroup = group
-				local head = scroll:Add("DPanel")
+				local head = scroll:Add("DButton") -- click it to fold the category away
 				head:Dock(TOP)
 				head:DockMargin(0, i == 1 and 0 or U(20), U(14), U(4))
 				head:SetTall(U(40))
+				head:SetText("")
+				head.open = folded[group] and 0 or 1
+				local delay = math.min(i, 16) * 0.02
 				head.Paint = function(self, w, h)
-					draw.SimpleText(GROUP_NAMES[group] or group, "FracK_Num", U(18), h / 2, Color(190, 185, 176, 255 * Ease((RealTime() - openT - i * 0.02) / 0.35)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					local a = 255 * Ease((RealTime() - openT - delay) / 0.35)
+					self.open = K.To(self.open, folded[group] and 0 or 1, 14)
+					self.h2 = K.To(self.h2 or 0, self:IsHovered() and 1 or 0, 14)
+					local v = 176 + 50 * self.h2
+					local tw = draw.SimpleText(GROUP_NAMES[group] or group, "FracK_Num", U(18), h / 2, Color(v, v * 0.98, v * 0.94, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					local count = (have[group] or 0) .. " of " .. all[group]
+					local cw = draw.SimpleText(count, "FracK_Small", w - U(26), h / 2, Color(150, 145, 138, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					-- the rule between them, filled as far as you have got
+					local x0, x1 = U(18) + tw + U(16), w - U(26) - cw - U(16)
+					surface.SetDrawColor(120, 115, 108, a * 0.4)
+					surface.DrawRect(x0, h / 2, x1 - x0, 1)
+					surface.SetDrawColor(172, 32, 27, a)
+					surface.DrawRect(x0, h / 2, (x1 - x0) * (have[group] or 0) / all[group] * K.InOut((RealTime() - openT - 0.2 - delay) / 0.7), math.max(U(2), 1))
+					-- minus while open, plus while folded
+					local s, cx, cy = U(12), w - U(8), h / 2
+					surface.SetDrawColor(v, v, v, a)
+					surface.DrawRect(cx - s / 2, cy, s, math.max(U(2), 1))
+					local up = s * (1 - self.open)
+					if up > 1 then surface.DrawRect(cx, cy - up / 2 + 1, math.max(U(2), 1), up) end
+					return true
+				end
+				head.DoClick = function()
+					folded[group] = not folded[group] or nil
+					surface.PlaySound("shitty/tap_depress.wav")
+					for _, r in ipairs(root.rows) do
+						if IsValid(r) and r.group == group then r:SizeTo(-1, folded[group] and 0 or U(62), 0.22, 0, 0.4) end
+					end
 				end
 			end
 			local row = scroll:Add("DButton")
+			row.group = group
+			root.rows[#root.rows + 1] = row
 			row:Dock(TOP)
 			row:DockMargin(0, 0, U(14), 0)
-			row:SetTall(U(62))
+			row:SetTall(folded[group] and 0 or U(62))
 			row:SetText("")
 			row.k = 0
 			local come = math.min(i, 16) * 0.035 -- one after another
@@ -287,36 +332,78 @@ net.Receive("req_ach", function()
 end)
 
 ---------------------------------------------------------------------------
--- unlock toast, bottom left
+-- unlock toast, bottom left. One at a time: a sheet of paper is thrown in and
+-- settles, the mark is stamped on it, the name writes itself; at the end it is
+-- picked up again and drops out of the picture. The next one waits for it.
 ---------------------------------------------------------------------------
-hg.achievements.NewAchievements = hg.achievements.NewAchievements or {}
-local AchTable = hg.achievements.NewAchievements
+local queue = {}
+local cur
 net.Receive("hg_NewAchievement", function()
-	local name, img = net.ReadString(), net.ReadString()
-	table.insert(AchTable, 1, { start = RealTime(), name = name, img = img })
-	surface.PlaySound("homigrad/vgui/achievement_earned.wav")
+	local name, img, desc = net.ReadString(), net.ReadString(), net.ReadString()
+	queue[#queue + 1] = { name = name, img = img, desc = desc }
 end)
 
-local TOAST_LIFE = 7
+local IN, STAMP, OUT = 0.6, 0.5, 0.5
+local LIFE, LIFE_BUSY = 7, 4.5 -- shorter while others are waiting
+
+local function Begin(t)
+	t.start = RealTime()
+	t.font = K.TextW(t.name, "FracK_Head") < U(520) and "FracK_Head" or "FracK_Sub"
+	t.nameW = K.TextW(t.name, t.font)
+	t.lines = {}
+	for i, line in ipairs(Wrap(string.Replace(t.desc or "", "\n", " "), "FracAch_Italic", math.max(t.nameW, U(400)))) do
+		if i <= 3 then t.lines[i] = line end
+	end
+	t.dec = K.Dec(t.name, 0.55, 0.45)
+	t.textW = t.nameW
+	for _, line in ipairs(t.lines) do t.textW = math.max(t.textW, (K.TextW(line, "FracAch_Italic"))) end
+	surface.PlaySound("homigrad/vgui/achievement_earned.wav")
+end
+
 hook.Add("HUDPaint", "hg_NewAchievement", function()
-	for i = #AchTable, 1, -1 do
-		local t = AchTable[i]
-		local age = RealTime() - t.start
-		if age > TOAST_LIFE then table.remove(AchTable, i) continue end
-		local inA = Ease(age / 0.4)
-		local outA = 1 - Ease((age - (TOAST_LIFE - 0.5)) / 0.5)
-		local a = math.min(inA, outA)
-		-- a scrap of paper slapped down in the corner
-		local big = K.TextW(t.name, "FracK_Head") < U(460) and "FracK_Head" or "FracK_Sub"
-		local tw = K.TextW(t.name, big)
-		local h = U(112)
-		local w = math.max(U(380), tw + h + U(60))
-		local x = U(44) - (1 - inA) * U(90)
-		local y = ScrH() - U(60) - h - (i - 1) * (h + U(16)) + (1 - outA) * U(30)
-		K.Tilt(nil, x + w / 2, y + h / 2, -1.4 - (1 - inA) * 5, 1 + (1 - inA) * 0.12)
-		K.Paper(x, y, w, h, 221, 216, 203, 255 * a, #t.name, 1.4)
-		DrawIcon({ img = t.img }, x + U(22), y + U(22), h - U(44), true, a, true)
-		draw.SimpleText("Achievement unlocked", "FracAch_Italic", x + h, y + U(18), Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(t.name, big, x + h, y + U(70), Color(INK.r, INK.g, INK.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		K.TiltEnd()	end
+	if not cur then
+		if #queue == 0 then return end
+		cur = table.remove(queue, 1)
+		Begin(cur)
+	end
+	local t = cur
+	local age = RealTime() - t.start
+	-- leaving starts after its time; once started it is not moved
+	if not t.leave and age > (#queue > 0 and LIFE_BUSY or LIFE) then t.leave = age end
+	local gone = t.leave and (age - t.leave) / OUT or 0
+	if gone >= 1 then cur = nil return end
+
+	local mark = U(92)
+	local pad = U(26)
+	local w = pad + mark + U(24) + t.textW + U(44)
+	local h = math.max(U(138), U(104) + #t.lines * U(27) + U(20))
+	local slide = K.Back(age / IN) -- a little past the place, then back
+	local fall = gone * gone * gone
+	local hit = (age - STAMP) / 0.16 -- the stamp coming down
+	local jolt = age > STAMP + 0.16 and math.exp(-(age - STAMP - 0.16) * 13) or 0
+	local x = Lerp(slide, -w - U(60), U(46)) - gone * U(30)
+	local y = ScrH() - U(64) - h - U(26) * (1 - slide) + (h + U(120)) * fall - U(10) * math.sin(math.min(gone * 2.2, 1) * math.pi) + U(4) * jolt
+	local ang = -1.2 - (1 - slide) * 9 + math.sin(age * 1.1) * 0.25 + jolt * 0.9 - fall * 9
+	local a = 1 - math.Clamp((gone - 0.75) / 0.25, 0, 1)
+
+	K.Tilt(nil, x + w / 2, y + h / 2, ang, 1 + (1 - math.min(slide, 1)) * 0.1 - jolt * 0.012)
+	K.Paper(x, y, w, h, 221, 216, 203, 255 * a, #t.name, 1.4)
+	if hit > 0 then
+		if not t.hit and hit >= 1 then
+			t.hit = true
+			LocalPlayer():EmitSound("physics/cardboard/cardboard_box_impact_soft2.wav", 75, 90, 0.35)
+		end
+		local e = math.Clamp(hit, 0, 1)
+		local s = mark * (1.9 - 0.9 * e * e)
+		DrawIcon({ img = t.img }, x + pad + mark / 2 - s / 2, y + h / 2 - s / 2, s, true, a * math.min(e * 1.6, 1), true)
+	end
+	local tx = x + pad + mark + U(24)
+	local ca = Ease((age - 0.35) / 0.35) * a
+	draw.SimpleText("Achievement unlocked", "FracAch_Italic", tx, y + U(18), Color(150, 30, 26, 255 * ca), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	if age > 0.5 then draw.SimpleText(K.DecText(t.dec), t.font, tx, y + U(72), Color(INK.r, INK.g, INK.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+	for i, line in ipairs(t.lines) do
+		local la = Ease((age - 0.85 - i * 0.1) / 0.4) * a
+		draw.SimpleText(line, "FracAch_Italic", tx, y + U(100) + (i - 1) * U(27) + (1 - la) * U(5), Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	end
+	K.TiltEnd()
 end)

@@ -70,17 +70,16 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			return
 		end
 
-		if !hg.RagdollCombatInUse(ply) and (IsValid(ply.FakeRagdoll) or IsValid(ply:GetNWEntity("FakeRagdollOld"))) then
-			if IsValid(ply.FakeRagdoll) then
-				cmd:SetForwardMove(0)
-				cmd:SetSideMove(0)
+		-- Just stood up: the client still shows the old body for a moment, but the
+		-- legs are theirs again. They used to be held (and ducked) until it was gone.
+		local upFor = CurTime() - ply:GetNWFloat("hgUpAt", -10)
+		local risen = upFor >= 0 and upFor < 1
+		if !hg.RagdollCombatInUse(ply) and IsValid(ply.FakeRagdoll) and not (CLIENT and risen and ply.FakeRagdoll == ply.hgUpBody) then
+			cmd:SetForwardMove(0)
+			cmd:SetSideMove(0)
 
-				mv:SetForwardSpeed(0)
-				mv:SetSideSpeed(0)
-			end
-
-			mv:SetForwardSpeed(math.min(mv:GetForwardSpeed(), 50))
-			mv:SetSideSpeed(math.min(mv:GetSideSpeed(), 50))
+			mv:SetForwardSpeed(0)
+			mv:SetSideSpeed(0)
 
 			cmd:RemoveKey(IN_JUMP)
 			mv:RemoveKey(IN_JUMP)
@@ -281,6 +280,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		--//
 
 		local speed = ply.CurrentSpeed
+		-- the first steps after getting up pick up speed instead of starting at once
+		if risen then
+			local pick = math.min(upFor / 0.6, 1)
+			speed = speed * (0.45 + 0.55 * pick * pick * (3 - 2 * pick))
+		end
 		--\\ Inertia
 		local ply_angles = cmd:GetViewAngles()
 

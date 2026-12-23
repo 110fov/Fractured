@@ -6,7 +6,7 @@
 -- cl_burnmarks.lua paints it on whatever body the player currently has and
 -- repaints it on their fake ragdoll / corpse and after a decal wipe.
 --
--- hg_burnmark: entity player, uint5 bone slot (31 = clear all),
+-- hg_burnmark: entity player, uint5 bone slot (31 = a new life: clear all),
 --              vector local offset, uint4 size step
 
 util.AddNetworkString("hg_burnmark")
@@ -103,7 +103,7 @@ hook.Add("Ragdoll_Create", "hg_burnmarks", function(ply, ragdoll)
 end)
 
 hook.Add("PlayerSpawn", "hg_burnmarks", function(ply)
-	if not ply.hgBurnMarked then return end
+	if OverrideSpawn then return end -- only got up
 	ply.hgBurnMarkCount, ply.hgBurnMarked, ply.hgBurnMarkNext = 0, nil, 0
 	SendMark(ply, 31, vector_origin, 0)
 end)

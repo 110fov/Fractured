@@ -507,6 +507,7 @@ function hg.OpenLootMenu(ent)
 		sides[it.side].kick = RealTime()
 		-- a ghost flies across into the other side
 		P.flyers[#P.flyers + 1] = { it = it, x = fx, y = fy, t = RealTime(), to = it.side == "mine" and "loot" or "mine" }
+		if hg.LootLocal then hg.LootLocal.spot = hg.LootSpot and hg.LootSpot(it.tab, it.key) end
 		if hg.LootLocal then hg.LootLocal.kick = RealTime() hg.LootLocal.kickDir = it.side == "loot" and 1 or -1 end
 	end
 
@@ -736,10 +737,14 @@ function hg.OpenLootMenu(ent)
 			-- the others only need to know about the searching: takes and puts
 			-- already reach them through the server
 			local digging = self.holding ~= nil or drag ~= nil
-			if digging ~= (L.told or false) and now >= (L.tellAt or 0) then
-				L.told, L.tellAt = digging, now + 0.2
+			-- which pocket it is in (sh_loot_pull.lua)
+			local what = self.holding or drag and drag.it
+			if what and hg.LootSpot then L.spot = hg.LootSpot(what.tab, what.key) end
+			if (digging ~= (L.told or false) or digging and L.spot ~= L.toldSpot) and now >= (L.tellAt or 0) then
+				L.told, L.tellAt, L.toldSpot = digging, now + 0.2, L.spot
 				net.Start("frac_loot_dig")
 				net.WriteBool(digging)
+				net.WriteUInt(L.spot or 0, 4)
 				net.SendToServer()
 			end
 			local want = 0.35
@@ -1391,7 +1396,23 @@ local SPOTS = {
 	{ "ValveBiped.Bip01_L_Calf", 4, 3.5 },
 	{ "ValveBiped.Bip01_R_UpperArm", 5, 3.5 },
 	{ "ValveBiped.Bip01_L_UpperArm", 5, 3.5 },
+	{ "ValveBiped.Bip01_Head1", 3, 5 },
 }
+
+-- the clothes at the chest: out in front of the breastbone (or a handful of the back,
+-- if that is what is up)
+local function Lapel(body, from)
+	local m = BoneMat(body, "ValveBiped.Bip01_Spine2")
+	local l, r = BoneMat(body, "ValveBiped.Bip01_L_UpperArm"), BoneMat(body, "ValveBiped.Bip01_R_UpperArm")
+	local neck = BoneMat(body, "ValveBiped.Bip01_Neck1")
+	if not m or not l or not r or not neck then return end
+	local at = m:GetTranslation()
+	local along = (neck:GetTranslation() - at):GetNormalized()
+	local across = (r:GetTranslation() - l:GetTranslation()):GetNormalized()
+	local front = along:Cross(across)
+	if front:Dot((from - at):GetNormalized() + Vector(0, 0, 0.6)) < 0 then front = -front end
+	return at + along * 3 + front * 5.5, front
+end
 local STEP = 1.5 -- seconds spent on each spot
 
 -- somebody at the floor gets knelt down to: standing arms can't reach that far
@@ -1423,6 +1444,11 @@ function hg.LootHands(ply, ent, wpn)
 		on = ply:GetNWBool("FracLootDig", false) or CurTime() - ply:GetNWFloat("FracLootPulse", -10) < 0.95
 	end
 
+	-- the left hand has them by the clothes for as long as the screen is open
+	local grip = IsValid(lootEnt) and ply:GetNWBool("FracLootPull", false) and (not isLocal or L ~= nil)
+	local dig = on
+	on = on or grip
+
 	-- the hands ease in when the search starts and ease back out of it
 	local st = ply.fracLootSt
 	if not st then
@@ -1434,6 +1460,8 @@ function hg.LootHands(ply, ent, wpn)
 	local dt = math.Clamp(now - st.at, 0, 0.05)
 	st.at = now
 	st.w = math.Approach(st.w, on and 1 or 0, dt / (on and 0.35 or 0.45))
+	st.wr = math.Approach(st.wr or 0, dig and 1 or 0, dt / (dig and 0.35 or 0.45))
+	st.grip = math.Approach(st.grip or 0, grip and 1 or 0, dt / (grip and 0.4 or 0.6))
 	if on then st.ent = lootEnt else lootEnt = st.ent end
 	if not IsValid(lootEnt) or (st.w <= 0 and not on) then ply.fracLootSt = nil return end
 
@@ -1490,6 +1518,13 @@ function hg.LootHands(ply, ent, wpn)
 			st.near, st.nearStep, st.nearBody = near, step, body
 		end
 		local pick = near[1 + step % math.Clamp(#near, 1, 4)]
+		-- the hand goes where the thing is, if that is known
+		local spot = SPOTS[L and L.spot or not L and ply:GetNWInt("FracLootSpot", 0) or 0]
+		if spot and BoneMat(body, spot[1]) then
+			st.pick = st.pick or {}
+			st.pick[1] = spot
+			pick = st.pick
+		end
 		if pick then rAt, rIn = Spot(body, pick[1][1], pick[1][2], fr.R, pick[1][3])
 		else rAt, rIn = Spot(body, "ValveBiped.Bip01_Pelvis", 0, fr.R, 5) end
 
@@ -1514,6 +1549,12 @@ function hg.LootHands(ply, ent, wpn)
 			local on = knee and knee:GetTranslation() + fwd * 1.5 + up * 3.5 or fr.mid + fwd * 9 - right * 8 - up * 20
 			lAt = lAt and LerpVector(h.Ease(st.brace), lAt, on) or on
 			lIn = lIn or Vector(0, 0, 1)
+		end
+		if st.grip > 0 then
+			local hold, out = Lapel(body, fr.mid)
+			if hold then
+				lAt, lIn = LerpVector(h.Ease(st.grip), lAt, hold), out
+			end
 		end
 	else
 		-- a box: the left hand keeps the edge, the right works its way across inside
@@ -1570,7 +1611,8 @@ function hg.LootHands(ply, ent, wpn)
 	end
 
 	local ease = h.Ease(st.w)
-	local function Arm(side, at, freq, fingersDown)
+	local easeR = h.Ease(st.wr)
+	local function Arm(side, at, freq, fingersDown, ease)
 		local shoulder = fr[side]
 		local palm = Spring(side, at, freq)
 		local flat = palm - shoulder
@@ -1585,12 +1627,12 @@ function hg.LootHands(ply, ent, wpn)
 	end
 
 	if hg.CanUseLeftHand(ply) then
-		Arm("L", lAt, 2.2, 0.35)
-		local grip = 1 + tug * 0.35
+		Arm("L", lAt, 2.2 + 2 * st.grip, 0.35, ease)
+		local grip = 1 + tug * 0.35 + st.grip * 0.45
 		h.Fingers(ply, "L", { -30 * grip, -40 * grip, -24 * grip, w = ease, amp = 0.05, rate = 3 })
 	end
 	if hg.CanUseRightHand(ply) then
-		local wrist, wang = Arm("R", rAt, 2.9, 0.45 + dig * 0.35)
+		local wrist, wang = Arm("R", rAt, 2.9, 0.45 + dig * 0.35, easeR)
 		-- the thing itself, for as long as the hand is out with it
 		local pulse = ply:GetNWFloat("FracLootPulse", -10)
 		local since = now - pulse
@@ -1626,7 +1668,7 @@ function hg.LootHands(ply, ent, wpn)
 		end
 		-- feeling around in a pocket, or closed on what it took out
 		local c = carry > 0.05 and 1.45 or 1
-		h.Fingers(ply, "R", { -28 * c, -38 * c, -24 * c, w = ease,
+		h.Fingers(ply, "R", { -28 * c, -38 * c, -24 * c, w = easeR,
 			amp = carry > 0.05 and 0 or 0.25 + 0.45 * dig, rate = 8.5, lag = 0.8 })
 	end
 end
