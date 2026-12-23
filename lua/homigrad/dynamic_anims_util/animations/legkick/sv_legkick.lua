@@ -2,7 +2,7 @@
 local PLAYER = FindMetaTable("Player")
 
 -- Which way the kick looks, never how hard it is (drawn by homigrad/cl_kick_pose.lua):
--- 1 the recorded animation (crouched, some stomps), 2 the push kick, leaning well back
+-- 1 the recorded animation (crouched), 2 the push kick, leaning well back
 -- with the hands up, 3 the big straight one, standing tall, 8 the side kick. They take turns.
 -- Stomps: 4 the heel driven straight down, 5 the leg swung up and dropped, 6 a jump
 -- onto it with all your weight, 7 two quick stamps with the second one landing.
@@ -12,10 +12,9 @@ function hg.PickKickStyle(ply, anim)
         style = ply.hgLastKickStyle == 2 and 3 or ply.hgLastKickStyle == 3 and 8 or 2
         ply.hgLastKickStyle = style
     elseif anim == "curbstomp_base" then
-        style = math.random(3, 7) -- 3: the recorded one
-        if style == ply.hgLastStomp then style = style == 7 and 3 or style + 1 end
+        style = math.random(4, 7)
+        if style == ply.hgLastStomp then style = style == 7 and 4 or style + 1 end
         ply.hgLastStomp = style
-        if style == 3 then style = 1 end
 
         -- the spot the foot comes down on
         local rag = hg.StompTarget and hg.StompTarget(ply)
@@ -43,7 +42,6 @@ function hg.StompStop(ply, ent, pos, long)
     util.ScreenShake(pos, 3, 25, 0.25, 90)
     ply:ViewPunch(Angle(3.5, math.Rand(-1, 1), math.Rand(-1.5, 1.5)))
 end
-local vpang = Angle(2, -1, 1)
 function PLAYER:LegAttack()
     if not self:Alive() or hg.GetCurrentCharacter(self):IsRagdoll() or self:GetNWFloat("InLegKick",0) > CurTime() or not self:IsOnGround() or self:IsSprinting() then return end
     if self.InLegKick and self.InLegKick > CurTime() then return end
@@ -103,12 +101,8 @@ function PLAYER:LegAttack()
             if hg.GetCurrentCharacter(self):IsRagdoll() then return end
             if !self:IsOnGround() then self:PlayCustomAnims("") return end
             local ang = self:EyeAngles()
-            if (ang[1] > 55 or stompRag) and not (self:KeyDown(IN_DUCK) or self:Crouching()) then
-				self:ViewPunch(vpang)
-				return
-			else
-				self:ViewPunch(-vpang)
-			end
+            -- (the view: hg.KickView in homigrad/cl_kick_pose.lua)
+            if (ang[1] > 55 or stompRag) and not (self:KeyDown(IN_DUCK) or self:Crouching()) then return end
             ang[1] = 0
             local reportPos = self:GetPos() + self:OBBCenter()
             local tr = util.TraceLine({
@@ -162,6 +156,9 @@ function PLAYER:LegAttack()
                     org.painadd = org.painadd + 20
                 end
                 self:EmitSound("weapons/melee/blunt_light" .. math.random(1,8) .. ".wav")
+                -- walls, doors and props knock back too (people: PostEntityTakeDamage in sh_hitstop.lua)
+                local e = tr.Entity
+                if not (IsValid(e) and (e:IsPlayer() or e:IsNPC() or e:IsRagdoll())) then hg.Hitstop(self, game.GetWorld(), 0.06, tr.HitPos) end
             end
 
             if tr.Entity.fires then

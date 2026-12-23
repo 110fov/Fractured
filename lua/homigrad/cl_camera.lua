@@ -522,6 +522,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		view.drawviewer = true
 		view.fov = 50 + lerpfovadd + lerpfovadd2 + (lerpaim * 30)
 		view.znear = 0.7
+		if hg.KickView then hg.KickView(ply, view, 0.5) end
 		return view
 	end
 
@@ -579,6 +580,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	end
 
 	if result == view then
+		if hg.KickView then hg.KickView(ply, view) end
 		traceBuilder.start = origin
 		traceBuilder.endpos = view.origin
 		local trace = hg.hullCheck(ply:EyePos() - vector_up * 10,view.origin,ply)
@@ -592,6 +594,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 	view.origin = eyePos
 	view.angles = angles
+	if hg.KickView then hg.KickView(ply, view) end
 
 	view.angles:Add(-vpang)
 	view.angles[3] = view.angles[3] + GetViewPunchAngles4()[3]
