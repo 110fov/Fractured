@@ -1,6 +1,6 @@
 local PANEL = {}
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = hg.GradMat("vgui/gradient-l")
 
 local xbars = 17
 local ybars = 30

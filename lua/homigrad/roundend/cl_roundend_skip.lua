@@ -6,6 +6,7 @@
 local SKIP = { active = false, count = 0, need = 1, passed = false, mine = false, at = 0 }
 hg.FracRoundEndSkip = SKIP
 
+local K = hg.Kit
 local function U(n) return math.floor(n * ScrH() / 1080) end
 
 net.Receive("frac_re_skipstate", function()
@@ -64,7 +65,7 @@ local function Attach(pnl)
 	end
 	btn.DoClick = function()
 		if not Live() or SKIP.passed then return end
-		surface.PlaySound("fractured/cards/card_select.wav")
+		surface.PlaySound("fractured/cards/card_select_pcm.wav")
 		SendVote()
 	end
 	btn.Paint = function(self, w, h)
@@ -81,26 +82,20 @@ local function Attach(pnl)
 		local frac = math.Clamp(SKIP.count / math.max(1, SKIP.need), 0, 1)
 		self.fill = Lerp(ft, self.fill or 0, frac)
 
-		-- quiet underline bar: progress towards the 60%, not a big red box
-		local barY = h - U(6)
-		surface.SetDrawColor(240, 240, 240, 40 * a)
-		surface.DrawRect(U(10), barY, w - U(10), 1)
-		local fillCol = SKIP.passed and Color(150, 200, 150) or Color(235, 235, 235)
-		surface.SetDrawColor(fillCol.r, fillCol.g, fillCol.b, (150 + 80 * self.hov) * a)
-		surface.DrawRect(w - (w - U(10)) * self.fill, barY - 1, (w - U(10)) * self.fill, 2 + bump * 1.5)
-
-		local label
-		if SKIP.passed then label = "SKIPPING"
-		elseif SKIP.mine then label = "VOTED TO SKIP"
-		else label = "VOTE TO SKIP" end
-		local v = Lerp(self.hov, 170, 255)
-		local tally = string.format("%d / %d", SKIP.count, SKIP.need)
-		surface.SetFont("FracRE_Hint")
-		local tw = surface.GetTextSize(tally)
-		draw.SimpleText(tally, "FracRE_Hint", w, barY - U(6), Color(150, 150, 150, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-		draw.SimpleText(label, "FracRE_Hint", w - tw - U(14), barY - U(6), Color(v, v, v, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+		-- the word, and under it a painted line that fills up as people vote
+		local label = SKIP.passed and "Skipping" or SKIP.mine and "You voted to skip" or "Vote to skip"
+		local tally = SKIP.passed and "" or string.format("%d of %d", SKIP.count, SKIP.need)
+		local v = Lerp(self.hov, 172, 244)
+		local x1 = w - U(28)
+		local ty = h / 2 - U(5)
+		local tw = 0
+		if tally ~= "" then tw = draw.SimpleText(tally, "FracK_Small", x1, ty, Color(150, 147, 140, 235 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER) + U(14) end
+		local lw = draw.SimpleText(label, "FracK_Text", x1 - tw, ty, Color(v, v, v * 0.98, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		local full = lw + tw
+		K.Line(x1 - full, h - U(7), x1, h - U(7), math.max(1, U(2)), 232, 229, 221, 40 * a)
+		K.Stroke(x1 - full, h - U(12) - bump * U(2), full, U(10) + bump * U(4), self.fill, 222, 217, 206, 235 * a)
 		if SKIP.mine and not SKIP.passed and self.hov > 0.05 then
-			draw.SimpleText("click again to take it back", "FracRE_Hint", w, barY - U(26), Color(120, 120, 120, 200 * a * self.hov), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+			draw.SimpleText("Click again to take it back", "FracRE_Hint", x1, -U(4), Color(130, 127, 121, 220 * a * self.hov), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 		end
 		return true
 	end

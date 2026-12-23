@@ -14,6 +14,8 @@ util.AddNetworkString("frac_re_skipstate") -- server -> client: tally
 
 local SKIP_FRACTION = 0.6
 local SKIP_DELAY = 1.6 -- the round system starts its fade 1.5s before END_TIME
+local MIN_SHOW = 10 -- the cards always get this long after the round, whatever the vote
+local endedAt = 0
 
 local votes = {}
 local passed = false
@@ -51,7 +53,7 @@ end
 
 local function ApplySkip()
 	if not passed or not InRoundEnd() or not zb.END_TIME then return end
-	local target = CurTime() + SKIP_DELAY
+	local target = math.max(CurTime() + SKIP_DELAY, endedAt + MIN_SHOW)
 	if zb.END_TIME > target then zb.END_TIME = target end
 end
 
@@ -71,6 +73,7 @@ end
 
 hook.Add("ZB_EndRound", "FracRoundEndSkip_Reset", function()
 	Reset()
+	endedAt = CurTime()
 	-- after the stats (sv_roundend sends them at 0.4s), so the screen exists
 	timer.Simple(0.5, function() SendState() end)
 end)

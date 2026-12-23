@@ -11,7 +11,7 @@ EXP.OpenedMenu = EXP.OpenedMenu or nil
 --local function BG()
 --    
 --end
-local gradient_u = Material("vgui/gradient-u")
+local gradient_u = hg.GradMat("vgui/gradient-u")
 
 local blurMat = Material("pp/blurscreen")
 local Dynamic = 0

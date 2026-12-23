@@ -4,7 +4,7 @@
 -- rigged weapon that kills stays gripped in the corpse's hand, still live.
 -- Console (admin / singleplayer): faultywiring_test -> rig the weapon you look at.
 --
--- Looks, sounds and is held exactly like weapon_hg_fiberwire (same model,
+-- Looks, sounds and is held exactly like weapon_fiberwire (same model,
 -- hold, draw -> idle animations and deploy sound), but it never swings or
 -- strangles. Based on weapon_melee, not on the fiber wire: the fiber wire's
 -- methods call self.BaseClass, which recurses forever from a child class.
@@ -14,12 +14,12 @@ if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Faulty Wiring"
 SWEP.Author = "Fractured"
-SWEP.Instructions = "LMB on a metal melee weapon lying on the ground: rig it to electrocute whoever picks it up."
+SWEP.Instructions = "LMB on a metal melee weapon lying on the ground: rig it to electrocute whoever picks it up.\n\nLMB anywhere else: whip with the wire."
 SWEP.Category = "ZCity Traitor"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 
--- same as weapon_hg_fiberwire
+-- same as weapon_fiberwire
 SWEP.WorldModel = "models/hmc/weapons/w_fibrewire.mdl"
 SWEP.WorldModelReal = "models/hmc/weapons/v_fibrewire.mdl"
 SWEP.ViewModel = ""
@@ -40,7 +40,7 @@ SWEP.AnimList = {
 	["idle"] = "idle_1",
 	["idle2"] = "idle_2",
 	["deploy"] = "draw",
-	["attack"] = "idle_1",
+	["attack"] = "Swing",
 	["attack2"] = "idle_1",
 	["charge_idle"] = "charge_idle",
 	["holster"] = "holster",
@@ -51,7 +51,17 @@ SWEP.holsteredBone = "ValveBiped.Bip01_Pelvis"
 SWEP.holsteredPos = Vector(6, -1.5, -6)
 SWEP.holsteredAng = Angle(65, 0, 0)
 
-SWEP.DamagePrimary = 0
+SWEP.AttackTime = 0.4
+SWEP.AnimTime1 = 1.3
+SWEP.WaitTime1 = 1
+SWEP.AttackLen1 = 60
+SWEP.AttackRads = 85
+SWEP.ViewPunch1 = Angle(0, -5, 3)
+SWEP.StaminaPrimary = 8
+SWEP.DamageType = DMG_CLUB
+SWEP.AttackHit = "Canister.ImpactSoft"
+SWEP.AttackHitFlesh = "Flesh.ImpactHard"
+SWEP.DamagePrimary = 7
 SWEP.DamageSecondary = 0
 SWEP.Slot = 4
 SWEP.SlotPos = 3
@@ -71,8 +81,8 @@ local METAL_CLASS = {}
 for _, c in ipairs({
 	"weapon_batmetal", "weapon_bayonet", "weapon_buck200knife", "weapon_drill", "weapon_fiberwire",
 	"weapon_golfclub", "weapon_hammer", "weapon_hatchet", "weapon_hatchethmcd", "weapon_hg_axe",
-	"weapon_hg_chainsaw", "weapon_hg_cleaver", "weapon_hg_crovel", "weapon_hg_crowbar",
-	"weapon_hg_crowbar_gordon", "weapon_hg_dragonslayer", "weapon_hg_extinguisher", "weapon_hg_fiberwire",
+	"weapon_hg_cleaver", "weapon_hg_crovel", "weapon_hg_crowbar",
+	"weapon_hg_crowbar_gordon", "weapon_hg_dragonslayer", "weapon_hg_extinguisher",
 	"weapon_hg_fireaxe", "weapon_hg_fubar", "weapon_hg_katana", "weapon_hg_kukri", "weapon_hg_mace",
 	"weapon_hg_machete", "weapon_hg_metalpot", "weapon_hg_pickaxe", "weapon_hg_pitchfork", "weapon_hg_razor",
 	"weapon_hg_shovel", "weapon_hg_sledgehammer", "weapon_hg_spear_knife", "weapon_hg_spear_pro",
@@ -135,7 +145,7 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient)
 	return self.BaseClass.PlayAnim(self, anim, time, cycling, callback, reverse, sendtoclient)
 end
 
--- the viewmodel's bone 60 is a dummy (same as weapon_hg_fiberwire)
+-- the viewmodel's bone 60 is a dummy (same as weapon_fiberwire)
 function SWEP:HideDummyBone()
 	if not CLIENT then return end
 	local owner = self:GetOwner()
@@ -161,8 +171,7 @@ end
 
 function SWEP:CanBlock() return false end
 function SWEP:CanSecondaryAttack() return false end
-function SWEP:CanPrimaryAttack() return false end
-function SWEP:CustomAttack() return true end
+function SWEP:CanPrimaryAttack() return true end
 function SWEP:SecondaryAttack() end
 function SWEP:Reload() end
 
@@ -190,8 +199,22 @@ end
 
 -- The rig is done here, from the server's own key state, instead of relying
 -- on PrimaryAttack: weapon_melee's attack pipeline swallowed the click.
+-- With nothing to rig in front of it the wire is a whip.
 function SWEP:PrimaryAttack()
-	self:SetNextPrimaryFire(CurTime() + 0.5)
+	local owner = self:GetOwner()
+	if not IsValid(owner) or TargetOf(owner) then
+		self:SetNextPrimaryFire(CurTime() + 0.5)
+		return
+	end
+
+	local before = self:GetLastAttack()
+	self.BaseClass.PrimaryAttack(self)
+	local mine = self:GetLastAttack()
+	if mine == before then return end
+
+	timer.Simple(self.WaitTime1, function()
+		if IsValid(self) and self:GetLastAttack() == mine then self:PlayAnim("idle", 10, true) end
+	end)
 end
 
 function SWEP:Think()

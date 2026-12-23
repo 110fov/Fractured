@@ -25,15 +25,17 @@ local function Fonts()
 	local function mk(n, s, w, it)
 		surface.CreateFont(n, { font = face, size = math.max(10, TU(s)), weight = w or 400, italic = it, antialias = true, extended = true })
 	end
-	mk("HNS_Cap", 15, 600)
-	mk("HNS_Small", 20, 400)
-	mk("HNS_Med", 28, 500)
-	mk("HNS_PopName", 30, 600, true)
-	mk("HNS_Big", 44, 600, true)
-	mk("HNS_Title", 110, 700, true)
-	mk("HNS_Exec", 46, 700, true)
-	mk("HNS_ExecHint", 25, 500, true)
-	mk("HNS_Key", 19, 700)
+	mk("HNS_Cap", 19, 400)
+	mk("HNS_Small", 22, 400)
+	mk("HNS_ExecHint", 25, 400)
+	local function head(n, s)
+		surface.CreateFont(n, { font = hg.Kit and hg.Kit.HEAD or face, size = math.max(10, TU(s)), weight = 400, antialias = true, extended = true })
+	end
+	head("HNS_Med", 34)
+	head("HNS_PopName", 34)
+	head("HNS_Big", 46)
+	head("HNS_Title", 118)
+	head("HNS_Exec", 46)
 end
 Fonts()
 hook.Add("OnScreenSizeChanged", "HNS_Fonts", Fonts)
@@ -54,24 +56,6 @@ local function SendMelee()
 		net.WriteUInt(math.Clamp(MeleeCvar():GetInt(), 1, 3), 2)
 		net.WriteBool(role == ROLE_LEAD)
 	net.SendToServer()
-end
-
-local function Spaced(text, font, x, y, col, spacing)
-	surface.SetFont(font)
-	local total = 0
-	local chars = {}
-	for _, c in utf8.codes(text) do
-		local ch = utf8.char(c)
-		local cw = surface.GetTextSize(ch)
-		chars[#chars + 1] = { ch, cw }
-		total = total + cw + spacing
-	end
-	total = total - spacing
-	local cx = x - total / 2
-	for _, c in ipairs(chars) do
-		draw.SimpleText(c[1], font, cx, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		cx = cx + c[2] + spacing
-	end
 end
 
 -- ============================================================================
@@ -253,37 +237,21 @@ local function CloseWait()
 end
 MODE.HNSCloseWait = CloseWait -- the camera intro takes over from it
 
-local function Scr(text, delay)
-	local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
-	if hg.FracScrambleStart then hg.FracScrambleStart(sc, delay or 0, 0.45) end
-	return sc
-end
-local function ScrText(sc) return hg.FracScrambleText and hg.FracScrambleText(sc) or sc.text end
-local KIT_LEAD = { "Sledgehammer in hand", "RGD-5 + smoke grenade", "Plate vest, helmet, ballistic mask" }
-local KIT_ALL = { "Bandages", "Painkillers", "Tourniquet" }
 local DESC = {
-	weapon_buck200knife = "Quick, quiet blade",
-	weapon_hg_fireaxe = "Heavy and brutal",
-	weapon_hatchet = "Light chopping axe",
-	weapon_hammer = "Fast blunt swings",
+	weapon_buck200knife = "Quick and quiet",
+	weapon_hg_fireaxe = "Slow, but it goes through doors",
+	weapon_hatchet = "Light. You can throw it",
+	weapon_hammer = "Fast and blunt",
 	weapon_drill = "Slow and vicious",
 	weapon_tridagger = "Fast, deep stabs",
 }
-local grad = Material("gui/gradient_down")
-local gradUp = Material("gui/gradient_up")
-local gradSide = Material("gui/gradient")
 
-local function Ring(cx, cy, r, seg)
-	local pts = {}
-	for k = 0, seg - 1 do
-		local an = k / seg * math.pi * 2
-		pts[#pts + 1] = { x = cx + math.cos(an) * r, y = cy + math.sin(an) * r }
-	end
-	return pts
-end
-
+-- The wait before the seekers go in: the three weapons under a lamp. Point at
+-- one and it lights up, click and it's yours. Nothing else to read.
 local function OpenWait()
 	CloseWait()
+	local K = hg.Kit
+	local U = K.U
 	local p = vgui.Create("DPanel")
 	p.hgNoTransition = true
 	p:SetSize(ScrW(), ScrH())
@@ -295,270 +263,111 @@ local function OpenWait()
 	local W, H = ScrW(), ScrH()
 	local list = MeleeList()
 	local cvar = MeleeCvar()
-	local cardW, cardH, gap = TU(260), TU(150), TU(26)
-	local total = #list * cardW + (#list - 1) * gap
-	local cardY = math.floor(H * 0.555)
-
-	-- dust drifting up through the light
-	local dust = {}
-	for i = 1, 70 do
-		dust[i] = { x = math.Rand(0, W), y = math.Rand(0, H), v = math.Rand(6, 22), s = math.random(1, 2), a = math.Rand(10, 45), ph = math.Rand(0, 6) }
-	end
-
-	local cards, sparks, rings = {}, {}, {}
-	local flashAt, lastTick = -10, nil
+	local colW = math.floor(W * 0.28)
+	local midY = H * 0.47
+	local picks = {}
+	local lastTick
 
 	for i, m in ipairs(list) do
-		local c = { m = m, hov = 0, sel = cvar:GetInt() == i and 1 or 0, press = -10, x = W / 2 - total / 2 + (i - 1) * (cardW + gap), y = cardY }
-		c.status = Scr(c.sel > 0 and "SELECTED" or "CLICK TO SELECT", 0)
-		cards[i] = c
+		local c = { m = m, hov = 0, sel = cvar:GetInt() == i and 1 or 0, hit = -10, cx = W / 2 + (i - (#list + 1) / 2) * colW }
+		c.mdl = K.WeaponModel(m.class)
+		picks[i] = c
 		local b = vgui.Create("DButton", p)
 		b:SetText("")
-		b:SetSize(cardW, cardH)
-		b:SetPos(c.x, c.y)
+		b:SetSize(colW - U(20), H * 0.52)
+		b:SetPos(c.cx - colW / 2 + U(10), H * 0.27)
 		b.Paint = function() return true end
 		b.OnCursorEntered = function()
 			if cvar:GetInt() ~= i then surface.PlaySound("ui/buttonrollover.wav") end
 		end
-		b.DoClick = function(s)
-			local mx, my = s:CursorPos()
-			local now = RealTime()
-			c.press, c.px, c.py = now, c.x + mx, c.y + my
-			flashAt = now
-			-- sparks out of the click, a ring off the card
-			for k = 1, 18 do
-				local an = math.Rand(0, math.pi * 2)
-				local sp = math.Rand(TU(120), TU(420))
-				sparks[#sparks + 1] = { x = c.px, y = c.py, vx = math.cos(an) * sp, vy = math.sin(an) * sp - TU(120), life = math.Rand(0.35, 0.8), t = now, red = math.random() < 0.7 }
-			end
-			rings[#rings + 1] = { c = c, t = now }
+		b.DoClick = function()
+			c.hit = RealTime()
 			surface.PlaySound("physics/metal/weapon_impact_soft" .. math.random(1, 3) .. ".wav")
-			if cvar:GetInt() == i then
-				c.status = Scr("SELECTED", 0)
-				return
-			end
-			surface.PlaySound("buttons/lightswitch2.wav")
-			for j, o in ipairs(cards) do
-				if j ~= i and o.wasSel then o.status = Scr("CLICK TO SELECT", 0.05) end
-			end
-			c.status = Scr("SELECTED", 0.05)
+			if cvar:GetInt() == i then return end
+			c.sel = 0
 			RunConsoleCommand(cvar:GetName(), tostring(i))
 			timer.Simple(0, SendMelee) -- after the cvar updates
 		end
 		c.btn = b
 	end
 
-	local function DrawCard(c, i, a, now, dt)
-		local selected = cvar:GetInt() == i
-		c.wasSel = selected
-		c.hov = Lerp(math.min(1, dt * 12), c.hov, (IsValid(c.btn) and c.btn:IsHovered()) and 1 or 0)
-		c.sel = Lerp(math.min(1, dt * 9), c.sel, selected and 1 or 0)
-		local pe = now - c.press
-		-- the press: dips in, springs back past rest, settles
-		local punch = pe < 0.45 and (-0.06 * math.exp(-pe * 9) * math.cos(pe * 22)) or 0
-		local scale = 1 + 0.025 * c.hov + punch
-		local cx, cy = c.x + cardW / 2, c.y + cardH / 2 - TU(6) * c.hov
-		local m = Matrix()
-		m:Translate(Vector(cx, cy, 0))
-		m:Scale(Vector(scale, scale, 1))
-		m:Translate(Vector(-cardW / 2, -cardH / 2, 0))
-		cam.PushModelMatrix(m, true)
-			local w, h = cardW, cardH
-			-- shadow, body
-			surface.SetDrawColor(0, 0, 0, 150 * a)
-			surface.DrawRect(TU(4), TU(6), w, h)
-			surface.SetDrawColor(12 + 6 * c.hov, 12 + 4 * c.hov, 14 + 4 * c.hov, 255 * a)
-			surface.DrawRect(0, 0, w, h)
-			-- red light rising from the bottom when chosen
-			surface.SetMaterial(gradUp)
-			surface.SetDrawColor(150, 18, 18, 90 * c.sel * a)
-			surface.DrawTexturedRect(0, h * 0.35, w, h * 0.65)
-			draw.NoTexture()
-			-- outline, brighter on hover; corner ticks when chosen
-			surface.SetDrawColor(255, 255, 255, (22 + 50 * c.hov + 30 * c.sel) * a)
-			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			local tk = TU(12)
-			surface.SetDrawColor(230, 50, 50, 255 * c.sel * a)
-			surface.DrawRect(-TU(3), -TU(3), tk, 2) surface.DrawRect(-TU(3), -TU(3), 2, tk)
-			surface.DrawRect(w + TU(3) - tk, -TU(3), tk, 2) surface.DrawRect(w + TU(1), -TU(3), 2, tk)
-			surface.DrawRect(-TU(3), h + TU(1), tk, 2) surface.DrawRect(-TU(3), h + TU(3) - tk, 2, tk)
-			surface.DrawRect(w + TU(3) - tk, h + TU(1), tk, 2) surface.DrawRect(w + TU(1), h + TU(3) - tk, 2, tk)
-			-- the bar grows out from the middle
-			local bw = w * c.sel
-			surface.SetDrawColor(190, 25, 25, 255 * a)
-			surface.DrawRect(w / 2 - bw / 2, h - TU(4), bw, TU(4))
-			-- text
-			draw.SimpleText(string.format("%02d", i), "HNS_Cap", TU(12), TU(10), Color(200, 50, 50, (120 + 135 * c.sel) * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			local v = 225 + 30 * math.max(c.hov, c.sel)
-			draw.SimpleText(c.m.name, "HNS_Med", w / 2, h * 0.36, Color(v, v - 25 * c.hov * (1 - c.sel), v - 25 * c.hov * (1 - c.sel), 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			draw.SimpleText(DESC[c.m.class] or "", "HNS_Small", w / 2, h * 0.57, Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			draw.SimpleText(ScrText(c.status), "HNS_Cap", w / 2, h * 0.8, selected and Color(225, 60, 60, 255 * a) or Color(115 + 60 * c.hov, 115 + 60 * c.hov, 115 + 60 * c.hov, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			-- click: a white flash and a ripple from where it was hit
-			if pe < 0.6 then
-				local f = 1 - pe / 0.6
-				surface.SetDrawColor(255, 255, 255, 70 * f * f * a)
-				surface.DrawRect(0, 0, w, h)
-				local lx, ly = (c.px or cx) - c.x, (c.py or cy) - c.y
-				local r = EaseOut(pe / 0.6) * w
-				render.SetScissorRect(c.x, c.y - TU(10), c.x + w, c.y + h, true)
-				surface.SetDrawColor(255, 90, 90, 90 * f * a)
-				surface.DrawPoly(Ring(lx, ly, r, 40))
-				render.SetScissorRect(0, 0, 0, 0, false)
-			end
-		cam.PopModelMatrix()
+	local function DrawPick(c, i, a, now)
+		local chosen = cvar:GetInt() == i
+		c.hov = K.To(c.hov, (IsValid(c.btn) and c.btn:IsHovered()) and 1 or 0, 10)
+		c.sel = K.To(c.sel, chosen and 1 or 0, 7)
+		local hit = now - c.hit
+		-- knocked when you click it: swings on its hook and settles
+		local swing = hit < 1.6 and math.exp(-hit * 3) * math.sin(hit * 13) or 0
+		local mw = colW * (0.84 + 0.05 * c.hov + 0.14 * c.sel)
+		local mh = H * 0.36
+		local lit = 0.14 + 0.4 * c.hov * (1 - c.sel) + 0.86 * c.sel
+
+		K.Glow(c.cx, midY, colW * 0.62, H * 0.3, 150, 34, 24, 120 * c.sel * a)
+		local shown = K.Model(c.mdl, c.cx - mw / 2, midY - mh / 2, mw, mh, {
+			light = lit * a,
+			yaw = math.sin(now * 0.6 + i * 1.9) * 9 + swing * 16,
+			tilt = -16 + math.sin(now * 0.45 + i) * 1.5 + swing * 9,
+		})
+		if not shown and hg.WeaponSelector and hg.WeaponSelector.DrawWeaponIcon then
+			local wep = weapons.GetStored(c.m.class)
+			if wep then hg.WeaponSelector.DrawWeaponIcon(wep, c.cx - mw * 0.35, midY - mh * 0.3, mw * 0.7, mh * 0.6, 255 * lit * a) end
+		end
+
+		-- the name, on a stroke of red once it's yours
+		local ny = H * 0.695
+		local nw, nh = K.TextW(c.m.name, "FracK_Head"), draw.GetFontHeight("FracK_Head")
+		K.Stroke(c.cx - nw / 2 - U(34), ny - nh * 0.62, nw + U(80), nh * 1.24, K.Out(c.sel), 158, 26, 20, 255 * a)
+		local v = Lerp(math.max(c.sel, c.hov), 120, 240)
+		draw.SimpleText(c.m.name, "FracK_Head", c.cx, ny, Color(v, v, v, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		local dv = Lerp(math.max(c.sel, c.hov), 95, 175)
+		draw.SimpleText(DESC[c.m.class] or "", "FracK_Small", c.cx, ny + U(46), Color(dv, dv, dv, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
 	p.Paint = function(s, w, h)
 		local now = RealTime()
-		local dt = math.min(FrameTime(), 0.1)
 		-- comes up over the end of the intro (the intro itself is black for
 		-- seekers), then stays solid
 		local a = math.Clamp((CurTime() - introAt - INTRO_LEN + 1) / 1, 0, 1)
 		local t = ReleaseAt()
 		local left = t > 0 and math.max(t - CurTime(), 0) or nil
 		local urgent = left and left <= 10
-		local fl = math.Clamp(1 - (now - flashAt) / 0.35, 0, 1)
+		local beat = urgent and (left % 1) ^ 3 or 0
 
-		surface.SetDrawColor(5, 5, 7, 255 * a)
+		surface.SetDrawColor(7, 6, 6, 255 * a)
 		surface.DrawRect(0, 0, w, h)
-		-- a dim red light from the top, black towards the bottom and the sides
-		surface.SetMaterial(grad)
-		surface.SetDrawColor(80, 8, 8, (48 + 25 * fl + (urgent and 20 * math.abs(math.sin(now * 3)) or 0)) * a)
-		surface.DrawTexturedRect(0, 0, w, h * 0.6)
-		surface.SetMaterial(gradUp)
-		surface.SetDrawColor(0, 0, 0, 220 * a)
-		surface.DrawTexturedRect(0, h * 0.55, w, h * 0.45)
-		surface.SetMaterial(gradSide)
-		surface.SetDrawColor(0, 0, 0, 170 * a)
-		surface.DrawTexturedRect(0, 0, w * 0.25, h)
-		surface.DrawTexturedRectUV(w * 0.75, 0, w * 0.25, h, 1, 0, 0, 1)
-		draw.NoTexture()
+		K.Glow(w * 0.5, h * 0.3, w * 0.6, h * 0.7, 70, 30, 26, (110 + 60 * beat) * a)
+		K.Grad("d", 0, h * 0.5, w, h * 0.5, 0, 0, 0, 230 * a)
+		K.Grad("l", 0, 0, w * 0.2, h, 0, 0, 0, 190 * a)
+		K.Grad("r", w * 0.8, 0, w * 0.2, h, 0, 0, 0, 190 * a)
 
-		-- dust
-		for _, d in ipairs(dust) do
-			d.y = d.y - d.v * dt
-			if d.y < -4 then d.y, d.x = h + 4, math.Rand(0, w) end
-			local tw = 0.6 + 0.4 * math.sin(now * 1.3 + d.ph)
-			surface.SetDrawColor(255, 200, 200, d.a * tw * a)
-			surface.DrawRect(d.x + math.sin(now * 0.5 + d.ph) * TU(6), d.y, d.s, d.s)
-		end
+		for i, c in ipairs(picks) do DrawPick(c, i, a, now) end
 
-		-- hairlines with a heartbeat, and a light running along them
-		local rate = urgent and 4 or 1.6
-		local beat = 0.55 + 0.45 * math.abs(math.sin(now * rate))
-		local y1, y2 = math.floor(h * 0.2), math.floor(h * 0.8)
-		surface.SetDrawColor(150, 20, 20, (110 * beat + 120 * fl) * a)
-		surface.DrawRect(0, y1, w, 1)
-		surface.DrawRect(0, y2, w, 1)
-		local run = (now * 0.35) % 1
-		surface.SetMaterial(gradSide)
-		surface.SetDrawColor(255, 70, 70, 200 * a)
-		surface.DrawTexturedRectUV(run * w * 1.3 - w * 0.15, y1, w * 0.15, 1, 1, 0, 0, 1)
-		surface.DrawTexturedRectUV(w - run * w * 1.3, y2, w * 0.15, 1, 0, 0, 1, 1)
-		draw.NoTexture()
-
-		-- frame with corner ticks
-		local fm, tick = TU(22), TU(26)
-		surface.SetDrawColor(255, 255, 255, 16 * a)
-		surface.DrawOutlinedRect(fm, fm, w - fm * 2, h - fm * 2, 1)
-		surface.SetDrawColor(255, 255, 255, 110 * a)
-		for _, c in ipairs({ { fm, fm, 1, 1 }, { w - fm, fm, -1, 1 }, { fm, h - fm, 1, -1 }, { w - fm, h - fm, -1, -1 } }) do
-			surface.DrawRect(c[3] > 0 and c[1] or c[1] - tick, c[4] > 0 and c[2] or c[2] - 1, tick, 1)
-			surface.DrawRect(c[3] > 0 and c[1] or c[1] - 1, c[4] > 0 and c[2] or c[2] - tick, 1, tick)
-		end
-
-		-- heading and the countdown (red and ticking in the last ten seconds)
-		draw.SimpleText(role == ROLE_LEAD and "LEAD SEEKER" or "SEEKER", "HNS_Cap", w / 2, h * 0.245, Color(190, 45, 45, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		draw.SimpleText("They are hiding.", "HNS_Big", w / 2, h * 0.31, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- how long is left, top left
 		if urgent then
 			local sec = math.ceil(left)
 			if sec ~= lastTick and sec > 0 then lastTick = sec surface.PlaySound("buttons/blip1.wav") end
 		end
-		local frac = left and (left % 1) or 0
-		local pop = urgent and (1 + 0.06 * frac ^ 3) or 1
-		local tcol = urgent and Color(235, 60, 60, 255 * a) or Color(232, 232, 232, 255 * a)
-		local m = Matrix()
-		m:Translate(Vector(w / 2, h * 0.42, 0))
-		m:Scale(Vector(pop, pop, 1))
-		-- back to screen coordinates: the panel cuts off anything drawn at negative ones
-		m:Translate(Vector(-w / 2, -h * 0.42, 0))
-		cam.PushModelMatrix(m, true)
-			local txt = left and ("You go in " .. string.FormattedTime(left, "%01i:%02i")) or "Get ready"
-			draw.SimpleText(txt, "HNS_Title", w / 2 + TU(3), h * 0.42 + TU(4), Color(0, 0, 0, 160 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			draw.SimpleText(txt, "HNS_Title", w / 2, h * 0.42, tcol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		cam.PopModelMatrix()
-		-- how much of the wait is left
+		local mx = U(90)
+		draw.SimpleText(left and "They are hiding. You go in" or "They are hiding.", "FracK_Large", mx, U(64), Color(170, 165, 160, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		if left then
-			local lw = TU(420)
-			local k = math.Clamp(left / math.max(hideTime, 1), 0, 1)
-			surface.SetDrawColor(255, 255, 255, 25 * a)
-			surface.DrawRect(w / 2 - lw / 2, h * 0.49, lw, 1)
-			surface.SetDrawColor(urgent and 235 or 200, urgent and 60 or 200, urgent and 60 or 200, 200 * a)
-			surface.DrawRect(w / 2 - lw * k / 2, h * 0.49 - 1, lw * k, 2)
+			local g = urgent and 60 + 60 * (1 - beat) or 236
+			draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "FracK_Huge", mx - U(4), U(92), Color(236, g, g * 0.97, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
+		draw.SimpleText(role == ROLE_LEAD and "Lead seeker" or "Seeker", "FracK_Head", w - mx, U(62), Color(190, 40, 32, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		draw.SimpleText(role == ROLE_LEAD and "Pick a second weapon. The sledgehammer is already yours." or "Pick what you bring.", "FracK_Text", w - mx, U(116), Color(170, 165, 160, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 
-		draw.SimpleText(role == ROLE_LEAD and "CHOOSE YOUR SECOND WEAPON" or "CHOOSE YOUR WEAPON", "HNS_Cap", w / 2, h * 0.53, Color(150, 150, 150, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-		-- the cards, the hovered one on top
-		local oc = DisableClipping(true)
-		for i, c in ipairs(cards) do if not (IsValid(c.btn) and c.btn:IsHovered()) then DrawCard(c, i, a, now, dt) end end
-		for i, c in ipairs(cards) do if IsValid(c.btn) and c.btn:IsHovered() then DrawCard(c, i, a, now, dt) end end
-
-		-- a ring thrown off the clicked card
-		for k = #rings, 1, -1 do
-			local r = rings[k]
-			local e = (now - r.t) / 0.55
-			if e >= 1 then table.remove(rings, k) else
-				local g = EaseOut(e) * TU(26)
-				surface.SetDrawColor(230, 50, 50, 200 * (1 - e) * a)
-				surface.DrawOutlinedRect(r.c.x - g, r.c.y - g, cardW + g * 2, cardH + g * 2, 1)
-			end
+		-- what else they need to know, on a torn sheet along the bottom
+		local sh = U(role == ROLE_LEAD and 176 or 150)
+		K.Sheet(0, h - sh, w, sh, 0, 0, 0, 235 * a, 3)
+		local lines = {}
+		if role == ROLE_LEAD then lines[1] = "You also carry a sledgehammer, a grenade, a smoke grenade, a plate vest, a helmet and a mask." end
+		lines[#lines + 1] = "Every seeker carries bandages, painkillers and a tourniquet."
+		lines[#lines + 1] = "Alt + E behind a hider, or over one on the floor, executes them. All hiders are shown every " .. (MODE.HNS_PING_EVERY or 45) .. " seconds."
+		for k, text in ipairs(lines) do
+			draw.SimpleText(text, "FracK_Small", w / 2, h - sh + U(34) + k * U(28), Color(165, 160, 155, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		end
-		-- sparks
-		for k = #sparks, 1, -1 do
-			local sp = sparks[k]
-			local e = (now - sp.t) / sp.life
-			if e >= 1 then table.remove(sparks, k) else
-				sp.vy = sp.vy + TU(900) * dt
-				sp.x, sp.y = sp.x + sp.vx * dt, sp.y + sp.vy * dt
-				local al = 255 * (1 - e) * a
-				if sp.red then surface.SetDrawColor(240, 60, 40, al) else surface.SetDrawColor(255, 235, 220, al) end
-				surface.DrawRect(sp.x, sp.y, TU(3) * (1 - e) + 1, TU(3) * (1 - e) + 1)
-			end
-		end
-		DisableClipping(oc)
-
-		-- what else they carry, as small tags
-		local y = cardY + cardH + TU(34)
-		local function Tags(label, items, yy, col)
-			surface.SetFont("HNS_Small")
-			local padX, th = TU(12), TU(30)
-			local widths, sum = {}, 0
-			for k, it in ipairs(items) do widths[k] = surface.GetTextSize(it) + padX * 2 sum = sum + widths[k] end
-			surface.SetFont("HNS_Cap")
-			local lw = surface.GetTextSize(label) + TU(16)
-			local tg = TU(8)
-			local x = w / 2 - (lw + sum + tg * (#items - 1)) / 2
-			draw.SimpleText(label, "HNS_Cap", x, yy + th / 2, Color(150, 150, 150, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			x = x + lw
-			for k, it in ipairs(items) do
-				surface.SetDrawColor(14, 14, 16, 230 * a)
-				surface.DrawRect(x, yy, widths[k], th)
-				surface.SetDrawColor(col.r, col.g, col.b, 70 * a)
-				surface.DrawOutlinedRect(x, yy, widths[k], th, 1)
-				draw.SimpleText(it, "HNS_Small", x + widths[k] / 2, yy + th / 2, Color(215, 215, 215, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				x = x + widths[k] + tg
-			end
-		end
-		if role == ROLE_LEAD then
-			Tags("YOU ALSO CARRY", KIT_LEAD, y, Color(220, 60, 60))
-			y = y + TU(40)
-		end
-		Tags("EVERY SEEKER", KIT_ALL, y, Color(255, 255, 255))
-		y = y + TU(46)
-		draw.SimpleText("ALT + E behind a hider, or over one on the floor, to execute them.   Every hider is revealed every " .. (MODE.HNS_PING_EVERY or 45) .. " seconds.", "HNS_Small", w / 2, y, Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		K.Grain(0, 0, w, h, 8 * a)
 	end
-
 	p.Think = function(self)
 		local lp = LocalPlayer()
 		if not IsSeeker() or roundOver or (zb.ROUND_STATE ~= 0 and not Active()) then CloseWait() return end
@@ -578,15 +387,8 @@ end
 local popups = {}
 local POP_LEN = 5.5
 
-local function Scr(text, delay)
-	local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
-	if hg.FracScrambleStart then hg.FracScrambleStart(sc, delay or 0, 0.45) end
-	return sc
-end
-local function ScrText(sc) return hg.FracScrambleText and hg.FracScrambleText(sc) or sc.text end
-
 local function Popup(cap, name, sub, col, snd)
-	table.insert(popups, 1, { at = CurTime(), cap = Scr(cap, 0.05), name = Scr(name, 0.15), sub = Scr(sub, 0.3), col = col })
+	table.insert(popups, 1, { at = CurTime(), cap = cap, name = name, sub = sub, col = col, seed = math.random(1, 50) })
 	while #popups > 4 do table.remove(popups) end
 	if snd then surface.PlaySound(snd) end
 end
@@ -594,44 +396,39 @@ end
 hook.Add("DrawOverlay", "HNS_Popups", function()
 	if #popups == 0 then return end
 	if IsValid(hg.FracRoundEndPanel) then popups = {} return end
+	local K = hg.Kit
 	local w = ScrW()
-	local pw, ph, gap = TU(460), TU(92), TU(10)
-	local y = TU(180)
+	local ph, gap = TU(116), TU(6)
+	local y = TU(172)
 	for i = #popups, 1, -1 do
 		if CurTime() - popups[i].at > POP_LEN then table.remove(popups, i) end
 	end
-	for i, p in ipairs(popups) do
+	for _, p in ipairs(popups) do
 		local e = CurTime() - p.at
 		local inK = EaseOut(e / 0.35)
 		local outK = math.Clamp((POP_LEN - e) / 0.5, 0, 1)
 		local a = inK * outK
+		-- a scrap of black paper as wide as what is written on it
+		local pw = math.max(K.TextW(p.name, "HNS_PopName"), K.TextW(p.sub, "HNS_Small"), K.TextW(p.cap, "HNS_Small")) + TU(76)
 		local x = w / 2 - pw / 2
-		local yy = y - (1 - inK) * TU(14)
-		surface.SetDrawColor(8, 8, 10, 235 * a)
-		surface.DrawRect(x, yy, pw, ph)
-		surface.SetDrawColor(255, 255, 255, 40 * a)
-		surface.DrawOutlinedRect(x, yy, pw, ph, 1)
-		surface.SetDrawColor(p.col.r, p.col.g, p.col.b, 255 * a)
-		surface.DrawRect(x, yy, TU(3), ph)
-		-- a thin timer line along the bottom
-		surface.SetDrawColor(p.col.r, p.col.g, p.col.b, 120 * a)
-		surface.DrawRect(x + TU(3), yy + ph - 1, (pw - TU(3)) * math.Clamp(1 - e / POP_LEN, 0, 1), 1)
-		local tx = x + TU(22)
-		draw.SimpleText(ScrText(p.cap), "HNS_Cap", tx, yy + TU(12), Color(p.col.r, p.col.g, p.col.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(ScrText(p.name), "HNS_PopName", tx, yy + TU(30), Color(240, 240, 240, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(ScrText(p.sub), "HNS_Small", tx, yy + TU(64), Color(160, 160, 160, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		local yy = y - (1 - inK) * TU(18)
+		K.Tilt(nil, w / 2, yy + ph / 2, (p.seed % 5 - 2) * 0.35)
+			K.Paper(x, yy, pw, ph, 15, 14, 14, 245 * a, p.seed)
+			draw.SimpleText(p.cap, "HNS_Small", w / 2, yy + TU(28), Color(math.min(p.col.r + 30, 255), p.col.g + 20, p.col.b + 20, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(p.name, "HNS_PopName", w / 2, yy + TU(58), Color(236, 232, 224, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText(p.sub, "HNS_Small", w / 2, yy + TU(88), Color(160, 156, 149, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		K.TiltEnd()
 		y = y + (ph + gap) * a
 	end
 end)
-
 net.Receive("hns_popup", function()
 	local kind = net.ReadUInt(2)
 	local name = net.ReadString()
 	local killer = net.ReadString()
 	if kind == 1 then
-		Popup("A HIDER WAS FOUND", name, killer ~= "" and ("Killed by " .. killer) or "Dead.", Color(200, 35, 35), "buttons/combine_button_locked.wav")
+		Popup("A hider was found", name, killer ~= "" and ("Killed by " .. killer) or "Dead.", Color(200, 35, 35), "buttons/combine_button_locked.wav")
 	elseif kind == 2 then
-		Popup("A SEEKER IS DOWN", name, killer ~= "" and ("Killed by " .. killer) or "Dead.", Color(60, 120, 220), "buttons/combine_button_locked.wav")
+		Popup("A seeker is down", name, killer ~= "" and ("Killed by " .. killer) or "Dead.", Color(60, 120, 220), "buttons/combine_button_locked.wav")
 	end
 end)
 
@@ -652,7 +449,7 @@ net.Receive("hns_ping", function()
 	end
 	ping = { at = CurTime(), untilT = CurTime() + len, list = list, total = n }
 	if me then
-		Popup("YOU WERE REVEALED", "They know where you are..", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
+		Popup("You were revealed", "They know where you are", "Move.", Color(200, 35, 35), "ambient/alarms/warningbell1.wav")
 	end
 	print("[hideandseek] ping received: " .. n .. " hider(s) for " .. len .. "s")
 	surface.PlaySound("buttons/blip1.wav")
@@ -699,15 +496,14 @@ hook.Add("HUDPaint", "HNS_PingMarkers", function()
 		surface.DrawRect(0, 0, w, h)
 	end
 
-	-- header
-	local bw = TU(360)
-	surface.SetDrawColor(8, 8, 10, 220 * k)
-	surface.DrawRect(w / 2 - bw / 2, TU(104), bw, TU(56))
-	surface.SetDrawColor(200, 30, 30, 220 * k)
-	surface.DrawOutlinedRect(w / 2 - bw / 2, TU(104), bw, TU(56), 1)
-	surface.DrawRect(w / 2 - bw / 2, TU(104) + TU(56) - TU(3), bw * math.Clamp(left / (ping.untilT - ping.at), 0, 1), TU(3))
-	draw.SimpleText(IsSeeker() and "THEY ARE REVEALED" or "THE HIDERS ARE REVEALED", "HNS_Cap", w / 2, TU(118), Color(220, 60, 60, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(ping.total .. (ping.total == 1 and " hider" or " hiders"), "HNS_Small", w / 2, TU(140), Color(220, 220, 220, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- what is going on, and how long it lasts, painted out as it runs down
+	local K = hg.Kit
+	local head = IsSeeker() and "They are revealed" or "The hiders are revealed"
+	local tw = K.TextW(head, "HNS_PopName")
+	K.Glow(w / 2, TU(128), tw * 0.8, TU(70), 0, 0, 0, 170 * k)
+	K.Text(head, "HNS_PopName", w / 2, TU(116), Color(226, 70, 62, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	K.Stroke(w / 2 - tw / 2, TU(136), tw, TU(9), math.Clamp(left / math.max(ping.untilT - ping.at, 0.1), 0, 1), 200, 44, 38, 235 * k)
+	K.Text(ping.total .. (ping.total == 1 and " hider" or " hiders"), "HNS_Small", w / 2, TU(162), Color(214, 210, 202, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
 	-- a marker on each of them, through walls
 	local eye = IsValid(lp) and lp:EyePos() or vector_origin
@@ -717,16 +513,12 @@ hook.Add("HUDPaint", "HNS_PingMarkers", function()
 		local pos = c and c:WorldSpaceCenter() or p.pos
 		local sp = (pos + Vector(0, 0, 30)):ToScreen()
 		if not sp.visible then continue end
-		local r = TU(9) + math.abs(math.sin(e * 5)) * TU(3)
-		draw.NoTexture()
-		surface.SetDrawColor(230, 30, 30, 230 * k)
-		surface.DrawPoly({ { x = sp.x, y = sp.y - r }, { x = sp.x + r, y = sp.y }, { x = sp.x, y = sp.y + r }, { x = sp.x - r, y = sp.y } })
-		surface.SetDrawColor(255, 255, 255, 180 * k)
-		local r2 = r + TU(5)
-		surface.DrawLine(sp.x, sp.y - r2, sp.x + r2, sp.y)
-		surface.DrawLine(sp.x + r2, sp.y, sp.x, sp.y + r2)
-		surface.DrawLine(sp.x, sp.y + r2, sp.x - r2, sp.y)
-		surface.DrawLine(sp.x - r2, sp.y, sp.x, sp.y - r2)
+		-- a red dot breathing under a ring of light
+		local beat = math.abs(math.sin(e * 5))
+		local r2 = TU(14)
+		K.Glow(sp.x, sp.y, TU(26 + 8 * beat), TU(26 + 8 * beat), 235, 40, 34, (120 + 80 * beat) * k)
+		K.Disc(sp.x, sp.y, TU(7 + 2 * beat), 20, 4, 4, 220 * k)
+		K.Disc(sp.x, sp.y, TU(5 + 2 * beat), 240, 60, 52, 255 * k)
 		local dist = math.Round(eye:Distance(pos) * 0.0254)
 		draw.SimpleText(dist .. " m", "HNS_Cap", sp.x + 1, sp.y + r2 + TU(4) + 1, Color(0, 0, 0, 200 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 		draw.SimpleText(dist .. " m", "HNS_Cap", sp.x, sp.y + r2 + TU(4), Color(240, 240, 240, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
@@ -813,42 +605,29 @@ end)
 local function DrawIntro()
 	local e, hold = IntroTime()
 	if not e then return end
-	local w, h = ScrW(), ScrH()
-
-	-- black, opening letterbox
-	local open = math.Clamp((e - 0.4) / 1.2, 0, 1)
-	local fadeOut = math.Clamp((INTRO_LEN + hold - e) / 1, 0, 1)
-	if IsSeeker() then fadeOut = 1 end -- the waiting screen takes over
-	local textOut = IsSeeker() and 1 or math.Clamp((INTRO_LEN - e) / 1, 0, 1)
-	surface.SetDrawColor(0, 0, 0, 255 * fadeOut)
-	surface.DrawRect(0, 0, w, h)
-	local bar = h * 0.5 * (1 - open * 0.62 * (hold > 0 and textOut or 1))
-	surface.SetDrawColor(6, 6, 7, 255 * fadeOut)
-	surface.DrawRect(0, 0, w, bar)
-	surface.DrawRect(0, h - bar, w, bar)
-	surface.SetDrawColor(150, 20, 20, 200 * open * math.min(fadeOut, textOut))
-	surface.DrawRect(0, bar, w, 1)
-	surface.DrawRect(0, h - bar - 1, w, 1)
-
-	-- title tightens in
-	local ta = math.Clamp((e - 0.8) / 1, 0, 1) * textOut
-	local spacing = Lerp(math.ease.OutCubic(math.Clamp((e - 0.8) / 2.2, 0, 1)), TU(60), TU(10))
-	Spaced("HIDE AND SEEK", "HNS_Title", w / 2, h * 0.42, Color(235, 235, 235, 255 * ta), spacing)
-
-	local ra = math.Clamp((e - 2.2) / 0.8, 0, 1) * textOut
-	local line, sub, col
+	local name, goal, col
 	if role == ROLE_LEAD then
-		line, sub, col = "You are the Lead Seeker", "Kill them all.", Color(200, 35, 35)
+		name, goal, col = "Lead Seeker", "Kill them all.", Color(176, 26, 22)
 	elseif role == ROLE_SEEKER then
-		line, sub, col = "You are a Seeker", "Find every one of them.", Color(190, 40, 40)
+		name, goal, col = "Seeker", "Find every one of them.", Color(176, 26, 22)
 	else
-		line, sub, col = "Hide", "The seekers arrive in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(40, 110, 220)
+		name, goal, col = "Hider", "The seekers arrive in " .. hideTime .. " seconds. Barricade, heal, survive.", Color(48, 98, 176)
 	end
-	draw.SimpleText(line, "HNS_Big", w / 2, h * 0.55, Color(col.r, col.g, col.b, 255 * ra), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	local sa = math.Clamp((e - 3) / 0.8, 0, 1) * textOut
-	draw.SimpleText(sub, "HNS_Small", w / 2, h * 0.61, Color(180, 180, 180, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	hg.Kit.Intro(e, {
+		len = INTRO_LEN,
+		title = "Hide and Seek",
+		role = name,
+		col = col,
+		goal = goal,
+		-- seekers go on to pick a weapon, hiders wait in the dark for the camera
+		-- intro; without either the black tears open
+		keep = IsSeeker() or hold > 0,
+	})
+	if e > INTRO_LEN and hold > 0 then
+		surface.SetDrawColor(0, 0, 0, 255 * math.Clamp((INTRO_LEN + hold - e) / 1, 0, 1))
+		surface.DrawRect(0, 0, ScrW(), ScrH())
+	end
 end
-
 -- after every HUDPaint hook, so its black covers the whole HUD (the spectator
 -- names used to be drawn over it)
 hook.Remove("HUDPaint", "HNS_Intro")
@@ -871,11 +650,12 @@ hook.Add("HUDPaint", "HNS_HiderHUD", function()
 	local t = ReleaseAt()
 	if t > 0 and CurTime() < t then
 		local left = t - CurTime()
-		draw.SimpleText("THE SEEKERS COME IN", "HNS_Cap", w / 2, TU(40), Color(160, 160, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "HNS_Big", w / 2, TU(78), left < 10 and Color(220, 60, 60) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		hg.Kit.Glow(w / 2, TU(62), TU(230), TU(80), 0, 0, 0, 170)
+		hg.Kit.Text("The seekers come in", "HNS_Small", w / 2, TU(38), Color(190, 186, 178), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		hg.Kit.Text(string.FormattedTime(left, "%01i:%02i"), "HNS_Big", w / 2, TU(78), left < 10 and Color(220, 60, 60) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	elseif CurTime() - releasedAt < 5 then
 		local a = math.Clamp(5 - (CurTime() - releasedAt), 0, 1)
-		draw.SimpleText("They are here..", "HNS_Big", w / 2, TU(150), Color(220, 50, 50, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		hg.Kit.Text("They are here", "HNS_Big", w / 2, TU(150), Color(220, 50, 50, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end)
 
@@ -899,33 +679,28 @@ hook.Add("HUDPaint", "HNS_Timers", function()
 	end
 	lastNextPing = np
 
-	local bw, bh, gap = TU(230), TU(62), TU(12)
-	local y = TU(26)
-	local function Block(x, label, secs, col, pulse)
-		surface.SetDrawColor(8, 8, 10, 215)
-		surface.DrawRect(x, y, bw, bh)
-		surface.SetDrawColor(255, 255, 255, 35 + 60 * pulse)
-		surface.DrawOutlinedRect(x, y, bw, bh, 1)
-		surface.SetDrawColor(col.r, col.g, col.b, 255)
-		surface.DrawRect(x, y, TU(3), bh)
-		draw.SimpleText(label, "HNS_Cap", x + TU(16), y + TU(10), Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(secs and string.FormattedTime(secs, "%01i:%02i") or "--:--", "HNS_Med", x + TU(16), y + bh - TU(8), Color(col.r + (255 - col.r) * pulse, col.g, col.b), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-	end
-
+	-- two clocks side by side at the top, on nothing but a little shadow
+	local K = hg.Kit
+	local bw, bh, gap = TU(190), TU(62), TU(30)
+	local y = TU(18)
 	local x1 = w / 2 - bw - gap / 2
 	local x2 = w / 2 + gap / 2
+	K.Glow(w / 2, y + bh / 2, bw * 1.7, bh * 1.35, 0, 0, 0, 165)
+	local function Clock(x, label, secs, col, pulse)
+		local cx = x + bw / 2
+		K.Text(label, "HNS_Cap", cx, y + TU(10), Color(184, 180, 172), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		K.Text(secs and string.FormattedTime(secs, "%01i:%02i") or "--:--", "HNS_Med", cx, y + TU(38), Color(col.r + (255 - col.r) * pulse, col.g, col.b), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
 	local endPulse = winLeft <= 60 and math.abs(math.sin(now * 2)) * 0.5 or 0
-	Block(x1, "HIDERS WIN IN", winLeft, winLeft <= 60 and Color(60, 130, 235) or Color(225, 225, 225), endPulse)
+	Clock(x1, "Hiders win in", winLeft, winLeft <= 60 and Color(92, 148, 240) or Color(234, 230, 222), endPulse)
 	local soon = pingLeft and pingLeft <= 5
-	Block(x2, "NEXT PING", pingLeft, soon and Color(235, 50, 50) or Color(200, 60, 60), soon and math.abs(math.sin(now * 6)) * 0.6 or 0)
+	Clock(x2, "Next reveal", pingLeft, soon and Color(238, 66, 58) or Color(214, 92, 84), soon and math.abs(math.sin(now * 6)) * 0.6 or 0)
 
-	-- a thin bar under the ping block: the wait running down
+	-- the wait running down, as a painted line under it
 	if pingLeft then
 		local k = math.Clamp(pingLeft / (MODE.HNS_PING_EVERY or 45), 0, 1)
-		surface.SetDrawColor(200, 40, 40, 220)
-		surface.DrawRect(x2 + TU(3), y + bh - 2, (bw - TU(3)) * k, 2)
+		K.Stroke(x2 + TU(20), y + bh - TU(6), bw - TU(40), TU(8), k, 200, 48, 42, 230)
 	end
-
 	if pingCut then
 		local e = RealTime() - pingCut.at
 		if e > 1.8 then pingCut = nil else
@@ -982,24 +757,6 @@ local function Lit(text, font, x, y, col, ax, ay)
 	draw.SimpleText(text, font, x, y, col, ax, ay)
 end
 
--- a key: a dark cap with a lighter lip, pushed down on the beat when ready
-local function KeyCap(label, x, y, h, a, push)
-	surface.SetFont("HNS_Key")
-	local w = math.max(h, surface.GetTextSize(label) + TU(20))
-	local lip = TU(4)
-	local dy = lip * 0.75 * push
-	surface.SetDrawColor(90, 14, 14, 255 * a)
-	surface.DrawRect(x, y + lip, w, h)
-	surface.SetDrawColor(16, 14, 15, 255 * a)
-	surface.DrawRect(x, y + dy, w, h)
-	surface.SetDrawColor(235, 60, 60, (150 + 105 * push) * a)
-	surface.DrawOutlinedRect(x, y + dy, w, h, 1)
-	surface.SetDrawColor(255, 255, 255, 26 * a)
-	surface.DrawRect(x + 1, y + dy + 1, w - 2, 1)
-	draw.SimpleText(label, "HNS_Key", x + w / 2, y + dy + h / 2, Color(245, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	return w
-end
-
 hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 	local lp = LocalPlayer()
 	local victim, state = ExecState(lp)
@@ -1008,7 +765,7 @@ hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 	if victim then
 		if exec.state ~= state or exec.k <= 0.02 then
 			exec.state = state
-			exec.sc = Scr(EXEC_TEXT[state], 0)
+			exec.sc = EXEC_TEXT[state]
 			exec.at = RealTime()
 		end
 		local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim) or victim
@@ -1026,54 +783,25 @@ hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 	local a = Smooth(exec.k)
 	local r = Smooth(exec.ready)
 	local now = RealTime()
-	local text = ScrText(exec.sc)
+	local text = exec.sc
 	local cx = math.Clamp(exec.x, TU(260), ScrW() - TU(260))
 	local cy = math.Clamp(exec.y + TU(64), TU(120), ScrH() - TU(140)) + (1 - a) * TU(12)
 
 	if exec.state ~= EXEC_READY then
-		-- not yet: one quiet line between two short rules
-		surface.SetFont("HNS_ExecHint")
-		local tw = surface.GetTextSize(text)
-		Lit(text, "HNS_ExecHint", cx, cy, Color(205, 200, 200, 235 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		surface.SetDrawColor(200, 45, 45, 200 * a)
-		local rl = TU(26) * a
-		surface.DrawRect(cx - tw / 2 - TU(14) - rl, cy, rl, 1)
-		surface.DrawRect(cx + tw / 2 + TU(14), cy, rl, 1)
+		-- not yet: one quiet line
+		Lit(text, "HNS_ExecHint", cx, cy, Color(214, 208, 200, 235 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		return
 	end
 
-	-- ready: a band of shadow that fades out to both sides, red hairlines, the
-	-- word and its keys
+	-- ready: the word on a stroke of red that swells a little, its keys below
+	local K = hg.Kit
 	local beat = 0.5 + 0.5 * math.sin((now - (exec.at or now)) * 5)
-	local bw, bh = TU(430) * (0.6 + 0.4 * r), TU(112)
-	local x0, y0 = cx - bw / 2, cy - bh / 2
-	surface.SetMaterial(gradSide)
-	surface.SetDrawColor(0, 0, 0, 215 * a)
-	surface.DrawTexturedRectUV(x0, y0, bw / 2, bh, 1, 0, 0, 1)
-	surface.DrawTexturedRect(cx, y0, bw / 2, bh)
-	surface.SetDrawColor(150, 12, 12, (40 + 35 * beat) * r * a)
-	surface.DrawTexturedRectUV(x0, y0, bw / 2, bh, 1, 0, 0, 1)
-	surface.DrawTexturedRect(cx, y0, bw / 2, bh)
-	surface.SetDrawColor(235, 50, 50, 255 * a)
-	for _, ly in ipairs({ y0, y0 + bh - 1 }) do
-		surface.DrawTexturedRectUV(x0, ly, bw / 2, 1, 1, 0, 0, 1)
-		surface.DrawTexturedRect(cx, ly, bw / 2, 1)
-	end
-	draw.NoTexture()
-
-	Lit(text, "HNS_Exec", cx, y0 + TU(35), Color(250, 235 - 45 * beat, 235 - 45 * beat, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-	-- [ALT] + [E], centred
-	surface.SetFont("HNS_Key")
-	local kh = TU(30)
-	local w1 = math.max(kh, surface.GetTextSize("ALT") + TU(20))
-	local w2 = math.max(kh, surface.GetTextSize("E") + TU(20))
-	local plus = TU(28)
-	local kx, ky = cx - (w1 + plus + w2) / 2, y0 + TU(67)
-	local push = math.Clamp((beat - 0.7) / 0.3, 0, 1)
-	KeyCap("ALT", kx, ky, kh, a, lp:KeyDown(IN_WALK) and 1 or push)
-	draw.SimpleText("+", "HNS_Key", kx + w1 + plus / 2, ky + kh / 2, Color(200, 190, 190, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	KeyCap("E", kx + w1 + plus, ky, kh, a, push)
+	local tw = K.TextW(text, "HNS_Exec")
+	K.Glow(cx, cy, tw * 1.1, TU(80), 0, 0, 0, 170 * a)
+	local sw, sh = tw * 1.3 + TU(60), TU(58 + 4 * beat)
+	K.Stroke(cx - sw / 2 + TU(6), cy - TU(18) - sh / 2, sw, sh, r, 150 + 40 * beat, 22, 18, 255 * a)
+	Lit(text, "HNS_Exec", cx, cy - TU(18), Color(246, 240, 232, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	Lit("Alt + E", "HNS_ExecHint", cx, cy + TU(30), Color(230, 224, 216, (170 + 85 * beat) * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end)
 -- ============================================================================
 -- Round end: the red "THE SEEKERS WIN" (or blue hiders) banner. It holds,
@@ -1091,15 +819,15 @@ hg.HNSResult = hg.HNSResult or {}
 
 local function BannerText(winner, reason)
 	if winner == 1 then
-		return Color(40, 110, 220), "THE HIDERS SURVIVED", reason == "wiped" and "Every seeker is dead." or "The seekers ran out of time."
+		return Color(40, 110, 220), "The hiders survived", reason == "wiped" and "Every seeker is dead." or "The seekers ran out of time."
 	elseif winner == 0 then
-		return Color(200, 35, 35), "THE SEEKERS WIN", "Every hider was found."
+		return Color(200, 35, 35), "The seekers win", "Every hider was found."
 	end
-	return Color(150, 150, 150), "NOBODY MADE IT", "There is no one left."
+	return Color(150, 150, 150), "Nobody made it", "There is no one left."
 end
 
 -- the title at (cx, cy), scaled; shared with the round-end screen so the two line up
-function hg.HNSDrawTitle(cx, cy, scale, alpha, winner, spacing)
+function hg.HNSDrawTitle(cx, cy, scale, alpha, winner, sweep)
 	local res = hg.HNSResult or {}
 	local col, title = BannerText(winner or res.winner, res.reason)
 	local m = Matrix()
@@ -1109,7 +837,11 @@ function hg.HNSDrawTitle(cx, cy, scale, alpha, winner, spacing)
 	render.PushFilterMin(TEXFILTER.ANISOTROPIC)
 	render.PushFilterMag(TEXFILTER.ANISOTROPIC)
 	cam.PushModelMatrix(m, true)
-		Spaced(title, "HNS_Title", 0, 0, Color(col.r, col.g, col.b, 255 * alpha), spacing or TU(8))
+		-- the winners' colour is brushed on, the words lie on top
+		local K = hg.Kit
+		local tw = K.TextW(title, "HNS_Title")
+		K.Stroke(-tw / 2 - TU(50), -TU(66), tw * 1.16 + TU(120), TU(132), sweep or 1, col.r * 0.78, col.g * 0.78, col.b * 0.78, 255 * alpha)
+		K.Text(title, "HNS_Title", 0, 0, Color(244, 240, 232, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 0.5)
 	cam.PopModelMatrix()
 	render.PopFilterMag()
 	render.PopFilterMin()
@@ -1163,6 +895,7 @@ net.Receive("hns_end", function()
 	CloseWait()
 	roundOver = true
 	pursuit, ping = false, nil
+	popups = {} -- nothing left hanging over the banner
 
 	local reason
 	if winner == 1 then
@@ -1244,19 +977,19 @@ hook.Add("DrawOverlay", "HNS_EndBanner", function()
 	local cy = Lerp(mk, h / 2, h / 2)
 	surface.SetDrawColor(0, 0, 0, Lerp(mk, 225, 255) * a)
 	surface.DrawRect(0, cy - bh / 2, w, bh)
-	surface.SetDrawColor(col.r, col.g, col.b, 230 * a * (1 - mk))
-	surface.DrawRect(0, cy - bh / 2, w, 2)
-	surface.DrawRect(0, cy + bh / 2 - 2, w, 2)
+	-- its torn edges, off the screen by the time it has grown
+	local te = TU(30)
+	hg.Kit.Sheet(0, cy - bh / 2 - te, w, te, 0, 0, 0, Lerp(mk, 225, 255) * a, 4, false, te)
+	hg.Kit.Sheet(0, cy + bh / 2, w, te, 0, 0, 0, Lerp(mk, 225, 255) * a, 9, true, te)
 
 	local tx, ty, ts = w / 2, Lerp(mk, h * 0.47, TitleY()), Lerp(mk, 1, TITLE_SCALE)
-	local spacing = Lerp(math.ease.OutCubic(math.Clamp((e - 0.2) / 1.6, 0, 1)), TU(40), TU(8))
-	hg.HNSDrawTitle(tx, ty, ts, a, banner.winner, spacing)
+	hg.HNSDrawTitle(tx, ty, ts, a, banner.winner, hg.Kit.Out((e - 0.25) / 0.6))
 
 	local sa = a * (1 - math.Clamp(mk * 2.5, 0, 1))
-	draw.SimpleText(sub, "HNS_Small", w / 2, h * 0.545, Color(200, 200, 200, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText(sub, "HNS_Small", w / 2, h * 0.56, Color(206, 202, 194, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	if banner.mine ~= nil then
-		local you = banner.mine and "YOUR TEAM WON" or "YOUR TEAM LOST"
-		draw.SimpleText(you, "HNS_Cap", w / 2, h * 0.585, banner.mine and Color(230, 230, 230, 255 * sa) or Color(140, 140, 140, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		local you = banner.mine and "Your team won" or "Your team lost"
+		draw.SimpleText(you, "HNS_Small", w / 2, h * 0.588, banner.mine and Color(230, 230, 230, 255 * sa) or Color(140, 140, 140, 255 * sa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end)
 

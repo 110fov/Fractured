@@ -7,7 +7,10 @@ net.Receive("organism_send", function()
 	local moreinfopls = net.ReadBool()
 	local add = net.ReadBool()
 	local ply = org.owner
-	
+
+	-- the body can be gone (or not known here yet) by the time this arrives
+	if not IsValid(ply) then return end
+
 	if ply:IsNPC() then
 		hg.organism_ents[ply] = true
 	end
@@ -116,6 +119,9 @@ local list = {
 	{"analgesia",0,true},
 	{"naloxone",0,true},
 	{"shock", 10, true},
+	{"shockScore", 10, true},
+	{"shockStage", 4, true},
+	{"painUnconscious", true, true},
 	{"hurt", 1, true}, 
 	{"tranquilizer", 1, true}, 
 	"wantToVomit",
@@ -132,6 +138,12 @@ local list = {
 	{{"stamina.sub", "stamina", "sub"}, 1, true}, 
 	0, 
 	{"brain", 1, true},
+	{"brainFrontal", 1, true},
+	{"brainParietal", 1, true},
+	{"brainTemporal", 1, true},
+	{"brainOccipital", 1, true},
+	{"brainHemorrhage", 1, true},
+	{"brainBleedRate", 0.008, true},
 	{"consciousness", 1, false},
 	{"skull", 1, true}, 
 	{"disorientation",1,true},
@@ -144,6 +156,16 @@ local list = {
 	0, 
 	{"heart", 1, true}, 
 	{"heartstop", true, true}, 
+	{"fibrillation", true, true},
+	{"arrhythmia", 1, true},
+	{"bloodPressure", 90},
+	{"systolic", 120},
+	{"diastolic", 80},
+	{"cardiacOutput", 1},
+	{"myocardialOxygen", 1},
+	{"heartStrain", 1, true},
+	{"hypertension", 1, true},
+	{"hypotension", 1, true},
 	{"pulse", 70}, 
 	{"heartbeat", 70}, false, 
 	{"stomach", 1, true}, 
@@ -154,6 +176,8 @@ local list = {
 	0, 
 	{"lungsL", 1, true}, 
 	{"lungsR", 1, true}, 
+	{"eyeL", 1, true},
+	{"eyeR", 1, true},
 	{{"lungsL.penetrated", "lungsL", 2}, 1,true},
 	{{"lungsR.penetrated", "lungsR", 2}, 1,true},
 	{"trachea", 1, true}, 
@@ -647,7 +671,7 @@ hook.Add("HUDPaint","homigrad-wound-debug",function()
 			if not attpressed then
 				local next_ = iter + 1
 				iter = next_ > #hg.hits and 1 or next_
-				startPlayingHit(i)
+				startPlayingHit(iter)
 				attpressed = true
 			end
 		else
@@ -658,7 +682,7 @@ hook.Add("HUDPaint","homigrad-wound-debug",function()
 			if not attpressed2 then
 				local next_ = iter - 1
 				iter = next_ < 1 and #hg.hits or next_
-				startPlayingHit(i)
+				startPlayingHit(iter)
 				attpressed2 = true
 			end
 		else

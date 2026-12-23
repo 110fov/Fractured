@@ -13,7 +13,7 @@
 
 local UNLOCK_AFTER = 300
 -- LOOK_IN + HOLD is also ANIM_LEN in sv_evaluate.lua
-local LOOK_IN, HOLD, LOOK_OUT = 0.45, 6.5, 0.6
+local LOOK_IN, HOLD, LOOK_OUT = 0.6, 7.6, 1.15
 local LOOK_PITCH = 26
 local UNIT_TO_M = 0.01905
 local POLICE_NONE, POLICE_COMING, POLICE_HERE = 0, 1, 2
@@ -60,6 +60,9 @@ net.Receive("hg_evaluate_result", function()
 	local target = net.ReadBool() and net.ReadVector() or nil
 	local police = net.ReadUInt(2)
 	local policeAt = net.ReadFloat()
+	local others, down, armed = net.ReadUInt(8), net.ReadUInt(8), net.ReadUInt(8)
+	local victims = {}
+	for i = 1, net.ReadUInt(2) do victims[i] = net.ReadString() end
 
 	local lply = LocalPlayer()
 	if not IsValid(lply) then return end
@@ -74,6 +77,8 @@ net.Receive("hg_evaluate_result", function()
 		dist = target and math.Round(lply:GetPos():Distance(target) * UNIT_TO_M) or 0,
 		police = police,
 		policeAt = policeAt,
+		others = others, down = down, armed = armed,
+		victims = victims,
 		springs = {},
 		palms = {},
 		-- ragdolled or driving: just the readout, the view is left alone
@@ -131,20 +136,17 @@ end)
 -- the arms (hg.EvalHands: from hg.MainTPIKFunction in cl_tpik.lua, for every
 -- player, before the arm IK runs; hg.EvalFingers: right after it)
 ---------------------------------------------------------------------------
-local EMPTY_HANDS = { weapon_hands_sh = true, weapon_hg_coolhands = true }
-
--- how far into the move this player is: seconds, 0..1 amount
+-- how far into the move this player is: seconds, 0..1 on the way out
 local function PoseTime(ply)
 	if ply == LocalPlayer() then
 		if not ev.active or ev.lookLocked then return end
 		local t = CurTime() - ev.start
-		return t, LookAmount(t, ev.hold)
+		return t, math.Clamp((t - LOOK_IN - ev.hold) / LOOK_OUT, 0, 1)
 	end
 	local fin = ply:GetNWFloat("hgEvalEnd", 0)
 	if fin <= 0 or CurTime() > fin + LOOK_OUT then return end
 	local start = ply:GetNWFloat("hgEvalStart", 0)
-	local t = CurTime() - start
-	return t, LookAmount(t, math.max(fin - start - LOOK_IN, 0))
+	return CurTime() - start, math.Clamp((CurTime() - fin) / LOOK_OUT, 0, 1)
 end
 
 local function BoneMat(e, name)
@@ -152,26 +154,19 @@ local function BoneMat(e, name)
 	return b and e:GetBoneMatrix(b), b
 end
 
--- The hand bone points along the fingers and the palm faces its Right(). Gives
--- the wrist position and angle for a palm at `palm`, seen from `eye`.
--- turn: degrees the hand is still rolled in from palm-up (0 = palm at the eye)
-local function PalmPose(palm, eye, fingers, turn)
-	local n = eye - palm
-	n:Normalize()
-	local f = fingers - n * n:Dot(fingers)
-	f:Normalize()
-	local ang = f:AngleEx(n:Cross(f))
-	ang:RotateAroundAxis(f, turn)
-	return palm - f * 3.6 - ang:Right() * 0.9, ang
-end
-
-local angNone = Angle(0, 0, 0)
+-- the move: hands come up one after the other, palms turned to the face; each is
+-- looked over; both are turned to see the backs; they're rubbed together as if
+-- something would come off; looked at once more. Then they close into fists,
+-- sink and are let go.
+local BACKS_AT, BACKS_FOR = 2.6, 1.7
+local RUB_AT, RUB_FOR = 5.0, 1.6
 
 function hg.EvalHands(ply, ent, wpn)
 	ply.hgEvalPose = nil
-	if ent ~= ply or not IsValid(wpn) or ply:InVehicle() then return end
-	local t, a = PoseTime(ply)
-	if not t or a <= 0.02 then return end
+	local H = hg.FracHands
+	if not H or ent ~= ply or not IsValid(wpn) or ply:InVehicle() then return end
+	local t, out = PoseTime(ply)
+	if not t or out >= 1 or t <= 0 then return end
 
 	-- hands that are busy with something else stay with it
 	local busy
@@ -180,94 +175,94 @@ function hg.EvalHands(ply, ent, wpn)
 	elseif ply:GetNetVar("headcrab") then busy = "headcrab"
 	elseif IsValid(ply:GetNWEntity("carryent")) or IsValid(ply:GetNetVar("carryent2")) then busy = "carrying something"
 	elseif IsValid(ply:GetNWEntity("FracLootEnt")) then busy = "looting"
+	elseif ply:GetNWBool("ZC_NeckStagger", false) then busy = "holding their throat"
+	elseif ply:GetNWBool("ZC_AA_Hold", false) then busy = "holding a wrist"
 	elseif ply.Ability_NeckBreak and IsValid(ply.Ability_NeckBreak.Victim) then busy = "breaking a neck"
 	elseif wpn.GetIsChoking and wpn:GetIsChoking() then busy = "choking someone" end
 	if busy then Note(ply, "skipped, " .. busy) return end
 
 	local head = BoneMat(ply, "ValveBiped.Bip01_Head1")
-	if not head then Note(ply, "skipped, the model has no head bone") return end
+	local fr = H.Frame(ply)
+	if not head or not fr then Note(ply, "skipped, the model is missing bones") return end
 
-	local yaw = Angle(0, ply:EyeAngles().y, 0)
-	local fwd, right, up = yaw:Forward(), yaw:Right(), yaw:Up()
+	local E = H.Ease
+	local fwd, right, up = fr.fwd, fr.right, fr.up
 	local eye = head:GetTranslation() + up * 3 + fwd * 4
+	local both = H.EMPTY[wpn:GetClass()] or false
+	local breath = math.sin(t * 1.6) * 0.25
 
-	local both = EMPTY_HANDS[wpn:GetClass()] or false
-	local turnIn = math.ease.InOutSine(math.Clamp((t - 0.25) / 0.85, 0, 1))
-	local low = 1 - a
+	-- 0..1 for each beat of the move
+	local function Beat(at, len, soft)
+		return E((t - at) / soft) * (1 - E((t - at - len) / soft))
+	end
+	local rub = both and Beat(RUB_AT, RUB_FOR, 0.5) or 0
+	local fist = E(out / 0.3)
+	local shiver = fist * (1 - E((out - 0.3) / 0.3))
 
 	for i = 1, both and 2 or 1 do
 		local left = i == 1
+		local S = left and "L" or "R"
 		local side = left and -1 or 1
 		local free = left and hg.CanUseLeftHand(ply) or not left and hg.CanUseRightHand(ply)
 		if free then
+			local lagIn, lagOut = (i - 1) * 0.16, (i - 1) * 0.07
+			local w = E((t - lagIn) / 0.75) * (1 - E((out - 0.36 - lagOut) / 0.55))
+
 			-- the palms take turns coming a little closer, each slowly tilting
-			local look = math.sin(t * 1.25 - 0.6) * -side
-			local palm = eye
-				+ fwd * (15 - math.max(look, 0) * 1.6 - low * 5)
-				+ right * side * (both and 5.2 or 3.2)
-				+ up * (-9.5 + look * 0.8 + math.sin(t * 1.1 + i) * 0.2 - low * 12)
-			-- turned over from palms-down as they come up
-			local turn = (1 - turnIn * a) * 115 + (12 * math.sin(t * 1.7 + i * 1.9) + 6) * turnIn
+			local look = math.sin((t - 0.6) * 1.35) * -side
+			local palm = fr.mid
+				+ fwd * (16.5 - math.max(look, 0) * 2 - fist * 2.5)
+				+ right * side * (both and 5.4 or 3.4)
+				+ up * (-1.2 + look * 0.9 + breath - fist * 2.5)
 			local fingers = up * 0.85 + fwd * 0.5 - right * side * 0.12
-			local pos, ang = PalmPose(palm, eye, fingers, left and turn or -turn)
-			if left then
-				hg.DragLeftHand_Ex(ply, wpn, pos, ang, angNone)
-			else
-				hg.DragRightHand_Ex(ply, wpn, pos, ang, angNone)
+
+			-- palms-down on the way up, over to see the backs, down again as they drop
+			local turnIn = E((t - 0.2 - lagIn) / 0.8)
+			local back = Beat(BACKS_AT + (i - 1) * 0.22, BACKS_FOR, 0.55)
+			local turn = (1 - turnIn) * 115 + back * 158 + fist * 62
+				+ (10 * math.sin(t * 1.7 + i * 1.9) + 6) * turnIn * (1 - fist)
+			local ang = H.PalmAngle(fingers, eye - palm)
+			ang:RotateAroundAxis(ang:Forward(), left and turn or -turn)
+			local pos = H.WristFor(palm, ang)
+
+			if rub > 0 then
+				-- palm to palm, sliding past each other
+				local along = (fwd * 0.72 + up * 0.55):GetNormalized()
+				local slide = math.sin((t - RUB_AT) * 11) * 1.7 * side
+				local rubPalm = fr.mid + fwd * 14 - up * 2.5 + right * side * 0.35 + along * slide
+				local rubAng = H.PalmAngle(along - right * side * 0.12, right * -side)
+				pos = LerpVector(rub, pos, H.WristFor(rubPalm, rubAng))
+				ang = LerpAngle(rub, ang, rubAng)
 			end
+
+			if shiver > 0 then
+				pos = pos + up * (math.sin(t * 47 + i) * 0.1 * shiver) + right * (math.sin(t * 41 + i * 2) * 0.1 * shiver)
+			end
+			pos = H.Reach(fr, S, pos, 21.5)
+			H.ElbowOut(ply, fr, S, 8 + rub * 5, 18, 1)
+			H.Place(ply, wpn, S, pos, ang, w)
+
+			-- open and slowly moving, flat while rubbing, a fist at the end
+			local o1, o2, o3 = Lerp(rub, -17, -5), Lerp(rub, -21, -7), Lerp(rub, -14, -4)
+			H.Fingers(ply, S, { Lerp(fist, o1, -64), Lerp(fist, o2, -82), Lerp(fist, o3, -46),
+				w = w, amp = 0.75 * (1 - fist) * (1 - rub), rate = 2.1, lag = 0.45 + i * 0.1 })
 		end
 	end
 
 	Note(ply, "posing " .. (both and "both hands" or "the left hand") .. " with " .. wpn:GetClass()
 		.. (hg.CanUseLeftHand(ply) and "" or " (left hand not free)"))
-	ply.hgEvalPose = { t = t, w = a * turnIn, both = both }
+	ply.hgEvalPose = { both = both }
 end
-
--- fingers 1-4, joint by joint: how far each bends when open / when closing
-local JOINT_OPEN, JOINT_CLOSED = { -9, -11, -8 }, { -34, -42, -28 }
-local JOINT_NAMES = { "", "1", "2" }
-
-local function FlexHand(ent, sideName, phase, t, w)
-	local hand = BoneMat(ent, "ValveBiped.Bip01_" .. sideName .. "_Hand")
-	if not hand then return end
-	for f = 1, 4 do
-		-- a slow wave through the fingers, little finger last
-		local c = 0.32 + 0.32 * math.sin(t * 2.1 + phase - f * 0.45)
-		local oldP, oldA = hand:GetTranslation(), hand:GetAngles()
-		local newP, newA = oldP, oldA
-		for j = 1, 3 do
-			local m, id = BoneMat(ent, "ValveBiped.Bip01_" .. sideName .. "_Finger" .. f .. JOINT_NAMES[j])
-			if not m then break end
-			local mp, ma = m:GetTranslation(), m:GetAngles()
-			local lp, la = WorldToLocal(mp, ma, oldP, oldA)
-			la.p = Lerp(w, la.p, math.Clamp(la.p, -12, 12))
-			la.r = Lerp(w, la.r, math.Clamp(la.r, -20, 20))
-			la.y = Lerp(w, la.y, Lerp(c, JOINT_OPEN[j], JOINT_CLOSED[j]))
-			oldP, oldA = mp, ma
-			newP, newA = LocalToWorld(lp, la, newP, newA)
-			m:SetTranslation(newP)
-			m:SetAngles(newA)
-			ent:SetBoneMatrix(id, m)
-		end
-	end
-end
-
+-- after the arm IK: the middle of each palm, for the lines of the readout
 function hg.EvalFingers(ply, ent)
 	local pose = ply.hgEvalPose
-	if not pose or ent ~= ply then return end
-	local isLocal = ply == LocalPlayer()
+	if not pose or ent ~= ply or ply ~= LocalPlayer() then return end
 	for i = 1, pose.both and 2 or 1 do
 		local s = i == 1 and "L" or "R"
-		if i == 1 and hg.CanUseLeftHand(ply) or i == 2 and hg.CanUseRightHand(ply) then
-			FlexHand(ent, s, i * 1.6, pose.t, pose.w)
-			if isLocal then
-				-- the middle of the palm, for the lines
-				local m = BoneMat(ent, "ValveBiped.Bip01_" .. s .. "_Hand")
-				if m then
-					local ang = m:GetAngles()
-					ev.palms[s] = { pos = m:GetTranslation() + ang:Forward() * 3.6 + ang:Right() * 0.9, at = CurTime() }
-				end
-			end
+		local m = BoneMat(ent, "ValveBiped.Bip01_" .. s .. "_Hand")
+		if m and (i == 1 and hg.CanUseLeftHand(ply) or i == 2 and hg.CanUseRightHand(ply)) then
+			local ang = m:GetAngles()
+			ev.palms[s] = { pos = m:GetTranslation() + ang:Forward() * 3.6 + ang:Right() * 0.9, at = CurTime() }
 		end
 	end
 end
@@ -315,9 +310,11 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 
 	local now, rt = CurTime(), RealTime()
 	local t = now - ev.start
-	-- on the way out everything slides back into the hands and fades
-	local out = t > LOOK_IN + ev.hold and LookAmount(t, ev.hold) or 1
-	if t > LOOK_IN + ev.hold + LOOK_OUT or out <= 0 then return end
+	-- on the way out the plates fold up one after another and are pulled into
+	-- the closing hands
+	local exit = math.Clamp((t - LOOK_IN - ev.hold) / LOOK_OUT, 0, 1)
+	if exit >= 1 then return end
+	local out = 1 - Ease((exit - 0.82) / 0.18)
 
 	local sw, sh = ScrW(), ScrH()
 	local a = LookAmount(t, ev.hold)
@@ -350,22 +347,26 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 		local tx = isLeft and (cx - gap - pw) or (cx + gap)
 		tx = math.Clamp(tx, U(20), sw - pw - U(20))
 		local ty = math.Clamp(cy + dy, U(20), sh - ph - U(20))
-		if out < 1 then tx, ty = Lerp(1 - out, tx, hx - pw / 2), Lerp(1 - out, ty, hy - ph / 2) end
+		local q = exit > 0 and math.Clamp((exit - (delay - 0.45) * 0.45) / 0.42, 0, 1) or 0
+		local pull = math.Clamp((q - 0.3) / 0.7, 0, 1) ^ 2
+		if pull > 0 then tx, ty = Lerp(pull, tx, hx - pw / 2), Lerp(pull, ty, hy - ph / 2) end
 		local sp = ev.springs
 		if not sp[key] then sp[key] = { x = hx - pw / 2, y = hy - ph / 2, vx = 0, vy = 0 } end
-		local x, y = ui.Spring(sp, key, tx, ty, 1.6)
+		local x, y = ui.Spring(sp, key, tx, ty, q > 0 and 5 or 1.6)
 		x = math.floor(x + math.cos(rt * 0.9 + delay * 7) * U(2))
 		y = math.floor(y + math.sin(rt * 1.2 + delay * 9) * U(3))
 
-		local p = Ease(pt / 0.7)
-		local alpha = 255 * p * out
+		if q >= 1 then return end
+		local p = Ease(pt / 0.7) * (1 - math.Clamp(q / 0.45, 0, 1) * 0.92)
+		local alpha = 255 * Ease(pt / 0.7) * out * (1 - pull)
 		ui.Line(hx, hy, isLeft and x + pw or x, y + ph / 2, Ease(pt / 0.6), alpha, delay)
-		return x, y, p, alpha * math.Clamp((p - 0.5) / 0.5, 0, 1), pt
+		return x, y, p, alpha * math.Clamp((p - 0.5) / 0.5, 0, 1), pt, 1 - pull
 	end
 
-	local function Body(x, y, p, isLeft)
-		local h = ph * (0.3 + 0.7 * p)
-		ui.Box(x, y + (ph - h) / 2, pw, h, 235 * p * out, isLeft)
+	local function Body(x, y, p, isLeft, vis)
+		-- folding up: flat first, then narrow
+		local h = math.max(ph * (exit > 0 and p or 0.3 + 0.7 * p), U(2))
+		ui.Box(x, y + (ph - h) / 2, pw, h, 235 * (exit > 0 and vis or p) * out, isLeft)
 	end
 	local function Head(x, y, s, ta)
 		draw.SimpleText(Upper(T(s)), "FracIns_Tag", x + U(16), y + U(12), Color(140, 140, 140, ta), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
@@ -398,10 +399,10 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 	end
 
 	-- closest player
-	local pt
-	x, y, p, ta, pt = Plate("closest", true, -U(330), 0.6)
+	local pt, vis
+	x, y, p, ta, pt, vis = Plate("closest", true, -U(330), 0.6)
 	if x then
-		Body(x, y, p, true)
+		Body(x, y, p, true, vis)
 		Head(x, y, "Closest player", ta)
 		if ev.target then
 			local count = Ease((pt - 0.2) / 1.1)
@@ -418,11 +419,22 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 	end
 
 	-- kills
-	x, y, p, ta, pt = Plate("kills", true, -U(110), 0.75)
+	x, y, p, ta, pt, vis = Plate("kills", true, -U(110), 0.75)
 	if x then
-		Body(x, y, p, true)
+		Body(x, y, p, true, vis)
 		Head(x, y, "Kills this round", ta)
 		Big(x, y, tostring(math.Round(ev.kills * Ease((pt - 0.2) / 0.9))), ta)
+		-- who, latest first
+		if ev.victims[1] then
+			surface.SetFont("FracIns_Small")
+			local ny = y + U(16)
+			for i, name in ipairs(ev.victims) do
+				local k = math.Clamp((pt - 0.5 - i * 0.12) / 0.3, 0, 1)
+				local label = utf8.len(name) and utf8.len(name) > 18 and utf8.sub(name, 1, 17) .. "..." or name
+				draw.SimpleText(label, "FracIns_Small", x + pw - U(16) + U(14) * (1 - k), ny, Color(200, 200, 200, ta * k * (1.1 - i * 0.25)), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+				ny = ny + U(18)
+			end
+		end
 		-- a tally mark for each
 		for i = 1, math.min(ev.kills, 20) do
 			local k = math.Clamp((pt - 0.4 - i * 0.07) / 0.2, 0, 1)
@@ -432,9 +444,9 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 	end
 
 	-- police: counts down live
-	x, y, p, ta, pt = Plate("police", false, -U(110), 0.9)
+	x, y, p, ta, pt, vis = Plate("police", false, -U(110), 0.9)
 	if x then
-		Body(x, y, p, false)
+		Body(x, y, p, false, vis)
 		local remain = ev.policeAt - now
 		if ev.police == POLICE_COMING and remain > 0 then
 			local pulse = remain < 30 and 0.6 + 0.4 * math.abs(math.sin(rt * 5)) or 1
@@ -450,6 +462,44 @@ hook.Add("HUDPaint", "hg_evaluate_card", function()
 			Head(x, y, "Police", ta)
 			Big(x, y, T(ev.police == POLICE_HERE and "Already here"
 				or ev.police == POLICE_COMING and "Any moment" or "Not coming"), ta)
+		end
+	end
+
+	-- everybody else
+	x, y, p, ta, pt, vis = Plate("left", false, U(110), 1.05)
+	if x then
+		Body(x, y, p, false, vis)
+		Head(x, y, "Still alive", ta)
+		Big(x, y, tostring(math.Round(ev.others * Ease((pt - 0.2) / 0.9))), ta)
+		local parts = {}
+		if ev.down > 0 then parts[#parts + 1] = ev.down .. " " .. T("unconscious") end
+		if ev.armed > 0 then parts[#parts + 1] = ev.armed .. " " .. T("with a gun") end
+		Small(x, y, #parts > 0 and table.concat(parts, ", ") or T("none of them armed"), ta, pt)
+	end
+
+	-- your own body
+	x, y, p, ta, pt, vis = Plate("body", true, U(110), 1.05)
+	if x then
+		Body(x, y, p, true, vis)
+		Head(x, y, "Your body", ta)
+		local org = lply.organism or {}
+		local blood = math.Clamp((tonumber(org.blood) or 5000) / 5000, 0, 1)
+		local bleeding = (tonumber(org.bleed) or 0) > 0.05
+		local pulse = math.Round(tonumber(org.pulse) or 70)
+		Big(x, y, T(bleeding and "Bleeding" or blood < 0.7 and "Weak" or blood < 0.92 and "Hurt" or "Unhurt"), ta)
+		Small(x, y, T("Blood") .. " " .. math.Round(blood * 100) .. "%   " .. T("Pulse") .. " " .. pulse, ta, pt)
+		-- a pulse line running at your own rate
+		local bx, bw, by = x + pw - U(100), U(84), y + U(48)
+		surface.SetDrawColor(235, 235, 235, ta * 0.8)
+		local px, py
+		for i = 0, 28 do
+			local f = i / 28
+			local ph2 = (f * 1.6 + rt * math.max(pulse, 10) / 60) % 1
+			local v = ph2 < 0.08 and ph2 / 0.08 or ph2 < 0.2 and 1 - (ph2 - 0.08) / 0.12 * 1.5 or ph2 < 0.28 and -0.5 + (ph2 - 0.2) / 0.08 * 0.5 or 0
+			if pulse < 3 then v = 0 end
+			local nx, ny = bx + bw * f, by - v * U(16)
+			if px then surface.DrawLine(px, py, nx, ny) end
+			px, py = nx, ny
 		end
 	end
 

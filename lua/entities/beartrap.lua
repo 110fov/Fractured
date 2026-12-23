@@ -192,7 +192,7 @@ if SERVER then
 		end
 
 		playSeq(self, { "snap", "Snap", "close" }, { "closedidle", "ClosedIdle" })
-		self:EmitSound("physics/metal/metal_solid_impact_hard2.wav", 80, 95)
+		self:EmitSound("physics/metal/metal_solid_impact_hard4.wav", 80, 95)
 		self:EmitSound("physics/flesh/flesh_impact_bullet1.wav", 75, 90)
 
 		local dmg = DamageInfo()

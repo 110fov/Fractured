@@ -201,22 +201,6 @@ if CLIENT then
 				local r,g,b,a = LerpColor(i / #poses_right,color,color2)
 				surface.SetDrawColor(r,g,b,a)
 				hg.drawPart(segments[i],r,g,b,a)
-				if poses_right[i] then
-					local poly = {
-						{ x = i+1, y = i },
-						{ x = i, y = i+1 },
-						{ x = i+2, y = i+2 }
-					}
-					local poly2 = {
-						{ x = i+1, y = i },
-						{ x = i, y = i+1 },
-						{ x = i+2, y = i+2 }
-					}
-				
-					surface.DrawPoly( poly )
-					surface.DrawPoly( poly2 )
-				end
-				
 				draw.NoTexture()
 				surface.SetDrawColor(r,g,b,a)
 				draw.Circle(segments[i][1][1],segments[i][1][2],segments[i][2],16)

@@ -289,6 +289,8 @@ local function moveItemsTo(main, from)
 	end
 end
 
+hg.MoveBodyItems = moveItemsTo
+
 hook.Add("PlayerDisconnected", "hg_RemovalGibs", function(ply)
 	local death = ply:GetNWEntity("RagdollDeath", NULL)
 	local rag, fromFake

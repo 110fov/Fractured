@@ -35,6 +35,7 @@ MODE.LootTable = {
 		{5,"weapon_bloodbag"},
 		{4,"weapon_walkie_talkie"},
 		{3,"hg_flashlight"},
+		{3,"hg_melee_belt"},
 		{3,"weapon_bigbandage_sh"},
 		{2,"weapon_medkit_sh"},
 
@@ -143,6 +144,7 @@ MODE.LootTableStandard = {
 		{6,"weapon_painkillers"},
 		{5,"weapon_bloodbag"},
 		{4,"hg_flashlight"},
+		{4,"hg_melee_belt"},
 		{1,"weapon_matches"},--for dumbasses
 	}},
 	{35, {
@@ -328,11 +330,11 @@ MODE.Types.standard = {
 		local glock = ply:Give("weapon_glock17")
 		ply:GiveAmmo(glock:GetMaxClip1() * 3,glock:GetPrimaryAmmoType(),true)
 		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,gun,"holo16")
+			hg.AddAttachmentForce(ply,glock,"holo16")
 		end
 
 		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,gun,"laser3")
+			hg.AddAttachmentForce(ply,glock,"laser3")
 		end
 
 		ply:Give("weapon_medkit_sh")
@@ -488,11 +490,11 @@ MODE.Types.wildwest = {
 		local glock = ply:Give("weapon_glock17")
 		ply:GiveAmmo(glock:GetMaxClip1() * 3,glock:GetPrimaryAmmoType(),true)
 		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,gun,"holo16")
+			hg.AddAttachmentForce(ply,glock,"holo16")
 		end
 
 		if math.random(0,1) then
-			hg.AddAttachmentForce(ply,gun,"laser3")
+			hg.AddAttachmentForce(ply,glock,"laser3")
 		end
 
 		ply:Give("weapon_medkit_sh")

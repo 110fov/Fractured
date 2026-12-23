@@ -5,6 +5,9 @@ local MODE = MODE
 -- level in front of the group. To go into first person the pivot slides to
 -- your own eyes while the camera swings round behind you and the distance runs
 -- to zero, so its last frame is exactly the normal view: no cut anywhere.
+-- That is the hiders' one. For the seekers it comes down in front of the lead
+-- seeker, stays there facing them, and cuts to your own eyes through black:
+-- nothing turns round.
 
 local KIND_SEEKER = 1
 local LOOK = {
@@ -32,9 +35,10 @@ net.Receive("hns_cine", function()
 	local kind = net.ReadUInt(1)
 	local start, len, walk, yaw = net.ReadFloat(), net.ReadFloat(), net.ReadFloat(), net.ReadFloat()
 	local lead, focus, rows = net.ReadEntity(), net.ReadVector(), net.ReadUInt(4)
+	local camYaw, role = net.ReadFloat(), net.ReadUInt(2)
 	local K, L = MODE.HNS_CINE[kind], LOOK[kind]
 	cine = {
-		kind = kind, start = start, len = len, yaw = yaw, lead = lead, focus = focus,
+		kind = kind, start = start, len = len, yaw = camYaw, lead = lead, focus = focus, role = role,
 		fall = K.fall, flyAt = K.flyAt, L = L,
 		near = L.near + rows * 16, -- step back for a bigger group
 		pivot = focus + Vector(0, 0, L.z),
@@ -82,7 +86,10 @@ local function Path(c, t)
 	return dist, ang
 end
 
-local function FlyK(c, t) return Smoother((t - c.flyAt) / (c.len - c.flyAt)) end
+local function FlyK(c, t)
+	if c.kind == KIND_SEEKER then return 0 end -- stays in front of the lead seeker
+	return Smoother((t - c.flyAt) / (c.len - c.flyAt))
+end
 
 -- the full shot at time t: pivot, distance, angles, fov
 local function Shot(c, t, view)
@@ -172,7 +179,7 @@ hook.Add("Think", "HNS_Cine", function()
 		if not c.shown and RealTime() - c.lived > 0.8 then Stop() return end
 	end
 	-- over, died in it, never got to see it, or the round is gone
-	if t >= c.len + 0.3 or (c.lived and not lp:Alive()) or (not c.shown and RealTime() - c.got > 3) or zb.ROUND_STATE == 3 then
+	if t >= c.len + 0.6 or (c.lived and not lp:Alive()) or (not c.shown and RealTime() - c.got > 3) or zb.ROUND_STATE == 3 then
 		Stop()
 		return
 	end
@@ -236,6 +243,11 @@ end)
 -- Over the picture: up out of black, film bars that open as it reaches you
 -- ============================================================================
 
+local ROLE = { [0] = "HIDER", [1] = "SEEKER", [2] = "LEAD SEEKER" }
+local function RoleFont() surface.CreateFont("HNS_CineRole", { font = "Arial", size = math.max(U(84), 24), weight = 900, antialias = true, extended = true }) end
+RoleFont()
+hook.Add("OnScreenSizeChanged", "HNS_CineRole", RoleFont)
+
 hook.Add("DrawOverlay", "HNS_Cine", function()
 	local c = cine
 	if not c then return end
@@ -256,11 +268,28 @@ hook.Add("DrawOverlay", "HNS_Cine", function()
 		end
 	end
 
+	-- who you are this round
+	local role = ROLE[c.role or 0]
+	local a = Smooth((t - 0.7) / 0.6) * (1 - Smooth((t - c.len + 1.1) / 0.6))
+	if role and c.shown and a > 0.01 then
+		local col, y = c.L.bar, h * 0.75
+		surface.SetFont("HNS_CineRole")
+		local tw, th = surface.GetTextSize(role)
+		local lw = tw * 0.5 * Smooth((t - 0.7) / 1.1)
+		draw.SimpleText(role, "HNS_CineRole", w / 2 + U(3), y + U(3), Color(0, 0, 0, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(role, "HNS_CineRole", w / 2, y, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		surface.SetDrawColor(col.r, col.g, col.b, 230 * a)
+		surface.DrawRect(w / 2 - lw, y + th * 0.5, lw * 2, math.max(U(3), 1))
+	end
+
 	-- black until there is a picture, then lifting
 	local black = c.shown and 1 - Smooth((RealTime() - c.shown - 0.1) / 0.7) or 1
 	-- and a blink as it goes in, over the frames inside the head
 	local x = (t - (c.len - 0.09)) / 0.1
 	black = math.max(black, 0.8 * math.exp(-x * x))
+	if c.kind == KIND_SEEKER then -- the cut to your own eyes
+		black = math.max(black, t < c.len and Smooth((t - c.len + 0.4) / 0.35) or 1 - Smooth((t - c.len - 0.05) / 0.5))
+	end
 	if black > 0.01 then
 		surface.SetDrawColor(0, 0, 0, 255 * math.min(black, 1))
 		surface.DrawRect(0, 0, w, h)

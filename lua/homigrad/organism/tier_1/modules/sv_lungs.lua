@@ -4,7 +4,7 @@ hg.organism.module.lungs = {}
 local module = hg.organism.module.lungs
 module[1] = function(org)
 	org.lungsL = {
-		0, --Ðüð¥ÐüÐéð¥ÐÅð¢ð©ðÁ,ð┐ð¢ðÁð▓ð╝ð¥Ðéð░ÐÇð░ð║Ðü
+		0, --состояние,пневмотаракс
 		0
 	}
 
@@ -29,9 +29,6 @@ module[1] = function(org)
 	org.lastCOBreathe = nil
 
 	org.mannitol = 0
-	org.lowO2StartTime = nil
-	org.brainDamageActive = false
-	org.nextBrainDamage = nil
 end
 
 function hg.organism.OxygenateBlood(org)
@@ -43,22 +40,18 @@ function hg.organism.CanBreath(org)
 end
 
 local function insta_send_holdingbreath(org)
-	net.Start("organism_send") // ð¥Ðéð┐ÐÇð░ð▓ð╗ÐÅðÁð╝ Ðéð¥ð╗Ðîð║ð¥ ð┤ð©ðÀð¥ÐÇð©ðÁð¢Ðéð░Ðåð©ÐÄ (ÐçÐéð¥ð▒Ðï ð¢ðÁ ð¢ð░ð│ÐÇÐâðÂð░ÐéÐî ð¢ðÁÐé), ð© ÐüÐÇð░ðÀÐâ
+	net.Start("organism_send") // отправляем только дизориентацию (чтобы не нагружать нет), и сразу
 	
 	local tbl = {}
 	tbl.holdingbreath = org.holdingbreath
 	tbl.owner = org.owner
-
-	-- fractured: everyone sees the held breath on the face (hg_pain_face_cl.lua)
-	if IsValid(org.owner) and org.owner:IsPlayer() then
-		org.owner:SetNWBool("HG_HoldBreath", org.holdingbreath and true or false)
-	end
+	org.owner:SetNWBool("HG_HoldBreath", org.holdingbreath and true or false) -- fractured: voice / breath audio reads this
 
 	net.WriteTable(tbl)
 	net.WriteBool(true)
 	net.WriteBool(false)
 	net.WriteBool(false)
-	net.WriteBool(true) // ð▓ð¥Ðé ÐìÐéð░ Ðêð¢ÐÅð│ð░ ð¥Ðéð▓ðÁÐçð░ðÁÐé ðÀð░ Ðéð¥ ÐçÐéð¥ð▒Ðï ð¥ð¢ð¥ ð┐ÐÇð¥ÐüÐéð¥ ð╝ðÁÐÇð┤ðÂð¢Ðâð╗ð¥ ð© ð▓ÐüÐæ
+	net.WriteBool(true) // вот эта шняга отвечает за то чтобы оно просто мерджнуло и всё
 	net.Send(org.owner)
 end
 
@@ -210,8 +203,8 @@ module[2] = function(owner, org, timeValue)
 	local success = owner:IsBerserk() or (not org.heartstop and org.alive and not (org.brain >= 0.4 and math.random(10 - (org.brain * 10)) < 4) and org.lungsfunction)
 	if success and owner:IsPlayer() and inwater then success = false end
 	if success and org.choking then org.needfake = true success = false end
-	if success and org.hgChoked then success = false end
 	if success and org.vomitInThroat then success = false end
+	if success and org.hgChoked then success = false end -- fractured: choke hold
 	org.choking = false
 	local pneumothorax = (org.lungsR[2] == 1 or org.lungsL[2] == 1) and org.needle == 0
 	
@@ -368,18 +361,44 @@ module[2] = function(owner, org, timeValue)
 	if org.skull >= 0.6 then k = 0 end
 	if org.brain >= 0.6 then k = 0 end
 
+	local frontal = org.brainFrontal or 0
+	local parietal = org.brainParietal or 0
+	local temporal = org.brainTemporal or 0
+	local occipital = org.brainOccipital or 0
+	local hemorrhage = org.brainHemorrhage or 0
+	local bleedRate = org.brainBleedRate or 0
+
+	org.disorientation = math.max(org.disorientation, frontal * 0.35 + parietal * 0.65 + temporal * 0.25)
+	org.immobilization = math.max(org.immobilization, parietal * 8)
+	org.consciousness = math.min(org.consciousness, 1 - frontal * 0.35 - temporal * 0.15)
+	if hemorrhage > 0 then
+		org.brain = min(org.brain + timeValue * hemorrhage / (hemorrhage < 0.3 and 900 or 300), 1)
+		org.disorientation = math.max(org.disorientation, hemorrhage * 0.9)
+		org.consciousness = math.min(org.consciousness, 1 - hemorrhage * 0.45)
+		org.painadd = math.max(org.painadd, hemorrhage * 25)
+	end
+
+	if hg.organism.AddSeizure and temporal > 0.2 then
+		hg.organism.AddSeizure(org, timeValue * temporal / 1200)
+	end
+
+	if bleedRate > 0 then
+		org.brainHemorrhage = min(hemorrhage + timeValue * bleedRate * 0.4, 1)
+		org.brain = min(org.brain + timeValue * bleedRate * (1 + hemorrhage), 1)
+		org.brainBleedRate = max(bleedRate - timeValue / 600000, 0)
+	end
+
+	if occipital > 0.35 then
+		org.disorientation = math.max(org.disorientation, occipital * 0.4)
+	end
+
 	if org.skull < 1 and org.skull >= 0.5 and org.bandagedskull then
 		org.skull = math.Approach(org.skull, 0, timeValue / 600)
 	end
 
-	-- A neck cut temporarily owns the knockout/stiffening decision. The carotid
-	-- organ forces brain damage to 0.62, which would otherwise knock the victim
-	-- out on the next tick before the neck-cut theatre can play.
-	if org.brain >= 0.3 and not org.hgNeckSlashActive then
-		if org.brain >= 0.5 then
-			if math.random(60) == 1 then
-				org.heartstop = true
-			end
+	if org.brain >= 0.5 then
+		if math.random(60) == 1 then
+			org.heartstop = true
 		end
 
 		if org.brain > 0.35 and !org.heartstop then
@@ -392,12 +411,10 @@ module[2] = function(owner, org, timeValue)
 	end
 
 	local death_from_braindamage = false
-	if org.brain >= 0.7 and org.alive and not org.headArteryPopped and not org.otrub then
+	if org.brain >= 0.7 and org.alive then
 		death_from_braindamage = true
 		org.alive = false
 	end
-
-	if org.skull == 1 then org.brain = min(org.brain + timeValue / 1000, 1) end
 
 	if org.isPly then
 		if org.brain > 0.1 and org.brain < 0.3 then
@@ -407,36 +424,10 @@ module[2] = function(owner, org, timeValue)
 		end
 	end
 
-	-- Fractured low-oxygen brain damage system
-	local currentTime = CurTime()
-	if o2[1] < 5 then
-		if not org.lowO2StartTime then
-			org.lowO2StartTime = currentTime
-			org.brainDamageActive = false
-		elseif not org.brainDamageActive and (currentTime - org.lowO2StartTime) >= 35 then
-			org.brainDamageActive = true
-			org.nextBrainDamage = currentTime + 4
-		elseif org.brainDamageActive and org.nextBrainDamage and currentTime >= org.nextBrainDamage then
-			org.brain = min(org.brain + 0.02, 1)
-			org.nextBrainDamage = currentTime + 2
-		end
-	else
-		org.lowO2StartTime = nil
-		org.brainDamageActive = false
-		org.nextBrainDamage = nil
-	end
-
-	org.brain = max(org.brain - timeValue / 400 * ((org.mannitol > 0 and org.brain < 0.6) and 1 or 0), 0)
+	org.brain = max(org.brain - timeValue / 400 * ((org.mannitol > 0 and org.brain < 0.6) and 1 or (org.brain > 0.1 and 0.1 or 0)), 0)
 	org.mannitol = math.Approach(org.mannitol, 0, timeValue / 200)
 	
 	if k < 0.25 then
-		if not org.alive and owner:IsPlayer() and death_from_braindamage and org.o2[1] == 0 then
-			hg.achievements.AddPlayerAchievement(owner,"brain",1)
-			if org.analgesia > 1 then
-				hg.achievements.AddPlayerAchievement(owner,"drugs",1)
-			end
-		end
-		
-		org.brain = min(org.brain + timeValue / (org.brain < 0.3 and 500 or 300) * math.min(((org.o2[1] == 0 and 1 or 0) + org.skull), 1), 1)
+		org.brain = min(org.brain + timeValue / (org.brain < 0.3 and 300 or 120) * math.min(((org.o2[1] < 0.25 and 1 or 0) + (org.brainHemorrhage or 0)), 1), 1)
 	end --~120 seconds to fully die (0.3 of 300 and 0.4 of 60 seconds after)
 end

@@ -114,8 +114,8 @@ end
 local clr_black1 = Color( 0, 0, 0, 255)
 local clr_black2 = Color( 0, 0, 0, 255)
 
-local mat1 = Material("vgui/gradient-u")
-local mat2 = Material("vgui/gradient-d")
+local mat1 = hg.GradMat("vgui/gradient-u")
+local mat2 = hg.GradMat("vgui/gradient-d")
 
 local ang1 = Angle()
 local ang2 = Angle()
@@ -423,6 +423,8 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	local brain = org.brain or 0
 	local otrub = lply:Alive() and org.otrub or false
 	local analgesia = organism.analgesia or 0
+	-- a seizure warps the view like a heavy dose does
+	local analgesiaVisual = new_organism.seizureActive and math.max(analgesia * 3, 3) or analgesia
 	-- Fentanyl loses awareness progressively: muffle the world once the dose
 	-- is high enough (the visual stages live in cl_opioid.lua).
 	local fentanylFog = 0
@@ -548,8 +550,8 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	--DrawMaterialOverlay( "homigrad/vgui/bloodblur.png", 0)
 	local view = render.GetViewSetup()
 	--RenderSuperDoF(view.origin,view.angles,0)
-	if analgesia > 1 then
-		DrawMaterialOverlay( "particle/warp4_warp_noz", -(analgesia - 0.5) * math.sin(CurTime()) * 5 / 150 )
+	if analgesiaVisual > 1 then
+		DrawMaterialOverlay( "particle/warp4_warp_noz", -(analgesiaVisual - 0.5) * math.sin(CurTime()) * 5 / 150 )
 	end
 
 	/*
@@ -570,7 +572,7 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 
 	*/
 
-	tabblood["$pp_colour_colour"] = Lerp(FrameTime() * 30, tabblood["$pp_colour_colour"], (blood / 5000) * (potato and (blood / 5000) or 1) + (math.max(org.analgesia - 1, 0) * math.sin(CurTime()) * 5))
+	tabblood["$pp_colour_colour"] = Lerp(FrameTime() * 30, tabblood["$pp_colour_colour"], math.max(0, (blood / 5000) * (potato and (blood / 5000) or 1) + (math.max(analgesiaVisual - 1, 0) * math.sin(CurTime()) * 5)))
 	//tabblood["$pp_colour_contrast"] = Lerp(FrameTime() * 30, tabblood["$pp_colour_contrast"], health < 80 and math.max(1.5 * ( 1 - math.min(health / 50, 1) ), 1 ) or 1)
 	tabblood["$pp_colour_brightness"] = Lerp(FrameTime() * 30, tabblood["$pp_colour_brightness"], (potato and (blood / 5000 - 1) / 2 or 0) )
 	tabblood["$pp_colour_addb"] = !org.otrub and ((potato and k2 / 5 or 0)) or 0
@@ -635,6 +637,7 @@ hook.Add("Post Post Pre Post Processing", "organism-effects", function()
 	end
 end)
 
+hook.Remove("HUDPaint", "hg_deathstate_countdown") -- the "You are incapacitated" text is gone
 hook.Add("OnNetVarSet","wounds_netvar",function(index, key, var)
 	if key == "wounds" then
 		local ent = Entity(index)
@@ -859,10 +862,8 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 		local pain = org.pain or 0
 		
 		local dist = owner:GetPos():DistToSqr(lply:GetPos())
-		local carryent = lply:GetNetVar("carryent")
-		local carrybone = lply:GetNetVar("carrybone")
-		local cantcheck = org.CantCheckPulse
-		local checkingplayer = (IsValid(carryent) and carryent.organism == ply.organism and !cantcheck and checkpulsebones[carryent:GetBoneName(carryent:TranslateBoneToPhysBone(carrybone))])
+		-- other people's hearts are only heard by a doctor checking them (occupations/cl_occ_pulse.lua)
+		local checkingplayer = false
 		
 		if dist < 64 * 64 and ((ply == lply and !checkingplayer) or checkingplayer) then
 			local vol = checkingplayer and 2 or ((pain > 60 and ply == lply) and 1 or (pulse > 200 and ((200 - 95) / 50 + 0.12 - (pulse - 200) / 1000) or pulse > 95 and (pulse - 95) / 50 + 0.12 or 0.12))
@@ -1047,18 +1048,30 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 						if water then
 							hg.addBloodPart2(pos, VectorRand(-5, 5), nil, nil, nil, nil, true, nil, ent)
 						elseif wrist then
-							-- Wrist arteries drip instead of spraying: one drop
-							-- per heartbeat, mostly straight down, with only a
-							-- tiny outward push from the wound.
-							local down = Vector(0, 0, -1) * math.Rand(18, 32)
-							local outward = -dir:GetNormalized() * math.Rand(0.5, 2.5)
-							local side = ang:Right() * math.Rand(-1.5, 1.5)
-							local carry = ent:GetVelocity() * 0.1
-							hg.addBloodPart(pos, outward + down + side + carry + VectorRand(-0.5, 0.5),
-								nil, size, size, true, nil, ent)
-							-- Occasional weak spray between beats.
-							if math.random(1, 7) == 1 then
-								hg.addBloodPart(pos, -dir:GetNormalized() * math.Rand(18, 32)
+							-- Wrist arteries run rather than spray: drops keep
+							-- falling off the underside of the wrist, thicker on
+							-- each heartbeat. While the wrist is being held they
+							-- start at the hands as drawn, and some of the blood
+							-- runs down the forearm and falls off the elbow.
+							local heldPos, elbowPos
+							if hg.WristBloodPoint then heldPos, elbowPos = hg.WristBloodPoint(ent, wound[7]) end
+							local from = heldPos or pos
+							local carry = ent:GetVelocity() * 0.35
+							local beat = (CurTime() * (org.pulse or 70) / 60) % 1
+							for _ = 1, beat < 0.3 and 2 or 1 do
+								local thick = size * math.Rand(0.8, 1.25)
+								hg.addBloodPart(from + VectorRand(-0.5, 0.5),
+									Vector(math.Rand(-3, 3), math.Rand(-3, 3), -math.Rand(14, 34)) + carry,
+									nil, thick, thick, true, nil, ent)
+							end
+							if elbowPos and math.random(3) == 1 then
+								hg.addBloodPart(elbowPos + VectorRand(-0.4, 0.4),
+									Vector(math.Rand(-1, 1), math.Rand(-1, 1), -math.Rand(4, 12)) + carry,
+									nil, size * 0.8, size * 0.8, true, nil, ent)
+							end
+							-- not held: a weak spurt out of the cut now and then
+							if not heldPos and beat < 0.3 and math.random(1, 3) == 1 then
+								hg.addBloodPart(pos, -dir:GetNormalized() * math.Rand(18, 36) + carry
 									+ VectorRand(-4, 4), nil, size, size, true, nil, ent)
 							end
 						else
@@ -1078,7 +1091,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 							hg.addBloodPart(pos, aim * speed + VectorRand(-1, 1) * (1 + speed * 0.04) + ent:GetVelocity() * 0.6, nil, size, size, true, nil, ent)
 						end
 
-						wound[5] = time + (water and 2 or (wrist and (60 / math.max(org.pulse or 70, 20)) or (0.5 * 1 / hg_blood_fps:GetInt())))
+						wound[5] = time + (water and 2 or (wrist and (15 / math.max(org.pulse or 70, 20)) or (0.5 * 1 / hg_blood_fps:GetInt())))
 					else
 						local pos = ent:GetPos()
 						
@@ -1172,6 +1185,19 @@ end
 local vecFull = Vector(1, 1, 1)
 local vecAlmostZero = Vector(0.01, 0.01, 0.01)
 
+-- Is the head of this body really gone? Only the server's flag on the body itself
+-- counts (gib/init_sv.lua sets it for every way to lose a head). The organism copy
+-- on the client can still be the one of the player's previous life, which made
+-- the head of a freshly downed player invisible.
+function hg.HeadGone(ent, ply)
+	if not IsValid(ent) then return false end
+	if IsValid(ply) and ply:IsPlayer() and ply:Alive()
+		and (ent == ply or ply.FakeRagdoll == ent or ply:GetNWEntity("FakeRagdoll") == ent) then
+		return false -- losing the head kills
+	end
+	return ent:GetNWBool("HG_HeadAmputated", false) or ent:GetNWBool("HG_NoHead", false)
+end
+
 function hg.GoreCalc(ent, ply)
 	local org = ent.new_organism or ent.organism
 
@@ -1219,10 +1245,12 @@ function hg.GoreCalc(ent, ply)
 		-- Generic networked amputation flag, used by every limb. Player
 		-- organism copies can be stale on a corpse/fake body, which made the
 		-- missing limb scale back to full size for a frame.
-		if not amputated and ent.GetNWBool and ent:GetNWBool("HG_Amputated_" .. bone, false) then
+		if bone == "head" then
+			amputated = hg.HeadGone(ent, ply)
+		elseif ent.GetNWBool and ent:GetNWBool("HG_Amputated_" .. bone, false) then
 			amputated = true
 		end
-		if not amputated and IsValid(ply) and ply.GetNWBool
+		if not amputated and bone ~= "head" and IsValid(ply) and ply.GetNWBool
 			and ply:GetNWBool("HG_Amputated_" .. bone, false) then
 			amputated = true
 		end
@@ -1243,28 +1271,6 @@ function hg.GoreCalc(ent, ply)
 				elseif ply.organism and ply.organism[bone.."amputated"] then
 					amputated = true
 				end
-			end
-		elseif bone == "head" then
-			-- Head amputation used to rely only on the organism table. If the
-			-- client had a stale copy, the head (and its hat) popped back on.
-			if ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
-				or ent:GetNWBool("HG_NoHead", false)) then
-				amputated = true
-			end
-			if not amputated and IsValid(ply) then
-				if ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
-					or ply:GetNWBool("HG_NoHead", false)) then
-					amputated = true
-				elseif ply.organism and ply.organism.headamputated then
-					amputated = true
-				end
-			end
-			-- A living player drawn as their own body always has a head. A stale
-			-- client organism copy / NW flag from the previous life (decapitated,
-			-- then respawned) used to keep the new body headless.
-			-- (corpses are drawn with ply == the ragdoll itself, so IsPlayer matters)
-			if amputated and ent == ply and IsValid(ply) and ply:IsPlayer() and ply:Alive() then
-				amputated = false
 			end
 		end
 

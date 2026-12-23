@@ -1,6 +1,6 @@
 hg.organism = hg.organism or {}
 local empty = {}
-local Vector = Vector --ÐïÐïÐï
+local Vector = Vector --ыыы
 local vecZero, angZero = Vector(0, 0, 0), Angle(0, 0, 0)
 local box, _mins = Vector(0, 0, 0), Vector(0, 0, 0)
 local center
@@ -14,6 +14,7 @@ local stepDiv = 1
 local tracePos = Vector(0, 0, 0)
 function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs, ricochetable, funcInput, ...)
 	local endDisSqr = endDis * endDis
+	tracePos:Set(pos)
 
 	local hitBoxs = {}
 	local tracePoses = {}
@@ -26,53 +27,33 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 	local ricocheted
 	local ricochetAng
 	distance = math.Clamp(distance, 0, 50)
-
-	-- Broad phase: the trace only walks along the initial bullet line. Testing
-	-- every organ box on every penetration step is what made shotgun pellets
-	-- expensive (8-10 pellets x hundreds of boxes x up to 20 steps). Discard
-	-- boxes farther from that line than their own radius first; they can never
-	-- be intersected by a straight trace.
-	local lineDir = dir:GetNormalized()
-	local lineStart = pos - lineDir * 10
-	-- Each step tests a 100-unit ray, so keep enough of the line for the
-	-- far end of a large model; the broad phase is about rejecting boxes that
-	-- are far off to the side, not truncating the ray.
-	local lineLen = distance + 110
-	local ldx, ldy, ldz = lineDir.x, lineDir.y, lineDir.z
-	local sx, sy, sz = lineStart.x, lineStart.y, lineStart.z
-	local nearBoxes = {}
-	for i = 1, #boxs do
-		local b = boxs[i]
-		local center = b[5]
-		if center then
-			local cx, cy, cz = center.x - sx, center.y - sy, center.z - sz
-			local along = math.Clamp(cx * ldx + cy * ldy + cz * ldz, 0, lineLen)
-			local dx, dy, dz = cx - ldx * along, cy - ldy * along, cz - ldz * along
-			local radius = math.max(b[3]:Length(), b[4]:Length()) + 2
-			if dx * dx + dy * dy + dz * dz <= radius * radius then
-				nearBoxes[#nearBoxes + 1] = b
-			end
-		end
-	end
-	boxs = nearBoxes
-
 	dir:Normalize()
 	dir = dir * stepDis
-	local oldDir = Vector()
-	oldDir:Set(dir)
-	tracePos:Set(pos - dir * 10)
 
+	-- fractured: a shotgun blast is 8-10 of these traces, so drop the organ boxes
+	-- the line can never touch before stepping. Measured from the organ's own
+	-- position (box[1]); box[5] is only the origin of its bone.
+	local near = {}
+	local dx, dy, dz = dir.x, dir.y, dir.z
+	for i = 1, #boxs do
+		local b = boxs[i]
+		if not organs[b[6]] then continue end
+		local c = b[1]
+		local cx, cy, cz = c.x - pos.x, c.y - pos.y, c.z - pos.z
+		local along = math.max(cx * dx + cy * dy + cz * dz, 0)
+		cx, cy, cz = cx - dx * along, cy - dy * along, cz - dz * along
+		local radius = b[4]:Length() + 2
+		if cx * cx + cy * cy + cz * cz <= radius * radius then near[#near + 1] = i end
+	end
+	
 	local distancereal = distance
-
-	distance = distance + (dir * 10):Length()
 	
 	local passing = 0
 	local maxtries = 20
-	local oldIHit 
 	while(passing < distance and maxtries > 0)do
 		maxtries = maxtries - 1
-
-		if maxpen ~= 0 and passing >= maxpen + 10 then break end
+		
+		if maxpen ~= 0 and passing >= maxpen then break end
 
 		dir:Normalize()
 
@@ -80,20 +61,13 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 		local iHit
 		local normal
 		local hit
-		for i = 1, #boxs do
+		for n = 1, #near do
+			local i = near[n]
 			if hitBoxs[i] then continue end
 
 			box = boxs[i]
 			
-			if not organs[box[6]] then continue end
-			
-			local startpos = tracePos
-			-- util.IntersectRayWithOBB takes (start, DELTA, ...): the second
-			-- argument is the ray relative to the start, exactly as stock Z-City
-			-- has it. An earlier "fix" passed tracePos + dir * 100 (a world
-			-- position), which aimed the ray from the wound towards a point that
-			-- depends on where on the map you stand, so a headshot could register
-			-- organ/bone hits in a leg or arm and amputate them.
+			local startpos = tracePos - dir * 0
 			local endpos = dir * 100
 
 			local hit_, normal_, frac_ = util_IntersectRayWithOBB(startpos, endpos, box[1], box[2], box[3], box[4])
@@ -112,7 +86,7 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 		
 		frac = math.max(frac, 0.001)
 
-		dir = dir:GetNormalized() * frac * 105
+		dir = dir:GetNormalized() * frac * 100
 		
 		if iHit then
 			hitBoxs[iHit] = true
@@ -140,10 +114,9 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 					end
 				end
 			end*/
-			local box1 = table.Copy(box)
-			box1[8] = boxs[oldIHit]
-			dirSub = funcInput(box1, tracePos, ricocheted, ...)
-
+			
+			dirSub = funcInput(box, tracePos, ricocheted, ...)
+			
 			if dirSub then
 				distance = distance - dirSub * distance
 			end
@@ -155,18 +128,12 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 
 		if not inBody and iHit then
 			inBody = true
-			local id = #inputHole + 1
-			inputHole[id] = Vector(tracePos[1], tracePos[2], tracePos[3])
-			inputHole[id] = inputHole[id] + oldDir * 10
+			inputHole[#inputHole + 1] = Vector(tracePos[1], tracePos[2], tracePos[3])
 		end
 
 		if inBody and not iHit then
+			outputHole[#outputHole + 1] = Vector(tracePos[1], tracePos[2], tracePos[3])
 			inBody = nil
-			-- exiting the body = EXIT wound, must go into outputHole
-			-- (it used to be appended to inputHole, corrupting entry/exit data)
-			local id = #outputHole + 1
-			outputHole[id] = Vector(tracePos[1], tracePos[2], tracePos[3])
-			outputHole[id] = outputHole[id] + oldDir * 10
 		end
 
 		if hit then
@@ -176,7 +143,7 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 		end
 		
 		tracePoses[#tracePoses + 1] = Vector(tracePos[1], tracePos[2], tracePos[3])
-		oldIHit = iHit
+		
 		if passing >= distance or (tracePos - center):LengthSqr() > endDisSqr then break end
 	end
 	
@@ -190,7 +157,7 @@ function hg.organism.Trace(pos, dir, size, maxpen, boxs, center, endDis, organs,
 
 	dir:Normalize()
 
-	return tracePos, hitBoxs, inputHole, outputHole, dir, distancereal, tracePoses
+	return tracePos, hitBoxs, inputHole, outputHole, dir, distance, tracePoses
 end
 
 function hg.organism.BlastTrace(pos, size, dmg, boxs, organs, funcInput, ...)

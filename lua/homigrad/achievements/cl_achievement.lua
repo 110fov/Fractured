@@ -1,5 +1,5 @@
 -- Achievements: the menu (pause menu > Achievements) and the unlock toast.
--- Fractured style: black and white, serif, the gibberish decode on names.
+-- The list on the left, the picked one written out on paper on the right.
 
 hg.achievements = hg.achievements or {}
 hg.achievements.achievements_data = hg.achievements.achievements_data or {}
@@ -9,27 +9,15 @@ hg.achievements.MenuPanel = hg.achievements.MenuPanel or nil
 
 concommand.Add("hg_achievements", function() print("use esc menu") end)
 
+local K = hg.Kit
 local function U(n) return math.floor(n * ScrH() / 1080) end
-local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
-
-local function Fonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight, italic)
-		surface.CreateFont(name, { font = face, size = math.max(11, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-	end
-	mk("FracAch_Title", 64, 500)
-	mk("FracAch_Count", 26, 500)
-	mk("FracAch_Row", 24, 500)
-	mk("FracAch_RowSmall", 15, 400)
-	mk("FracAch_Name", 44, 500)
-	mk("FracAch_Desc", 21, 400)
-	mk("FracAch_Label", 15, 400)
-	mk("FracAch_Note", 18, 400, true)
-	mk("FracAch_Toast", 22, 500)
-	mk("FracAch_ToastLabel", 13, 400)
-end
-Fonts()
-hook.Add("OnScreenSizeChanged", "FracAch_Fonts", Fonts)
+local Ease = K.Out
+local INK, INKSOFT = Color(26, 23, 21), Color(92, 84, 76)
+local GROUP_NAMES = { GENERAL = "Anywhere", GAMEMODES = "In a game mode" }
+K.Fonts("FracAch", function(mk)
+	mk("FracAch_Body", 23, 400)
+	mk("FracAch_Italic", 21, 400, nil, true)
+end)
 
 -- the two keys we treat specially
 local FEATURED = "vgolovu"
@@ -93,34 +81,23 @@ local function Wrap(text, font, maxW)
 	return out
 end
 
--- a little cracked-glass mark for achievements with no picture
-local function Mark(cx, cy, r, col)
-	surface.SetDrawColor(col)
-	for i = 0, 5 do
-		local a = i / 6 * math.pi * 2 + 0.3
-		local a2 = a + 0.25
-		surface.DrawLine(cx, cy, cx + math.cos(a) * r, cy + math.sin(a) * r)
-		surface.DrawLine(cx + math.cos(a) * r * 0.5, cy + math.sin(a) * r * 0.5, cx + math.cos(a2) * r * 0.55, cy + math.sin(a2) * r * 0.55)
-	end
-end
-
-local function DrawIcon(ach, x, y, s, unlocked, alpha)
-	surface.SetDrawColor(0, 0, 0, 200 * alpha)
-	surface.DrawRect(x, y, s, s)
+-- the picture, or a ring with a tick / nothing in it when there is none
+local function DrawIcon(ach, x, y, s, unlocked, alpha, dark)
 	local m = ach.img ~= "homigrad/vgui/models/star.png" and Mat(ach.img) or nil
-	local v = unlocked and 255 or 70
 	if m then
+		local v = unlocked and 255 or 90
 		surface.SetMaterial(m)
 		surface.SetDrawColor(v, v, v, 255 * alpha)
-		surface.DrawTexturedRect(x + s * 0.12, y + s * 0.12, s * 0.76, s * 0.76)
-		draw.NoTexture()
-	else
-		Mark(x + s / 2, y + s / 2, s * 0.32, Color(v, v, v, 255 * alpha))
+		surface.DrawTexturedRect(x, y, s, s)
+		return
 	end
-	surface.SetDrawColor(255, 255, 255, (unlocked and 200 or 40) * alpha)
-	surface.DrawOutlinedRect(x, y, s, s, 1)
+	local v = dark and 26 or (unlocked and 226 or 96)
+	K.Disc(x + s / 2, y + s / 2, s * 0.42, v, v * 0.985, v * 0.95, 255 * alpha * (unlocked and 1 or 0.35))
+	if unlocked then
+		if dark then K.Tick(x + s * 0.3, y + s * 0.52, s * 0.4, 221, 216, 203, 255 * alpha)
+		else K.Tick(x + s * 0.3, y + s * 0.52, s * 0.4, 24, 22, 21, 255 * alpha) end
+	end
 end
-
 ---------------------------------------------------------------------------
 -- menu
 ---------------------------------------------------------------------------
@@ -134,33 +111,21 @@ function hg.DrawAchievmentsMenu(parent)
 	hg.achievements.MenuPanel = root
 	local openT = RealTime()
 	local selected
-	local titleSc = hg.FracScramble and hg.FracScramble("ACHIEVEMENTS")
-	if titleSc then hg.FracScrambleStart(titleSc, 0, 0.6) end
-	local nameSc
-
 	local function Select(ach)
 		if selected == ach then return end
 		selected = ach
 		root.selT = RealTime()
-		if hg.FracScramble then
-			nameSc = hg.FracScramble(string.upper(ach.name or ""))
-			hg.FracScrambleStart(nameSc, 0, 0.45)
-		end
 	end
 
 	local scroll = vgui.Create("DScrollPanel", root)
-	local sbar = scroll:GetVBar()
-	sbar:SetWide(U(3))
-	sbar:SetHideButtons(true)
-	function sbar:Paint(w, h) surface.SetDrawColor(255, 255, 255, 12) surface.DrawRect(0, 0, w, h) end
-	function sbar.btnGrip:Paint(w, h) surface.SetDrawColor(255, 255, 255, 120) surface.DrawRect(0, 0, w, h) end
+	K.Bar(scroll)
 
 	local function Layout()
 		local w, h = parent:GetWide(), parent:GetTall()
 		root:SetSize(w, h)
-		local listW = math.min(U(620), w * 0.42)
-		scroll:SetPos(U(90), U(230))
-		scroll:SetSize(listW, h - U(230) - U(90))
+		local listW = math.min(U(560), w * 0.43)
+		scroll:SetPos(U(70), U(214))
+		scroll:SetSize(listW, h - U(214) - U(60))
 		root.listW = listW
 	end
 
@@ -169,81 +134,50 @@ function hg.DrawAchievmentsMenu(parent)
 		local list = Sorted()
 		local lastGroup
 		for i, ach in ipairs(list) do
-			-- section header when the group changes
+			-- a heading when the group changes
 			local group = ach.group or "GENERAL"
 			if group ~= lastGroup then
 				lastGroup = group
-				local got, total = 0, 0
-				for _, o in ipairs(list) do
-					if (o.group or "GENERAL") == group then
-						total = total + 1
-						local _, _, d = Progress(o)
-						if d then got = got + 1 end
-					end
-				end
 				local head = scroll:Add("DPanel")
 				head:Dock(TOP)
-				head:DockMargin(0, i == 1 and 0 or U(18), U(10), U(8))
-				head:SetTall(U(26))
+				head:DockMargin(0, i == 1 and 0 or U(20), U(14), U(4))
+				head:SetTall(U(40))
 				head.Paint = function(self, w, h)
-					local a = Ease((RealTime() - openT - 0.05 - i * 0.035) / 0.35)
-					draw.SimpleText(group, "FracAch_Label", 0, h / 2, Color(170, 170, 170, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-					draw.SimpleText(got .. " / " .. total, "FracAch_Label", w, h / 2, Color(120, 120, 120, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-					surface.SetFont("FracAch_Label")
-					local tw = surface.GetTextSize(group)
-					surface.SetDrawColor(255, 255, 255, 30 * a)
-					surface.DrawRect(tw + U(12), h / 2, w - tw - U(70), 1)
+					draw.SimpleText(GROUP_NAMES[group] or group, "FracK_Num", U(18), h / 2, Color(190, 185, 176, 255 * Ease((RealTime() - openT - i * 0.02) / 0.35)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 				end
 			end
 			local row = scroll:Add("DButton")
 			row:Dock(TOP)
-			row:DockMargin(0, 0, U(10), U(8))
-			row:SetTall(U(74))
+			row:DockMargin(0, 0, U(14), 0)
+			row:SetTall(U(62))
 			row:SetText("")
-			row.hov = 0
+			row.k = 0
+			local come = math.min(i, 16) * 0.035 -- one after another
+			local dec = K.Dec(ach.name or "?", 0.05 + come, 0.35)
 			row.Paint = function(self, w, h)
-				local a = Ease((RealTime() - openT - 0.1 - i * 0.035) / 0.35)
+				local a = Ease((RealTime() - openT - 0.05 - come) / 0.35)
+				local in_x = (1 - a) * -U(60)
 				local cur, need, done = Progress(ach)
 				local sel = selected == ach
-				self.hov = LerpFT(0.2, self.hov, (self:IsHovered() or sel) and 1 or 0)
-				surface.SetDrawColor(0, 0, 0, (130 + 60 * self.hov) * a)
-				surface.DrawRect(0, 0, w, h)
-				if self.hov > 0.01 then
-					surface.SetDrawColor(236, 236, 236, 230 * self.hov * a)
-					surface.DrawRect(0, 0, w * self.hov, h)
+				local hot = self:IsHovered()
+				self.k = K.To(self.k, sel and 1 or 0, 13)
+				self.h2 = K.To(self.h2 or 0, hot and 1 or 0, 14)
+				local k = K.Out(self.k)
+				local s = U(40) + U(5) * math.max(self.h2, k)
+				local tx = in_x + U(18) + U(40) + U(16)
+				local room = w - U(74) - U(130)
+				local name = K.Fit(K.DecText(dec), "FracK_Large", room)
+				K.Stroke(in_x, U(4), U(74) + K.TextW(K.Fit(ach.name or "?", "FracK_Large", room), "FracK_Large") + U(70), h - U(8), k, 221, 216, 205, 255 * a)
+				-- a tick you have earned catches the light as you pass it
+				if done and self.h2 > 0.02 and k < 0.98 then K.Glow(in_x + U(38), h / 2, U(44), U(44), 226, 214, 190, 70 * self.h2 * (1 - k)) end
+				DrawIcon(ach, in_x + U(38) - s / 2, h / 2 - s / 2, s, done, a, self.k > 0.5)
+				local v = Lerp(k, (done and 222 or 128) + 26 * self.h2, 20)
+				draw.SimpleText(name, "FracK_Large", tx + U(9) * self.h2 * (1 - k), h / 2, Color(v, v, v, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)				if not done and need > 1 then
+					draw.SimpleText(string.Comma(cur) .. " of " .. string.Comma(need), "FracK_Small", w - U(4), h / 2, Color(150, 145, 138, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 				end
-				surface.SetDrawColor(255, 255, 255, (done and 70 or 25) * a)
-				surface.DrawOutlinedRect(0, 0, w, h, 1)
-				-- bar on the left: solid when unlocked
-				surface.SetDrawColor(235, 235, 235, (done and 230 or 50) * a)
-				surface.DrawRect(0, 0, 2, h)
-
-				local inv = self.hov
-				local s = h - U(20)
-				DrawIcon(ach, U(12), U(10), s, done, a)
-				local tx = U(12) + s + U(16)
-				local nv = Lerp(inv, done and 240 or 150, 15)
-				draw.SimpleText(ach.name or "?", "FracAch_Row", tx, U(14), Color(nv, nv, nv, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-
-				local status
-				if done then status = "UNLOCKED"
-				elseif need > 1 then status = string.Comma(cur) .. " / " .. string.Comma(need)
-				else status = "LOCKED" end
-				local sv = Lerp(inv, done and 200 or 100, 60)
-				draw.SimpleText(status, "FracAch_RowSmall", w - U(16), U(16), Color(sv, sv, sv, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-
-				-- thin progress line
-				local bx, by, bw = tx, h - U(20), w - tx - U(16)
-				local lv = Lerp(inv, 255, 0)
-				surface.SetDrawColor(lv, lv, lv, 30 * a)
-				surface.DrawRect(bx, by, bw, 1)
-				surface.SetDrawColor(lv, lv, lv, 200 * a)
-				surface.DrawRect(bx, by, bw * (cur / need) * Ease((RealTime() - openT - 0.3 - i * 0.03) / 0.8), 1)
-				if ach.key == FEATURED then
-					draw.SimpleText("*", "FracAch_Row", w - U(16), h - U(16), Color(nv, nv, nv, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-				end
+				return true
 			end
-			row.OnCursorEntered = function() surface.PlaySound("shitty/tap-resonant.wav") end
+			row.OnCursorEntered = function() surface.PlaySound("ui/buttonrollover.wav") end
 			row.DoClick = function()
 				Select(ach)
 				surface.PlaySound("shitty/tap_depress.wav")
@@ -262,84 +196,72 @@ function hg.DrawAchievmentsMenu(parent)
 
 	function root:Paint(w, h)
 		local t = RealTime() - openT
-		-- header
-		local title = titleSc and hg.FracScrambleText(titleSc) or "ACHIEVEMENTS"
-		draw.SimpleText(title, "FracAch_Title", U(90), U(100), Color(245, 245, 245, 255 * Ease(t / 0.3)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		local list = Sorted()
-		local got = 0
-		for _, a in ipairs(list) do local _, _, d = Progress(a) if d then got = got + 1 end end
-		draw.SimpleText(got .. " / " .. #list .. " UNLOCKED", "FracAch_Count", w - U(90), U(110), Color(220, 220, 220), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-		local lw = (w - U(180)) * Ease(t / 0.6)
-		surface.SetDrawColor(255, 255, 255, 40)
-		surface.DrawRect(U(90), U(170), lw, 1)
-		surface.SetDrawColor(255, 255, 255, 200)
-		surface.DrawRect(U(90), U(170), lw * (#list > 0 and got / #list or 0), 1)
-
-		-- detail on the right
+		K.Text(K.Say("ach title", "Achievements", 0.05, 0.5), "FracK_Title", U(86), U(62), Color(232, 229, 221), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+		local got, total = 0, 0
+		for _, a in pairs(hg.achievements.achievements_data.created_achevements or {}) do
+			total = total + 1
+			local _, _, d = Progress(a)
+			if d then got = got + 1 end
+		end
+		draw.SimpleText(K.Say("ach got", got == total and total > 0 and "All of them. Go outside." or (got .. " of " .. total .. " unlocked"), 0.2), "FracK_Text", U(88), U(146), Color(160, 156, 149), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		-- how much of the list is yours, painted in under the heading
+		local lw = self.listW or U(560)
+		K.Stroke(U(78), U(182), lw, U(18), K.InOut((t - 0.1) / 0.5), 236, 230, 218, 30)
+		if total > 0 and got > 0 then K.Stroke(U(78), U(182), lw, U(18), got / total * K.InOut((t - 0.3) / 0.9), 172, 32, 27, 255) end
+		-- the picked one, on paper
 		if not selected then return end
-		local x0 = U(90) + (self.listW or U(600)) + U(70)
-		local x1 = w - U(90)
-		local pw = x1 - x0
-		local y = U(230)
+		local x0 = U(70) + (self.listW or U(560)) + U(50)
+		local pw = math.min(w - U(70) - x0, U(620))
+		local pad = U(40)
 		local st = RealTime() - (self.selT or 0)
-		local a = Ease(st / 0.3)
+		local a = math.Clamp((st - 0.02) / 0.18, 0, 1)
 		local cur, need, done = Progress(selected)
+		local inner = pw - pad * 2
 
-		surface.SetDrawColor(0, 0, 0, 120)
-		surface.DrawRect(x0, y, pw, h - y - U(90))
-		surface.SetDrawColor(255, 255, 255, 30)
-		surface.DrawOutlinedRect(x0, y, pw, h - y - U(90), 1)
-		local pad = U(36)
-		local cx = x0 + pad
-		y = y + pad
+		local names = K.Wrap(selected.name or "", "FracK_Head", inner - U(130))
+		local desc = Wrap(selected.description, "FracAch_Body", inner)
+		local note = NOTES[selected.key] and Wrap(NOTES[selected.key], "FracAch_Italic", inner)
+		local top = math.max(U(110), #names * U(50) + U(34))
+		local ph = pad + top + U(26) + #desc * U(31) + (note and #note * U(27) + U(18) or 0) + (need > 1 and U(76) or U(14)) + pad
+		ph = math.min(ph, h - U(214) - U(60))
+		local y0 = U(214)
 
-		local is = U(150)
-		DrawIcon(selected, cx, y + (1 - a) * U(8), is, done, a)
-		local tx = cx + is + U(28)
-		draw.SimpleText(done and "UNLOCKED" or "LOCKED", "FracAch_Label", tx, y + U(8), Color(done and 230 or 120, done and 230 or 120, done and 230 or 120, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		local nm = nameSc and hg.FracScrambleText(nameSc) or string.upper(selected.name or "")
-		local nameLines = Wrap(nm, "FracAch_Name", x1 - pad - tx)
-		local ny = y + U(30)
-		for _, line in ipairs(nameLines) do
-			draw.SimpleText(line, "FracAch_Name", tx, ny, Color(245, 245, 245, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			ny = ny + U(46)
+		local old = DisableClipping(true)
+		local settle = 1 - K.Back(st / 0.4)
+		K.Tilt(self, x0 + pw / 2, y0 + ph / 2, 0.9 + settle * 2.6 + math.sin(t * 0.9) * 0.12, 1 + settle * 0.04)
+		K.Paper(x0, y0, pw, ph, 221, 216, 203, 255 * K.Out(t / 0.3), (selected.key and #selected.key or 1), 1.5)
+		local cx, y = x0 + pad, y0 + pad
+		-- the picture is stamped on a moment after the paper lands
+		local hit = K.Out((st - 0.12) / 0.22)
+		local is = U(104) * (1.5 - 0.5 * hit)
+		DrawIcon(selected, x0 + pw - pad - U(52) - is / 2, y + U(52) - is / 2, is, done, a * hit, true)
+		for i, line in ipairs(names) do
+			draw.SimpleText(K.Say("ach name" .. i, line, 0.03, 0.35), "FracK_Head", cx, y, Color(INK.r, INK.g, INK.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			y = y + U(50)
 		end
-
-		-- progress
-		local py = y + is - U(26)
-		local bw = x1 - pad - tx
-		surface.SetDrawColor(255, 255, 255, 35)
-		surface.DrawRect(tx, py, bw, U(3))
-		surface.SetDrawColor(240, 240, 240, 230)
-		surface.DrawRect(tx, py, bw * (cur / need) * Ease(st / 0.7), U(3))
-		local ptxt = need > 1 and (string.Comma(cur) .. " / " .. string.Comma(need) .. "   " .. math.floor(cur / need * 100) .. "%") or (done and "DONE" or "NOT YET")
-		draw.SimpleText(ptxt, "FracAch_Label", tx + bw, py + U(10), Color(170, 170, 170, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-
-		y = y + is + U(40)
-		surface.SetDrawColor(255, 255, 255, 40)
-		surface.DrawRect(cx, y, pw - pad * 2, 1)
-		y = y + U(26)
-
-		draw.SimpleText("HOW TO GET IT", "FracAch_Label", cx, y, Color(140, 140, 140, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		y = y + U(26)
-		for i, line in ipairs(Wrap(selected.description, "FracAch_Desc", pw - pad * 2)) do
-			local la = Ease((st - i * 0.05) / 0.3)
-			draw.SimpleText(line, "FracAch_Desc", cx, y + (1 - la) * U(5), Color(215, 215, 215, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			y = y + U(28)
-		end
-
-		local note = NOTES[selected.key]
-		if note then
+		draw.SimpleText(done and "You have this one." or "Not yet.", "FracAch_Italic", cx, y, done and Color(34, 108, 56, 255 * a) or Color(150, 30, 26, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		y = y0 + pad + top + U(26)
+		for i, line in ipairs(desc) do
+			local la = K.Out((st - 0.06 - i * 0.045) / 0.3)
+			draw.SimpleText(line, "FracAch_Body", cx, y + (1 - la) * U(8), Color(INK.r, INK.g, INK.b, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			y = y + U(31)
+		end		if note then
 			y = y + U(18)
-			draw.SimpleText(done and "REWARD" or "UNLOCKS", "FracAch_Label", cx, y, Color(140, 140, 140, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			y = y + U(26)
-			for _, line in ipairs(Wrap(note, "FracAch_Note", pw - pad * 2)) do
-				draw.SimpleText(line, "FracAch_Note", cx, y, Color(165, 165, 165, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-				y = y + U(25)
+			for _, line in ipairs(note) do
+				draw.SimpleText(line, "FracAch_Italic", cx, y, Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+				y = y + U(27)
 			end
 		end
+		if need > 1 then
+			-- how far along, painted
+			local by = y0 + ph - pad - U(40)
+			K.Stroke(cx - U(10), by, inner + U(20), U(40), 1, 60, 54, 48, 60 * a)
+			K.Stroke(cx - U(10), by, inner + U(20), U(40), cur / need * K.InOut(st / 0.7), done and 34 or 168, done and 108 or 30, done and 56 or 26, 255 * a)
+			draw.SimpleText(string.Comma(cur) .. " of " .. string.Comma(need), "FracK_Small", x0 + pw - pad, by - U(26), Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		end
+		K.TiltEnd()
+		DisableClipping(old)
 	end
-
 	Layout()
 	root:UpdateValues()
 	root:SetAlpha(0)
@@ -371,8 +293,7 @@ hg.achievements.NewAchievements = hg.achievements.NewAchievements or {}
 local AchTable = hg.achievements.NewAchievements
 net.Receive("hg_NewAchievement", function()
 	local name, img = net.ReadString(), net.ReadString()
-	table.insert(AchTable, 1, { start = RealTime(), name = name, img = img, sc = hg.FracScramble and hg.FracScramble(string.upper(name)) })
-	if AchTable[1].sc then hg.FracScrambleStart(AchTable[1].sc, 0.25, 0.6) end
+	table.insert(AchTable, 1, { start = RealTime(), name = name, img = img })
 	surface.PlaySound("homigrad/vgui/achievement_earned.wav")
 end)
 
@@ -385,26 +306,17 @@ hook.Add("HUDPaint", "hg_NewAchievement", function()
 		local inA = Ease(age / 0.4)
 		local outA = 1 - Ease((age - (TOAST_LIFE - 0.5)) / 0.5)
 		local a = math.min(inA, outA)
-		local name = t.sc and hg.FracScrambleText(t.sc) or string.upper(t.name)
-		surface.SetFont("FracAch_Toast")
-		local tw = surface.GetTextSize(name)
-		local h = U(78)
-		local w = math.max(U(320), tw + h + U(40))
-		local x = U(30) - (1 - inA) * U(40)
-		local y = ScrH() - U(40) - h - (i - 1) * (h + U(10))
-		surface.SetDrawColor(0, 0, 0, 220 * a)
-		surface.DrawRect(x, y, w, h)
-		surface.SetDrawColor(255, 255, 255, 60 * a)
-		surface.DrawOutlinedRect(x, y, w, h, 1)
-		surface.SetDrawColor(235, 235, 235, 230 * a)
-		surface.DrawRect(x, y, 2, h)
-		DrawIcon({ img = t.img }, x + U(12), y + U(12), h - U(24), true, a)
-		local tx = x + h + U(6)
-		draw.SimpleText("ACHIEVEMENT UNLOCKED", "FracAch_ToastLabel", tx, y + U(18), Color(160, 160, 160, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(name, "FracAch_Toast", tx, y + U(38), Color(245, 245, 245, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		-- a line that runs out under the name while it's up
-		local k = math.Clamp(age / TOAST_LIFE, 0, 1)
-		surface.SetDrawColor(255, 255, 255, 90 * a)
-		surface.DrawRect(x, y + h - 1, w * (1 - k), 1)
-	end
+		-- a scrap of paper slapped down in the corner
+		local big = K.TextW(t.name, "FracK_Head") < U(460) and "FracK_Head" or "FracK_Sub"
+		local tw = K.TextW(t.name, big)
+		local h = U(112)
+		local w = math.max(U(380), tw + h + U(60))
+		local x = U(44) - (1 - inA) * U(90)
+		local y = ScrH() - U(60) - h - (i - 1) * (h + U(16)) + (1 - outA) * U(30)
+		K.Tilt(nil, x + w / 2, y + h / 2, -1.4 - (1 - inA) * 5, 1 + (1 - inA) * 0.12)
+		K.Paper(x, y, w, h, 221, 216, 203, 255 * a, #t.name, 1.4)
+		DrawIcon({ img = t.img }, x + U(22), y + U(22), h - U(44), true, a, true)
+		draw.SimpleText("Achievement unlocked", "FracAch_Italic", x + h, y + U(18), Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(t.name, big, x + h, y + U(70), Color(INK.r, INK.g, INK.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		K.TiltEnd()	end
 end)

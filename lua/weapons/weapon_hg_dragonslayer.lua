@@ -131,7 +131,7 @@ end
 function SWEP:CanPrimaryAttack()
     self.DamageType = DMG_SLASH
     self.AttackHit = "snd_jack_hmcd_knifehit.wav"
-    self.AttackHitFlesh = "stab_gib" .. math.random(1, 3) .. ".wav"
+    self.AttackHitFlesh = "physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav"
     return true
 end
 

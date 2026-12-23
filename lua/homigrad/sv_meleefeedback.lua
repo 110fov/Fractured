@@ -69,9 +69,11 @@ function hg.PlayFleshHitSound(ent, snd, pos, cooldown)
 	if IsValid(ent) then
 		if (fleshSndAt[ent] or 0) + cooldown > now then return end
 		fleshSndAt[ent] = now
+		hg.hitSoundOpen = true
 		ent:EmitSound(snd, 72, math.random(95, 108), 1)
+		hg.hitSoundOpen = nil
 	elseif pos then
-		sound.Play(snd, pos, 72, math.random(95, 108), 1)
+		hg.HitSound(snd, pos, 72, math.random(95, 108), 1)
 	end
 end
 
@@ -123,13 +125,19 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			util.Effect("BloodImpact", ed, true, true)
 		end
 
+		-- a deep cut or a really heavy blow throws a cloud, by how hard it was
+		if hg.BloodMist and not headhit and ((not blunt and dmg > 14) or (blunt and force > 45)) and (ent.hgMistNext or 0) < CurTime() then
+			ent.hgMistNext = CurTime() + 0.3
+			hg.BloodMist(victim, hitpos, -normal, 4 + math.Clamp(force / 6, 0, 9), false, force > 35 and 2 or 0)
+		end
+
 		-- heavy blunt blows crunch
 		if blunt and force > 28 then
-			sound.Play(crunch[math.random(#crunch)], hitpos, 70, math.random(90, 110), math.Clamp(force / 60, 0.4, 1))
+			hg.HitSound(crunch[math.random(#crunch)], hitpos, 70, math.random(90, 110), math.Clamp(force / 60, 0.4, 1))
 		end
 		if force > 15 then
 			local thudVol = blunt and 0.7 or 0.45
-			sound.Play(heavyThud[math.random(#heavyThud)], hitpos, 65, math.random(85, 100), thudVol)
+			hg.HitSound(heavyThud[math.random(#heavyThud)], hitpos, 65, math.random(85, 100), thudVol)
 		end
 
 		-- Blade hits get their own stab sound. Prefer the weapon's configured

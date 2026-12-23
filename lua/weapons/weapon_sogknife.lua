@@ -72,7 +72,7 @@ function SWEP:Initialize()
     self:InitAdd()
 end
 
-SWEP.AttackTime = 0.01
+SWEP.AttackTime = 0.16
 SWEP.AnimTime1 = 0.8
 SWEP.WaitTime1 = 0.6
 

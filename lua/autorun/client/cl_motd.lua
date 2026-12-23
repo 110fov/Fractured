@@ -1,262 +1,272 @@
--- Fractured MOTD: shown on join (after the appearance file exists), !motd reopens it.
--- Dark full-screen overlay, the FRACTURED logo, the slogan, then the text in the
--- menu serif. Lines ending in ":" are section headings. CONTINUE unlocks after a
--- short countdown.
-
+-- Fractured MOTD: shown on join, !motd reopens it. The logo and you on the left, a
+-- sheet of paper on the right with three pages. Continue unlocks after a short wait.
 if SERVER then return end
 
-local MOTD = {
-    Slogan = "As reality shatters around us",
-    CloseDelay = 10,
-    Text = [[
-Welcome to Fractured!
+local CLOSE_DELAY = 10
+local DISCORD = "https://discord.gg/XT4A8RMyJN"
 
-INFORMATION:
-This server is a recreation of meleecityv1
-We are expanding on what meleecity was and will be
-All credits for meleecity v1 go to Kazoo and Crow
-
-NEW BINDS:
-Kick = bind "key" "mightyfootengaged"  (the kick bind is different to regular zcity)
-Alt+E on a ragdolled player to choke them
-
-Join the discord!
-https://discord.gg/XT4A8RMyJN
-
-RULES:
-1  Free speech
-UNLESS you are making sexual remarks about / towards children,
-if you make references to real life events. For example, naming yourself after a shooter,
-pedophile, perpetrator of any other tragedy / act of terrorism other than this,
-you can say whatever you want.
-Ban length will depend on the severity of what has been said
-
-2  Sprays
-Just be careful what you spray
-I feel like i dont need to explain this as it should be commons sense
-ban length will depend on severity of the image
-
-3  Targetting
-Just dont target people in general
-if you are clipped targetting the same person 4 times and its evident that you
-are targetting you will be banned for just a day
-
-4  Cheating
-you will get banned. simple
-
-5  Rdm
-do whatever you want, karma deals with this
-]],
+local WELCOME = {
+	"This server is a recreation of meleecityv1.",
+	"We are expanding on what meleecity was and will be.",
+	"All credits for meleecity v1 go to Kazoo and Crow.",
 }
 
-local function U(n) return math.floor(n * ScrH() / 1080) end
+-- what it does, the command it is bound to (nil = fixed keys), what to press
+local CONTROLS = {
+	{ "Kick", bind = "mightyfootengaged", note = "Its own bind, not the one from regular zcity" },
+	{ "Choke someone", keys = "Alt + E", note = "On a ragdolled player" },
+	{ "Charged push", keys = "E + left click", note = "Hold it, let go to push" },
+	{ "Read this again", keys = "!motd", note = "In the chat" },
+}
 
-local function Fonts()
-    local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-    local function mk(name, size, weight)
-        surface.CreateFont(name, { font = face, size = math.max(12, U(size)), weight = weight or 400, antialias = true, extended = true })
-    end
-    mk("FracMOTD_Slogan", 22, 400)
-    mk("FracMOTD_Head", 24, 500)
-    mk("FracMOTD_Body", 21, 400)
-    mk("FracMOTD_Button", 26, 400)
-end
-Fonts()
-hook.Add("OnScreenSizeChanged", "FracMOTD_Fonts", Fonts)
+local RULES = {
+	{ "Free speech", "UNLESS you are making sexual remarks about / towards children, if you make references to real life events. For example, naming yourself after a shooter, pedophile, perpetrator of any other tragedy / act of terrorism other than this, you can say whatever you want. Ban length will depend on the severity of what has been said." },
+	{ "Sprays", "Just be careful what you spray. I feel like I don't need to explain this as it should be common sense. Ban length will depend on the severity of the image." },
+	{ "Targetting", "Just don't target people in general. If you are clipped targetting the same person 4 times and it's evident that you are targetting, you will be banned for just a day." },
+	{ "Cheating", "You will get banned. Simple." },
+	{ "Rdm", "Do whatever you want, karma deals with this." },
+}
 
+local PAGES = { "Welcome", "Controls", "Rules" }
 local LOGO = Material("fractured/logo.png", "smooth mips")
-local blur = Material("pp/blurscreen")
-
-local GLYPHS = "!<>-_/[]{}=+*^?#$%&@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-local function Scramble(text, prog)
-    if prog >= 1 then return text end
-    local shown = math.floor(#text * math.max(prog, 0))
-    local out = {}
-    for i = 1, #text do
-        local c = text:sub(i, i)
-        if i <= shown or c == " " then out[i] = c else local g = math.random(#GLYPHS) out[i] = GLYPHS:sub(g, g) end
-    end
-    return table.concat(out)
-end
-
--- split the text into lines and mark headings / numbered rules
-local function ParseLines()
-    local lines = {}
-    for line in string.gmatch(MOTD.Text .. "\n", "(.-)\n") do
-        local trimmed = string.Trim(line)
-        local kind = "body"
-        if trimmed == "" then kind = "gap"
-        elseif string.EndsWith(trimmed, ":") then kind = "head"
-        elseif string.match(trimmed, "^%d+%s") then kind = "rule" end
-        lines[#lines + 1] = { text = trimmed, kind = kind }
-    end
-    return lines
-end
+local INK, INKSOFT = Color(26, 23, 21), Color(98, 89, 79)
 
 local PANEL = {}
 
 function PANEL:Init()
-    self:SetSize(ScrW(), ScrH())
-    self:SetPos(0, 0)
-    self:MakePopup()
-    self.Open = RealTime()
-    self.Lines = ParseLines()
-    self.Scroll, self.ScrollTarget = 0, 0
-    self:SetAlpha(0)
-    self:AlphaTo(255, 0.3, 0)
+	local K = hg.Kit
+	local U = K.U
+	K.Fonts("FracMOTD", function(mk)
+		mk("FracMOTD_Num", 66, 400, K.HEAD)
+		mk("FracMOTD_Rule", 36, 400, K.HEAD)
+		mk("FracMOTD_Body", 23, 400)
+		mk("FracMOTD_Lead", 31, 400)
+	end)
+	self:SetSize(ScrW(), ScrH())
+	self:SetPos(0, 0)
+	self:MakePopup()
+	self.Open, self.PageAt = RealTime(), RealTime() + 0.35
+	self.Page, self.Scroll, self.ScrollTo, self.MaxScroll = 1, 0, 0, 0
+	self:SetAlpha(0)
+	self:AlphaTo(255, 0.5, 0)
+	local w, h = ScrW(), ScrH()
+	self.Sheet = { x = math.floor(w * 0.43), y = U(150), w = math.floor(w * 0.57 - U(90)), h = h - U(150) - U(150) }
 
-    local motd = self
-    local btn = vgui.Create("DButton", self)
-    btn:SetText("")
-    btn:SetSize(U(320), U(56))
-    btn:SetPos(ScrW() / 2 - U(160), ScrH() - U(110))
-    btn.hov = 0
-    btn.Think = function(s) s.hov = LerpFT(0.2, s.hov, (s:IsHovered() and motd:CanClose()) and 1 or 0) end
-    btn.Paint = function(s, w, h)
-        local left = math.ceil(MOTD.CloseDelay - (RealTime() - motd.Open))
-        local txt = left > 0 and ("CONTINUE IN " .. left) or "CONTINUE"
-        local v = left > 0 and 110 or Lerp(s.hov, 190, 250)
-        draw.SimpleText(txt, "FracMOTD_Button", w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        local lw = U(80) + U(120) * s.hov
-        surface.SetDrawColor(v, v, v, 150)
-        surface.DrawRect(w / 2 - lw / 2, h / 2 + U(20), lw, 1)
-        return true
-    end
-    btn.DoClick = function() if motd:CanClose() then motd:Close() end end
+	local motd = self
+	local x = self.Sheet.x
+	for i, name in ipairs(PAGES) do
+		local b = vgui.Create("DButton", self)
+		b:SetText("")
+		b.k = 0
+		b:SetSize(K.TextW(name, "FracK_Head") + U(70), U(66))
+		b:SetPos(x, U(70))
+		x = x + b:GetWide() + U(6)
+		b.Paint = function(s, bw, bh)
+			local hot = s:IsHovered()
+			if hot and not s.was then surface.PlaySound("ui/buttonrollover.wav") end
+			s.was = hot
+			s.k = K.To(s.k, (motd.Page == i and 1) or (hot and 0.35) or 0, 11)
+			K.Painted(name, "FracK_Head", U(20), bh / 2, 0, K.Out(s.k), 1, hot and 236 or 176)
+			return true
+		end
+		b.DoClick = function()
+			if motd.Page == i then return end
+			surface.PlaySound("shitty/tap_release.wav")
+			motd.Page, motd.PageAt, motd.Scroll, motd.ScrollTo, motd.Seen = i, RealTime(), 0, 0, true
+		end
+	end
+
+	local d = K.Button(self, { text = "Join the Discord", font = "FracK_Sub", click = function() gui.OpenURL(DISCORD) end })
+	d:SetPos(U(72), h - U(110))
+
+	local cont = vgui.Create("DButton", self)
+	cont:SetText("")
+	cont:SetSize(U(460), U(74))
+	cont:SetPos(w - U(90) - U(460), h - U(122))
+	cont.k = 0
+	cont.Paint = function(s, bw, bh)
+		local left = math.ceil(CLOSE_DELAY - (RealTime() - motd.Open))
+		s.k = K.To(s.k, left <= 0 and s:IsHovered() and 1 or 0, 14)
+		local dk = math.max(0, 1 - (RealTime() - (s.deny or 0)) / 0.35)
+		K.Painted(left > 0 and ("Continue in " .. left) or "Continue", "FracK_Head", bw - U(28) + math.sin(RealTime() * 70) * U(8) * dk, bh / 2, 2, K.Out(s.k), 1, left > 0 and 130 or 236)
+		return true
+	end
+	cont.DoClick = function(s)
+		if not motd:CanClose() then s.deny = RealTime() return end
+		surface.PlaySound("shitty/tap_release.wav")
+		motd:Close()
+	end
 end
 
-function PANEL:CanClose() return RealTime() - self.Open >= MOTD.CloseDelay end
+function PANEL:CanClose() return RealTime() - self.Open >= CLOSE_DELAY end
 
 function PANEL:Close()
-    if self.Closing then return end
-    self.Closing = true
-    self:SetMouseInputEnabled(false)
-    self:SetKeyboardInputEnabled(false)
-    self:AlphaTo(0, 0.4, 0, function() if IsValid(self) then self:Remove() end end)
+	if self.Closing then return end
+	self.Closing = true
+	self:SetMouseInputEnabled(false)
+	self:SetKeyboardInputEnabled(false)
+	self:AlphaTo(0, 0.45, 0, function() if IsValid(self) then self:Remove() end end)
 end
 
 function PANEL:OnMouseWheeled(delta)
-    self.ScrollTarget = math.Clamp(self.ScrollTarget - delta * U(60), 0, self.MaxScroll or 0)
-    return true
+	self.ScrollTo = math.Clamp(self.ScrollTo - delta * hg.Kit.U(80), 0, self.MaxScroll)
+	return true
 end
 
 function PANEL:OnKeyCodePressed(key)
-    if (key == KEY_ESCAPE or key == KEY_ENTER or key == KEY_SPACE) and self:CanClose() then self:Close() end
+	if (key == KEY_ESCAPE or key == KEY_ENTER or key == KEY_SPACE) and self:CanClose() then self:Close() end
+end
+
+-- each page writes itself from x, y down, w wide, and returns where it ended.
+-- A(n) is how far the n-th thing has faded in
+local WRITE = {}
+
+WRITE[1] = function(K, x, y, w, A)
+	local U = K.U
+	draw.SimpleText(K.Say("motd_hello", "Welcome to Fractured", 0.35, 0.7), "FracK_Title", x, y, Color(INK.r, INK.g, INK.b, 255 * A(1)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	y = y + U(112)
+	local n = 1
+	for _, para in ipairs(WELCOME) do
+		for _, line in ipairs(K.Wrap(para, "FracMOTD_Lead", w)) do
+			n = n + 1
+			draw.SimpleText(line, "FracMOTD_Lead", x, y, Color(INK.r, INK.g, INK.b, 255 * A(n)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			y = y + U(42)
+		end
+		y = y + U(14)
+	end
+	y = y + U(34)
+	n = n + 2
+	draw.SimpleText("New here?", "FracMOTD_Rule", x, y, Color(150, 28, 24, 255 * A(n)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	y = y + U(50)
+	for _, line in ipairs(K.Wrap("Look at the controls, then the rules. Friends and news are on the Discord.", "FracMOTD_Body", w)) do
+		draw.SimpleText(line, "FracMOTD_Body", x, y, Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, 255 * A(n + 1)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		y = y + U(32)
+	end
+	return y
+end
+
+WRITE[2] = function(K, x, y, w, A)
+	local U = K.U
+	for i, c in ipairs(CONTROLS) do
+		local a = 255 * A(i * 2)
+		local keys, note = c.keys, c.note
+		if c.bind then
+			local key = input.LookupBinding(c.bind)
+			-- not bound yet: say how
+			keys = key and string.upper(key) or "Not bound"
+			if not key then note = 'Console: bind "key" "' .. c.bind .. '"' end
+		end
+		draw.SimpleText(c[1], "FracMOTD_Rule", x, y, Color(INK.r, INK.g, INK.b, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(note, "FracMOTD_Body", x, y + U(42), Color(INKSOFT.r, INKSOFT.g, INKSOFT.b, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		-- the keys, painted at the end of the line
+		local tw = K.TextW(keys, "FracK_Sub")
+		K.Stroke(x + w - tw - U(64), y + U(8), tw * 1.12 + U(64), U(48), K.InOut((A(i * 2) - 0.2) / 0.8), 28, 25, 23, a)
+		draw.SimpleText(keys, "FracK_Sub", x + w - U(34), y + U(32), Color(236, 231, 220, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		y = y + U(108)
+	end
+	return y
+end
+
+WRITE[3] = function(K, x, y, w, A)
+	local U = K.U
+	local n = 0
+	for i, r in ipairs(RULES) do
+		n = n + 1
+		draw.SimpleText(tostring(i), "FracMOTD_Num", x + U(26), y - U(10), Color(158, 28, 24, 255 * A(n)), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		draw.SimpleText(r[1], "FracMOTD_Rule", x + U(76), y, Color(INK.r, INK.g, INK.b, 255 * A(n)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		y = y + U(44)
+		for _, line in ipairs(K.Wrap(r[2], "FracMOTD_Body", w - U(80))) do
+			n = n + 0.6
+			draw.SimpleText(line, "FracMOTD_Body", x + U(76), y, Color(62, 55, 49, 255 * A(n)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			y = y + U(30)
+		end
+		y = y + U(26)
+	end
+	return y
 end
 
 function PANEL:Paint(w, h)
-    -- blurred, darkened game behind
-    surface.SetMaterial(blur)
-    surface.SetDrawColor(255, 255, 255)
-    for i = 1, 3 do
-        blur:SetFloat("$blur", i * 2)
-        blur:Recompute()
-        render.UpdateScreenEffectTexture()
-        surface.DrawTexturedRect(0, 0, w, h)
-    end
-    draw.NoTexture()
-    surface.SetDrawColor(0, 0, 0, 225)
-    surface.DrawRect(0, 0, w, h)
+	local K = hg.Kit
+	local U = K.U
+	local now = RealTime()
+	local age = now - self.Open
+	K.Ground(w, h, 0.2, 0.42)
 
-    local age = RealTime() - self.Open
-    local cx = w / 2
+	-- you, looking back, under the logo
+	local pk = K.InOut((age - 0.3) / 1.1)
+	if pk > 0 then
+		K.Glow(w * 0.215, h * 0.58, w * 0.2, h * 0.5, 158, 28, 24, 44 * pk)
+		K.Person(0, U(210), w * 0.43, h - U(210), { light = pk * 0.9, yaw = 16 - math.min(age, 30) * 0.4, span = 46, z = 52, look = true, nod = 1 })
+		K.Grad("d", 0, h * 0.72, w, h * 0.28, 0, 0, 0, 235)
+	end
+	if not LOGO:IsError() then
+		local lw = math.min(U(660), w * 0.36)
+		local a = K.Out(age / 0.7)
+		surface.SetMaterial(LOGO)
+		surface.SetDrawColor(255, 255, 255, 255 * a)
+		surface.DrawTexturedRect(U(70), U(54) + (1 - a) * U(26), lw, lw / 4)
+		K.Glitch(U(70), U(54), lw, lw / 4, math.max(0, 1 - age / 0.8))
+	end
+	draw.SimpleText(K.Say("motd_slogan", "As reality shatters around us", 0.5, 0.9), "FracK_Large", U(90), U(228), Color(196, 190, 180, 255 * K.Out((age - 0.4) / 0.4)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
-    -- logo + slogan
-    if not LOGO:IsError() then
-        local lw = math.min(U(720), w * 0.5)
-        local lh = lw / 4
-        local a = math.Clamp(age / 0.6, 0, 1)
-        surface.SetMaterial(LOGO)
-        surface.SetDrawColor(255, 255, 255, 255 * a)
-        surface.DrawTexturedRect(cx - lw / 2, U(40) + (1 - a) * U(20), lw, lh)
-        draw.NoTexture()
-    end
-    draw.SimpleText(Scramble(MOTD.Slogan, (age - 0.3) / 0.8), "FracMOTD_Slogan", cx, U(232), Color(170, 170, 170, 255 * math.Clamp(age / 0.5, 0, 1)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- the sheet, swung a little as a page is turned
+	local s = self.Sheet
+	local t = now - self.PageAt
+	local inK = K.Out(age / 0.6)
+	local turn = 1 - K.Out(t / 0.35)
+	K.Tilt(self, s.x + s.w / 2, s.y + s.h / 2, 0.5 + 0.9 * turn, 1 - 0.012 * turn)
+	K.Paper(s.x, s.y + (1 - inK) * U(60), s.w, s.h, 223, 217, 203, 255 * inK, 4 + self.Page * 3, 2.2)
+	K.TiltEnd()
 
-    local lineW = U(820) * (1 - (1 - math.Clamp((age - 0.4) / 0.8, 0, 1)) ^ 3)
-    surface.SetDrawColor(220, 220, 220, 60)
-    surface.DrawRect(cx - lineW / 2, U(262), lineW, 1)
-
-    -- text column
-    local top, bottom = U(290), h - U(130)
-    local colW = math.min(U(900), w * 0.7)
-    local x = cx - colW / 2
-    self.Scroll = Lerp(FrameTime() * 12, self.Scroll, self.ScrollTarget)
-
-    local sx, sy = self:LocalToScreen(0, top)
-    render.SetScissorRect(sx, sy, sx + w, sy + (bottom - top), true)
-    local y = top + U(10) - self.Scroll
-    for i, l in ipairs(self.Lines) do
-        local la = math.Clamp((age - 0.5 - i * 0.025) / 0.4, 0, 1)
-        if l.kind == "gap" then
-            y = y + U(14)
-        elseif l.kind == "head" then
-            y = y + U(6)
-            draw.SimpleText(l.text, "FracMOTD_Head", x, y, Color(240, 240, 240, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            surface.SetDrawColor(220, 220, 220, 50 * la)
-            surface.DrawRect(x, y + U(32), colW, 1)
-            y = y + U(42)
-        elseif l.kind == "rule" then
-            draw.SimpleText(l.text, "FracMOTD_Head", x, y, Color(225, 225, 225, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            y = y + U(32)
-        else
-            draw.SimpleText(l.text, "FracMOTD_Body", x + (i > 1 and U(2) or 0), y, Color(175, 175, 175, 255 * la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            y = y + U(28)
-        end
-    end
-    render.SetScissorRect(0, 0, 0, 0, false)
-    local total = (y + self.Scroll) - top
-    self.MaxScroll = math.max(0, total - (bottom - top) + U(20))
-
-    -- soft fades at the top and bottom of the scrolling text
-    for k = 0, 9 do
-        local a = 225 * (1 - k / 10)
-        surface.SetDrawColor(0, 0, 0, a * 0.6)
-        surface.DrawRect(0, top + k * U(3), w, U(3))
-        surface.DrawRect(0, bottom - (k + 1) * U(3), w, U(3))
-    end
-
-    if self.MaxScroll > 0 and self.ScrollTarget < self.MaxScroll - 2 then
-        draw.SimpleText("SCROLL", "FracMOTD_Body", cx, bottom + U(6), Color(140, 140, 140, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-    end
+	local pad = U(62)
+	local top, bottom = s.y + U(40), s.y + s.h - U(40)
+	self.Scroll = K.To(self.Scroll, self.ScrollTo, 12)
+	local lx, ly = self:LocalToScreen(s.x, top)
+	render.SetScissorRect(lx, ly, lx + s.w, ly + bottom - top, true)
+	local y0 = top + U(18) - self.Scroll
+	local ok, y1 = pcall(WRITE[self.Page], K, s.x + pad, y0, s.w - pad * 2, function(n) return K.Out((t - 0.08 - n * 0.05) / 0.35) end)
+	render.SetScissorRect(0, 0, 0, 0, false)
+	if not ok then ErrorNoHaltWithStack(y1) y1 = y0 end
+	self.MaxScroll = math.max(0, y1 - y0 + U(30) - (bottom - top))
+	self.ScrollTo = math.min(self.ScrollTo, self.MaxScroll)
+	-- more below: the paper darkens and says so
+	if self.MaxScroll - self.Scroll > U(6) then
+		K.Grad("d", s.x, bottom - U(60), s.w, U(62), 198, 190, 174, 255)
+		draw.SimpleText("Scroll for more", "FracK_Note", s.x + s.w / 2, bottom + U(4), INKSOFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	end
+	K.Grain(0, 0, w, h, 5)
 end
 
 vgui.Register("MCityMOTD", PANEL, "EditablePanel")
 
 local function OpenMOTD()
-    if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
-    MCityMOTDFrame = vgui.Create("MCityMOTD")
+	if IsValid(MCityMOTDFrame) then MCityMOTDFrame:Remove() end
+	if not (hg and hg.Kit) then return end
+	MCityMOTDFrame = vgui.Create("MCityMOTD")
 end
 
--- Open MOTD when player joins (once the appearance file exists)
 hook.Add("InitPostEntity", "OpenMCityMOTD", function()
-    if not file.Exists("mcity/appearance.json", "DATA") then
-        timer.Create("MCityMOTD_WaitForAppearance", 1, 0, function()
-            if file.Exists("mcity/appearance.json", "DATA") then
-                timer.Remove("MCityMOTD_WaitForAppearance")
-                OpenMOTD()
-            end
-        end)
-    else
-        OpenMOTD()
-    end
+	timer.Create("MCityMOTD_Open", 0.5, 0, function()
+		if not IsValid(LocalPlayer()) or gui.IsGameUIVisible() or not (hg and hg.Kit) then return end
+		timer.Remove("MCityMOTD_Open")
+		OpenMOTD()
+	end)
 end)
-
 concommand.Add("mcity_motd_test", OpenMOTD)
 
 local function OpenMOTDCommand(ply, text)
-    if ply ~= LocalPlayer() then return end
-    if string.lower(string.Trim(text)) == "!motd" then
-        OpenMOTD()
-        return true
-    end
+	if ply ~= LocalPlayer() then return end
+	if string.lower(string.Trim(text)) == "!motd" then
+		OpenMOTD()
+		return true
+	end
 end
 
 hook.Add("OnPlayerChat", "MCityMOTDChatCommand", function(ply, text)
-    return OpenMOTDCommand(ply, text)
+	return OpenMOTDCommand(ply, text)
 end)
 
 hook.Add("HG_OnPlayerCommand", "MCityMOTDHGCommand", function(ply, textTable)
-    if not textTable or not textTable[1] then return end
-    return OpenMOTDCommand(ply, textTable[1])
+	if not textTable or not textTable[1] then return end
+	return OpenMOTDCommand(ply, textTable[1])
 end)

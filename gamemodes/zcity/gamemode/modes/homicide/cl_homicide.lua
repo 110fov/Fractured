@@ -398,6 +398,8 @@ function MODE:RenderScreenspaceEffects()
 	-- MODE.DynamicFadeScreenEndTime = MODE.DynamicFadeScreenEndTime or 0
 	fade_end_time = MODE.DynamicFadeScreenEndTime or 0
 	local time_diff = fade_end_time - CurTime()
+	-- the intro (MODE:HUDPaint) brings its own black and tears it open at the end
+	if MODE.IntroShown and CurTime() - MODE.IntroShown < 0.25 then zb.RemoveFade() return end
 
 	if(time_diff > 0)then
 		zb.RemoveFade()
@@ -416,38 +418,7 @@ local handicap = {
 	[4] = "You are handicapped: you are physically incapacitated."
 }
 
-local function RSFonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight, italic)
-		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-	end
-	mk("FracRS_Kicker", 20, 400)
-	mk("FracRS_Mode", 34, 400, true)
-	mk("FracRS_YouAre", 24, 400, true)
-	mk("FracRS_Role", 72, 500)
-	mk("FracRS_Body", 26, 400)
-	mk("FracRS_Small", 21, 400)
-	mk("FracRS_Huge", 132, 700)
-end
-RSFonts()
-hook.Add("OnScreenSizeChanged", "FracRoundStart_Fonts", RSFonts)
-
 local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
-
--- soften the role colours so they sit with the black and white look
-local function Soft(c, a)
-	local g = (c.r + c.g + c.b) / 3
-	return Color(Lerp(0.35, c.r, g) + 30, Lerp(0.35, c.g, g) + 30, Lerp(0.35, c.b, g) + 30, a)
-end
-
--- text that fades up into place; `at` is when it starts (seconds after the round began)
-local function Calm(text, font, x, y, col, at, t)
-	local k = EaseOut((t - at) / 0.9)
-	if k <= 0 then return end
-	local c = Color(col.r, col.g, col.b, (col.a or 255) * k)
-	draw.SimpleText(text, font, x + 1, y + 1 + (1 - k) * 10, Color(0, 0, 0, c.a * 0.6), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(text, font, x, y + (1 - k) * 10, c, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-end
 
 -- ---------------------------------------------------------------------------
 -- Fractured intro: the normal intro, clean and readable, that keeps breaking.
@@ -465,9 +436,9 @@ local MAJOR_HITS = { { 1.15, 0.16 }, { 2.9, 0.28 }, { 4.7, 0.12 }, { 5.55, 0.4 }
 -- "wrong" text an element flickers to now and then (role names are filled in
 -- each frame from the round's own roles)
 local GLITCH_ALT = {
-	["you are"] = { "you were", "you aren't", "who are you", "you are" },
+	["Homicide"] = { "Suicide", "H0micide", "Homic1de" },
 	["Fractured"] = { "Fr4ctured", "Fractur", "Fixed", "F R A C T U R E D" },
-	["HOMICIDE"] = { "HOMIC1DE", "SUICIDE", "H0MICIDE" },
+
 }
 
 -- stable pseudo-random 0..1 for (a, b)
@@ -658,101 +629,54 @@ end
 function MODE:HUDPaint()
 	if not MODE.Type or not MODE.TypeObjectives[MODE.Type] then return end
 	if lply:Team() == TEAM_SPECTATOR then return end
-	if StartTime + 12 < CurTime() then return end
-
-	fade = Lerp(FrameTime()*1, fade, math.Clamp(StartTime + 5 - CurTime(),-2,2))
-	local fa = math.Clamp(fade, 0, 1)
-	if fa <= 0 then return end
+	if not StartTime then return end
+	-- picking a role keeps the screen black longer
+	local len = (MODE.DynamicFadeScreenEndTime or 0) - StartTime + 0.4
 	local t = CurTime() - StartTime
+	if t < 0 or t >= len then return end
+	MODE.IntroShown = CurTime()
 	local fractured = MODE.Type == "fractured"
 	local objs = MODE.TypeObjectives[MODE.Type]
+	local fa = 1 - math.Clamp((t - (len - hg.Kit.INTRO_OPEN - 0.3)) / 0.35, 0, 1)
 
-	-- one function for both looks. Fractured is the same clean layout; during a
-	-- big hit the whole picture also jumps a little sideways
-	local gx, gy = 0, 0
-	if fractured and MajorHit(t) then
-		local slot = math.floor(t / GLITCH_SLOT)
-		gx = (H(slot, 70) - 0.5) * 40 * (ScrH() / 1080)
-		gy = (H(slot, 71) - 0.5) * 10 * (ScrH() / 1080)
-	end
-	local Draw = fractured
-		and function(text, font, x, y, col, at, amt) Glitch(text, font, x + gx, y + gy, col, at, t, amt or 0.5) end
-		or function(text, font, x, y, col, at) Calm(text, font, x, y, col, at, t) end
+	local mine = (lply.isTraitor and objs.traitor) or (lply.isGunner and objs.gunner) or objs.innocent
+	-- "a Bystander" -> "Bystander": the line above already says "You are"
+	local role = string.gsub(string.gsub(mine.name, "^[Aa]n? ", ""), "^[Tt]he ", "")
+	local grey = Color(170, 166, 160)
 
-	local white = Color(235, 235, 235, 255 * fa)
-	local grey = Color(150, 150, 150, 255 * fa)
+	local lines = {}
+	local function Line(text, col, small) lines[#lines + 1] = { text = text, col = col, small = small } end
 
-	local typeName = MODE.TypeNames[MODE.Type] or "Unknown"
-	Draw("HOMICIDE", "FracRS_Kicker", sw * 0.5, sh * 0.1, grey, 0.1, 0.3)
-	if MODE.Type ~= "deception" then
-		-- the mode's own name breaks the most
-		Draw(typeName, "FracRS_Mode", sw * 0.5, sh * 0.1 + ScreenScale(13), white, 0.35, 1)
-	end
-
-	local Rolename = ( lply.isTraitor and objs.traitor.name ) or ( lply.isGunner and objs.gunner.name ) or objs.innocent.name
-	local roleCol = ( lply.isTraitor and objs.traitor.color1 ) or ( lply.isGunner and objs.gunner.color1 ) or objs.innocent.color1
-	local ColorRole = Soft(roleCol, 255 * fa)
-	if fractured then
-		-- for a frame you might be someone else
-		local alts = GLITCH_ALT[Rolename] or {}
-		GLITCH_ALT[Rolename] = alts
-		alts[1], alts[2], alts[3], alts[4] = objs.traitor.name, objs.gunner.name, objs.innocent.name, "nobody"
-	end
-
-	Draw("you are", "FracRS_YouAre", sw * 0.5, sh * 0.5 - ScreenScale(24), grey, 0.8, 0.3)
-	Draw(Rolename, "FracRS_Role", sw * 0.5, sh * 0.5, ColorRole, 1.0, 0.9)
-
-	local cur_y = sh * 0.5 + ScreenScale(6)
-	local at = 1.4
-	local function Line(text, font, col, gap)
-		cur_y = cur_y + ScreenScale(gap or 16)
-		Draw(text, font, sw * 0.5, cur_y, col, at, 0.35)
-		at = at + 0.15
-	end
-
-	if lply.SubRole and lply.SubRole ~= "" then
-		Line((MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Name) or lply.SubRole, "FracRS_Body", ColorRole, 20)
-	end
-
-	if not lply.MainTraitor and lply.isTraitor then
-		Line("Assistant", "FracRS_Body", ColorRole)
-	end
+	local sub = lply.SubRole and lply.SubRole ~= "" and MODE.SubRoles[lply.SubRole] or nil
+	if lply.SubRole and lply.SubRole ~= "" then Line((sub and sub.Name) or lply.SubRole, Color(225, 222, 214)) end
+	if not lply.MainTraitor and lply.isTraitor then Line("Assistant", Color(225, 222, 214)) end
 
 	if lply.isTraitor then
 		if lply.MainTraitor then
 			MODE.TraitorsLocal = MODE.TraitorsLocal or {}
 			if #MODE.TraitorsLocal > 1 then
-				Line("your accomplices", "FracRS_Small", grey, 20)
-				for _, info in ipairs(MODE.TraitorsLocal) do
-					Line(info[2], "FracRS_Body", Color(info[1].r, info[1].g, info[1].b, 255 * fa), 13)
-				end
+				Line("With you:", grey, true)
+				for _, info in ipairs(MODE.TraitorsLocal) do Line(info[2], info[1]) end
 			end
 		else
 			-- assistants: who the main traitor is (no secret words in fractured)
-			local mainInfo
 			for _, info in ipairs(MODE.TraitorTeam or {}) do
-				if info[4] then mainInfo = info break end
-			end
-			if mainInfo then
-				Line("your main traitor", "FracRS_Small", grey, 20)
-				Line(mainInfo[2], "FracRS_Body", Color(mainInfo[1].r, mainInfo[1].g, mainInfo[1].b, 255 * fa), 13)
+				if info[4] then
+					Line("Your main traitor:", grey, true)
+					Line(info[2], info[1])
+					break
+				end
 			end
 		end
 	end
 
 	local occupationName = hg.occs and hg.occs.DisplayName(lply)
-	if occupationName then
-		Line("Occupation: " .. occupationName, "FracRS_Small", grey, 20)
-	end
+	if occupationName then Line("Occupation: " .. occupationName, grey, true) end
+	local sick = handicap[lply:GetLocalVar("karma_sickness", 0)]
+	if sick then Line(sick, grey, true) end
 
-	if handicap[lply:GetLocalVar("karma_sickness", 0)] then
-		Line(handicap[lply:GetLocalVar("karma_sickness", 0)], "FracRS_Small", grey, 16)
-	end
-
-	local Objective = ( lply.isTraitor and objs.traitor.objective ) or ( lply.isGunner and objs.gunner.objective ) or objs.innocent.objective
-	if lply.SubRole and lply.SubRole ~= "" and MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Objective then
-		Objective = MODE.SubRoles[lply.SubRole].Objective
-	end
+	local Objective = mine.objective
+	if sub and sub.Objective then Objective = sub.Objective end
 	if not lply.MainTraitor and lply.isTraitor then
 		Objective = "You are equipped with nothing. Help other traitors win."
 	end
@@ -760,17 +684,37 @@ function MODE:HUDPaint()
 		Objective = "Round is starting..."
 	end
 
-	-- a short rule above the objective, drawn out from the middle
-	local lk = EaseOut((t - 2.0) / 1.2)
-	if lk > 0 then
-		surface.SetDrawColor(255, 255, 255, 50 * fa)
-		local lw = sw * 0.18 * lk
-		surface.DrawRect(sw * 0.5 - lw, sh * 0.9 - ScreenScale(14), lw * 2, 1)
+	-- Fractured is the same screen, except that the words keep breaking; during
+	-- a big hit they jump sideways too
+	local words
+	if fractured then
+		local gx, gy = 0, 0
+		if MajorHit(t) then
+			local slot = math.floor(t / GLITCH_SLOT)
+			gx = (H(slot, 70) - 0.5) * 40 * (ScrH() / 1080)
+			gy = (H(slot, 71) - 0.5) * 10 * (ScrH() / 1080)
+		end
+		-- for a frame you might be someone else
+		GLITCH_ALT[role] = GLITCH_ALT[role] or { objs.traitor.name, objs.gunner.name, objs.innocent.name, "nobody" }
+		local AT, RATE = { 0.1, 0.35, 1.0 }, { 0.3, 1, 0.9 }
+		words = function(text, font, x, y, col, k, id)
+			surface.SetFont(font)
+			Glitch(text, font, x + surface.GetTextSize(text) / 2 + gx, y + gy, col, AT[id] or 1, t, RATE[id] or 0.5)
+		end
 	end
-	Draw(Objective, "FracRS_Body", sw * 0.5, sh * 0.9, Color(210, 210, 210, 255 * fa), 2.2, 0.25)
+
+	hg.Kit.Intro(t, {
+		len = len,
+		title = "Homicide",
+		kind = MODE.Type ~= "deception" and MODE.TypeNames[MODE.Type] or nil,
+		role = role,
+		col = mine.color1,
+		lines = lines,
+		goal = Objective,
+		text = words,
+	})
 
 	if fractured then GlitchScreen(t, fa) end
-
 	if hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
 		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fa / 2)
@@ -795,13 +739,13 @@ net.Receive("hmcd_roundend", function()
 	for key = 1, net.ReadUInt(MODE.TraitorExpectedAmtBits) do
 		local traitor = net.ReadEntity()
 		traitors[key] = traitor
-		traitor.isTraitor = true
+		if IsValid(traitor) then traitor.isTraitor = true end -- (they may have left)
 	end
 
 	for key = 1, net.ReadUInt(MODE.TraitorExpectedAmtBits) do
 		local gunner = net.ReadEntity()
 		gunners[key] = gunner
-		gunner.isGunner = true
+		if IsValid(gunner) then gunner.isGunner = true end
 	end
 
 	timer.Simple(2.5, function()

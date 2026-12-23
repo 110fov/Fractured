@@ -95,7 +95,7 @@ function SWEP:Heal(ent, mode)
 
 	local org = ent.organism
 	if not org then return end
-	if self:Tourniquet(ent, bone) then
+	if self:Tourniquet(ent) then
 		self.modeValues[1] = 0
 		owner:SelectWeapon("weapon_hands_sh")
 		self:Remove()

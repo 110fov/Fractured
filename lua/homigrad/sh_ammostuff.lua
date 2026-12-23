@@ -3367,8 +3367,8 @@ if CLIENT then
 	local red = Color(75,25,25)
 	local panclr = Color( 0, 0, 0, 140)
 
-	local gradient_u = Material("vgui/gradient-u")
-	local gradient_d = Material("vgui/gradient-d")
+	local gradient_u = hg.GradMat("vgui/gradient-u")
+	local gradient_d = hg.GradMat("vgui/gradient-d")
 	BlurBackground = hg.DrawBlur
 
 	local function PaintInnerFrame(self,w,h)

@@ -14,9 +14,8 @@ end
 
 local function SilenceRagdollSurfaces(rag)
 	if not IsRagdoll(rag) then return end
-	-- The both-legs slide intentionally swaps the leg bones to "ice"; the
-	-- periodic silence pass must not stomp that temporary friction.
-	if rag.hgLegsSlick then return end
+
+	if rag.hgLegsSlick then return end -- sliding on both legs (sv_ragdoll_kicks.lua)
 	for i = 0, rag:GetPhysicsObjectCount() - 1 do
 		local phys = rag:GetPhysicsObjectNum(i)
 		if IsValid(phys) then phys:SetMaterial("gmod_silent") end
@@ -47,6 +46,7 @@ local function NearRagdoll(pos)
 end
 
 hook.Add("EntityEmitSound", "hg_block_ragdoll_impact_sounds", function(data)
+	if hg.hitSoundOpen then return end -- a punch or a kick (hg.HitSound)
 	local ent = data.Entity
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
 

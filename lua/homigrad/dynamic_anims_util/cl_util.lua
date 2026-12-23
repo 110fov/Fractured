@@ -22,8 +22,12 @@ hook.Add("CalcMainActivity", "SLCAnim_Activity", function(ply, vel)
 	local needAutoStop = ply:GetNWBool("hg_NeedAutoStop", false)
 	local autostopAdjust = ply:GetNWFloat("hg_AutoStopAdjust", 0)
 
+	-- the standing kicks are posed by hand (cl_kick_pose.lua), over the ordinary stance
+	if hg.KickStyleOf and hg.KickStyleOf(ply) then return end
+
 	if str ~= nil and str ~= "" then
-		ply:SetCycle((CurTime() - st) / num)
+		local now = ply.hgHitstopOffset and hg.HitstopVisualTime and hg.HitstopVisualTime(ply) or CurTime()
+		ply:SetCycle((now - st) / num)
 
 		return -1, ply:LookupSequence(str)
 	end

@@ -48,8 +48,7 @@ end
 if SERVER then
     local function ClearStaleNeckState(target)
         if not IsValid(target) or not target.ZC_Neck then return end
-        local rag = target.ZC_Neck.stumbleRag
-        if IsValid(rag) and hg.StopRagdollStumble then hg.StopRagdollStumble(rag) end
+
         target.ZC_Neck = nil
         timer.Remove("ZC_Neck_" .. target:EntIndex())
         target:SetNWBool("ZC_NeckDown", false)

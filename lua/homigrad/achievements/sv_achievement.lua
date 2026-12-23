@@ -277,7 +277,8 @@ hook.Add("HG_OnOtrub","hg_illbeback_Acchivment",function(ply)
     if ply:IsRagdoll() then
         ply = hg.RagdollOwner(ply)
     end
-    if hg.achievements.GetPlayerAchievement(ply,"illbeback")["value"] == 1 and ply.illbeback > CurTime() then
+    if not IsValid(ply) or not ply:IsPlayer() then return end
+    if hg.achievements.GetPlayerAchievement(ply,"illbeback")["value"] == 1 and (ply.illbeback or 0) > CurTime() then
         hg.achievements.SetPlayerAchievement(ply,"illbeback",2)
     end
 end)

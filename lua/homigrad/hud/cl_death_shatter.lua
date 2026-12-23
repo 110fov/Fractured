@@ -45,13 +45,14 @@ local VERDICTS = { "DECEASED", "TERMINATED", "FRACTURED" }
 local BEATS = { 0.25, 1.05 } -- the heart's last beats before the light
 local T_SPREAD = BEATS[2]   -- the crack gives way further on the last beat
 
+local K = hg.Kit
 local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
 local function Smooth(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
 local function Fonts()
 	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	surface.CreateFont("FracDeath_Name", { font = face, size = math.floor(64 * ScrH() / 1080), weight = 500, antialias = true, extended = true })
-	surface.CreateFont("FracDeath_Sub", { font = face, size = math.floor(20 * ScrH() / 1080), weight = 400, antialias = true, extended = true })
+	surface.CreateFont("FracDeath_Name", { font = K.HEAD, size = math.floor(84 * ScrH() / 1080), weight = 400, antialias = true, extended = true })
+	surface.CreateFont("FracDeath_Sub", { font = face, size = math.floor(24 * ScrH() / 1080), weight = 400, antialias = true, extended = true })
 	-- hand-scrawled look (Ink Free ships with Windows 10/11; falls back to the default font elsewhere)
 	surface.CreateFont("FracDeath_Scrawl", { font = "Ink Free", size = math.floor(54 * ScrH() / 1080), weight = 700, antialias = true, extended = true })
 end
@@ -257,21 +258,10 @@ local function CrackSeg(ax, ay, bx, by, wid, a)
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.5 or a <= 0 then return end
 	local nx, ny = -dy / len, dx / len
-	if wid > 1.3 then
-		local hw = wid * 0.5
-		local q = {
-			{ x = ax + nx * hw, y = ay + ny * hw }, { x = bx + nx * hw * 0.8, y = by + ny * hw * 0.8 },
-			{ x = bx - nx * hw * 0.8, y = by - ny * hw * 0.8 }, { x = ax - nx * hw, y = ay - ny * hw },
-		}
-		surface.SetDrawColor(20, 22, 26, 70 * a)
-		surface.DrawPoly(q)
-		surface.DrawPoly({ q[4], q[3], q[2], q[1] })
-	end
+	if wid > 1.3 then K.Line(ax, ay, bx, by, wid * 1.7, 14, 16, 20, 105 * a) end
 	local o = math.max(wid * 0.5, 0.6)
-	surface.SetDrawColor(0, 0, 0, 90 * a)
-	surface.DrawLine(ax - nx * o, ay - ny * o + 1, bx - nx * o, by - ny * o + 1)
-	surface.SetDrawColor(240, 244, 250, 215 * a)
-	surface.DrawLine(ax + nx * o * 0.4, ay + ny * o * 0.4, bx + nx * o * 0.4, by + ny * o * 0.4)
+	K.Line(ax - nx * o, ay - ny * o + 1, bx - nx * o, by - ny * o + 1, math.max(wid * 0.6, 1), 0, 0, 0, 120 * a)
+	K.Line(ax + nx * o * 0.4, ay + ny * o * 0.4, bx + nx * o * 0.4, by + ny * o * 0.4, math.max(wid * 0.55, 1), 240, 244, 250, 235 * a)
 end
 
 ---------------------------------------------------------------------------
@@ -498,27 +488,9 @@ end)
 ---------------------------------------------------------------------------
 -- over everything: crack lines, the closing dark, the name
 ---------------------------------------------------------------------------
-local function Annulus(cx, cy, r1, r2, a1, a2, seg)
-	local step = math.pi * 2 / seg
-	for i = 0, seg - 1 do
-		local t1, t2 = i * step, (i + 1) * step
-		local c1, s1, c2, s2 = math.cos(t1), math.sin(t1), math.cos(t2), math.sin(t2)
-		surface.SetDrawColor(0, 0, 0, a1)
-		-- two triangles so the inner and outer alpha can differ
-		surface.DrawPoly({ { x = cx + c1 * r1, y = cy + s1 * r1 }, { x = cx + c2 * r1, y = cy + s2 * r1 }, { x = cx + c2 * r2, y = cy + s2 * r2 }, { x = cx + c1 * r2, y = cy + s1 * r2 } })
-	end
-end
-
 -- dark closing in from the edges: clear inside r, black outside r + soft
-local function Tunnel(cx, cy, r, soft, maxA, diag)
-	draw.NoTexture()
-	local rings = 14
-	for i = 0, rings - 1 do
-		local f1, f2 = i / rings, (i + 1) / rings
-		local a = maxA * Smooth((f1 + f2) / 2)
-		Annulus(cx, cy, r + soft * f1, r + soft * f2, a, a, 56)
-	end
-	Annulus(cx, cy, r + soft, diag, maxA, maxA, 56)
+local function Tunnel(cx, cy, r, soft, maxA)
+	K.Tunnel(cx, cy, r, soft, maxA, ScrW(), ScrH())
 end
 
 ---------------------------------------------------------------------------
@@ -528,22 +500,28 @@ end
 ---------------------------------------------------------------------------
 local glowMat = Material("sprites/light_glow02_add")
 
--- untextured triangle; drawn in both windings so it shows whichever way it faces
-local function Tri(a, b, c)
-	surface.DrawPoly({ a, b, c })
-	surface.DrawPoly({ c, b, a })
-end
-
--- a cone of light from (cx,cy) along (dx,dy): bright at the source, fading out
--- to nothing at the tip (stacked shorter cones fake the gradient)
-local function Cone(cx, cy, dx, dy, reach, width, alpha, r, g, b, layers)
+-- a shaft of light from (cx,cy) along (dx,dy): bright at the source, soft at the
+-- sides and gone at the tip. Half of a round glow, pulled out and widening
+local CONE_STEPS = 6
+local cone = { {}, {}, {}, {} }
+local enoc = { cone[4], cone[3], cone[2], cone[1] }
+local function Cone(cx, cy, dx, dy, reach, width, alpha, r, g, b)
+	surface.SetMaterial(K.Mats.glow)
+	surface.SetDrawColor(r, g, b, math.min(alpha, 255))
 	local px, py = -dy, dx
-	local o = { x = cx, y = cy }
-	for j = 1, layers do
-		local f = j / layers
-		local L, W = reach * f, width * f
-		surface.SetDrawColor(r, g, b, alpha / layers)
-		Tri(o, { x = cx + dx * L + px * W, y = cy + dy * L + py * W }, { x = cx + dx * L - px * W, y = cy + dy * L - py * W })
+	for i = 1, CONE_STEPS do
+		local f1, f2 = (i - 1) / CONE_STEPS, i / CONE_STEPS
+		local w1, w2 = width * (0.14 + 0.86 * f1), width * (0.14 + 0.86 * f2)
+		local x1, y1, x2, y2 = cx + dx * reach * f1, cy + dy * reach * f1, cx + dx * reach * f2, cy + dy * reach * f2
+		local u1, u2 = 0.5 + f1 * 0.5, 0.5 + f2 * 0.5
+		local a, p, q, z = cone[1], cone[2], cone[3], cone[4]
+		a.x, a.y, a.u, a.v = x1 - px * w1, y1 - py * w1, u1, 0
+		p.x, p.y, p.u, p.v = x2 - px * w2, y2 - py * w2, u2, 0
+		q.x, q.y, q.u, q.v = x2 + px * w2, y2 + py * w2, u2, 1
+		z.x, z.y, z.u, z.v = x1 + px * w1, y1 + py * w1, u1, 1
+		-- whichever way it faces, one of the two shows
+		surface.DrawPoly(cone)
+		surface.DrawPoly(enoc)
 	end
 end
 
@@ -551,23 +529,6 @@ local function Glow(x, y, sw, sh, r, g, b, a)
 	surface.SetMaterial(glowMat)
 	surface.SetDrawColor(r, g, b, math.Clamp(a, 0, 255))
 	surface.DrawTexturedRect(x - sw / 2, y - sh / 2, sw, sh)
-end
-
-local function Ring(cx, cy, rad, thick, a)
-	local seg = 72
-	for k = 0, thick - 1 do
-		local rr = rad + k
-		local lx, ly
-		for i = 0, seg do
-			local an = i / seg * math.pi * 2
-			local x, y = cx + math.cos(an) * rr, cy + math.sin(an) * rr
-			if lx then
-				surface.SetDrawColor(255, 255, 255, a * (1 - k / thick))
-				surface.DrawLine(lx, ly, x, y)
-			end
-			lx, ly = x, y
-		end
-	end
 end
 
 -- random extras for this death: thin god rays and sparks thrown out of the crack
@@ -621,16 +582,15 @@ local function DrawLight(C, t, w, h)
 			if d < reachD then
 				local near = 1 - d / reachD
 				local inten = (0.35 + 0.65 * near) * (0.5 + 0.5 * leak) * hum
-				for o = -3, 3 do
-					local fall = 1 - math.abs(o) / 4
-					surface.SetDrawColor(255, 245, 225, 150 * inten * fall * fall)
-					surface.DrawLine(a.x + o, a.y, b.x + o, b.y)
-					surface.DrawLine(a.x, a.y + o, b.x, b.y + o)
-				end
+				-- hot and wide at the break, a thread further out
+				local sz = 0.25 + 0.75 * near
+				K.Line(a.x, a.y, b.x, b.y, h * 0.011 * sz, 255, 226, 180, 105 * inten * near)
+				K.Line(a.x, a.y, b.x, b.y, math.max(h * 0.0026 * sz, 1), 255, 250, 240, 255 * inten * (0.4 + 0.6 * near))
 			end
 		end
 	end
 
+	draw.NoTexture()
 	-- 2. the glass around the impact lights up from inside, ring by ring
 	for _, c in ipairs(C.cells) do
 		if c.ring <= 2 then
@@ -666,8 +626,8 @@ local function DrawLight(C, t, w, h)
 					local reach = C.diag * 1.1 * grow
 					local wide = h * (0.035 + 0.16 * bk) * (0.75 + 0.5 * ((i * 0.37) % 1))
 					-- soft warm shaft with a brighter thin core (no rainbow fringing)
-					Cone(cx, cy, math.cos(ang), math.sin(ang), reach, wide, 120 * hum, 255, 246, 232, 7)
-					Cone(cx, cy, math.cos(ang), math.sin(ang), reach * 0.9, wide * 0.16, 200 * hum, 255, 255, 255, 5)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach, wide * 1.7, 190 * hum, 255, 246, 232)
+					Cone(cx, cy, math.cos(ang), math.sin(ang), reach * 0.95, wide * 0.3, 255 * hum, 255, 255, 255)
 				end
 			end
 		end
@@ -677,7 +637,7 @@ local function DrawLight(C, t, w, h)
 			local g = Ease((lt - LEAK - r.delay) / 0.4)
 			if g > 0 then
 				local an = r.ang + r.spin * (lt - LEAK)
-				Cone(cx, cy, math.cos(an), math.sin(an), C.diag * r.len * g, h * r.width * (1 + bk * 2), r.a * hum, 255, 250, 240, 4)
+				Cone(cx, cy, math.cos(an), math.sin(an), C.diag * r.len * g, h * r.width * (1 + bk * 2), r.a * 1.7 * hum, 255, 250, 240)
 			end
 		end
 
@@ -735,10 +695,7 @@ local function PenStroke(x1, y1, x2, y2, prog, thick, alpha, frame, id)
 		local x = Lerp(f, x1, x2) + Noise(id + i, frame) * thick * 0.6
 		local y = Lerp(f, y1, y2) + Noise(id + i + 50, frame) * thick * 0.9
 		if last then
-			for o = -math.floor(thick / 2), math.floor(thick / 2) do
-				surface.SetDrawColor(235, 235, 235, alpha * (o == 0 and 1 or 0.7))
-				surface.DrawLine(last[1], last[2] + o, x, y + o)
-			end
+			K.Line(last[1], last[2], x, y, thick, 235, 235, 235, alpha)
 		end
 		last = { x, y }
 	end
@@ -856,9 +813,9 @@ local function DrawScrawl(t, cx, cy, a, h)
 			local sz = math.max(2, sp.size * h)
 			surface.SetDrawColor(230, 230, 230, 200 * a)
 			if sp.streak then
-				surface.DrawLine(c[1] + math.cos(sp.ang) * h * 0.02, c[2] + math.sin(sp.ang) * h * 0.014, px, py)
+				K.Line(c[1] + math.cos(sp.ang) * h * 0.02, c[2] + math.sin(sp.ang) * h * 0.014, px, py, 1.2, 230, 230, 230, 200 * a)
 			end
-			surface.DrawRect(px - sz / 2, py - sz / 2, sz, sz)
+			K.Disc(px, py, sz * 0.5, 230, 230, 230, 200 * a)
 		end
 	end
 
@@ -936,13 +893,13 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 					if glintR > 0 then
 						local gd = math.abs(dist - glintR) / (h * 0.06)
 						if gd < 1 then
-							surface.SetDrawColor(255, 255, 255, 170 * (1 - gd) * lineA * kind)
-							surface.DrawLine(a.x, a.y, x2, y2)
+							K.Line(a.x, a.y, x2, y2, math.max(wid, 1.2), 255, 255, 255, 190 * (1 - gd) * lineA * kind)
 						end
 					end
 				end
 			end
 		end
+		draw.NoTexture()
 		-- flakes: chips along the cracks; they flash once as they appear, and
 		-- glint as the light runs past
 		for _, f in ipairs(C.flakes or {}) do
@@ -954,8 +911,8 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 				surface.SetDrawColor(235, 240, 248, (22 + 120 * math.max(flash, gl)) * fa * lineA)
 				surface.DrawPoly({ f[1], f[2], f[3] })
 				surface.DrawPoly({ f[3], f[2], f[1] })
-				surface.SetDrawColor(250, 252, 255, 110 * fa * lineA)
-				surface.DrawLine(f[1].x, f[1].y, f[3].x, f[3].y)
+				K.Line(f[1].x, f[1].y, f[3].x, f[3].y, 1, 250, 252, 255, 140 * fa * lineA)
+				draw.NoTexture()
 			end
 		end
 
@@ -966,8 +923,7 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 		surface.DrawTexturedRect(C.cx - h * 0.035, C.cy - h * 0.035, h * 0.07, h * 0.07)
 		draw.NoTexture()
 		for _, c in ipairs(C.chips) do
-			surface.SetDrawColor(245, 248, 252, 150 * ia)
-			surface.DrawLine(c[1], c[2], c[3], c[4])
+			K.Line(c[1], c[2], c[3], c[4], 1.2, 245, 248, 252, 185 * ia)
 		end
 	end
 
@@ -977,7 +933,7 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	r = r + BeatPulse(t) * h * 0.06 * (1 - close)
 	local soft = Lerp(close, h * 0.55, h * 0.3)
 	if t < tBack then
-		if t < T_FLOOD then Tunnel(w / 2, h / 2, r, soft, 255, diag) end
+		if t < T_FLOOD then Tunnel(w / 2, h / 2, r, soft, 255) end
 		if S.glass then
 			if t >= T_LIGHT and t < T_DARK then DrawLight(C, t, w, h) end
 		elseif t >= T_LIGHT and t < T_DARK then
@@ -994,7 +950,7 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 		local hold = 1 - back
 		surface.SetDrawColor(0, 0, 0, 255 * hold)
 		surface.DrawRect(0, 0, w, h)
-		Tunnel(w / 2, h / 2, h * 0.32, h * 0.6, 235, diag)
+		Tunnel(w / 2, h / 2, h * 0.32, h * 0.6, 235)
 	end
 
 	-- the hit: one hard white flash
@@ -1027,25 +983,12 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 		DrawScrawl(t, w / 2, ny, a, h)
 
 		if S.lived then
-			draw.SimpleText("LASTED " .. S.lived, "FracDeath_Sub", w / 2, ny + th * 0.5 + h * 0.05, Color(150, 150, 150, 220 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText("Lasted " .. S.lived, "FracDeath_Sub", w / 2, ny + th * 0.5 + h * 0.05, Color(150, 150, 150, 220 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		end
 	end
 
 	-- film grain over the whole thing
-	-- fine grain, refreshed at film rate (24/s) instead of every frame so it
-	-- reads as grain rather than static
-	local grain = t < tBack and 12 or 7
-	local gf = math.floor(RealTime() * 24)
-	if S.grainFrame ~= gf then
-		S.grainFrame = gf
-		S.grain = S.grain or {}
-		for i = 1, 90 do
-			S.grain[i] = { math.random(0, w), math.random(0, h), math.random(0, 1) * 255, math.random(3, grain) }
-		end
-	end
-	for _, g in ipairs(S.grain) do
-		surface.SetDrawColor(g[3], g[3], g[3], g[4])
-		surface.DrawRect(g[1], g[2], 1, 1)
-	end
+	K.Grain(0, 0, w, h, t < tBack and 13 or 8)
+	draw.NoTexture()
 	cam.End2D()
 end)

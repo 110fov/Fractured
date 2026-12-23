@@ -418,6 +418,10 @@ local TARGET = {
 		if t:Alive() then t:Kill() end
 		return "exploded " .. t:Nick()
 	end,
+	implode = function(ply, t)
+		if not hg.Implode or not hg.Implode(t, ply) then return end
+		return "imploded " .. t:Nick()
+	end,
 	rocket = function(ply, t)
 		if not t:Alive() then return end
 		UnFake(t)
@@ -618,6 +622,8 @@ local function SetNextMode(ply, key, now)
 	ply:ChatPrint("[abuse] next round: " .. key .. ((now and state == 1) and " (starting now)" or ""))
 	return (now and "started " or "set the next round to ") .. key
 end
+
+function zb_SetNextModePick(ply, key, now) return SetNextMode(ply, key, now) end
 
 -- round / server actions
 local ROUND = {

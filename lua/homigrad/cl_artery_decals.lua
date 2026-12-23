@@ -3,7 +3,9 @@
 -- Reads the already-networked "arterialwounds" list (no new networking) and,
 -- once per wound per body, paints a soaked band of blood around the limb at
 -- the artery: brachial (upper arm), wrist, femoral (thigh) and fibular (ankle).
--- The carotid is skipped: sh_neck_slash.lua paints the throat itself.
+-- The neck (carotid) too, unless it was slit: sh_neck_slash.lua paints that cut.
+-- Models have no hitbox on the neck, so a trace never lands there and neck
+-- decals are put on the model directly (hg.NeckDecal below).
 --
 -- Same safe path as the neck cut: z_blood has a VertexLitGeneric
 -- $modelmaterial, and the decal guard blocks blood DecalEx on bodies, so the
@@ -26,6 +28,7 @@ local AD = {
 -- artery -> bone segment (from, to), where along it (0..1) when the wound has
 -- no usable offset, and whether blood runs toward the far end
 local SEG = {
+	arteria        = { "ValveBiped.Bip01_Neck1",      "ValveBiped.Bip01_Head1",     0.5, neck = true },
 	larmartery     = { "ValveBiped.Bip01_L_UpperArm", "ValveBiped.Bip01_L_Forearm", 0.55 },
 	rarmartery     = { "ValveBiped.Bip01_R_UpperArm", "ValveBiped.Bip01_R_Forearm", 0.55 },
 	lwristartery   = { "ValveBiped.Bip01_L_Forearm",  "ValveBiped.Bip01_L_Hand",    0.82, wrist = true },
@@ -75,6 +78,35 @@ function AD.Stamp(body, at, d, size)
 	return true
 end
 
+-- the neck of a body at a world position: a point on its skin and the way out,
+-- or nil when that position is not on the neck
+function AD.Neck(body, pos, reach)
+	local a, b = bonePos(body, "ValveBiped.Bip01_Neck1"), bonePos(body, "ValveBiped.Bip01_Head1")
+	if not (a and b) or a:DistToSqr(b) < 0.25 then return end
+	local axis = (b - a):GetNormalized()
+	local len = a:Distance(b)
+	local t = (pos - a):Dot(axis)
+	if t < -1.5 or t > len + 1 then return end
+	local mid = a + axis * math.Clamp(t, 0, len)
+	local out = pos - mid
+	out = out - axis * out:Dot(axis)
+	local dist = out:Length()
+	if dist < 0.05 or dist > (reach or 4.5) then return end
+	out = out / dist
+	return mid + out * 3, out, axis
+end
+
+-- blood or a wound on the neck. For anything that hits near it; false = not the neck
+function hg.NeckDecal(body, pos, mat, col, size)
+	if not IsValid(body) or not isvector(pos) then return false end
+	local at, out = AD.Neck(body, pos)
+	local decalEx = util.HG_RawDecalEx or util.DecalEx
+	mat = mat or AD.Mat()
+	if not (at and decalEx and mat) then return false end
+	decalEx(mat, body, at + out, out, col or AD.COLOR, size or 0.4, (size or 0.4) * 0.8)
+	return true
+end
+
 -- world position of the wound on this body, if its stored offset is usable
 local function woundWorldPos(body, w)
 	local bone, lp, la = w[4], w[2], w[3]
@@ -115,6 +147,18 @@ function AD.Paint(body, w)
 	if out:LengthSqr() < 0.01 then out = Vector(1, 0, 0) end
 	out:Normalize()
 	local side = axis:Cross(out)
+
+	if seg.neck then
+		-- the hole, blood around it, and a run down to the collar
+		local skin = center + out * 3
+		hg.NeckDecal(body, skin, nil, nil, 0.45)
+		for _, ang in ipairs({ 40, -40 }) do
+			local r = math.rad(ang + math.Rand(-10, 10))
+			hg.NeckDecal(body, center + (out * math.cos(r) + side * math.sin(r)) * 3, nil, nil, math.Rand(0.28, 0.38))
+		end
+		AD.Stamp(body, a - axis * 1.5 + out * 1.5, out, math.Rand(0.45, 0.6))
+		return true
+	end
 
 	local s = seg.small and 0.55 or 0.8
 	AD.Stamp(body, center, out, s * math.Rand(0.95, 1.15))
@@ -166,7 +210,7 @@ timer.Create("FRAC_ArteryDecals", 0.3, 0, function()
 			if wounds then
 				for i = 1, #wounds do
 					local w = wounds[i]
-					if istable(w) and SEG[w[7]] then
+					if istable(w) and SEG[w[7]] and not (w[7] == "arteria" and ply:GetNWFloat("ZC_NeckSlitAt", 0) > 0) then
 						local key = tostring(w[7]) .. "@" .. tostring(w[5])
 						local done = AD.done[body]
 						if not (done and done[key]) then

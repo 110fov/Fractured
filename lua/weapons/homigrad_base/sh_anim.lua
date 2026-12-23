@@ -348,7 +348,7 @@ local post2_ang1, post2_ang2, post2_ang3, post2_ang4, post2_ang5, post2_ang6 = A
 Angle(3, 0, 0), Angle(2, -5, 0), Angle(4, -5, 0), Angle(-5, -8, 0), Angle(35, -25, 0)
 
 hook.Add("Bones", "homigrad-lean-bone", function(ply, dtime)
-	ply.weightmul = weightmul or hg.CalculateWeight(ply, 140)
+	ply.weightmul = hg.CalculateWeight(ply, 140)
 	
 	local mul = ply.weightmul ^ 2
 	local ragdollcombat = hg.RagdollCombatInUse(ply)

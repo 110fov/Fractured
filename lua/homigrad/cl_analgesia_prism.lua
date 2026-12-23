@@ -17,7 +17,7 @@ local function RegisterSetting()
     return true
 end
 if not RegisterSetting() then
-    hook.Add("InitPostEntity", "hg_prism_setting", RegisterSetting)
+    hook.Add("InitPostEntity", "hg_prism_setting", function() RegisterSetting() end)
     timer.Simple(2, RegisterSetting)
 end
 

@@ -389,6 +389,107 @@ function XP.GetLoadoutPoints(roleId, loadout)
 	return points
 end
 
+-- The ready-made loadouts. Anyone can play one of these, unlocked or not: it is how a
+-- new player gets to try things. Only as a set, though: whatever isn't owned has to
+-- come out of one and the same preset (PresetLoan).
+XP.Presets = {
+	traitor = {
+		{name = "Silent Assassin", loadout = {skillset = "assassin", weapons = {"weapon_p22", "weapon_p22_silencer", "weapon_buck200knife", "weapon_traitor_poison1"}}},
+		{name = "Infiltrator", loadout = {skillset = "infiltrator", weapons = {"weapon_sogknife", "weapon_traitor_suit", "weapon_hg_jam", "weapon_traitor_poison2", "weapon_hg_throwingknife", "weapon_osapb"}}},
+		{name = "Brawler", loadout = {skillset = "brawler", weapons = {"weapon_buck200knife", "weapon_adrenaline", "weapon_hg_rgd_tpik"}}},
+		{name = "Poisoner", loadout = {skillset = "chemist", weapons = {"weapon_traitor_poison1", "weapon_traitor_poison2", "weapon_traitor_poison3", "weapon_traitor_poison4", "weapon_traitor_poison_consumable", "weapon_hg_razor", "weapon_hg_jam"}}},
+		{name = "Bomber", loadout = {skillset = "none", weapons = {"weapon_traitor_ied", "weapon_traitor_ied_shitty", "weapon_bombvest", "weapon_hg_jam", "weapon_mp-80", "weapon_buck200knife", "weapon_hg_smokenade_tpik", "weapon_walkie_talkie"}}},
+		{name = "Trapper", loadout = {skillset = "none", weapons = {"weapon_hg_beartrap", "weapon_hg_faultywiring", "weapon_hg_jam", "weapon_hg_smokenade_tpik", "weapon_taser", "weapon_sogknife", "weapon_tranquilizer"}}},
+		{name = "Hitman", loadout = {skillset = "assassin", weapons = {"weapon_hardballer", "weapon_hardballer_ammo", "weapon_hg_razor", "weapon_adrenaline", "weapon_traitor_suit", "weapon_osapb", "weapon_hg_jam", "weapon_walkie_talkie"}}},
+		{name = "Kidnapper", loadout = {skillset = "none", weapons = {"weapon_tranquilizer", "weapon_taser", "weapon_traitor_poison3", "weapon_hg_beartrap", "weapon_drill", "weapon_traitor_suit", "weapon_hg_jam", "weapon_buck200knife", "weapon_adrenaline"}}},
+		{name = "Impostor", loadout = {skillset = "infiltrator", weapons = {"weapon_traitor_suit", "weapon_tranquilizer", "weapon_hg_razor", "weapon_traitor_poison1", "weapon_medkit_sh", "weapon_walkie_talkie"}}},
+		{name = "Knife Thrower", loadout = {skillset = "assassin", weapons = {"weapon_hg_throwingknife", "weapon_hg_shuriken", "weapon_sogknife", "weapon_adrenaline", "weapon_hg_smokenade_tpik", "weapon_taser", "weapon_traitor_suit"}}},
+		{name = "Grenadier", loadout = {skillset = "none", weapons = {"weapon_hg_rgd_tpik", "weapon_hg_grenade_impact", "weapon_hg_smokenade_tpik", "weapon_traitor_ied", "weapon_p22", "weapon_p22_ammo", "weapon_sogknife", "weapon_adrenaline"}}},
+		{name = "Saboteur", loadout = {skillset = "none", weapons = {"weapon_hg_faultywiring", "weapon_traitor_ied", "weapon_traitor_ied_shitty", "weapon_hg_jam", "weapon_hardballer", "weapon_drill", "weapon_traitor_poison_consumable", "weapon_walkie_talkie", "weapon_buck200knife"}}},
+		{name = "Slasher", loadout = {skillset = "brawler", weapons = {"weapon_sogknife", "weapon_hg_razor", "weapon_drill", "weapon_adrenaline", "weapon_hg_beartrap", "weapon_hg_throwingknife"}}},
+		{name = "Gunslinger", loadout = {skillset = "none", weapons = {"weapon_hardballer", "weapon_hardballer_ammo", "weapon_p22", "weapon_p22_silencer", "weapon_p22_ammo", "weapon_mp-80", "weapon_adrenaline", "weapon_hg_smokenade_tpik", "weapon_medkit_sh"}}},
+		{name = "Bad Doctor", loadout = {skillset = "chemist", weapons = {"weapon_medkit_sh", "weapon_drill", "weapon_hg_razor", "weapon_tranquilizer", "weapon_traitor_poison2", "weapon_traitor_poison3", "weapon_adrenaline"}}},
+	},
+	hero = {
+		{
+			name = "Street Cop",
+			loadout = {
+				weapons = {
+					"weapon_glock17",
+					"hero_glock_rmr",
+					"hero_glock_laser",
+					"hero_glock_ammo"
+				}
+			}
+		},
+		{
+			name = "Shotgunner",
+			loadout = {
+				weapons = {
+					"weapon_remington870",
+					"hero_remington_ammo",
+					"weapon_walkie_talkie"
+				}
+			}
+		},
+		{
+			name = "Hunter",
+			loadout = {
+				weapons = {
+					"weapon_kar98",
+					"hero_kar98_scope",
+					"hero_kar98_ammo"
+				}
+			}
+		},
+		-- fractured: more defaults (locked items are dropped until owned)
+		{name = "Riot", loadout = {weapons = {"weapon_px4beretta", "hero_px4_ammo", "ent_armor_vest3", "ent_armor_helmet1", "ent_armor_mask1"}}},
+		{name = "Quiet Professional", loadout = {weapons = {"weapon_hk_usp", "hero_usp_silencer", "hero_usp_ammo", "ent_armor_vest3", "weapon_walkie_talkie"}}},
+		{name = "Breacher", loadout = {weapons = {"weapon_remington870", "ent_armor_vest3", "ent_armor_helmet1", "ent_armor_mask3"}}},
+		{name = "Carbine", loadout = {weapons = {"weapon_vpo136", "hero_vpo136_optic", "ent_armor_helmet7"}}},
+		{name = "Marksman", loadout = {weapons = {"weapon_mosin", "hero_mosin_scope", "hero_mosin_ammo"}}},
+		{name = "Archer", loadout = {weapons = {"weapon_hg_bow", "hero_bow_arrows", "ent_armor_vest3", "ent_armor_helmet7", "weapon_walkie_talkie"}}},
+		{name = "Farmer", loadout = {weapons = {"weapon_toz106", "hero_toz106_ammo", "ent_armor_vest7", "ent_armor_helmet4", "weapon_walkie_talkie"}}},
+		{name = "Off Duty", loadout = {weapons = {"weapon_glock17", "hero_glock_silencer", "hero_glock_ammo", "ent_armor_vest3", "ent_armor_helmet4", "weapon_walkie_talkie"}}},
+		{name = "Bodyguard", loadout = {weapons = {"weapon_hk_usp", "hero_usp_ammo", "ent_armor_vest3", "ent_armor_helmet1", "ent_armor_mask2"}}},
+		{name = "Militia", loadout = {weapons = {"weapon_vpo209", "hero_vpo209_ammo", "ent_armor_vest7"}}},
+		{name = "Deer Season", loadout = {weapons = {"weapon_mosin", "hero_mosin_silencer", "ent_armor_vest3", "ent_armor_helmet7"}}},
+		{name = "Tank", loadout = {weapons = {"weapon_px4beretta", "hero_px4_ammo", "hero_px4_silencer", "ent_armor_vest3", "ent_armor_helmet7", "ent_armor_mask3"}}},
+		{name = "Shotgun Sheriff", loadout = {weapons = {"weapon_remington870", "hero_remington_sight", "hero_remington_ammo", "ent_armor_vest7", "ent_armor_helmet4", "weapon_walkie_talkie"}}},
+	},
+}
+
+-- the preset that covers everything in this loadout the player doesn't own
+function XP.PresetLoan(roleId, raw, owns)
+	local config, presets = XP.Loadouts[roleId], XP.Presets[roleId]
+	if not config or not presets or type(raw) ~= "table" then return end
+
+	local missing = {}
+	local function Check(id, entry)
+		if entry and not owns(id, entry) then missing[#missing + 1] = id end
+	end
+	if type(raw.weapons) == "table" then
+		for key, value in pairs(raw.weapons) do
+			local id = type(value) == "string" and value or value == true and key or nil
+			if type(id) == "string" then Check(id, config.items and config.items[id] or config.addons and config.addons[id]) end
+		end
+	end
+	if type(raw.skillset) == "string" and raw.skillset ~= "none" then
+		Check(raw.skillset, config.skillsets and config.skillsets[raw.skillset])
+	end
+	if #missing == 0 then return end
+
+	for _, preset in ipairs(presets) do
+		local set = {}
+		for _, id in ipairs(preset.loadout.weapons) do set[id] = true end
+		if preset.loadout.skillset then set[preset.loadout.skillset] = true end
+		local all = true
+		for i = 1, #missing do
+			if not set[missing[i]] then all = false break end
+		end
+		if all then return set end
+	end
+end
 function XP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
 	local config = XP.Loadouts[roleId]
 	if not config then return {weapons = {}} end
@@ -398,8 +499,10 @@ function XP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
 	local normalized = {weapons = {}}
 	if config.skillsets then normalized.skillset = "none" end
 
+	local loan = isUnlocked ~= nil and XP.PresetLoan(roleId, rawLoadout, isUnlocked) or nil
 	local function allowed(id, entry)
 		if not entry then return false end
+		if loan and loan[id] then return true end
 		-- A caller-supplied check may also level-gate free items. Without a
 		-- callback, free items are always allowed, matching the old behavior.
 		if isUnlocked ~= nil then return isUnlocked(id) == true end

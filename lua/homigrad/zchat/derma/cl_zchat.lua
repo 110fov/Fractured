@@ -141,7 +141,7 @@ function PANEL:Think()
 	end
 end
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = hg.GradMat("vgui/gradient-l")
 
 function PANEL:Paint(w, h)
 	surface.SetDrawColor(43, 31, 31, 100)
@@ -265,7 +265,7 @@ function PANEL:Init()
 	self:SetActive(false)
 end
 
-local gradient_d = Material("vgui/gradient-d")
+local gradient_d = hg.GradMat("vgui/gradient-d")
 local gray = Color(255, 255, 255, 100)
 local black = Color(0, 0, 0, 200)
 

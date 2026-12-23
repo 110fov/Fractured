@@ -1,5 +1,5 @@
 -- Weapon / item pickup and drop feed (right side of the screen), Fractured style:
--- smoked dark strips with a thin light edge, serif text that decodes from
+-- a dark stroke of paint for each, serif text that decodes from
 -- gibberish and scrambles away again. Toggle: hg_pickup_feedback 0/1.
 
 local cvShow = CreateClientConVar("hg_pickup_feedback", "1", true, false, "Show the pickup / drop popups on the right of the screen", 0, 1)
@@ -14,7 +14,6 @@ local function U(n) return math.floor(n * ScrH() / 1080) end
 local function Fonts()
     local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
     surface.CreateFont("FracPickup", { font = face, size = math.max(12, U(22)), weight = 400, antialias = true, extended = true })
-    surface.CreateFont("FracPickup_Sign", { font = face, size = math.max(12, U(18)), weight = 400, antialias = true, extended = true })
 end
 Fonts()
 hook.Add("OnScreenSizeChanged", "FracPickup_Fonts", Fonts)
@@ -27,7 +26,7 @@ end
 
 function hg.AddPickupNotification(text, isLoss)
     if not cvShow:GetBool() then return end
-    text = string.upper(tostring(text or ""))
+    text = tostring(text or "")
     pickupHistory[#pickupHistory + 1] = {
         text = text,
         time = CurTime(),
@@ -123,23 +122,14 @@ hook.Add("HUDPaint", "HomigradPickup_Paint", function()
         local x = right - bw + e.slide * U(30)
         local a = alpha * 255
 
-        -- smoked strip fading towards the left, light edge on the right
-        local steps = 12
-        for s = 0, steps - 1 do
-            surface.SetDrawColor(0, 0, 0, (60 + 110 * (s / steps)) * alpha)
-            surface.DrawRect(x + bw * s / steps, y, math.ceil(bw / steps), h)
-        end
-        surface.SetDrawColor(235, 235, 235, 200 * alpha)
-        surface.DrawRect(x + bw - U(2), y, U(2), h)
-        surface.SetDrawColor(235, 235, 235, 40 * alpha)
-        surface.DrawRect(x, y + h - 1, bw, 1)
-
-        local sign = e.isLoss and "-" or "+"
-        local sv = e.isLoss and 140 or 235
-        draw.SimpleText(sign, "FracPickup_Sign", x + padX, y + h / 2, Color(sv, sv, sv, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        local tv = e.isLoss and 160 or 240
-        draw.SimpleText(txt, "FracPickup", x + padX + signW, y + h / 2, Color(tv, tv, tv, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-
+        -- a stroke of paint, pulled in from the right edge
+        local K = hg.Kit
+        K.Stroke(x - U(20), y - U(4), bw + U(56), h + U(8), K.InOut(age / 0.45), 16, 15, 14, 225 * alpha)
+        local sr, sg, sb = 226, 220, 208
+        if e.isLoss then sr, sg, sb = 176, 44, 36 end
+        draw.SimpleText(e.isLoss and "-" or "+", "FracPickup", x + padX, y + h / 2, Color(sr, sg, sb, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        local tv = e.isLoss and 164 or 238
+        draw.SimpleText(txt, "FracPickup", x + padX + signW, y + h / 2, Color(tv, tv * 0.98, tv * 0.94, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         y = y + h + spacing
     end
 end)

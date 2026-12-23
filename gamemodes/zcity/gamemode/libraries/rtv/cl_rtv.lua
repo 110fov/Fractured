@@ -39,9 +39,9 @@ hook.Add("OnScreenSizeChanged", "FracRTV_Fonts", function()
 end)
 
 local LogoMat = Material("fractured/logo.png", "smooth mips")
-local GradL = Material("vgui/gradient-l")
-local GradU = Material("vgui/gradient-u")
-local GradD = Material("vgui/gradient-d")
+local GradL = hg.GradMat("vgui/gradient-l")
+local GradU = hg.GradMat("vgui/gradient-u")
+local GradD = hg.GradMat("vgui/gradient-d")
 
 local function EOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
 

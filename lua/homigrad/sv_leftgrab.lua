@@ -2,17 +2,12 @@
 --
 -- Bind it with: bind <key> hg_left
 --
--- An exact 1:1 copy of how holding with the left hand works in vanilla
--- zcity (lua/weapons/weapon_hands_sh.lua): grab exactly like
--- SWEP:SecondaryAttack does (same trace through the hands weapon's
--- ReachDistance, same CanPickup rules, same CarryPos/CarryDist via
--- SetCarrying), then switch the hold to the left hand exactly like
--- SWEP:Reload does through hg.SetCarryEnt2 - same L_Hand/R_Hand/Head1
--- bone exclusions and the same heldents guard. Only as a bind, so armed
--- players can use it too. Press it again to release - the exact release
--- the "held-entities" Think hook performs (it also releases on death,
--- fake, standing on the prop and R, so no extra cleanup hooks needed).
-
+-- Grabs what you are aiming at like the hands weapon's RMB (same reach, same
+-- CanPickup rules) and moves the hold to the left hand like SWEP:Reload does,
+-- so armed players can use it too. On a body it takes the part you aim at,
+-- head and hands included (hg.PickGrabPart in weapon_hands_sh.lua). Press it
+-- again to release; the "held-entities" Think hook also releases on death,
+-- fake, standing on the prop and R.
 local COOLDOWN = 0.25
 
 local function GetHandsWeapon(ply)
@@ -35,16 +30,16 @@ local function SwitchToLeftHand(ply, hands)
 	if not IsValid(ent) then return end
 
 	local bon = hands.CarryEnt:TranslatePhysBoneToBone(hands.CarryBone)
-	local bone = hands.CarryEnt:GetBoneName(bon)
 	local phys = hands.CarryEnt:GetPhysicsObjectNum(hands.CarryBone)
 
-	if bone ~= "ValveBiped.Bip01_L_Hand" and bone ~= "ValveBiped.Bip01_R_Hand" and bone ~= "ValveBiped.Bip01_Head1" then
-		if not heldents or not heldents[ent:EntIndex()] then
-			hg.SetCarryEnt2(ply, ent, bon, phys:GetMass(), hands.CarryPos, ply:GetAimVector() * (hands.CarryDist or 50) + ply:GetShootPos())
-		end
+	if IsValid(phys) and (not heldents or not heldents[ent:EntIndex()]) then
+		hg.SetCarryEnt2(ply, ent, bon, phys:GetMass(), hands.CarryPos, ply:GetAimVector() * (hands.CarryDist or 50) + ply:GetShootPos())
 	end
-end
 
+	-- the hands weapon was only borrowed for the grab: while it is put away
+	-- nothing would ever clear its own (right-hand) hold again
+	if ply:GetActiveWeapon() ~= hands then hands:SetCarrying() end
+end
 concommand.Add("hg_left", function(ply)
 	if not IsValid(ply) or not ply:Alive() then return end
 	if ply:InVehicle() then return end
@@ -72,7 +67,12 @@ concommand.Add("hg_left", function(ply)
 	if IsValid(tr.Entity) and hands:CanPickup(tr.Entity) and not tr.Entity:IsPlayer() then
 		local Dist = (select(1, hg.eye(ply)) - tr.HitPos):Length()
 		sound.Play("physics/body/body_medium_impact_soft" .. math.random(1, 7) .. ".wav", ply:GetShootPos(), 65, math.random(90, 110))
-		hands:SetCarrying(tr.Entity, tr.PhysicsBone, tr.HitPos, Dist)
+		local gBone, gPos = tr.PhysicsBone, tr.HitPos
+		if tr.Entity:IsRagdoll() and hg.PickGrabPart then
+			local num, pos = hg.PickGrabPart(ply, tr.Entity, tr.PhysicsBone, tr.HitPos)
+			if num then gBone, gPos = num, pos end
+		end
+		hands:SetCarrying(tr.Entity, gBone, gPos, Dist)
 		tr.Entity.Touched = true
 		hands:ApplyForce()
 	elseif IsValid(tr.Entity) and tr.Entity:IsPlayer() then

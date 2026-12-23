@@ -99,10 +99,10 @@ hook.Add("RenderScreenspaceEffects", "hg_fentanyl_screen", function()
 	-- multiplier used by the HUD dim cannot weaken it.
 	if aware > 0.08 then
 		vignette = vignette or {
-			l = Material("vgui/gradient-l"),
-			r = Material("vgui/gradient-r"),
-			u = Material("vgui/gradient-u"),
-			d = Material("vgui/gradient-d"),
+			l = hg.GradMat("vgui/gradient-l"),
+			r = hg.GradMat("vgui/gradient-r"),
+			u = hg.GradMat("vgui/gradient-u"),
+			d = hg.GradMat("vgui/gradient-d"),
 		}
 
 		local w, h = ScrW(), ScrH()

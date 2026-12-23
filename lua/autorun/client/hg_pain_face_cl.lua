@@ -59,8 +59,12 @@ local EXPR = {
 }
 
 local JAW = { jaw_drop = 1, part = 0.5, mouth_drop = 0.45, lower_lip = 0.3 }
+local MOUTH = { jaw_drop = 1, mouth_drop = 1, jaw_sideways = 1 }
 -- broken jaw: the dropped side of the mouth (left_/right_ prefixed flexes)
-local JAW_SKEW = { mouth_drop = 0.6, part = 0.35, corner_depressor = 0.55, stretcher = 0.25, lower_lip = 0.2 }
+local JAW_SKEW = { mouth_drop = 0.3, part = 0.18, corner_depressor = 0.3, stretcher = 0.16, lower_lip = 0.1 }
+-- the faces barely open their mouths however far they are told to: for a jaw off its
+-- hinge the whole face is worked harder, and everything but the jaw that much less
+local JAW_SCALE = 2.2
 
 -- FACS-named models (au1, au4 ...)
 local ALIAS = {
@@ -108,7 +112,7 @@ local function ModelInfo(ent)
 		return out
 	end
 
-	info = { expr = {}, jaw = resolve(JAW), blink = byName["blink"], list = {} }
+	info = { expr = {}, jaw = resolve(JAW), mouth = resolve(MOUTH), clench = resolve({ jaw_clencher = 1, chin_raiser = 1, tightener = 1, puckerer = 1 }), blink = byName["blink"], list = {} }
 	local owned = {}
 	-- one-sided mouth flexes, for a broken jaw hanging crooked
 	local function side(prefix)
@@ -120,6 +124,13 @@ local function ModelInfo(ent)
 		return next(out) and out or nil
 	end
 	info.skew = { side("left_"), side("right_") }
+	-- the whole jaw pushed off its hinge, on the models that can
+	local slide = byName["jaw_sideways"]
+	if slide then
+		owned[slide] = true
+		for i = 1, 2 do info.skew[i] = info.skew[i] or {} info.skew[i][slide] = i == 1 and -0.7 or 0.7 end
+		info.slide = slide
+	end
 	for name, tbl in pairs(EXPR) do
 		info.expr[name] = resolve(tbl)
 		for id in pairs(info.expr[name]) do owned[id] = true end
@@ -176,6 +187,25 @@ local function JawSkew(info, side, k, now, seed)
 	for id, w in pairs(s) do tgt[id] = (tgt[id] or 0) + w * k * wob end
 end
 
+-- ent: whose face, on: hanging or not. Before the targets are written
+local function JawHang(ent, fs, info, on)
+	local cur = ent:GetFlexScale() or 1
+	if not on then
+		if fs.scaled then
+			if math.abs(cur - fs.scaled) < 0.01 then ent:SetFlexScale(fs.scaleWas or 1) end
+			fs.scaled, fs.scaleWas = nil, nil
+		end
+		return
+	end
+	-- somebody else set it since (a class with its own face): theirs is what it goes back to
+	if not fs.scaled or math.abs(cur - fs.scaled) > 0.01 then fs.scaleWas = cur end
+	fs.scaled = math.max(JAW_SCALE, fs.scaleWas or 1)
+	if cur ~= fs.scaled then ent:SetFlexScale(fs.scaled) end
+	for id, v in pairs(tgt) do
+		if not info.mouth[id] then tgt[id] = v / fs.scaled end
+	end
+end
+
 local function JawBrokenOf(ply)
 	if ply == LocalPlayer() and ply.organism then
 		local org = ply.organism
@@ -186,7 +216,7 @@ end
 
 local function Write(ent, fs, info, dt, up, down, blinkTarget, blinkRate)
 	for _, id in ipairs(info.list) do
-		local t = math.Clamp(tgt[id] or 0, 0, 1)
+		local t = math.Clamp(tgt[id] or 0, id == info.slide and -1 or 0, 1)
 		local c = fs.cur[id] or 0
 		c = c + (t - c) * math.min(1, dt * ((t > c) and up or down))
 		fs.cur[id] = c
@@ -419,7 +449,19 @@ function Face.Apply(ply, ent, voice)
 	if out then
 		events[ply] = nil
 		jaw, blinkHold, blinkRate = 0.18, 1, 4
+		-- open throat: the face stays locked for a moment before it goes slack,
+		-- the lids not quite shut
+		if ply:GetNWBool("ZC_NeckActive", false) then
+			mood.neckOut = mood.neckOut or now
+			local t = now - mood.neckOut
+			local k = 1 - Smooth((t - 1.2) / 2.2)
+			Max(info, "grimace", 0.75 * k, 0.3, now)
+			Max(info, "agony", 0.6 * k, 0.1, now)
+			jaw = 0.18 + 0.12 * k * math.abs(math.sin(now * 2.3))
+			blinkHold = 1 - 0.45 * k
+		end
 	else
+		mood.neckOut = nil
 		local tremor = math.Clamp((pain - 0.45) * 0.5, 0, 0.25)
 		-- Fractured: pain reads on the face from moderate levels up (sqrt curve,
 		-- pain 0.3 -> ~0.4 grimace), throbs slowly instead of sitting frozen,
@@ -447,14 +489,58 @@ function Face.Apply(ply, ent, voice)
 			blinkHold = math.max(blinkHold, wk * 0.55)
 		end
 
-		-- open throat: a held, straining squint with the brows knotted and the
-		-- mouth working, wavering as they fight for air
+		-- open throat: the face goes through it with them. Three looks run into
+		-- each other: wide-eyed panic, the pain itself, and the fight for air
 		if ply:GetNWBool("ZC_NeckActive", false) then
 			local seed = ply:EntIndex() * 1.3
-			local strain = 0.55 + 0.15 * math.sin(now * 1.7 + seed) + 0.08 * math.sin(now * 4.3 + seed)
-			Max(info, "choke", strain, 0.18, now)
-			Max(info, "squint", 0.7 + 0.2 * math.sin(now * 2.2 + seed), 0.1, now)
-			jaw = math.max(jaw, 0.12 + 0.1 * math.abs(math.sin(now * 2.6 + seed)))
+			local hurt = ply:GetNWFloat("ZC_NeckPain", 0.6)
+			local hands = ply:GetNWInt("ZC_NeckHands", 0)
+			local a = now * (0.55 + 0.35 * hurt) + seed
+			local panic = Smooth(0.5 + 0.75 * math.sin(a))
+			local agony = Smooth(0.45 + 0.75 * math.sin(a + 2.1)) * (0.45 + 0.55 * hurt)
+			local gasp = Smooth(0.4 + 0.8 * math.sin(a * 1.9 + 4.2))
+			Max(info, "fear", (0.45 + 0.45 * panic) * (1 - 0.5 * agony), 0.06, now)
+			Max(info, "startle", 0.45 * panic * (1 - agony), 0, now)
+			Max(info, "choke", 0.3 + 0.55 * agony, 0.14, now)
+			Max(info, "pain", 0.85 * agony * hurt, 0.12, now)
+			Max(info, "squint", 0.85 * agony, 0.1, now)
+			-- the mouth works for air: wide on the way in, trembling shut again
+			local pull = math.max(math.sin(now * (3.1 + 2.2 * hurt) + seed), 0) ^ 1.5
+			jaw = math.max(jaw, 0.1 + (0.18 + 0.42 * gasp) * pull * (1 - 0.35 * agony))
+			-- whole body locked: teeth clenched, eyes screwed shut
+			local fists = math.floor(hands / 8) == 3 or hands % 8 == 3
+			mood.lock = Lerp(math.min(1, dt * 9), mood.lock or 0, fists and 1 or 0)
+			if mood.lock > 0.02 then
+				Max(info, "scream", 0.7 * mood.lock, 0.2, now)
+				Max(info, "grimace", mood.lock, 0.25, now)
+				jaw = Lerp(mood.lock, jaw, 0.08)
+			end
+			blinkHold = math.max(blinkHold, 0.6 * agony, 0.8 * mood.lock)
+			-- the lids get heavy as the blood goes
+			blinkHold = math.max(blinkHold, math.max(fear - 0.55, 0) * (0.8 + 0.4 * math.sin(now * 0.8 + seed)))
+		end
+
+		-- in a chokehold: eyes wide and teeth bared at first, then screwed shut and
+		-- gaping for air, and the face goes slack as they do
+		if ply:GetNWBool("BeingChoked", false) then
+			mood.chokeT = mood.chokeT or now
+			local held, seed = now - mood.chokeT, ply:EntIndex() * 1.7
+			local v = math.Clamp(ply:GetNWFloat("ChokeVigor", 1), 0, 1)
+			local inn = Smooth(held / 0.2)
+			local alarm = 1 - Smooth((held - 0.8) / 1.6)
+			local wave = 0.5 + 0.5 * math.sin(now * (1.2 + 2 * v) + seed)
+			local strain = (0.45 + 0.55 * wave) * (0.35 + 0.65 * v)
+			Max(info, "startle", 0.8 * alarm * inn, 0, now)
+			Max(info, "fear", (0.35 + 0.4 * (1 - wave)) * inn, 0.05, now)
+			Max(info, "choke", (0.4 + 0.6 * strain) * inn, 0.14 * v, now)
+			Max(info, "pain", 0.95 * strain * inn, 0.14 * v, now)
+			Max(info, "grimace", 0.8 * strain * inn, 0.1 * v, now)
+			Max(info, "squint", 0.9 * strain * (1 - alarm) * inn, 0.06, now)
+			local gulp = math.max(math.sin(now * (2.2 + 3 * v) + seed * 2), 0) ^ 1.4
+			jaw = math.max(jaw, (0.16 + 0.5 * gulp * (0.4 + 0.6 * v)) * inn)
+			blinkHold = math.max(blinkHold, 0.55 * strain * (1 - alarm), (1 - v) * 0.75 * (1 - alarm))
+		else
+			mood.chokeT = nil
 		end
 
 		-- holding breath: a squint that tightens the longer it's held, starting
@@ -508,11 +594,28 @@ function Face.Apply(ply, ent, voice)
 	local broken = JawBrokenOf(ply)
 	local seed = ply:EntIndex() * 2.1
 	if broken then
-		jaw = 0.24 + jaw * 0.55 + 0.03 * math.sin(now * 2.3 + seed)
-		if not out then Max(info, "squint", 0.35, 0.08, now) end
+		-- it can't be closed: the mouth stays wide open, sags further on every
+		-- breath out and jerks when they try to talk with it
+		local sag = 0.06 * math.sin(now * 1.7 + seed) + 0.03 * math.sin(now * 5.1 + seed)
+		jaw = 0.74 + sag + jaw * 0.26
+		-- nothing holds the lips shut either
+		for _, name in ipairs({ "grimace", "holdbreath" }) do
+			for id in pairs(info.expr[name]) do
+				if info.clench[id] then tgt[id] = 0 end
+			end
+		end
+		if not out then
+			Max(info, "squint", 0.4, 0.08, now)
+			Max(info, "moan", 0.45, 0.06, now)
+		end
 	end
 	AddJaw(info, jaw)
-	if broken then JawSkew(info, ply:EntIndex() % 2 + 1, 1, now, seed) end
+	if broken then
+		-- both sides come down with it or the lip is pinched to a point; one hangs lower
+		for id in pairs(info.mouth) do tgt[id] = math.max(tgt[id] or 0, jaw * 0.86) end
+		JawSkew(info, ply:EntIndex() % 2 + 1, 1.25, now, seed)
+	end
+	JawHang(ent, fs, info, broken)
 
 	local blink = 0
 	if info.blink then
@@ -565,7 +668,7 @@ local function StartDeath(ply, corpse, now)
 			t = t + Pick(0.7, 1.4)
 		end
 	end
-	if d.jawSide then d.deadJaw = Pick(0.45, 0.65) end
+	if d.jawSide then d.deadJaw = Pick(0.7, 0.9) end
 	deaths[corpse] = d
 end
 
@@ -574,6 +677,12 @@ local function GaspCurve(gt)
 	if gt < 0.35 then return Smooth(gt / 0.35) end
 	if gt < 0.5 then return 1 end
 	return 1 - Smooth((gt - 0.5) / 0.6)
+end
+
+local function DeadJaw(info, d, jaw, now)
+	jaw = math.max(jaw, 0.6)
+	for id in pairs(info.mouth) do tgt[id] = math.max(tgt[id] or 0, jaw * 0.86) end
+	JawSkew(info, d.jawSide, 1, now, d.seed)
 end
 
 local function AnimateDeath(corpse, d, now)
@@ -588,7 +697,8 @@ local function AnimateDeath(corpse, d, now)
 			table.Empty(tgt)
 			Max(info, "dead", 1, 0, now)
 			AddJaw(info, d.deadJaw)
-			if d.jawSide then JawSkew(info, d.jawSide, 1, 0, d.seed) end
+			if d.jawSide then DeadJaw(info, d, d.deadJaw, 0) end
+			JawHang(corpse, fs, info, d.jawSide)
 			Write(corpse, fs, info, 1, 50, 50, info.blink and d.deadLid, 50)
 			corpse:SetEyeTarget(d.stare)
 		end
@@ -654,7 +764,8 @@ local function AnimateDeath(corpse, d, now)
 	end
 
 	AddJaw(info, jaw)
-	if d.jawSide then JawSkew(info, d.jawSide, 1, now, d.seed) end
+	if d.jawSide then DeadJaw(info, d, jaw, now) end
+	JawHang(corpse, fs, info, d.jawSide)
 	Write(corpse, fs, info, dt, 10, 3.5, info.blink and blink, 18)
 end
 

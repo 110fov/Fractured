@@ -37,7 +37,7 @@ local hg_attachment_draw_distance = CreateClientConVar("hg_attachment_draw_dista
 xbars = 17
 ybars = 30
 
-gradient_l = Material("vgui/gradient-l")
+gradient_l = hg.GradMat("vgui/gradient-l")
 
 local blur = Material("pp/blurscreen")
 local blur2 = Material("effects/shaders/zb_blur" )

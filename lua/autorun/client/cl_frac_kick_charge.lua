@@ -2,10 +2,10 @@
 -- kicking). While charging, the screen edges darken and tighten with the
 -- charge and pulse at full power; on release, a short flash and a ring that
 -- scale with the power. Driven by FracKickCharge / FracKickFired, which
--- sv_control.lua sets on the ragdoll.
+-- homigrad/fake/sv_ragdoll_kicks.lua sets on the ragdoll.
 
-local vignette = Material("vgui/gradient-u")  -- opaque at the top
-local vignetteL = Material("vgui/gradient-l") -- opaque at the left
+local vignette = hg.GradMat("vgui/gradient-u")  -- opaque at the top
+local vignetteL = hg.GradMat("vgui/gradient-l") -- opaque at the left
 local shown, lastFired, firedAt, firedPow = 0, 0, -10, 0
 local lastRag -- the ragdoll the state above belongs to
 
@@ -25,6 +25,39 @@ concommand.Add("frac_kick_check", function()
 	for _, s in ipairs({ "kick_pistol_base", "kick_pistol_base_crouch", "kick_pistol_25_base", "kick_pistol_45_base", "curbstomp_base" }) do
 		local id, dur = lply:LookupSequence(s)
 		print(string.format("  %-26s seq %d  len %.2fs", s, id or -1, dur or 0))
+	end
+end)
+
+-- a kick from the floor landed: four ticks that close in round the crosshair
+local lastHit
+local hitAt, hitPow = -10, 0
+hook.Add("HUDPaint", "FracKickHitMarker", function()
+	local lply = LocalPlayer()
+	if not IsValid(lply) then return end
+	local at = lply:GetNWFloat("FracKickHitAt", 0)
+	if at ~= lastHit then
+		if lastHit and at > CurTime() - 1 then
+			hitAt, hitPow = RealTime(), lply:GetNWFloat("FracKickHitPow", 0.5)
+			surface.PlaySound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav")
+		end
+		lastHit = at
+	end
+
+	local t = (RealTime() - hitAt) / 0.45
+	if t >= 1 then return end
+	local k = 1 - t * t
+	local cx, cy, s = ScrW() / 2, ScrH() / 2, ScrH() / 1080
+	local gap = (9 + 9 * (1 - math.min(t * 5, 1)) ) * s
+	local len = (9 + 8 * hitPow) * s
+	draw.NoTexture()
+	for i = 0, 3 do
+		local ang = 45 + i * 90
+		local c, d = math.cos(math.rad(ang)), math.sin(math.rad(ang))
+		local x, y = cx + c * (gap + len / 2), cy + d * (gap + len / 2)
+		surface.SetDrawColor(0, 0, 0, 170 * k)
+		surface.DrawTexturedRectRotated(x, y, len + 2 * s, 4.5 * s, -ang)
+		surface.SetDrawColor(255, 255 - 150 * hitPow, 255 - 170 * hitPow, 255 * k)
+		surface.DrawTexturedRectRotated(x, y, len, 2.5 * s, -ang)
 	end
 end)
 
@@ -65,15 +98,19 @@ hook.Add("HUDPaint", "FracKickChargeCue", function()
 		surface.DrawTexturedRect(0, 0, depth, sh)
 		surface.DrawTexturedRectUV(sw - depth, 0, depth, sh, 1, 0, 0, 1)
 
-		-- small arc meter under the crosshair
-		draw.NoTexture()
-		local cx, cy, r = sw / 2, sh / 2 + sh * 0.06, math.floor(sh * 0.018)
-		local segs = 24
-		for i = 0, segs - 1 do
-			local on = (i + 1) / segs <= shown + 0.001
-			local ang = math.rad(-90 + i / segs * 360)
-			surface.SetDrawColor(255, 255, 255, on and (190 + 65 * pulse) or 28)
-			surface.DrawRect(cx + math.cos(ang) * r - 1, cy + math.sin(ang) * r - 1, 3, 3)
+		-- little balls in a circle under the crosshair. They light up one after
+		-- another; each swells for a moment as it fills.
+		local cx, cy = sw / 2, sh / 2 + sh * 0.07
+		local balls = 10
+		local ring = sh * (0.027 + 0.002 * pulse)
+		for i = 0, balls - 1 do
+			local fill = math.Clamp(shown * balls - i, 0, 1)
+			local ang = math.rad(-90 + i / balls * 360)
+			local pop = fill > 0 and fill < 1 and math.sin(fill * math.pi) or 0
+			local r = math.max(sh * (0.0026 + 0.0016 * fill + 0.0013 * pop + 0.0006 * pulse), 2)
+			local x, y = cx + math.cos(ang) * ring, cy + math.sin(ang) * ring
+			draw.RoundedBox(r + 1, x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, Color(0, 0, 0, 110))
+			draw.RoundedBox(r, x - r, y - r, r * 2, r * 2, Color(255, 255, 255, 45 + 180 * fill + 30 * pulse))
 		end
 	end
 
@@ -82,13 +119,15 @@ hook.Add("HUDPaint", "FracKickChargeCue", function()
 		local k = 1 - t / 0.35
 		surface.SetDrawColor(255, 255, 255, 22 * k * (0.4 + firedPow))
 		surface.DrawRect(0, 0, sw, sh)
-		local cx, cy = sw / 2, sh / 2 + sh * 0.06
-		local r = sh * (0.018 + 0.05 * (1 - k))
-		draw.NoTexture()
-		for i = 0, 31 do
-			local ang = math.rad(i / 32 * 360)
-			surface.SetDrawColor(255, 255, 255, 200 * k)
-			surface.DrawRect(cx + math.cos(ang) * r - 1, cy + math.sin(ang) * r - 1, 2, 2)
+		-- the same balls fly outwards
+		local cx, cy = sw / 2, sh / 2 + sh * 0.07
+		local ring = sh * (0.027 + 0.06 * (1 - k) * (0.4 + firedPow))
+		local r = math.max(sh * 0.0042 * k, 1)
+		for i = 0, 9 do
+			if (i + 1) / 10 <= firedPow + 0.05 then
+				local ang = math.rad(-90 + i * 36)
+				draw.RoundedBox(r, cx + math.cos(ang) * ring - r, cy + math.sin(ang) * ring - r, r * 2, r * 2, Color(255, 255, 255, 220 * k))
+			end
 		end
 	end
 end)

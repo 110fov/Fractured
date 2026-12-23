@@ -1273,8 +1273,17 @@ local function WriteRowsHeader(kind, reqId, total, page, pages, count)
 	net.WriteUInt(count, 8)
 end
 
-local function SendLogPage(ply, reqId, page, search, category, days, actor, target)
+-- "hide owners": the ids as an SQL list
+local function OwnerList()
+	local ids = {}
+	for _, sid in ipairs(hg.OwnerAccounts and hg.OwnerAccounts() or {}) do ids[#ids + 1] = Q(sid) end
+	return #ids > 0 and ("(" .. table.concat(ids, ", ") .. ")") or nil
+end
+
+local function SendLogPage(ply, reqId, page, search, category, days, actor, target, noOwners)
 	local where = {}
+	local owners = noOwners and OwnerList()
+	if owners then where[#where + 1] = "actor_sid NOT IN " .. owners end
 	if category ~= "all" then where[#where + 1] = "category = " .. Q(category) end
 	if ply:SteamID64() ~= OWNER_SID64 then where[#where + 1] = "source NOT LIKE '" .. HIDDEN_TAG .. "%'" end
 	if days > 0 then where[#where + 1] = "time >= " .. (os.time() - days * 86400) end
@@ -1325,8 +1334,13 @@ local function SendLogPage(ply, reqId, page, search, category, days, actor, targ
 	net.Send(ply)
 end
 
-local function SendPMPage(ply, reqId, page, search, kind, days, who)
+local function SendPMPage(ply, reqId, page, search, kind, days, who, noOwners)
 	local where = {}
+	local owners = noOwners and OwnerList()
+	if owners then
+		where[#where + 1] = "from_sid NOT IN " .. owners
+		where[#where + 1] = "to_sid NOT IN " .. owners
+	end
 	if kind == "dead" then
 		where[#where + 1] = "note LIKE '%dead%'"
 	elseif kind ~= "all" then
@@ -1393,14 +1407,15 @@ net.Receive("frac_alog_req", function(len, ply)
 	local days = math.Clamp(net.ReadUInt(10), 0, 1000)
 	local who = ReadLimited(48)
 	local target = ReadLimited(48)
+	local noOwners = net.ReadBool()
 
 	local ok, err
 	if kind == 1 then
 		if not CATEGORIES[filter] then filter = "all" end
-		ok, err = xpcall(SendLogPage, debug.traceback, ply, reqId, page, search, filter, days, who, target)
+		ok, err = xpcall(SendLogPage, debug.traceback, ply, reqId, page, search, filter, days, who, target, noOwners)
 	elseif kind == 2 then
 		if not PM_KINDS[filter] then filter = "all" end
-		ok, err = xpcall(SendPMPage, debug.traceback, ply, reqId, page, search, filter, days, who)
+		ok, err = xpcall(SendPMPage, debug.traceback, ply, reqId, page, search, filter, days, who, noOwners)
 	end
 	if ok == false then
 		-- tell the owner instead of leaving the menu loading forever

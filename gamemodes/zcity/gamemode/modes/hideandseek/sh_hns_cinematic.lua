@@ -16,7 +16,7 @@ MODE.HNS_CINE_HIDER, MODE.HNS_CINE_SEEKER = 0, 1
 
 -- len = the whole thing; fall = the way down; flyAt = when it leaves for your head
 MODE.HNS_CINE = {
-	[MODE.HNS_CINE_SEEKER] = { len = 6.8, fall = 4.0, flyAt = 5.2 },
+	[MODE.HNS_CINE_SEEKER] = { len = 6.8, fall = 4.0, flyAt = 6.2 },
 	[MODE.HNS_CINE_HIDER] = { len = 4.2, fall = 2.7, flyAt = 2.8 },
 }
 

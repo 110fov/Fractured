@@ -39,12 +39,12 @@ end
 function MODE:CheckAlivePlayers()
 	local tbl = {}
 
-	for i, info in pairs(team_GetAllTeams()) do
+	for i, info in pairs(team.GetAllTeams()) do
 		if i == TEAM_UNASSIGNED or i == TEAM_SPECTATOR then continue end
 		tbl[i] = {}
 	end
 
-	for _, ply in ipairs(player_GetAll()) do
+	for _, ply in ipairs(player.GetAll()) do
 		if ply:Team() == TEAM_UNASSIGNED or ply:Team() == TEAM_SPECTATOR then continue end
 		if not ply:Alive() and ply.Lives and ply.Lives < 1 then continue end
 		if ply.organism and (ply.organism.incapacitated or ply.organism.dying) and ply.Lives and ply.Lives < 1 then continue end

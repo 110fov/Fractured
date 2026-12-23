@@ -391,7 +391,7 @@ local functions = {
 local functions_break = {
     ["Weapons"] = function(ent, wep)
         local weapon = weapons.Get(wep)
-        if not weapon then return end
+        if not weapon and not scripted_ents.Get(wep) then return end -- (slings, belts... are entities)
 
         local weapon = ents.Create(wep)
         weapon:Spawn()

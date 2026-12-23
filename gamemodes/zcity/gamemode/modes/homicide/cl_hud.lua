@@ -7,7 +7,7 @@ local vgui_color_notready = Color(0, 50, 0, 255)
 local vgui_color_text_main = Color(150, 50, 0, 255)
 local vgui_color_text_shadow = Color(0, 0, 0, 255)
 
-local mat_gradientdown = Material("vgui/gradient_down")
+local mat_gradientdown = hg.GradMat("vgui/gradient_down")
 
 local function draw_shadow_text(text, cx, cy)
 	draw.DrawText(text, "HomigradFontMedium", cx + 1, cy + 1, vgui_color_text_shadow, TEXT_ALIGN_CENTER)

@@ -1,10 +1,13 @@
 -- Forced / automatic unconscious postures.
 --
+-- Works together with organism/sv_brainfuckv2.lua (postures from 12% brain
+-- damage) and sv_tonic.lua (stiffening, tremor and release of every pose).
+--
 -- Automatic selection happens once when a body becomes unconscious, based on
 -- brain damage and the damage type that caused it:
 --   0-5%   brain: 66% posture 1 (fencing response)
 --   5-12%  brain: 37% posture 2
---   >12%   brain: 15% (melee) / 5% (gunshot) posture 3
+--   >12%   brain: 15% (melee) / 5% (gunshot) posture 3, if remorse poses nothing
 --
 -- Superadmin:
 --   hg_posture_force 0     auto (no forced variant)
@@ -123,6 +126,17 @@ local POSTURES = {
 		},
 	},
 }
+
+-- Fencing with one arm stretched out in front and the other still flexed.
+for _, arm in ipairs({ { 6, 7 }, { 4, 5 } }) do -- right, left (forearm, hand)
+	local body = {}
+	for model, angles in pairs(POSTURES[1][1]) do
+		body[model] = table.Copy(angles)
+		body[model][arm[1]] = Angle(0, -8, 0)
+		body[model][arm[2]] = Angle(0, 0, 0)
+	end
+	table.insert(POSTURES[1], body)
+end
 
 -- Extra stiffness, especially for hands/forearms.
 local STIFFNESS = {
@@ -337,8 +351,17 @@ end)
 
 local function ChooseVariant(org)
 	if forcedVariant > 0 then return forcedVariant end
+	if hg.Tonic and not hg.Tonic.Enabled() then return end
 
 	local brain = org.brain or 0
+
+	-- from 12% brain damage the remorse postures (sv_brainfuckv2.lua) own the
+	-- body and sv_tonic.lua stiffens it. Only when remorse rolled "no posture"
+	-- may the rare one below still happen.
+	if hg.brainfuckv2 and brain >= 0.12 and org.brainfuckv2Allowed ~= false then return end
+
+	-- the hit bruised the brain itself (sv_organs.lua): a sure fencing response
+	if brain < 0.12 and (org.hgFencingAt or 0) + 3 > CurTime() then return 1 end
 
 	-- Posture 1 has no minimum brain damage; it can happen on any knockout
 	-- below the posture 2 range.
@@ -353,8 +376,8 @@ local function ChooseVariant(org)
 end
 
 local function ChooseSubVariant(variant)
-	-- Posture 1 is the fencing response only.
-	return 1
+	-- fencing: both arms up, or one flexed and the other stretched out
+	return variant == 1 and math.random(#POSTURES[1]) or 1
 end
 
 -- Postures climb one step at a time: fencing -> decorticate -> decerebrate.
@@ -377,32 +400,9 @@ local function GetOffsets(rag, variant, sub)
 	return female and set.female06 or set.male09
 end
 
--- Postures are also stiff: let the active drive settle the pose, then lock the
--- joints. A different variant releases the old lock and queues the new one.
-local function StiffenPosture(rag, variant, sub)
-	if not hg.Euphoria or not hg.Euphoria.Stiffen then return end
-
-	if rag.hgPostureStiffVariant
-		and (rag.hgPostureStiffVariant ~= variant or rag.hgPostureStiffSub ~= sub) then
-		if hg.Euphoria.Unstiffen then hg.Euphoria.Unstiffen(rag) end
-		rag.hgPostureStiffQueued = nil
-	end
-
-	if rag.hgPostureStiffQueued then return end
-
-	rag.hgPostureStiffQueued = true
-	rag.hgPostureStiffVariant = variant
-	rag.hgPostureStiffSub = sub
-
-	timer.Simple(1.0, function()
-		if IsValid(rag) and rag.hgPostureStiffQueued then
-			hg.Euphoria.Stiffen(rag, 300, 0, POSTURE_STIFF_BONES)
-		end
-	end)
-end
-
-local function DrivePose(rag, variant, sub, noStiffen)
-	if not IsValid(rag) then return end
+-- Moves the body into the pose. Holding it is sv_tonic.lua's job.
+local function DrivePose(rag, variant, sub)
+	if not IsValid(rag) or (hg.Motor and hg.Motor.Busy(rag, 4)) then return end
 
 	-- Decorticate and decerebrate keep the hands clenched; the client applies
 	-- the finger pose.
@@ -453,7 +453,6 @@ local function DrivePose(rag, variant, sub, noStiffen)
 					bones = POSE_BONES,
 					targets = cache.targets,
 				}) then
-					if not noStiffen then StiffenPosture(rag, variant, sub) end
 					return
 				end
 			end
@@ -472,7 +471,6 @@ local function DrivePose(rag, variant, sub, noStiffen)
 				rate = 0,
 				bones = EUPHORIA_BONES[variant],
 			}) then
-				if not noStiffen then StiffenPosture(rag, variant, sub) end
 				return
 			end
 		end
@@ -545,9 +543,7 @@ local function ClearRagdollCache(rag, keepStiffen)
 	rag.hgEuphoriaSub = nil
 	rag.hgEuphoriaPoseCache = nil
 	rag.hgDecorticateMode = nil
-	rag.hgPostureStiffQueued = nil
-	rag.hgPostureStiffVariant = nil
-	rag.hgPostureStiffSub = nil
+	rag.hgTonic = nil
 	if rag:GetNWInt("hgPostureClench", 0) ~= 0 then
 		rag:SetNWInt("hgPostureClench", 0)
 	end
@@ -569,6 +565,7 @@ function hg.ClearPosture(org, keepStiffen)
 	org.hgPostureRag = nil
 	org.hgPostureTrauma = 0
 	org.hgPostureBrainBase = nil
+	org.hgPostureForced = nil
 	-- While still unconscious, keep the "already postured" latch so the next
 	-- think tick does not immediately choose a new posture.
 	org.hgWasOtrub = org.otrub and true or false
@@ -587,16 +584,20 @@ function hg.PlayLazarusSign(rag)
 	if not IsValid(rag) or not rag:IsRagdoll() or rag.hgLazarusActive then return false end
 	local org = IsValid(rag.ply) and rag.ply.organism or rag.organism
 	if NeckCutOwns(org) then return false end
-	if rag.hgForcedPostureVariant or rag.hgPostureStiffQueued then return false end
+	local tonic = rag.hgTonic
+	if rag.hgForcedPostureVariant or (tonic and tonic.phase ~= "done") then return false end
 	if rag.hgDecerebrateRigidity then return false end
 	if hg.Euphoria and hg.Euphoria.Stiffened and hg.Euphoria.Stiffened[rag] then return false end
 
 	rag.hgLazarusActive = true
-	DrivePose(rag, 2, 1, true)
+	DrivePose(rag, 2, 1)
 
 	timer.Simple(1.2, function()
 		if not IsValid(rag) then return end
+		-- the reflex must not start the stiffening waves over
+		local keep = rag.hgTonic
 		ClearRagdollCache(rag)
+		rag.hgTonic = keep
 		rag.hgLazarusActive = nil
 	end)
 
@@ -616,7 +617,10 @@ hook.Add("Org Clear", "hg_posture_force_clear", function(org)
 	org.hgPostureCause = nil
 	org.hgPostureRag = nil
 	org.hgPostureTrauma = 0
-		org.hgPostureBrainBase = nil
+	org.hgPostureBrainBase = nil
+	org.hgPostureForced = nil
+	org.hgPostureWant = nil
+	org.hgFencingAt = nil
 end)
 
 -- Waking up releases the posture immediately. No fade, no continued pose while
@@ -629,6 +633,7 @@ hook.Add("HG_OnWakeOtrub", "hg_posture_wake", function(owner)
 		org.hgPostureSub = nil
 		org.hgPostureTrauma = 0
 		org.hgPostureBrainBase = nil
+		org.hgPostureForced = nil
 		if org.hgDownReason == "posture" then org.hgDownUntil = nil end
 		ClearRagdollCache(org.hgPostureRag)
 		org.hgPostureRag = nil
@@ -664,7 +669,8 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 			org.hgPostureVariant = nil
 			org.hgPostureSub = nil
 			org.hgPostureTrauma = 0
-		org.hgPostureBrainBase = nil
+			org.hgPostureBrainBase = nil
+			org.hgPostureForced = nil
 			if org.hgDownReason == "posture" then org.hgDownUntil = nil end
 			ClearRagdollCache(org.hgPostureRag)
 			org.hgPostureRag = nil
@@ -677,7 +683,14 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 		org.hgWasOtrub = true
 
 		-- Brain-caused only: a blood-loss or hypoxia faint must not posture.
-		if hg.HasHeadTrauma and hg.HasHeadTrauma(org) and not org.headamputated then
+		if org.hgPostureWant then -- hg_posture_test
+			org.hgPostureVariant = org.hgPostureWant
+			org.hgPostureSub = ChooseSubVariant(org.hgPostureVariant)
+			org.hgPostureTrauma = 0
+			org.hgPostureBrainBase = org.brain or 0
+			org.hgPostureForced = true
+			org.hgPostureWant = nil
+		elseif hg.HasHeadTrauma and hg.HasHeadTrauma(org) and not org.headamputated then
 			org.hgPostureVariant = ChooseVariant(org)
 			org.hgPostureSub = org.hgPostureVariant and ChooseSubVariant(org.hgPostureVariant) or nil
 			org.hgPostureTrauma = 0
@@ -696,10 +709,21 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 		org.hgPostureTrauma = 0
 		org.hgPostureBrainBase = org.brain or 0
 	end
+	if forcedVariant > 0 then org.hgPostureForced = true end
+
+	-- one owner per body: a seizure, or a remorse posture once the damage is
+	-- deep enough for one, takes over from here
+	if org.hgPostureVariant and (org.seizureActive
+		or (org.brainfuckv2Posture and not org.hgPostureForced)) then
+		local body = org.hgPostureRag
+		if IsValid(body) and hg.Euphoria and hg.Euphoria.Unstiffen then hg.Euphoria.Unstiffen(body, 0) end
+		hg.ClearPosture(org)
+		return
+	end
 
 	-- Deepen only when further head trauma or brain damage is added. If nothing
 	-- new happens, the body stays at its current stage indefinitely.
-	if forcedVariant <= 0 and org.hgPostureVariant and org.hgPostureVariant < 3 then
+	if not org.hgPostureForced and org.hgPostureVariant and org.hgPostureVariant < 3 then
 		local brain = org.brain or 0
 		if not org.hgPostureBrainBase then org.hgPostureBrainBase = brain end
 
@@ -738,13 +762,18 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 		and IsValid(rag) and rag.hgFakeStartTime
 	if IsValid(rag) and not playerCorpse and not IsDeadPlayerBody(rag) then
 		org.hgPostureRag = rag
-		DrivePose(rag, org.hgPostureVariant, org.hgPostureSub)
+		local T = hg.Tonic
+		if not T or T.Step(rag, org, T.VariantKind[org.hgPostureVariant], false, false) == "pose" then
+			DrivePose(rag, org.hgPostureVariant, org.hgPostureSub)
+		end
 	end
 end)
 
 -- Curl/decerebrate can also appear briefly after death. Fencing stays
 -- unconscious-only.
 hook.Add("RagdollDeath", "hg_posture_death", function(ply, rag)
+	if hg.Tonic and not hg.Tonic.Enabled() then return end
+	if hg.CorpseStiffeningEnabled and not hg.CorpseStiffeningEnabled() then return end
 	if not IsValid(rag) or not rag:IsRagdoll() then return end
 
 	local org = IsValid(ply) and ply.organism
@@ -758,25 +787,34 @@ hook.Add("RagdollDeath", "hg_posture_death", function(ply, rag)
 	local variant = math.random(2) == 1 and 2 or 3
 	local duration = math.Rand(10, 20)
 
-	timer.Simple(0.2, function()
+	-- a body still folding up from the shot (sv_body_motor.lua) goes down first
+	local function Pose()
 		if not IsValid(rag) or not rag:IsRagdoll() then return end
-		if rag.hgDecerebrateRigidity or (org and org.hgDecerebrateRigidity) then return end
+		if hg.Motor and hg.Motor.Busy(rag, 4) then timer.Simple(0.3, Pose) return end
+		if rag.hgDecerebrateRigidity or rag.noHead or rag.headexploded then return end
+		-- the corpse has its own copy of the organism by now. Deep enough brain
+		-- damage: sv_brainfuckv2.lua poses it and sv_tonic.lua holds it
+		local body = rag.organism
+		if body and (body.brainfuckv2Posture or body.headamputated) then return end
 		if hg.Euphoria and ((hg.Euphoria.Frozen and hg.Euphoria.Frozen[rag])
 			or (hg.Euphoria.Stiffened and hg.Euphoria.Stiffened[rag])) then return end
 
-		DrivePose(rag, variant, 1, true)
+		DrivePose(rag, variant, 1)
 
-		-- Let the pose settle before locking it.
-		timer.Simple(0.8, function()
-			if IsValid(rag) and not rag.hgDecerebrateRigidity and hg.Euphoria and hg.Euphoria.Stiffen then
-				hg.Euphoria.Stiffen(rag, math.max(duration - 0.8, 1), 0, POSTURE_STIFF_BONES)
-			end
+		-- Let the pose settle, then lock it and stop pulling on it.
+		timer.Simple(1.2, function()
+			if not IsValid(rag) or rag.hgDecerebrateRigidity or not hg.Euphoria then return end
+			local bones = POSTURE_STIFF_BONES
+			if hg.Tonic and rag.organism then bones = hg.Tonic.LockBones(rag.organism, true) end
+			if bones then hg.Euphoria.Stiffen(rag, math.max(duration - 1.2, 1), 0, bones) end
+			hg.Euphoria.Stop(rag)
 		end)
 
 		timer.Simple(duration, function()
-			if IsValid(rag) then ClearRagdollCache(rag) end
+			if IsValid(rag) and not rag.hgDecerebrateRigidity then ClearRagdollCache(rag) end
 		end)
-	end)
+	end
+	timer.Simple(0.2, Pose)
 end)
 
 -- For other systems that own the body (the neck cut's heavy-calibre death):
@@ -789,7 +827,7 @@ function hg.LockBrainPosture(rag, variant, duration)
 	if not IsValid(rag) or not rag:IsRagdoll() then return false end
 	variant = (variant == 3) and 3 or 2
 	duration = math.max(tonumber(duration) or 6, 1)
-	DrivePose(rag, variant, 1, true)
+	DrivePose(rag, variant, 1)
 	timer.Simple(0.8, function()
 		if IsValid(rag) and hg.Euphoria and hg.Euphoria.Stiffen then
 			hg.Euphoria.Stiffen(rag, math.max(duration - 0.8, 1), 0, POSTURE_STIFF_BONES)
@@ -813,7 +851,8 @@ concommand.Add("hg_posture_force", function(ply, cmd, args)
 			org.hgPostureVariant = nil
 			org.hgPostureSub = nil
 			org.hgPostureTrauma = 0
-				org.hgPostureBrainBase = nil
+			org.hgPostureBrainBase = nil
+			org.hgPostureForced = nil
 			org.hgWasOtrub = false
 			local owner = org.owner
 			if IsValid(owner) then

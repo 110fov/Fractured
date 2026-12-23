@@ -124,27 +124,18 @@ local function DrawTextLine(text, font, x, y, alpha, align, col)
 	draw.SimpleText(text, font, x, y, Color(col, col, col, alpha), align or TEXT_ALIGN_LEFT)
 end
 
--- the Fractured plate: dark glass, hairline edge, bright bar on the side the
--- line comes in from
+-- the Fractured plate: a dark torn scrap (hg.Kit.Plate)
 local function DrawBox(x, y, w, h, alpha, barRight)
-	surface.SetDrawColor(8, 8, 9, alpha * 0.86)
-	surface.DrawRect(x, y, w, h)
-	surface.SetDrawColor(255, 255, 255, alpha * 0.13)
-	surface.DrawOutlinedRect(x, y, w, h, 1)
-	surface.SetDrawColor(235, 235, 235, alpha * 0.85)
-	surface.DrawRect(barRight and (x + w - 2) or x, y + 3, 2, math.max(0, h - 6))
+	hg.Kit.Plate(x, y, w, h, alpha, math.floor(w) % 7)
 end
-
 local function Dot(x, y, alpha, t)
-	local r = U(2)
-	surface.SetDrawColor(255, 255, 255, alpha)
-	surface.DrawRect(x - r, y - r, r * 2, r * 2)
-	-- a ring that pulses out from the point
-	local ring = U(5) + math.floor(U(4) * ((t or 0) % 1))
-	surface.SetDrawColor(255, 255, 255, alpha * 0.3 * (1 - ((t or 0) % 1)))
-	surface.DrawOutlinedRect(x - ring, y - ring, ring * 2, ring * 2, 1)
+	local K = hg.Kit
+	local k = (t or 0) % 1
+	K.Glow(x, y, U(12), U(12), 0, 0, 0, alpha * 0.6)
+	-- a drop of ink that spreads out from the point
+	K.Glow(x, y, U(6) + U(12) * k, U(6) + U(12) * k, 236, 228, 212, alpha * 0.5 * (1 - k))
+	K.Disc(x, y, math.max(2, U(3)), 236, 230, 218, alpha)
 end
-
 -- A lead line from the gun to a plate: it leaves the gun at an angle, bends
 -- once and runs flat into the plate (elbowX/elbowY: the bend). It draws
 -- itself out along that path, and a small light keeps running down it from
@@ -169,27 +160,21 @@ local function DrawAnimatedLine(x1, y1, x2, y2, p, alpha, seed)
 	end
 	local reach = total * p
 	local ex, ey = At(reach)
-	surface.SetDrawColor(255, 255, 255, alpha)
-	if reach <= l1 then
-		surface.DrawLine(x1, y1, ex, ey)
-	else
-		surface.DrawLine(x1, y1, bx, by)
-		surface.DrawLine(bx, by, ex, ey)
-		-- a small tick at the bend
-		surface.DrawRect(bx - 1, by - 1, 3, 3)
+	local K = hg.Kit
+	local tk = math.max(1.2, U(1.7))
+	local function Seg(ax, ay, cx, cy)
+		K.Line(ax + 1, ay + 2, cx + 1, cy + 2, tk, 0, 0, 0, alpha * 0.55)
+		K.Line(ax, ay, cx, cy, tk, 232, 226, 214, alpha)
 	end
-	surface.SetDrawColor(255, 255, 255, alpha * 0.35)
 	if reach <= l1 then
-		surface.DrawLine(x1, y1 + 1, ex, ey + 1)
+		Seg(x1, y1, ex, ey)
 	else
-		surface.DrawLine(x1, y1 + 1, bx, by + 1)
-		surface.DrawLine(bx, by + 1, ex, ey + 1)
+		Seg(x1, y1, bx, by)
+		Seg(bx, by, ex, ey)
 	end
 	-- the growing tip glows while it's still drawing out
-	if p < 1 then
-		surface.SetDrawColor(255, 255, 255, alpha)
-		surface.DrawRect(ex - U(2), ey - U(2), U(4), U(4))
-	end
+	if p < 1 then K.Glow(ex, ey, U(9), U(9), 255, 244, 224, alpha * 0.8) end
+	draw.NoTexture()
 	-- a light running down the line, once it's all there
 	if p >= 1 then
 		local k = (RealTime() * 0.6 + (seed or 0)) % 1
@@ -252,7 +237,22 @@ local function PackAnchor(scr, topScr, bottomScr)
 	}
 end
 
+-- a point on a melee weapon, `k` of the way to its end; where that is out of sight (a very
+-- long blade), as far up it as can be seen
+local function MeleePoint(wep, k)
+	while k > 0 do
+		local scr = ScreenOf(hg.MeleeInspect.Middle(wep, k))
+		if scr and scr.y > 8 and scr.y < ScrH() - 8 and scr.x > 8 and scr.x < ScrW() - 8 then return scr end
+		k = k - 0.02
+	end
+end
+
 local function WeaponAnchor(wep)
+	-- a melee weapon: one line from its head, one from just above the hand
+	if wep.ismelee2 and hg.MeleeInspect and hg.MeleeInspect.Middle(wep, 0) then
+		local mid = MeleePoint(wep, 0.5) or ScreenOf(hg.MeleeInspect.Middle(wep, 0))
+		if mid then return PackAnchor(mid, MeleePoint(wep, 0.78) or mid, MeleePoint(wep, 0.22) or mid) end
+	end
 	local wm = wep.GetWM and wep:GetWM()
 	if IsValid(wm) then
 		-- Two real points inside the gun's local bounding box. They are part of
@@ -361,7 +361,8 @@ local function ResetInspect()
 		ClearWhite(state.weapon)
 		state.weapon.hgInspectFlashStart = nil
 		state.weapon.hudinspect = 0
-		state.weapon.inspect = nil
+		-- a melee weapon puts itself away (homigrad/cl_melee_inspect.lua)
+		if not state.weapon.ismelee2 then state.weapon.inspect = nil end
 	end
 	state.weapon = nil
 	state.token = 0
@@ -696,6 +697,14 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	local nameTY = math.Clamp(fy - U(150) - nameBoxH, 20, ScrH() - nameBoxH - factsH - 20)
 	local descTX = math.Clamp(fx - U(70) - descBoxW, 20, ScrW() - descBoxW - 20)
 	local descTY = math.Clamp(fy + U(110), 20, ScrH() - descBoxH - 20)
+	-- a melee weapon is turned about in front of you: both keep to the right of it
+	local aside = wep.ismelee2
+	if aside then
+		local wide = math.max(nameBoxW, descBoxW)
+		nameTX = math.Clamp(ScrW() * 0.68 + (fx - ScrW() * 0.5) * 0.12, 20, ScrW() - wide - 20)
+		nameTY = math.Clamp(ScrH() * 0.3 + (fy - ScrH() * 0.6) * 0.12, 20, ScrH() - 20)
+		descTX, descTY = nameTX, nameTY + nameBoxH + factsH + U(26)
+	end
 	local nameX, nameY = SpringTo(springs, "name", nameTX, nameTY, 1.5)
 	local descX, descY = SpringTo(springs, "desc", descTX, descTY, 1.3)
 	-- a slow float, out of step with each other, so they never sit dead still
@@ -705,7 +714,7 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	descX = math.floor(descX + math.cos(rt0 * 0.8 + 1) * U(2))
 
 	local nameEndX, nameEndY = nameX, nameY + nameBoxH - 1
-	local descEndX, descEndY = descX + descBoxW, descY + descBoxH / 2
+	local descEndX, descEndY = aside and descX or descX + descBoxW, descY + descBoxH / 2
 
 	-- Lines start exactly at two points on the weapon model.
 	local lineP1 = EaseOut((elapsed - LINE_DELAY) / LINE_DUR)
@@ -756,7 +765,7 @@ hook.Add("HUDPaint", "hg_weapon_inspect_hud", function()
 	if descAlpha > 0 then
 		local h = descBoxH * (0.55 + 0.45 * descP)
 		local y = descY + (descBoxH - h) / 2
-		DrawBox(descX, y, descBoxW, h, 235 * descP * fade, true)
+		DrawBox(descX, y, descBoxW, h, 235 * descP * fade, not aside)
 
 		if descP > 0.4 then
 			local ha = descAlpha * math.Clamp((descP - 0.4) / 0.6, 0, 1)

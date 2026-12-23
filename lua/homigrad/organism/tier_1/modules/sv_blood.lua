@@ -5,22 +5,6 @@ local max, min, Round = math.max, math.min, math.Round
 hg.organism.module.blood = {}
 local module = hg.organism.module.blood
 
--- A single wrist or ankle/fibular artery should not make someone faint as
--- early as a leg, neck or upper-arm artery. Those are much larger bleeds.
-local function IsWristOnlyBleed(org)
-	local found = false
-	for _, wound in ipairs((org and org.arterialwounds) or {}) do
-		local kind = wound[7]
-		if kind == "lwristartery" or kind == "rwristartery"
-			or kind == "lfibularartery" or kind == "rfibularartery" then
-			found = true
-		elseif kind and kind ~= "" then
-			return false
-		end
-	end
-	return found
-end
-
 hg.organism.bloodtypes = {
 	["o-"] = {["o-"] = true,["o+"] = true,["a-"] = true,["a+"] = true,["b-"] = true,["b+"] = true,["ab-"] = true,["ab+"] = true},
 	["o+"] = {["o+"] = true,["a+"] = true,["b+"] = true,["ab+"] = true},
@@ -43,10 +27,10 @@ module[1] = function(org)
 	org.larmartery = 0
 	org.rwristartery = 0
 	org.lwristartery = 0
-	org.rlegartery = 0
-	org.llegartery = 0
 	org.rfibularartery = 0
 	org.lfibularartery = 0
+	org.rlegartery = 0
+	org.llegartery = 0
 	org.spineartery = 0
 	org.bleedStart = 0
 	org.wounds = {}
@@ -57,7 +41,7 @@ module[1] = function(org)
 	org.bloodtype = table.GetKeys(hg.organism.bloodtypes)[math.random(8)]
 	
 	if org.bloodtype == "c-" then
-		org.bloodtype = "o-" --Ðìð┐ð©ð║
+		org.bloodtype = "o-" --эпик
 	end
 
 	org.hemotransfusionshock = 0
@@ -80,6 +64,37 @@ local about_to_puke = {
 }
 
 local vecZero = Vector(0, 0, 0)
+-- a wrist / arm wound pressed with the other hand (sh_arm_artery.lua) bleeds slower
+local hold_wound_bleed_slow_mul = 0.72
+local hold_wound_arterial_slow_mul = 0.2
+
+local function getHeldWoundBleedMul(org, wound)
+	if not org.manualHoldWound or org.manualHoldWoundTarget != wound then return 1 end
+
+	if org.manualHoldWoundArterial then
+		return hold_wound_arterial_slow_mul
+	end
+
+
+	return hold_wound_bleed_slow_mul
+end
+
+-- fractured: wrist and ankle arteries are small. They drip instead of pumping
+-- like a leg artery, and faint you much later.
+local smallArtery = {
+	lwristartery = true, rwristartery = true,
+	lfibularartery = true, rfibularartery = true,
+}
+
+local function onlySmallArteries(org)
+	local found = false
+	for _, wound in pairs(org.arterialwounds) do
+		if not smallArtery[wound[7]] then return false end
+		found = true
+	end
+	return found
+end
+
 module[2] = function(owner, org, mulTime)
 	local adrenaline = math.min(org.adrenaline, 2)
 
@@ -88,7 +103,7 @@ module[2] = function(owner, org, mulTime)
 		
 		local bon = "ValveBiped.Bip01_Head1"
 		local bone = ent:LookupBone(bon)
-		local mat = ent:GetBoneMatrix(bone)
+		local mat = bone and ent:GetBoneMatrix(bone)
 	
 		if mat and mat:GetAngles():Right()[3] < 0.25 then
 			org.vomitInThroat = nil
@@ -116,10 +131,7 @@ module[2] = function(owner, org, mulTime)
 		org.internalBleed = org.internalBleed + mulTime / 30
 	end
 
-	-- fractured: during a neck cut (sh_neck_slash) the bleed-out decides when
-	-- they pass out. This oxygen drain emptied o2 in ~5 s, forcing an
-	-- instant knockout plus low-oxygen brain damage before any suffering.
-	if org.arteria == 1 and not org.hgNeckSlashActive then
+	if org.arteria == 1 and not org.hgNeckSlashActive then -- sh_neck_slash.lua times its own bleed-out
 		org.o2[1] = math.max(org.o2[1] - mulTime * 5,0)
 	end
 
@@ -137,6 +149,7 @@ module[2] = function(owner, org, mulTime)
 			local rand1 = math.Rand(4, 10) * 1
 			local rand2 = math.Rand(0.5, 1) * 1
 			local bleed = rand1 * wound[1] * mulTime * math.max(org.pulse, 20) / 70 * 2.0 * (1 - math.min(adrenaline / 6, 0.5)) * org.bleedingmul * 0.02
+			bleed = bleed * getHeldWoundBleedMul(org, wound)
 			local coagulate = 2 * mulTime * rand2 * (adrenaline * 0.1 + 1) * 0.04-- / #org.wounds
 			bleedoutspeed = bleedoutspeed + bleed / rand1 * 3--we pray for the luck of it being in the center
 			coagulatespeed = coagulatespeed + coagulate / rand2 * 1
@@ -172,30 +185,28 @@ module[2] = function(owner, org, mulTime)
 	local next_arterypump = 1 / math.max(org.pulse, 10)
 	local ent = owner:IsPlayer() and IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
 	for i, wound in pairs(org.arterialwounds) do
-		-- The arm-artery client cap never ran on the server, so a wrist wound
-		-- stayed at its base size (6) and emptied a player like an upper-arm
-		-- artery. Apply the wrist drip cap at the actual blood-loss source.
-		local kind = wound[7]
-		if (kind == "lwristartery" or kind == "rwristartery"
-				or kind == "lfibularartery" or kind == "rfibularartery")
-			and (tonumber(wound[1]) or 0) > 2 then
-			wound[1] = 2
-		end
-		local severity = tonumber(wound[1]) or 0
+		if smallArtery[wound[7]] and wound[1] > 2 then wound[1] = 2 end
 
-		bleedoutspeed2 = bleedoutspeed2 + severity * mulTime * 0.2 * math.max(org.pulse, 20) / 80
+		local holdMul = getHeldWoundBleedMul(org, wound)
+		if holdMul < 1 then
+			local hands = org.manualHoldWoundHands or 1
+			wound[1] = math.max(wound[1] - mulTime * 0.18 * hands * (1 - holdMul), 0)
+		end
+
+		local arterialBleed = wound[1] * mulTime * 0.2 * math.max(org.pulse, 20) / 80
+		arterialBleed = arterialBleed * holdMul
+		bleedoutspeed2 = bleedoutspeed2 + arterialBleed
 
 		if wound[5] + next_arterypump * 2 < time then
 			local bone = ent:LookupBone(wound[4])
-			if not bone then continue end
-
-			local pos, ang = ent:GetBonePosition(bone)
-			wound[5] = time
-			-- fractured: sh_neck_slash drains the carotid itself while its
-			-- effect runs; draining here too doubled the bleed-out speed.
-			if not (kind == "arteria" and org.hgNeckSlashActive) then
-				org.blood = max(org.blood - wound[1] * mulTime * 4.5 * math.max(org.pulse, 20) / 80, 1)
+			local pos, ang = ent:GetBonePosition(bone or 0)
+			if not ang then
+				ang = ent:GetAngles()
 			end
+			wound[5] = time
+			local pumpBleed = wound[1] * mulTime * 4.5 * math.max(org.pulse, 20) / 80
+			pumpBleed = pumpBleed * getHeldWoundBleedMul(org, wound)
+			if not (wound[7] == "arteria" and org.hgNeckSlashActive) then org.blood = max(org.blood - pumpBleed, 1) end
 			if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
 				local dir = wound[6]
 				local len = dir:Length()
@@ -214,8 +225,7 @@ module[2] = function(owner, org, mulTime)
 	end
 	bleedoutspeed2 = bleedoutspeed2 / next_arterypump
 
-	local faintBlood = IsWristOnlyBleed(org) and 1600 or 2400
-	if org.blood < (faintBlood / (adrenaline / 3 + 1)) * ((math.cos(CurTime()/2) + 1) / 2 * 0.1 + 1) then org.needotrub = true end
+	if org.blood < ((onlySmallArteries(org) and 1600 or 2400) / (adrenaline / 3 + 1)) * ((math.cos(CurTime()/2) + 1) / 2 * 0.1 + 1) then org.needotrub = true end
 
 	local bleed = org.internalBleed / 14 -- + org.lungsR[3] + org.lungsL[3]
 	org.internalBleed = math.Approach(org.internalBleed, 0, org.internalBleedHeal > 0 and mulTime / 2 or mulTime / 55)
@@ -223,12 +233,6 @@ module[2] = function(owner, org, mulTime)
 	org.internalBleedHeal = math.Approach(org.internalBleedHeal, 0, mulTime / 2)
 	
 	if bleed > 0 then org.blood = max(org.blood - bleed * mulTime * 10 * org.pulse / 70, 1) end
-
-	-- Fractured hypoxic brain damage from low blood or stopped heart
-	if org.alive and (org.blood < 2500 or org.heartstop) then
-		local severity = math.Clamp((2500 - org.blood) / 1500, 0, 1) + (org.heartstop and 0.6 or 0)
-		org.brain = math.min(org.brain + mulTime * 0.0015 * severity, 1)
-	end
 	
 	if (org.internalBleed > 1 or org.pneumothorax > 0) and org.blood > 2000 and org.o2[1] > 0 then
 		org.wantToVomit = org.wantToVomit or 0
@@ -248,12 +252,14 @@ module[2] = function(owner, org, mulTime)
 		hg.organism.Vomit(owner)
 	end
 
-	org.bleed = (bleedoutspeed + bleedoutspeed2 + bleed)--ð▓ ÐüðÁð║Ðâð¢ð┤Ðâ
+	org.bleed = (bleedoutspeed + bleedoutspeed2 + bleed)--в секунду
 	
-	local timetouncon = (org.blood - 2500) / org.bleed
+	local timetouncon = org.bleed > 0 and (org.blood - 2500) / org.bleed or math.huge
 	
-	local bleeding_will_stop = (timetouncon ~= timetouncon) or ((coagulatespeed * timetouncon - org.bleed) > 0)
-	local canwakeup_pain = ((org.pain - 5) / (org.painlessen)) < timetouncon
+	-- fractured: someone who does not bleed is not dying of it. The sum below came
+	-- out as "never stops" for them, so every plain knock-out counted as dying.
+	local bleeding_will_stop = org.bleed <= 0 or (timetouncon ~= timetouncon) or ((coagulatespeed * timetouncon - org.bleed) > 0)
+	local canwakeup_pain = org.painlessen > 0 and ((org.pain - 5) / org.painlessen) < timetouncon
 	org.timetouncon = (timetouncon ~= timetouncon) and timetouncon or Lerp(hg.lerpFrameTime2(0.01,mulTime), org.timetouncon or 10000, timetouncon)
 	
 	if org.otrub and ((not bleeding_will_stop and not (canwakeup_pain and org.blood > 3000)) or (org.brain > 0.4) or (org.pulse < 15) or (org.o2[1] < 5) or (org.trachea >= 0.5) or org.heartstop or (org.spine3 >= hg.organism.fake_spine3) or (org.spine2 >= hg.organism.fake_spine2)) then
@@ -268,7 +274,7 @@ module[2] = function(owner, org, mulTime)
 		org.critical = false
 	end
 
-	org.bleed = (bleedoutspeed + bleedoutspeed2)
+	org.bleed = (bleedoutspeed + bleedoutspeed2 + bleed)
 end
 
 util.AddNetworkString("bloodsquirt2")
@@ -277,12 +283,14 @@ function hg.organism.Vomit(owner, snd)
 	if !hg.IsValidPlayer(owner) then return end
 	
 	local org = owner.organism
+	if not org then return end
 	org.blood = math.max(org.blood - 200, 0)
 	local ent = hg.GetCurrentCharacter(owner)
+	if not IsValid(ent) then return end
 
 	local bon = "ValveBiped.Bip01_Head1"
 	local bone = ent:LookupBone(bon)
-	local mat = ent:GetBoneMatrix(bone)
+	local mat = bone and ent:GetBoneMatrix(bone)
 
 	if not mat then return end
 
@@ -296,7 +304,8 @@ function hg.organism.Vomit(owner, snd)
 	ent:EmitSound(snd or "zcitysnd/real_sonar/"..(ThatPlyIsFemale(ent) and "female" or "male").."_cough"..math.random(4)..".mp3")
 	if !on_spine then ent:EmitSound("vomit/vomit5.mp3") end
 	
-	if owner.armors and owner.armors.face and hg.armor.face[owner.armors.face].voice_change then
+	local faceArmor = owner.armors and owner.armors.face and hg.armor and hg.armor.face and hg.armor.face[owner.armors.face]
+	if faceArmor and faceArmor.voice_change then
 		owner:SetNetVar("zableval_masku", true)
 	else
 		if !on_spine then
@@ -313,20 +322,19 @@ end
 
 function hg.organism.CoughBlood(org)
 	local ply = org.owner
+	if not IsValid(ply) then return end
+	local ent = hg.GetCurrentCharacter(ply)
+	if not IsValid(ent) then return end
+	local bon = "ValveBiped.Bip01_Head1"
+	local bone = ent:LookupBone(bon)
+	local mat = bone and ent:GetBoneMatrix(bone)
 	local phr = "zcitysnd/real_sonar/" .. (ThatPlyIsFemale(ply) and "female" or "male") .. "_cough" .. math.random(4) .. ".mp3"
 	ply:EmitSound(phr)
 	ply.phrCld = CurTime() + 2
 	ply.lastPhr = phr
 
-	if math.random(5) == 1 then
+	if math.random(5) == 1 and mat then
 		org.vomitInThroat = nil
-
-		local ent = hg.GetCurrentCharacter(ply)
-		local bon = "ValveBiped.Bip01_Head1"
-		local bone = ent:LookupBone(bon)
-		local mat = bone and ent:GetBoneMatrix(bone)
-
-		if not mat then return end
 
 		net.Start("bloodsquirt2")
 		net.WriteEntity(ent)

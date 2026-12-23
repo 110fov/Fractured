@@ -19,7 +19,9 @@ local hg_meleeholsters = ConVarExists("hg_meleeholsters") and GetConVar("hg_mele
 function hg.HasMeleeHolster(ent)
 	if not IsValid(ent) then return false end
 	local inv = ent:GetNetVar("Inventory")
-	return inv and inv["Weapons"] and inv["Weapons"]["hg_meleeholster"] and true or false
+	local items = inv and inv["Weapons"]
+	-- the Melee Belt (hg_melee_belt) is the same thing under another name
+	return items and (items["hg_meleeholster"] or items["hg_melee_belt"]) and true or false
 end
 
 function hg.IsLargeMelee(wep)
@@ -75,24 +77,23 @@ if SERVER then
 		if not IsValid(ply) or not ply:Alive() then return end
 		if ply.organism and not ply.organism.canmove then return end
 		local inv = ply:GetNetVar("Inventory")
-		if not inv or not inv["Weapons"] or not inv["Weapons"]["hg_meleeholster"] then return end
+		local items = inv and inv["Weapons"]
+		local item = items and (items["hg_melee_belt"] and "hg_melee_belt" or items["hg_meleeholster"] and "hg_meleeholster")
+		if not item then return end
 
-		local ent = ents.Create("hg_meleeholster")
+		local ent = ents.Create(item)
 		ent:SetPos(ply:EyePos())
 		ent:SetAngles(ply:EyeAngles())
 		ent:Spawn()
 		ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
 
-		local phys = ent:GetPhysicsObject()
-		if IsValid(phys) then
-			phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-		end
+		hg.TossItem(ply, ent, true)
 
-		inv["Weapons"]["hg_meleeholster"] = nil
+		items[item] = nil
 		ply:SetNetVar("Inventory", inv)
 
 		-- big melee you can't carry anymore fall out
-		if hg_meleeholsters:GetBool() then
+		if hg_meleeholsters:GetBool() and not hg.HasMeleeHolster(ply) then
 			local active = ply:GetActiveWeapon()
 			for _, wep in ipairs(ply:GetWeapons()) do
 				if wep ~= active and hg.IsLargeMelee(wep) and not wep.NoDrop then
@@ -100,8 +101,6 @@ if SERVER then
 				end
 			end
 		end
-
-		ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 	end)
 
 	return

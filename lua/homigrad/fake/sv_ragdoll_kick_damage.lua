@@ -258,23 +258,19 @@ local function GetBoneNameFromPhysBone(ragdoll, physBone)
     return ragdoll:GetBoneName(bone)
 end
 
--- Generate unique key for attacker-target pair
-local function GetHitKey(attacker, target)
-    local attackerID = IsValid(attacker) and attacker:SteamID() or "unknown"
-    local targetID = ""
-    
-    if target:IsPlayer() then
-        targetID = target:SteamID()
-    elseif target:IsRagdoll() then
-        local owner = hg.RagdollOwner(target)
-        targetID = IsValid(owner) and owner:SteamID() or tostring(target:EntIndex())
-    else
-        targetID = tostring(target:EntIndex())
+-- Collision data has the physics object that hit, not its bone.
+local function GetBoneNameFromPhysObj(ragdoll, physObj)
+    for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+        if ragdoll:GetPhysicsObjectNum(i) == physObj then return GetBoneNameFromPhysBone(ragdoll, i) end
     end
-    
-    return attackerID .. "_" .. targetID
 end
 
+-- Generate unique key for attacker-target pair
+local function GetHitKey(attacker, target)
+    local victim = target:IsRagdoll() and hg.RagdollOwner(target) or target
+    if not IsValid(victim) then victim = target end
+    return attacker:EntIndex() .. "_" .. victim:EntIndex()
+end
 -- Check if kick damage is on cooldown
 local function IsKickOnCooldown(attacker, target)
     local key = GetHitKey(attacker, target)
@@ -287,6 +283,9 @@ end
 
 -- Record kick damage hit
 local function RecordKickHit(attacker, target)
+    if IsValid(attacker) and attacker:IsPlayer() then
+        attacker:SetNWFloat("FracKickHitAt", CurTime()) -- hit marker, cl_frac_kick_charge.lua
+    end
     local key = GetHitKey(attacker, target)
     kickHitTracker[key] = CurTime()
 end
@@ -324,27 +323,6 @@ local function CalculateKickDamage(speed)
     -- Linear scaling from threshold to max damage
     local damage = (speed - KICK_SPEED_THRESHOLD) * KICK_DAMAGE_MULTIPLIER
     return math.min(damage, MAX_KICK_DAMAGE)
-end
-
--- A prone ragdoll often reports IsOnGround() as false because its physics root
--- is not a player foot. Prefer the fake controller's real pelvis-to-floor
--- distance and only fall back to a short trace.
-local function RagdollGrounded(ragdoll)
-    if not IsValid(ragdoll) then return false end
-    if ragdoll:IsOnGround() then return true end
-
-    if ragdoll.groundHit == true and (tonumber(ragdoll.groundDist) or 999) <= 40 then
-        return true
-    end
-
-    local center = ragdoll:WorldSpaceCenter()
-    local tr = util.TraceLine({
-        start = center + Vector(0, 0, 4),
-        endpos = center - Vector(0, 0, 96),
-        filter = {ragdoll},
-        mask = MASK_SOLID,
-    })
-    return tr.Hit and (center.z - tr.HitPos.z) <= 50
 end
 
 -- Heavy damage for a deliberate mid-air extended-leg kick.
@@ -438,7 +416,20 @@ local function ApplyKickDamage(attacker, target, damage, hitPos, force, physBone
 
     -- Apply damage. TakeDamageInfo already runs the HomigradDamage hook, so do
     -- not run it a second time here (that doubled pain/bleeding effects).
+    -- A kick must not reuse the last bullet's penetration.
+    PenetrationGlobal = 1
+    MaxPenLenGlobal = 1
+    local victim = target:IsPlayer() and target or hg.RagdollOwner(target)
+    if knockback and hg.NoteHitKind then hg.NoteHitKind(victim, "drop", 1) end
     target:TakeDamageInfo(dmginfo)
+
+    -- a dropkick that lands always takes them off their feet
+    if knockback and target:IsPlayer() then
+        timer.Simple(0, function()
+            if IsValid(target) and target:Alive() and not IsValid(target.FakeRagdoll)
+                and not (hg.NeckCutStanding and hg.NeckCutStanding(target)) then hg.Fake(target) end
+        end)
+    end
 
     if knockback then
         attacker.DropkickSpineCap = nil
@@ -457,7 +448,7 @@ local function ApplyKickDamage(attacker, target, damage, hitPos, force, physBone
             targetPlayer:ViewPunch(Angle(damage * 0.3, 0, math.Clamp(damage * 0.04, 0, 3) * rollDir))
             util.ScreenShake(hitPos, math.Clamp(damage * 0.06, 0.6, 3), 1.5, 0.35, 150)
 
-            local kbSpeed = (knockback or kickForce or 800) * 0.4
+            local kbSpeed = (knockback or 800) * 0.4
 
             if knockback then
                 -- A dropkick from above points the impact direction at the
@@ -509,94 +500,73 @@ local function ApplyKickDamage(attacker, target, damage, hitPos, force, physBone
     end
 end
 
--- Function to open door faster and restore original speed
-local function OpenDoorFaster(door, ragdoll)
+-- Swing a door open AWAY from the kicking body, faster than usual. Brush doors
+-- only have Open. Neither input closes a door that is already open, and locked
+-- doors stay shut.
+local function SwingDoor(door, ragdoll)
     if not IsValid(door) then return end
 
-    -- Play door breaking sounds for normal kicks
-    sound.Play("Wood_Crate.Break", door:GetPos(), 60, 100)
-    sound.Play("Wood_Furniture.Break", door:GetPos(), 60, 100)
-
-    -- Set faster speed temporarily
+    -- keep the map's own speed; a second kick must not save the fast one
+    if not door.hgKickOldSpeed then
+        door.hgKickOldSpeed = tonumber(door:GetInternalVariable("speed")) or 100
+    end
     door:SetKeyValue("speed", "400")
-    OpenAwayFrom(door, ragdoll)
-
-    -- Restore original speed after 2 seconds
-    timer.Simple(2, function()
-        if IsValid(door) then
-            door:SetKeyValue("speed", "100") -- Default door speed
-        end
-    end)
-end
-
--- Gentle open for extended legs: the door just swings open (no break sounds).
--- Fire("open") no-ops on already-open doors, so this can never close one.
-local function OpenDoorGently(door, ragdoll)
-    if not IsValid(door) then return end
-
-    -- Set faster speed temporarily
-    door:SetKeyValue("speed", "400")
-    OpenAwayFrom(door, ragdoll)
-
-    -- Restore original speed after 2 seconds
-    timer.Simple(2, function()
-        if IsValid(door) then
-            door:SetKeyValue("speed", "100") -- Default door speed
-        end
-    end)
-end
-
--- Swing a door open AWAY from the kicking body. Plain Fire("open") has no
--- activator here, so a prop_door_rotating can swing into the kicker's face;
--- the openawayfrom input (named-entity trick as in the legkick anim) always
--- opens it the correct way. Brush doors only have Open, so keep that.
-local function OpenAwayFrom(door, ragdoll)
-    if not IsValid(door) then return end
 
     if door:GetClass() == "prop_door_rotating" and IsValid(ragdoll) then
-        local oldname = ragdoll:GetName()
-        ragdoll:SetName((oldname or "") .. ragdoll:EntIndex())
-        door:Fire("openawayfrom", ragdoll:GetName(), 0, ragdoll, ragdoll)
-        ragdoll:SetName(oldname)
+        door:Fire("openawayfrom", "!activator", 0, ragdoll, ragdoll)
     else
         door:Fire("open", "", 0)
     end
+
+    timer.Create("hgKickDoorSpeed" .. door:EntIndex(), 2, 1, function()
+        if not IsValid(door) or not door.hgKickOldSpeed then return end
+        door:SetKeyValue("speed", tostring(door.hgKickOldSpeed))
+        door.hgKickOldSpeed = nil
+    end)
 end
 
--- Function to apply bleeding and random dislocation to ragdoll
+local DISLOCATIONS = { "lleg", "rleg", "larm", "rarm", "jaw" }
+
+-- Going through a door at full speed: a wound and a dislocated limb or jaw.
 local function ApplyInjuriesToRagdoll(ragdoll)
     local owner = hg.RagdollOwner(ragdoll)
-    if not IsValid(owner) or not owner.organism then return end
-    
-    -- Add bleeding (15-25 points)
-    owner.organism.bleed = (owner.organism.bleed or 0) + math.random(15, 25)
-    
-    -- Apply random dislocation (leg, arm, or jaw)
-    local dislocations = {
-        "llegdislocation",
-        "rlegdislocation", 
-        "larmdislocation",
-        "rarmdislocation",
-        "jawdislocation"
-    }
-    
-    local randomDislocation = dislocations[math.random(1, #dislocations)]
-    owner.organism[randomDislocation] = true
-    
-    -- Debug output
-    if GetConVar("developer"):GetInt() == 1 then
-        print(string.format("[DOOR BREAK] %s suffered %d bleeding and %s from door impact", 
-            owner:GetName(), 
-            owner.organism.bleed or 0, 
-            randomDislocation))
+    if not IsValid(owner) or not owner:IsPlayer() or not owner:Alive() then return end
+    local org = owner.organism
+    if not org or org.superfighter then return end
+
+    local bone = "ValveBiped.Bip01_Spine2"
+    if owner:LookupBone(bone) then
+        hg.organism.AddWoundManual(owner, math.random(15, 25), vector_origin, angle_zero, bone, CurTime())
     end
+
+    local part = DISLOCATIONS[math.random(#DISLOCATIONS)]
+    if org[part .. "amputated"] then return end
+    org[part .. "dislocation"] = true
+    org.painadd = (org.painadd or 0) + 25
 end
 
+-- Runs a tick after the hit: breaking a door changes its collision, which is
+-- not safe inside a physics callback.
+local function KickDoor(ragdoll, door, speed, normal, byLeg)
+    if not IsValid(door) or door:GetNoDraw() then return end -- already broken
+
+    if speed > 700 then
+        hgBlastThatDoor(door, normal * -200) -- away from the kicker
+        ApplyInjuriesToRagdoll(ragdoll)
+    elseif speed > 400 then
+        sound.Play("Wood_Crate.Break", door:GetPos(), 60, 100)
+        sound.Play("Wood_Furniture.Break", door:GetPos(), 60, 100)
+        SwingDoor(door, ragdoll)
+    elseif byLeg then
+        SwingDoor(door, ragdoll)
+    end
+end
 -- Main kick damage handler
 hook.Add("Ragdoll Collide", "RagdollKickDamage", function(ragdoll, data)
     if ragdoll == data.HitEntity then return end
     if data.DeltaTime < 0.25 then return end
     if not ragdoll:IsRagdoll() then return end
+    if not IsValid(data.HitEntity) then return end -- the world
     if data.HitEntity:IsPlayerHolding() then return end
 
     -- Getup clips drag the body across the floor/walls. Those contacts are
@@ -606,47 +576,23 @@ hook.Add("Ragdoll Collide", "RagdollKickDamage", function(ragdoll, data)
     if IsValid(anim) and anim.Seq and tostring(anim.Seq):find("wos_mma_", 1, true) then return end
     if ragdoll.hgPoopSeizure then return end
 
-    -- Door handling with two different behaviors
-    if hgIsDoor(data.HitEntity) then
-        if data.Speed > 700 then
-            -- High-speed impact: Break door + bleeding + dislocation
-            -- Play fire axe door breaking sounds
-            sound.Play("Wood_Crate.Break", data.HitEntity:GetPos(), 60, 100)
-            sound.Play("Wood_Furniture.Break", data.HitEntity:GetPos(), 60, 100)
-            -- The collision HitNormal points back at the kicker, so blasting
-            -- along it sent the door flying into the kicker's face. Negate it
-            -- so the door flies away from the kick like every other breach
-            -- (weapons blast along the aim vector, breach charges along the
-            -- charge->door direction).
-            hgBlastThatDoor(data.HitEntity, data.HitNormal * -200)
-            ApplyInjuriesToRagdoll(ragdoll)
-        elseif data.Speed > 400 then
-            -- Normal speed impact: Just open door faster
-            OpenDoorFaster(data.HitEntity, ragdoll)
-        else
-            -- Extended legs (kick pose) or the both-legs-extended slide pushing
-            -- against a door: swing it open even at walking speed. Leg bones
-            -- only, cooldown-gated per door so a body resting against it cannot
-            -- spam the input.
-            local legsOut = (ragdoll.leftKickStartTime or 0) > 0
-                or (ragdoll.rightKickStartTime or 0) > 0
-                or ragdoll.hgLegsSlick == true
+    -- Doors: over 700 u/s they break (and hurt), over 400 they fly open, and a
+    -- leg held out pushes one open at any speed.
+    local door = data.HitEntity
+    if hgIsDoor(door) then
+        local byLeg = false
+        if data.Speed <= 400 and ((ragdoll.leftKickStartTime or 0) > 0 or (ragdoll.rightKickStartTime or 0) > 0) then
+            local boneName = GetBoneNameFromPhysObj(ragdoll, data.PhysObject)
+            byLeg = boneName and LEG_BONES[boneName] or false
+        end
 
-            if legsOut and data.HitBone then
-                local boneName = GetBoneNameFromPhysBone(ragdoll, data.HitBone)
-                if boneName and LEG_BONES[boneName] then
-                    local door = data.HitEntity
-                    local now = CurTime()
-                    if (door.hgLegOpenCd or 0) < now then
-                        door.hgLegOpenCd = now + 1.5
-                        OpenDoorGently(door, ragdoll)
-                    end
-                end
-            end
+        if (data.Speed > 400 or byLeg) and (door.hgLegOpenCd or 0) < CurTime() then
+            door.hgLegOpenCd = CurTime() + (byLeg and 1.5 or 0.2)
+            local speed, normal = data.Speed, Vector(data.HitNormal)
+            timer.Simple(0, function() KickDoor(ragdoll, door, speed, normal, byLeg) end)
         end
         return
     end
-
     -- Get the ragdoll owner for kick damage
     local attacker = hg.RagdollOwner(ragdoll)
     if not IsValid(attacker) or not attacker:IsPlayer() then return end
@@ -692,7 +638,7 @@ hook.Add("Ragdoll Collide", "RagdollKickDamage", function(ragdoll, data)
     -- heavier blunt trauma scaled by speed. Passive flops keep the small
     -- nuisance damage above.
     local airKick, flopReason = false, nil
-    if RagdollGrounded(ragdoll) then
+    if hg.Dropkick.Grounded(ragdoll) then
         flopReason = "ragdoll was on the ground"
     else
         airKick, flopReason = IsExtendedLegKick(ragdoll, boneName, now)
@@ -701,6 +647,10 @@ hook.Add("Ragdoll Collide", "RagdollKickDamage", function(ragdoll, data)
     local damage
     if airKick then
         damage = CalculateAirKickDamage(speed)
+        -- one leg out is worth half of two
+        if (ragdoll.leftKickStartTime or 0) <= 0 or (ragdoll.rightKickStartTime or 0) <= 0 then
+            damage = damage * 0.5
+        end
     else
         damage = CalculateKickDamage(speed)
     end

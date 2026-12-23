@@ -503,8 +503,8 @@ local function CreateVoteMenu()
         end
     end
 
-    local gradientDown = Material("gui/gradient_down")
-    local gradientUp = Material("gui/gradient_up")
+    local gradientDown = hg.GradMat("gui/gradient_down")
+    local gradientUp = hg.GradMat("gui/gradient_up")
     
     voteMenu.Paint = function(self, w, h)
 

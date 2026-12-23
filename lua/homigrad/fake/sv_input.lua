@@ -3,12 +3,13 @@ local cooldown = 0.5
 local function ToggleFake(ply)
 	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if not ply:Alive() then return end
+	-- fractured: the key during a stumble lets go of it (hg_stumble.lua)
+	if hg.FakeDoubleStumble and hg.FakeDoubleStumble(ply) then return end
 	if ply.fakecd and ply.fakecd > CurTime() then return end
 	if ply:IsFlagSet( FL_FROZEN ) then return end
 	--ply.fakecd = CurTime() + cooldown
 	if not IsValid(ply.FakeRagdoll) then
-		-- a deliberate drop: no balance-catch stumble (hg_stumble.lua)
-		ply.hgVoluntaryFakeAt = CurTime()
+		ply.hgVoluntaryFakeAt = CurTime() -- going down on purpose never stumbles
 		hg.Fake(ply)
 	else
 		-- Stand-up animation (sv_getup.lua). If it cannot start (in the air,
@@ -30,8 +31,6 @@ local function ToggleFake(ply)
 			local org = ply.organism
 			if org and org.otrub then
 				ply:ChatPrint("[Fake] You are unconscious.")
-			elseif org and org.fake then
-				ply:ChatPrint("[Fake] You are too injured to stand. Treat your wounds first.")
 			elseif ply:InVehicle() then
 				ply:ChatPrint("[Fake] Exit the vehicle first.")
 			else

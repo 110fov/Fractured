@@ -191,11 +191,12 @@ local hg_furcity = ConVarExists("hg_furcity") and GetConVar("hg_furcity") or Cre
 hook.Add("HG_PlayerSay", "huy", function(ply, txt)
 	local text = txt[1]
 
-	txt[1] = funca(ply, text)
+	txt[1] = funca(ply, text) or text
 end)
 
 hook.Add("HG_PlayerSay", "furrifyPhraseOwO", function(ply, txt)
 	local text = txt[1]
+	if not isstring(text) then return end
 	
 	-- hg_furcity_cl: the player's own Furcity setting (userinfo) furrifies their chat for everyone
 	if hg_furcity:GetBool() or ply.PlayerClassName == "furry" or ply:GetInfoNum("hg_furcity_cl", 0) == 1 then

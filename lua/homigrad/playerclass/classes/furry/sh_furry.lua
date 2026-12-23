@@ -212,7 +212,7 @@ function CLASS.On(self, data)
 				self:SetFlexWeight(i, 0)
 			end
 
-			hg.Fake(self, nil, true)
+			hg.Fake(self, nil, true, true)
 			hg.ApplyPoses(self)
 
 			hg.organism.Clear( self.organism )
@@ -313,7 +313,7 @@ end
 local xbars = 17
 local ybars = 30
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = (CLIENT and hg.GradMat or Material)("vgui/gradient-l")
 local assimilation = 0
 local alpha = 0
 

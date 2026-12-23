@@ -87,10 +87,10 @@ end
 ---------------------------------------------------------------------------
 -- soft drawing: smooth edge gradients and drifting smoke clouds
 ---------------------------------------------------------------------------
-local gradL = Material("vgui/gradient-l") -- solid at the left, fading right
-local gradR = Material("vgui/gradient-r")
-local gradU = Material("vgui/gradient-u") -- solid at the top, fading down
-local gradD = Material("vgui/gradient-d")
+local gradL = hg.GradMat("vgui/gradient-l") -- solid at the left, fading right
+local gradR = hg.GradMat("vgui/gradient-r")
+local gradU = hg.GradMat("vgui/gradient-u") -- solid at the top, fading down
+local gradD = hg.GradMat("vgui/gradient-d")
 
 -- the soft round light used for glows, embers and mist. It's an additive
 -- sprite (black = nothing), so it can never show a hard edge.

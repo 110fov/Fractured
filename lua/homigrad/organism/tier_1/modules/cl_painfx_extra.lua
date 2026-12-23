@@ -11,10 +11,6 @@ hg = hg or {}
 local hg_painfx = GetConVar("hg_painfx") or CreateClientConVar("hg_painfx", "1", true, false, "Enable the extra pain / injury screen effects", 0, 1)
 local hg_painfx_scale = GetConVar("hg_painfx_scale") or CreateClientConVar("hg_painfx_scale", "1", true, false, "Strength of the extra pain effects", 0, 2)
 
-local gradLeft = Material("gui/gradient")
-local gradDown = Material("gui/gradient_down")
-local gradUp = Material("gui/gradient_up")
-
 local breath = 0
 local throbNext = 0
 local throb = 0
@@ -28,16 +24,9 @@ local cmAdren = {
 }
 
 local function Edges(alpha, r, g, b, size)
-	local w, h = ScrW(), ScrH()
-	surface.SetDrawColor(r, g, b, alpha)
-	surface.SetMaterial(gradLeft)
-	surface.DrawTexturedRect(0, 0, w * size, h)
-	surface.DrawTexturedRectUV(w - w * size, 0, w * size, h, 1, 0, 0, 1)
-	surface.SetMaterial(gradDown)
-	surface.DrawTexturedRect(0, 0, w, h * size)
-	surface.SetMaterial(gradUp)
-	surface.DrawTexturedRect(0, h - h * size, w, h * size)
+	if hg.PainVignette then hg.PainVignette(alpha, r, g, b, size) end
 end
+
 
 hook.Add("Think", "zc_painfx2", function()
 	if not hg_painfx:GetBool() then return end

@@ -36,6 +36,10 @@ net.Receive("hg_drop_equipment", function(len, ply)
         ply:ConCommand("hg_dropsling")
     end
 
+    if equipment == "hg_melee_belt" or equipment == "hg_meleeholster" then
+        ply:ConCommand("hg_dropmeleeholster")
+    end
+
     if equipment == "hg_brassknuckles" then
         ply:ConCommand("hg_dropkastet")
     end
@@ -185,8 +189,7 @@ function hg.DropArmor(ply, equipment)
     if IsValid(ply) and ply.DropCD and ply.DropCD > CurTime() then return false end
 
     if hg.armor[placement][equipment] then
-        ply:DoAnimationEvent((placement == "head" or placement == "ears" or placement == "face") and ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND or ACT_GMOD_GESTURE_MELEE_SHOVE_2HAND)
-	    ply:ViewPunch(Angle(1,-2,1))
+	    ply:ViewPunch(Angle(0.6,-1,0.5))
         ply.DropCD = CurTime() + 0.35
         --timer.Simple(0.3,function()
         if not IsValid(ply) then return end
@@ -202,7 +205,7 @@ function hg.DropArmor(ply, equipment)
         end
         
         local phys = equipmentEnt:GetPhysicsObject()
-        if IsValid(phys) then phys:SetVelocity(ply:EyeAngles():Forward() * 150) end
+        hg.TossItem(ply, equipmentEnt, not (placement == "head" or placement == "ears" or placement == "face"))
         if IsValid(equipmentEnt) then table.RemoveByValue(ply.armors, equipment) end
         
         if hg.armor[placement][equipment].voice_change then

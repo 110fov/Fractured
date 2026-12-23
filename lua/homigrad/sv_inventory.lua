@@ -65,6 +65,8 @@ local VirtualItems = {
     ["hg_sling"] = true,
     ["hg_brassknuckles"] = true,
     ["hg_flashlight"] = true,
+    ["hg_meleeholster"] = true,
+    ["hg_melee_belt"] = true,
 }
 
 --\\ Create / Renew
@@ -204,10 +206,24 @@ local VirtualItems = {
         local wep = ply:GetActiveWeapon()
         if !IsValid(wep) or wep.NoDrop then return end
 
+        -- from the hand it was in, not from the eyes
+        local at, turned = ply:EyePos(), nil
+        local hand = ply:LookupBone("ValveBiped.Bip01_R_Hand")
+        local hm = hand and ply:GetBoneMatrix(hand)
+        if hm and hm:GetTranslation():DistToSqr(at) < 70 * 70 then
+            at, turned = LocalToWorld(wep.WorldPos and wep.WorldPos + vecHandOffset or vector_origin, wep.WorldAng or angle_zero, hm:GetTranslation(), hm:GetAngles())
+            turned:RotateAroundAxis(turned:Forward(), 180)
+            if util.TraceLine({ start = ply:EyePos(), endpos = at, filter = { ply, wep, ply.FakeRagdoll }, mask = MASK_SOLID_BRUSHONLY }).Hit then at = ply:EyePos() end
+        end
+
         if wep.RemoveFake then wep:RemoveFake() end
         wep:SetCollisionGroup(COLLISION_GROUP_WORLD)
-        ply:DropWeapon(wep, ply:EyePos(), vecZero)
-        wep:SetPos(ply:EyePos())
+        ply:DropWeapon(wep, at, vecZero)
+        if !IsValid(wep) then return end
+        wep:SetPos(at)
+        if turned then wep:SetAngles(turned) end
+        local wphys = wep:GetPhysicsObject()
+        if IsValid(wphys) then wphys:SetVelocity(ply:GetVelocity()) end
         ply:SetActiveWeapon(NULL)
 
         timer.Simple(0.1, function()
@@ -501,7 +517,8 @@ local VirtualItems = {
         end
 
         -- everyone sees the looter's hand go in and come out (cl_frac_loot_menu.lua)
-        local function LootPulse(ply, dir)
+        local function LootPulse(ply, dir, model)
+            ply:SetNWString("FracLootItem", model or "")
             ply:SetNWFloat("FracLootPulse", CurTime())
             ply:SetNWInt("FracLootPulseDir", dir)
         end
@@ -548,22 +565,133 @@ local VirtualItems = {
             if !pos then return end
 
             if hands.GetFists and hands:GetFists() then hands:SetFists(false) end
-            -- SetCarrying holds it at 70% of the distance given; hand it a
-            -- little more, so the body is gripped and pulled in, not hoisted up
-            local dist = (eye - pos):Length() / 0.7 * 0.85
+            -- SetCarrying holds it at 70% of the distance given. Pulled in to
+            -- about three quarters of the way, so the arms stay bent
+            local dist = math.Clamp((eye - pos):Length() * 0.76, 32, 48) / 0.7
             hands:SetCarrying(body, bone, pos, dist)
             if hands.CarryEnt ~= body then return end
             hands.fracLootHold = body
             ply.fracLootHands = hands
         end
 
+        -- both hands are needed: whatever you were holding is put away for the
+        -- search and comes back out afterwards
+        local function PutAway(ply)
+            if IsValid(ply.FakeRagdoll) or !ply:HasWeapon("weapon_hands_sh") then return end
+            local wep = ply:GetActiveWeapon()
+            if IsValid(wep) and wep:GetClass() ~= "weapon_hands_sh" then
+                if !IsValid(ply.fracLootWep) then ply.fracLootWep = wep end
+                ply:SelectWeapon("weapon_hands_sh")
+            end
+        end
+
+        local function TakeBack(ply)
+            local wep = ply.fracLootWep
+            ply.fracLootWep = nil
+            if !IsValid(wep) or wep:GetOwner() ~= ply or !ply:Alive() or IsValid(ply.FakeRagdoll) then return end
+            if ply.organism and ply.organism.otrub then return end
+            local cur = ply:GetActiveWeapon()
+            -- took something else out in the meantime: leave that
+            if IsValid(cur) and cur:GetClass() ~= "weapon_hands_sh" then return end
+            ply:SelectWeapon(wep:GetClass())
+        end
+
         local function SetLooting(ply, ent)
             LootRelease(ply)
-            ply.fracLootEnt = IsValid(ent) and ent or nil
-            ply:SetNWEntity("FracLootEnt", IsValid(ent) and ent or NULL)
-            if IsValid(ent) then LootGrab(ply, ent) end
+            local on = IsValid(ent)
+            ply.fracLootEnt = on and ent or nil
+            ply:SetNWEntity("FracLootEnt", on and ent or NULL)
+            ply:SetNWBool("FracLootDig", false)
+            if on then
+                PutAway(ply)
+                -- taken hold of once the hands are free and you are down there (Player Think below)
+                ply.fracLootTry = CurTime() + 2.5
+                ply.fracLootCheck = CurTime() + 0.35
+            else
+                ply.fracLootTry = nil
+                TakeBack(ply)
+            end
         end
         hg.SetLooting = SetLooting
+    --//
+
+    -- what the thing being moved looks like, for the hand that carries it
+    local function LootModel(from, tab, key)
+        local inv = from.inventory
+        if tab == "Weapons" then
+            local item = inv and inv.Weapons and inv.Weapons[key]
+            if isentity(item) and IsValid(item) then return item:GetModel() end
+            local stored = weapons.Get(key) or scripted_ents.Get(key)
+            return stored and (stored.WorldModelExchange or stored.WorldModel or stored.Model)
+        elseif tab == "Ammo" then
+            return "models/items/boxsrounds.mdl"
+        end
+        local name
+        if tab == "Armor" then
+            name = from.armors and from.armors[key]
+            name = name and "ent_armor_" .. name
+        elseif tab == "Attachments" then
+            name = inv and inv.Attachments and inv.Attachments[tonumber(key) or -1]
+            name = isstring(name) and "ent_att_" .. name
+        end
+        local stored = name and scripted_ents.Get(name)
+        return stored and (stored.Model or stored.WorldModel)
+    end
+    local function LootModelSafe(...)
+        local mdl = LootModel(...)
+        return isstring(mdl) and mdl or ""
+    end
+
+    --\\ a bomb hidden in here (weapon_traitor_ied.lua): whoever comes across it sets it off
+        local IED = "weapon_traitor_ied"
+        local IED_FUSE = 1.9 -- seconds of beeping; the ring adds 0.6
+        util.AddNetworkString("frac_loot_bomb")
+        local function IsTrap(ent, tab, key)
+            return tab == "Weapons" and key == IED and ent.fracIED ~= nil
+        end
+        local function SpringTrap(ply, ent)
+            local trap = ent.fracIED
+            if !trap or trap.sprung then return end
+            if ply == trap.owner then
+                ply:Notify("That's where I put it. Better leave it alone.", 4)
+                return
+            end
+            trap.sprung = true
+            ply:ViewPunch(Angle(-4, math.Rand(-3, 3), 0))
+
+            -- not at once: long enough to see what it is and know. The beeps close up,
+            -- the phone rings (IEDExplode) and it goes, whether anybody stays or not
+            net.Start("frac_loot_bomb")
+                net.WriteEntity(ent)
+                net.WriteFloat(CurTime() + IED_FUSE + 0.6)
+            net.SendPVS(ent:GetPos())
+
+            ent:EmitSound("buttons/button17.wav", 70, 90, 1)
+            local ends = CurTime() + IED_FUSE
+            local function Beep()
+                if !IsValid(ent) then return end
+                local left = ends - CurTime()
+                if left <= 0 then
+                    if hg.IEDExplode then hg.IEDExplode(trap.wep, ent, trap.owner) end
+                    return
+                end
+                local k = 1 - left / IED_FUSE
+                ent:EmitSound("buttons/blip1.wav", 72, 120 + 60 * k, 0.9)
+                timer.Simple(math.max(math.min(0.42 - 0.34 * k, left), 0.03), Beep)
+            end
+            Beep()
+        end
+
+        function hg.HideIED(wep, ent, owner)
+            local inv = ent:GetNetVar("Inventory")
+            if !inv or ent:IsPlayer() then return false end
+            ent.inventory = ent.inventory or inv
+            ent.inventory.Weapons = ent.inventory.Weapons or {}
+            ent.fracIED = { wep = wep, owner = owner }
+            ent.inventory.Weapons[IED] = ent.inventory.Weapons[IED] or true
+            ent:SetNetVar("Inventory", ent.inventory)
+            return true
+        end
     --//
 
     local function CanReach(ply, ent)
@@ -585,7 +713,9 @@ local VirtualItems = {
 
         local Take = TakeItem[tab]
         if !Take or !CanReach(ply, ent) then return end
+        if IsTrap(ent, tab, key) then SpringTrap(ply, ent) return end
 
+        local model = LootModelSafe(ent, tab, key)
         Take(ply, ent, key)
 
         ply:SetNetVar("Inventory", ply.inventory)
@@ -594,7 +724,17 @@ local VirtualItems = {
         ent:SyncArmor()
 
         hg.LootShake(ent, ply, 1)
-        LootPulse(ply, 1)
+        LootPulse(ply, 1, model)
+    end)
+
+    -- something was dug out of a pocket. Only matters when it is the bomb
+    util.AddNetworkString("frac_loot_found")
+    net.Receive("frac_loot_found", function(len, ply)
+        if (ply.fracFoundCd or 0) > CurTime() then return end
+        ply.fracFoundCd = CurTime() + 0.1
+        local ent = net.ReadEntity()
+        if !CanReach(ply, ent) or ply.fracLootEnt ~= ent then return end
+        if ent.fracIED then SpringTrap(ply, ent) end
     end)
 --//
 
@@ -687,6 +827,7 @@ local VirtualItems = {
 
     util.AddNetworkString("frac_loot_put")
     util.AddNetworkString("frac_loot_close")
+    util.AddNetworkString("frac_loot_dig")
 
     net.Receive("frac_loot_put", function(len, ply)
         if (ply.cooldown_takeitem or 0) > CurTime() then return end
@@ -702,13 +843,22 @@ local VirtualItems = {
         if !ent.inventory and !ent:GetNetVar("Inventory") then return end
         ent.inventory = ent.inventory or ent:GetNetVar("Inventory")
 
+        local model = LootModelSafe(ply, tab, key)
+        if tab == "Ammo" and ply:GetAmmoCount(tonumber(key) or -1) <= 0 then model = "" end
         if !Put(ply, ent, key) then return end
 
         ply:SetNetVar("Inventory", ply.inventory)
         ent:SetNetVar("Inventory", ent.inventory)
 
         hg.LootShake(ent, ply, 0.8)
-        LootPulse(ply, -1)
+        LootPulse(ply, -1, model)
+    end)
+
+    -- searching right now (others see the hands dig only then)
+    net.Receive("frac_loot_dig", function(len, ply)
+        if (ply.fracLootDigCd or 0) > CurTime() and ply:GetNWBool("FracLootDig", false) == false then return end
+        ply.fracLootDigCd = CurTime() + 0.1
+        ply:SetNWBool("FracLootDig", net.ReadBool() and ply.fracLootEnt ~= nil)
     end)
 
     net.Receive("frac_loot_close", function(len, ply)
@@ -721,7 +871,12 @@ local VirtualItems = {
         if ent == nil then return end
         if (ply.fracLootCheck or 0) > CurTime() then return end
         ply.fracLootCheck = CurTime() + 0.25
-        if !IsValid(ent) or !CanReach(ply, ent) then SetLooting(ply, nil) end
+        if !IsValid(ent) or !CanReach(ply, ent) then SetLooting(ply, nil) return end
+        if ply.fracLootTry then
+            if ply.fracLootHands or ply.fracLootTry < CurTime() then ply.fracLootTry = nil return end
+            PutAway(ply) -- a weapon that was still busy refuses the first time
+            LootGrab(ply, ent)
+        end
     end)
     hook.Add("PostPlayerDeath", "frac-loot-letgo", function(ply)
         if ply.fracLootEnt ~= nil then SetLooting(ply, nil) end

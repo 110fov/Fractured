@@ -170,6 +170,9 @@ function MODE:StageCine(kind, players)
 	local now = CurTime()
 	local leader = players[1 + skip]
 
+	-- all seekers watch the lead seeker, wherever they stand themselves
+	local star = kind == MODE.HNS_CINE_SEEKER and (solo or (place and place.slots[1] and place)) or nil
+
 	for i, ply in ipairs(players) do
 		local slot = place and place.slots[i - skip]
 		local yaw, ahead, rows, focus, lead = 0, 0, 0, nil, leader
@@ -199,7 +202,13 @@ function MODE:StageCine(kind, players)
 		if kind == MODE.HNS_CINE_HIDER then
 			walk = now + math.min(K.len, ahead / math.max(ply:GetWalkSpeed(), 50))
 		end
+		local camYaw = yaw
+		if star then
+			camYaw, lead, focus = star.yaw, players[1], star.slots[1]
+			rows = solo and 0 or star.rows
+		end
 		ply.hnsCineUntil = now + K.len
+		ply.hnsCineFocus = focus
 		ply:SetNWFloat("hns_cine_yaw", yaw)
 		ply:SetNWFloat("hns_cine_walk", walk)
 		ply:SetNWFloat("hns_cine_until", now + K.len)
@@ -214,12 +223,19 @@ function MODE:StageCine(kind, players)
 				net.WriteEntity(lead)
 				net.WriteVector(focus)
 				net.WriteUInt(rows, 4)
+				net.WriteFloat(camYaw)
+				net.WriteUInt(kind == MODE.HNS_CINE_HIDER and 0 or (i == 1 and 2 or 1), 2) -- hider, seeker, lead seeker
 			net.Send(ply)
 		end
 	end
 	print(string.format("[hideandseek] camera intro: %s, %d player(s), %d in formation", kind == MODE.HNS_CINE_SEEKER and "seekers" or "hiders", #players, place and #place.slots or 0))
 	return K.len
 end
+
+-- the lead seeker can stand far away from the others: send them along anyway
+hook.Add("SetupPlayerVisibility", "HNS_Cine", function(ply)
+	if (ply.hnsCineUntil or 0) > CurTime() and ply.hnsCineFocus then AddOriginToPVS(ply.hnsCineFocus + Vector(0, 0, 60)) end
+end)
 
 function MODE:StopCine()
 	for _, ply in player.Iterator() do

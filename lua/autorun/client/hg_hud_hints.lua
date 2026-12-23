@@ -13,7 +13,7 @@ if hg and hg.BasicHudHint then return end
 -- Copy the BasicHudHint function from cl_hud.lua if it doesn't exist
 if not hg.BasicHudHint then
     function hg.BasicHudHint(ent, trace)
-        local hint = (IsValid(ent) and ent.HudHintMarkup) or hint
+        local hint = IsValid(ent) and ent.HudHintMarkup
 
         if not hint then return end
 

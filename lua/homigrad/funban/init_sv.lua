@@ -204,7 +204,8 @@ local function MarkHeadExploded(rag)
 	rag:SetNWBool("HG_NoHead", true)
 	rag:SetNWBool("HG_Amputated_head", true)
 	local owner = rag.ply
-	if IsValid(owner) and owner:IsPlayer() then
+	if IsValid(owner) and owner:IsPlayer()
+		and (owner.FakeRagdoll == rag or (not owner:Alive() and owner:GetNWEntity("RagdollDeath") == rag)) then
 		owner:SetNWBool("HG_HeadAmputated", true)
 		owner:SetNWBool("HG_NoHead", true)
 		owner:SetNWBool("HG_Amputated_head", true)

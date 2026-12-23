@@ -169,13 +169,13 @@ function SWEP:Shoot(override)
 		end
 
 		if owner:IsPlayer() then
-			owner:LagCompensation(true)
+			owner:LagCompensation(false)
 		end
 
 		if tr.Entity then
             local ent = tr.Entity
 			
-			if not ent:IsPlayer() and not ent:IsRagdoll() then return end
+			if not IsValid(ent) or (not ent:IsPlayer() and not ent:IsRagdoll()) then return end
             if IsValid(ent.FakeRagdoll) then return end
             
 			//if ent == hg.GetCurrentCharacter( owner ) then return end
@@ -194,32 +194,35 @@ function SWEP:Shoot(override)
                 ply = hg.RagdollOwner(ent) or ent
             end
 
-			if ply:InVehicle() then
+			-- a body nobody owns any more is still a body
+			if ply:IsPlayer() and ply:InVehicle() then
 				ply:ExitVehicle()
 			end
 
-			local drugged = ply.organism and ply.organism.analgesia > 0.5
+			local drugged = ply.organism and (ply.organism.analgesia or 0) > 0.5
 
             local time = math.random(5,7) * (drugged and 0.2 or 1)
 			
 			hg.StunPlayer(ply, time + 3 * (drugged and 0.2 or 1))
 
-			if IsValid(ply) and ply:Alive() then
-                local org = ply.organism
-                org.tasered = CurTime() + time
+			local living = IsValid(ply) and ply:IsPlayer() and ply:Alive()
+			if living and ply.organism then
+                ply.organism.tasered = CurTime() + time
             end
 
-            local ragdoll = (IsValid(ply) and ply:Alive()) and ply.FakeRagdoll or ent
+            local ragdoll = living and IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ent
             local tasered =  CurTime() + time
 			local cons1, cons2
             ragdoll:EmitSound("tazer.wav")
+			if hg.ElectroFx and ragdoll:IsRagdoll() then hg.ElectroFx(ragdoll, time) end
 			ragdoll:CallOnRemove("stoptazersnd", function(ent)
 				ent:StopSound("tazer.wav")
 			end)
 			timer.Simple(0.1,function()
 				for i = 0, 1 do
+					if not IsValid(ent) or not IsValid(self) or not IsValid(self:GetWM()) then return end
+					local ent = ent:IsPlayer() and hg.GetCurrentCharacter(ent) or ent
 					if not IsValid(ent) then return end
-					local ent = hg.GetCurrentCharacter(ent)
 					local phys = ent:GetPhysicsObjectNum(tr.PhysicsBone or 0)
 					local localpos, _ = WorldToLocal(tr.HitPos + tr.Normal * 5, angle_zero, IsValid(phys) and phys:GetPos() or ent:GetPos(), IsValid(phys) and phys:GetAngles() or angle_zero)
 					local lpos2, _ = WorldToLocal(tr.StartPos, angle_zero, self:GetWM():GetPos(), self:GetWM():GetAngles())
@@ -248,12 +251,11 @@ function SWEP:Shoot(override)
 				end
 			end)
 
-			-- Neuromuscular lockout: every muscle contracts at once, so the body
-			-- goes rigid and topples like a plank. The joints are locked to the
-			-- pelvis in the pose the body had when the current hit it (standing)
-			-- for as long as the taser runs; a fine tremor rides on top.
+			-- Neuromuscular lockout: every muscle contracts at once. The arms are
+			-- pulled in, the legs stretch, the back arches, all of it buzzing
+			-- (homigrad/fake/sv_body_motor.lua, "tased").
 			timer.Simple(0, function()
-				local body = (IsValid(ply) and ply:Alive() and ply.FakeRagdoll) or ragdoll
+				local body = living and IsValid(ply) and IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ragdoll
 				if IsValid(body) and body:IsRagdoll() and hg.TaserPlank then
 					hg.TaserPlank(body, time)
 				end
@@ -266,75 +268,31 @@ function SWEP:Shoot(override)
 				i = i + 1
 				
                 local tasered = tasered
-				if !ragdoll.organism then return end
-				
+				if i == max and IsValid(ragdoll) then ragdoll:StopSound("tazer.wav") end
+				if not IsValid(ragdoll) or not IsValid(self) or not ragdoll.organism then return end
+
 				if IsValid(self:GetWM()) and IsValid(owner) and owner:GetActiveWeapon() != self then
 					self:GetWM():SetPos(owner:HasWeapon(self:GetClass()) and owner:EyePos() or self:GetPos())
 					self:GetWM():SetAngles(owner:HasWeapon(self:GetClass()) and owner:EyeAngles() or self:GetAngles())
 				end
 
-				-- (The old per-limb angle forcing - every limb driven to the
-				-- chest's angle, flipped and randomised each 10ms - is what
-				-- made tased players flop around. The plank lock replaces it.)
-				if IsValid(ragdoll) and i % 4 == 0 then
-					-- fine electrical tremor through the rigid body
-					for b = 0, ragdoll:GetPhysicsObjectCount() - 1 do
-						local p = ragdoll:GetPhysicsObjectNum(b)
-						if IsValid(p) then p:AddAngleVelocity(VectorRand() * 6) end
-					end
-				end
+				local org = ragdoll.organism
+				org.avgpain = (org.avgpain or 0) + 0.02
 
-                if ent:IsPlayer() then
-                    ent.organism.avgpain = ent.organism.avgpain + 0.02
-					--ent:SelectWeapon("weapon_hands_sh")
-                end
-
+				-- the current can stop a heart, and now and then start one again
 				if math.random(10000) == 1 then
-					ent.organism.heartstop = !ent.organism.heartstop
+					org.heartstop = !org.heartstop
 				end
-
-                if i == max then
-                    if IsValid(ragdoll) then
-                        ragdoll:StopSound("tazer.wav")
-                    end
-                end
             end)
             return
 		end
 	end
 end
 if SERVER then
-    -- Lock every joint of the body to the pelvis in its current pose, all
-    -- limbs included (rigid, not a statue: it still falls and can be pushed).
     hg = hg or {}
     function hg.TaserPlank(rag, seconds)
-        if not IsValid(rag) or not rag:IsRagdoll() then return end
-        if istable(rag.hgTaserPlank) then
-            for _, c in ipairs(rag.hgTaserPlank) do if IsValid(c) then c:Remove() end end
-        end
-        local count = rag:GetPhysicsObjectCount()
-        local rootBone = rag:TranslatePhysBoneToBone(0)
-        if count <= 1 or not rootBone or rootBone < 0 then return end
-        local rootPos, rootAng = rag:GetBonePosition(rootBone)
-        if not rootPos then return end
-        local list = {}
-        for b = 1, count - 1 do
-            local bone = rag:TranslatePhysBoneToBone(b)
-            local bonePos = bone and bone >= 0 and rag:GetBonePosition(bone)
-            if bonePos then
-                local localPos = WorldToLocal(bonePos, rootAng, rootPos, rootAng)
-                local ok, c = pcall(constraint.AdvBallsocket, rag, rag, 0, b,
-                    localPos, nil, 0, 0, -180, -180, -180, 180, 180, 180, 0, 0, 0, 0, 1)
-                if ok and IsValid(c) then list[#list + 1] = c end
-            end
-        end
-        rag.hgTaserPlank = list
-        local token = list
-        timer.Simple(math.max(tonumber(seconds) or 5, 0.5), function()
-            if not IsValid(rag) or rag.hgTaserPlank ~= token then return end
-            for _, c in ipairs(token) do if IsValid(c) then c:Remove() end end
-            rag.hgTaserPlank = nil
-        end)
+        if not IsValid(rag) or not rag:IsRagdoll() or not hg.Motor then return end
+        hg.Motor.Start(rag, "tased", { time = math.max(tonumber(seconds) or 5, 1.2) + 0.9 })
     end
 
     hook.Add("Should Fake Up","Tasered",function(ply)

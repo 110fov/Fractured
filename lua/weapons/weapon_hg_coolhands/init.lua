@@ -121,7 +121,12 @@ function SWEP:SecondaryAttack()
 			local Dist = (select(1, hg.eye(owner)) - tr.HitPos):Length()
 			--if Dist < self.ReachDistance then
 				sound.Play("weapons/melee/blunt_light"..math_random(8)..".wav", owner:GetShootPos(), 65, math_random(90, 110))
-				self:SetCarrying(tr.Entity, tr.PhysicsBone, tr.HitPos, Dist)
+				local gBone, gPos = tr.PhysicsBone, tr.HitPos
+				if tr.Entity:IsRagdoll() and hg.PickGrabPart then
+					local num, pos = hg.PickGrabPart(owner, tr.Entity, tr.PhysicsBone, tr.HitPos)
+					if num then gBone, gPos = num, pos end
+				end
+				self:SetCarrying(tr.Entity, gBone, gPos, Dist)
 				tr.Entity.Touched = true
 				self:ApplyForce()
 			--end
@@ -255,6 +260,7 @@ function SWEP:ApplyForce()
 			local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
 
 			if ply:KeyPressed(IN_RELOAD) then
+				if SERVER and hg.DoctorPulse then hg.DoctorPulse(ply, self, self.CarryEnt, ply2, bone) end
 				if not ply2.noHead and ply2.organism then
 
 					if ply2.organism.CantCheckPulse then
@@ -490,6 +496,8 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 			owner:SetNetVar("carrymass",self.CarryEnt:GetPhysicsObjectNum(self.CarryBone):GetMass())
 		end
 	else
+		-- let go of or thrown: a thing that flies into someone knocks them over
+		if hg.NoteThrownProp then hg.NoteThrownProp(self.CarryEnt, owner) end
 		if IsValid(self.CarryEnt) and self.CarryEnt:GetCustomCollisionCheck() then
 			self.CarryEnt:CollisionRulesChanged()
 			owner:CollisionRulesChanged()
@@ -607,7 +615,7 @@ function SWEP:Think()
 			if self.SpecialTime > 0 and self.SpecialTime <= Time then
 				self:PlayAnim("attack_charge_end",0.9)
 				if SERVER then
-					self:AttackFront(special_attack,rand)
+					self:AttackFront(true, 1)
 					sound.Play("player/shove_0"..math_random(5)..".wav", self:GetPos(), 75, math_random(115, 125))
 				end
 				self.SpecialTime = 0
@@ -810,7 +818,7 @@ function SWEP:AttackFront(special_attack, rand)
 		local SelfForce, Mul = 150, 1 * (havekastet and 1.7 or 1)
 		if self:IsEntSoft(Ent) then
 			SelfForce = 25
-			if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() and not RagdollOwner(Ent) then
+			if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() and not IsValid(hg.RagdollOwner(Ent)) then
 				sound.Play( owner.PlayerClassName == "furry" and "pwb/weapons/knife/hit"..math_random(1,4)..".wav" or "weapons/melee/blunt_light"..math_random(8)..".wav", HitPos, 60, math_random(90, 110))
 				if owner:IsBerserk() then
 					sound.Play("zbattle/berserk/unarmed" .. math_random(1, 9) .. ".wav", HitPos, 90, math_random(90, 110), 0.1 + owner.organism.berserk / 2)

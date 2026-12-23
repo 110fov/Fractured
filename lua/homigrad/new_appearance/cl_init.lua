@@ -259,13 +259,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	-- Head hats/face accessories must follow the networked beheading state;
 	-- a stale organism copy would otherwise leave a hat floating on the stump.
 	if accessData["bone"] == "ValveBiped.Bip01_Head1" then
-		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
-			or ent:GetNWBool("HG_NoHead", false)))
-			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
-				or ply:GetNWBool("HG_NoHead", false)))
-			or (ent.organism and ent.organism.headamputated)
-			or (ply.organism and ply.organism.headamputated)
-		if headGone then return end
+		if hg.HeadGone(ent, ply) then return end
 	end
 
 	local ampBone = hg.amputatedlimbs2 and hg.amputatedlimbs2[accessData["bone"]]

@@ -97,7 +97,6 @@ end
 
 local scrW, scrH = ScrW(), ScrH()
 
-local gradient_u = Material("vgui/gradient-d")
 
 function WS.DrawWeaponIcon(wep, x, y, w, h, alpha)
 	local mat = wep.WepSelectIcon2
@@ -120,44 +119,65 @@ function WS.DrawWeaponIcon(wep, x, y, w, h, alpha)
 	render.PopFilterMag()
 end
 
-local function WSFonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight)
-		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, antialias = true, extended = true })
-	end
-	mk("FracWS_Num", 26, 500)
-	mk("FracWS_Name", 22, 400)
-	mk("FracWS_NameSmall", 17, 400)
-end
-WSFonts()
-hook.Add("OnScreenSizeChanged", "FracWS_Fonts", function() scrW, scrH = ScrW(), ScrH() WSFonts() end)
+hook.Add("OnScreenSizeChanged", "FracWS_Fonts", function() scrW, scrH = ScrW(), ScrH() end)
 
--- per-weapon animation state (row height, slide, name decode)
-WS.Anim = WS.Anim or setmetatable({}, { __mode = "k" })
+local K = hg.Kit
 
-local function AnimOf(wep)
-	local a = WS.Anim[wep]
-	if not a then
-		a = { h = 0, slide = 1, sel = 0 }
-		WS.Anim[wep] = a
+---------------------------------------------------------------------------
+-- Every slot is a drum seen from the front. What you scroll to is rolled round
+-- to face you with some weight behind it: it speeds up, runs a touch too far and
+-- settles. The rest curves away above and below, flatter and darker.
+---------------------------------------------------------------------------
+WS.Drums = WS.Drums or {}
+local STEP = math.rad(33) -- from one weapon to the next around the drum
+local STIFF, DAMP = 210, 19
+
+local function DrumOf(i)
+	local dr = WS.Drums[i]
+	if not dr then
+		dr = { roll = 0, vel = 0, k = 0 }
+		WS.Drums[i] = dr
 	end
-	return a
+	return dr
 end
 
-local function NameOf(wep, a, selected)
-	local known = not hg.IsDiscovered or hg.IsDiscovered(wep)
-	if not known then return WS.DisplayName(wep, true) end
-	local real = WS.GetPrintName(wep)
-	-- decode from gibberish whenever it becomes selected (or its name changes)
-	if hg.FracScramble and (a.scText ~= real or (selected and not a.wasSel)) then
-		a.sc = hg.FracScramble(real)
-		a.scText = real
-		hg.FracScrambleStart(a.sc, 0, 0.35)
+local function Turn(dr, target)
+	local left = math.min(RealFrameTime(), 0.1)
+	-- small steps: a long frame must not throw the spring off
+	while left > 0 do
+		local dt = math.min(left, 1 / 90)
+		dr.vel = dr.vel + ((target - dr.roll) * STIFF - dr.vel * DAMP) * dt
+		dr.roll = dr.roll + dr.vel * dt
+		left = left - dt
 	end
-	a.wasSel = selected
-	return a.sc and hg.FracScrambleText(a.sc) or real
 end
 
+local function CategoryOf(wep)
+	if hg.IsDiscovered and not hg.IsDiscovered(wep) then return "" end
+	-- spawn-menu categories look like "ZCity Other" / "Weapons - Pistols":
+	-- keep only the useful last part, and skip the catch-all ones
+	local cat = isstring(wep.Category) and wep.Category or ""
+	cat = string.gsub(cat, "^.*%s%-%s", "")
+	cat = string.gsub(cat, "^[Zz][Cc]ity%s*", "")
+	local low = string.lower(cat)
+	return (low == "other" or low == "zcity") and "" or cat
+end
+
+-- one weapon on the drum, drawn flat around 0, 0 (the matrix bends it)
+local function Face(ply, wep, w, h, front, alpha)
+	K.Glow(0, 0, w * 0.62, h * 0.62, 0, 0, 0, 150 * alpha)
+	if front > 0.01 then K.Glow(0, -h * 0.08, w * 0.5, h * 0.46, 255, 250, 238, 46 * front * alpha) end
+	WS.DrawWeaponIcon(wep, -w * 0.46, -h * 0.47, w * 0.92, h * 0.62, 255 * alpha)
+
+	local name = K.Fit(WS.DisplayName(wep, true), "FracK_Text", w * 0.94)
+	local tw = K.TextW(name, "FracK_Text")
+	local ny = h * 0.29
+	local th = h * 0.24
+	K.Stroke(-tw / 2 - K.U(20), ny - th / 2, tw * 1.14 + K.U(58), th, K.Out(front), 226, 221, 210, 255 * alpha)
+	local v = front > 0.5 and 20 or 214
+	if v > 100 then draw.SimpleText(name, "FracK_Text", 1, ny + 2, Color(0, 0, 0, 200 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
+	draw.SimpleText(name, "FracK_Text", 0, ny, Color(v, v, v, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+end
 function WS.WeaponSelectorDraw( ply )
 	if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
 	if WS.Show < CurTime() then
@@ -165,7 +185,6 @@ function WS.WeaponSelectorDraw( ply )
 		WS.SelectedSlotPos = -1
 		WS.Transparent = 0
 		WS.OpenedAt = nil
-		for _, a in pairs(WS.Anim) do a.slide = 1 a.h = 0 end
 		return
 	end
 	local Weapons = WS.GetWeaponTable( ply )
@@ -175,158 +194,112 @@ function WS.WeaponSelectorDraw( ply )
 	WS.Transparent = LerpFT( 0.2, WS.Transparent, math.min( WS.Show - CurTime(), 1 ) )
 	local fade = WS.Transparent
 
-	local slots = 0
+	local slots = {}
 	for i = 0, #Weapons do
-		if table.Count(Weapons[i]) > 0 then slots = slots + 1 end
+		if table.Count(Weapons[i]) > 0 then slots[#slots + 1] = i end
 	end
 
-	local sizeX = scrW * 0.1
-	local gapX = math.floor(scrH * 0.006)
-	local rowH, selH = scrH * 0.05, scrH * 0.13
-	local top = scrH * 0.06
-	local col = 0
-	local now = RealTime()
+	local age = RealTime() - WS.OpenedAt
+	local baseW = scrW * 0.118
+	local faceH = scrH * 0.125
+	local clipOld = DisableClipping(true)
 
-	-- a new pick: remember when, for the pop and the light sweep
-	if WS.LastDrawnSel ~= SelectedWep then
-		WS.LastDrawnSel, WS.SelChangedAt = SelectedWep, now
+	-- how wide each column is right now: the one you are on takes more room
+	local total = 0
+	for _, i in ipairs(slots) do
+		local dr = DrumOf(i)
+		local mine = false
+		for _, w in pairs(Weapons[i]) do if w == SelectedWep then mine = true end end
+		dr.k = K.To(dr.k, mine and 1 or 0, 11)
+		dr.w = baseW * Lerp(K.InOut(dr.k), 0.72, 1.12)
+		total = total + dr.w
 	end
-	local selT = now - (WS.SelChangedAt or 0)
 
-	for i = 0, #Weapons do
-		local slotTbl = Weapons[i]
-		if table.Count(slotTbl) < 1 then continue end
-		local x = scrW / 2 + (col - slots / 2) * (sizeX + gapX)
-		local slotHasSel = false
-		local count = 0
-		for _, w in pairs(slotTbl) do
-			count = count + 1
-			if w == SelectedWep then slotHasSel = true end
+	local left = scrW / 2 - total / 2
+	for n, i in ipairs(slots) do
+		local dr = DrumOf(i)
+		local k = K.InOut(dr.k)
+		local x = left + dr.w / 2
+		left = left + dr.w
+
+		-- the weapons of this slot in order, and the one that should face us
+		local list, want = {}, 1
+		for id = 0, #Weapons[i] do
+			local wep = Weapons[i][id]
+			if IsValid(wep) then
+				list[#list + 1] = wep
+				if wep == SelectedWep then want = #list end
+			end
+		end
+		-- opening: the drum spins up from a little further back
+		if dr.opened ~= WS.OpenedAt then
+			dr.opened = WS.OpenedAt
+			dr.roll, dr.vel = want - 1.6, 0
+		end
+		Turn(dr, want)
+
+		local drop = K.Out((age - n * 0.03) / 0.3)
+		local a = fade * drop * Lerp(k, 0.62, 1)
+		local size = Lerp(k, 0.62, 1)
+		local h = faceH * size
+		local R = h * 1.68
+		-- right under the slot number
+		local cy = scrH * Lerp(k, 0.094, 0.122) - (1 - drop) * scrH * 0.04
+
+		-- the drum itself: dark, lost towards its edges
+		K.Glow(x, cy, dr.w * 0.66, R * 1.25, 0, 0, 0, 150 * a)
+
+		-- far ones first, so the one facing us lies on top
+		local order = {}
+		for id = 1, #list do
+			local ang = (id - dr.roll) * STEP
+			if math.abs(ang) < math.pi * 0.47 then order[#order + 1] = { id, ang } end
+		end
+		table.sort(order, function(p, q) return math.abs(p[2]) > math.abs(q[2]) end)
+		for _, o in ipairs(order) do
+			local wep, ang = list[o[1]], o[2]
+			local c = math.cos(ang)
+			local near = math.Clamp(1 - math.abs(ang) / STEP, 0, 1)
+			local m = Matrix()
+			m:Translate(Vector(x, cy + math.sin(ang) * R, 0))
+			m:Scale(Vector(size * (0.86 + 0.14 * c), size * c, 1))
+			cam.PushModelMatrix(m, true)
+			-- gone before it reaches the slot number at the top of the screen
+			local clear = math.Clamp((cy + math.sin(ang) * R - h * 0.42 - scrH * 0.02) / (scrH * 0.035), 0, 1)
+			Face(ply, wep, baseW * 1.08, faceH, wep == SelectedWep and near or 0, a * c ^ 1.4 * clear)
+			cam.PopModelMatrix()
 		end
 
-		-- the active column lifts a little, the others step back
-		WS.ColK = WS.ColK or {}
-		WS.ColK[i] = LerpFT(0.2, WS.ColK[i] or 0, slotHasSel and 1 or 0)
-		local ck = WS.ColK[i]
-		local colA = fade * (0.72 + 0.28 * ck)
-		local lift = math.floor(ck * scrH * 0.006)
-
-		-- slot badge: number in a small box, how many are in it beside it
-		local bs = math.floor(scrH * 0.03)
-		local by = math.floor(scrH * 0.018) - lift
-		surface.SetDrawColor(0, 0, 0, 170 * colA)
-		surface.DrawRect(x, by, bs, bs)
-		surface.SetDrawColor(255, 255, 255, (40 + 180 * ck) * colA)
-		surface.DrawOutlinedRect(x, by, bs, bs, 1)
-		local nv = Lerp(ck, 150, 250)
-		draw.SimpleText(i + 1, "FracWS_Num", x + bs / 2, by + bs / 2, Color(nv, nv, nv, 255 * colA), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		if count > 1 then
-			draw.SimpleText("x" .. count, "FracWS_NameSmall", x + bs + 6, by + bs / 2, Color(120, 120, 120, 255 * colA), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		-- which key, and how far round the drum is
+		local ny = scrH * 0.022
+		local nv = Lerp(k, 150, 236)
+		K.Text(tostring(i + 1), "FracK_Sub", x, ny, Color(nv, nv, nv * 0.97, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		if #list > 1 then
+			for id = 1, #list do
+				local off = (id - (#list + 1) / 2) * K.U(11)
+				local lit = math.Clamp(1 - math.abs(id - dr.roll), 0, 1)
+				K.Disc(x + off, ny + K.U(24), K.U(2 + 1.4 * lit), 232, 229, 221, (70 + 185 * lit) * a)
+			end
 		end
-		-- the line under it grows out on the active column
-		surface.SetDrawColor(255, 255, 255, 30 * colA)
-		surface.DrawRect(x, top - 4 - lift, sizeX, 1)
-		surface.SetDrawColor(255, 255, 255, 200 * ck * colA)
-		surface.DrawRect(x + sizeX / 2 * (1 - ck), top - 4 - lift, sizeX * ck, 1)
 
-		local y = top - lift
-		local n = 0
-		for Id = 0, #slotTbl do
-			local wep = slotTbl[Id]
-			if not wep then continue end
-			local selected = SelectedWep == wep
-			local a = AnimOf(wep)
-
-			-- rows drop in one after another when the wheel opens
-			local delay = (col * 0.03 + n * 0.035)
-			local open = math.Clamp((now - WS.OpenedAt - delay) / 0.22, 0, 1)
-			a.slide = 1 - (1 - (1 - open) ^ 3)
-			a.h = a.h <= 0 and rowH or LerpFT(0.25, a.h, selected and selH or rowH)
-			a.sel = LerpFT(0.22, a.sel, selected and 1 or 0)
-
-			local h = a.h
-			local alpha = colA * (1 - a.slide)
-			local rx = x
-			local ry = y - a.slide * scrH * 0.02
-			local w = sizeX
-
-			-- a fresh pick pops out a touch, then settles
-			if selected and selT < 0.25 then
-				local p = selT / 0.25
-				local grow = math.sin(p * math.pi) * scrH * 0.004
-				rx, ry, w, h = rx - grow, ry - grow, w + grow * 2, h + grow * 2
+		-- the one in front also says what kind it is and what is in it
+		if k > 0.5 then
+			local wep = SelectedWep
+			local ka = a * (k - 0.5) * 2 * math.Clamp(1 - math.abs(want - dr.roll) * 2.5, 0, 1)
+			local iy = cy + h * 0.5
+			local text = CategoryOf(wep)
+			local clip, maxClip = wep:Clip1(), wep:GetMaxClip1()
+			if maxClip and maxClip > 0 and clip >= 0 then
+				text = clip .. " loaded, " .. ply:GetAmmoCount(wep:GetPrimaryAmmoType()) .. " spare"
+				local low = clip / maxClip <= 0.25
+				K.Text(text, "FracK_Small", x, iy, low and Color(236, 96, 86, 255 * ka) or Color(206, 202, 194, 255 * ka), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			elseif text ~= "" then
+				K.Text(text, "FracK_Small", x, iy, Color(176, 172, 165, 255 * ka), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			end
-
-			-- smoked row; the selected one fills with a white wash from below
-			surface.SetDrawColor(0, 0, 0, 185 * alpha)
-			surface.DrawRect(rx, ry, w, h)
-			surface.SetMaterial(gradient_u)
-			surface.SetDrawColor(255, 255, 255, (18 + 70 * a.sel) * alpha)
-			surface.DrawTexturedRect(rx, ry, w, h)
-			surface.SetDrawColor(255, 255, 255, (14 + 40 * a.sel) * alpha)
-			surface.DrawOutlinedRect(rx, ry, w, h, 1)
-			if a.sel > 0.01 then
-				surface.SetDrawColor(245, 245, 245, 230 * a.sel * alpha)
-				surface.DrawRect(rx, ry, math.max(2, 3 * a.sel), h)
-				surface.DrawRect(rx, ry + h - 1, w * a.sel, 1)
-			end
-			-- a light runs across it the moment it's picked
-			if selected and selT < 0.4 then
-				local p = selT / 0.4
-				local bw = w * 0.25
-				local bx = rx - bw + (w + bw) * p
-				local l, r = math.max(bx, rx), math.min(bx + bw, rx + w)
-				if r > l then
-					surface.SetDrawColor(255, 255, 255, 45 * (1 - p) * alpha)
-					surface.DrawRect(l, ry, r - l, h)
-				end
-			end
-
-			local iconH = h * (selected and 0.52 or 0.6)
-			WS.DrawWeaponIcon(wep, rx + 6, ry + 3, w - 12, iconH - 3, 255 * alpha)
-
-			local font = selected and "FracWS_Name" or "FracWS_NameSmall"
-			local name = FitText(NameOf(wep, a, selected), font, w - 12)
-			local v = Lerp(a.sel, 175, 250)
-			draw.SimpleText(name, font, rx + w / 2 + 1, ry + iconH + 1, Color(0, 0, 0, 200 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-			draw.SimpleText(name, font, rx + w / 2, ry + iconH, Color(v, v, v, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-
-			-- the picked one also shows what kind it is and how much ammo is in it
-			if a.sel > 0.3 then
-				local ka = alpha * math.Clamp((a.sel - 0.3) / 0.7, 0, 1)
-				local infoY = ry + h - scrH * 0.026
-				local known = not hg.IsDiscovered or hg.IsDiscovered(wep)
-				local cat = isstring(wep.Category) and wep.Category or ""
-				-- spawn-menu categories look like "ZCity Other" / "Weapons - Pistols":
-				-- keep only the useful last part, and skip the catch-all ones
-				cat = string.gsub(cat, "^.*%s%-%s", "")
-				cat = string.gsub(cat, "^[Zz][Cc]ity%s*", "")
-				local low = string.lower(cat)
-				if not known or low == "other" or low == "" or low == "zcity" then cat = "" end
-				if cat ~= "" then
-					draw.SimpleText(string.upper(cat), "FracWS_NameSmall", rx + 8, infoY, Color(130, 130, 130, 255 * ka), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-				end
-				local clip, maxClip = wep:Clip1(), wep:GetMaxClip1()
-				if maxClip and maxClip > 0 and clip >= 0 then
-					local reserve = ply:GetAmmoCount(wep:GetPrimaryAmmoType())
-					draw.SimpleText(clip .. " / " .. reserve, "FracWS_NameSmall", rx + w - 8, infoY, Color(225, 225, 225, 255 * ka), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-					-- the magazine as a thin bar along the bottom edge
-					local f = math.Clamp(clip / maxClip, 0, 1)
-					surface.SetDrawColor(255, 255, 255, 30 * ka)
-					surface.DrawRect(rx + 8, ry + h - 5, w - 16, 2)
-					local low = f <= 0.25
-					surface.SetDrawColor(low and 230 or 240, low and 120 or 240, low and 110 or 240, 220 * ka)
-					surface.DrawRect(rx + 8, ry + h - 5, (w - 16) * f, 2)
-				end
-			end
-
-			y = y + h + 3
-			n = n + 1
 		end
-		col = col + 1
 	end
+	DisableClipping(clipOld)
 end
-
 -- Changer
 local tAcceptKeys = {
     ["slot1"] = 1,

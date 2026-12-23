@@ -91,7 +91,7 @@ local fixbones = {
 	//["ValveBiped.Bip01_L_Hand"] = true,
 }
 
-function hg.Ragdoll_Create(ply, isFake)
+function hg.Ragdoll_Create(ply)
 	local Data = duplicator.CopyEntTable( ply )
 	local ragdoll = ents.Create("prop_ragdoll")
 	duplicator.DoGeneric( ragdoll, Data )
@@ -227,55 +227,19 @@ function hg.Ragdoll_Create(ply, isFake)
 		end
 	end)
 	ragdoll:AddCallback("PhysicsCollide", function(outEnt, data)
-		-- The engine's DeltaTime is the time since this body's last collision of
-		-- ANY kind, including its own limbs bumping into each other. A tumbling
-		-- body self-collides all the way down, so on landing DeltaTime was tiny:
-		-- the damage hooks skipped it (< 0.25) or scaled the damage to ~0, and
-		-- faked players took no fall damage. Time it from the last contact with
-		-- something other than the body itself instead.
-		local now = CurTime()
-		if data.HitEntity == ragdoll then
-			hook_Run("Ragdoll Collide", ragdoll, data)
-			return
-		end
-		local last = ragdoll.hgLastExtCollide
-		local engineDelta = data.DeltaTime
-		ragdoll.hgLastExtCollide = now
-		data.DeltaTime = last and math.min(now - last, 3) or 1
-
-		-- One landing = many contacts: a hand or foot touches first, then the
-		-- torso, spine and head a few hundredths of a second later. Those later
-		-- contacts used to see a tiny delta (measured from the first one) and
-		-- were skipped, so only the first limb ever took fall damage. Every
-		-- other body part that lands within the window shares the landing's
-		-- delta, once per part.
-		local land = ragdoll.hgLanding
-		local idx = -1
-		if IsValid(data.PhysObject) then
-			for pi = 0, ragdoll:GetPhysicsObjectCount() - 1 do
-				if ragdoll:GetPhysicsObjectNum(pi) == data.PhysObject then idx = pi break end
-			end
-		end
-		if land and now - land.at < 0.4 then
-			if not land.parts[idx] then
-				land.parts[idx] = true
-				data.DeltaTime = land.delta
-				data.hgLandingPart = true
-			end
-		elseif data.DeltaTime >= 0.25 and (data.OurOldVelocity - data.TheirOldVelocity):Length() > 350 then
-			ragdoll.hgLanding = { at = now, delta = data.DeltaTime, parts = { [idx] = true } }
-		end
-		if hg.FallDamageDebug and hg.FallDamageDebug:GetBool() then
-			local spd = (data.OurOldVelocity - data.TheirOldVelocity):Length()
-			if spd > 300 then
-				print(string.format("[falldmg] %s hit %s speed %.0f delta %.2f (engine said %.2f)", tostring(ragdoll), tostring(data.HitEntity), spd, data.DeltaTime, engineDelta or -1))
-			end
+		-- The engine's DeltaTime counts the body's own limbs bumping into each
+		-- other, so a tumbling body landed with a tiny delta and took no fall
+		-- damage. Time it from the last contact with anything else, with the
+		-- same 1 second cap the engine uses (damage scales with it).
+		if data.HitEntity ~= ragdoll then
+			local now = CurTime()
+			local last = ragdoll.hgLastExtCollide
+			ragdoll.hgLastExtCollide = now
+			data.DeltaTime = last and math.min(now - last, 1) or 1
 		end
 		hook_Run("Ragdoll Collide", ragdoll, data)
 	end)
-	-- a knockdown hands its launch over here: ply:SetVelocity() would only
-	-- land on the player's next move, after these bones were already placed
-	local velocity = (isFake and hg.TakeFakeLaunch and hg.TakeFakeLaunch(ply)) or ply:GetVelocity()
+	local velocity = ply:GetVelocity()
 	--local phys = ragdoll:GetPhysicsObject()
 	--if IsValid(phys) then --phys:SetMass(20)
 	--end
@@ -290,6 +254,8 @@ function hg.Ragdoll_Create(ply, isFake)
 	cacheModel(ragdoll)
 
 	local offset = ply:GetPos() - ply:GetBoneMatrix(0):GetTranslation() + vector_up * 36
+	-- crouched the hips are not 36 units up: the body starts where it is, not in the air
+	if ply:Crouching() and ply:OnGround() then offset.z = 1 end
 	
 	if ply:InVehicle() then
 		local veh = ply:GetVehicle()
@@ -430,56 +396,6 @@ function hg.Ragdoll_Create(ply, isFake)
 			phys:EnableMotion(false)
 		end--]]
 		phys:Wake()
-	end
-
-	-- Randomised collapse. Without this every body stayed perfectly balanced and
-	-- folded into the same kneel. Pick a fall direction (mostly forward or to a
-	-- side, occasionally back) and tip the whole body over its feet, so the
-	-- knees buckle into a topple instead of a kneel.
-	do
-		local forward = ply:GetAngles():Forward()
-		forward.z = 0
-		if forward:LengthSqr() < 0.01 then forward = Vector(1, 0, 0) end
-		forward:Normalize()
-
-		local dir
-
-		if velocity:Length2D() > 100 then
-			-- Momentum decides, with noise so two identical hits differ.
-			dir = Vector(velocity.x, velocity.y, 0):GetNormalized()
-			dir:Rotate(Angle(0, math.Rand(-35, 35), 0))
-		else
-			local roll = math.random()
-			local offset
-
-			if roll < 0.5 then
-				offset = math.Rand(-55, 55)
-			elseif roll < 0.82 then
-				offset = (math.random(2) == 1 and 1 or -1) * math.Rand(65, 115)
-			else
-				offset = (math.random(2) == 1 and 1 or -1) * math.Rand(130, 180)
-			end
-
-			dir = Vector(forward)
-			dir:Rotate(Angle(0, offset, 0))
-		end
-
-		dir.z = 0
-		dir:Normalize()
-
-		-- up x dir: rotating about this tips the upper body towards dir.
-		local tipAxis = Vector(-dir.y, dir.x, 0)
-		local pelvis = ragdoll:GetPhysicsObjectNum(0)
-
-		-- fractured: a conscious fall on the feet tries to catch its balance
-		-- (hg_stumble.lua) instead of being toppled on the spot
-		local caught = isFake and hg.StumbleTakeover and ply:Alive()
-			and hg.StumbleTakeover(ply, ragdoll, dir, velocity)
-
-		if IsValid(pelvis) and not caught then
-			pelvis:AddAngleVelocity(tipAxis * math.Rand(120, 200))
-			pelvis:AddVelocity(dir * math.Rand(30, 70))
-		end
 	end
 
 	ragdoll:SetNWString("PlayerName", ply:GetNWString("PlayerName") or ply:Name())
@@ -669,8 +585,6 @@ hook.Add("PostPlayerDeath", "Garbage", function(ply)
 	local deathRagdoll = ply:GetNWEntity("RagdollDeath", NULL)
 	if IsValid(ragdoll) and ragdoll ~= deathRagdoll then ragdoll:Remove() end
 
-	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ply.FakeRagdoll) end
-
 	-- Keep the client link when the corpse is the old fake ragdoll; clearing
 	-- it stopped clients rendering the just-dead body.
 	if not (IsValid(deathRagdoll) and ply.FakeRagdoll == deathRagdoll) then
@@ -741,9 +655,10 @@ end
 function hg.ApplyPoses(ply)
 	if IsValid(ply.FakeRagdoll) and ply.poses then
 		for i, t in pairs(ply.poses) do
-			local bon = ply.FakeRagdoll:TranslateBoneToPhysBone(ply.FakeRagdoll:LookupBone(i))
-
-			local obj = ply.FakeRagdoll:GetPhysicsObjectNum(bon)
+			local bone = ply.FakeRagdoll:LookupBone(i)
+			local bon = bone and ply.FakeRagdoll:TranslateBoneToPhysBone(bone) or -1
+			local obj = bon >= 0 and ply.FakeRagdoll:GetPhysicsObjectNum(bon)
+			if not IsValid(obj) then continue end
 
 			obj:SetPos(t[1])
 			obj:SetAngles(t[2])
@@ -758,13 +673,413 @@ function hg.ApplyPoses(ply)
 	end
 end
 
+-- broken limbs hang loose (remorse)
+hg.fakeBoneFlop = hg.fakeBoneFlop or {}
+local fakeBoneFlop = hg.fakeBoneFlop
+local fakeBoneMatrixCache = fakeBoneFlop.matrix_cache or {}
+fakeBoneFlop.matrix_cache = fakeBoneMatrixCache
+
+local fakeBoneParents = {
+	["ValveBiped.Bip01_R_UpperArm"] = "ValveBiped.Bip01_Spine2",
+	["ValveBiped.Bip01_L_UpperArm"] = "ValveBiped.Bip01_Spine2",
+	["ValveBiped.Bip01_R_Forearm"] = "ValveBiped.Bip01_R_UpperArm",
+	["ValveBiped.Bip01_L_Forearm"] = "ValveBiped.Bip01_L_UpperArm",
+	["ValveBiped.Bip01_R_Thigh"] = "ValveBiped.Bip01_Pelvis",
+	["ValveBiped.Bip01_L_Thigh"] = "ValveBiped.Bip01_Pelvis",
+	["ValveBiped.Bip01_R_Calf"] = "ValveBiped.Bip01_R_Thigh",
+	["ValveBiped.Bip01_L_Calf"] = "ValveBiped.Bip01_L_Thigh",
+}
+
+-- used only when a model's own joint limits can't be read: { x, y, z }
+local fakeBoneLimits = {
+	["ValveBiped.Bip01_R_UpperArm"] = { { -39, 39 }, { -79, 95 }, { -93, 23 } },
+	["ValveBiped.Bip01_L_UpperArm"] = { { -30, 30 }, { -95, 84 }, { -86, 26 } },
+	["ValveBiped.Bip01_R_Forearm"] = { { 0, 0 }, { 0, 0 }, { -149, 4 } },
+	["ValveBiped.Bip01_L_Forearm"] = { { 0, 0 }, { 0, 0 }, { -149, 4 } },
+	["ValveBiped.Bip01_R_Thigh"] = { { -12, 12 }, { -8, 75 }, { -97, 32 } },
+	["ValveBiped.Bip01_L_Thigh"] = { { -12, 12 }, { -73, 6 }, { -93, 30 } },
+	["ValveBiped.Bip01_R_Calf"] = { { 0, 0 }, { 0, 0 }, { -12, 126 } },
+	["ValveBiped.Bip01_L_Calf"] = { { 0, 0 }, { 0, 0 }, { -8, 126 } },
+}
+
+-- how far past its limits a broken joint goes, in degrees: twist, sideways,
+-- bend. "snap" is where the bone broke, "limp" the other joint of that limb.
+-- The twist stays small: a limb wrung like a towel looks like a bug.
+local fakeBoneLoose = {
+	snap = { 24, 38, 62 },
+	limp = { 8, 12, 14 },
+}
+
+-- A limb breaks at its middle joint, the elbow or the knee. The shoulder and the
+-- hip hold: an arm that swung from the shoulder looked torn off.
+local fakeLimbBoneGroups = {
+	larm = { "ValveBiped.Bip01_L_Forearm" },
+	rarm = { "ValveBiped.Bip01_R_Forearm" },
+	lleg = { "ValveBiped.Bip01_L_Calf" },
+	rleg = { "ValveBiped.Bip01_R_Calf" },
+}
+function fakeBoneFlop.ResolveBone(limb, segment)
+	return fakeLimbBoneGroups[limb] and fakeLimbBoneGroups[limb][1]
+end
+
+function fakeBoneFlop.GetLimbBones(limb)
+	return fakeLimbBoneGroups[limb]
+end
+
+function fakeBoneFlop.FlagBone(org, bone, active)
+	if not org or not bone then return false end
+
+	org.fake_floppy_bones = org.fake_floppy_bones or {}
+
+	if active then
+		if org.fake_floppy_bones[bone] then return false end
+		org.fake_floppy_bones[bone] = true
+		return true
+	end
+
+	if not org.fake_floppy_bones[bone] then return false end
+	org.fake_floppy_bones[bone] = nil
+
+	if not next(org.fake_floppy_bones) then
+		org.fake_floppy_bones = nil
+	end
+
+	return true
+end
+
+-- the ragdoll a set of organs belongs to right now, if there is one
+local function LimbRagdoll(org)
+	local owner = org and org.owner
+	if not IsValid(owner) then return end
+	if owner:IsPlayer() then return IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or nil end
+	return owner:IsRagdoll() and owner or nil
+end
+
+function fakeBoneFlop.SetLimbSegmentState(org, limb, segment, active)
+	local changed = false
+	if active then
+		-- limp from the joint down, and it bends the wrong way there
+		org.fake_broken_segment = org.fake_broken_segment or {}
+		org.fake_broken_segment[limb] = segment == "up" and "up" or "down"
+		for _, bone in ipairs(fakeBoneFlop.GetLimbBones(limb) or {}) do
+			changed = fakeBoneFlop.FlagBone(org, bone, true) or changed
+		end
+	else
+		changed = fakeBoneFlop.ClearStoredLimb(org, limb)
+	end
+
+	if changed then
+		-- not from inside a physics callback, which is where most breaks happen
+		timer.Simple(0, function()
+			local rag = LimbRagdoll(org)
+			if IsValid(rag) then fakeBoneFlop.ApplyStored(rag, org) end
+		end)
+	end
+	return changed
+end
+
+function fakeBoneFlop.ClearStoredLimb(org, limb)
+	local bones = fakeBoneFlop.GetLimbBones(limb)
+	if not bones then return false end
+
+	local changed = false
+	for _, bone in ipairs(bones) do
+		changed = fakeBoneFlop.FlagBone(org, bone, false) or changed
+	end
+	if org and org.fake_broken_segment then org.fake_broken_segment[limb] = nil end
+
+	return changed
+end
+
+function fakeBoneFlop.CleanupRagdoll(rag)
+	if not IsValid(rag) then return end
+
+	if rag.hg_floppy_constraints then
+		for _, cons in pairs(rag.hg_floppy_constraints) do
+			if IsValid(cons) then
+				cons:Remove()
+			end
+		end
+	end
+
+	rag.hg_floppy_constraints = nil
+	rag.hg_floppy_bones = nil
+end
+
+-- where every bone sits in the model's rest pose. Read straight from the .mdl:
+-- util.GetModelMeshes gives the same numbers, but builds a table for every
+-- vertex to do it, which is a visible hitch in the middle of a fight.
+local function ReadRestPose(model)
+	local f = file.Open(model, "rb", "GAME")
+	if not f then return end
+	local out
+	if f:Size() > 400 and f:Read(4) == "IDST" then
+		f:Seek(156)
+		local count, at = f:ReadLong(), f:ReadLong()
+		if count and at and count > 0 and count <= 256 and at > 0 and at + count * 216 <= f:Size() then
+			out = {}
+			for bone = 0, count - 1 do
+				f:Seek(at + bone * 216 + 96)
+				local m = {}
+				for row = 1, 3 do m[row] = { f:ReadFloat(), f:ReadFloat(), f:ReadFloat(), f:ReadFloat() } end
+				m[4] = { 0, 0, 0, 1 }
+				out[bone] = Matrix(m):GetInverseTR()
+			end
+		end
+	end
+	f:Close()
+	return out
+end
+
+local function fakeBoneBuildMatrixCache(rag)
+	local model = rag:GetModel()
+	if fakeBoneMatrixCache[model] ~= nil then return fakeBoneMatrixCache[model] end
+
+	local ok, pose = pcall(ReadRestPose, model)
+	pose = ok and pose or nil
+	if not pose then
+		local _, binds = util.GetModelMeshes(model)
+		if binds then
+			pose = {}
+			for bone, bind in pairs(binds) do
+				if bind.matrix then pose[bone] = bind.matrix:GetInverse() end
+			end
+		end
+	end
+
+	fakeBoneMatrixCache[model] = pose or false
+	return fakeBoneMatrixCache[model]
+end
+
+-- the joint limits the model was made with, by the number of the child part
+local fakeBoneModelLimits = {}
+local function ModelLimits(rag)
+	local model = rag:GetModel()
+	if fakeBoneModelLimits[model] then return fakeBoneModelLimits[model] end
+
+	local out = {}
+	local info = util.GetModelInfo(model)
+	local text = info and isstring(info.KeyValues) and info.KeyValues or ""
+	for block in string.gmatch(string.lower(text), '"?ragdollconstraint"?%s*(%b{})') do
+		local kv = {}
+		for key, value in string.gmatch(block, '"([%w_]+)"%s*"([^"]*)"') do kv[key] = tonumber(value) end
+		if kv.child and kv.xmin and kv.xmax and kv.ymin and kv.ymax and kv.zmin and kv.zmax then
+			out[kv.child] = { { kv.xmin, kv.xmax }, { kv.ymin, kv.ymax }, { kv.zmin, kv.zmax } }
+		end
+	end
+	fakeBoneModelLimits[model] = out
+	return out
+end
+
+-- Swaps the ball joint between a bone and its parent for one with our limits.
+-- kind: "snap", "limp", or nil for the healthy joint.
+local function SetJoint(rag, bone, kind)
+	local parentBone = fakeBoneParents[bone]
+	local boneIDChild = parentBone and rag:LookupBone(bone)
+	local boneIDParent = parentBone and rag:LookupBone(parentBone)
+	if not boneIDChild or not boneIDParent then return false end
+
+	local physIDChild = rag:TranslateBoneToPhysBone(boneIDChild)
+	local physIDParent = rag:TranslateBoneToPhysBone(boneIDParent)
+	-- a part without its own physics reports the part it hangs on
+	if physIDChild < 0 or physIDParent < 0 or physIDChild == physIDParent then return false end
+	if rag:TranslatePhysBoneToBone(physIDChild) ~= boneIDChild or rag:TranslatePhysBoneToBone(physIDParent) ~= boneIDParent then return false end
+
+	local phys = rag:GetPhysicsObjectNum(physIDChild)
+	local physParent = rag:GetPhysicsObjectNum(physIDParent)
+	if not IsValid(phys) or not IsValid(physParent) then return false end
+
+	local pose = fakeBoneBuildMatrixCache(rag)
+	local matrix, matrixParent = pose and pose[boneIDChild], pose and pose[boneIDParent]
+	if not matrix or not matrixParent then return false end
+
+	local limits = ModelLimits(rag)[physIDChild] or fakeBoneLimits[bone]
+	local loose = fakeBoneLoose[kind]
+	local range = {}
+	for axis = 1, 3 do
+		local extra = loose and loose[axis] or 0
+		range[axis] = { math.max(limits[axis][1] - extra, -175), math.min(limits[axis][2] + extra, 175) }
+	end
+
+	rag.hg_floppy_constraints = rag.hg_floppy_constraints or {}
+	if IsValid(rag.hg_floppy_constraints[bone]) then
+		rag.hg_floppy_constraints[bone]:Remove()
+	else
+		rag:RemoveInternalConstraint(physIDChild)
+	end
+
+	-- the joint is made in the rest pose, then both parts go back to where they were
+	local posOri, angOri = phys:GetPos(), phys:GetAngles()
+	local posOriParent, angOriParent = physParent:GetPos(), physParent:GetAngles()
+	local velOri, velOriParent = phys:GetVelocity(), physParent:GetVelocity()
+	local avelOri, avelOriParent = phys:GetAngleVelocity(), physParent:GetAngleVelocity()
+
+	local childPos, childAng = LocalToWorld(matrix:GetTranslation(), matrix:GetAngles(), posOriParent, angle_zero)
+	local parentPos, parentAng = LocalToWorld(matrixParent:GetTranslation(), matrixParent:GetAngles(), posOriParent, angle_zero)
+	phys:SetPos(childPos)
+	phys:SetAngles(childAng)
+	physParent:SetPos(parentPos)
+	physParent:SetAngles(parentAng)
+
+	-- limits are measured along the child bone's own axes, like the model's
+	local cons = ents.Create("phys_ragdollconstraint")
+	if IsValid(cons) then
+		cons:SetPos(childPos)
+		cons:SetAngles(childAng)
+		for axis, name in ipairs({ "x", "y", "z" }) do
+			cons:SetKeyValue(name .. "min", tostring(range[axis][1]))
+			cons:SetKeyValue(name .. "max", tostring(range[axis][2]))
+		end
+		cons:SetPhysConstraintObjects(physParent, phys)
+		cons:Spawn()
+		cons:Activate()
+		rag.hg_floppy_constraints[bone] = cons
+	end
+
+	phys:SetPos(posOri)
+	phys:SetAngles(angOri)
+	physParent:SetPos(posOriParent)
+	physParent:SetAngles(angOriParent)
+	phys:SetVelocityInstantaneous(velOri)
+	physParent:SetVelocityInstantaneous(velOriParent)
+	phys:SetAngleVelocityInstantaneous(avelOri)
+	physParent:SetAngleVelocityInstantaneous(avelOriParent)
+	phys:Wake()
+	physParent:Wake()
+
+	rag:SetSaveValue("m_ragdoll.allowStretch", false)
+	return true
+end
+
+function fakeBoneFlop.ApplyBone(rag, bone, kind)
+	if not IsValid(rag) or not fakeBoneParents[bone] then return end
+	rag.hg_floppy_kind = rag.hg_floppy_kind or {}
+	rag.hg_floppy_bones = rag.hg_floppy_bones or {}
+	if rag.hg_floppy_bones[bone] and rag.hg_floppy_kind[bone] == kind then return end
+
+	-- limp even when the joint itself can't be swapped
+	rag.hg_floppy_bones[bone] = true
+	rag.hg_floppy_kind[bone] = kind
+	SetJoint(rag, bone, kind)
+
+	-- it swings with some weight to it: enough drag that it trails behind the
+	-- body and settles, instead of rattling
+	local id = rag:LookupBone(bone)
+	local phys = id and rag:GetPhysicsObjectNum(rag:TranslateBoneToPhysBone(id))
+	if not IsValid(phys) then return end
+	phys:SetDamping(0.05, 3.2)
+	if kind == "snap" then
+		local side = math.random(2) == 1 and 1 or -1
+		phys:AddAngleVelocity(Vector(math.Rand(-40, 40), side * math.Rand(60, 130), side * math.Rand(120, 260)))
+	end
+	return true
+end
+
+function fakeBoneFlop.ApplyStored(rag, org)
+	if not IsValid(rag) or not org or not org.fake_floppy_bones then return end
+
+	for limb, bones in pairs(fakeLimbBoneGroups) do
+		for _, bone in ipairs(bones) do
+			if org.fake_floppy_bones[bone] then
+				fakeBoneFlop.ApplyBone(rag, bone, "snap")
+			end
+		end
+	end
+end
+
+-- fractured: a healed limb gets its strength and its healthy joints back on the
+-- body it is on. Remorse respawned the player and made a new ragdoll here, which
+-- let go of anything holding, choking or animating the old one.
+function fakeBoneFlop.ScheduleRebuild(ply)
+	timer.Simple(0, function()
+		local rag = IsValid(ply) and (ply:IsPlayer() and ply.FakeRagdoll or ply)
+		if not IsValid(rag) or not rag.hg_floppy_bones then return end
+
+		local org = ply.organism
+		local stored = org and org.fake_floppy_bones or {}
+		for bone in pairs(table.Copy(rag.hg_floppy_bones)) do
+			if not stored[bone] then
+				rag.hg_floppy_bones[bone] = nil
+				if rag.hg_floppy_kind then rag.hg_floppy_kind[bone] = nil end
+				SetJoint(rag, bone)
+				local id = rag:LookupBone(bone)
+				local phys = id and rag:GetPhysicsObjectNum(rag:TranslateBoneToPhysBone(id))
+				if IsValid(phys) then phys:SetDamping(0.01, 1.5) end
+			end
+		end
+	end)
+end
+hook.Add("Ragdoll_Create", "hg-fakeboneflop-apply", function(ply, rag)
+	if not IsValid(rag) then return end
+
+	rag:CallOnRemove("hg-fakeboneflop-cleanup", function(ent)
+		fakeBoneFlop.CleanupRagdoll(ent)
+	end)
+
+	if ply and ply.organism then
+		fakeBoneFlop.ApplyStored(rag, ply.organism)
+	end
+end)
+
+hook.Add("Org Clear", "hg-fakeboneflop-clear", function(org)
+	org.fake_floppy_bones = nil
+	org.fake_broken_segment = nil
+end)
+
+-- broken is broken however it happened; a dislocated limb is only weak
+hook.Add("Org Think", "hg-fakeboneflop-sync", function(owner, org)
+	if not org or not owner:IsPlayer() then return end
+
+	local healed = false
+	for limb, bones in pairs(fakeLimbBoneGroups) do
+		local broken = (org[limb] or 0) >= 1 and not org[limb .. "amputated"]
+		local flagged = org.fake_floppy_bones and org.fake_floppy_bones[bones[1]] or false
+		if broken and not flagged then
+			fakeBoneFlop.SetLimbSegmentState(org, limb, org.fake_broken_segment and org.fake_broken_segment[limb] or "down", true)
+		elseif flagged and not broken then
+			healed = fakeBoneFlop.ClearStoredLimb(org, limb) or healed
+		end
+	end
+
+	if healed then
+		fakeBoneFlop.ScheduleRebuild(owner)
+	end
+end)
+
+hook.Add("OnAmputateLimb", "hg-fakeboneflop-amputation", function(org, ent, limb)
+	-- the limb is gone: nothing to put back
+	fakeBoneFlop.ClearStoredLimb(org, limb)
+	local rag = LimbRagdoll(org)
+	if IsValid(rag) and rag.hg_floppy_bones then
+		for _, bone in ipairs(fakeBoneFlop.GetLimbBones(limb) or {}) do rag.hg_floppy_bones[bone] = nil end
+	end
+end)
+
+concommand.Add("hg_break_limb", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	local limb = string.lower(args[1] or "larm")
+	if not fakeLimbBoneGroups[limb] then return end
+	local target = ply
+	if args[2] then
+		for _, v in player.Iterator() do
+			if string.find(string.lower(v:Nick()), string.lower(args[2]), 1, true) then target = v break end
+		end
+	end
+	local org = IsValid(target) and target.organism
+	if not org then return end
+	if args[3] == "heal" then org[limb] = 0 return end
+	org[limb] = 1
+	fakeBoneFlop.SetLimbSegmentState(org, limb, args[3] == "up" and "up" or "down", true)
+end)
+
 function hg.Fake(ply, huyragdoll, no_freemove, force)
 	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
 	ply.switchingseat = nil
+	if not force and (ply.hg_no_fake_until or 0) > CurTime() then return end
 	if ply:GetMoveType() == 0 and not ply:IsBot() then return end
 	if ply.InVehicle and ply:InVehicle() and not force then return end
 	if not IsValid(huyragdoll) and (not IsValid(ply) or IsValid(ply.FakeRagdoll) or not (ply:IsPlayer() and ply:Alive())) then return end
-	local ragdoll = IsValid(huyragdoll) and huyragdoll or Ragdoll_Create(ply, true)
+	local ragdoll = IsValid(huyragdoll) and huyragdoll or Ragdoll_Create(ply)
 
 	-- A fake body must damage the owner's organism, not a separate copy.
 	-- Without this, a faked player/bot becomes invulnerable while down and
@@ -926,8 +1241,6 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	
 	if !IsValid(ragdoll) then return end
 
-	if hg.RestoreLegsSlick then hg.RestoreLegsSlick(ragdoll) end
-
 	if ragdoll.welds then
 		if ply:InVehicle() then
 			local veh = ply:GetVehicle()
@@ -1031,6 +1344,7 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	//ply:SetPos(pos)
 	ply:SetRenderMode(RENDERMODE_NORMAL)
 	ply.LastFakeUp = CurTime()
+	ply.hg_no_fake_until = CurTime() + 1
 	ply:DrawWorldModel(true)
 	ply:SetHealth(hp)
 	ply:SetArmor(armor)
@@ -1476,8 +1790,6 @@ hook.Add("Ragdoll Collide", "FallSounds", function(rag, data)
 	-- dedicated fall-sound module now owns all body impacts.
 	return
 end)
-
-hg.FallDamageDebug = CreateConVar("hg_falldmg_debug", "0", FCVAR_ARCHIVE, "Print faked-ragdoll impact speed and timing to the server console", 0, 1)
 
 local hg_shitty_fake = CreateConVar("hg_shitty_fake", "1", FCVAR_ARCHIVE + FCVAR_NOTIFY, "enable shitty fake", 0, 1)
 SetGlobalBool("hg_shitty_fake", hg_shitty_fake:GetBool())

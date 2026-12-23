@@ -120,7 +120,7 @@ end
 function MODE:AddHudPaint()
 end
 
-local wave = Material( "gui/gradient_up", "noclamp smooth" )
+local wave = hg.GradMat("gui/gradient_up")
 local UpVector = Vector(0, 0, 82)
 function MODE:PostDrawTranslucentRenderables(bDepth, bSkybox, isDraw3DSkybox)
 	local lply, points = LocalPlayer(), zb.ClPoints["SC_ESCAPE"]

@@ -12,6 +12,7 @@
 -- cl_roundend.lua (hg.FracRE).
 hg = hg or {}
 
+local K = hg.Kit
 local function U(n) return math.floor(n * ScrH() / 1080) end
 
 local function Fonts()
@@ -19,31 +20,27 @@ local function Fonts()
 	local function mk(name, size, weight, italic)
 		surface.CreateFont(name, { font = face, size = math.max(10, U(size)), weight = weight or 400, italic = italic, antialias = true, extended = true })
 	end
-	mk("HNSRE_Cap", 15, 600)
-	mk("HNSRE_Sub", 26, 400, true)
-	mk("HNSRE_Line", 20, 400)
-	mk("HNSRE_Section", 17, 600)
-	mk("HNSRE_Count", 30, 500, true)
+	local function head(name, size)
+		surface.CreateFont(name, { font = K.HEAD, size = math.max(10, U(size)), weight = 400, antialias = true, extended = true })
+	end
+	mk("HNSRE_Sub", 26, 400)
+	mk("HNSRE_Line", 21, 400)
 	mk("HNSRE_Empty", 24, 400, true)
 	-- on the cards: small ones, the big one, and one turned over up close
-	mk("HNSRE_MName", 32, 700, true)
-	mk("HNSRE_MTag", 14, 700)
-	mk("HNSRE_MSub", 18, 400, true)
-	mk("HNSRE_MFoot", 17, 700)
-	mk("HNSRE_MNum", 58, 700, true)
-	mk("HNSRE_LName", 62, 700, true)
-	mk("HNSRE_LTag", 20, 700)
-	mk("HNSRE_LSub", 27, 400, true)
-	mk("HNSRE_LFoot", 28, 700)
-	mk("HNSRE_LNum", 120, 700, true)
-	mk("HNSRE_ZName", 56, 700, true)
+	head("HNSRE_MName", 31)
+	head("HNSRE_MTag", 18)
+	mk("HNSRE_MSub", 18, 400)
+	head("HNSRE_MNum", 62)
+	head("HNSRE_LName", 60)
+	head("HNSRE_LTag", 28)
+	mk("HNSRE_LSub", 27, 400)
+	head("HNSRE_LNum", 126)
+	head("HNSRE_ZName", 56)
+	mk("HNSRE_ZLabel", 21, 400)
 	mk("HNSRE_ZValue", 28, 500)
 end
 Fonts()
 hook.Add("OnScreenSizeChanged", "HNSRoundEnd_Fonts", Fonts)
-
-local grad = Material("gui/gradient_down")
-local gradUp = Material("gui/gradient_up")
 
 -- the biggest scale at which n cards (cw x ch) fit in aw x ah
 local function FitGrid(n, aw, ah, cw, ch, gap, maxS)
@@ -72,107 +69,61 @@ local function Grid(n, x, y, aw, ah, cw, ch, gap, maxS, left)
 	return slots, s
 end
 
-local function Scr(text, delay)
-	local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
-	if hg.FracScrambleStart then hg.FracScrambleStart(sc, delay or 0, 0.5) end
-	return sc
-end
-local function ScrText(sc) return hg.FracScrambleText and hg.FracScrambleText(sc) or sc.text end
-
 -- ============================================================================
 -- The cards. Hide and Seek has its own (the main screen's looks are left
--- alone): a dark plate with a cut corner, the character filling the top and
--- sinking into the colour of their side. Red seekers, blue hiders; the dead
--- lose their colour whichever side they were on, and keep only a thin line
--- of it down the edge.
+-- alone): a dark print of the character, and over its foot a torn strip of
+-- paper in the colour of their side with the name on it. Red seekers, blue
+-- hiders; the dead lose the colour, whichever side they were on.
 -- ============================================================================
 
 local SIDES = {
-	seeker = { main = Color(208, 38, 38), body = Color(27, 8, 9), dim = Color(150, 58, 58) },
-	hider = { main = Color(62, 124, 238), body = Color(8, 14, 29), dim = Color(74, 104, 164) },
+	seeker = { main = Color(196, 40, 36), paper = Color(128, 24, 21) },
+	hider = { main = Color(62, 118, 214), paper = Color(33, 65, 122) },
 }
-local ASH = { main = Color(122, 122, 128), body = Color(15, 15, 17) }
+local ASH = { main = Color(128, 126, 122), paper = Color(62, 60, 58) }
+local PALE, SOFT = Color(240, 236, 228), Color(212, 206, 198)
 
 local function Dead(card)
 	local s = hg.FracRE.StatsOf(card.ply)
 	if s and s.alive ~= nil then return not s.alive end
 	return card.hnsAlive == false
 end
-
--- a plate with its top right corner cut, uv running over a square of side w
-local function Plate(x, y, w, h, cut)
-	local pts = { { x, y }, { x + w - cut, y }, { x + w, y + cut }, { x + w, y + h }, { x, y + h } }
-	local out = {}
-	for i, p in ipairs(pts) do out[i] = { x = p[1], y = p[2], u = (p[1] - x) / w, v = (p[2] - y) / w } end
-	return out
-end
-local function PlateEdge(x, y, w, h, cut)
-	surface.DrawRect(x, y, w - cut, 1)
-	surface.DrawLine(x + w - cut, y, x + w, y + cut)
-	surface.DrawRect(x + w - 1, y + cut, 1, h - cut)
-	surface.DrawRect(x, y + h - 1, w, 1)
-	surface.DrawRect(x, y, 1, h)
+local function SideOf(card)
+	if Dead(card) then return ASH end
+	return card.hnsSeeker and SIDES.seeker or SIDES.hider
 end
 
--- the character, cut to the plate and sunk into the body colour
-local function Portrait(card, pic, w, ph, cut, dead, side, body)
-	draw.NoTexture()
-	surface.SetDrawColor(body.r + 8, body.g + 8, body.b + 8, 255)
-	surface.DrawPoly(Plate(0, 0, w, ph, cut))
+local function Portrait(card, pic, w, ph, dead, side)
+	surface.SetDrawColor(13, 12, 12, 255)
+	surface.DrawRect(0, 0, w, ph)
 	if pic then
 		surface.SetMaterial(pic)
-		if dead then surface.SetDrawColor(120, 120, 124, 255) else surface.SetDrawColor(255, 255, 255, 255) end
-		surface.DrawPoly(Plate(0, 0, w, ph, cut))
+		if dead then surface.SetDrawColor(118, 117, 116, 255) else surface.SetDrawColor(255, 255, 255, 255) end
+		surface.DrawTexturedRect(0, 0, w, w)
+	end
+	if dead then
+		-- the colour drains out of the picture, and the glass over it is cracked
 		draw.NoTexture()
-	end
-	if dead then
-		-- the colour drains out of the picture
-		surface.SetDrawColor(62, 62, 66, 125)
-		surface.DrawPoly(Plate(0, 0, w, ph, cut))
-	else
-		surface.SetMaterial(gradUp)
-		surface.SetDrawColor(side.main.r, side.main.g, side.main.b, 105)
-		surface.DrawTexturedRect(0, ph * 0.3, w, ph * 0.7)
-	end
-	surface.SetMaterial(gradUp)
-	surface.SetDrawColor(body.r, body.g, body.b, 255)
-	surface.DrawTexturedRect(0, ph * 0.56, w, ph * 0.44 + 1)
-	surface.DrawTexturedRect(0, ph * 0.78, w, ph * 0.22 + 1)
-	draw.NoTexture()
-	if dead then
-		-- cracked glass over it
-		surface.SetDrawColor(225, 225, 230, 95)
+		surface.SetDrawColor(60, 59, 58, 125)
+		surface.DrawRect(0, 0, w, ph)
 		for _, ln in ipairs(card.cracks or {}) do
 			for i = 1, #ln - 1 do
-				surface.DrawLine(ln[i][1] * w, ln[i][2] * ph * 0.8 + cut, ln[i + 1][1] * w, ln[i + 1][2] * ph * 0.8 + cut)
+				K.Line(ln[i][1] * w, ln[i][2] * ph * 0.85, ln[i + 1][1] * w, ln[i + 1][2] * ph * 0.85, 1, 225, 223, 220, 110)
 			end
 		end
+	else
+		K.Grad("d", 0, ph * 0.25, w, ph * 0.75, side.main.r, side.main.g, side.main.b, 95)
 	end
+	K.Inset(0, 0, w, ph, w * 0.14, 150)
+	K.Grad("d", 0, ph * 0.5, w, ph * 0.5, 8, 7, 7, 225)
 end
 
-local function RoleOf(card)
-	return card.hnsLead and "LEAD SEEKER" or (card.hnsSeeker and "SEEKER" or "HIDER")
-end
-
--- the role: filled in their colour, or only outlined once they are dead
-local function RoleTag(card, x, y, font, dead, side)
-	local text = RoleOf(card)
+local function Tag(text, font, x, y, c)
 	surface.SetFont(font)
 	local tw, th = surface.GetTextSize(text)
-	local px, py = math.floor(th * 0.6), math.floor(th * 0.28)
-	local w, h = tw + px * 2, th + py * 2
-	if dead then
-		surface.SetDrawColor(10, 10, 11, 200)
-		surface.DrawRect(x, y, w, h)
-		surface.SetDrawColor(side.dim.r, side.dim.g, side.dim.b, 210)
-		surface.DrawOutlinedRect(x, y, w, h, 1)
-		draw.SimpleText(text, font, x + px, y + py, Color(side.dim.r + 45, side.dim.g + 45, side.dim.b + 45), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	else
-		surface.SetDrawColor(side.main.r, side.main.g, side.main.b, 255)
-		surface.DrawRect(x, y, w, h)
-		draw.SimpleText(text, font, x + px, y + py, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	end
-	return w, h
+	K.Stroke(x - th * 0.5, y, tw * 1.16 + th * 1.5, th * 1.2, 1, c.r, c.g, c.b, 255)
+	draw.SimpleText(text, font, x, y + th * 0.6, c.r > 200 and Color(18, 17, 16) or PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	return th * 1.35
 end
 
 local function Fate(s, dead)
@@ -182,233 +133,153 @@ local function Fate(s, dead)
 	return "Killed"
 end
 
--- hovering: light slides over with the cursor
-local function Sheen(card, w, h, cut)
-	local hk = math.Clamp(card.hov or 0, 0, 1)
-	if hk <= 0.02 then return end
-	local mid = (card.hoverU or 0.5) * w
-	local band = math.floor(w * 0.3)
-	for i = -band, band, 2 do
-		local x = math.floor(mid + i)
-		if x >= 0 and x < w - 1 then
-			local f = 1 - math.abs(i) / band
-			local top = math.max(0, x - (w - cut))
-			surface.SetDrawColor(255, 255, 255, 20 * f * f * hk)
-			surface.DrawRect(x, top, 2, h - top)
-		end
-	end
+local function Strip(card, w, h, top, side, edge)
+	-- its shadow on the print first
+	K.Grad("d", 0, top - h * 0.05, w, h * 0.09, 0, 0, 0, 150)
+	K.Sheet(0, top, w, h - top, side.paper.r, side.paper.g, side.paper.b, 255, card.slot, false, edge)
+	K.Grad("d", 0, top + edge, w, h - top - edge, 0, 0, 0, 95)
 end
 
 local function CardFront(card, w, h, now)
 	local F = hg.FracRE
 	local s = F.StatsOf(card.ply)
 	local L = card.size == "L"
-	local fn = L and { name = "HNSRE_LName", tag = "HNSRE_LTag", sub = "HNSRE_LSub", foot = "HNSRE_LFoot", num = "HNSRE_LNum" }
-		or { name = "HNSRE_MName", tag = "HNSRE_MTag", sub = "HNSRE_MSub", foot = "HNSRE_MFoot", num = "HNSRE_MNum" }
-	local dead = Dead(card)
-	local side = card.hnsSeeker and SIDES.seeker or SIDES.hider
-	local col = dead and ASH.main or side.main
-	local body = dead and ASH.body or side.body
-	local cut = math.floor(w * 0.11)
-	local pad = math.floor(w * 0.07)
-	local footH = math.floor(h * 0.088)
+	local fn = L and { name = "HNSRE_LName", tag = "HNSRE_LTag", sub = "HNSRE_LSub", num = "HNSRE_LNum" }
+		or { name = "HNSRE_MName", tag = "HNSRE_MTag", sub = "HNSRE_MSub", num = "HNSRE_MNum" }
+	local dead, side = Dead(card), SideOf(card)
+	local pad = math.floor(w * 0.075)
 
-	draw.NoTexture()
-	surface.SetDrawColor(body.r, body.g, body.b, 255)
-	surface.DrawPoly(Plate(0, 0, w, h, cut))
-	local ph = math.floor(math.min(w * 1.0, h * 0.7))
-	Portrait(card, card.portrait or card.avatar, w, ph, cut, dead, side, body)
-
-	-- the number that matters: how many a seeker found, big behind the name
-	local kills = s and s.kills or 0
-	if card.hnsSeeker or kills > 0 then
-		local nc = dead and Color(150, 150, 155, 235) or Color(255, 255, 255, 245)
-		draw.SimpleText(tostring(kills), fn.num, w - pad, ph * 0.66, nc, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-		surface.SetFont(fn.num)
-		local _, nh = surface.GetTextSize("0")
-		draw.SimpleText(card.hnsSeeker and "FOUND" or (kills == 1 and "KILL" or "KILLS"), fn.tag, w - pad, ph * 0.66 + nh * 0.42, Color(nc.r, nc.g, nc.b, 170), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-	end
-
-	-- role, and the best of the round
-	local _, th = RoleTag(card, pad, pad, fn.tag, dead, side)
-	if card.mvp and kills > 0 then
-		surface.SetFont(fn.tag)
-		local tw, mh = surface.GetTextSize("MOST KILLS")
-		surface.SetDrawColor(238, 236, 230, 255)
-		surface.DrawRect(pad, pad + th + 3, tw + mh * 1.2, th)
-		draw.SimpleText("MOST KILLS", fn.tag, pad + mh * 0.6, pad + th + 3 + th / 2, Color(16, 14, 14), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-	end
-
-	-- name over their fate
-	local footY = h - footH
 	surface.SetFont(fn.sub)
 	local _, sh = surface.GetTextSize("A")
-	local subY = footY - pad * 0.75
-	local sub = dead and Fate(s, true) or (card.hnsSeeker and (kills == 1 and "Found one of them" or ("Found " .. kills .. " of them")) or "Never found")
-	draw.SimpleText(F.Fit(sub, fn.sub, w - pad * 2), fn.sub, pad, subY, dead and Color(135, 135, 140) or Color(200, 200, 206), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-	local name = F.Fit(s and s.name or F.NameOf(card.ply), fn.name, w - pad * 2)
-	draw.SimpleText(name, fn.name, pad + 1, subY - sh + 1, Color(0, 0, 0, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-	draw.SimpleText(name, fn.name, pad, subY - sh, dead and Color(176, 176, 182) or Color(250, 248, 246), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-
-	-- the foot: a solid bar of their colour, an empty dark one for the dead
-	if dead then
-		surface.SetDrawColor(7, 7, 8, 255)
-		surface.DrawRect(0, footY, w, footH)
-		surface.SetDrawColor(90, 90, 95, 160)
-		surface.DrawRect(0, footY, w, 1)
-	else
-		surface.SetDrawColor(col.r * 0.72, col.g * 0.72, col.b * 0.72, 255)
-		surface.DrawRect(0, footY, w, footH)
-		surface.SetMaterial(grad)
-		surface.SetDrawColor(255, 255, 255, 26)
-		surface.DrawTexturedRect(0, footY, w, footH)
-		draw.NoTexture()
+	surface.SetFont(fn.name)
+	local _, nh = surface.GetTextSize("A")
+	local edge = w * 0.075
+	local top = h - (nh + sh + pad * 1.5 + edge)
+	Portrait(card, card.portrait or card.avatar, w, top + edge, dead, side)
+	if top + edge < h then
+		surface.SetDrawColor(side.paper.r, side.paper.g, side.paper.b, 255)
+		surface.DrawRect(0, top + edge, w, h - top - edge)
 	end
-	local foot = dead and "DECEASED" or (card.hnsSeeker and "STILL STANDING" or "SURVIVED")
-	draw.SimpleText(foot, fn.foot, w / 2, footY + footH / 2, dead and Color(158, 158, 164) or color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
-	-- edges: the side's colour down the left, a hairline round the rest
+	-- the number that matters: how many a seeker found
+	local kills = s and s.kills or 0
+	if card.hnsSeeker or kills > 0 then
+		surface.SetFont(fn.num)
+		local _, th = surface.GetTextSize("0")
+		local ny = top - th * 0.62
+		draw.SimpleText(tostring(kills), fn.num, w - pad + 3, ny + 3, Color(0, 0, 0, 170), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		local nw = draw.SimpleText(tostring(kills), fn.num, w - pad, ny, dead and Color(170, 168, 165) or PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		draw.SimpleText(card.hnsSeeker and "found" or (kills == 1 and "kill" or "kills"), fn.sub, w - pad * 1.3 - nw, ny + th * 0.2, dead and ASH.main or SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+	end
+	Strip(card, w, h, top, side, edge)
+
+	-- the lead seeker, and the best of the round
+	local ty = pad
+	if card.hnsLead then ty = ty + Tag("Lead seeker", fn.tag, pad, ty, side.main) end
+	if card.mvp and kills > 0 then Tag("Most kills", fn.tag, pad, ty, PALE) end
+
+	-- name over their fate
+	local y = top + edge + pad * 0.35
+	local name = F.Fit(s and s.name or F.NameOf(card.ply), fn.name, w - pad * 2)
+	draw.SimpleText(name, fn.name, pad + 2, y + 2, Color(0, 0, 0, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(name, fn.name, pad, y, dead and Color(186, 183, 178) or PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	local sub = dead and Fate(s, true) or (card.hnsSeeker and "Still standing" or "Never found")
+	draw.SimpleText(F.Fit(sub, fn.sub, w - pad * 2), fn.sub, pad, y + nh, dead and Color(150, 147, 142) or SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
 	local hk = math.Clamp(card.hov or 0, 0, 1)
-	surface.SetDrawColor(col.r, col.g, col.b, dead and 90 + 110 * hk or 170 + 85 * hk)
-	PlateEdge(0, 0, w, h, cut)
-	local spine = dead and side.dim or side.main
-	surface.SetDrawColor(spine.r, spine.g, spine.b, 255)
-	surface.DrawRect(0, 0, math.max(2, math.floor(w * 0.014)), h)
-
-	Sheen(card, w, h, cut)
+	K.Sheen(w, h, ((card.hoverU or 0.5) * 1.4 - 0.2) * w, w * 0.32, 30 * hk)
 	-- a flash of their colour as it lands face up
 	if card.flipDoneAt then
 		local k = (now - card.flipDoneAt) / 0.5
 		if k >= 0 and k < 1 then
 			draw.NoTexture()
-			surface.SetDrawColor(col.r, col.g, col.b, 110 * (1 - k) ^ 2)
-			surface.DrawPoly(Plate(0, 0, w, h, cut))
+			surface.SetDrawColor(side.main.r, side.main.g, side.main.b, 110 * (1 - k) ^ 2)
+			surface.DrawRect(0, 0, w, h)
 		end
 	end
+	draw.NoTexture()
 end
 
 -- the back: an eye, half shut
 local function CardBack(card, w, h)
-	local cut = math.floor(w * 0.11)
-	local side = card.hnsSeeker and SIDES.seeker or SIDES.hider
-	local dead = Dead(card)
-	local col = dead and ASH.main or side.main
-	draw.NoTexture()
-	surface.SetDrawColor(9, 9, 11, 255)
-	surface.DrawPoly(Plate(0, 0, w, h, cut))
-	surface.SetMaterial(gradUp)
-	surface.SetDrawColor(col.r, col.g, col.b, 46)
-	surface.DrawTexturedRect(0, h * 0.4, w, h * 0.6)
-	draw.NoTexture()
-	surface.SetDrawColor(col.r, col.g, col.b, 190)
-	PlateEdge(0, 0, w, h, cut)
-	surface.SetDrawColor(255, 255, 255, 30)
-	local i = math.floor(w * 0.05)
-	PlateEdge(i, i, w - i * 2, h - i * 2, cut)
+	local col = SideOf(card).main
+	surface.SetDrawColor(11, 10, 10, 255)
+	surface.DrawRect(0, 0, w, h)
+	K.Glow(w / 2, h / 2, w * 0.7, w * 0.7, col.r, col.g, col.b, 60)
+	K.Inset(0, 0, w, h, w * 0.2, 170)
 
 	local cx, cy, ew, eh = w / 2, h / 2, w * 0.27, w * 0.13
-	surface.SetDrawColor(230, 230, 232, 210)
+	local t = math.max(1.5, w * 0.008)
 	for k = 0, 23 do
 		local a, b = k / 24, (k + 1) / 24
 		local x1, x2 = cx - ew + ew * 2 * a, cx - ew + ew * 2 * b
 		local y1, y2 = math.sin(a * math.pi) * eh, math.sin(b * math.pi) * eh
-		for o = 0, 1 do
-			surface.DrawLine(x1, cy - y1 - o, x2, cy - y2 - o)
-			surface.DrawLine(x1, cy + y1 + o, x2, cy + y2 + o)
-		end
+		K.Line(x1, cy - y1, x2, cy - y2, t, 230, 227, 220, 220)
+		K.Line(x1, cy + y1, x2, cy + y2, t, 230, 227, 220, 220)
 	end
-	local iris, pupil = {}, {}
-	for k = 0, 31 do
-		local an = k / 32 * math.pi * 2
-		iris[k + 1] = { x = cx + math.cos(an) * eh * 0.72, y = cy + math.sin(an) * eh * 0.72 }
-		pupil[k + 1] = { x = cx + math.cos(an) * eh * 0.32, y = cy + math.sin(an) * eh * 0.32 }
-	end
-	draw.NoTexture()
-	surface.SetDrawColor(col.r, col.g, col.b, 255)
-	surface.DrawPoly(iris)
-	surface.SetDrawColor(9, 9, 11, 255)
-	surface.DrawPoly(pupil)
+	K.Disc(cx, cy, eh * 0.72, col.r, col.g, col.b, 255)
+	K.Disc(cx, cy, eh * 0.32, 9, 9, 10, 255)
 end
 
 -- turned over and up close: the big picture and the round they had
 local function CardDetail(card, w, h)
 	local F = hg.FracRE
 	local s = F.StatsOf(card.ply)
-	local dead = Dead(card)
-	local side = card.hnsSeeker and SIDES.seeker or SIDES.hider
-	local col = dead and ASH.main or side.main
-	local body = dead and ASH.body or side.body
-	local cut = math.floor(w * 0.09)
-	local pad = math.floor(w * 0.06)
-	local footH = math.floor(h * 0.066)
+	local dead, side = Dead(card), SideOf(card)
+	local pad = math.floor(w * 0.07)
+	local edge = w * 0.06
 
-	draw.NoTexture()
-	surface.SetDrawColor(body.r, body.g, body.b, 255)
-	surface.DrawPoly(Plate(0, 0, w, h, cut))
 	local pic
 	if card.showSteam then pic = card.avatar or card.full or card.portrait
 	else pic = card.full or card.portrait or card.avatar end
-	local ph = math.floor(math.min(w, h * 0.62))
-	Portrait(card, pic, w, ph, cut, dead, side, body)
-	RoleTag(card, pad, pad, "HNSRE_LTag", dead, side)
+	local top = math.floor(math.min(w * 0.86, h * 0.55))
+	Portrait(card, pic, w, top + edge, dead, side)
+	surface.SetDrawColor(side.paper.r, side.paper.g, side.paper.b, 255)
+	surface.DrawRect(0, top + edge, w, h - top - edge)
+	Strip(card, w, h, top, side, edge)
+	Tag(card.hnsLead and "Lead seeker" or (card.hnsSeeker and "Seeker" or "Hider"), "HNSRE_LTag", pad, pad, side.main)
 
-	local y = ph * 0.84
+	local y = top + edge + pad * 0.3
 	local name = F.Fit(s and s.name or F.NameOf(card.ply), "HNSRE_ZName", w - pad * 2)
-	draw.SimpleText(name, "HNSRE_ZName", pad + 2, y + 2, Color(0, 0, 0, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	draw.SimpleText(name, "HNSRE_ZName", pad, y, dead and Color(190, 190, 195) or Color(250, 248, 246), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(name, "HNSRE_ZName", pad + 2, y + 2, Color(0, 0, 0, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(name, "HNSRE_ZName", pad, y, PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	surface.SetFont("HNSRE_ZName")
 	local _, nh = surface.GetTextSize("A")
 	y = y + nh
 	local nick = s and s.nick or (IsValid(card.ply) and card.ply:Nick()) or ""
-	draw.SimpleText(F.Fit("Steam: " .. nick, "HNSRE_LSub", w - pad * 2), "HNSRE_LSub", pad, y, Color(145, 145, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	surface.SetFont("HNSRE_LSub")
-	local _, kh = surface.GetTextSize("A")
-	y = y + kh + pad * 0.5
-	surface.SetDrawColor(col.r, col.g, col.b, 150)
-	surface.DrawRect(pad, y, w - pad * 2, 1)
-	y = y + pad * 0.5
+	draw.SimpleText(F.Fit("Steam: " .. nick, "HNSRE_ZLabel", w - pad * 2), "HNSRE_ZLabel", pad, y, SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	surface.SetFont("HNSRE_ZLabel")
+	local _, lh = surface.GetTextSize("A")
+	y = y + lh + pad * 0.7
 
-	local footY = h - footH
 	if s then
-		local cells = {
-			{ card.hnsSeeker and "HIDERS FOUND" or "KILLS", tostring(s.kills or 0) },
-			{ "WEAPON", (s.favName and s.favName ~= "") and s.favName or "None" },
-			{ "DAMAGE DEALT", tostring(s.dealt or 0) },
-			{ "DAMAGE TAKEN", tostring(s.taken or 0) },
-		}
-		surface.SetFont("HNSRE_LTag")
-		local _, lh = surface.GetTextSize("A")
 		surface.SetFont("HNSRE_ZValue")
 		local _, vh = surface.GetTextSize("A")
 		local colW = (w - pad * 2) / 2
-		local rowH = lh + vh + pad * 0.3
+		local rowH = math.min(lh + vh + pad * 0.4, (h - pad * 0.6 - y) / 3)
 		local function Cell(x, cy, label, value, cw)
-			if cy + lh + vh > footY - 2 then return end
-			draw.SimpleText(label, "HNSRE_LTag", x, cy, Color(130, 130, 136), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			draw.SimpleText(F.Fit(value, "HNSRE_ZValue", cw), "HNSRE_ZValue", x, cy + lh, Color(232, 230, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(label, "HNSRE_ZLabel", x, cy, Color(196, 188, 180, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(F.Fit(value, "HNSRE_ZValue", cw), "HNSRE_ZValue", x, cy + lh * 0.95, PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
+		local cells = {
+			{ card.hnsSeeker and "Hiders found" or "Kills", tostring(s.kills or 0) },
+			{ "Weapon", (s.favName and s.favName ~= "") and s.favName or "None" },
+			{ "Damage dealt", tostring(s.dealt or 0) },
+			{ "Damage taken", tostring(s.taken or 0) },
+		}
 		for i, c in ipairs(cells) do
 			Cell(pad + ((i - 1) % 2) * colW, y + math.floor((i - 1) / 2) * rowH, c[1], c[2], colW - pad * 0.5)
 		end
-		Cell(pad, y + 2 * rowH, "FATE", Fate(s, dead), w - pad * 2)
+		Cell(pad, y + 2 * rowH, "Fate", Fate(s, dead), w - pad * 2)
 	else
-		draw.SimpleText("No record of this round", "HNSRE_ZValue", pad, y, Color(145, 145, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText("No record of this round", "HNSRE_ZValue", pad, y, SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	end
-
-	if dead then surface.SetDrawColor(7, 7, 8, 255) else surface.SetDrawColor(col.r * 0.72, col.g * 0.72, col.b * 0.72, 255) end
-	surface.DrawRect(0, footY, w, footH)
-	draw.SimpleText(dead and "DECEASED" or (card.hnsSeeker and "STILL STANDING" or "SURVIVED"), "HNSRE_LFoot", w / 2, footY + footH / 2, dead and Color(158, 158, 164) or color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	surface.SetDrawColor(col.r, col.g, col.b, 210)
-	PlateEdge(0, 0, w, h, cut)
-	local spine = dead and side.dim or side.main
-	surface.SetDrawColor(spine.r, spine.g, spine.b, 255)
-	surface.DrawRect(0, 0, math.max(3, math.floor(w * 0.01)), h)
-	Sheen(card, w, h, cut)
+	K.Sheen(w, h, ((card.hoverU or 0.5) * 1.4 - 0.2) * w, w * 0.32, 26 * math.Clamp(card.hov or 0, 0, 1))
+	draw.NoTexture()
 end
 
 -- a face at x, y (its centre): sx = squash while turning, lift = scale
 local function DrawRaw(card, x, y, w, h, rot, sx, lift, face)
-	local cut = math.floor(w * 0.11)
 	local function Push(ox, oy)
 		local m = Matrix()
 		m:Translate(Vector(x + ox, y + oy, 0))
@@ -417,20 +288,16 @@ local function DrawRaw(card, x, y, w, h, rot, sx, lift, face)
 		m:Translate(Vector(-w / 2, -h / 2, 0))
 		cam.PushModelMatrix(m, true)
 	end
-	local sl = 1 + (card.hov or 0) * 1.6
+	local hk = math.Clamp(card.hov or 0, 0, 1)
+	Push(w * 0.02 * lift * (1 + hk), h * 0.02 * lift * (1 + hk * 1.4))
+		K.Shadow(0, 0, w, h, w * (0.055 + 0.05 * hk), 200 - 50 * hk)
+	cam.PopModelMatrix()
 	draw.NoTexture()
-	for i = 3, 1, -1 do
-		Push(w * 0.01 * i * lift * sl, h * 0.014 * i * lift * sl)
-			surface.SetDrawColor(0, 0, 0, 70 / math.sqrt(sl))
-			surface.DrawPoly(Plate(0, 0, w, h, cut))
-		cam.PopModelMatrix()
-	end
 	Push(0, 0)
 		local ok, err = pcall(face, card, w, h)
 	cam.PopModelMatrix()
 	if not ok then error(err, 0) end
 end
-
 local function DrawCard(card, x, y, w, h, rot, scale, flip, now)
 	local sx = math.abs(math.cos(flip * math.pi))
 	card.dX, card.dY, card.dW, card.dH, card.dRot = x, y, w * scale, h * scale, rot
@@ -480,7 +347,6 @@ local function OpenHNS()
 	pnl.FracSkipRect = { x = W - U(36) - U(470) - U(20) - U(240), y = H - U(80), w = U(240), h = U(40) }
 	local LX0, LX1 = U(60), U(800)
 	local RX0, RX1 = U(880), U(1860)
-	local SPLIT = U(840)
 
 	-- who was who
 	local function Roster()
@@ -564,19 +430,19 @@ local function OpenHNS()
 			local _, _, s = hg.HNSBannerText(winner)
 			sub = s or ""
 		end
-		local you = res.mine == nil and "" or (res.mine and "YOUR TEAM WON" or "YOUR TEAM LOST")
+		local you = res.mine == nil and "" or (res.mine and "Your team won" or "Your team lost")
 		local parts = {}
-		if RE.duration and F.Fresh() then parts[#parts + 1] = "ROUND  " .. F.Duration(RE.duration) end
+		if RE.duration and F.Fresh() then parts[#parts + 1] = "The round lasted " .. F.Duration(RE.duration) end
 		local total = #alive + #dead
-		if total > 0 then parts[#parts + 1] = "FOUND  " .. #dead .. " / " .. total end
+		if total > 0 then parts[#parts + 1] = #dead .. " of " .. total .. " found" end
 		if RE.mvp and RE.mvp.kills and RE.mvp.kills > 0 and F.Fresh() then
-			parts[#parts + 1] = "MOST FOUND  " .. string.upper(RE.mvp.name or "") .. " (" .. RE.mvp.kills .. ")"
+			parts[#parts + 1] = (RE.mvp.name or "") .. " found the most, " .. RE.mvp.kills
 		end
-		local stats = table.concat(parts, "     /     ")
+		local stats = table.concat(parts, "      ")
 		local want = { sub or "", you, stats }
 		for i, text in ipairs(want) do
 			if not head[i] or head[i].text ~= text then
-				head[i] = { text = text, sc = Scr(text, (pnl.fromBanner and 0.1 or 0.4) + i * 0.18) }
+				head[i] = { text = text }
 			end
 		end
 	end
@@ -676,8 +542,8 @@ local function OpenHNS()
 		-- hiders, right: survivors on top, the found below
 		local LH = U(40)
 		local secs = {}
-		if #alive > 0 then secs[#secs + 1] = { list = alive, label = winner == 1 and "SURVIVED" or "STILL HIDDEN", col = Color(60, 120, 220) } end
-		secs[#secs + 1] = { list = dead, label = "DECEASED", col = Color(150, 150, 156), dead = true }
+		if #alive > 0 then secs[#secs + 1] = { list = alive, label = winner == 1 and "Survived" or "Still hidden", col = Color(60, 120, 220) } end
+		secs[#secs + 1] = { list = dead, label = "Found", col = Color(150, 147, 142), dead = true }
 		-- the first heading lines up with the seekers' one, its cards start at TOP
 		local free = areaH + LH - #secs * LH - (#secs - 1) * U(18)
 		local y = TOP - LH
@@ -706,54 +572,15 @@ local function OpenHNS()
 		local age = now - self.OpenTime
 		local a = F.Ease((age - (self.fromBanner and 0.15 or 0)) / 0.6)
 		local res2 = hg.HNSResult or res
-		local col = hg.HNSBannerText and hg.HNSBannerText(winner) or Color(200, 35, 35)
 
 		-- black (where the banner left off), then the room comes up out of it
 		surface.SetDrawColor(0, 0, 0, 255)
 		surface.DrawRect(0, 0, w, h)
 		surface.SetAlphaMultiplier(a)
-		surface.SetDrawColor(7, 7, 9, 255)
-		surface.DrawRect(0, 0, w, h)
-		surface.SetMaterial(grad)
-		surface.SetDrawColor(col.r, col.g, col.b, 34)
-		surface.DrawTexturedRect(0, 0, w, h * 0.5)
-		surface.SetMaterial(gradUp)
-		surface.SetDrawColor(0, 0, 0, 220)
-		surface.DrawTexturedRect(0, h * 0.62, w, h * 0.38)
-		draw.NoTexture()
-
-		-- the mode's name, huge and faint, drifting
-		surface.SetFont("FracRE_Watermark")
-		local word = "HIDE AND SEEK     "
-		local tw, th = surface.GetTextSize(word)
-		local sc = 1.5
-		local off = (now * U(30) / sc) % math.max(tw, 1)
-		local m = Matrix()
-		m:Translate(Vector(0, h * 0.62 - th * sc / 2, 0))
-		m:Scale(Vector(sc, sc, 1))
-		local oc = DisableClipping(true)
-		cam.PushModelMatrix(m, true)
-			local x = -off
-			while x < w / sc do
-				draw.SimpleText(word, "FracRE_Watermark", x, 0, Color(255, 255, 255, 7), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-				x = x + tw
-			end
-		cam.PopModelMatrix()
-		DisableClipping(oc)
-
-		-- frame with corner ticks, and the split between the sides
-		local fm, tick = U(22), U(26)
-		surface.SetDrawColor(255, 255, 255, 22)
-		surface.DrawOutlinedRect(fm, fm, w - fm * 2, h - fm * 2, 1)
-		surface.SetDrawColor(255, 255, 255, 120)
-		for _, c in ipairs({ { fm, fm, 1, 1 }, { w - fm, fm, -1, 1 }, { fm, h - fm, 1, -1 }, { w - fm, h - fm, -1, -1 } }) do
-			surface.DrawRect(c[3] > 0 and c[1] or c[1] - tick, c[4] > 0 and c[2] or c[2] - 1, tick, 1)
-			surface.DrawRect(c[3] > 0 and c[1] or c[1] - 1, c[4] > 0 and c[2] or c[2] - tick, 1, tick)
-		end
-		local sk = F.Ease((age - 0.4) / 0.8)
-		surface.SetDrawColor(255, 255, 255, 30)
-		surface.DrawRect(SPLIT, TOP - U(52), 1, (BOTTOM - TOP + U(68)) * sk)
-		draw.SimpleText("ROUND OVER", "FracRE_Corner", fm + U(10), h - fm - U(8), Color(150, 150, 150, 160), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		-- each side has its own light: red over the seekers, blue over the hiders
+		K.Ground(w, h, 0.5, 0.05)
+		K.Glow(w * 0.2, h * 0.5, w * 0.36, h * 0.62, 150, 26, 22, 62)
+		K.Glow(w * 0.75, h * 0.42, w * 0.42, h * 0.6, 40, 82, 160, 52)
 		surface.SetAlphaMultiplier(1)
 
 		-- the title: exactly where the banner put it
@@ -762,13 +589,13 @@ local function OpenHNS()
 			hg.HNSDrawTitle(tx, ty, ts, self.fromBanner and 1 or F.Ease(age / 0.5), winner)
 		end
 		-- the lines under it
-		local hy = { U(148), U(178), U(206) }
-		local fonts = { "HNSRE_Sub", "HNSRE_Cap", "HNSRE_Line" }
+		local hy = { U(154), U(184), U(212) }
+		local fonts = { "HNSRE_Sub", "HNSRE_Line", "HNSRE_Line" }
 		local cols = { Color(215, 215, 215), res2.mine and Color(235, 235, 235) or Color(140, 140, 140), Color(160, 160, 160) }
 		for i, e in ipairs(head) do
 			if e.text ~= "" then
 				local k = F.Ease((age - 0.2 - i * 0.18) / 0.4)
-				draw.SimpleText(ScrText(e.sc), fonts[i], w / 2, hy[i] + (1 - k) * U(8), Color(cols[i].r, cols[i].g, cols[i].b, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				draw.SimpleText(e.text, fonts[i], w / 2, hy[i] + (1 - k) * U(8), Color(cols[i].r, cols[i].g, cols[i].b, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			end
 		end
 
@@ -777,44 +604,17 @@ local function OpenHNS()
 		-- section headings
 		local lk = F.Ease((age - 0.5) / 0.5)
 		local function Heading(x0, x1, y, label, n, c, empty)
-			draw.NoTexture()
-			surface.SetDrawColor(c.r, c.g, c.b, 255 * lk)
-			surface.DrawRect(x0, y + U(9), U(3), U(16))
-			draw.SimpleText(label, "HNSRE_Section", x0 + U(14), y + U(17), Color(230, 230, 230, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			surface.SetFont("HNSRE_Section")
-			local lw = surface.GetTextSize(label)
-			if n then draw.SimpleText(tostring(n), "HNSRE_Count", x0 + U(26) + lw, y + U(17), Color(c.r, c.g, c.b, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
-			surface.SetDrawColor(255, 255, 255, 30 * lk)
-			surface.DrawRect(x0, y + U(34), (x1 - x0) * lk, 1)
+			local lw = K.Text(label, "FracK_Sub", x0, y + U(14), Color(236, 232, 224, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			if n then K.Text(tostring(n), "FracK_Sub", x0 + lw + U(14), y + U(14), Color(c.r, c.g, c.b, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
 			if empty then
-				draw.SimpleText(winner == 1 and "Nobody was found." or "Nobody.", "HNSRE_Empty", x0 + U(14), empty.y, Color(140, 140, 140, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+				draw.SimpleText(winner == 1 and "Nobody was found." or "Nobody.", "HNSRE_Empty", x0, empty.y, Color(140, 140, 140, 255 * lk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 			end
 		end
-		-- the ground each side stands on: red, blue, and ash for the deceased
-		local function Ground(x0, y0, x1, y1, c, strong)
-			local gw, gh = x1 - x0, y1 - y0
-			surface.SetDrawColor(c.r * 0.06, c.g * 0.06, c.b * 0.06, 215 * lk)
-			surface.DrawRect(x0, y0, gw, gh)
-			surface.SetMaterial(grad)
-			surface.SetDrawColor(c.r, c.g, c.b, (strong and 44 or 20) * lk)
-			surface.DrawTexturedRect(x0, y0, gw, gh * 0.75)
-			draw.NoTexture()
-			surface.SetDrawColor(c.r, c.g, c.b, (strong and 95 or 55) * lk)
-			surface.DrawOutlinedRect(x0, y0, gw, gh, 1)
-			surface.SetDrawColor(c.r, c.g, c.b, 255 * lk)
-			surface.DrawRect(x0, y0, gw * lk, U(2))
-		end
-		local gm = U(16)
-		Ground(LX0 - gm, TOP - U(52), LX1 + gm, BOTTOM + gm, Color(200, 35, 35), true)
-		for i, l in ipairs(labels) do
-			local top = i == 1 and TOP - U(52) or l.y - U(9)
-			Ground(RX0 - gm, top, RX1 + gm, i == #labels and BOTTOM + gm or l.y + l.h + U(2), l.col, not l.dead)
-		end
-		Heading(LX0, LX1, TOP - U(44), lead and (#seekers > 0 and "THE SEEKERS" or "THE SEEKER") or "THE SEEKERS", #seekers + (lead and 1 or 0), Color(200, 35, 35))
+		Heading(LX0, LX1, TOP - U(44), lead and (#seekers > 0 and "The seekers" or "The seeker") or "The seekers", #seekers + (lead and 1 or 0), Color(200, 35, 35))
 		for _, l in ipairs(labels) do Heading(RX0, RX1, l.y - U(4), l.label, l.n, l.col, l.empty) end
 		if #all == 0 then
 			local dots = string.rep(".", math.floor(now * 3) % 4)
-			draw.SimpleText("tallying" .. dots, "HNSRE_Empty", w / 2, h * 0.6, Color(140, 140, 140, 220 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			draw.SimpleText("Counting" .. dots, "HNSRE_Empty", w / 2, h * 0.6, Color(140, 140, 140, 220 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		end
 
 		-- portraits are rendered outside any card matrix, a couple per frame
@@ -876,27 +676,21 @@ local function OpenHNS()
 				DrawRaw(zc, cx, cy, cw, ch, rot, sx, lift, face)
 				if e > 0.95 then
 					local ha = math.Clamp((e - 0.95) * 20, 0, 1)
-					local label = zc.showSteam and "SHOW APPEARANCE" or "SHOW STEAM PICTURE"
-					surface.SetFont("FracRE_Hint")
+					local label = zc.showSteam and "Appearance" or "Steam picture"
+					surface.SetFont("FracK_Num")
 					local lw, lh = surface.GetTextSize(label)
-					local bw, bh = lw + U(40), lh + U(22)
+					local bw, bh = lw + U(70), lh + U(24)
 					local bx, by = math.floor(w / 2 + tw2 / 2 + U(30)), math.floor(h / 2 - bh / 2)
 					if bx + bw > w - U(20) then bx, by = math.floor(w / 2 - bw / 2), math.floor(h / 2 + th2 / 2 - bh) end
 					zoom.btn = { x = bx, y = by, w = bw, h = bh }
 					local mx2, my2 = self:CursorPos()
 					local hot = mx2 >= bx and mx2 <= bx + bw and my2 >= by and my2 <= by + bh
-					zoom.btnHov = Lerp(math.min(1, FrameTime() * 12), zoom.btnHov or 0, hot and 1 or 0)
-					local hv = zoom.btnHov
-					surface.SetDrawColor(240, 240, 240, (20 + 215 * hv) * ha)
-					surface.DrawRect(bx, by, bw, bh)
-					surface.SetDrawColor(240, 240, 240, 200 * ha)
-					surface.DrawOutlinedRect(bx, by, bw, bh, 1)
-					local tv = Lerp(hv, 235, 15)
-					draw.SimpleText(label, "FracRE_Hint", bx + bw / 2, by + bh / 2, Color(tv, tv, tv, 255 * ha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+					zoom.btnHov = K.To(zoom.btnHov or 0, hot and 1 or 0, 14)
+					K.Painted(label, "FracK_Num", bx + U(20), by + bh / 2, 0, K.Out(zoom.btnHov), ha)
 					if not zc.showSteam and not zc.full then
-						draw.SimpleText("developing...", "FracRE_Hint", bx + bw / 2, by + bh + U(8), Color(140, 140, 140, 200 * ha), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+						draw.SimpleText("Developing...", "FracRE_Hint", bx + U(20), by + bh + U(4), Color(140, 140, 140, 200 * ha), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 					end
-					draw.SimpleText("CLICK ANYWHERE ELSE TO PUT IT BACK", "FracRE_Hint", w / 2, h - U(30), Color(140, 140, 140, 255 * ha), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+					draw.SimpleText("Click anywhere else to put it back", "FracRE_Hint", w / 2, h - U(30), Color(140, 140, 140, 255 * ha), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
 				else
 					zoom.btn = nil
 				end
@@ -916,16 +710,16 @@ local function OpenHNS()
 		render.PopFilterMin()
 
 		if not zoom.card and #all > 0 then
-			draw.SimpleText("CLICK A CARD TO LOOK CLOSER", "FracRE_Hint", (LX0 + LX1) / 2, h - U(46), Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+			draw.SimpleText("Click a card to look closer", "FracRE_Hint", (LX0 + LX1) / 2, h - U(46), Color(130, 130, 130, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
 		end
 
 		-- continue
 		local left = self:ContinueLeft()
-		local text = left > 0 and ("CONTINUE IN " .. math.ceil(left) .. "..") or "CONTINUE"
+		local text = left > 0 and ("Continue in " .. math.ceil(left)) or "Continue"
 		local dk = math.max(0, 1 - (RealTime() - (self.denyAt or 0)) / 0.35)
 		local jx = math.sin(RealTime() * 70) * U(9) * dk
-		local v = left > 0 and 240 or 255
-		draw.SimpleText(text, "FracRE_Continue", w - U(36) + jx, h - U(36), Color(v, v, v, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+		self.contK = K.To(self.contK or 0, left <= 0 and IsValid(self.cont) and self.cont:IsHovered() and 1 or 0, 14)
+		K.Painted(text, "FracK_Head", w - U(64) + jx, h - U(66), 2, K.Out(self.contK), a, left > 0 and 150 or 236)
 	end
 
 	function pnl:ContinueLeft()
@@ -935,13 +729,8 @@ local function OpenHNS()
 	cont:SetSize(U(470), U(70))
 	cont:SetPos(W - U(36) - U(470), H - U(36) - U(64))
 	cont:SetText("")
-	cont.Paint = function(self, bw, bh)
-		if self:IsHovered() and pnl:ContinueLeft() <= 0 then
-			surface.SetDrawColor(240, 240, 240, 160)
-			surface.DrawRect(U(20), bh - 3, bw - U(20), 1)
-		end
-		return true
-	end
+	cont.Paint = function() return true end
+	pnl.cont = cont
 	cont.DoClick = function()
 		if pnl:ContinueLeft() > 0 and not pnl.noAutoClose then
 			pnl.denyAt = RealTime()

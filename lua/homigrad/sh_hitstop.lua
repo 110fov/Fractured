@@ -1,5 +1,14 @@
 hg = hg or {}
 
+-- A sound for a blow someone actually landed. Bodies are kept quiet
+-- (fake/sv_ragdoll_fall_sounds.lua), and that also swallowed every punch and
+-- kick thrown within reach of one: these get through.
+function hg.HitSound(snd, pos, level, pitch, volume)
+	hg.hitSoundOpen = true
+	sound.Play(snd, pos, level or 75, pitch or 100, volume or 1)
+	hg.hitSoundOpen = nil
+end
+
 local HITSTOP_NET = "hg_hitstop"
 
 -- Damage types that feel like a physical impact. Bleeding, fire, falls and
@@ -11,7 +20,8 @@ if SERVER then
     util.AddNetworkString(HITSTOP_NET)
 
     function hg.Hitstop(attacker, target, duration, position)
-        if not IsValid(attacker) or not IsValid(target) then return end
+        -- the world is a fine thing to break your knuckles on
+        if not IsValid(attacker) or not (IsValid(target) or target == game.GetWorld()) then return end
         if duration <= 0 then return end
         if attacker == target then return end
 
@@ -60,6 +70,9 @@ if SERVER then
             duration = math.Clamp(0.015 + damage * 0.0006, 0.025, 0.045)
         end
 
+        -- bare fists do little damage but have to feel like they land
+        if IsValid(inflictor) and inflictor.HitstopMul then duration = math.min(duration * inflictor.HitstopMul, 0.17) end
+
         -- Finishing blow: hold the freeze a little longer.
         if (ent:IsPlayer() or ent:IsNPC()) and ent:Health() <= 0 then
             duration = duration + 0.04
@@ -71,17 +84,48 @@ else
     hg.HitstopEntities = hg.HitstopEntities or {}
     hg.HitstopWeapons = hg.HitstopWeapons or {}
 
+    -- The clock a weapon's animation runs on. An impact nearly stops it, then it
+    -- runs a bit faster until it has caught up: a bite and a follow-through, not
+    -- a freeze that snaps forward.
+    local CREEP, CATCH_UP = 0.08, 1.3
+
     function hg.HitstopVisualTime(wep)
-        if not IsValid(wep) or (wep.hgHitstopUntil or 0) <= RealTime() then
-            return CurTime()
+        if not IsValid(wep) then return CurTime() end
+        local off = wep.hgHitstopOffset
+        if not off then return CurTime() end
+
+        local frame = FrameNumber()
+        if wep.hgHitstopFrame ~= frame then
+            wep.hgHitstopFrame = frame
+            local now = RealTime()
+            local dt = math.Clamp(now - (wep.hgHitstopLastTime or now), 0, 0.1)
+            wep.hgHitstopLastTime = now
+
+            if (wep.hgHitstopUntil or 0) > now then
+                off = off + dt * (1 - CREEP)
+            else
+                off = off - dt * CATCH_UP
+            end
+            if off <= 0 then
+                wep.hgHitstopOffset = nil
+                return CurTime()
+            end
+            wep.hgHitstopOffset = off
         end
 
-        local now = RealTime()
-        wep.hgHitstopOffset = (wep.hgHitstopOffset or 0) + now - (wep.hgHitstopLastTime or now)
-        wep.hgHitstopLastTime = now
-
-        return CurTime() - wep.hgHitstopOffset
+        return CurTime() - off
     end
+
+    -- walking and swinging bodies: the game sets their playback rate every
+    -- frame, so the hold has to happen here or it does nothing
+    local RECOVER = 0.16
+    hook.Add("UpdateAnimation", "HG.Hitstop", function(ply)
+        local till = ply.hgHitstopUntil
+        if till and till > RealTime() then
+            ply:SetPlaybackRate(0.05)
+            return true
+        end
+    end)
 
     net.Receive(HITSTOP_NET, function()
         local attacker = net.ReadEntity()
@@ -105,6 +149,12 @@ else
             freeze(attacker:GetNWEntity("FakeRagdoll"))
         end
 
+        -- a kick is posed by hand on its own clock (cl_kick_pose.lua)
+        if IsValid(attacker) and attacker:IsPlayer() and attacker:GetNWFloat("InLegKick", 0) > CurTime() then
+            attacker.hgHitstopOffset = attacker.hgHitstopOffset or 0
+            attacker.hgHitstopLastTime = RealTime()
+        end
+
         freeze(target)
 
         if IsValid(target) and target:IsPlayer() then
@@ -114,9 +164,15 @@ else
         local wep = IsValid(weapon) and weapon or (IsValid(attacker) and attacker:GetActiveWeapon()) or nil
         if IsValid(wep) then
             wep.hgHitstopUntil = math.max(wep.hgHitstopUntil or 0, untilTime)
-            wep.hgHitstopOffset = 0
+            wep.hgHitstopOffset = wep.hgHitstopOffset or 0
             wep.hgHitstopLastTime = RealTime()
             hg.HitstopWeapons[wep] = true
+
+            -- bare fists jolt back off what they hit (cl_fist_pose.lua)
+            if wep.PowerWind then
+                wep.hgFistStop = CurTime()
+                wep.hgFistStopPow = math.Clamp((untilTime - RealTime()) / 0.09, 0.6, 1.5)
+            end
 
             -- The gun on screen is a separate world model, not the weapon entity.
             freeze(wep.worldModel)
@@ -130,11 +186,17 @@ else
         for ent in pairs(hg.HitstopEntities) do
             if not IsValid(ent) then
                 hg.HitstopEntities[ent] = nil
-            elseif (ent.hgHitstopUntil or 0) <= now then
-                ent:SetPlaybackRate(ent.hgHitstopPlaybackRate or 1)
-                ent.hgHitstopPlaybackRate = nil
-                ent.hgHitstopUntil = nil
-                hg.HitstopEntities[ent] = nil
+            else
+                -- picks up speed again instead of jumping back to it
+                local since = now - (ent.hgHitstopUntil or 0)
+                if since >= RECOVER then
+                    ent:SetPlaybackRate(ent.hgHitstopPlaybackRate or 1)
+                    ent.hgHitstopPlaybackRate = nil
+                    ent.hgHitstopUntil = nil
+                    hg.HitstopEntities[ent] = nil
+                elseif since >= 0 and not ent:IsPlayer() then
+                    ent:SetPlaybackRate((ent.hgHitstopPlaybackRate or 1) * (0.3 + 0.7 * since / RECOVER))
+                end
             end
         end
 
@@ -142,10 +204,14 @@ else
             if not IsValid(wep) then
                 hg.HitstopWeapons[wep] = nil
             elseif (wep.hgHitstopUntil or 0) <= now then
-                wep.hgHitstopUntil = nil
-                wep.hgHitstopOffset = nil
-                wep.hgHitstopLastTime = nil
-                hg.HitstopWeapons[wep] = nil
+                -- the offset itself runs out in HitstopVisualTime; nobody
+                -- drawing the weapon for a while: forget it
+                if not wep.hgHitstopOffset or now - (wep.hgHitstopLastTime or 0) > 0.5 then
+                    wep.hgHitstopUntil = nil
+                    wep.hgHitstopOffset = nil
+                    wep.hgHitstopLastTime = nil
+                    hg.HitstopWeapons[wep] = nil
+                end
             end
         end
     end)

@@ -422,7 +422,8 @@ hook.Add("Player Think", "homigrad-dropholstered", function(ply)
 	for i = 1, #weps do
 		wep = weps[i]
 		
-		if wep.NoHolster and activewep ~= wep and wep.picked then 
+		-- just picked up: the hand is still bringing it in (sv_item_hands.lua)
+		if wep.NoHolster and activewep ~= wep and wep.picked and (wep.fracComing or 0) < CurTime() then 
 			ply:DropWeapon(wep)
 		end
 	end
@@ -512,8 +513,49 @@ end)
 
 --//
 
+-- fractured: the physics bone of the body part nearest to a hit. A trace gives no
+-- useful PhysicsBone for a standing player (it says 0 or a leg whatever was hit).
+-- hitgroup is optional; a head hit is always the head. Returns nil on odd models.
+local HIT_PARTS = {
+	{"Head1", nil, 5}, {"Spine2", "Neck1", 7}, {"Pelvis", "Spine2", 7},
+	{"L_UpperArm", "L_Forearm", 3}, {"R_UpperArm", "R_Forearm", 3},
+	{"L_Forearm", "L_Hand", 2.5}, {"R_Forearm", "R_Hand", 2.5},
+	{"L_Hand", nil, 3}, {"R_Hand", nil, 3},
+	{"L_Thigh", "L_Calf", 4.5}, {"R_Thigh", "R_Calf", 4.5},
+	{"L_Calf", "L_Foot", 3.5}, {"R_Calf", "R_Foot", 3.5},
+	{"L_Foot", nil, 3.5}, {"R_Foot", nil, 3.5},
+}
+
+function hg.HitPhysBone(ent, pos, hitgroup)
+	if not IsValid(ent) or not isvector(pos) or not (ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC()) then return end
+
+	local best, bestDist
+	for i = 1, #HIT_PARTS do
+		local part = HIT_PARTS[i]
+		local a = ent:LookupBone("ValveBiped.Bip01_" .. part[1])
+		local from, ang
+		if a then from, ang = ent:GetBonePosition(a) end
+		if from then
+			if i == 1 then
+				if hitgroup == HITGROUP_HEAD then best = a break end
+				from = from + ang:Forward() * 4 -- the bone sits in the neck, the head is above it
+			end
+
+			local b = part[2] and ent:LookupBone("ValveBiped.Bip01_" .. part[2])
+			local to = b and ent:GetBonePosition(b)
+			local dist = to and util.DistanceToLine(from, to, pos) or from:Distance(pos)
+			dist = dist - part[3]
+			if not bestDist or dist < bestDist then best, bestDist = a, dist end
+		end
+	end
+
+	local phys = best and ent:TranslateBoneToPhysBone(best)
+	if phys and phys >= 0 then return phys end
+end
+
 function hg.StunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end -- the neck cut drops the body on its own timing
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
 
 	ply.organism.stun = CurTime() + (time or 1)
@@ -521,6 +563,7 @@ end
 
 function hg.LightStunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply,nil,true) end
 
 	ply.organism.lightstun = CurTime() + (time or 1)
@@ -534,7 +577,7 @@ end
 local entMeta = FindMetaTable("Entity")
 function EmitSound( soundName, position, entity, channel, volume, soundLevel, soundFlags, pitch, dsp, filter )
 	soundName = soundName or ""
-	position = position or vectorZero
+	position = position or vector_origin
 	entity = entity or 0
 	volume = volume or 1
 	soundLevel = soundLevel or 75
@@ -549,7 +592,7 @@ end
 oldEntEmitSound = oldEntEmitSound or entMeta.EmitSound
 function entMeta.EmitSound(self,soundName,soundLevel,pitch,volume,channel,soundFlags,dsp,filter)
 	soundName = soundName or ""
-	position = position or vectorZero
+	position = position or vector_origin
 	entity = entity or 0
 	volume = volume or 1
 	soundLevel = soundLevel or 75
@@ -633,14 +676,10 @@ concommand.Add("hg_dropflashlight",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:SetNetVar("enabled",ply:GetNetVar("flashlight",false))
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 150 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent)
 	ply:SetNetVar("flashlight",false)
 	inv["Weapons"]["hg_flashlight"] = nil
 	ply:SetNetVar("Inventory",inv)
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 	--hook.Run("PlayerSwitchFlashlight",ply,false)
 end)
 
@@ -653,10 +692,7 @@ concommand.Add("hg_dropsling",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent, true)
 	inv["Weapons"]["hg_sling"] = nil
 	ply:SetNetVar("Inventory",inv)
 
@@ -666,7 +702,6 @@ concommand.Add("hg_dropsling",function(ply)
 			ply:DropWeapon(wep)
 		end
 	end
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_2HAND)
 end)
 
 concommand.Add("hg_dropkastet",function(ply)
@@ -678,13 +713,9 @@ concommand.Add("hg_dropkastet",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent)
 	inv["Weapons"]["hg_brassknuckles"] = nil
 	ply:SetNetVar("Inventory",inv)
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 end)
 
 hook.Add("SetupMove", "SV_SYNC", function(ply)

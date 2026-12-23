@@ -1651,7 +1651,7 @@ if CLIENT then
 	BandFonts()
 	hook.Add("OnScreenSizeChanged", "FracBandage_Fonts", BandFonts)
 
-	local gradMat = Material("vgui/gradient-d")
+	local gradMat = hg.GradMat("vgui/gradient-d")
 
 	-- a ring segment between radii r1 < r2, angles in degrees (clockwise on screen)
 	local function Ring(cx, cy, r1, r2, a0, a1, segStep)

@@ -84,38 +84,10 @@ if SERVER then
 	util.AddNetworkString("drums_debug")
 	util.AddNetworkString("gas particle")
 	util.AddNetworkString("gasoline_path")
-    util.AddNetworkString("hg_chainsaw_refill")
 	
 	local time = CurTime()
 	local CurTime = CurTime
     
-    net.Receive("hg_chainsaw_refill", function(len, ply)
-        local ent = net.ReadEntity()
-        if not IsValid(ent) or ply:GetPos():DistToSqr(ent:GetPos()) > 150*150 then return end
-        
-        local wep = ply:GetActiveWeapon()
-        if not IsValid(wep) or wep:GetClass() ~= "weapon_hg_chainsaw" then return end
-        
-        -- Check if drum has gas
-        local drumData = hg.drums[ent:EntIndex()]
-        if not drumData then 
-             return 
-        end
-        
-        if drumData.Volume <= 0 then
-            ply:ChatPrint("This drum is empty!")
-            return
-        end
-        
-        -- Refill
-        wep:SetNWInt("Gasoline", 100)
-        wep:EmitSound("ambient/water/water_spray1.wav")
-        ply:ChatPrint("Chainsaw refilled!")
-        
-        -- Consume gas from drum
-        drumData.Volume = math.max(0, drumData.Volume - 10)
-    end)
-
 	hook.Add("Think", "drum_think", function()
 		if time > CurTime() then return end
 		time = time + 0.1
@@ -283,32 +255,6 @@ if SERVER then
 		end
 	end)
 else
-    hook.Add("radialOptions", "RefillChainsawOption", function()
-        local ply = LocalPlayer()
-        local wep = ply:GetActiveWeapon()
-        if not IsValid(wep) or wep:GetClass() ~= "weapon_hg_chainsaw" then return end
-        
-        local tr = util.TraceLine({
-            start = ply:EyePos(),
-            endpos = ply:EyePos() + ply:EyeAngles():Forward() * 100,
-            filter = ply
-        })
-        
-        local ent = tr.Entity
-        if not IsValid(ent) then return end
-        
-        if hg.gas_models and hg.gas_models[ent:GetModel()] then
-            hg.radialOptions[#hg.radialOptions + 1] = {
-                function()
-                    net.Start("hg_chainsaw_refill")
-                    net.WriteEntity(ent)
-                    net.SendToServer()
-                end,
-                "Refill Chainsaw"
-            }
-        end
-    end)
-
 	net.Receive("drums_debug", function()
 		hg.drums = net.ReadTable()
 	end)

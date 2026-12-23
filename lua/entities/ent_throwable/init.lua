@@ -558,6 +558,7 @@ function ENT:PhysicsCollide(data, phys)
 		local lpos, lang = WorldToLocal(tr.HitPos, ang, mat:GetTranslation(), mat:GetAngles())
 
 		local org = hitent.organism
+		local isGlass = self.wep == "weapon_hg_glassshard" or self.wep == "weapon_hg_glassshard_taped"
 		org.LodgedEntities = org.LodgedEntities or {}
 		org.LodgedEntities[#org.LodgedEntities + 1] = {
 			PhysBoneID = tr.PhysicsBone,
@@ -566,6 +567,9 @@ function ENT:PhysicsCollide(data, phys)
 			OffsetAng = lang,
 			model = self:GetModel(),
 			takeent = self.wep,
+			-- glass shards are drawn smaller and have their own removal
+			GlassShard = isGlass or nil,
+			scale = isGlass and self.modelscale or nil,
 		}
 
 		net.Start("organism_send")

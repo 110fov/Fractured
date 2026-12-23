@@ -13,24 +13,6 @@
 local INTRO_END = 8.5 -- seconds after the round starts
 local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true, hideandseek = true } -- these have their own intro
 
-local function U(n) return math.floor(n * ScrH() / 1080) end
-local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
-
-local function Fonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight, italic)
-		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-	end
-	mk("FracRI_Kicker", 20, 400)
-	mk("FracRI_Mode", 40, 400, true)
-	mk("FracRI_YouAre", 24, 400, true)
-	mk("FracRI_Role", 72, 500)
-	mk("FracRI_Body", 26, 400)
-	mk("FracRI_Small", 21, 400)
-end
-Fonts()
-hook.Add("OnScreenSizeChanged", "FracRoundIntro_Fonts", Fonts)
-
 local function ModeKey()
 	return zb and (zb.CROUND_MAIN or zb.CROUND) or nil
 end
@@ -171,27 +153,14 @@ Wrap()
 timer.Create("FracRoundIntro_Wrap", 1, 0, Wrap)
 
 ---------------------------------------------------------------------------
--- drawing
+-- drawing (the look itself: hg.Kit.Intro in autorun/aa_frac_uikit.lua)
 ---------------------------------------------------------------------------
-local function Soft(c, a)
-	local g = (c.r + c.g + c.b) / 3
-	return Color(math.min(255, Lerp(0.35, c.r, g) + 30), math.min(255, Lerp(0.35, c.g, g) + 30), math.min(255, Lerp(0.35, c.b, g) + 30), a)
-end
-
-local function Calm(text, font, x, y, col, at, t)
-	local k = EaseOut((t - at) / 0.9)
-	if k <= 0 then return end
-	local a = (col.a or 255) * k
-	draw.SimpleText(text, font, x + 1, y + 1 + (1 - k) * 10, Color(0, 0, 0, a * 0.6), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(text, font, x, y + (1 - k) * 10, Color(col.r, col.g, col.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-end
-
 local function ModeTitle()
 	if last.title then return last.title end
 	local mode = zb.modes and zb.modes[ModeKey() or ""]
 	local name = istable(mode) and mode.PrintName
 	if name and name ~= "" then return name end
-	return string.upper(ModeKey() or "")
+	return ModeKey() or ""
 end
 
 local lastRound
@@ -205,27 +174,7 @@ hook.Add("PostDrawHUD", "FracRoundIntro", function()
 		last = { lines = {} }
 		staleRole = IsValid(LocalPlayer()) and LocalPlayer().role or nil
 	end
-	local sw, sh = ScrW(), ScrH()
 	local lply = LocalPlayer()
-
-	-- black until the end, then lift
-	local fa = math.Clamp((INTRO_END - t) / 1.4, 0, 1)
-
-	cam.Start2D()
-	-- start clean: a mode's HUD can leave a transform or scissor behind
-	render.SetScissorRect(0, 0, 0, 0, false)
-	cam.PushModelMatrix(Matrix(), false)
-	local oldClip = DisableClipping(true)
-	surface.SetAlphaMultiplier(1)
-	surface.SetDrawColor(0, 0, 0, 255 * math.Clamp((INTRO_END - 0.4 - t) / 1.2, 0, 1))
-	surface.DrawRect(-1, -1, sw + 2, sh + 2)
-
-	local white = Color(235, 235, 235, 255 * fa)
-	local grey = Color(150, 150, 150, 255 * fa)
-
-	Calm("FRACTURED", "FracRI_Kicker", sw * 0.5, sh * 0.1, grey, 0.1, t)
-	local title = ModeTitle()
-	if title ~= "" then Calm(title, "FracRI_Mode", sw * 0.5, sh * 0.1 + U(40), white, 0.35, t) end
 
 	local role = last.role
 	-- modes that hand out roles as a table (co-op, insurgency, ...)
@@ -237,33 +186,24 @@ hook.Add("PostDrawHUD", "FracRoundIntro", function()
 		local tn = team.GetName(lply:Team())
 		if tn and tn ~= "" and tn ~= "Unassigned" and tn ~= "Joining/Connecting" and tn ~= "Spectator" then role, last.roleCol = tn, team.GetColor(lply:Team()) end
 	end
-	local y = sh * 0.5
-	if role then
-		Calm("you are", "FracRI_YouAre", sw * 0.5, y - U(46), grey, 0.8, t)
-		Calm(role, "FracRI_Role", sw * 0.5, y, Soft(last.roleCol or white, 255 * fa), 1.0, t)
-		y = y + U(56)
-	end
-	local at = 1.4
-	for _, ln in ipairs(last.lines) do
-		Calm(ln.text, "FracRI_Small", sw * 0.5, y, Color(190, 190, 190, 255 * fa), at, t)
-		y = y + U(30)
-		at = at + 0.15
-	end
+	local title = ModeTitle()
 
-	if last.objective then
-		local lk = EaseOut((t - 2.0) / 1.2)
-		if lk > 0 then
-			surface.SetDrawColor(255, 255, 255, 50 * fa)
-			local lw = sw * 0.18 * lk
-			surface.DrawRect(sw * 0.5 - lw, sh * 0.9 - U(26), lw * 2, 1)
-		end
-		Calm(last.objective, "FracRI_Body", sw * 0.5, sh * 0.9, Color(210, 210, 210, 255 * fa), 2.2, t)
-	end
-	DisableClipping(oldClip)
+	cam.Start2D()
+	-- start clean: a mode's HUD can leave a transform or scissor behind
+	render.SetScissorRect(0, 0, 0, 0, false)
+	cam.PushModelMatrix(Matrix(), false)
+	surface.SetAlphaMultiplier(1)
+	hg.Kit.Intro(t, {
+		len = INTRO_END,
+		title = title ~= "" and title or nil,
+		role = role,
+		col = last.roleCol,
+		lines = last.lines,
+		goal = last.objective,
+	})
 	cam.PopModelMatrix()
 	cam.End2D()
 end)
-
 concommand.Add("frac_intro_test", function()
 	hg.FracIntroForce = CurTime()
 end, nil, "Replay the round-start intro for the current mode")

@@ -17,7 +17,6 @@ MODE.DefaultWeaponPool = {
     "weapon_batmetal",
     "weapon_hg_axe",
     "weapon_hg_bayonet",
-    "weapon_hg_chainsaw",
     "weapon_hg_cleaver",
     "weapon_hg_crowbar",
     "weapon_hg_fireaxe",

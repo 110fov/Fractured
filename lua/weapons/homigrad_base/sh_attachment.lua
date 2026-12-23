@@ -26,7 +26,7 @@ function SWEP:ClearAttachments()
 		end
 	end
 
-	if SERVER then timer.Simple(0.2, function() self:SetNetVar("attachments",self.attachments) end) end
+	if SERVER then timer.Simple(0.2, function() if IsValid(self) then self:SetNetVar("attachments",self.attachments) end end) end
 	self:CallOnRemove("removeAtt", function()
 		self.attachments = nil
 		if self.modelAtt then
@@ -807,24 +807,17 @@ if CLIENT then
 		end
 		mk("FracEq_Title", 44, 500)
 		mk("FracEq_Sub", 20, 400, true)
-		mk("FracEq_Head", 15, 600)
+		mk("FracEq_Head", 18, 400)
 		mk("FracEq_Item", 23, 400)
-		mk("FracEq_Small", 14, 600)
-		mk("FracEq_Slot", 13, 700)
+		mk("FracEq_Small", 17, 400)
+		mk("FracEq_Slot", 16, 400)
 	end
 	EqFonts()
 	hook.Add("OnScreenSizeChanged", "FracEq_Fonts", EqFonts)
 	local function U(n) return math.floor(n * ScrH() / 1080) end
 	local function EOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
 
-	-- appearance-menu style helpers (sheen, light pool, slot layout)
-	local gradDown = Material("gui/gradient_down")
-	local function Sheen(w, h, a)
-		surface.SetMaterial(gradDown)
-		surface.SetDrawColor(255, 255, 255, a)
-		surface.DrawTexturedRect(0, 0, w, h * 0.6)
-		draw.NoTexture()
-	end
+	-- a pool of light under the weapon
 	local ellipseCache = {}
 	local function Ellipse(cx, cy, rx, ry)
 		local key = math.floor(rx) .. "_" .. math.floor(ry)
@@ -844,7 +837,7 @@ if CLIENT then
 	end
 
 	local SLOT_ORDER = { "sight", "mount", "barrel", "grip", "underbarrel", "magwell" }
-	local SLOT_NAME = { sight = "SIGHT", mount = "MOUNT", barrel = "MUZZLE", grip = "GRIP", underbarrel = "UNDERBARREL", magwell = "MAGAZINE" }
+	local SLOT_NAME = { sight = "Sight", mount = "Mount", barrel = "Muzzle", grip = "Grip", underbarrel = "Underbarrel", magwell = "Magazine" }
 	-- where each slot sits along the gun (t: 0 back .. 1 front) and up/down (-1..1)
 	local SLOT_ANCHOR = { sight = { 0.45, 1 }, mount = { 0.68, 0.85 }, barrel = { 1, 0.3 }, grip = { 0.52, -0.95 }, underbarrel = { 0.74, -0.6 }, magwell = { 0.4, -0.85 } }
 	-- box positions on the stage (fractions), for a gun whose muzzle points right
@@ -884,38 +877,13 @@ if CLIENT then
 		frame.Paint = function(self, w, h)
 			local k = EOut((RealTime() - self.born) / 0.25)
 			self:SetAlpha(255 * k)
-			-- blur what's behind, then dark glass
-			local x, y = self:LocalToScreen(0, 0)
-			surface.SetMaterial(blurMat)
-			surface.SetDrawColor(255, 255, 255, 255)
-			for i = 1, 3 do
-				blurMat:SetFloat("$blur", i * 2)
-				blurMat:Recompute()
-				render.UpdateScreenEffectTexture()
-				surface.DrawTexturedRect(-x, -y, ScrW(), ScrH())
-			end
-			surface.SetDrawColor(8, 8, 9, 225)
-			surface.DrawRect(0, 0, w, h)
-			surface.SetDrawColor(255, 255, 255, 30)
-			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			-- corner ticks
-			local tk = U(14)
-			surface.SetDrawColor(255, 255, 255, 140)
-			surface.DrawRect(0, 0, tk, 1) surface.DrawRect(0, 0, 1, tk)
-			surface.DrawRect(w - tk, h - 1, tk, 1) surface.DrawRect(w - 1, h - tk, 1, tk)
+			local K = hg.Kit
+			K.Plate(0, 0, w, h, 255, 6)
+			K.Glow(w * 0.3, h * 0.5, w * 0.34, h * 0.42, 255, 236, 200, 22)
 			-- header
-			draw.SimpleText("EQUIPMENT", "FracEq_Title", pad, pad, Color(240, 240, 240), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			draw.SimpleText(string.upper(tostring(wepName)), "FracEq_Sub", pad + 2, pad + U(50), Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			surface.SetDrawColor(255, 255, 255, 40)
-			surface.DrawRect(pad, pad + U(84), w - pad * 2, 1)
-			-- divider between stage and list
-			local lx = w - pad - LIST_W - U(16)
-			surface.SetDrawColor(255, 255, 255, 18)
-			surface.DrawRect(lx, pad + U(96), 1, h - pad * 2 - U(96) - U(34))
-			-- footer
-			surface.SetDrawColor(255, 255, 255, 40)
-			surface.DrawRect(pad, h - pad - U(26), w - pad * 2, 1)
-			draw.SimpleText("CLICK  FIT        RIGHT CLICK  TAKE OFF        CLICK A SLOT  FILTER", "FracEq_Small", pad, h - pad, Color(130, 130, 130), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+			draw.SimpleText(K.Say("attachments", "Attachments", 0.05, 0.5), "FracK_Head", pad, pad, Color(238, 232, 220), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(tostring(wepName), "FracK_Text", pad + 2, pad + U(54), Color(160, 154, 144), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText("Click to fit, right click to take off, click a slot to filter", "FracEq_Small", pad, h - pad, Color(150, 144, 134), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		end
 
 		local close = vgui.Create("DButton", frame)
@@ -1008,16 +976,20 @@ if CLIENT then
 
 		function mdl:PostDrawModel(ent)
 			if not geo then return end
-			-- project the slot points; calibrate against the look-at point so
-			-- this works whether ToScreen is viewport- or screen-relative
+			-- where the slot points are in the picture, worked out from the camera
+			-- (ToScreen gives screen numbers here, not the panel's)
 			local w, h = self:GetSize()
-			local c = vector_origin:ToScreen()
+			local cp = self:GetCamPos()
+			local cam = self.aLookAngle or (self:GetLookAt() - cp):Angle()
+			local fw, rt, up = cam:Forward(), cam:Right(), cam:Up()
+			local lens = w / 2 / math.tan(math.rad(self:GetFOV() / 2))
 			for slot, an in pairs(SLOT_ANCHOR) do
 				local lp = geo.center + geo.L * ((an[1] - 0.5) * 2 * geo.half) + Vector(0, 0, an[2] * geo.halfZ)
-				local p = ent:LocalToWorld(lp):ToScreen()
+				local d = ent:LocalToWorld(lp) - cp
+				local deep = math.max(d:Dot(fw), 1)
 				local a = anchors[slot] or {}
-				a.x = math.Clamp(p.x - c.x + w / 2, 0, w)
-				a.y = math.Clamp(p.y - c.y + h / 2, 0, h)
+				a.x = math.Clamp(w / 2 + d:Dot(rt) / deep * lens, 0, w)
+				a.y = math.Clamp(h / 2 - d:Dot(up) / deep * lens, 0, h)
 				anchors[slot] = a
 			end
 			if anchors.barrel then frontRight = anchors.barrel.x >= w / 2 end
@@ -1067,11 +1039,9 @@ if CLIENT then
 					local hot = box.hov or 0
 					local sel = frame.filter == box.slot
 					local al = 50 + 120 * math.max(hot, sel and 1 or 0)
-					surface.SetDrawColor(235, 235, 235, al)
-					surface.DrawLine(sx, sy, an.x, an.y)
-					surface.DrawRect(sx - 1, sy - 1, 3, 3)
-					local r = U(4) + math.sin(RealTime() * 2.4 + box.phase) * U(1.2)
-					surface.DrawOutlinedRect(an.x - r, an.y - r, r * 2, r * 2, 1)
+					local K = hg.Kit
+					K.Line(sx, sy, an.x, an.y, math.max(1.2, U(1.6)), 232, 226, 214, al)
+					K.Disc(an.x, an.y, U(3) + math.sin(RealTime() * 2.4 + box.phase) * U(0.8), 236, 230, 218, al + 60)
 				end
 			end
 		end
@@ -1097,19 +1067,12 @@ if CLIENT then
 					self.hov = Lerp(FrameTime() * 12, self.hov, self:IsHovered() and 1 or 0)
 					local sel = frame.filter == self.slot
 					local open = math.max(self.hov, sel and 1 or 0)
-					surface.SetDrawColor(8, 8, 9, 215 * a)
-					surface.DrawRect(0, 0, w, h)
-					Sheen(w, h, (6 + 8 * open) * a)
-					surface.SetDrawColor(255, 255, 255, (18 + 22 * open) * a)
-					surface.DrawOutlinedRect(0, 0, w, h, 1)
-					-- side accent grows when hovered / selected
-					local ah = Lerp(open, h * 0.42, h)
-					surface.SetDrawColor(235, 235, 235, 200 * a)
-					surface.DrawRect(0, (h - ah) / 2, 2, ah)
+					local g = 34 + 26 * open
+					hg.Kit.Paper(0, 0, w, h, g, g * 0.97, g * 0.93, 255 * a, self.phase * 10, 1)
 					local s = self.st
-					draw.SimpleText(SLOT_NAME[s.slot] or string.upper(s.slot), "FracEq_Slot", U(12), U(9), Color(120, 120, 120, 255 * a))
+					draw.SimpleText(SLOT_NAME[s.slot] or string.NiceName(s.slot), "FracEq_Slot", U(12), U(9), Color(120, 120, 120, 255 * a))
 					if s.pockets > 0 then
-						draw.SimpleText(s.pockets .. " IN POCKETS", "FracEq_Slot", w - U(10), U(9), Color(150, 150, 150, 255 * a), TEXT_ALIGN_RIGHT)
+						draw.SimpleText(s.pockets .. " in pockets", "FracEq_Slot", w - U(10), U(9), Color(150, 150, 150, 255 * a), TEXT_ALIGN_RIGHT)
 					end
 					local name = s.fitted and (hg.attachmentslaunguage[s.fitted] or s.fitted) or "empty"
 					draw.SimpleText(name, "FracEq_Item", U(12), h - U(8), s.fitted and Color(240, 240, 240, 255 * a) or Color(95, 95, 95, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
@@ -1149,19 +1112,10 @@ if CLIENT then
 				local a = EOut((RealTime() - self.born) / 0.25)
 				self.hov = Lerp(FrameTime() * 14, self.hov, self:IsHovered() and 1 or 0)
 				local hv = self.hov
-				if hv > 0.01 then
-					surface.SetDrawColor(255, 255, 255, 14 * hv)
-					surface.DrawRect(0, 0, w, h)
-				end
-				if on then
-					surface.SetDrawColor(240, 240, 240, 220 * a)
-					surface.DrawRect(0, U(10), 2, h - U(20))
-				end
+				if hv > 0.01 then hg.Kit.Stroke(-U(4), U(2), w - U(80), h - U(4), hg.Kit.Out(hv), 82, 77, 71, 200 * a) end
 				local tx = U(14) + U(42) + U(14)
 				draw.SimpleText(name, "FracEq_Item", tx + hv * U(4), h / 2 - U(2), Color(on and 245 or 200, on and 245 or 200, on and 245 or 200, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-				draw.SimpleText(on and "FITTED" or "IN YOUR POCKETS", "FracEq_Small", tx + hv * U(4), h / 2 + U(3), Color(110, 110, 110, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-				surface.SetDrawColor(255, 255, 255, 12)
-				surface.DrawRect(0, h - 1, w, 1)
+				draw.SimpleText(on and "Fitted" or "In your pockets", "FracEq_Small", tx + hv * U(4), h / 2 + U(3), Color(140 + 60 * hv, 134 + 60 * hv, 125 + 60 * hv, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 			end
 
 			local img = vgui.Create("DImage", row)
@@ -1177,10 +1131,8 @@ if CLIENT then
 			dropB:DockMargin(0, U(14), U(6), U(14))
 			dropB.Paint = function(self, w, h)
 				local hv = self:IsHovered()
-				surface.SetDrawColor(255, 255, 255, hv and 200 or 45)
-				surface.DrawOutlinedRect(0, 0, w, h, 1)
-				if hv then surface.SetDrawColor(255, 255, 255, 230) surface.DrawRect(0, 0, w, h) end
-				draw.SimpleText("DROP", "FracEq_Small", w / 2, h / 2, hv and Color(10, 10, 10) or Color(170, 170, 170), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				self.k = hg.Kit.To(self.k or 0, hv and 1 or 0, 14)
+				hg.Kit.Painted("Drop", "FracEq_Small", w / 2, h / 2, 1, hg.Kit.Out(self.k), 1, 160)
 			end
 			dropB.DoClick = function()
 				surface.PlaySound("buttons/lightswitch2.wav")
@@ -1230,8 +1182,8 @@ if CLIENT then
 				hdr:Dock(TOP)
 				hdr.Paint = function(self, w, h)
 					local hv = self:IsHovered()
-					draw.SimpleText("SHOWING  " .. (SLOT_NAME[filter] or string.upper(filter)), "FracEq_Head", 0, h / 2, Color(220, 220, 220), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-					draw.SimpleText("SHOW ALL", "FracEq_Small", w - U(4), h / 2, hv and Color(240, 240, 240) or Color(120, 120, 120), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					draw.SimpleText("Showing: " .. (SLOT_NAME[filter] or string.NiceName(filter)), "FracEq_Head", 0, h / 2, Color(220, 220, 220), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					draw.SimpleText("Show all", "FracEq_Small", w - U(4), h / 2, hv and Color(240, 240, 240) or Color(120, 120, 120), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 					surface.SetDrawColor(255, 255, 255, 30)
 					surface.DrawRect(0, h - 1, w, 1)
 				end
@@ -1259,11 +1211,11 @@ if CLIENT then
 			end
 			local n = 0
 			if #fitted > 0 then
-				Section("ON THE WEAPON")
+				Section("On the weapon")
 				for _, v in ipairs(fitted) do n = n + 1 Row(v, n) end
 			end
 			if #loose > 0 then
-				Section("IN YOUR POCKETS")
+				Section("In your pockets")
 				for _, v in ipairs(loose) do n = n + 1 Row(v, n) end
 			end
 		end

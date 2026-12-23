@@ -1,56 +1,33 @@
--- Fractured appearance editor. The character stands in the middle; boxes on
--- both sides point at the part of the body they change. Name under the model,
--- presets in the top right, Apply bottom right.
+-- Fractured appearance editor. On the left everything you can change, next to it
+-- every choice there is for it as a photograph of you wearing it; you stand in the
+-- lamp light beside that, and the looks you saved are pinned up on the right.
+-- Pointing at a photograph tries it on, clicking keeps it.
 --
 -- Built into an hg.FracScreen by hg.OpenAppearanceMenu (cl_frac_screens.lua).
 
 hg.Appearance = hg.Appearance or {}
 local AP = hg.Appearance
+local K = hg.Kit
 
 local function U(n) return math.floor(n * ScrH() / 1080) end
+local Ease = K.Out
+local PALE, SOFT = Color(232, 229, 221), Color(160, 156, 149)
+local INK, RED = Color(26, 23, 21), Color(150, 30, 26)
 
-local function Fonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight, italic)
-		surface.CreateFont(name, { font = face, size = math.max(12, U(size)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-	end
-	mk("FracAp_Label", 15, 400)
-	mk("FracAp_Value", 24, 400)
-	mk("FracAp_Name", 66, 500, true)
-	mk("FracAp_Small", 18, 400)
-	mk("FracAp_Btn", 22, 400)
-	mk("FracAp_Head", 30, 500)
-end
-Fonts()
-hook.Add("OnScreenSizeChanged", "FracAppearance_Fonts", Fonts)
-
-local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
-
--- visual helpers (polish pass): a faint top-down sheen on dark panels, and a
--- smooth elliptical light pool instead of stacked rectangles
-local gradDown = Material("gui/gradient_down")
-local function Sheen(w, h, a)
-	surface.SetMaterial(gradDown)
-	surface.SetDrawColor(255, 255, 255, a or 7)
-	surface.DrawTexturedRect(0, 0, w, h * 0.6)
-	draw.NoTexture()
-end
-local ellipseCache = {}
-local function Ellipse(cx, cy, rx, ry)
-	local key = math.floor(cx) .. ":" .. math.floor(cy) .. ":" .. math.floor(rx) .. ":" .. math.floor(ry)
-	local poly = ellipseCache[key]
-	if not poly then
-		poly = {}
-		for i = 0, 39 do
-			local a = i / 40 * math.pi * 2
-			poly[#poly + 1] = { x = cx + math.cos(a) * rx, y = cy + math.sin(a) * ry }
-		end
-		if table.Count(ellipseCache) > 64 then ellipseCache = {} end
-		ellipseCache[key] = poly
-	end
-	surface.DrawPoly(poly)
-end
-
+K.Fonts("FracAppearance", function(mk)
+	mk("FracAp_Name", 66, 500, nil, true)
+	mk("FracAp_Tag", 18, 400, nil, true)
+end)
+-- the light they stand in: { name, top, front, right, left, back, ambient }
+local LIGHTS = {
+	{ "Lamp", Color(255, 250, 240), Color(150, 148, 144), Color(110, 106, 100), Color(50, 50, 54), Color(120, 120, 120), Color(38, 38, 38) },
+	{ "Daylight", Color(255, 255, 255), Color(235, 235, 235), Color(190, 192, 196), Color(180, 184, 190), Color(150, 150, 150), Color(95, 98, 104) },
+	{ "Night", Color(58, 70, 98), Color(34, 42, 62), Color(82, 98, 140), Color(16, 20, 30), Color(90, 104, 140), Color(14, 16, 24) },
+	{ "Fire", Color(130, 66, 28), Color(160, 78, 30), Color(255, 140, 52), Color(52, 22, 10), Color(190, 90, 36), Color(26, 14, 9) },
+}
+-- cloth colours that look worn in rather than neon
+local CLOTH = { Color(28, 28, 30), Color(84, 84, 86), Color(176, 172, 164), Color(236, 232, 222), Color(110, 26, 24), Color(158, 74, 34), Color(176, 140, 62), Color(78, 88, 48),
+	Color(40, 74, 54), Color(48, 92, 102), Color(38, 56, 98), Color(74, 50, 92), Color(132, 70, 92), Color(92, 66, 46), Color(142, 116, 86), Color(60, 68, 78) }
 local function Notify(text)
 	if notification then notification.AddLegacy(text, NOTIFY_GENERIC, 3) end
 end
@@ -76,24 +53,17 @@ local function AccName(key)
 	return string.NiceName((a and a.name) or key)
 end
 
--- dress the preview model the same way the old editor did
-local function ApplyLook(ent, tbl, viewer)
+-- put a look on a model. False when the model itself has to be changed first
+local function Dress(ent, tbl)
 	local tMdl = ModelData(tbl)
-	if not tMdl then return end
-	if ent:GetModel() ~= tMdl.mdl then
-		viewer:SetModel(tMdl.mdl)
-		tbl.AFacemap = "Default"
-		return
-	end
-	local c = tbl.AColor or Color(255, 255, 255)
-	-- this runs every frame: only redo the materials/bodygroups when something
-	-- in the look actually changed (re-dressing every frame was a big part of
-	-- the menu lag, worst while hovering through a picker)
+	if not tMdl or ent:GetModel() ~= tMdl.mdl then return false end
+	local c = tbl.AColor or color_white
+	-- this runs every frame: only redo it when something in the look changed
 	local parts = { tMdl.mdl, c.r, c.g, c.b, tostring(tbl.AFacemap) }
-	for k, v in pairs(tbl.AClothes or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
-	for k, v in pairs(tbl.ABodygroups or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+	for k, v in SortedPairs(tbl.AClothes or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+	for k, v in SortedPairs(tbl.ABodygroups or {}) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
 	local key = table.concat(parts, "|")
-	if ent.fracLookKey == key then return end
+	if ent.fracLookKey == key then return true end
 	ent.fracLookKey = key
 	ent:SetNWVector("PlayerColor", Vector(c.r / 255, c.g / 255, c.b / 255))
 	ent:SetSubMaterial()
@@ -104,38 +74,194 @@ local function ApplyLook(ent, tbl, viewer)
 		for i = 1, #mats do
 			if mats[i] == v then slot = i - 1 break end
 		end
-		ent:SetSubMaterial(slot, AP.Clothes[sex][tbl.AClothes[k]] or AP.Clothes[sex]["normal"])
-		ent:SetNWString("Colthes" .. k, tbl.AClothes[k])
+		local cloth = tbl.AClothes and tbl.AClothes[k]
+		ent:SetSubMaterial(slot, AP.Clothes[sex][cloth] or AP.Clothes[sex]["normal"])
+		ent:SetNWString("Colthes" .. k, cloth or "normal")
 	end
 	for i = 1, #mats do
 		if AP.FacemapsSlots[mats[i]] and AP.FacemapsSlots[mats[i]][tbl.AFacemap] then
 			ent:SetSubMaterial(i - 1, AP.FacemapsSlots[mats[i]][tbl.AFacemap])
 		end
 	end
-	tbl.ABodygroups = tbl.ABodygroups or {}
 	for k, v in SortedPairs(ent:GetBodyGroups()) do
-		if AP.Bodygroups[v.name] then ent:SetBodygroup(k - 1, 0) end -- reset first, so "None" never keeps the last preview
-		local want = tbl.ABodygroups[v.name]
-		if not want then continue end
-		local group = AP.Bodygroups[v.name] and AP.Bodygroups[v.name][sex] and AP.Bodygroups[v.name][sex][want]
-		if not group then continue end
-		for i = 0, #v.submodels do
-			if group[1] == v.submodels[i] then ent:SetBodygroup(k - 1, i) end
+		if AP.Bodygroups[v.name] then ent:SetBodygroup(k - 1, 0) end -- reset first, so "None" never keeps the last one
+		local want = tbl.ABodygroups and tbl.ABodygroups[v.name]
+		local group = want and AP.Bodygroups[v.name] and AP.Bodygroups[v.name][sex] and AP.Bodygroups[v.name][sex][want]
+		if group then
+			for i = 0, #v.submodels do
+				if group[1] == v.submodels[i] then ent:SetBodygroup(k - 1, i) end
+			end
 		end
+	end
+	return true
+end
+local function OwnColor(ent) return ent:GetNWVector("PlayerColor", Vector(1, 1, 1)) end
+
+local function WearAccessories(ent, list)
+	ent.PredictedAccessories = list
+	for _, name in ipairs(list or {}) do
+		local data = hg.Accessories and hg.Accessories[name]
+		if data and DrawAccesories then DrawAccesories(ent, ent, name, data, false, true) end
 	end
 end
 
--- where the camera goes when a part is being edited
-local FOCUS = {
-	All = { z = 37, dist = 155 },
-	Head = { z = 66, dist = 52 },
-	Face = { z = 64, dist = 40 },
-	Torso = { z = 48, dist = 80 },
-	Hands = { z = 38, dist = 80 },
-	Legs = { z = 22, dist = 85 },
-	Boots = { z = 6, dist = 55 },
+---------------------------------------------------------------------------
+-- the photographs. One picture is taken per frame, of a stand-in dressed for it, and
+-- kept on one big sheet; after that a picture costs nothing. Only what is on screen
+-- is ever photographed
+---------------------------------------------------------------------------
+local CELL, ACROSS = 256, 8
+local Photos = { cells = {}, slots = {}, want = {} }
+local Sheet, SheetMat
+-- how the camera stands for each: height, how many units fit in the picture, turned
+local SHOT = {
+	look = { 57, 31, 14 }, model = { 63, 21, 14 }, facemap = { 65.5, 12, 8 }, hat = { 67, 17, 24 }, face = { 65.5, 13.5, 24 }, face2 = { 65.5, 13.5, 24 },
+	body = { 50, 36, 28 }, back = { 50, 36, 152 }, gloves = { 38, 17, 60, "ValveBiped.Bip01_R_Hand" }, jacket = { 49, 31, 14 }, pants = { 22, 44, 14 }, boots = { 5, 19, 32 },
 }
 
+function Photos.Reset()
+	Photos.cells, Photos.slots, Photos.want = {}, {}, {}
+	if not Sheet then
+		Sheet = GetRenderTargetEx("frac_appearance_sheet", CELL * ACROSS, CELL * ACROSS, RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_SEPARATE, 12, 0, IMAGE_FORMAT_RGB888)
+		SheetMat = CreateMaterial("frac_appearance_sheet_mat", "UnlitGeneric", { ["$basetexture"] = Sheet:GetName(), ["$translucent"] = 1, ["$vertexcolor"] = 1, ["$vertexalpha"] = 1 })
+	end
+end
+
+-- draw picture `key` here; look() says how to dress for it. zoom: 0..1 closer
+function Photos.Draw(key, shot, look, x, y, s, a, zoom)
+	local c = Photos.cells[key]
+	if not c or not c.at then
+		surface.SetDrawColor(34, 32, 30, a)
+		surface.DrawRect(x, y, s, s)
+		if #Photos.want < 40 then Photos.want[#Photos.want + 1] = { key = key, shot = shot, look = look } end
+		return
+	end
+	c.used = RealTime()
+	local full = CELL * ACROSS
+	local m = 1.5 + (zoom or 0) * 13
+	local u, v = c.i % ACROSS * CELL, math.floor(c.i / ACROSS) * CELL
+	-- it comes up out of the dark, as they do in the tray
+	local k = Ease((RealTime() - c.at) / 0.45)
+	surface.SetDrawColor(34, 32, 30, a)
+	surface.DrawRect(x, y, s, s)
+	surface.SetMaterial(SheetMat)
+	surface.SetDrawColor(255, 255, 255, a * k)
+	surface.DrawTexturedRectUV(x, y, s, s, (u + m) / full, (v + m) / full, (u + CELL - m) / full, (v + CELL - m) / full)
+	draw.NoTexture()
+end
+
+local function FreeCell()
+	for i = 0, ACROSS * ACROSS - 1 do if not Photos.slots[i] then return i end end
+	local oldest, at
+	for i, key in pairs(Photos.slots) do
+		local c = Photos.cells[key]
+		if not at or c.used < at then oldest, at = i, c.used end
+	end
+	Photos.cells[Photos.slots[oldest]] = nil
+	return oldest
+end
+
+local function Take(job)
+	local look = job.look()
+	local data = look and ModelData(look)
+	if not data then return end
+	local ent = Photos.ent
+	if not IsValid(ent) then
+		ent = ClientsideModel(data.mdl, RENDERGROUP_OPAQUE)
+		if not IsValid(ent) then return end
+		ent:SetNoDraw(true)
+		ent.GetPlayerColor = OwnColor
+		Photos.ent = ent
+	end
+	if ent:GetModel() ~= data.mdl then ent:SetModel(data.mdl) ent.fracLookKey = nil end
+	ent:SetPos(vector_origin)
+	local shot = SHOT[job.shot] or SHOT.look
+	ent:SetAngles(Angle(0, shot[3], 0))
+	local seq = ent:LookupSequence("idle_suitcase")
+	if seq and seq >= 0 then ent:ResetSequence(seq) end
+	ent:SetCycle(0)
+	Dress(ent, look)
+	ent:InvalidateBoneCache()
+	ent:SetupBones()
+
+	-- stood in the middle of the picture, wherever the pose puts them
+	local at = Vector(0, 0, shot[1])
+	local mid = ent:LookupBone(shot[1] > 55 and "ValveBiped.Bip01_Head1" or shot[1] > 40 and "ValveBiped.Bip01_Spine2" or "ValveBiped.Bip01_Pelvis")
+	local mm = mid and ent:GetBoneMatrix(mid)
+	if mm then at.x, at.y = mm:GetTranslation().x, mm:GetTranslation().y end
+	local b = shot[4] and ent:LookupBone(shot[4])
+	local bm = b and ent:GetBoneMatrix(b)
+	if bm then at = bm:GetTranslation() + bm:GetAngles():Forward() * 3 end
+	local fov = 20
+	local dist = shot[2] / 2 / math.tan(math.rad(fov / 2))
+	local eye = at + Vector(dist, 0, dist * 0.05)
+	ent:SetEyeTarget(eye)
+
+	local i = FreeCell()
+	local x, y = i % ACROSS * CELL, math.floor(i / ACROSS) * CELL
+	render.PushRenderTarget(Sheet)
+	cam.Start2D()
+		surface.SetDrawColor(74, 71, 67, 255)
+		surface.DrawRect(x, y, CELL, CELL)
+		render.SetScissorRect(x, y, x + CELL, y + CELL, true)
+		K.Glow(x + CELL * 0.5, y + CELL * 0.4, CELL * 0.75, CELL * 0.7, 190, 182, 168, 120)
+		K.Grad("d", x, y + CELL * 0.6, CELL, CELL * 0.4, 0, 0, 0, 120)
+		render.SetScissorRect(0, 0, 0, 0, false)
+	cam.End2D()
+	render.ClearDepth()
+	cam.Start3D(eye, (at - eye):Angle(), fov, x, y, CELL, CELL, 2, dist + 200)
+		render.SuppressEngineLighting(true)
+		render.SetLightingOrigin(at)
+		render.ResetModelLighting(0.2, 0.2, 0.2)
+		render.SetModelLighting(BOX_FRONT, 0.75, 0.73, 0.7)
+		render.SetModelLighting(BOX_TOP, 0.95, 0.93, 0.88)
+		render.SetModelLighting(BOX_RIGHT, 0.62, 0.6, 0.56)
+		render.SetModelLighting(BOX_LEFT, 0.2, 0.2, 0.22)
+		render.SetModelLighting(BOX_BACK, 0.4, 0.4, 0.4)
+		render.SetColorModulation(1, 1, 1)
+		local ok, err = pcall(function()
+			ent:DrawModel()
+			WearAccessories(ent, look.AAttachments)
+		end)
+		render.SetColorModulation(1, 1, 1)
+		render.SuppressEngineLighting(false)
+	cam.End3D()
+	render.PopRenderTarget()
+	if not ok then ErrorNoHalt("[appearance photo] " .. tostring(err) .. "\n") end
+	-- the stand-in does not keep a hundred hats
+	for name, mdl in pairs(ent.modelAccess or {}) do
+		if IsValid(mdl) then mdl:Remove() end
+		ent.modelAccess[name] = nil
+	end
+	Photos.slots[i] = job.key
+	Photos.cells[job.key] = { i = i, at = RealTime(), used = RealTime() }
+end
+
+-- one a frame, and none left behind when the menu is gone
+local function DarkRoom(scr)
+	hook.Add("PostRender", "FracAppearancePhotos", function()
+		if not IsValid(scr) then
+			hook.Remove("PostRender", "FracAppearancePhotos")
+			if IsValid(Photos.ent) then Photos.ent:Remove() end
+			Photos.ent, Photos.want = nil, {}
+			return
+		end
+		local job = Photos.want[1]
+		Photos.want = {}
+		if job then Take(job) end
+	end)
+end
+
+-- where the camera goes when a part is being changed
+local FOCUS = {
+	All = { z = 37, dist = 155 },
+	Head = { z = 64, dist = 58 },
+	Face = { z = 63.5, dist = 46 },
+	Torso = { z = 47, dist = 92 },
+	Hands = { z = 40, dist = 92 },
+	Legs = { z = 23, dist = 98 },
+	Boots = { z = 9, dist = 66 },
+}
 ---------------------------------------------------------------------------
 function hg.BuildFracAppearance(scr)
 	if IsValid(scr.Content) then scr.Content:Remove() end
@@ -146,56 +272,80 @@ function hg.BuildFracAppearance(scr)
 	tbl.ABodygroups = tbl.ABodygroups or {}
 	local state = { focus = "All", yaw = 0, yawV = 0 }
 	local openT = RealTime()
+	Photos.Reset()
+	DarkRoom(scr)
+
+	-- where everything goes
+	local listX, listW = U(90), U(236)
+	local cols = W / ScrH() > 1.55 and 3 or 2
+	local tile, gap = U(152), U(12)
+	local drawX, drawW = listX + listW + U(18), cols * tile + (cols - 1) * gap + U(22)
+	local topY, lowY = U(206), H - U(128)
+	local lookW = U(138)
+	local lookX = W - U(90) - lookW
+	local midX = math.floor((drawX + drawW + lookX) / 2)
 
 	-------------------------------------------------------------------
-	-- the slots
+	-- the parts
 	-------------------------------------------------------------------
-	local function AccSlot(id, label, idx, places, bone, focus, off)
+	local function AccSlot(id, label, idx, places, focus)
 		return {
-			id = id, label = label, side = 1, bone = bone, off = off, focus = focus, kind = "acc",
-			get = function() return tbl.AAttachments[idx] end,
+			id = id, label = label, focus = focus, kind = "acc",
+			get = function() return tbl.AAttachments[idx] or "none" end,
 			set = function(v)
-				-- no gaps: accessories are walked with ipairs, so a hole hides later slots
+				-- no gaps: accessories are walked with ipairs, so a hole hides later ones
 				for i = 1, idx - 1 do
 					if tbl.AAttachments[i] == nil then tbl.AAttachments[i] = "none" end
 				end
 				tbl.AAttachments[idx] = v
 			end,
-			show = function() return AccName(tbl.AAttachments[idx]) end,
+			name = AccName,
 			options = function()
-				local out = {}
+				local out = { "none" }
 				for k, v in SortedPairs(hg.Accessories or {}) do
 					if places[v.placement] and CanUse(k, v) then out[#out + 1] = k end
 				end
 				return out
 			end,
+			shot = function(k)
+				local a = hg.Accessories[k]
+				return id == "body" and a and a.placement == "spine" and "back" or id
+			end,
+			wear = function(look, k) look.AAttachments = { k } end,
 		}
 	end
-	local function ClothSlot(id, label, key, bone, focus)
+	local function ClothSlot(id, label, key, focus)
 		return {
-			id = id, label = label, side = 2, bone = bone, focus = focus, kind = "list",
-			get = function() return tbl.AClothes[key] end,
+			id = id, label = label, focus = focus, kind = "list",
+			get = function() return tbl.AClothes[key] or "normal" end,
 			set = function(v) tbl.AClothes[key] = v end,
-			show = function() return string.NiceName(tbl.AClothes[key] or "normal") end,
 			options = function()
 				local out = {}
 				for k in SortedPairs(AP.Clothes[SexIndex(tbl)] or {}) do out[#out + 1] = k end
 				return out
 			end,
 			desc = function(k) return AP.ClothesDesc and AP.ClothesDesc[k] and AP.ClothesDesc[k].desc end,
+			wear = function(look, k) look.AClothes[key] = k look.AAttachments = {} end,
 		}
 	end
 
 	local slots = {
-		AccSlot("hat", "HEADWEAR", 1, { head = true, ears = true }, "ValveBiped.Bip01_Head1", "Head", Vector(0, 0, 4.5)),
-		AccSlot("face", "FACE ACCESSORY 1", 2, { face = true }, "ValveBiped.Bip01_Head1", "Face", Vector(4.5, 0, -1)),
-		-- second face slot lives at index 4 so saved looks keep slots 1-3 as they were
-		AccSlot("face2", "FACE ACCESSORY 2", 4, { face = true }, "ValveBiped.Bip01_Head1", "Face", Vector(4.5, 0, -3)),
 		{
-			id = "facemap", label = "FACE", side = 1, noLine = true, bone = "ValveBiped.Bip01_Head1", off = Vector(4, 0, -2), focus = "Face", kind = "list",
-			get = function() return tbl.AFacemap end,
+			id = "model", label = "Person", focus = "All", kind = "list",
+			get = function() return tbl.AModel end,
+			set = function(v) tbl.AModel = v end,
+			options = function()
+				local out = {}
+				for k in SortedPairs(AP.PlayerModels[1]) do out[#out + 1] = k end
+				for k in SortedPairs(AP.PlayerModels[2]) do out[#out + 1] = k end
+				return out
+			end,
+			wear = function(look, k) look.AModel = k look.AFacemap = "Default" look.AAttachments = {} end,
+		},
+		{
+			id = "facemap", label = "Face", focus = "Face", kind = "list",
+			get = function() return tbl.AFacemap or "Default" end,
 			set = function(v) tbl.AFacemap = v end,
-			show = function() return string.NiceName(tbl.AFacemap or "Default") end,
 			options = function()
 				local m = ModelData(tbl)
 				local out = {}
@@ -203,13 +353,21 @@ function hg.BuildFracAppearance(scr)
 				for k in SortedPairs(list or {}) do out[#out + 1] = k end
 				return out
 			end,
+			wear = function(look, k) look.AFacemap = k look.AAttachments = {} end,
 		},
-		AccSlot("body", "BODY ACCESSORY", 3, { torso = true, spine = true }, "ValveBiped.Bip01_Spine2", "Torso"),
+		AccSlot("hat", "Headwear", 1, { head = true, ears = true }, "Head"),
+		AccSlot("face", "On the face", 2, { face = true }, "Face"),
+		-- the second one lives at index 4 so saved looks keep 1-3 as they were
+		AccSlot("face2", "And on top", 4, { face = true }, "Face"),
+		AccSlot("body", "On the body", 3, { torso = true, spine = true }, "Torso"),
+		ClothSlot("jacket", "Jacket", "main", "Torso"),
 		{
-			id = "gloves", label = "GLOVES", side = 1, bone = "ValveBiped.Bip01_R_Hand", focus = "Hands", kind = "list",
-			get = function() return tbl.ABodygroups.HANDS end,
+			id = "colour", label = "Colour", focus = "Torso", kind = "colour",
+		},
+		{
+			id = "gloves", label = "Gloves", focus = "Hands", kind = "list",
+			get = function() return tbl.ABodygroups.HANDS or "None" end,
 			set = function(v) tbl.ABodygroups.HANDS = v end,
-			show = function() return string.NiceName(tbl.ABodygroups.HANDS or "None") end,
 			options = function()
 				local out = {}
 				local list = AP.Bodygroups.HANDS and AP.Bodygroups.HANDS[SexIndex(tbl)] or {}
@@ -219,27 +377,23 @@ function hg.BuildFracAppearance(scr)
 				end
 				return out
 			end,
+			wear = function(look, k) look.ABodygroups.HANDS = k look.AAttachments = {} end,
 		},
-		{
-			id = "model", label = "MODEL", side = 2, noLine = true, bone = "ValveBiped.Bip01_Neck1", focus = "All", kind = "list",
-			get = function() return tbl.AModel end,
-			set = function(v) tbl.AModel = v end,
-			show = function() return tbl.AModel or "" end,
-			options = function()
-				local out = {}
-				for k in SortedPairs(AP.PlayerModels[1]) do out[#out + 1] = k end
-				for k in SortedPairs(AP.PlayerModels[2]) do out[#out + 1] = k end
-				return out
-			end,
-		},
-		ClothSlot("jacket", "JACKET", "main", "ValveBiped.Bip01_Spine1", "Torso"),
-		{
-			id = "colour", label = "COLOUR", side = 2, noLine = true, bone = "ValveBiped.Bip01_L_UpperArm", focus = "Torso", kind = "colour",
-			show = function() local c = tbl.AColor or color_white return c.r .. "  " .. c.g .. "  " .. c.b end,
-		},
-		ClothSlot("pants", "PANTS", "pants", "ValveBiped.Bip01_L_Calf", "Legs"),
-		ClothSlot("boots", "BOOTS", "boots", "ValveBiped.Bip01_L_Foot", "Boots"),
+		ClothSlot("pants", "Trousers", "pants", "Legs"),
+		ClothSlot("boots", "Boots", "boots", "Boots"),
 	}
+	local function NameOf(s, v) return s.name and s.name(v) or string.NiceName(tostring(v)) end
+
+	-- the look as it was last settled on: trying something on does not count, so the
+	-- photographs are not all taken again for it
+	local settled, settledKey
+	local function Settle()
+		settled = table.Copy(tbl)
+		local c = tbl.AColor or color_white
+		settledKey = table.concat({ tostring(tbl.AModel), tostring(tbl.AFacemap), tostring(tbl.AClothes.main), tostring(tbl.AClothes.pants), tostring(tbl.AClothes.boots), tostring(tbl.ABodygroups.HANDS), c.r, c.g, c.b }, "|")
+	end
+	Settle()
+	local Refill -- the drawer again, for another person or another part
 
 	-------------------------------------------------------------------
 	-- the character
@@ -247,18 +401,47 @@ function hg.BuildFracAppearance(scr)
 	local vw, vh = math.floor(H * 0.62), H - U(250)
 	local viewer = vgui.Create("DModelPanel", scr)
 	viewer:SetSize(vw, vh)
-	viewer:SetPos(W / 2 - vw / 2, U(40))
+	viewer:SetPos(midX - vw / 2, U(40))
 	local tMdl = ModelData(tbl)
 	viewer:SetModel(tMdl and util.IsValidModel(tostring(tMdl.mdl)) and tMdl.mdl or "models/player/group01/female_01.mdl")
-	viewer:SetFOV(36)
-	viewer:SetAmbientLight(Color(40, 40, 40))
-	viewer:SetDirectionalLight(BOX_TOP, Color(255, 255, 255))
-	viewer:SetDirectionalLight(BOX_FRONT, Color(170, 170, 170))
-	viewer:SetDirectionalLight(BOX_RIGHT, Color(90, 90, 90))
-	viewer:SetDirectionalLight(BOX_LEFT, Color(60, 60, 60))
-	viewer:SetDirectionalLight(BOX_BACK, Color(120, 120, 120))
-	viewer:SetDirectionalLight(BOX_BOTTOM, Color(0, 0, 0))
-	viewer.noColor = function() end
+	viewer:SetFOV(36)	state.light = math.Clamp(cookie.GetNumber("frac_appearance_light", 1), 1, #LIGHTS)
+	local function SetLight(i)
+		state.light = (i - 1) % #LIGHTS + 1
+		cookie.Set("frac_appearance_light", state.light)
+		local l = LIGHTS[state.light]
+		viewer:SetDirectionalLight(BOX_TOP, l[2])
+		viewer:SetDirectionalLight(BOX_FRONT, l[3])
+		viewer:SetDirectionalLight(BOX_RIGHT, l[4])
+		viewer:SetDirectionalLight(BOX_LEFT, l[5])
+		viewer:SetDirectionalLight(BOX_BACK, l[6])
+		viewer:SetDirectionalLight(BOX_BOTTOM, Color(0, 0, 0))
+		viewer:SetAmbientLight(l[7])
+	end
+	SetLight(state.light)
+
+	-- undo: the look before each change, newest last
+	local history = {}
+	local function Snapshot() return util.TableToJSON(tbl) end
+	local function Remember(snap)
+		state.worn = nil
+		snap = snap or Snapshot()
+		if history[#history] ~= snap then history[#history + 1] = snap end
+		if #history > 40 then table.remove(history, 1) end
+	end
+	local entry -- the name field, made further down
+	local function Wear(look, keepName)
+		local name = tbl.AName
+		for k in pairs(tbl) do tbl[k] = nil end
+		for k, v in pairs(look) do tbl[k] = v end
+		tbl.AAttachments = tbl.AAttachments or {}
+		tbl.AClothes = tbl.AClothes or {}
+		tbl.ABodygroups = tbl.ABodygroups or {}
+		if tbl.AColor and not IsColor(tbl.AColor) then tbl.AColor = Color(tbl.AColor.r or 255, tbl.AColor.g or 255, tbl.AColor.b or 255) end
+		if keepName then tbl.AName = name end
+		if IsValid(entry) then entry:SetText(tbl.AName or "") end
+		Settle()
+		if Refill then Refill() end
+	end
 
 	local cam = { z = FOCUS.All.z, dist = FOCUS.All.dist }
 	function viewer:Think()
@@ -301,8 +484,11 @@ function hg.BuildFracAppearance(scr)
 		ent.fracLastAnim = now
 		ent:FrameAdvance(dt)
 		if ent:GetCycle() >= 0.99 then ent:SetCycle(0) end
-		ApplyLook(ent, tbl, self)
-		ent.GetPlayerColor = viewer.noColor
+		ent.GetPlayerColor = OwnColor
+		if not Dress(ent, tbl) then
+			local want = ModelData(tbl)
+			if want then self:SetModel(want.mdl) end
+		end
 
 		-- head and eyes follow the camera; past the shoulder the head eases back
 		-- to straight instead of snapping round
@@ -328,12 +514,13 @@ function hg.BuildFracAppearance(scr)
 			end
 		end
 	end
-	-- scroll to zoom (on top of whatever the picked slot focuses on)
+	-- scroll to zoom (on top of whatever part is being changed)
 	function viewer:OnMouseWheeled(delta)
 		state.zoomT = math.Clamp((state.zoomT or 1) - delta * 0.1, 0.35, 1.5)
 		return true
 	end
 	function viewer:OnMousePressed(code)
+		if code == MOUSE_RIGHT then state.focus, state.zoomT = "All", 1 return end
 		if code ~= MOUSE_LEFT then return end
 		self.dragging = true
 		self.lastX = gui.MousePos()
@@ -359,521 +546,573 @@ function hg.BuildFracAppearance(scr)
 	end
 
 	function viewer:PostDrawModel(ent)
-		ent.PredictedAccessories = tbl.AAttachments
-		for _, attach in ipairs(tbl.AAttachments) do
-			if hg.Accessories and hg.Accessories[attach] and DrawAccesories then
-				DrawAccesories(ent, ent, attach, hg.Accessories[attach], false, true)
-			end
-		end
-		ent:SetupBones()
-		local w, h = self:GetSize()
-		for _, s in ipairs(slots) do
-			local b = ent:LookupBone(s.bone)
-			local m = b and ent:GetBoneMatrix(b)
-			if m then
-				local p = m:GetTranslation()
-				if s.off then p = p + ent:GetForward() * s.off.x + ent:GetUp() * s.off.z end
-				local x, y = Project(p, w, h)
-				if x then
-					s.px = s.px and Lerp(0.5, s.px, x) or x
-					s.py = s.py and Lerp(0.5, s.py, y) or y
+		WearAccessories(ent, tbl.AAttachments)
+	end
+	-- the lamp above them and the pool it leaves on the floor
+	local basePaint = viewer.Paint
+	function viewer:Paint(w, h)
+		local l = LIGHTS[state.light]
+		local old = DisableClipping(true)
+		K.Glow(w / 2, h * 0.38, w * 0.75, h * 0.62, l[2].r, l[2].g, l[2].b, 34)
+		-- the wall behind them: how tall they are, in feet, as in a line-up. It is
+		-- in the same space as the model, so it comes along when you zoom in
+		local rise = Ease((RealTime() - openT - 0.2) / 0.7)
+		for i = 0, 8 do
+			local z = 36 + i * 6
+			local _, y = Project(Vector(-26, 0, z), w, h)
+			if y and y > U(96) and y < h * 0.96 then
+				local foot = z % 12 == 0
+				local half = w * (foot and 0.74 or 0.62) * rise
+				local th = math.max(1, U(foot and 2 or 1))
+				local a = (foot and 44 or 20) * rise
+				K.Grad("l", w / 2, y, half, th, 236, 230, 216, a)
+				K.Grad("r", w / 2 - half, y, half, th, 236, 230, 216, a)
+				if foot then
+					local text = (z / 12) .. " ft"
+					draw.SimpleText(text, "FracK_Sub", w / 2 - w * 0.47, y - U(4), Color(236, 230, 216, 74 * rise), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+					draw.SimpleText(text, "FracK_Sub", w / 2 + w * 0.47, y - U(4), Color(236, 230, 216, 74 * rise), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
 				end
 			end
 		end
-	end
-
-	-- a soft pool of light on the floor under the feet (layered ellipses fade
-	-- out smoothly; the old stacked rectangles showed visible bands)
-	local basePaint = viewer.Paint
-	function viewer:Paint(w, h)
-		draw.NoTexture()
-		local cx, cy = w / 2, h * 0.93
-		for i = 16, 1, -1 do
-			local f = i / 16
-			surface.SetDrawColor(255, 255, 255, 2 + 3 * (1 - f))
-			Ellipse(cx, cy, w * 0.36 * f, h * 0.03 * f)
-		end
+		K.Glow(w / 2, h * 0.93, w * 0.42, h * 0.05, l[2].r, l[2].g, l[2].b, 70)
+		K.Glow(w / 2, h * 0.93, w * 0.14, h * 0.014, 0, 0, 0, 220)
+		DisableClipping(old)
 		basePaint(self, w, h)
+		-- close up the legs go into the dark instead of being cut off
+		local near = math.Clamp((150 - cam.dist) / 30, 0, 1)
+		if near > 0 then
+			K.Grad("d", 0, h - U(150), w, U(150), 20, 20, 20, 255 * near)
+			K.Grad("d", 0, h - U(60), w, U(60), 20, 20, 20, 255 * near)
+		end
 	end
 
 	-------------------------------------------------------------------
-	-- callout boxes
+	-- left: the parts, one under the other
 	-------------------------------------------------------------------
-	local boxW, boxH = U(270), U(64)
-	local colGap = U(70)
-	local leftX = W / 2 - vw / 2 - colGap - boxW
-	local rightX = W / 2 + vw / 2 + colGap
-	local picker -- open picker panel
-	local OpenPicker
-
-	local sideCount = { 0, 0 }
-	for _, s in ipairs(slots) do sideCount[s.side] = sideCount[s.side] + 1 end
-	local sideIdx = { 0, 0 }
-	local top, bottom = H * 0.27, H * 0.76
-
-	for i, s in ipairs(slots) do
-		sideIdx[s.side] = sideIdx[s.side] + 1
-		local n = sideCount[s.side]
-		local y = top + (bottom - top) * (sideIdx[s.side] - 1) / math.max(n - 1, 1) - boxH / 2
-		local box = vgui.Create("DButton", scr)
-		box:SetSize(boxW, boxH)
-		box:SetPos(s.side == 1 and leftX or rightX, y)
-		box:SetText("")
-		s.box = box
-		s.num = string.format("%02d", sideIdx[s.side])
-		box.hov, box.act = 0, 0
-		local lsc = hg.FracScramble(s.label)
-		hg.FracScrambleStart(lsc, 0.2 + i * 0.05, 0.4)
-		box.Think = function(self)
-			local hot = self:IsHovered()
-			if hot and not self.wasHot then hg.FracScrambleStart(lsc, 0, 0.25) surface.PlaySound("shitty/tap-resonant.wav") end
-			self.wasHot = hot
-			-- the side with an open picker steps out of the way
-			local hide = IsValid(picker) and picker.side == s.side
-			self.hide = LerpFT(0.2, self.hide or 0, hide and 1 or 0)
-			self:SetAlpha(255 * (1 - self.hide) * Ease((RealTime() - openT - 0.1 - i * 0.04) / 0.4))
-			self:SetMouseInputEnabled(self.hide < 0.5)
+	local current = slots[3]
+	local rowH = math.min(math.floor((lowY - topY) / #slots), U(66))
+	local function Choose(s)
+		if s == current then
+			-- once more: back to the whole of you, or closer again
+			state.focus = state.focus == "All" and s.focus or "All"
+			return
 		end
-		box.Paint = function(self, w, h)
-			self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-			local open = IsValid(picker) and picker.slot == s
-			surface.SetDrawColor(0, 0, 0, 140 + 40 * self.hov)
-			surface.DrawRect(0, 0, w, h)
-			Sheen(w, h, 6)
-			if self.hov > 0.01 then
-				surface.SetDrawColor(236, 236, 236, 230 * self.hov)
-				surface.DrawRect(s.side == 1 and w - w * self.hov or 0, 0, w * self.hov, h)
-			end
-			surface.SetDrawColor(255, 255, 255, 18 + 22 * self.hov)
-			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			-- accent on the side facing the character: a short mark at rest,
-			-- full height when hovered or open
-			local bh = Lerp(math.max(self.hov, open and 1 or 0), h * 0.42, h)
-			surface.SetDrawColor(235, 235, 235, 220)
-			surface.DrawRect(s.side == 1 and w - 2 or 0, (h - bh) / 2, 2, bh)
-			local v = Lerp(self.hov, 235, 15)
-			local lv = Lerp(self.hov, 125, 70)
-			local tx = s.side == 1 and w - U(16) or U(16)
-			local al = s.side == 1 and TEXT_ALIGN_RIGHT or TEXT_ALIGN_LEFT
-			draw.SimpleText(hg.FracScrambleText(lsc), "FracAp_Label", tx, U(10), Color(lv, lv, lv), al, TEXT_ALIGN_TOP)
-			-- slot number in the far corner, barely there
-			local nv = Lerp(self.hov, 70, 120)
-			draw.SimpleText(s.kind == "colour" and "" or (s.num or ""), "FracAp_Label", s.side == 1 and U(10) or w - U(10), U(10), Color(nv, nv, nv, 140),
-				s.side == 1 and TEXT_ALIGN_LEFT or TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-			local val = s.show()
-			surface.SetFont("FracAp_Value")
-			while #val > 3 and surface.GetTextSize(val) > w - U(32) do val = string.sub(val, 1, -5) .. "..." end
-			draw.SimpleText(val, "FracAp_Value", tx, h - U(10), Color(v, v, v), al, TEXT_ALIGN_BOTTOM)
+		current = s
+		state.focus, state.zoomT = s.focus, 1
+		Settle()
+		Refill()
+	end
+	for i, s in ipairs(slots) do
+		local b = vgui.Create("DButton", scr)
+		b:SetText("")
+		b:SetPos(listX, topY + (i - 1) * rowH)
+		b:SetSize(listW, rowH)
+		b.k, b.on = 0, 0
+		b.Paint = function(self, w, h)
+			local come = Ease((RealTime() - openT - 0.08 - i * 0.03) / 0.4)
+			local hot = self:IsHovered()
+			if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+			self.was = hot
+			self.k = K.To(self.k, hot and 1 or 0, 14)
+			self.on = K.To(self.on, current == s and 1 or 0, 13)
+			local k = K.Out(math.max(self.k * 0.999, self.on))
+			surface.SetAlphaMultiplier(come)
+			local x = U(6) * K.Out(self.on) - U(30) * (1 - come)
+			local tw = K.TextW(s.label, "FracK_Num")
+			K.Stroke(x - U(6), h * 0.36 - U(18), tw * 1.12 + U(54), U(36), k, 221, 216, 205, 255)
+			local v = Lerp(k, 205, 18)
+			draw.SimpleText(K.Say("ap l" .. s.id, s.label, 0.1 + i * 0.03), "FracK_Num", x + U(12), h * 0.36, Color(v, v, v * 0.98), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 			if s.kind == "colour" then
 				local c = tbl.AColor or color_white
-				surface.SetDrawColor(c.r, c.g, c.b, 255)
-				local sz = U(16)
-				surface.DrawRect(s.side == 1 and U(14) or w - U(14) - sz, h / 2 - sz / 2, sz, sz)
+				K.Disc(x + U(21), h * 0.78, U(8), c.r, c.g, c.b, 255)
+				if s.locked then draw.SimpleText("kept", "FracK_Small", x + U(38), h * 0.78, Color(200, 92, 84), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+			else
+				local text = K.Fit(NameOf(s, s.get()) .. (s.locked and ", kept" or ""), "FracK_Small", w - U(20))
+				draw.SimpleText(text, "FracK_Small", x + U(12), h * 0.78, s.locked and Color(200, 92, 84) or SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 			end
-		end
-		box.DoClick = function()
-			if IsValid(picker) and picker.slot == s then picker:Close() return end
-			OpenPicker(s)
-		end
-	end
-
-	-- lines from each box to its point on the body, drawn over everything
-	local lines = vgui.Create("Panel", scr)
-	lines:SetSize(W, H)
-	lines:SetMouseInputEnabled(false)
-	lines.Paint = function(self, w, h)
-		local vx, vy = viewer:GetPos()
-		for i, s in ipairs(slots) do
-			if s.noLine or not s.px or not IsValid(s.box) then continue end
-			local a = s.box:GetAlpha()
-			if a < 2 then continue end
-			local bx, by = s.box:GetPos()
-			local hot = s.box.hov or 0
-			local x1 = s.side == 1 and bx + boxW or bx
-			local y1 = by + boxH / 2
-			local x3, y3 = vx + s.px, vy + s.py
-			-- out from the box, then an angled run to the point
-			local x2 = x1 + (s.side == 1 and 1 or -1) * colGap * 0.45
-			local k = Ease((RealTime() - openT - 0.3 - i * 0.05) / 0.5)
-			local la = a * (0.3 + 0.6 * hot)
-			-- a small dot where the line leaves the box
-			surface.SetDrawColor(255, 255, 255, a * (0.45 + 0.45 * hot))
-			surface.DrawRect(x1 - 1, y1 - 1, 3, 3)
-			surface.SetDrawColor(255, 255, 255, la)
-			local ex2 = Lerp(math.min(k * 2, 1), x1, x2)
-			surface.DrawLine(x1, y1, ex2, y1)
-			if k > 0.5 then
-				local kk = (k - 0.5) * 2
-				surface.DrawLine(x2, y1, Lerp(kk, x2, x3), Lerp(kk, y1, y3))
-			end
-			if k >= 1 then
-				surface.SetDrawColor(255, 255, 255, a * (0.6 + 0.4 * hot))
-				surface.DrawRect(x3 - 2, y3 - 2, 4, 4)
-				-- the ring breathes slowly while its box is hovered
-				local breathe = hot * (0.5 + 0.5 * math.sin(RealTime() * 4 + i))
-				surface.SetDrawColor(255, 255, 255, a * (0.18 + 0.3 * hot) * (1 - 0.4 * breathe))
-				local r = U(6) + hot * U(2) + breathe * U(3)
-				surface.DrawOutlinedRect(x3 - r, y3 - r, r * 2, r * 2, 1)
-			end
-		end
-	end
-
-	-------------------------------------------------------------------
-	-- pickers (open over the column the box was in)
-	-------------------------------------------------------------------
-	OpenPicker = function(s)
-		if IsValid(picker) then picker:Close(true) end
-		local px = s.side == 1 and U(90) or (rightX)
-		local pw = s.side == 1 and (leftX + boxW - U(90)) or (W - U(90) - rightX)
-		local py, ph = U(230), H - U(230) - U(170)
-
-		local p = vgui.Create("EditablePanel", scr)
-		picker = p
-		p.slot, p.side = s, s.side
-		p:SetPos(px, py)
-		p:SetSize(pw, ph)
-		p:SetAlpha(0)
-		p:AlphaTo(255, 0.15, 0)
-		state.focus = s.focus or "All"
-		local orig = s.get and s.get()
-		local committed = false
-
-		function p:Close(silent)
-			if self.closing then return end
-			self.closing = true
-			if s.set and not committed then s.set(orig) end
-			if picker == self then picker = nil state.focus = "All" end
-			self:AlphaTo(0, 0.1, 0, function() if IsValid(self) then self:Remove() end end)
-		end
-
-		local hsc = hg.FracScramble(s.label)
-		hg.FracScrambleStart(hsc, 0, 0.35)
-		p.Paint = function(self, w, h)
-			surface.SetDrawColor(0, 0, 0, 185)
-			surface.DrawRect(0, 0, w, h)
-			Sheen(w, h, 6)
-			surface.SetDrawColor(255, 255, 255, 24)
-			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			if self.count then
-				draw.SimpleText(self.count .. (self.count == 1 and " OPTION" or " OPTIONS"), "FracAp_Label",
-					w - U(64), U(16) + U(15), Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			end
-			local tk = U(18)
-			surface.SetDrawColor(235, 235, 235, 200)
-			surface.DrawRect(0, 0, tk, 2) surface.DrawRect(0, 0, 2, tk)
-			surface.DrawRect(w - tk, h - 2, tk, 2) surface.DrawRect(w - 2, h - tk, 2, tk)
-			draw.SimpleText(hg.FracScrambleText(hsc), "FracAp_Head", U(20), U(16), Color(240, 240, 240), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			surface.SetDrawColor(255, 255, 255, 40)
-			surface.DrawRect(U(20), U(60), w - U(40), 1)
-		end
-
-		local x = vgui.Create("DButton", p)
-		x:SetSize(U(40), U(40))
-		x:SetPos(pw - U(52), U(12))
-		x:SetText("")
-		x.Paint = function(self, w, h)
-			local v = self:IsHovered() and 255 or 140
-			draw.SimpleText("×", "FracAp_Head", w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			surface.SetAlphaMultiplier(1)
 			return true
 		end
-		x.DoClick = function() surface.PlaySound("shitty/tap_release.wav") p:Close() end
+		b.DoClick = function() surface.PlaySound("shitty/tap_depress.wav") Choose(s) end
+		-- right click: a random look leaves this one alone
+		b.DoRightClick = function()
+			s.locked = not s.locked or nil
+			surface.PlaySound("shitty/tap_depress.wav")
+		end
+	end
 
-		local function Commit(v)
-			committed = true
-			s.set(v)
-			surface.PlaySound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav")
-			p:Close()
+	-------------------------------------------------------------------
+	-- next to it: every choice, as photographs
+	-------------------------------------------------------------------
+	local drawer
+	local frame = U(8)
+	-- a print: what is on it, its name underneath
+	local function Print(self, w, h, key, shot, look, name, on, seed)
+		local hot = self:IsHovered()
+		if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+		self.was = hot
+		self.k = K.To(self.k or 0, hot and 1 or 0, 13)
+		self.sel = K.To(self.sel or 0, on and 1 or 0, 13)
+		local g = 168 + 46 * self.k + 30 * self.sel
+		K.Paper(0, 0, w - U(3), h - U(3), math.min(g, 224), math.min(g, 224) * 0.975, math.min(g, 224) * 0.925, 255, seed, 0.5)
+		local s = w - U(3) - frame * 2
+		if key then Photos.Draw(key, shot, look, frame, frame + U(3), s, 255, self.k) end
+		K.Inset(frame, frame + U(3), s, s, U(8), 80)
+		local ty = (frame + U(3) + s + h - U(6)) / 2
+		local text = K.Fit(name, "FracAp_Tag", w - U(18))
+		if self.sel > 0.01 then K.Stroke(U(6), ty - U(13), w - U(10), U(26), K.Out(self.sel), 150, 30, 26, 255) end
+		local v = self.sel
+		draw.SimpleText(text, "FracAp_Tag", (w - U(3)) / 2, ty, Color(Lerp(v, INK.r, 240), Lerp(v, INK.g, 234), Lerp(v, INK.b, 224)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		return s
+	end
+	local function OnScreen(panel, within)
+		local _, y = panel:LocalToScreen(0, 0)
+		local _, sy = within:LocalToScreen(0, 0)
+		return y + panel:GetTall() >= sy and y <= sy + within:GetTall()
+	end
+	local function Foley() surface.PlaySound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav") end
+
+	Refill = function()
+		local keep = IsValid(drawer) and drawer.slot == current and drawer.scroll:GetVBar():GetScroll() or 0
+		if IsValid(drawer) then drawer:Remove() end
+		local s = current
+		local d = vgui.Create("EditablePanel", scr)
+		drawer = d
+		d.slot = s
+		d:SetPos(drawX, topY)
+		d:SetSize(drawW, lowY - topY)
+		local born = RealTime()
+		d.Think = function(self)
+			local k = keep > 0 and 1 or Ease((RealTime() - math.max(born, openT + 0.2)) / 0.3)
+			self:SetAlpha(255 * k)
+			self:SetX(math.floor(drawX - U(24) * (1 - k)))
 		end
 
-		local scroll = vgui.Create("DScrollPanel", p)
-		scroll:SetPos(U(20), U(76))
-		scroll:SetSize(pw - U(40), ph - U(96))
-		local bar = scroll:GetVBar()
-		bar:SetWide(U(4))
-		bar:SetHideButtons(true)
-		bar.Paint = function(_, w, h) surface.SetDrawColor(255, 255, 255, 12) surface.DrawRect(0, 0, w, h) end
-		bar.btnGrip.Paint = function(_, w, h) surface.SetDrawColor(220, 220, 220, 120) surface.DrawRect(0, 0, w, h) end
-		-- leaving the list puts the old choice back on the model
-		scroll.Think = function(self)
-			if s.set and not committed and not self:IsChildHovered() and not self:IsHovered() then
-				if s.get() ~= orig then s.set(orig) end
-			end
-		end
+		local scroll = vgui.Create("DScrollPanel", d)
+		d.scroll = scroll
+		scroll:SetSize(drawW, d:GetTall())
+		K.Bar(scroll)
 
 		if s.kind == "colour" then
-			local mixer = vgui.Create("DColorMixer", scroll)
-			mixer:Dock(TOP)
-			mixer:SetTall(ph - U(180))
+			local before
+			local mixer = vgui.Create("DColorMixer", d)
+			mixer:SetPos(U(4), U(8))
+			mixer:SetSize(drawW - U(30), U(280))
 			mixer:SetPalette(false)
 			mixer:SetAlphaBar(false)
 			mixer:SetWangs(true)
 			mixer:SetColor(tbl.AColor or color_white)
-			function mixer:ValueChanged(c) tbl.AColor = Color(c.r, c.g, c.b) end
-			local done = vgui.Create("DButton", scroll)
-			done:Dock(TOP)
-			done:DockMargin(0, U(14), 0, 0)
-			done:SetTall(U(48))
-			done:SetText("")
-			done.Paint = function(self, w, h)
-				local hot = self:IsHovered()
-				surface.SetDrawColor(hot and 240 or 0, hot and 240 or 0, hot and 240 or 0, hot and 240 or 150)
-				surface.DrawRect(0, 0, w, h)
-				surface.SetDrawColor(255, 255, 255, 60)
-				surface.DrawOutlinedRect(0, 0, w, h, 1)
-				draw.SimpleText("DONE", "FracAp_Btn", w / 2, h / 2, hot and Color(15, 15, 15) or Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				return true
+			for _, id in ipairs({ "txtR", "txtG", "txtB" }) do
+				if IsValid(mixer[id]) then mixer[id]:SetTextColor(PALE) mixer[id]:SetFont("FracK_Small") end
 			end
-			done.DoClick = function() committed = true surface.PlaySound("shitty/tap_release.wav") p:Close() end
+			local ready
+			function mixer:ValueChanged(c)
+				if not ready then return end
+				-- one drag is one step back
+				if not before then before = Snapshot() Remember(before) end
+				self.quiet = RealTime()
+				tbl.AColor = Color(c.r, c.g, c.b)
+			end
+			mixer.Think = function(self)
+				if before and RealTime() - self.quiet > 0.4 and not input.IsMouseDown(MOUSE_LEFT) then before = nil Settle() end
+			end
+			timer.Simple(0, function() ready = true end)
+			local per = 8
+			local cell = math.floor((drawW - U(30)) / per)
+			for i, c in ipairs(CLOTH) do
+				local b = vgui.Create("DButton", d)
+				b:SetText("")
+				b:SetSize(cell, cell)
+				b:SetPos(U(4) + (i - 1) % per * cell, U(312) + math.floor((i - 1) / per) * cell)
+				b.k, b.on = 0, 0
+				b.Paint = function(self, w, h)
+					local cur = tbl.AColor or color_white
+					local hot = self:IsHovered()
+					if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+					self.was = hot
+					self.k = K.To(self.k, hot and 1 or 0, 14)
+					self.on = K.To(self.on, cur.r == c.r and cur.g == c.g and cur.b == c.b and 1 or 0, 14)
+					local pop = K.Back((RealTime() - born - i * 0.015) / 0.35)
+					if self.on > 0.02 then K.Disc(w / 2, h / 2, w * 0.45 * self.on, 232, 229, 221, 255) end
+					K.Disc(w / 2, h / 2, w * (0.34 + 0.05 * self.k) * pop, c.r, c.g, c.b, 255)
+					return true
+				end
+				b.DoClick = function()
+					Remember()
+					ready = false
+					mixer:SetColor(Color(c.r, c.g, c.b))
+					tbl.AColor = Color(c.r, c.g, c.b)
+					Settle()
+					Foley()
+					timer.Simple(0, function() ready = true end)
+				end
+			end
 			return
 		end
 
 		local opts = s.options()
-		p.count = #opts + (s.kind == "acc" and 1 or 0) -- acc grids get a "none" tile
-		if s.kind == "acc" then
-			-- grid of turning model icons; hovering tries it on
-			local grid = vgui.Create("DIconLayout", scroll)
-			grid:Dock(TOP)
-			grid:SetSpaceX(U(8))
-			grid:SetSpaceY(U(8))
-			local per = math.max(2, math.floor((pw - U(48)) / U(112)))
-			local size = math.floor((pw - U(48) - U(8) * (per - 1)) / per)
-			table.insert(opts, 1, "none")
-			-- the 3D previews are built a couple per frame instead of all at once:
-			-- loading every model in one frame is what froze the game
-			-- Only tiles that are actually on screen get a preview, built one per
-			-- frame (each new model is a disk load), and previews scrolled out of
-			-- view stop rendering: a full 3D render per accessory every frame was
-			-- what made these pickers lag.
-			local pending = {}
-			local function OnScreen(cell)
-				local _, cy = cell:LocalToScreen(0, 0)
-				local _, sy = scroll:LocalToScreen(0, 0)
-				return cy + cell:GetTall() >= sy and cy <= sy + scroll:GetTall()
-			end
-			grid.Think = function()
-				for i = 1, #pending do
-					local job = pending[i]
-					if not IsValid(job.cell) then
-						table.remove(pending, i)
-						break
-					end
-					if OnScreen(job.cell) then
-						table.remove(pending, i)
-						job.build()
-						break
-					end
+		local listY = 0
+		local tiles = {}
+		local grid = vgui.Create("EditablePanel", scroll)
+		local tall = tile + U(28)
+		local function Lay(q)
+			local n = 0
+			for _, t in ipairs(tiles) do
+				local show = q == "" or string.find(string.lower(t.named), q, 1, true) ~= nil
+				t:SetVisible(show)
+				if show then
+					t:SetPos(n % cols * (tile + gap), U(4) + math.floor(n / cols) * (tall + gap))
+					n = n + 1
 				end
 			end
-			for _, key in ipairs(opts) do
-				local data = hg.Accessories[key]
-				local cell = grid:Add("DButton")
-				cell:SetSize(size, size)
-				cell:SetText("")
-				cell:SetTooltip(AccName(key))
-				cell.hov = 0
-				local sel = function() return s.get() == key or (orig == key) end
-				if data and data.model then
-					pending[#pending + 1] = { cell = cell, build = function()
-					local mp = vgui.Create("DModelPanel", cell)
-					mp:SetAlpha(0)
-					mp:AlphaTo(255, 0.2, 0)
-					mp:Dock(FILL)
-					mp:DockMargin(3, 3, 3, U(20))
-					mp:SetModel(data.model)
-					mp:SetFOV(15)
-					mp:SetLookAt(data.vpos or Vector(0, 0, 0))
-					mp:SetMouseInputEnabled(false)
-					timer.Simple(0, function()
-						if not IsValid(mp) or not IsValid(mp.Entity) then return end
-						mp.Entity:SetSkin((isfunction(data.skin) and data.skin()) or (data.skin or 0))
-						mp.Entity:SetBodyGroups(data.bodygroups or "0000000")
-						if data.SubMat then mp.Entity:SetSubMaterial(0, data.SubMat) end
-					end)
-					function mp:LayoutEntity(ent) ent:SetAngles(Angle(0, RealTime() * 30 % 360, 0)) end
-					function mp:PreDrawModel()
-						if data.bSetColor then
-							local c = data.vecColorOveride or Vector((tbl.AColor or color_white).r / 255, (tbl.AColor or color_white).g / 255, (tbl.AColor or color_white).b / 255)
-							render.SetColorModulation(c[1], c[2], c[3])
-						end
-					end
-					function mp:PostDrawModel() render.SetColorModulation(1, 1, 1) end
-					local basePaint = mp.Paint
-					function mp:Paint(w, h)
-						if not OnScreen(cell) then return end
-						return basePaint(self, w, h)
-					end
-					end }
+			grid:SetSize(drawW, math.ceil(n / cols) * (tall + gap) + U(8))
+			scroll:GetCanvas():InvalidateLayout()
+		end
+		-- a long list can be typed through
+		if #opts > 12 then
+			listY = U(56)
+			local find = vgui.Create("DTextEntry", d)
+			find:SetPos(0, 0)
+			find:SetSize(drawW - U(22), U(40))
+			find:SetFont("FracK_Text")
+			find:SetDrawLanguageID(false)
+			find:SetUpdateOnType(true)
+			find.Paint = function(self, w, h)
+				surface.SetDrawColor(232, 229, 221, self:HasFocus() and 150 or 46)
+				surface.DrawRect(0, h - 2, w, 2)
+				if self:GetValue() == "" then
+					draw.SimpleText("Search " .. #opts, "FracK_Text", U(4), h / 2, Color(130, 126, 120), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 				end
-				cell.Paint = function(self, w, h)
-					self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-					local isOrig = orig == key or (key == "none" and (orig == nil or orig == ""))
-					surface.SetDrawColor(255, 255, 255, 10 + 25 * self.hov)
-					surface.DrawRect(0, 0, w, h)
-					surface.SetDrawColor(255, 255, 255, isOrig and 220 or (40 + 120 * self.hov))
-					surface.DrawOutlinedRect(0, 0, w, h, isOrig and 2 or 1)
-					local name = AccName(key)
-					surface.SetFont("FracAp_Label")
-					while #name > 3 and surface.GetTextSize(name) > w - 8 do name = string.sub(name, 1, -5) .. "..." end
-					draw.SimpleText(name, "FracAp_Label", w / 2, key == "none" and h / 2 or h - U(4), Color(200, 200, 200), TEXT_ALIGN_CENTER, key == "none" and TEXT_ALIGN_CENTER or TEXT_ALIGN_BOTTOM)
-					return true
-				end
-				cell.OnCursorEntered = function() if not committed then s.set(key) end end
-				cell.DoClick = function() Commit(key) end
+				self:DrawTextEntryText(PALE, Color(150, 40, 36), PALE)
 			end
-		else
-			for i, key in ipairs(opts) do
-				local row = vgui.Create("DButton", scroll)
-				row:Dock(TOP)
-				row:DockMargin(0, 0, U(8), 0)
-				row:SetTall(U(44))
-				row:SetText("")
-				local d = s.desc and s.desc(key)
-				if d then row:SetTooltip(d) end
-				local sc = hg.FracScramble(string.NiceName(key))
-				hg.FracScrambleStart(sc, 0.05 + math.min(i, 15) * 0.02, 0.3)
-				row.hov = 0
-				row.Paint = function(self, w, h)
-					self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-					local isOrig = orig == key
-					if self.hov > 0.01 then
-						surface.SetDrawColor(236, 236, 236, 235 * self.hov)
-						surface.DrawRect(0, 0, w * (0.3 + 0.7 * self.hov), h)
-					end
-					local v = Lerp(self.hov, isOrig and 245 or 175, 15)
-					draw.SimpleText(hg.FracScrambleText(sc), "FracAp_Value", U(14) + U(8) * self.hov, h / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-					if isOrig then
-						draw.SimpleText("CURRENT", "FracAp_Label", w - U(12), h / 2, Color(v, v, v, 160), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-					end
-					surface.SetDrawColor(255, 255, 255, 14)
-					surface.DrawRect(0, h - 1, w, 1)
-					return true
-				end
-				row.OnCursorEntered = function() if not committed then s.set(key) end end
-				row.DoClick = function() Commit(key) end
+			find.OnValueChange = function(self, v)
+				Lay(string.lower(string.Trim(v or "")))
+				scroll:GetVBar():SetScroll(0)
 			end
 		end
+		scroll:SetPos(0, listY)
+		scroll:SetSize(drawW, d:GetTall() - listY)
+
+		local orig = s.get()
+		-- off the photographs: what was worn before is back on
+		local trying
+		scroll.Think = function(self)
+			if trying and not (IsValid(trying) and trying:IsHovered()) then
+				trying = nil
+				s.set(orig)
+			end
+		end
+		d.OnRemove = function() if trying then s.set(orig) end end
+		for i, key in ipairs(opts) do
+			local t = vgui.Create("DButton", grid)
+			tiles[i] = t
+			t:SetText("")
+			t:SetSize(tile, tall)
+			t.named = NameOf(s, key)
+			local about = s.desc and s.desc(key)
+			if about then t:SetTooltip(about) end
+			local shot = s.shot and s.shot(key) or s.id
+			local function Look()
+				local look = table.Copy(settled)
+				look.AClothes, look.ABodygroups = look.AClothes or {}, look.ABodygroups or {}
+				s.wear(look, key)
+				return look
+			end
+			t.Paint = function(self, w, h)
+				if not OnScreen(self, scroll) then return true end
+				Print(self, w, h, s.id .. "|" .. key .. "|" .. settledKey, shot, Look, self.named, orig == key, i)
+				return true
+			end
+			t.OnCursorEntered = function(self)
+				trying = self
+				s.set(key)
+			end
+			t.DoClick = function()
+				trying = nil
+				s.set(orig)
+				if key ~= orig then
+					Remember()
+					s.set(key)
+					-- a face belongs to a person
+					if s.id == "model" then tbl.AFacemap = "Default" end
+					orig = key
+					-- (its own pictures stay as they are: they show the same choices)
+					local was = settledKey
+					Settle()
+					if s.kind == "list" then settledKey = was end
+				end
+				Foley()
+			end
+		end
+		Lay("")
+		if keep > 0 then timer.Simple(0, function() if IsValid(scroll) then scroll:GetVBar():SetScroll(keep) end end) end
 	end
+	Refill()
 
 	-------------------------------------------------------------------
 	-- the name, under the character
 	-------------------------------------------------------------------
-	local nameW = U(640)
+	local nameW = math.min(U(640), lookX - drawX - drawW)
 	local nameY = H - U(205)
-	local entry = vgui.Create("DTextEntry", scr)
+	entry = vgui.Create("DTextEntry", scr)
 	entry:SetSize(nameW, U(90))
-	entry:SetPos(W / 2 - nameW / 2, nameY)
+	entry:SetPos(midX - nameW / 2, nameY)
 	entry:SetFont("FracAp_Name")
 	entry:SetText(tbl.AName or "")
 	entry:SetDrawLanguageID(false)
 	entry:SetUpdateOnType(true)
 	entry.focusK = 0
-	local nameSc = hg.FracScramble(tbl.AName or "")
-	hg.FracScrambleStart(nameSc, 0.3, 0.7)
 	function entry:AllowInput(ch)
 		return utf8.len(self:GetValue() or "") >= 32
 	end
 	function entry:OnValueChange(v)
 		tbl.AName = v
-		nameSc = { text = v }
-		self.typedAt = RealTime()
 	end
 	entry.Paint = function(self, w, h)
 		local focused = self:HasFocus()
-		self.focusK = LerpFT(0.15, self.focusK, (focused or self:IsHovered()) and 1 or 0)
-		local txt = hg.FracScrambleText(nameSc)
-		local shown = (txt == nil or txt == "") and "Nameless" or txt
-		local blank = (self:GetValue() or "") == ""
-		-- soft glow behind the name
-		for i = 1, 3 do
-			draw.SimpleText(shown, "FracAp_Name", w / 2, h / 2 - U(6), Color(255, 255, 255, (blank and 0 or 10) * self.focusK), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		end
-		local v = blank and 90 or 240
-		draw.SimpleText(shown, "FracAp_Name", w / 2 + 2, h / 2 - U(6) + 2, Color(0, 0, 0, 160), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		draw.SimpleText(shown, "FracAp_Name", w / 2, h / 2 - U(6), Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		surface.SetFont("FracAp_Name")
-		local tw = blank and 0 or surface.GetTextSize(shown)
+		self.focusK = K.To(self.focusK, (focused or self:IsHovered()) and 1 or 0, 10)
+		local value = self:GetValue() or ""
+		local blank = value == ""
+		local shown = blank and "Nameless" or value
+		local v = blank and 96 or 238
+		K.Text(shown, "FracAp_Name", w / 2, h / 2 - U(4), Color(v, v, v * 0.98), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		local tw = K.TextW(shown, "FracAp_Name")
 		-- caret after the last letter
 		if focused and math.floor(RealTime() * 2) % 2 == 0 then
-			surface.SetDrawColor(240, 240, 240, 220)
-			surface.DrawRect(w / 2 + tw / 2 + U(4), h / 2 - U(30), 2, U(48))
+			surface.SetDrawColor(238, 236, 230, 230)
+			surface.DrawRect(w / 2 + (blank and 0 or tw / 2) + U(5), h / 2 - U(28), 2, U(48))
 		end
-		-- the line under it opens out from the middle
-		local lw = Lerp(self.focusK, math.max(tw, U(160)) * 0.6, w)
-		surface.SetDrawColor(255, 255, 255, 50 + 150 * self.focusK)
-		surface.DrawRect(w / 2 - lw / 2, h - U(10), lw, 1)
+		-- a brush line under it while you are on it
+		K.Stroke(w / 2 - tw / 2 - U(20), h - U(16), tw + U(70), U(12), K.Out(self.focusK), 172, 30, 26, 255)
 		return true
 	end
 
-	local nameLabel = vgui.Create("Panel", scr)
-	nameLabel:SetSize(nameW, U(24))
-	nameLabel:SetPos(W / 2 - nameW / 2, nameY - U(14))
-	nameLabel:SetMouseInputEnabled(false)
-	local nlsc = hg.FracScramble("THE NAME THEY WILL KNOW")
-	hg.FracScrambleStart(nlsc, 0.4, 0.6)
-	nameLabel.Paint = function(self, w, h)
-		local f = entry.focusK or 0
-		local v = Lerp(f, 110, 180)
-		draw.SimpleText(hg.FracScrambleText(nlsc), "FracAp_Label", w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-
 	local hint = vgui.Create("Panel", scr)
-	hint:SetSize(vw, U(20))
-	hint:SetPos(W / 2 - vw / 2, nameY - U(40))
+	hint:SetSize(U(900), U(26))
+	hint:SetPos(midX - U(450), H - U(92))
 	hint:SetMouseInputEnabled(false)
 	hint.Paint = function(self, w, h)
-		draw.SimpleText("DRAG TO TURN   ·   SCROLL TO ZOOM", "FracAp_Label", w / 2, h / 2, Color(85, 85, 85), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("Drag to turn, scroll to zoom, right click to step back", "FracK_Small", w / 2, h / 2, Color(118, 115, 109), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
 	-------------------------------------------------------------------
-	-- text buttons (Apply, presets)
+	-- small sheets that drop down: poses, light, a name for a look
 	-------------------------------------------------------------------
-	local function TextButton(parent, label, x, y, w, h, onClick, solid)
-		local b = vgui.Create("DButton", parent)
-		b:SetPos(x, y)
-		b:SetSize(w, h)
-		b:SetText("")
-		b.hov = 0
-		local sc = hg.FracScramble(label)
-		hg.FracScrambleStart(sc, 0.4, 0.4)
-		b.SetLabel = function(self, l) sc = hg.FracScramble(l) hg.FracScrambleStart(sc, 0, 0.3) end
-		b.Paint = function(self, bw, bh)
+	local dropdown
+	local prY, bh2 = U(66), U(48)
+	local function CloseDrop() if IsValid(dropdown) then dropdown:Remove() end dropdown = nil end
+	local function OpenDrop(kind, x, y, dw, dh, from)
+		local was = IsValid(dropdown) and dropdown.kind
+		CloseDrop()
+		if was == kind then return end
+		local d = vgui.Create("EditablePanel", scr)
+		dropdown = d
+		d.kind = kind
+		d:SetPos(math.Clamp(x, U(20), W - U(72) - dw), y)
+		d:SetSize(dw, dh)
+		d:SetZPos(500)
+		d:SetAlpha(0)
+		d:AlphaTo(255, 0.12, 0)
+		d.Paint = function(self, w, h)
+			K.Sheet(0, 0, w, math.floor(h / 2), 6, 6, 6, 246, 3, false, U(12))
+			K.Sheet(0, math.floor(h / 2), w, h - math.floor(h / 2), 6, 6, 6, 246, 8, true, U(12))
+		end
+		d.Think = function(self)
+			-- click anywhere else to close
+			if input.IsMouseDown(MOUSE_LEFT) and not self:IsChildHovered() and not self:IsHovered() and not (IsValid(from) and from:IsHovered()) then CloseDrop() end
+		end
+		return d
+	end
+	-- a sheet of words, one of them painted
+	local function Words(kind, from, list, across, on, click)
+		local rowT, dw = U(42), U(across == 1 and 220 or 400)
+		local d = OpenDrop(kind, from:GetX(), prY + bh2 + U(8), dw, math.ceil(#list / across) * rowT + U(28), from)
+		if not d then return end
+		local cw = (dw - U(16)) / across
+		for i, name in ipairs(list) do
+			local row = vgui.Create("DButton", d)
+			row:SetPos(U(8) + (i - 1) % across * cw, U(14) + math.floor((i - 1) / across) * rowT)
+			row:SetSize(cw, rowT)
+			row:SetText("")
+			row.k = 0
+			row.Paint = function(self, w, h)
+				self.k = K.To(self.k, (self:IsHovered() or on(i)) and 1 or 0, 14)
+				K.Painted(name, "FracK_Text", U(18), h / 2, 0, K.Out(self.k), 1, 200)
+				return true
+			end
+			row.OnCursorEntered = function() surface.PlaySound("ui/buttonrollover.wav") end
+			row.DoClick = function() surface.PlaySound("shitty/tap_depress.wav") click(i) end
+		end
+	end
+
+	-------------------------------------------------------------------
+	-- right: the looks you saved, pinned up
+	-------------------------------------------------------------------
+	local FillLooks
+	local looks = vgui.Create("DScrollPanel", scr)
+	looks:SetPos(lookX, topY + U(40))
+	looks:SetSize(lookW + U(16), lowY - topY - U(40))
+	K.Bar(looks)
+	local head = vgui.Create("Panel", scr)
+	head:SetPos(lookX, topY)
+	head:SetSize(lookW, U(34))
+	head:SetMouseInputEnabled(false)
+	head.Paint = function(self, w, h)
+		draw.SimpleText(K.Say("ap looks", "Your looks", 0.35), "FracK_Num", 0, h / 2, Color(206, 201, 191), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	end
+
+	local function AskName(from)
+		local dw = U(400)
+		local d = OpenDrop("save", lookX - dw - U(14), topY + U(40), dw, U(134), from)
+		if not d then return end
+		local te = vgui.Create("DTextEntry", d)
+		te:SetPos(U(16), U(16))
+		te:SetSize(dw - U(32), U(46))
+		te:SetFont("FracK_Large")
+		te:SetDrawLanguageID(false)
+		te.Paint = function(self, w, h)
+			surface.SetDrawColor(232, 229, 221, self:HasFocus() and 150 or 46)
+			surface.DrawRect(0, h - 2, w, 2)
+			self:DrawTextEntryText(PALE, Color(150, 40, 36), PALE)
+			if self:GetValue() == "" then draw.SimpleText("Call it something", "FracK_Large", U(4), h / 2, Color(120, 116, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+		end
+		timer.Simple(0, function() if IsValid(te) then te:RequestFocus() end end)
+		local function Save()
+			local name = string.Trim((string.gsub(te:GetValue() or "", "[^%w%s_-]", "")))
+			if #name < 2 then surface.PlaySound("buttons/button10.wav") return end
+			AP.SavePreset(name, tbl)
+			surface.PlaySound("buttons/button14.wav")
+			CloseDrop()
+			state.worn = name
+			FillLooks()
+		end
+		te.OnEnter = Save
+		local sv = K.Button(d, { text = "Save", font = "FracK_Sub", click = Save })
+		sv:SetPos(U(4), U(74))
+	end
+
+	FillLooks = function()
+		local at = looks:GetVBar():GetScroll()
+		looks:Clear()
+		local tall = lookW + U(28)
+		local add = vgui.Create("DButton", looks)
+		add:SetText("")
+		add:SetPos(0, U(4))
+		add:SetSize(lookW, U(64))
+		add.k = 0
+		add.Paint = function(self, w, h)
 			local hot = self:IsHovered()
-			if hot and not self.wasHot then hg.FracScrambleStart(sc, 0, 0.25) end
-			self.wasHot = hot
-			self.hov = LerpFT(0.2, self.hov, hot and 1 or 0)
-			local fill = solid and math.max(0.12, self.hov) or self.hov
-			surface.SetDrawColor(0, 0, 0, 150)
-			surface.DrawRect(0, 0, bw, bh)
-			Sheen(bw, bh, 6)
-			surface.SetDrawColor(236, 236, 236, 240 * fill)
-			surface.DrawRect(0, 0, bw * (solid and 1 or self.hov), bh)
-			surface.SetDrawColor(255, 255, 255, 50)
-			surface.DrawOutlinedRect(0, 0, bw, bh, 1)
-			local v = (solid and fill > 0.5 or self.hov > 0.5) and 15 or 235
-			draw.SimpleText(hg.FracScrambleText(sc), "FracAp_Btn", bw / 2, bh / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+			self.was = hot
+			self.k = K.To(self.k, hot and 1 or 0, 13)
+			local k = K.Out(self.k)
+			K.Stroke(U(2), U(8), w - U(6), h - U(18), 1, Lerp(k, 58, 221), Lerp(k, 56, 216), Lerp(k, 53, 205), 255)
+			local v = Lerp(k, 214, 20)
+			draw.SimpleText("Save this", "FracK_Text", w / 2 - U(4), h / 2 - U(1), Color(v, v, v * 0.98), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 			return true
 		end
-		b.DoClick = function(self) surface.PlaySound("shitty/tap_release.wav") onClick(self) end
-		return b
+		add.DoClick = function(self) surface.PlaySound("shitty/tap_depress.wav") AskName(self) end
+		for i, name in ipairs(AP.GetPresetList() or {}) do
+			local look = AP.LoadPreset(name)
+			if look then
+				if look.AColor and not IsColor(look.AColor) then look.AColor = Color(look.AColor.r or 255, look.AColor.g or 255, look.AColor.b or 255) end
+				local key = "look|" .. name .. "|" .. util.CRC(util.TableToJSON(look) or "")
+				local c = vgui.Create("DButton", looks)
+				c:SetText("")
+				c:SetPos(0, U(80) + (i - 1) * (tall + U(12)))
+				c:SetSize(lookW, tall)
+				c.Paint = function(self, w, h)
+					if not OnScreen(self, looks) then return true end
+					Print(self, w, h, key, "look", function() return look end, name, state.worn == name, i + 40)
+					return true
+				end
+				c.DoClick = function()
+					local loaded = AP.LoadPreset(name)
+					if not loaded then surface.PlaySound("buttons/button10.wav") return end
+					Remember()
+					Wear(loaded)
+					state.worn = name
+					Foley()
+				end
+				-- a cross in the corner takes it down
+				local del = vgui.Create("DButton", c)
+				del:SetText("")
+				del:SetSize(U(30), U(30))
+				del:SetPos(lookW - U(36), U(10))
+				del.Paint = function(self, w, h)
+					self.k = K.To(self.k or 0, (self:IsHovered() or c:IsHovered()) and 1 or 0, 13)
+					if self.k < 0.02 then return true end
+					local a, r = 255 * self.k, U(6)
+					K.Disc(w / 2, h / 2, U(12), 18, 16, 15, 215 * self.k)
+					local hot = self:IsHovered()
+					local cr, cg = hot and 220 or 214, hot and 70 or 208
+					K.Line(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r, U(2.6), cr, cg, cg * 0.95, a)
+					K.Line(w / 2 - r, h / 2 + r, w / 2 + r, h / 2 - r, U(2.6), cr, cg, cg * 0.95, a)
+					return true
+				end
+				-- twice, so one slip does not lose a look
+				del.DoClick = function(self)
+					if (self.sure or 0) < RealTime() then
+						self.sure = RealTime() + 2.5
+						surface.PlaySound("buttons/button10.wav")
+						Notify("Press it again to take '" .. name .. "' down")
+						return
+					end
+					AP.DeletePreset(name)
+					surface.PlaySound("buttons/button15.wav")
+					FillLooks()
+				end
+			end
+		end
+		timer.Simple(0, function() if IsValid(looks) then looks:GetVBar():SetScroll(at) end end)
 	end
+	FillLooks()
 
-	local apply
-	apply = TextButton(scr, "APPLY", W - U(90) - U(240), H - U(100), U(240), U(56), function()
+	-------------------------------------------------------------------
+	-- the words along the edges
+	-------------------------------------------------------------------
+	local applied
+	local apply = K.Button(scr, { text = function() return applied and RealTime() < applied and "Applied" or "Apply" end, font = "FracK_Head", align = 2, wide = U(260), col = Color(206, 44, 38), click = function()
 		AP.CreateAppearanceFile(AP.SelectedAppearance:GetString(), tbl)
 		net.Start("OnlyGet_Appearance")
 			net.WriteTable(tbl)
 		net.SendToServer()
 		surface.PlaySound("pwb2/weapons/iron.wav")
-		apply:SetLabel("APPLIED")
-		timer.Simple(1.6, function() if IsValid(apply) then apply:SetLabel("APPLY") end end)
-	end, true)
+		applied = RealTime() + 1.6
+	end })
+	apply:SetPos(W - U(72) - apply:GetWide(), H - U(104))
 
-	-- presets, top right
-	local dropdown
-	local function CloseDrop() if IsValid(dropdown) then dropdown:Remove() end dropdown = nil end
-	local bw2, bh2 = U(200), U(48)
-	local prY = U(84)
-	local prSave, prList, prPoses
+	-- a random look: everything that isn't being kept
+	local function Roll()
+		Remember()
+		for _, s in ipairs(slots) do
+			if s.locked then continue end
+			if s.kind == "colour" then
+				local c = HSVToColor(math.random(0, 359), math.Rand(0.1, 0.6), math.Rand(0.15, 0.85))
+				tbl.AColor = Color(c.r, c.g, c.b)
+			else
+				local opts = s.options()
+				if s.kind == "acc" then
+					-- more often than not nothing: people rarely wear one of everything
+					s.set(#opts > 1 and math.random() < 0.4 and opts[math.random(2, #opts)] or "none")
+				elseif #opts > 0 then
+					s.set(opts[math.random(#opts)])
+				end
+			end
+			-- a face belongs to a person: start from theirs
+			if s.id == "model" then
+				for _, o in ipairs(slots) do if o.id == "facemap" and not o.locked then o.set("Default") end end
+			end
+		end
+		Foley()
+		Settle()
+		Refill()
+	end
+	local function Undo()
+		local last = table.remove(history)
+		local look = last and util.JSONToTable(last)
+		if look then Wear(look) Foley() end
+	end
 	local POSES = {
 		{ "Idle", "idle_suitcase" }, { "Relaxed", "idle_all_01" },
 		{ "Stand", "pose_standing_01" }, { "Stand II", "pose_standing_02" },
@@ -887,166 +1126,32 @@ function hg.BuildFracAppearance(scr)
 		{ "Zombie", "taunt_zombie" }, { "Bow", "gesture_bow" },
 	}
 
-	local function OpenDrop(kind)
-		local was = IsValid(dropdown) and dropdown.kind
-		CloseDrop()
-		if was == kind then return end
-		local dw = U(420)
-		local d = vgui.Create("EditablePanel", scr)
-		dropdown = d
-		d.kind = kind
-		d:SetPos(kind == "poses" and IsValid(prPoses) and math.min(prPoses:GetX(), W - U(90) - dw) or (W - U(90) - dw), prY + bh2 + U(8))
-		d:SetWide(dw)
-		d:SetAlpha(0)
-		d:AlphaTo(255, 0.12, 0)
-		d.Paint = function(self, w, h)
-			surface.SetDrawColor(5, 5, 5, 245)
-			surface.DrawRect(0, 0, w, h)
-			Sheen(w, h, 5)
-			surface.SetDrawColor(255, 255, 255, 40)
-			surface.DrawOutlinedRect(0, 0, w, h, 1)
-			surface.SetDrawColor(235, 235, 235, 200)
-			surface.DrawRect(0, 0, w, 2)
-		end
-		d.Think = function(self)
-			-- click anywhere else to close
-			if input.IsMouseDown(MOUSE_LEFT) and not self:IsChildHovered() and not self:IsHovered()
-				and not prSave:IsHovered() and not prList:IsHovered() and not (IsValid(prPoses) and prPoses:IsHovered()) then
-				CloseDrop()
-			end
-		end
-
-		if kind == "save" then
-			d:SetTall(U(130))
-			local te = vgui.Create("DTextEntry", d)
-			te:SetPos(U(16), U(16))
-			te:SetSize(dw - U(32), U(46))
-			te:SetFont("FracAp_Value")
-			te:SetPlaceholderText("preset name")
-			te:SetDrawLanguageID(false)
-			te.Paint = function(self, w, h)
-				surface.SetDrawColor(255, 255, 255, 10)
-				surface.DrawRect(0, 0, w, h)
-				surface.SetDrawColor(255, 255, 255, self:HasFocus() and 160 or 50)
-				surface.DrawRect(0, h - 1, w, 1)
-				self:DrawTextEntryText(Color(240, 240, 240), Color(120, 120, 120), Color(240, 240, 240))
-				if self:GetValue() == "" then
-					draw.SimpleText("preset name", "FracAp_Value", U(4), h / 2, Color(90, 90, 90), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-				end
-			end
-			timer.Simple(0, function() if IsValid(te) then te:RequestFocus() end end)
-			local function DoSave()
-				local name = string.gsub(te:GetValue() or "", "[^%w%s_-]", "")
-				if #name < 2 then surface.PlaySound("buttons/button10.wav") return end
-				AP.SavePreset(name, tbl)
-				surface.PlaySound("buttons/button14.wav")
-				Notify("Preset '" .. name .. "' saved")
-				CloseDrop()
-			end
-			te.OnEnter = DoSave
-			TextButton(d, "SAVE", U(16), U(72), dw - U(32), U(44), DoSave, true)
-			return
-		end
-
-		if kind == "poses" then
-			local ent = IsValid(viewer) and viewer.Entity
-			local avail = {}
-			for _, p in ipairs(POSES) do
-				local s = IsValid(ent) and ent:LookupSequence(p[2]) or -1
-				if s and s >= 0 then avail[#avail + 1] = p end
-			end
-			local cols, rowH, gap = 2, U(42), U(6)
-			local cw = (dw - U(16) - gap) / cols
-			d:SetTall(math.ceil(#avail / cols) * (rowH + gap) + U(16) - gap)
-			for i, p in ipairs(avail) do
-				local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
-				local row = vgui.Create("DButton", d)
-				row:SetPos(U(8) + c * (cw + gap), U(8) + r * (rowH + gap))
-				row:SetSize(cw, rowH)
-				row:SetText("")
-				row.hov = 0
-				row.Paint = function(self, w, h)
-					local on = (state.pose or "idle_suitcase") == p[2]
-					self.hov = LerpFT(0.2, self.hov, (self:IsHovered() or on) and 1 or 0)
-					surface.SetDrawColor(236, 236, 236, 235 * self.hov)
-					surface.DrawRect(0, 0, w * self.hov, h)
-					surface.SetDrawColor(255, 255, 255, 25)
-					surface.DrawOutlinedRect(0, 0, w, h, 1)
-					local v = Lerp(self.hov, 225, 15)
-					draw.SimpleText(string.upper(p[1]), "FracAp_Small", U(12), h / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-					return true
-				end
-				row.OnCursorEntered = function() surface.PlaySound("shitty/tap-resonant.wav") end
-				row.DoClick = function()
-					state.pose = p[2]
-					surface.PlaySound("shitty/tap_depress.wav")
-				end
-			end
-			return
-		end
-
-		local list = AP.GetPresetList()
-		local rowH = U(46)
-		d:SetTall(math.max(1, #list) * rowH + U(16))
-		if #list == 0 then
-			local e = vgui.Create("Panel", d)
-			e:Dock(FILL)
-			e.Paint = function(self, w, h) draw.SimpleText("NO PRESETS YET", "FracAp_Small", w / 2, h / 2, Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
-			return
-		end
-		for i, name in ipairs(list) do
-			local row = vgui.Create("DButton", d)
-			row:SetPos(U(8), U(8) + (i - 1) * rowH)
-			row:SetSize(dw - U(16) - U(44), rowH)
-			row:SetText("")
-			row.hov = 0
-			row.Paint = function(self, w, h)
-				self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-				surface.SetDrawColor(236, 236, 236, 235 * self.hov)
-				surface.DrawRect(0, 0, w * self.hov, h)
-				local v = Lerp(self.hov, 225, 15)
-				draw.SimpleText(name, "FracAp_Value", U(12), h / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-				return true
-			end
-			row.DoClick = function()
-				local loaded = AP.LoadPreset(name)
-				if not loaded then surface.PlaySound("buttons/button10.wav") return end
-				for k in pairs(tbl) do tbl[k] = nil end
-				for k, v in pairs(loaded) do tbl[k] = v end
-				tbl.AAttachments = tbl.AAttachments or {}
-				tbl.AClothes = tbl.AClothes or {}
-				tbl.ABodygroups = tbl.ABodygroups or {}
-				entry:SetText(tbl.AName or "")
-				nameSc = hg.FracScramble(tbl.AName or "")
-				hg.FracScrambleStart(nameSc, 0, 0.5)
-				surface.PlaySound("buttons/button14.wav")
-				Notify("Preset '" .. name .. "' loaded")
-				CloseDrop()
-			end
-			local del = vgui.Create("DButton", d)
-			del:SetPos(dw - U(8) - U(44), U(8) + (i - 1) * rowH)
-			del:SetSize(U(44), rowH)
-			del:SetText("")
-			del.Paint = function(self, w, h)
-				local v = self:IsHovered() and 255 or 110
-				draw.SimpleText("×", "FracAp_Head", w / 2, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				return true
-			end
-			del.DoClick = function()
-				AP.DeletePreset(name)
-				surface.PlaySound("buttons/button15.wav")
-				Notify("Preset '" .. name .. "' deleted")
-				CloseDrop()
-				OpenDrop("list")
-			end
-		end
+	-- along the top, right to left
+	local tx = W - U(72)
+	local function Top(text, click, enabled)
+		local b
+		b = K.Button(scr, { text = text, font = "FracK_Sub", align = 2, tall = bh2, click = function() click(b) end, enabled = enabled })
+		tx = tx - b:GetWide()
+		b:SetPos(tx, prY)
+		tx = tx - U(4)
+		return b
 	end
+	Top("Light", function(b)
+		local names = {}
+		for i, l in ipairs(LIGHTS) do names[i] = l[1] end
+		Words("light", b, names, 1, function(i) return state.light == i end, SetLight)
+	end)
+	Top("Poses", function(b)
+		local ent = IsValid(viewer) and viewer.Entity
+		local avail, names = {}, {}
+		for _, p in ipairs(POSES) do
+			local q = IsValid(ent) and ent:LookupSequence(p[2]) or -1
+			if q and q >= 0 then avail[#avail + 1] = p names[#names + 1] = p[1] end
+		end
+		Words("poses", b, names, 2, function(i) return (state.pose or "idle_suitcase") == avail[i][2] end, function(i) state.pose = avail[i][2] end)
+	end)
+	Top("Undo", Undo, function() return #history > 0 end)
+	Top("Random", Roll)
 
-	prList = TextButton(scr, "PRESETS", W - U(90) - bw2, prY, bw2, bh2, function() OpenDrop("list") end)
-	prSave = TextButton(scr, "SAVE PRESET", W - U(90) - bw2 * 2 - U(12), prY, bw2, bh2, function() OpenDrop("save") end)
-	prPoses = TextButton(scr, "POSES", W - U(90) - bw2 * 3 - U(24), prY, bw2, bh2, function() OpenDrop("poses") end)
-
-	scr.OnReturn = function()
-		CloseDrop()
-	end
+	scr.OnReturn = function() CloseDrop() end
 end

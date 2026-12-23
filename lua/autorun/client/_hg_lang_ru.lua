@@ -552,7 +552,7 @@ local function Register()
 	return true
 end
 if not Register() then
-	hook.Add("InitPostEntity", "HG_LangSettings", Register)
+	hook.Add("InitPostEntity", "HG_LangSettings", function() Register() end)
 	timer.Simple(2, Register)
 end
 

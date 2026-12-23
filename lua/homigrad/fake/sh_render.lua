@@ -13,7 +13,9 @@ local IsValid, math_Clamp = IsValid, math.Clamp
 
 				if not m1 or not m2 then continue end
 
+				-- eased at both ends: a straight fade started and stopped dead
 				local k = math_Clamp(1 - (ply.gettingup + 0.8 - CurTime()) / 0.8, 0, 1)
+				k = k * k * k * (k * (k * 6 - 15) + 10)
 
 				local q1 = Quaternion()
 				q1:SetMatrix(m1)
@@ -172,11 +174,11 @@ end
 		if CLIENT and inGetup and hg.ClampGetupStretch then
 			hg.ClampGetupStretch(ent, ply)
 		end
-		-- The wound clutch drives the arm chain with server physics. Running
-		-- weapon/arm TPIK (or fake-fist IK) afterwards overwrites those bones
-		-- and produces the frozen "set animation" arm pose.
-		local woundClutch = CLIENT and ent.GetNWBool and ent:GetNWBool("HG_WoundClutch", false)
-		if not inGetup and not woundClutch and not skipArmPose then
+		-- holding E while standing up: the arms are on the gun (hg_ragdoll_anim)
+		local gunUp = inGetup and ply.GetNWBool and ply:GetNWBool("GetupAim", false)
+		-- knocked about by a hit (autorun/sh_hurt_flinch.lua)
+		if CLIENT and ply.hgJolts and hg.HurtJolt then hg.HurtJolt(ent, ply) end
+		if (not inGetup or gunUp) and not skipArmPose then
 			hg.MainTPIKFunction(ent, ply, wep)
 			-- The wrapper in cl_fakefists also calls this; RunPostTPIK
 			-- deduplicates per entity so a replaced wrapper cannot silently
@@ -188,13 +190,6 @@ end
 			hg.SmoothUnfake(ent, ply)
 		end
 
-		-- Direct wound pose. This runs after TPIK/weapon posing on purpose:
-		-- the arm is placed on the wound for this render frame and nothing
-		-- later in this render path is allowed to put it back on the weapon.
-		-- During a getup the animation owns the arm chain; letting the wound
-		-- pose write over it made the stand-up freeze/twist before the clip
-		-- finished.
-		if CLIENT and not inGetup and not legControl and hg.ApplyWoundPose then hg.ApplyWoundPose(ent, ply) end
 
 		-- Stuck-pull: the minigame holds the attack gesture at its late stage
 		-- after every default animation/pose pass, so no locomotion hook can
@@ -223,6 +218,7 @@ end
 		if CLIENT and ownsKickBody and not inGetup and not legControl and hg.ApplyKickPose then
 			pcall(hg.ApplyKickPose, ent, ply, wep)
 		end
+		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end
@@ -248,12 +244,7 @@ end
 		local fountains = GetNetVar("fountains") or {}
 		local ownFake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
 		local hideOwnFakeHead = IsValid(lply) and lply == ply and IsValid(ownFake) and ent == ownFake
-		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false) or ent:GetNWBool("HG_NoHead", false)))
-			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false) or ply:GetNWBool("HG_NoHead", false)))
-			or (ent.organism and ent.organism.headamputated)
-			or (ply.organism and ply.organism.headamputated)
-		-- living player in their own body: never headless (stale previous-life state)
-		if headGone and ent == ply and ply:IsPlayer() and ply:Alive() then headGone = false end
+		local headGone = hg.HeadGone(ent, ply)
 		-- GetViewEntity() can still be unset on the first spawn render. Treat
 		-- that as first-person instead of "someone else is viewing", otherwise
 		-- the local player's own head is drawn at full scale for that frame.

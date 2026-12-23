@@ -40,6 +40,7 @@ function hg.IsInspectable(class)
 	local stored = class and weapons.GetStored(class)
 	if not stored or stored.AllowedInspect == false then return false end
 	return weapons.IsBasedOn(class, "homigrad_base") or class == "homigrad_base"
+		or weapons.IsBasedOn(class, "weapon_melee") or class == "weapon_melee"
 end
 
 function hg.DiscoveryRealName(class)
@@ -60,12 +61,87 @@ function hg.DiscoveryDescription(class)
 	return desc ~= "" and desc or "No notes on this one."
 end
 
+-- What can really turn up in a round: everything the modes hand out or put in their
+-- loot, the loot boxes, the traitor and class loadouts, the occupations. Read out of
+-- those files themselves once per map on the server, so a weapon added to a mode is in
+-- here without anybody keeping a list. The Fractured homicide pool does not count.
+local NET_FOUND = "hg_disc_found"
+hg.DiscoveryFound = hg.DiscoveryFound or {}
+
+if SERVER then
+	util.AddNetworkString(NET_FOUND)
+	local SKIP = { homicide_fractured = true, eventhandler = true }
+	local packed
+
+	local function Read(path, out)
+		local s = file.Read(path, "GAME")
+		if not s then return end
+		s = string.gsub(s, "%-%-%[%[.-%]%]", "")
+		s = string.gsub(s, "/%*.-%*/", "")
+		s = string.gsub(s, "[^\n]+", function(line) return (string.gsub(line, "%-%-.*$", "")) end)
+		for class in string.gmatch(s, "[\"'\"]([%w_]+)[\"'\"]") do
+			if out[class] == nil then out[class] = weapons.GetStored(class) and hg.IsDiscoverable(class) and true or false end
+		end
+	end
+
+	local function Folder(path, out, skip)
+		local files, dirs = file.Find(path .. "/*", "GAME")
+		for _, f in ipairs(files or {}) do
+			if string.EndsWith(f, ".lua") then Read(path .. "/" .. f, out) end
+		end
+		for _, d in ipairs(dirs or {}) do
+			if not (skip and skip[d]) then Folder(path .. "/" .. d, out) end
+		end
+	end
+
+	function hg.DiscoveryScan()
+		local out = {}
+		local gm = "gamemodes/zcity/gamemode/"
+		Folder(gm .. "modes", out, SKIP)
+		Read(gm .. "libraries/sv_lootspawn.lua", out)
+		Folder("lua/homigrad/playerclass/classes", out)
+		Folder("lua/homigrad/occupations", out)
+		Read("lua/initpost/menu-n-derma/derma/cl_menu_traitor.lua", out)
+		-- and what those turn into: a smashed bottle, a broken spear
+		for _ = 1, 2 do
+			for class, ok in pairs(table.Copy(out)) do
+				local s = ok and file.Read("lua/weapons/" .. class .. ".lua", "GAME")
+				for made in string.gmatch(s or "", "Give%(%s*[\"'\"]([%w_]+)[\"'\"]") do
+					if out[made] == nil then out[made] = weapons.GetStored(made) and hg.IsDiscoverable(made) and true or false end
+				end
+			end
+		end
+		local list = {}
+		for class, ok in pairs(out) do if ok then list[#list + 1] = class end end
+		table.sort(list)
+		hg.DiscoveryFound = {}
+		for _, class in ipairs(list) do hg.DiscoveryFound[class] = true end
+		packed = util.Compress(table.concat(list, " "))
+		return list
+	end
+
+	function hg.DiscoverySendFound(ply)
+		if not packed then hg.DiscoveryScan() end
+		net.Start(NET_FOUND)
+			net.WriteUInt(#packed, 16)
+			net.WriteData(packed, #packed)
+		net.Send(ply)
+	end
+else
+	net.Receive(NET_FOUND, function()
+		local s = util.Decompress(net.ReadData(net.ReadUInt(16)))
+		hg.DiscoveryFound = {}
+		for class in string.gmatch(s or "", "%S+") do hg.DiscoveryFound[class] = true end
+	end)
+end
+
 -- every discoverable weapon class, sorted by name
 function hg.DiscoveryAll()
 	local out = {}
+	local filtered = next(hg.DiscoveryFound) ~= nil
 	for _, t in ipairs(weapons.GetList()) do
 		local class = t.ClassName
-		if class and hg.IsDiscoverable(class) and (t.Spawnable ~= false or weapons.IsBasedOn(class, "homigrad_base")) then
+		if class and hg.IsDiscoverable(class) and (not filtered or hg.DiscoveryFound[class]) and (filtered or t.Spawnable ~= false or weapons.IsBasedOn(class, "homigrad_base")) then
 			out[#out + 1] = class
 		end
 	end
@@ -137,7 +213,11 @@ if SERVER then
 	end
 
 	hook.Add("PlayerInitialSpawn", "hg_discoveries_load", function(ply)
-		timer.Simple(2, function() if IsValid(ply) then SyncAll(ply) end end)
+		timer.Simple(2, function()
+			if not IsValid(ply) or ply:IsBot() then return end
+			SyncAll(ply)
+			hg.DiscoverySendFound(ply)
+		end)
 	end)
 
 	hook.Add("PlayerDisconnected", "hg_discoveries_free", function(ply)

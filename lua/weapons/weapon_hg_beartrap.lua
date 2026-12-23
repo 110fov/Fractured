@@ -19,41 +19,49 @@ end
 SWEP.offsetVec = Vector(5.7, -4, 0)
 SWEP.offsetAng = Angle(0,45,180)
 
-function SWEP:DrawWorldModel()
-    self.model = IsValid(self.model) and self.model or ClientsideModel(self.WorldModel)
-    local WorldModel = self.model
-    local owner = self:GetOwner()
+function SWEP:DrawTrap(body)
+    self.model = IsValid(self.model) and self.model or ClientsideModel("models/stiffy360/beartrap.mdl")
+    local trap = self.model
+    if not IsValid(trap) then return end
 
-    if not IsValid(WorldModel) then return end
-
-    WorldModel:SetNoDraw(true)
-    WorldModel:SetModelScale(self.ModelScale or 1)
-    WorldModel:SetModel(self:GetModel())
-    if IsValid(owner) then
-        local offsetVec = self.offsetVec
-        local offsetAng = self.offsetAng
-        local boneid = owner:LookupBone("ValveBiped.Bip01_R_Hand")
-        if not boneid then return end
-        local matrix = owner:GetBoneMatrix(boneid)
+    trap:SetNoDraw(true)
+    trap:SetModelScale(self.ModelScale or 1)
+    if IsValid(body) then
+        local boneid = body:LookupBone("ValveBiped.Bip01_R_Hand")
+        local matrix = boneid and body:GetBoneMatrix(boneid)
         if not matrix then return end
-        local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-        WorldModel:SetPos(newPos)
-        WorldModel:SetAngles(newAng)
-        WorldModel:SetupBones()
+        local pos, ang = LocalToWorld(self.offsetVec, self.offsetAng, matrix:GetTranslation(), matrix:GetAngles())
+        trap:SetRenderOrigin(pos)
+        trap:SetRenderAngles(ang)
     else
-        WorldModel:SetPos(self:GetPos())
-        WorldModel:SetAngles(self:GetAngles())
+        trap:SetRenderOrigin(self:GetPos())
+        trap:SetRenderAngles(self:GetAngles())
     end
 
-    -- keep the trap shut while it is held (the model's sequence is "ClosedIdle")
-    local seq = WorldModel:LookupSequence("ClosedIdle")
-    if not seq or seq < 0 then seq = WorldModel:LookupSequence("closedidle") end
-    if seq and seq >= 0 and WorldModel:GetSequence() ~= seq then
-        WorldModel:ResetSequence(seq)
-    end
-    WorldModel:DrawModel()
+    -- shut while it is carried
+    local seq = trap:LookupSequence("ClosedIdle")
+    if seq and seq >= 0 and trap:GetSequence() ~= seq then trap:ResetSequence(seq) end
+    trap:SetupBones()
+    trap:DrawModel()
 end
 
+function SWEP:DrawWorldModel()
+    if IsValid(self:GetOwner()) then return end -- in the hands: DrawWorldModel2
+    self:DrawTrap()
+end
+
+-- The base this is built on carries a SLAM: its skeleton moves the hands, but the
+-- mine itself was drawn too, stuck to the trap. The skeleton stays, unseen.
+function SWEP:DrawWorldModel2()
+    local owner = self:GetOwner()
+    if not IsValid(owner) then self:DrawTrap() return end
+    local blend = render.GetBlend()
+    render.SetBlend(0)
+    local base = weapons.GetStored("weapon_tpik_base")
+    if base and base.DrawWorldModel2 then base.DrawWorldModel2(self) end
+    render.SetBlend(blend)
+    self:DrawTrap(hg.GetCurrentCharacter(owner))
+end
 function SWEP:OnRemove()
     if IsValid(self.model) then self.model:Remove() end
     self.model = nil

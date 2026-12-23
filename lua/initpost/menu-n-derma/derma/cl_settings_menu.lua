@@ -29,7 +29,7 @@ CreateClientConVar("hg_settings_legacy", "0", true, false, "Use the old settings
 
 UI.FontFace = "Georgia" -- serif system font; change here to restyle every text in the menu
 
-UI.Subtitle = "Tune the game to your liking. Changes apply instantly."
+UI.Subtitle = "Everything takes effect as you change it"
 
 UI.CategoryOrder = {
 	"Gameplay",
@@ -64,29 +64,11 @@ local COL = {
 }
 
 ---------------------------------------------------------------------------
--- Scaling and fonts (layout is authored against 1920x1080)
+-- Scaling (layout is authored against 1920x1080; fonts come from hg.Kit)
 ---------------------------------------------------------------------------
 
 local function SX(px) return math.Round(px * ScrW() / 1920) end
 local function SY(px) return math.Round(px * ScrH() / 1080) end
-
-local function CreateFonts()
-	local face = UI.FontFace
-	local function mk(name, size, weight)
-		surface.CreateFont(name, { font = face, size = math.max(10, SY(size)), weight = weight, antialias = true, extended = true })
-	end
-	mk("FracSet_Title",    66, 500)
-	mk("FracSet_Sub",      15, 400)
-	mk("FracSet_Return",   21, 500)
-	mk("FracSet_Category", 21, 500)
-	mk("FracSet_Header",   21, 500)
-	mk("FracSet_OptTitle", 19, 700)
-	mk("FracSet_OptDesc",  14, 400)
-	mk("FracSet_Input",    15, 400)
-	mk("FracSet_Credits",  13, 400)
-end
-CreateFonts()
-hook.Add("OnScreenSizeChanged", "FracSettings_Fonts", CreateFonts)
 
 ---------------------------------------------------------------------------
 -- Option collection
@@ -477,77 +459,38 @@ function UI.ScrambleText(sc)
 	return sc.cache
 end
 
+-- how everything here is lit: K is the shared look (autorun/aa_frac_uikit.lua)
+local K = hg.Kit
+local PALE, SOFT, FAINT = Color(232, 229, 221), Color(160, 156, 149), Color(112, 109, 104)
+local function Tr(text) return hg.L and hg.L(text) or text end -- Russian option (hg_lang_ru.lua)
+
+-- on / off: the word, painted over when it is on
 UI.RegisterControl("bool", function(row, opt)
 	local t = vgui.Create("DButton", row)
 	t:SetText("")
-	t:SetSize(SX(64), SY(30))
-
-	-- springs: knob position (overshoots a little) and a box scale "boing"
-	t.pos = opt.cvar:GetBool() and 1 or 0
-	t.vel = 0
-	t.sq, t.sqv = 0, 0
+	t:SetSize(SY(110), SY(44))
+	t.k = opt.cvar:GetBool() and 1 or 0
 
 	function t:Paint(w, h)
 		local on = opt.cvar:GetBool()
-		local dt = math.min(RealFrameTime(), 1 / 30)
-
-		self.vel = self.vel + ((on and 1 or 0) - self.pos) * 320 * dt - self.vel * 16 * dt
-		self.pos = self.pos + self.vel * dt
-		self.sqv = self.sqv - self.sq * 420 * dt - self.sqv * 12 * dt
-		self.sq = self.sq + self.sqv * dt
-
-		local a = math.Clamp(self.pos, 0, 1)
-		local hov = self:IsHovered() and 12 or 0
-
-		local scaled = math.abs(self.sq) > 0.002
-		local prevClip
-		if scaled then
-			local s = 1 + self.sq
-			local sx, sy = self:LocalToScreen(0, 0)
-			local cx, cy = sx + w / 2, sy + h / 2
-			local m = Matrix()
-			m:Translate(Vector(cx, cy, 0))
-			m:Scale(Vector(s, s, 1))
-			m:Translate(Vector(-cx, -cy, 0))
-			prevClip = DisableClipping(true)
-			cam.PushModelMatrix(m)
-		end
-
-		local bg = Lerp(a, 92, 150) + hov
-		surface.SetDrawColor(bg, bg, bg, 235)
-		surface.DrawRect(0, 0, w, h)
-		surface.SetDrawColor(255, 255, 255, Lerp(a, 22, 60))
-		surface.DrawOutlinedRect(0, 0, w, h)
-
-		-- knob stretches while it moves and squashes back when it lands
-		local pad = math.max(2, math.floor(h * 0.13))
-		local ks = h - pad * 2
-		local stretch = math.min(0.4, math.abs(self.vel) * 0.045)
-		local kw, kh = ks * (1 + stretch), ks * (1 - stretch * 0.45)
-		local kx = Lerp(math.Clamp(self.pos, -0.08, 1.08), pad, w - ks - pad) + ks / 2
-		local kc = Lerp(a, 112, 255)
-		surface.SetDrawColor(kc, kc, kc, 255)
-		surface.DrawRect(math.Round(kx - kw / 2), math.Round(h / 2 - kh / 2), math.Round(kw), math.Round(kh))
-
-		if scaled then
-			cam.PopModelMatrix()
-			DisableClipping(prevClip)
-		end
+		self.k = K.To(self.k, on and 1 or 0, 13)
+		local k = K.Out(self.k)
+		K.Stroke(0, SY(3), w, h - SY(6), k, 221, 216, 205, 255)
+		local v = on and Lerp(k, 150, 20) or Lerp(row.hov or 0, 116, 190)
+		draw.SimpleText(Tr(on and "On" or "Off"), "FracK_Num", w * 0.42, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		return true
 	end
 
 	function t:DoClick()
 		UI.SetValue(opt, not opt.cvar:GetBool())
 		surface.PlaySound("buttons/lightswitch2.wav")
-		self.sqv = self.sqv + 2.6 -- boing
-		if row.Decode then row:Decode(0) end
 	end
 
 	return t
 end)
-
 local function BuildSlider(row, opt)
 	local p = vgui.Create("DPanel", row)
-	p:SetSize(SX(320), SY(30))
+	p:SetSize(SY(400), SY(44))
 	p:SetCursor("hand")
 
 	local min = opt.min or opt.cvar:GetMin() or 0
@@ -564,8 +507,8 @@ local function BuildSlider(row, opt)
 		return tostring(math.Round(v))
 	end
 
-	local valW = SX(70)
-	local function Track(w) return valW + SX(14), w - SX(8) end
+	local valW = SY(74)
+	local function Track(w) return valW + SY(20), w - SY(16) end
 
 	p.value = Current()
 
@@ -574,23 +517,17 @@ local function BuildSlider(row, opt)
 		local x0, x1 = Track(w)
 		local frac = math.Clamp((self.value - min) / (max - min), 0, 1)
 
-		local k = row.hov or 0 -- row turns white on hover, so go dark with it
-		draw.SimpleText(Format(self.value), "FracSet_Input", valW, h / 2, Shade(k, 236, 18), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		local hot = self.dragging or self:IsHovered()
+		self.k = K.To(self.k or 0, hot and 1 or 0, 14)
+		draw.SimpleText(Format(self.value), "FracK_Text", valW, h / 2, PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 
-		local ty = math.floor(h / 2)
-		local tc = Lerp(k, 255, 0)
-		surface.SetDrawColor(tc, tc, tc, Lerp(k, 40, 60))
-		surface.DrawRect(x0, ty - 1, x1 - x0, 2)
-		local fc = Lerp(k, 215, 40)
-		surface.SetDrawColor(fc, fc, fc, 210)
-		surface.DrawRect(x0, ty - 1, math.Round((x1 - x0) * frac), 2)
-
-		local ks = math.floor(h * 0.6)
-		local kc = Lerp(k, 255, 25)
-		surface.SetDrawColor(kc, kc, kc, (self.dragging or self:IsHovered()) and 255 or 215)
-		surface.DrawRect(math.Round(x0 + (x1 - x0) * frac - ks / 2), math.floor((h - ks) / 2), ks, ks)
+		-- a painted line that ends in the handle
+		local kx = x0 + (x1 - x0) * frac
+		K.Line(x0, h / 2, x1, h / 2, SY(2), 232, 229, 221, 44)
+		if frac > 0.01 then K.Stroke(x0 - SY(6), h / 2 - SY(9), kx - x0 + SY(12), SY(18), 1, 221, 216, 205, 235) end
+		K.Disc(kx, h / 2, SY(9 + 2 * self.k), 9, 9, 9, 255)
+		K.Disc(kx, h / 2, SY(7 + 2 * self.k), 232, 229, 221, 255)
 	end
-
 	local function FromMouse(self)
 		local mx = self:CursorPos()
 		local x0, x1 = Track(self:GetWide())
@@ -607,7 +544,6 @@ local function BuildSlider(row, opt)
 		self.dragging = true
 		self:MouseCapture(true)
 		FromMouse(self)
-		if row.Decode then row:Decode(0) end
 	end
 
 	function p:OnMouseReleased(code)
@@ -642,54 +578,49 @@ end)
 UI.RegisterControl("choice", function(row, opt)
 	local choices = opt.choices or {}
 	local p = vgui.Create("DPanel", row)
-	local segW = SX(150)
-	p:SetSize(segW * math.max(#choices, 1), SY(30))
 	p.Paint = nil
 
+	local x = 0
 	for i, c in ipairs(choices) do
 		local b = vgui.Create("DButton", p)
 		b:SetText("")
-		b:SetPos((i - 1) * segW, 0)
-		b:SetSize(segW, SY(30))
+		b.k = 0
+		local label = Tr(c[2])
+		local w = K.TextW(label, "FracK_Text") + SY(40)
+		b:SetPos(x, 0)
+		b:SetSize(w, SY(44))
+		x = x + w
 
-		function b:Paint(w, h)
+		function b:Paint(pw, ph)
 			local on = opt.cvar:GetString() == tostring(c[1])
-			local k = row.hov or 0 -- row turns white on hover, so go dark with it
-			local hov = self:IsHovered() and 14 or 0
-			if on then
-				local bg = Lerp(k, 150, 40) + hov
-				surface.SetDrawColor(bg, bg, bg, 235)
-				surface.DrawRect(0, 0, w, h)
-			end
-			local oc = Lerp(k, 255, 0)
-			surface.SetDrawColor(oc, oc, oc, on and 70 or 30)
-			surface.DrawOutlinedRect(0, 0, w, h)
-			local tc = on and Lerp(k, 250, 245) or Lerp(k, 180, 60)
-			draw.SimpleText(c[2], "FracSet_Input", w / 2, h / 2, Color(tc, tc, tc, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			self.k = K.To(self.k, on and 1 or 0, 13)
+			local k = K.Out(self.k)
+			K.Stroke(0, SY(4), pw + SY(10), ph - SY(8), k, 221, 216, 205, 255)
+			local v = Lerp(k, self:IsHovered() and 232 or 146, 20)
+			draw.SimpleText(label, "FracK_Text", pw / 2, ph / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			return true
 		end
 
 		function b:DoClick()
 			if opt.cvar:GetString() == tostring(c[1]) then return end
 			UI.SetValue(opt, c[1])
 			surface.PlaySound("buttons/lightswitch2.wav")
-			if row.Decode then row:Decode(0) end
 		end
 	end
+	p:SetSize(math.max(x, 1), SY(44))
 
 	return p
 end)
-
 UI.RegisterControl("string", function(row, opt)
 	local e = vgui.Create("DTextEntry", row)
-	e:SetSize(SX(260), SY(32))
-	e:SetFont("FracSet_Input")
+	e:SetSize(SY(320), SY(42))
+	e:SetFont("FracK_Text")
 	e:SetText(opt.cvar:GetString())
 
 	local function Commit(self)
 		local v = self:GetValue()
 		if v ~= opt.cvar:GetString() then
 			UI.SetValue(opt, v)
-			if row.Decode then row:Decode(0) end
 		end
 	end
 
@@ -708,11 +639,9 @@ UI.RegisterControl("string", function(row, opt)
 	end
 
 	function e:Paint(w, h)
-		surface.SetDrawColor(0, 0, 0, 120)
-		surface.DrawRect(0, 0, w, h)
-		surface.SetDrawColor(255, 255, 255, self:HasFocus() and 80 or 35)
-		surface.DrawOutlinedRect(0, 0, w, h)
-		self:DrawTextEntryText(COL.title, Color(120, 120, 120), COL.white)
+		surface.SetDrawColor(232, 229, 221, self:HasFocus() and 160 or 50)
+		surface.DrawRect(0, h - 2, w, 2)
+		self:DrawTextEntryText(PALE, Color(150, 40, 36), PALE)
 	end
 
 	return e
@@ -725,8 +654,7 @@ end)
 function UI.BuildRow(parent, opt)
 	local row = vgui.Create("DPanel", parent)
 	row:Dock(TOP)
-	row:DockMargin(0, 0, 0, SY(6))
-	row:SetTall(SY(78))
+	row:SetTall(SY(76))
 	row:SetMouseInputEnabled(true)
 	row.opt = opt
 
@@ -741,66 +669,25 @@ function UI.BuildRow(parent, opt)
 	if opt.type == "bool" then row:SetCursor("hand") end
 
 	row.hov = 0
-	row.HoverScale = 0.025 -- how much the row grows on hover
-
-	-- gibberish -> real text decode (runs when the row appears and when it's clicked)
-	row.scTitle = UI.NewScramble(opt.title)
-	row.scDesc = UI.NewScramble(opt.desc)
-	function row:Decode(delay)
-		UI.StartScramble(self.scTitle, delay)
-		UI.StartScramble(self.scDesc, (delay or 0) + 0.08)
-	end
+	local title, desc = Tr(opt.title), Tr(opt.desc)
+	local dec, decOf
 
 	function row:Think()
-		self.hov = Approach(self.hov, (self:IsHovered() or self:IsChildHovered()) and 1 or 0, 12)
-
-		-- keep the (unscaled) control where the scaled row puts it
-		if IsValid(self.control) and self.ctrlX then
-			local s = self.HoverScale * self.hov
-			local cw = self.control:GetWide()
-			local shift = (self.ctrlX + cw / 2 - self:GetWide() / 2) * s
-			self.control:SetPos(math.Round(self.ctrlX + shift), self.ctrlY)
-		end
+		self.hov = Approach(self.hov, (self:IsHovered() or self:IsChildHovered()) and 1 or 0, 14)
 	end
 
 	function row:Paint(w, h)
 		local k = self.hov
-		local scaled = k > 0.002
-		local prevClip
-
-		if scaled then
-			local s = 1 + self.HoverScale * k
-			local sx, sy = self:LocalToScreen(0, 0)
-			local cx, cy = sx + w / 2, sy + h / 2
-			local m = Matrix()
-			m:Translate(Vector(cx, cy, 0))
-			m:Scale(Vector(s, s, 1))
-			m:Translate(Vector(-cx, -cy, 0))
-			prevClip = DisableClipping(true)
-			cam.PushModelMatrix(m)
-			render.PushFilterMag(TEXFILTER.ANISOTROPIC)
-			render.PushFilterMin(TEXFILTER.ANISOTROPIC)
-		end
-
-		-- grey translucent -> white
-		surface.SetDrawColor(Lerp(k, 120, 240), Lerp(k, 120, 240), Lerp(k, 120, 240), Lerp(k, 60, 228))
-		surface.DrawRect(0, 0, w, h)
-		surface.SetDrawColor(255, 255, 255, Lerp(k, 8, 120))
-		surface.DrawOutlinedRect(0, 0, w, h)
-
-		-- slide in from the left while the row fades in
-		local tx = SX(22) + math.Round((1 - self:GetAlpha() / 255) * SX(24))
-		draw.SimpleText(UI.ScrambleText(self.scTitle), "FracSet_OptTitle", tx, math.Round(h * 0.33), Shade(k, 236, 18), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		draw.SimpleText(UI.ScrambleText(self.scDesc), "FracSet_OptDesc", tx, math.Round(h * 0.69), Shade(k, 200, 60, Lerp(k, 95, 200)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-
-		if scaled then
-			render.PopFilterMin()
-			render.PopFilterMag()
-			cam.PopModelMatrix()
-			DisableClipping(prevClip)
-		end
+		if k > 0.01 then K.Grad("l", 0, 0, w * 0.8, h, 255, 250, 240, 20 * k) end
+		local tx = SY(18) + SY(6) * k
+		local room = (self.ctrlX or w) - tx - SY(30)
+		local tv = Lerp(k, 214, 244)
+		local shown = K.Fit(title, "FracK_Text", room)
+		if decOf ~= shown then dec, decOf = K.Dec(shown, row.wait or 0), shown end
+		draw.SimpleText(K.DecText(dec), "FracK_Text", tx, h * 0.33, Color(tv, tv, tv * 0.98), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		local dv = Lerp(k, 122, 172)
+		draw.SimpleText(K.Fit(desc, "FracK_Small", room), "FracK_Small", tx, h * 0.69, Color(dv, dv * 0.98, dv * 0.94), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
-
 	function row:PerformLayout(w, h)
 		if IsValid(self.control) then
 			self.ctrlX = w - self.control:GetWide() - SX(24)
@@ -812,9 +699,7 @@ function UI.BuildRow(parent, opt)
 	function row:OnMousePressed(code)
 		if code ~= MOUSE_LEFT then return end
 		if opt.type == "bool" and IsValid(self.control) then
-			self.control:DoClick() -- also re-runs the decode
-		else
-			self:Decode(0)
+			self.control:DoClick()
 		end
 	end
 
@@ -865,7 +750,6 @@ local function InitDust(decor)
 	decor.nextFall = RealTime() + 1
 end
 
-local gradient_l = Material("vgui/gradient-l")
 
 local PANEL = {}
 
@@ -873,53 +757,30 @@ function PANEL:Init()
 	local w, h = ScrW(), ScrH()
 	self:SetPos(0, 0)
 	self:SetSize(w, h)
-	self:SetAlpha(0)
-	self:AlphaTo(255, 0.15, 0)
-
-	UI.InitBackground(self)
-	self.Search = ""
+	self.Search = "" -- (fades in by itself: cl_frac_menu_transitions)
 	self.Categories = UI.GetCategories()
 	self.Category = self.Categories[1]
 
-	self.marginL = SX(90)
-	self.marginR = SX(90)
+	self.marginL = SY(90)
+	local menu = self
 
-	-- Return button (top right)
-	local ret = vgui.Create("DButton", self)
-	ret:SetText("")
-	surface.SetFont("FracSet_Return")
-	local tw, th = surface.GetTextSize("Return")
-	ret:SetSize(tw + SX(16), th + SY(10))
-	ret:SetPos(w - self.marginR - tw - SX(8), SY(78) - math.floor(ret:GetTall() / 2))
-	function ret:Paint(pw, ph)
-		self.hov = Approach(self.hov, self:IsHovered() and 1 or 0, 12)
-		local c = 200 + 55 * self.hov
-		draw.SimpleText("Return", "FracSet_Return", pw / 2, ph / 2, Color(c, c, c), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		if self.hov > 0.01 then
-			surface.SetDrawColor(255, 255, 255, 140 * self.hov)
-			surface.DrawRect(SX(8), ph - SY(5), math.Round((pw - SX(16)) * self.hov), 1)
-		end
-	end
-	ret.DoClick = function()
-		surface.PlaySound("ui/buttonclick.wav")
-		self:Return()
-	end
+	local ret = K.Button(self, { text = "Return", font = "FracK_Sub", click = function() menu:Return() end })
+	ret:SetPos(self.marginL - SY(18), h - SY(92))
 
 	-- Search box
 	local search = vgui.Create("DTextEntry", self)
-	search:SetPos(self.marginL, SY(184))
-	search:SetSize(SX(290), SY(44))
-	search:SetFont("FracSet_Input")
+	search:SetPos(self.marginL, SY(206))
+	search:SetSize(SY(330), SY(42))
+	search:SetFont("FracK_Text")
 	search:SetUpdateOnType(true)
+	search:SetDrawLanguageID(false)
 	function search:Paint(pw, ph)
-		surface.SetDrawColor(0, 0, 0, 110)
-		surface.DrawRect(0, 0, pw, ph)
-		surface.SetDrawColor(255, 255, 255, self:HasFocus() and 70 or 32)
-		surface.DrawOutlinedRect(0, 0, pw, ph)
+		surface.SetDrawColor(232, 229, 221, self:HasFocus() and 160 or 50)
+		surface.DrawRect(0, ph - 2, pw, 2)
 		if self:GetText() == "" then
-			draw.SimpleText("Search settings...", "FracSet_Input", SX(6), ph / 2, COL.faint, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			draw.SimpleText(Tr("Search settings"), "FracK_Text", SY(4), ph / 2, FAINT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		end
-		self:DrawTextEntryText(COL.title, Color(120, 120, 120), COL.white)
+		self:DrawTextEntryText(PALE, Color(150, 40, 36), PALE)
 	end
 	search.OnChange = function(s)
 		self:SetSearch(s:GetValue())
@@ -927,116 +788,49 @@ function PANEL:Init()
 	self.SearchEntry = search
 
 	-- Category list
+	local top, bottom = SY(272), h - SY(120)
 	local catList = vgui.Create("DPanel", self)
-	catList:SetPos(self.marginL, SY(242))
-	catList:SetSize(SX(310), h - SY(242) - SY(110))
+	catList:SetPos(self.marginL - SY(18), top)
+	catList:SetSize(SY(370), bottom - top)
 	catList.Paint = function() end
-	self:PassClicks(catList)
-
-	local menu = self
+	local tall = math.min(SY(56), math.floor((bottom - top) / math.max(#self.Categories, 1)))
 	for i, name in ipairs(self.Categories) do
-		local btn = vgui.Create("DButton", catList)
-		btn:SetText("")
-		btn:Dock(TOP)
-		btn:SetTall(SY(48))
-		btn:SetAlpha(0)
-		btn:AlphaTo(255, 0.25, 0.1 + i * 0.04)
-		btn.sel = (menu.Category == name) and 1 or 0
-		btn.wasActive = menu.Category == name
-		btn.pop = 0
-		function btn:Paint(pw, ph)
-			local active = menu.Category == name and menu.Search == ""
-
-			-- underline draws in from the left when selected, wipes out to the right when not
-			if active ~= self.wasActive then
-				self.wasActive = active
-				self.wipeOut = not active
-				if active then self.pop = 1 end
-			end
-
-			self.hov = Approach(self.hov, self:IsHovered() and 1 or 0, 12)
-			self.sel = Approach(self.sel, active and 1 or 0, 8)
-			self.pop = Approach(self.pop, 0, 6)
-			local k = EaseOut(self.sel)
-
-			-- text: letters spread apart, small hop and flash on select, nudge on hover
-			local c = math.min(255, Lerp(k, 215 + 40 * self.hov, 245) + 30 * self.pop)
-			local x = math.Round(SX(6) * self.hov * (1 - k))
-			local y = ph / 2 - SY(4) * math.sin(self.pop * math.pi)
-			local endX, tth = DrawSpaced(name, "FracSet_Category", x, y, SX(4) * k, Color(c, c, c))
-
-			if self.sel > 0.01 then
-				local len = math.min(pw - 2, endX + SX(26))
-				local x0, x1 = 0, len
-				if self.wipeOut then x0 = len * (1 - self.sel) else x1 = len * k end
-				if x1 - x0 > 2 then
-					DrawWave(math.Round(x0), x1, math.Round(ph / 2 + tth / 2 + SY(1)),
-						Color(245, 245, 245, 255 * math.min(1, self.sel * 1.5)), RealTime() * 3)
-				end
-			end
-		end
-		btn.DoClick = function()
-			surface.PlaySound("ui/buttonclick.wav")
-			menu:SetCategory(name)
-		end
+		local label = name == "v golovu" and "To the head" or name
+		local btn = K.Button(catList, { text = label, font = "FracK_Sub", tall = tall, wide = SY(370), delay = 0.08 + i * 0.03,
+			on = function() return menu.Category == name and menu.Search == "" end,
+			click = function() menu:SetCategory(name) end })
+		btn:SetPos(0, (i - 1) * tall)
 	end
 
 	-- Content (scrolling rows)
-	local cx, cy = SX(430), SY(184)
+	local cx, cy = SY(530), SY(196)
 	local scroll = vgui.Create("DScrollPanel", self)
 	scroll:SetPos(cx, cy)
-	scroll:SetSize(w - cx - SX(106), h - cy - SY(60))
-	local vbar = scroll:GetVBar()
-	vbar:SetWide(SX(4))
-	vbar:SetHideButtons(true)
-	function vbar:Paint(pw, ph)
-		surface.SetDrawColor(255, 255, 255, 10)
-		surface.DrawRect(0, 0, pw, ph)
-	end
-	function vbar.btnGrip:Paint(pw, ph)
-		surface.SetDrawColor(255, 255, 255, 70)
-		surface.DrawRect(0, 0, pw, ph)
-	end
+	scroll:SetSize(math.min(w - cx - SY(90), SY(1330)), h - cy - SY(70))
+	K.Bar(scroll)
 	self.Scroll = scroll
-	self:PassClicks(scroll)
-	self:PassClicks(scroll:GetCanvas())
 
 	self:Rebuild()
 end
-
--- Clicks on empty layout panels go to the background (shockwave) instead of being swallowed.
-function PANEL:PassClicks(pnl)
-	local menu = self
-	pnl.OnMousePressed = function(_, code)
-		menu:OnMousePressed(code)
-	end
-end
-
 function PANEL:AddHeader(text, first)
 	local hdr = vgui.Create("DPanel", self.Scroll)
-	self:PassClicks(hdr)
 	hdr:Dock(TOP)
-	hdr:DockMargin(0, first and 0 or SY(18), 0, SY(8))
-	hdr:SetTall(SY(40))
-	hdr.sc = UI.NewScramble(text)
-	function hdr:Decode(delay) UI.StartScramble(self.sc, delay) end
+	hdr:DockMargin(0, first and 0 or SY(26), 0, SY(10))
+	hdr:SetTall(SY(56))
+	local dec = K.Dec(Tr(text), 0.02)
 	function hdr:Paint(w, h)
-		draw.SimpleText(UI.ScrambleText(self.sc), "FracSet_Header", 0, h / 2 - SY(2), COL.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		surface.SetDrawColor(255, 255, 255, 14)
-		surface.DrawRect(0, h - 1, w, 1)
+		draw.SimpleText(K.DecText(dec), "FracK_Head", SY(16), h / 2, PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
 end
 
 function PANEL:AddEmpty(text)
 	local lbl = vgui.Create("DPanel", self.Scroll)
-	self:PassClicks(lbl)
 	lbl:Dock(TOP)
 	lbl:SetTall(SY(60))
 	function lbl:Paint(w, h)
-		draw.SimpleText(text, "FracSet_OptDesc", 0, h / 2, COL.faint, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		draw.SimpleText(text, "FracK_Text", SY(18), h / 2, FAINT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
 end
-
 function PANEL:Rebuild()
 	local scroll = self.Scroll
 	if not IsValid(scroll) then return end
@@ -1077,9 +871,9 @@ function PANEL:Rebuild()
 		if not child:IsMarkedForDeletion() then -- Clear() removes at end of frame
 			i = i + 1
 			local delay = math.min(i, 14) * 0.025
+			child.wait = delay
 			child:SetAlpha(0)
-			child:AlphaTo(255, 0.22, delay)
-			if child.Decode then child:Decode(delay) end -- text types out of gibberish
+			child:AlphaTo(255, 0.2, delay)
 		end
 	end
 
@@ -1105,21 +899,7 @@ end
 -- Shared Fractured background (gradient, lines, ink dust, shockwaves).
 -- Other menus get it through UI.ApplyBackground(panel).
 function PANEL:DrawBackground(w, h)
-	-- vertical grey -> black gradient
-	local bands = 160
-	local bh = math.ceil(h / bands)
-	for i = 0, bands - 1 do
-		local c = 92 * (1 - i / (bands - 1)) ^ 1.6
-		surface.SetDrawColor(c, c, c, 255)
-		surface.DrawRect(0, i * bh, w, bh)
-	end
-
-	-- side vignette
-	local vw = math.Round(w * 0.2)
-	surface.SetMaterial(gradient_l)
-	surface.SetDrawColor(0, 0, 0, 170)
-	surface.DrawTexturedRect(0, 0, vw, h)
-	surface.DrawTexturedRectUV(w - vw, 0, vw, h, 1, 0, 0, 1)
+	K.Ground(w, h, 0.62, 0.06)
 
 	local t = RealTime()
 	local age = t - (self.OpenTime or t)
@@ -1167,31 +947,10 @@ function PANEL:DrawInk(t, age)
 end
 
 function PANEL:Paint(w, h)
-	self:DrawBackground(w, h)
-	local age = RealTime() - (self.OpenTime or RealTime())
-	local d = self.Decor
-
-	-- header
-	draw.SimpleText("Settings", "FracSet_Title", self.marginL, SY(78), COL.white, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-	draw.SimpleText(UI.Subtitle, "FracSet_Sub", self.marginL + SX(2), SY(120), COL.faint, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-
-	surface.SetDrawColor(225, 225, 225, 215)
-	DrawPolyline(d.rule, true, EaseOut(age / 0.7))
-
-	-- credits
-	local lh = SY(19)
-	local y = h - SY(14)
-	local lines = {
-		"Authors: uzelezz, Sadsalat, Mr.Point, Zac90, Deka, Mannytko",
-		hg.Version or "",
-		(hg.GitHub_ReposOwner and hg.GitHub_ReposName) and ("github.com/" .. hg.GitHub_ReposOwner .. "/" .. hg.GitHub_ReposName) or "",
-	}
-	for i = #lines, 1, -1 do
-		draw.SimpleText(lines[i], "FracSet_Credits", SX(22), y, COL.credits, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-		y = y - lh
-	end
+	K.Ground(w, h, 0.62, 0.06)
+	K.Text(K.Say("settings title", Tr("Settings"), 0.1), "FracK_Title", SY(88), SY(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+	draw.SimpleText(K.Say("settings sub", Tr(UI.Subtitle), 0.25), "FracK_Text", SY(90), SY(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 end
-
 -- Spring physics for the crack vertices: the cursor pushes them away and drags
 -- them along when it moves; they wobble back to rest.
 function PANEL:Think()
@@ -1524,56 +1283,27 @@ function PANEL:DrawStrokes(w, h, t, age)
 	UI.DrawShocks(d.shocks, t)
 end
 
--- Return crack: a click on any menu's Return button cracks the screen at the
--- cursor. Drawn in DrawOverlay so it stays on top while the menu closes and the
--- next one opens.
-UI.ReturnShocks = UI.ReturnShocks or {}
-local lastClick = 0
-hook.Add("VGUIMousePressed", "FracReturnCrack_Click", function(pnl, code)
-	if code == MOUSE_LEFT then lastClick = RealTime() end
-end)
-
-function UI.ReturnCrack(x, y)
-	-- only for mouse clicks, not Esc
-	if RealTime() - lastClick > 0.6 then return end
-	if not x then x, y = gui.MousePos() end
-	UI.ReturnShocks[#UI.ReturnShocks + 1] = MakeShock(x, y)
-	UI.PlayGlassShot()
-end
-hg.FracReturnCrack = UI.ReturnCrack
-
-hook.Add("DrawOverlay", "FracReturnCrack", function()
-	if #UI.ReturnShocks == 0 then return end
-	UI.DrawShocks(UI.ReturnShocks, RealTime())
-end)
+-- the little crack at the cursor on Return is gone (hg.Kit.Swap is the way out
+-- of every menu now); take the hooks of an older copy down on a lua refresh
+hg.FracReturnCrack = nil
+hook.Remove("VGUIMousePressed", "FracReturnCrack_Click")
+hook.Remove("DrawOverlay", "FracReturnCrack")
 
 function PANEL:Return()
 	if self.Closing then return end
 	self.Closing = true
-	UI.ReturnCrack()
-	self:SetMouseInputEnabled(false)
-	self:SetKeyboardInputEnabled(false)
-	self:AlphaTo(0, 0.12, 0, function()
-		if IsValid(self) then self:Remove() end
-	end)
-
-	if UI.Menu == self then UI.Menu = nil end
-
-	if self.FromPause and vgui.GetControlTable("ZMainMenu") then
-		MainMenu = vgui.Create("ZMainMenu") -- switches the music back to the main menu track
-		MainMenu:MakePopup()
-	else
-		UI.Music.ResetAll()
-	end
+	hg.Kit.GoBack(self, self.FromPause)
 end
-
 -- Background mixin: gives any full-screen panel the settings menu background,
 -- cursor-reactive lines, ink dust and click shockwaves.
 --   UI.ApplyBackground(panel)   -- in the panel's Init
 --   panel:DrawBackground(w, h)  -- first thing in its Paint
 -- (it takes over the panel's Think and OnMousePressed)
 UI.BackgroundMethods = { "DrawBackground", "DrawStrokes", "DrawSpecks", "DrawInk", "Think", "UpdateDust", "UpdateShocks", "Shatter", "OnMousePressed" }
-UI.BackgroundPanel = PANEL -- other menus can borrow single methods from here (the main menu does)
+-- a copy: the settings menu itself no longer has any of it moving behind it
+UI.BackgroundPanel = {}
+for _, name in ipairs(UI.BackgroundMethods) do UI.BackgroundPanel[name] = PANEL[name] end
+PANEL.Think, PANEL.OnMousePressed = nil, nil
 
 function UI.InitBackground(pnl)
 	pnl.Decor = BuildDecor(ScrW(), ScrH())
@@ -1583,7 +1313,7 @@ end
 
 function UI.ApplyBackground(pnl)
 	for _, name in ipairs(UI.BackgroundMethods) do
-		pnl[name] = PANEL[name]
+		pnl[name] = UI.BackgroundPanel[name]
 	end
 	UI.InitBackground(pnl)
 end

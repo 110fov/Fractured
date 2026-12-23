@@ -34,13 +34,13 @@ SWEP.AnimList = {
 -- keys = reload progress (anim progress + ~0.16): mag out 0.10-0.15, new mag seated 0.45, slide release 0.65-0.70
 -- reload with rounds left: the slide stays forward (see DrawPost), so no slide release
 SWEP.FakeReloadSounds = {
-	[0.28] = "weapons/baseplategsh18/baseplategsh18magout.wav",
-	[0.59] = "weapons/baseplategsh18/baseplategsh18magin.wav",
+	[0.28] = "weapons/tfa_ins2/browninghp/magrelease.wav",
+	[0.59] = "weapons/tfa_ins2/browninghp/magin.wav",
 }
 SWEP.FakeEmptyReloadSounds = {
-	[0.28] = "weapons/baseplategsh18/baseplategsh18magout.wav",
-	[0.59] = "weapons/baseplategsh18/baseplategsh18magin.wav",
-	[0.82] = "weapons/baseplategsh18/baseplategsh18sliderelease.wav",
+	[0.28] = "weapons/tfa_ins2/browninghp/magrelease.wav",
+	[0.59] = "weapons/tfa_ins2/browninghp/magin.wav",
+	[0.82] = "weapons/tfa_ins2/browninghp/boltrelease.wav",
 }
 
 SWEP.FakeMagDropBone = 50
@@ -94,7 +94,7 @@ SWEP.Primary.Automatic = false
 SWEP.Primary.Ammo = ".40 SW"
 SWEP.Primary.Cone = 0
 SWEP.Primary.Damage = 30
-SWEP.Primary.Sound = {"weapons/baseplategsh18/baseplategsh18shoot.wav", 75, 90, 100}
+SWEP.Primary.Sound = {"weapons/tfa_ins2/usp_tactical/fp1.wav", 75, 90, 100}
 SWEP.SupressedSound = {"weapons/tfa_ins2/usp_tactical/fp_suppressed1.wav", 65, 90, 100}
 SWEP.Primary.SoundEmpty = {"zcitysnd/sound/weapons/m1911/handling/m1911_empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
 SWEP.Primary.Force = 30
@@ -103,13 +103,13 @@ SWEP.ReloadTime = 4 -- the model's reload animation is stretched over this
 -- fallback (non-animated) reload sounds
 SWEP.ReloadSoundes = {
 	"none",
-	"weapons/baseplategsh18/baseplategsh18magout.wav",
-	"weapons/baseplategsh18/baseplategsh18magin.wav",
-	"weapons/baseplategsh18/baseplategsh18sliderelease.wav",
+	"weapons/tfa_ins2/browninghp/magrelease.wav",
+	"weapons/tfa_ins2/browninghp/magin.wav",
+	"weapons/tfa_ins2/browninghp/boltrelease.wav",
 	"none",
 	"none"
 }
-SWEP.DeploySnd = {"weapons/baseplategsh18/baseplategsh18deploy.wav", 55, 100, 110}
+SWEP.DeploySnd = {"weapons/tfa_ins2/browninghp/safety.wav", 55, 100, 110}
 SWEP.HolsterSnd = {"homigrad/weapons/holster_pistol.mp3", 55, 100, 110}
 SWEP.HoldType = "revolver"
 -- top of the slide in the idle pose (centre y -2.243, top z -0.517) minus the 0.063 the M9's tuned value sits below its slide

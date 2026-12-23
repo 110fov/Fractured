@@ -72,7 +72,6 @@ local riotWeapons = {
     "weapon_batmetal",
     "weapon_hg_axe",
     "weapon_hg_bottle",
-    "weapon_hg_chainsaw",
     "weapon_hg_cleaver",
     "weapon_hg_crowbar",
     "weapon_hg_fireaxe",

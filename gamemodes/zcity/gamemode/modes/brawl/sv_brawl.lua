@@ -606,6 +606,11 @@ hook.Add("PlayerPostThink", "brawl_ensure_gear", function(ply)
     for _, w in ipairs(ply:GetWeapons()) do
         if w:GetClass() ~= hands then hasReal = true break end
     end
+    -- thrown away: it has to be picked up again (or 30 s after it is gone)
+    if not hasReal and ply.hgThrewAt then
+        if IsValid(ply.hgThrownEnt) or CurTime() - ply.hgThrewAt < 30 then return end
+    end
+    ply.hgThrewAt, ply.hgThrownEnt = nil, nil
     if not hasReal then EnsureWeapon(ply, expected) end
 end)
 
@@ -621,6 +626,7 @@ hook.Add("StartCommand", "brawl_grace_block", function(ply, mv)
 end)
 
 hook.Add("PlayerSpawn", "brawl_clear_claim", function(ply)
+    if not OverrideSpawn then ply.hgThrewAt, ply.hgThrownEnt = nil, nil end
     if not IsBrawlActive() then return end
     lastHit[ply] = nil
     if MODE.DamageLog then MODE.DamageLog[ply] = nil end

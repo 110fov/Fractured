@@ -2,7 +2,7 @@
 	In fake with empty hands:
 	  R   = raise / lower the fists (the meleecity fists, weapon_hg_coolhands,
 	        or the original weapon_hands_sh when present)
-	  LMB = punch, left and right hand alternate (a right after a pause is an uppercut)
+	  LMB = punch, left and right hand alternate (a right after a pause is a heavy one)
 	  RMB = two-handed shove / push (no blocking while ragdolled)
 	  hold CTRL = the fists stay up but stop punching/shoving; LMB/RMB
 	              become the fake leg kicks, exactly like the melee weapons
@@ -145,10 +145,15 @@ local function FakeShove(ply, hands, rag)
 	local victim = ent:IsPlayer() and ent or hg.RagdollOwner(ent)
 	if IsValid(victim) and victim:IsPlayer() then
 		victim:SetVelocity(aim * 120)
+		-- fractured: a push takes people off their feet, it does not hurt them
+		if ent == victim and not IsValid(victim.FakeRagdoll) and not victim:IsBerserk() then
+			if hg.NoteKnock then hg.NoteKnock(victim, aim, 35) end
+			hg.LightStunPlayer(victim, 1.5)
+		end
 	end
 
-	if soft then
-		local dmgEnt = IsValid(victim) and victim or ent
+	if soft and not ent:IsRagdoll() and not IsValid(victim) then
+		local dmgEnt = ent
 		local dmg = DamageInfo()
 		dmg:SetAttacker(ply)
 		dmg:SetInflictor(IsValid(hands) and hands or rag)
@@ -216,7 +221,7 @@ local function FakePunch(ply)
 	if not rand and (org.larmamputated or (org.larm or 0) >= 1) then rand = true end
 	if rand and (org.rarmamputated or (org.rarm or 0) >= 1) then return end
 
-	-- same rules as weapon_hands_sh:PrimaryAttack: a right after a pause becomes an uppercut
+	-- same rules as weapon_hands_sh:PrimaryAttack: a right after a pause is a heavy one
 	local olddown = hands:GetNextDown()
 	hands:SetNextDown(now + 7)
 	local special = rand and (olddown - 5) < now

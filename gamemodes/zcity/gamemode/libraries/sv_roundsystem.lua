@@ -18,7 +18,11 @@ zb.BlockedModes.standard2 = true -- fear's own round key (sv_fear.lua)
 zb.BlockedModes.shooter = true
 -- Crisis Response: soft-locked a round (2026-12-19 report). Out of the queue.
 zb.BlockedModes.criresp = true
-if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter/criresp blocked, indian_war rare") end
+-- Neighborhood War: not used right now.
+zb.BlockedModes.nwar = true
+-- NPC Defense: taken out on request (2026-12-23). An admin can still force it.
+zb.BlockedModes.defense = true
+if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter/criresp/nwar/defense blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])

@@ -1571,7 +1571,8 @@ if SERVER then
         st.poseAnchor = anchor
 
         st.woundPhase = (st.woundPhase or 0)
-            + math.min(dt or 0.05, 0.1) * 1.0 * math.pi * 2
+            + math.Clamp(now - (st.woundPhaseAt or now), 0, 0.1) * 1.0 * math.pi * 2
+        st.woundPhaseAt = now
         local hurtFwd = math.sin(st.woundPhase) * 2.2
         local hurtUp = math.cos(st.woundPhase) * 1.6
         local otherFwd = math.sin(st.woundPhase + math.pi) * 2.2
@@ -2035,7 +2036,9 @@ if SERVER then
             time = CurTime(),
             leg = leg,
             class = class,
-            dmg = tonumber(dmgInfo:GetDamage()) or 0,
+            -- the damage it came in with: the leg bones scale dmgInfo to ~0
+            dmg = tonumber(hg and hg.RawHitDamage and hg.RawHitDamage(dmgInfo)
+                or dmgInfo:GetDamage()) or 0,
             bullet = bullet,
             attacker = IsValid(dmgInfo:GetAttacker()) and
                 dmgInfo:GetAttacker() or nil,

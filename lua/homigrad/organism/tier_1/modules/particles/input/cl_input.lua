@@ -138,6 +138,11 @@ local function explode(pos, size, force)
 	end
 end
 
+net.Receive("hg_skullfracture", function()
+	local pos, force = net.ReadVector(), net.ReadVector()
+	explode(pos, 0.5, force)
+end)
+
 net.Receive("addfountain",function()
 	local ent = net.ReadEntity()
 	local force = net.ReadVector()

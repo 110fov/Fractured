@@ -877,7 +877,7 @@ function ENTITY:FireLuaBullets(tInfo)
 				break // we didn't hit anything, stop tracing shoot
 			end
 			
-			Damage(bDoDebugHit, bStartedWater, bEndNotWater, iFlags, iDamage, iPlayerDamage, iNPCDamage, iAmmoDamage, pAttacker, pInflictor, iAmmoDamageType,
+			Damage(bDoDebugHit, bStartedInWater, bEndNotWater, iFlags, iDamage, iPlayerDamage, iNPCDamage, iAmmoDamage, pAttacker, pInflictor, iAmmoDamageType,
 				tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect, tInfo)
 			// do damage, paint decals
 			-- https://github.com/Facepunch/garrysmod-issues/issues/2741
@@ -1213,7 +1213,7 @@ function PLAYER:FireCSSBullets(tInfo)
 			flCurrentPlayerDamage = flCurrentPlayerDamage * flDecay
 			flCurrentNPCDamage = flCurrentNPCDamage * flDecay
 			
-			Damage(bDoDebugHit, bStartedWater, bEndNotWater, iFlags, flCurrentDamage, flCurrentPlayerDamage, flCurrentNPCDamage, bIsPlayer and iAmmoPlayerDamage or iAmmoNPCDamage, pAttacker,
+			Damage(bDoDebugHit, bStartedInWater, bEndNotWater, iFlags, flCurrentDamage, flCurrentPlayerDamage, flCurrentNPCDamage, bIsPlayer and iAmmoPlayerDamage or iAmmoNPCDamage, pAttacker,
 				pInflictor, iAmmoDamageType, tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect, tInfo)
 			
 			// check if we reach penetration distance, no more penetrations after that

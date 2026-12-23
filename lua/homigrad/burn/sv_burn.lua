@@ -111,6 +111,8 @@ local function store(ent, heat, force)
 	end
 end
 
+Burn.Intensity = fireIntensity
+
 local function stamp(owner, value)
 	value = value or CurTime()
 	owner:SetNW2Float("hg_burn_last", value)

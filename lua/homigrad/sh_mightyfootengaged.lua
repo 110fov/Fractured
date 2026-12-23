@@ -400,6 +400,11 @@ if SERVER then
     util.AddNetworkString("MFDoorBust")
 
     function MFHit(ply)
+        -- the head of someone on the ground, under the crosshair (sv_curbstomp.lua)
+        local stompRag = ply.hgStompRag
+        ply.hgStompRag = nil
+        if hg.TryStompHead and hg.TryStompHead(ply, stompRag) then return end
+
         ply:LagCompensation(true)
         local dropkicking = (!ply:OnGround() and ply:WaterLevel() < 2) and ply:GetMoveType() ~= MOVETYPE_LADDER and ply:GetMoveType() ~= MOVETYPE_NOCLIP
         local org = ply.organism
@@ -445,6 +450,18 @@ if SERVER then
             mask = 1174421515
         }
         local trace = util.TraceHull(trable)
+
+        -- a stomp lands where you look, not where the recorded leg happens to be
+        local stomping = not dropkicking and ply:GetNWString("hg_CustomAnim", "") == "curbstomp_base"
+        if stomping and not (IsValid(trace.Entity) and (trace.Entity:IsPlayer() or trace.Entity:IsRagdoll())) then
+            local spot = ply:GetNWVector("hg_StompAt", endPos)
+            local down = util.TraceHull({ start = Vector(spot.x, spot.y, ply:GetPos().z + 34), endpos = spot - Vector(0, 0, 8),
+                filter = kickFilter, mins = -hullvec, maxs = hullvec, mask = 1174421515 })
+            if down.Hit and not down.StartSolid then
+                trace = down
+                startPos, endPos = down.StartPos, down.HitPos
+            end
+        end
 
         local velocity = ply:GetVelocity():Length()
 
@@ -511,7 +528,7 @@ if SERVER then
                 sound.Play("mightyfoot.kickwall", sndpos, 65, math.random(90, 110), 1)
             end
 
-            sound.Play(surfprop.impactSoftSound, sndpos, 65, math.random(90, 110), 1)
+            hg.HitSound(surfprop.impactSoftSound, sndpos, 65, math.random(90, 110), 1)
 
             -- NZOMBIES SUPPORT
             if string.find(engine.ActiveGamemode(), "nzombies") then
@@ -551,15 +568,10 @@ if SERVER then
                 end
             end
 
-            -- curb stomp: stomping the head of a face-down body whose head is
-            -- raised above its chest (sv_curbstomp.lua)
-            if isStomp and ent:IsRagdoll() and hg.IsCurbStomp and hg.IsCurbStomp(ent, dmgPos) then
-                kickinfo:SetDamage(kickinfo:GetDamage() * (hg.CurbStompMul and hg.CurbStompMul() or 10))
-                hg.DoCurbStomp(ent, ply)
-            end
 
             if not ent:IsWorld() then
                 ent:TakeDamageInfo(kickinfo)
+                if stomping and hg.StompStop then hg.StompStop(ply, ent, trace.HitPos) end
             end
 
             -- Knock-down + head-kick pain (meleecity integration)
@@ -940,9 +952,11 @@ if SERVER then
             local zcAnim
             if not dropkicking then
                 local pitch = ply:EyeAngles().x
-                if ply:Crouching() or ply:KeyDown(IN_DUCK) then
+                local crouched = ply:Crouching() or ply:KeyDown(IN_DUCK)
+                ply.hgStompRag = not crouched and hg.StompTarget and hg.StompTarget(ply) or nil
+                if crouched then
                     zcAnim = "kick_pistol_base_crouch"
-                elseif pitch > 60 then
+                elseif pitch > 60 or ply.hgStompRag then
                     zcAnim = "curbstomp_base"
                 elseif pitch > 35 then
                     zcAnim = "kick_pistol_25_base"
@@ -962,6 +976,7 @@ if SERVER then
                 local speedmul = 2 - frac
                 local dur, stopAdjust = 1.5 * speedmul, 0.3 * speedmul
                 ply:EmitSound("player/clothes_generic_foley_0" .. math.random(1, 5) .. ".wav", 65)
+                if hg.PickKickStyle then hg.PickKickStyle(ply, zcAnim) end
                 ply:PlayCustomAnims(zcAnim, true, dur, true, stopAdjust, {
                     [0.12] = function(p)
                         if hg.GetCurrentCharacter(p):IsRagdoll() then return end
@@ -975,7 +990,7 @@ if SERVER then
                         if hg.GetCurrentCharacter(p):IsRagdoll() then return end
                         if not p:IsOnGround() then p:PlayCustomAnims("") return end
                         local ang = p:EyeAngles()
-                        if ang[1] > 55 and not (p:KeyDown(IN_DUCK) or p:Crouching()) then
+                        if (ang[1] > 55 or IsValid(p.hgStompRag)) and not (p:KeyDown(IN_DUCK) or p:Crouching()) then
                             p:ViewPunch(Angle(2, -1, 1))
                             return
                         end

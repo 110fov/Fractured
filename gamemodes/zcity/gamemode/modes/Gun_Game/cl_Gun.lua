@@ -513,6 +513,8 @@ function MODE:HUDPaint()
     local rnd = CurrentRound and CurrentRound() or nil
     if not (rnd and rnd.name == "gungame") then return end
     flash = math.Approach(flash, 0, FrameTime() * 1.5)
+    local hudY = ScrH() * 0.012 -- under the clock (hud/cl_frac_round_ui.lua)
+    local introOver = CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5
 
     if roundSeconds > 0 then
         local roundStart = (zb and zb.ROUND_START) or 0
@@ -532,37 +534,24 @@ function MODE:HUDPaint()
             end)
             lastMinutePlayed = true
         end
-        draw.SimpleText(string.FormattedTime(remain, "%02i:%02i"), "ZB_InterfaceMedium", ScrW() * 0.5, ScreenScale(3), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        -- (not over the round intro)
+        if CurTime() > roundStart + 8.5 then
+            hudY = hg.RoundTimer("Gun game", "Gun game", roundStart + roundSeconds, roundSeconds)
+        end
     end
 
-    if CurTime() < graceEnd and graceEnd > 0 then
-        local left = math.ceil(math.max(0, graceEnd - CurTime()))
-        draw.SimpleText("Get ready — " .. left .. "s", "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScrH() * 0.45, Color(220, 220, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    if introOver and CurTime() < graceEnd and graceEnd > 0 then
+        hg.ReadyCount("Get ready", graceEnd)
     end
 
-    if currentStage and stageTotal then
-        local w = ScrW()
-        local h = ScreenScale(50)
-        local bg = Color(0, 0, 0, 150)
-        local x = w * 0.3
-        local y = ScreenScale(10)
-        local outline = Color(235, 235, 235, 70)
-
-        draw.RoundedBox(0, x, y, w * 0.4, h, bg)
-
-        surface.SetDrawColor(outline)
-        surface.DrawOutlinedRect(x, y, w * 0.4, h, 1)
-
-        draw.SimpleText(string.format("GUN GAME - LEVEL %d / %d", currentStage, stageTotal), "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(18), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText("Weapon: " .. WeaponName(currentWeapon), "ZB_InterfaceMedium", w * 0.5, ScreenScale(27), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-        local nextText = isFinalStage and "FINAL WEAPON - get a kill to WIN" or ("Next: " .. WeaponName(nextWeapon))
-        draw.SimpleText(nextText, "ZB_InterfaceMedium", w * 0.5, ScreenScale(36), isFinalStage and Color(235, 235, 235) or Color(180, 180, 180), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText("Kills: " .. tostring(kills or 0), "ZB_InterfaceMedium", w * 0.5, ScreenScale(45), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    if currentStage and stageTotal and introOver then
+        hudY = hg.StagePlate("gun_game", { title = "Level", stage = currentStage, total = stageTotal, y = hudY,
+            weapon = WeaponName(currentWeapon), kills = kills,
+            next = isFinalStage and "Final weapon: one kill wins" or ("Next: " .. WeaponName(nextWeapon)) })
     end
 
     if (lastStageBannerUntil or 0) > CurTime() and lastStageName ~= "" then
-        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScreenScale(68), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, hudY + ScreenScale(8), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
 
     -- "You were shot by ..." message

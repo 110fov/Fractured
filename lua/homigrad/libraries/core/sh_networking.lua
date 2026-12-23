@@ -347,6 +347,7 @@ else
     end
 
     function entityMeta:SetNetVar(key, value, receiver)
+    	if self == NULL then return end -- removed before a delayed call got here
     	if (CheckBadType(key, value)) then return end
 
 		zb.net.list[self] = zb.net.list[self] or {}
@@ -366,6 +367,7 @@ else
 	end
 
     function entityMeta:SendNetVar(key, receiver)
+    	if self == NULL then return end
     	net.Start("zbNetVarSet")
     	net.WriteUInt(self:EntIndex(), 16)
     	net.WriteString(key)

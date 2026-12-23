@@ -15,7 +15,7 @@ util.AddNetworkString("hg_evaluate_stop")
 local cvVisible = CreateConVar("hg_evaluate_visible", "1", FCVAR_ARCHIVE,
 	"Other players see a traitor looking over their palms while they evaluate", 0, 1)
 
-local ANIM_LEN = 6.95 -- LOOK_IN + HOLD in cl_evaluate.lua
+local ANIM_LEN = 8.2 -- LOOK_IN + HOLD in cl_evaluate.lua
 local UNLOCK_AFTER = 300
 local COOLDOWN = 30
 local CREDIT_WINDOW = 60 -- a death within this long of their last hit is credited to that attacker
@@ -58,11 +58,20 @@ hook.Add("PlayerDeath", "hg_evaluate_kills", function(victim, _, attacker)
 	victim.hgEvalLastBy = nil
 	if not IsValid(killer) or not killer.isTraitor or victim.isTraitor then return end
 	killer.hgEvalKills = (killer.hgEvalKills or 0) + 1
+	-- the last three, latest first
+	local list = killer.hgEvalVictims or {}
+	killer.hgEvalVictims = list
+	local name = victim.GetPlayerName and victim:GetPlayerName()
+	if not isstring(name) or name == "" then name = victim:GetNWString("PlayerName", "") end
+	if name == "" then name = victim:Nick() end
+	table.insert(list, 1, name)
+	list[4] = nil
 end)
 
 local function ResetRound()
 	for _, p in player.Iterator() do
 		p.hgEvalKills = 0
+		p.hgEvalVictims = nil
 		p.hgEvalNext = 0
 		p.hgEvalLastBy = nil
 		p:SetNWFloat("hgEvalEnd", 0)
@@ -79,6 +88,21 @@ hook.Add("ZB_EndRound", "hg_evaluate_reset", ResetRound)
 -- police: 0 = not coming this round, 1 = on the way (policeAt: when), 2 = already here
 local POLICE_NONE, POLICE_COMING, POLICE_HERE = 0, 1, 2
 
+-- everyone else still alive (not traitors): how many, out cold, carrying a gun
+local function Others(ply)
+	local n, down, armed = 0, 0, 0
+	for _, p in player.Iterator() do
+		if p ~= ply and p:Alive() and not p.isTraitor and p:Team() ~= TEAM_SPECTATOR then
+			n = n + 1
+			if p.organism and p.organism.otrub then down = down + 1 end
+			for _, w in ipairs(p:GetWeapons()) do
+				if w.ishgweapon then armed = armed + 1 break end
+			end
+		end
+	end
+	return n, down, armed
+end
+
 local function Reply(ply, ok, reason, nextAt, kills, target, police, policeAt)
 	net.Start("hg_evaluate_result")
 		net.WriteBool(ok)
@@ -90,6 +114,13 @@ local function Reply(ply, ok, reason, nextAt, kills, target, police, policeAt)
 			if target then net.WriteVector(target) end
 			net.WriteUInt(police or POLICE_NONE, 2)
 			net.WriteFloat(policeAt or 0)
+			local others, down, armed = Others(ply)
+			net.WriteUInt(others, 8)
+			net.WriteUInt(down, 8)
+			net.WriteUInt(armed, 8)
+			local list = ply.hgEvalVictims or {}
+			net.WriteUInt(math.min(#list, 3), 2)
+			for i = 1, math.min(#list, 3) do net.WriteString(list[i]) end
 		end
 	net.Send(ply)
 end

@@ -44,7 +44,8 @@ local function Report(ply)
 		own[#own + 1] = "euphoria pose " .. tostring(E.Active[rag].seq or "custom") .. (E.Active[rag].fadeEnd and " (fading)" or "")
 	end
 	if E and E.Stiffened and E.Stiffened[rag] then own[#own + 1] = "euphoria stiffened" end
-	if hg.IsRagdollStumbling and hg.IsRagdollStumbling(rag) then own[#own + 1] = "stumbling" end
+
+	if hg.IsStumbling and hg.IsStumbling(ply) then own[#own + 1] = "stumble" end
 	if hg.IsForcedDown and hg.IsForcedDown(ply) then own[#own + 1] = "forced down" end
 	add("body owned by: " .. (#own > 0 and table.concat(own, ", ") or "nothing"))
 
@@ -61,8 +62,8 @@ local function Report(ply)
 	local st = ply.ZC_Neck
 	if st then
 		local function f(v) return v and string.format("%.1fs ago", now - v) or "no" end
-		add(string.format("neck cut: fallen=%s stumblePending=%s fallTime=%s floorTime=%s air=%s smallCalm=%s balanceBroken=%s postureDeath=%s ready=%s",
-			tostring(st.fallen), tostring(st.stumblePending), f(st.fallTime), f(st.floorTime), tostring(st.air),
+		add(string.format("neck cut: fallen=%s fallTime=%s floorTime=%s air=%s smallCalm=%s balanceBroken=%s postureDeath=%s ready=%s",
+			tostring(st.fallen), f(st.fallTime), f(st.floorTime), tostring(st.air),
 			tostring(st.smallCalm), tostring(st.balanceBroken), tostring(st.postureDeath), tostring(st.ready)))
 		add("neck cut: carried=" .. tostring(rag:IsPlayerHolding()) .. " rag matches=" .. tostring(st.rag == rag)
 			.. " standUntil=" .. tostring(st.standUntil and string.format("%.1f", st.standUntil - now) or "no"))

@@ -2,6 +2,34 @@ hg.organism = hg.organism or {}
 --local Organism = hg.organism
 hg.organism.list = hg.organism.list or {}
 local hook_Run = hook.Run
+function hg.organism.EnsureO2(org)
+	if not istable(org) then return end
+
+	local o2 = org.o2
+	if istable(o2) then
+		if not isnumber(o2.range) then o2.range = 30 end
+		if not isnumber(o2.regen) then o2.regen = 4 end
+		if not isnumber(o2.k) then o2.k = 0.5 end
+		if not isnumber(o2[1]) then o2[1] = o2.range end
+		o2.range = math.Clamp(o2.range, 1, 100)
+		o2.regen = math.Clamp(o2.regen, 0, 30)
+		o2.k = math.Clamp(o2.k, 0, 1)
+		o2[1] = math.Clamp(o2[1], 0, o2.range)
+		o2.curregen = math.Clamp(isnumber(o2.curregen) and o2.curregen or o2.regen, 0, 30)
+		return o2
+	end
+
+	o2 = {
+		[1] = isnumber(o2) and o2 or 30,
+		range = 30,
+		regen = 4,
+		k = 0.5,
+		curregen = 4
+	}
+	org.o2 = o2
+	return o2
+end
+
 function hg.organism.Add(ent)
 	ent.organism = {
 		owner = ent
@@ -14,6 +42,7 @@ function hg.organism.Add(ent)
 end
 
 function hg.organism.Clear(org)
+	if not istable(org) then return end
 	hook_Run("Org Clear", org)//.owner.organism_internal)
 	if IsValid(org.owner) then org.owner.fullsend = true end
 	hg.send_organism(org)
@@ -35,15 +64,15 @@ hook.Add("PostPlayerDeath", "homigrad-organism", function(ply)
 
 	if IsValid(ragdoll) then
 		local newOrg = hg.organism.Add(ragdoll)
-		-- fractured: DEEP copy. A plain Merge copied every sub-table (lungsL/R,
-		-- o2, stamina, wounds, dmgstack...) by reference, so the corpse and the
-		-- respawned player shared them: shooting your old corpse damaged you,
-		-- and your respawn reset refilled the corpse.
-		table.Merge(newOrg, table.Copy(ply.organism))
+		-- fractured: a deep copy, or the corpse and the respawned player share
+		-- their wound / lung / oxygen tables and shooting the corpse hurts the player
+		local orgCopy = table.Copy(ply.organism)
+		orgCopy.owner = nil
+		table.Merge(newOrg, orgCopy)
 
 		hook.Run("RagdollDeath", ply, ragdoll)
 
-		table.Merge(zb.net.list[ragdoll], zb.net.list[ply])
+		if zb.net.list[ragdoll] and zb.net.list[ply] then table.Merge(zb.net.list[ragdoll], zb.net.list[ply]) end
 
 		newOrg.alive = false
 		newOrg.owner = ragdoll
@@ -60,6 +89,7 @@ end)
 local tickrate = 1 / 10
 local CurTime = CurTime
 local SysTime = SysTime
+timer.Remove("homigrad-organism")
 
 -- fractured: every organism still thinks 10 times a second, but they no longer
 -- all do it in the same tick. With 14+ players (and their corpses) that one tick
@@ -86,6 +116,8 @@ hook.Add("Think", "homigrad-organism", function()
 	local count, n = 0, 0
 	for owner, org in pairs(hg.organism.list) do
 		count = count + 1
+		if not IsValid(owner) or org.owner ~= owner then hg.organism.list[owner] = nil continue end
+		if org.godmode then org.hgOrgLast = nil continue end
 		if (org.hgOrgNext or 0) <= time then
 			n = n + 1
 			due[n] = owner
@@ -108,7 +140,8 @@ hook.Add("Think", "homigrad-organism", function()
 			local last = org.hgOrgLast
 			org.hgOrgLast = now
 			org.hgOrgNext = time + ThinkRate(owner, org, time)
-			if last then hook_Run("Org Think", owner, org, (now - last) * timescale) end
+			if not istable(org.o2) then hg.organism.EnsureO2(org) end
+			if last then hook_Run("Org Think", owner, org, math.Clamp((now - last) * timescale, 0, 1)) end
 		end
 	end
 	for i = 1, n do due[i] = nil end
@@ -116,8 +149,11 @@ end)
 
 local lastcall = SysTime()
 hook.Add("Org Think Call", "homigrad-organism", function(owner, org)
-	if (SysTime() - lastcall) < tickrate then return end
-	lastcall = SysTime()
+	if not IsValid(owner) or not org or org.owner ~= owner then return end
+	local sysTime = SysTime()
+	if (sysTime - lastcall) < tickrate then return end
+	lastcall = sysTime
+	if not istable(org.o2) then hg.organism.EnsureO2(org) end
 	hook_Run("Org Think", owner, org, 0.00001)
 end)
 

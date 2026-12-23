@@ -10,7 +10,7 @@
 
 local NW_END, NW_SEV = "hg_nosebleed_end", "hg_nosebleed_sev"
 local NW_WIPE = "hg_nosewipe_at" -- CurTime the left-hand nose wipe started
-local WIPE_LEN = 1.7
+local WIPE_LEN = 2.4
 
 local function OwnerOf(ent)
 	if not IsValid(ent) then return nil end
@@ -24,6 +24,7 @@ end
 
 if SERVER then
 	local MIN_DAMAGE = 4      -- lighter taps don't do anything
+	local MIN_FALL = 8        -- hitting the floor head first
 	local BLUNT = bit.bor(DMG_CLUB, DMG_CRUSH, DMG_GENERIC, DMG_FALL, DMG_PHYSGUN)
 	local BLOOD_PER_SEC = 1.2 -- blood lost per second per severity level (out of 5000)
 
@@ -50,8 +51,11 @@ if SERVER then
 		if dmgInfo:IsBulletDamage() or dmgInfo:IsDamageType(DMG_SLASH) or dmgInfo:IsDamageType(DMG_BLAST) then return end
 		local dt = dmgInfo:GetDamageType()
 		if dt ~= 0 and bit.band(dt, BLUNT) == 0 then return end
-		local dmg = dmgInfo:GetDamage() or 0
-		if dmg < MIN_DAMAGE then return end
+		-- the damage the hit came in with: the skull and jaw scale what is left
+		-- in dmgInfo to almost nothing
+		local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage() or 0
+		-- a body rolling along the floor bumps its head all the time
+		if dmg < (dmgInfo:IsDamageType(DMG_FALL) and MIN_FALL or MIN_DAMAGE) then return end
 		local ply = OwnerOf(victim)
 		if not ply or not ply:Alive() then return end
 		-- a solid punch usually does it, a heavy blow always does
@@ -208,83 +212,47 @@ end)
 
 -- ---------------------------------------------------------------------------
 -- client: wiping the nose with the left hand. The server picks when (NW_WIPE,
--- only with a free left hand, not every time). Same approach as the cut-wrist
--- hold (sh_arm_artery.lua): TPIK is off for the moment of the wipe and the left
--- arm is solved onto the nose with hg.PoseArmC.
+-- only with a free left hand, not every time). Called from hg.MainTPIKFunction
+-- (cl_tpik.lua), on the shared hands (homigrad/cl_frac_hands.lua).
+--
+-- Two passes under the nose with the side of the finger, a look at what came
+-- off, and it is wiped on the trousers.
 -- ---------------------------------------------------------------------------
-local function Wiping(ply)
+function hg.NoseHands(ply, ent, wpn)
 	local at = ply:GetNWFloat(NW_WIPE, 0)
-	return at > 0 and CurTime() - at < WIPE_LEN, at
+	if at <= 0 then return end
+	local f = (CurTime() - at) / WIPE_LEN
+	if f < 0 or f >= 1 or ent ~= ply or not ply:Alive() or not IsValid(wpn) then return end
+	if ply:GetNWBool("ZC_NeckStagger", false) or IsValid(ply:GetNWEntity("FracLootEnt")) then return end
+	local H = hg.FracHands
+	if not H or not hg.CanUseLeftHand(ply) then return end
+	local fr = H.Frame(ply)
+	local nose, look = NosePos(ply)
+	if not fr or not nose then return end
+	local E = H.Ease
+	local up = fr.up
+	local yaw = Angle(0, look.y, 0)
+	local fwd, right = yaw:Forward(), yaw:Right()
+
+	-- across under the nose, right to left: once slowly, once quickly
+	local pass = f < 0.2 and 0 or f < 0.38 and E((f - 0.2) / 0.18) or f < 0.45 and 1 - E((f - 0.38) / 0.07) or E((f - 0.45) / 0.12)
+	local press = math.sin(math.Clamp((f - 0.2) / 0.37, 0, 1) * math.pi)
+	local face = nose - up * (2.1 - 0.35 * press) + fwd * (2.2 - 0.7 * press) + right * Lerp(pass, 2.6, -3.4)
+	local seen = fr.mid + fr.fwd * 13 - fr.right * 5 - up * 1.5
+	local leg = fr.mid - fr.right * 9.5 + fr.fwd * (3.5 + 1.5 * math.sin(f * 40)) - up * (21 + 2 * E((f - 0.86) / 0.08))
+
+	local toLook, toLeg = E((f - 0.57) / 0.1), E((f - 0.74) / 0.11)
+	local palm = LerpVector(toLeg, LerpVector(toLook, face, seen), leg)
+	-- side of the finger against the lip, then the palm turned up to the eyes, then flat on the leg
+	local fingers = LerpVector(toLeg, LerpVector(toLook, right * 0.9 + up * 0.25 + fwd * 0.1, fr.right * 0.75 + fr.fwd * 0.35 + up * 0.35), -up * 0.9 + fr.fwd * 0.3)
+	local normal = LerpVector(toLeg, LerpVector(toLook, -fwd * 0.8 - up * 0.45, up * 0.5 - fr.fwd * 0.8), fr.right)
+	local ang = H.PalmAngle(fingers, normal)
+	local w = E(f / 0.17) * (1 - E((f - 0.9) / 0.1))
+
+	ply.lerp_lh = 1
+	H.ElbowOut(ply, fr, "L", 12, 10, 1)
+	H.Place(ply, wpn, "L", H.Reach(fr, "L", H.WristFor(palm, ang), 21), ang, w)
+	-- loosely closed for the wipe, opened to look, rubbing on the way off
+	local open = toLook * (1 - toLeg)
+	H.Fingers(ply, "L", { Lerp(open, -26, -8), Lerp(open, -34, -14), Lerp(open, -20, -8), w = w, amp = open > 0.5 and 0.35 or 0.04, rate = 9 })
 end
-
-timer.Simple(0, function()
-	if not hg or not hg.ShouldTPIK or hg.HG_NoseWipeTPIK then return end
-	hg.HG_NoseWipeTPIK = true
-	local old = hg.ShouldTPIK
-	hg.ShouldTPIK = function(ply, ...)
-		if IsValid(ply) and not IsValid(ply.FakeRagdoll) and Wiping(ply) then
-			-- keep the TPIK cache in step (same as the execution wrapper)
-			ply.cachedval = false
-			ply.cachedtpik = CurTime() + 0.1
-			ply.HG_WipeTPIKOff = true
-			return false
-		end
-		if IsValid(ply) and ply.HG_WipeTPIKOff then
-			ply.HG_WipeTPIKOff = nil
-			ply.cachedtpik = 0
-		end
-		return old(ply, ...)
-	end
-end)
-
-local L_FINGERS = { "Finger0", "Finger01", "Finger02", "Finger1", "Finger11", "Finger12", "Finger2", "Finger21", "Finger22",
-	"Finger3", "Finger31", "Finger32", "Finger4", "Finger41", "Finger42" }
-local wipePosed = setmetatable({}, { __mode = "k" })
-
-local function ResetLeftArm(ply)
-	local b = hg.ArmBonesC and hg.ArmBonesC(ply, "L")
-	if b then for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end end
-	for _, name in ipairs(L_FINGERS) do
-		local bone = ply:LookupBone("ValveBiped.Bip01_L_" .. name)
-		if bone then ply:ManipulateBoneAngles(bone, angle_zero) end
-	end
-end
-
-local function Smooth(x)
-	x = math.Clamp(x, 0, 1)
-	return x * x * (3 - 2 * x)
-end
-
-hook.Add("Think", "HG_NoseWipePose", function()
-	if not hg or not hg.PoseArmC or not hg.ArmBonesC or not hg.ReadArmC then return end
-	local now = CurTime()
-	for _, ply in player.Iterator() do
-		local on, at = Wiping(ply)
-		if on and ply:Alive() and not IsValid(ply.FakeRagdoll) and not ply:IsDormant()
-			and ply:GetPos():DistToSqr(EyePos()) < 2000 * 2000 then
-			local b = hg.ArmBonesC(ply, "L")
-			if not b then continue end
-			for i = 1, 3 do ply:ManipulateBoneAngles(b[i], angle_zero) end
-			ply:SetupBones()
-			local m = hg.ReadArmC(ply, b)
-			local nose = NosePos(ply)
-			if not (m and nose) then continue end
-
-			-- up (0-0.3), the wrist sweeps across under the nose (0.3-0.75), down (0.75-1)
-			local f = (now - at) / WIPE_LEN
-			local w = f < 0.3 and Smooth(f / 0.3) or (f > 0.75 and Smooth((1 - f) / 0.25) or 1)
-			local sweep = (f >= 0.3 and f <= 0.75) and math.sin((f - 0.3) / 0.45 * math.pi * 2) or 0
-			local ra = ply.GetRenderAngles and ply:GetRenderAngles() or ply:GetAngles()
-			local yaw = Angle(0, ra.y, 0)
-			local fwd, right = yaw:Forward(), yaw:Right()
-			local target = nose + fwd * 2.5 - right * (1.5 - sweep * 3) - Vector(0, 0, 2)
-			local pole = (-right + Vector(0, 0, -1)):GetNormalized() -- elbow out and down
-			hg.PoseArmC(ply, b, m, target, pole, w)
-			if hg.ClenchHandC then hg.ClenchHandC(ply, "L", 0.35 * w, false, true) end
-			wipePosed[ply] = true
-		elseif wipePosed[ply] then
-			wipePosed[ply] = nil
-			ResetLeftArm(ply)
-		end
-	end
-end)

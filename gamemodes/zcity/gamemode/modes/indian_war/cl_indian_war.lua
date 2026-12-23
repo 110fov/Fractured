@@ -59,10 +59,10 @@ end
 -- fade to transparent across their width, so they read as haze instead of the
 -- hard rectangular fog bands the old edge layers produced.
 local zoneVignette = {
-	l = Material("vgui/gradient-l"),
-	r = Material("vgui/gradient-r"),
-	u = Material("vgui/gradient-u"),
-	d = Material("vgui/gradient-d"),
+	l = hg.GradMat("vgui/gradient-l"),
+	r = hg.GradMat("vgui/gradient-r"),
+	u = hg.GradMat("vgui/gradient-u"),
+	d = hg.GradMat("vgui/gradient-d"),
 }
 
 local zoneFogAmount = 0
@@ -464,15 +464,7 @@ end
 local function IntroField(w, h, a, now)
 	surface.SetDrawColor(255, 150, 40, 255 * a)
 	surface.DrawRect(0, 0, w, h)
-	local bands = 48
-	for i = 0, bands - 1 do
-		local k = i / (bands - 1)
-		local r = Lerp(k, 255, 22)
-		local g = Lerp(k, 150, 110)
-		local b = Lerp(k, 40, 50)
-		surface.SetDrawColor(r, g, b, 255 * a)
-		surface.DrawRect(0, math.floor(h * i / bands), w, math.ceil(h / bands) + 1)
-	end
+	hg.Kit.Grad("d", 0, 0, w, h, 22, 110, 50, 255 * a)
 	draw.NoTexture()
 	local cx, cy = w / 2, h * 0.42
 	local R = math.max(w, h)

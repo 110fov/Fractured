@@ -4,8 +4,7 @@
 -- faked/dead — freezing physics froze the player along with it. Damping is the
 -- only lever here, and it is applied exclusively to ent:IsRagdoll() entities.
 --
--- Unconscious living bodies additionally get ragdoll.power lowered in
--- homigrad/fake/sv_control.lua. Deaths roll 10-20 s, weighted towards 20.
+-- Deaths roll 10-20 s, weighted towards 20.
 
 local CVAR = "hg_stiffening_test"
 

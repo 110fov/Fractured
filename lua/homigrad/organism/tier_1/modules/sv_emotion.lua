@@ -478,6 +478,24 @@ local function PlayerOf(ent)
 	end
 end
 
+-- Who had a hand in what happened to somebody: nobody is shocked by a death they caused,
+-- whether it was the last hit, the cut they bled out from or the choke that put them down.
+-- Kept until the victim spawns again; it moves onto the body when they die.
+local function Blame(victim, by)
+	by = PlayerOf(by)
+	if not by or by == victim or not IsValid(victim) then return end
+	victim.hgEmoHurtBy = victim.hgEmoHurtBy or setmetatable({}, { __mode = "k" })
+	victim.hgEmoHurtBy[by] = true
+end
+E.Blame = Blame
+
+hook.Add("HomigradDamage", "HG_Emotions_Blame", function(victim, dmg)
+	victim = PlayerOf(victim)
+	if not victim or not dmg then return end
+	Blame(victim, dmg:GetAttacker())
+	if IsValid(victim:GetNWEntity("ChokedBy")) then Blame(victim, victim:GetNWEntity("ChokedBy")) end
+end)
+
 hook.Add("PostEntityTakeDamage", "HG_Emotions", function(ent, dmg, took)
 	if not took then return end
 	local atk = dmg:GetAttacker()
@@ -499,6 +517,7 @@ hook.Add("PostEntityTakeDamage", "HG_Emotions", function(ent, dmg, took)
 	vs.lastHurt, vs.lastHurtBy = now, atk
 	as.lastHit, as.lastHitWho = now, victim
 	vs.lastDisrupt, as.lastDisrupt = now, now
+	Blame(victim, atk)
 	AddViolence(victim:GetPos())
 
 	local modeOn = ModeActive()
@@ -522,7 +541,12 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 	local now = CurTime()
 	local pos = victim:GetPos()
 	AddViolence(pos)
-	local killer = IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim and attacker or nil
+	local killer = PlayerOf(attacker)
+	if killer == victim then killer = nil end
+	Blame(victim, attacker)
+	Blame(victim, inflictor)
+	Blame(victim, victim:GetPhysicsAttacker(10))
+	local caused = victim.hgEmoHurtBy or {}
 	local modeOn = ModeActive()
 
 	if killer and killer:Alive() and PlayerFeels(killer, modeOn) then
@@ -548,13 +572,13 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 		rag.hgEmoCorpse = true
 		rag.hgEmoKiller = killer
 		rag.hgEmoHurtBy = rag.hgEmoHurtBy or setmetatable({}, { __mode = "k" })
-		if killer then rag.hgEmoHurtBy[killer] = true end
+		for by in pairs(caused) do rag.hgEmoHurtBy[by] = true end
 	end)
 
 	-- witnesses
 	local eye = victim:EyePos()
 	for _, w in player.Iterator() do
-		if w == victim or w == killer or not w:Alive() or not PlayerFeels(w, modeOn) then continue end
+		if w == victim or caused[w] or not w:Alive() or not PlayerFeels(w, modeOn) then continue end
 		local wp = w:EyePos()
 		local d2 = wp:DistToSqr(eye)
 		if d2 > 1500 * 1500 then continue end
@@ -574,6 +598,7 @@ end)
 -- A traitor enjoys it. Uses the kill credit from the XP system, so someone who
 -- bleeds out later still counts. Killing a fellow traitor brings nothing.
 hook.Add("HG_KillCredited", "HG_Emotions", function(killer, victim)
+	Blame(victim, killer)
 	if not killer.isTraitor or victim.isTraitor or not killer:Alive() then return end
 	if not PlayerFeels(killer, ModeActive()) then return end
 	local ks = State(killer)
@@ -588,6 +613,7 @@ end)
 
 hook.Add("PlayerSpawn", "HG_Emotions", function(ply)
 	if OverrideSpawn then return end
+	ply.hgEmoHurtBy = nil
 	Reset(ply)
 end)
 

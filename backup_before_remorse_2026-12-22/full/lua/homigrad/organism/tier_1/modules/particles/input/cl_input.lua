@@ -1,0 +1,255 @@
+local mats = {}
+for i = 1, 6 do
+	mats[i] = CreateMaterial( "blood_particle0"..i, "Sprite", {
+		["$translucent"] = 1,
+		["$vertexalpha"] = 1,
+		["$vertexcolor"] = 1
+	} )
+	mats[i]:SetTexture("$basetexture",Material("decals/blood" .. i):GetTexture("$basetexture"))
+end
+
+--local mat_huy = Material("sprites/mat_jack_irregularcircle")
+-- This texture is used by the blood spray particles and head-gib chunks, not
+-- the world decals (those are registered in lua/zcblood/sh_zcblood_decals.lua).
+local function getBloodTexture(name)
+	local m = Material(name)
+	if m and not m:IsError() then return m:GetTexture("$basetexture") end
+end
+
+local texture = getBloodTexture("zcblood/drops/drop1_1")
+	or getBloodTexture("decals/z_blood1")
+	or getBloodTexture("decals/blood1")
+	or getBloodTexture("decals/blood2")
+	or getBloodTexture("effects/blood_core")
+
+local mat_huy = Material("effects/blood_core")
+if texture then mat_huy:SetTexture("$basetexture", texture) end
+
+local cloudmat = Material("effects/smoke_b")
+if cloudmat:IsError() then cloudmat = mat_huy end
+
+--ð¥ÐüÐéð░ð▓Ðî ÐìÐéð¥ ð╗ÐâÐçÐêðÁ ð▓Ðïð│ð╗ÐÅð┤ð©Ðé
+--[[for i = 4, 6 do
+	mats[i-3] = Material("homigrad/decals/bld" .. i)
+end]]
+local countmats = #mats
+bloodparticles1 = bloodparticles1 or {}
+-- must be the same table the cloud renderer (cl_blood2.lua) draws
+bloodparticles2 = (hg and hg.bloodparticles2) or bloodparticles2 or {}
+hg.bloodparticles2 = bloodparticles2
+local vecZero = Vector(0, 0, 0)
+local function addBloodPart(pos, vel, mat, w, h, artery, kishki, owner)
+	pos = pos + vecZero
+	vel = vel + vecZero
+
+	local pos2 = Vector()
+	pos2:Set(pos)
+
+	if #bloodparticles1 > 180 then table.remove(bloodparticles1, 1) end
+
+	-- [7] is the spawn time: the base draw code and Wiley's drop physics both
+	-- expire particles based on it; owner lets the new blood chain/pool logic
+	-- group drops from the same body together.
+	bloodparticles1[#bloodparticles1 + 1] = {pos, pos2, vel, mat or mat_huy, w or 2, h or 2, CurTime(), nil, artery = artery, kishki = kishki, owner = owner}
+end
+
+local function addBloodPart2(pos, vel, mat, w, h, time, water)
+	time = time or 15
+
+	pos = pos + vecZero
+	vel = vel + vecZero
+
+	local pos2 = Vector()
+	pos2:Set(pos)
+	
+	if #bloodparticles2 > 300 then table.remove(bloodparticles2, 1) end
+	--if water and math.random(2) == 1 then return end
+	--if water and math.random(3) > 1 then return end
+
+	bloodparticles2[#bloodparticles2 + 1] = {pos, pos2, vel, mat or cloudmat, w or 60, h or 60, CurTime() + time, time, water = water}
+end
+
+hg.addBloodPart = addBloodPart
+hg.addBloodPart2 = addBloodPart2
+
+local Rand = math.Rand
+
+local function impact(pos,vel,mul)
+	local max = math.min(mul,8)
+	local iters = math.ceil(math.random(1, max) * 2.5)
+	-- No cloud sprites per hit: these were never drawn before the mist fix
+	-- shared the cloud table, and once visible they added up to ~96 traced
+	-- smoke sprites per shot - laggy, and they smeared over the arterial
+	-- spray. Bullet hits are droplets only, as they always looked.
+
+	for i = 1, iters do
+		local size = 1--math.random(2, 4) * 1
+		addBloodPart(pos, -vel * i / iters + Vector(Rand(-20, 20), Rand(-20, 20), 0), mat_huy, size, size, false, false)
+	end
+end
+
+-- Shotgun pellets send one of these per input/output hole; without a budget a
+-- single close-range blast could queue dozens of full blood bursts in the
+-- same frame and stall the client.
+local impactBudget, impactBudgetTime = 0, 0
+net.Receive("hg_bloodimpact", function()
+	local pos = net.ReadVector()
+	local vel = net.ReadVector() * 500
+	local mul = net.ReadFloat()
+	local amt = net.ReadInt(8)
+	amt = math.Clamp(amt,0,32)
+
+	local now = CurTime()
+	if impactBudgetTime < now then
+		impactBudgetTime = now + 0.1
+		impactBudget = 0
+	end
+	if impactBudget >= 6 then return end
+	impactBudget = impactBudget + 1
+
+	//debugoverlay.Line(pos, vel, 5, color_white)
+	for i = 1, amt do impact(pos,vel,mul) end
+end)
+
+hook.Add("PostEntityFireBullets","kishki",function(ent,bullet)
+	local tr = bullet.Trace
+	local hitEnt = tr.Entity
+	local dmg = bullet.Damage
+	
+	if hitEnt.organism then
+		--impact(tr.HitPos,tr.Normal * dmg,dmg / 10)
+	end
+end)
+
+local function explode(pos, size, force)
+	size = size or 1
+	-- "blood particle explode" sends the position only, so force can be nil
+	force = force or Vector(0, 0, 0)
+	-- meleecityv1 blood mist, at 8x8 (64 puffs) instead of 12x12 (144) so a
+	-- decapitation does not hitch; the puffs are a bit bigger to compensate.
+	local xx, yy = 8, 8
+	local w, h = 360 / xx, 360 / yy
+	for x = 1, xx * size do
+		for y = 1, yy * size do
+			-- mist only: the big "kishki" blob sprites that used to fly out
+			-- here looked like brown lumps, so they are gone
+			addBloodPart2(pos + VectorRand(-10,10), VectorRand(-100,100) * size, cloudmat, 32, 32, 1)
+		end
+	end
+end
+
+net.Receive("addfountain",function()
+	local ent = net.ReadEntity()
+	local force = net.ReadVector()
+	
+	--local bone = net.ReadInt(8)
+	--local lpos = net.ReadVector()
+	--local lang = net.ReadAngle()
+
+	if not IsValid(ent) then return end
+
+	local bone = ent:LookupBone("ValveBiped.Bip01_Neck1")
+	if bone then
+		local mat = ent:GetBoneMatrix(bone)
+		if mat then
+			explode(mat:GetTranslation() + mat:GetAngles():Forward() * 8, 0.5, force)
+		end
+	end
+end)
+
+net.Receive("bloodsquirt", function()
+	local ent = net.ReadEntity()
+	
+	if not IsValid(ent) then return end
+
+	local bone = net.ReadString()
+	local bone = ent:LookupBone(bone)
+	local mat = net.ReadMatrix()
+	local pos = net.ReadVector()
+	local dir = net.ReadVector()
+	local len = dir:Length()
+
+	local ent = hg.RagdollOwner(ent) or ent
+
+	//local mat = ent:GetBoneMatrix(bone)
+	local localPos, localDir = WorldToLocal(pos, dir:Angle(), mat:GetTranslation(), mat:GetAngles())
+
+	local name = "squirtblood"..ent:EntIndex()..dir[1]
+	-- Same ~2.4s stream, now at ~33 Hz and fewer particles. A headshot could
+	-- leave several of these timers running at once; this keeps the stream
+	-- readable without adding hundreds of traced droplets.
+	local i = 80
+	local maxI = i
+	local vechuy = Vector(0,0,0)
+	timer.Create(name, 0.03 * game.GetTimeScale(), i + 10, function()
+		if not IsValid(ent) then timer.Remove(name) return end
+		local ent = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent
+		local amt = i / maxI
+		local mat = ent:GetBoneMatrix(bone)
+		if not mat then timer.Remove(name) return end
+		local pos, dir = LocalToWorld(localPos, localDir, mat:GetTranslation(), mat:GetAngles())
+		dir = dir:Forward() * len
+		vechuy = vechuy + VectorRand(-amt * 5,amt * 5)
+		addBloodPart(pos, dir * amt * 90 + vechuy * amt, mat_huy, math.Rand(3,3), math.Rand(3,3), true, false)
+		i = i - 1
+	end)
+	timer.Adjust(name, 0)
+end)
+
+net.Receive("blood particle explode", function() explode(net.ReadVector()) end)
+
+concommand.Add("testpart", function()
+	local pos = Vector(0, 0, 0)
+	addBloodPart(pos, Vector(25, 0, 0), mat_huy, math.random(10, 15), math.random(10, 15))
+end)
+
+net.Receive("bloodsquirt2", function()
+	local ent = net.ReadEntity()
+	
+	if not IsValid(ent) then return end
+
+	local bone = net.ReadString()
+	local bone = ent:LookupBone(bone)
+	local mat = net.ReadMatrix()
+	local pos = net.ReadVector()
+	local dir = net.ReadVector()
+	local len = dir:Length()
+
+	local ent = hg.RagdollOwner(ent) or ent
+	local ply = ent
+
+	//local mat = ent:GetBoneMatrix(bone)
+	local localPos, localDir = WorldToLocal(pos, dir:Angle(), mat:GetTranslation(), mat:GetAngles())
+
+	if ply == lply then
+		localPos:Add(-Vector(2,-2,0))
+	end
+
+	local name = "squirtblood2"..ent:EntIndex()//..dir[1]
+	local i = 50
+	local maxI = i
+	local vechuy = Vector(0,0,0)
+	timer.Create(name, 0.01 * game.GetTimeScale(), i + 10, function()
+		if not IsValid(ent) then timer.Remove(name) return end
+		local ent = IsValid(ent.FakeRagdoll) and ent.FakeRagdoll or ent
+		local amt = math.max(i / maxI, 0.2)
+		if math.random(5) == 1 then return end
+		local mat = ent:GetBoneMatrix(bone)
+		if not mat then timer.Remove(name) return end
+
+    if ply == lply and (i == 50 or i == 25) and not ply:GetNWBool("NoVomitView", false) then
+        ViewPunch(Angle(15,0,0))
+    end
+
+		local pos, dir = LocalToWorld(localPos, localDir, mat:GetTranslation(), mat:GetAngles())
+		
+		if lply == ply then
+			dir = lply:EyeAngles()
+		end
+
+		dir = dir:Forward() * len
+		addBloodPart(pos + VectorRand(-0.2, 0.2), dir * amt * 90 + VectorRand(-amt * 25,amt * 25), mat_huy, math.Rand(3,3), math.Rand(3,3), false, false)
+		i = i - 1
+	end)
+	timer.Adjust(name, 0)
+end)

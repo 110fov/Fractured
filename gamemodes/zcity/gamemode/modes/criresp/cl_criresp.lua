@@ -3,7 +3,7 @@ MODE.name = "criresp"
 
 local bgMat = Material("criresp/backgrnd.png")
 local flagMat = Material("criresp/flaguus.png")
-local gradientL = Material("vgui/gradient-l")
+local gradientL = hg.GradMat("vgui/gradient-l")
 
 surface.CreateFont("CRI_Huge", {font = "Ethnocentric", size = ScreenScale(30), weight = 500, antialias = true})
 surface.CreateFont("CRI_Title", {font = "Ethnocentric", size = ScreenScale(20), weight = 500, antialias = true})

@@ -386,8 +386,7 @@ end
 function hg.FracHallucinate(ply, duration, laugh)
 	if not IsValid(ply) then return end
 
-	ply.FracHallucinating = true
-	ply.FracHallucinatingUntil = math.max(ply.FracHallucinatingUntil or 0, CurTime() + (duration or 60))
+	if hg.FracStartHallu then hg.FracStartHallu(ply, duration or 60) end
 
 	-- Seeing something that isn't there is funny to a mind that is coming
 	-- apart: the player laughs at their own hallucination.
@@ -401,22 +400,15 @@ end
 
 function hg.FracIsHallucinating(ply)
 	if not IsValid(ply) or not ply.FracHallucinating then return false end
-	return (ply.FracHallucinatingUntil or 0) > CurTime()
+	return (ply.ZC_HalluUntil or 0) > CurTime()
 end
 
-timer.Create("HGFrac_HallucinationExpire", 1, 0, function()
-	for _, ply in player.Iterator() do
-		if not IsValid(ply) then continue end
-		if ply.FracHallucinating and (ply.FracHallucinatingUntil or 0) <= CurTime() then
-			ply.FracHallucinating = nil
-			ply.FracHallucinatingUntil = nil
-		end
-	end
-end)
+-- (the clock lives in sh_weirdevents.lua: the director ends it)
 
 local function FracNearCorpses(ply)
 	for _, ent in ipairs(ents.FindInSphere(ply:GetPos(), 350)) do
-		if ent:GetClass() == "prop_ragdoll" then return true end
+		-- not one of your own making (sv_emotion.lua)
+		if ent:GetClass() == "prop_ragdoll" and not (ent.hgEmoHurtBy and ent.hgEmoHurtBy[ply]) then return true end
 	end
 
 	return false

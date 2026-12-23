@@ -169,7 +169,7 @@ local function Finish(killer, victim, rag, life)
 end
 
 local function Land(s)
-	if s.landed then return end
+	if s.landed or not IsValid(s.victim) then return end
 	s.landed = true
 	local killer, victim, rag = s.killer, s.victim, s.vrag
 	Free(victim, rag)
@@ -319,6 +319,22 @@ hook.Add("PlayerDeath", "HNS_Slam", function(ply)
 	local s = SceneOf(ply)
 	if s and s.killer == ply then Abort(s) end
 end)
+
+-- when no wrestling move can start (too tight, on a slope, still sliding, the
+-- animation is missing...): a plain finishing stomp
+function MODE:HNSStomp(killer, victim)
+	if not MODE.HNSDowned(victim) or not killer:Alive() or IsValid(killer.FakeRagdoll) then return false end
+	if SceneOf(killer) or SceneOf(victim) or (victim.MH_HoldUntil or 0) > CurTime() then return false end
+	local rag, life = victim.FakeRagdoll, victim.hnsSlamLife
+	killer:ViewPunch(Angle(-8, 0, 0))
+	killer:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
+	sound.Play("weapons/slam/throw.wav", killer:GetPos(), 70, 80, 1)
+	timer.Simple(0.35, function()
+		if not IsValid(killer) or not killer:Alive() then return end
+		Land({ killer = killer, victim = victim, vrag = rag, life = life })
+	end)
+	return true
+end
 
 -- hns_slam [giantswing|powerbomb]: puts the hider you look at on the floor and
 -- runs the move on them (admin, during a Hide and Seek round, as a seeker)

@@ -17,8 +17,6 @@ local MIN_BODY_AXIS = 16
 local MIN_SHOULDER_AXIS = 1
 local DISORIENT_MIN = 2
 local DISORIENT_MAX = 6
-local FAIL_CHANCE_MIN = 0.05
-local FAIL_CHANCE_MAX = 0.75
 local FAIL_PROGRESS_MIN = 0.5
 local FAIL_PROGRESS_RANGE = 0.3
 local IMMOB_MIN = 10
@@ -27,19 +25,43 @@ local MAX_SLOWDOWN = 0.45
 local RAISE_TIME = 0.5
 local ARM_SLOWDOWN = 0.55
 local BRAIN_DAMAGE_DIS = 0.05
-local DISRUPT_MAX = 40
+local DISRUPT_MAX = 25
 local BLUNT_MUL = 1.5
 local BLAST_INSTANT = 30
 local IMPACT_MIN = 400
 local IMPACT_MUL = 1 / 15
-local KICK_CANCEL_CHANCE = 0.4
-local PAIN_MIN = 50
-local PAIN_MAX = 100
-local PAIN_SLOWDOWN = 0.15
-local PAIN_WOBBLE = 0.5
 local PAIN_CUR_WEIGHT = 0.6
 local PAIN_AVG_WEIGHT = 0.4
+-- pain, 0-100: how it slows you down, shakes you and makes you slip
+local PAIN_SLOW_FROM, PAIN_SLOW_MAX = 8, 0.55
+local PAIN_SLIP_FROM, PAIN_SLIP_MAX = 25, 0.7
+local PAIN_WOBBLE_FROM, PAIN_WOBBLE = 30, 0.6
+local LEG_SLIP = 0.2 -- each broken / dislocated leg
 
+local function EffPain(org)
+	if not org then return 0 end
+	return (org.pain or 0) * PAIN_CUR_WEIGHT + (org.avgpain or 0) * PAIN_AVG_WEIGHT
+end
+
+local function Frac(v, from, to)
+	return math.Clamp((v - from) / (to - from), 0, 1)
+end
+
+local function BadLegs(org)
+	if not org then return 0 end
+	return (((org.lleg or 0) >= 1 or org.llegdislocation) and 1 or 0)
+		+ (((org.rleg or 0) >= 1 or org.rlegdislocation) and 1 or 0)
+end
+
+-- 0 for anybody unharmed. Dizziness alone only matters when it is severe.
+local function SlipChance(org)
+	if not org then return 0 end
+	local chance = Frac(EffPain(org), PAIN_SLIP_FROM, 100) * PAIN_SLIP_MAX
+	chance = chance + BadLegs(org) * LEG_SLIP
+	chance = chance + Frac(org.disorientation or 0, 4, 8) * 0.25
+	if (org.brain or 0) > BRAIN_DAMAGE_DIS then chance = chance + 0.2 end
+	return math.Clamp(chance, 0, 0.85)
+end
 local developer = GetConVar("developer")
 local function DebugPrint(...)
 	if developer:GetInt() >= 2 then
@@ -56,26 +78,164 @@ local function ClearGetup(ply)
 	ply.Disrupt = nil
 	ply:SetNWFloat("InGetup", 0)
 	ply:SetNWEntity("GetupAnim", NULL)
+	ply:SetNWBool("GetupAim", false)
 end
 
-function hg.CancelGetup(ply)
+-- push: velocity the body gets from whatever stopped it (optional)
+function hg.CancelGetup(ply, push)
 	timer.Remove("GetupRaise" .. ply:EntIndex())
-	if ply.GetupRaising then
-		ply.GetupRaising = nil
-		ply:ConCommand("-use")
-	end
+	ply.GetupRaising = nil
 	local anm = ply.GetupAnim
 	if IsValid(anm) then
+		if isvector(push) then anm.CancelPush = push end
 		anm:End(true)
 		return
 	end
 	ClearGetup(ply)
 end
 
+function hg.InGetup(ply)
+	return IsValid(ply) and (IsValid(ply.GetupAnim) or ply.GetupRaising == true)
+end
 local function GetupTarget(ply)
 	if IsValid(ply.GetupAnim) then return ply.GetupAnim end
 	if ply.GetupRaising then return ply end
 end
+
+local function IsLeg(rag, num)
+	local bone = num and rag:TranslatePhysBoneToBone(num)
+	local name = bone and bone >= 0 and rag:GetBoneName(bone) or ""
+	return name:find("Thigh", 1, true) ~= nil or name:find("Calf", 1, true) ~= nil
+		or name:find("Foot", 1, true) ~= nil or name:find("Toe", 1, true) ~= nil
+end
+
+local CONS = { "ConsLH", "ConsRH" }
+local CARRY_HANDS = { "weapon_hands_sh", "weapon_hg_coolhands" }
+
+-- Every hand on this body: calls fn(who, physbone, where they want that part to
+-- be, where they hold it). fn returning true stops.
+local function EachHold(rag, own, fn)
+	for _, p in player.Iterator() do
+		if p == own then continue end
+		if p:GetNetVar("carryent") == rag then
+			for _, class in ipairs(CARRY_HANDS) do
+				local hands = p:GetWeapon(class)
+				if IsValid(hands) and hands.CarryEnt == rag then
+					local num = hands.CarryBone or 0
+					local phys = rag:GetPhysicsObjectNum(num)
+					if IsValid(phys) then
+						local at = hands.CarryPos and phys:LocalToWorld(hands.CarryPos) or phys:GetPos()
+						if fn(p, num, p:EyePos() + p:GetAimVector() * (hands.CarryDist or 50), at) then return true end
+					end
+				end
+			end
+		end
+		local held = heldents and heldents[rag:EntIndex()]
+		if held and held[1] == rag and held[2] == p then
+			local phys = rag:GetPhysicsObjectNum(held[5] or 0)
+			if IsValid(phys) then
+				local want = LocalToWorld(held[4], angle_zero, p:EyePos(), p:EyeAngles())
+				if fn(p, held[5] or 0, want, held[6] and phys:LocalToWorld(held[6]) or phys:GetPos()) then return true end
+			end
+		end
+		-- another faked player hanging on to it: they want it where they are
+		local body = p.FakeRagdoll
+		if IsValid(body) and body ~= rag then
+			for _, k in ipairs(CONS) do
+				local c = body[k]
+				if IsValid(c) and (c.Ent1 == rag or c.Ent2 == rag) then
+					local num = (c.Ent1 == rag and c.Bone1 or c.Bone2) or 0
+					local phys, own2 = rag:GetPhysicsObjectNum(num), body:GetPhysicsObjectNum(0)
+					if IsValid(phys) and IsValid(own2) then
+						local to = own2:GetPos() - phys:GetPos()
+						local len = math.max(to:Length(), 1)
+						if fn(p, num, phys:GetPos() + to / len * math.max(len - 30, 0), phys:GetPos()) then return true end
+					end
+				end
+			end
+		end
+	end
+end
+hg.EachHold = EachHold
+hg.IsLegPhys = IsLeg
+
+-- something keeps this body down: a physgun, or hands round its legs. Hands
+-- anywhere else have to pull it over (hg_ragdoll_anim). Returns "physgun" /
+-- "hands", and who.
+local function HeldBy(rag, own)
+	if IsValid(rag.hgPhysgunBy) then return "physgun" end
+	local who
+	EachHold(rag, own, function(p, num)
+		if IsLeg(rag, num) then who = p return true end
+	end)
+	if who then return "hands", who end
+end
+
+local function LetGo(p, rag)
+	if p:GetNetVar("carryent2") == rag and hg.SetCarryEnt2 then
+		hg.SetCarryEnt2(p)
+		if heldents then heldents[rag:EntIndex()] = nil end
+	end
+	for _, class in ipairs({ "weapon_hands_sh", "weapon_hg_coolhands" }) do
+		local hands = p:GetWeapon(class)
+		if IsValid(hands) and hands.CarryEnt == rag and hands.SetCarrying then hands:SetCarrying() end
+	end
+	local body = p.FakeRagdoll
+	if IsValid(body) then
+		for _, k in ipairs({ "ConsLH", "ConsRH" }) do
+			if IsValid(body[k]) and (body[k].Ent1 == rag or body[k].Ent2 == rag) then
+				body[k]:Remove()
+				body[k] = nil
+				body[k == "ConsLH" and "cooldownLH" or "cooldownRH"] = CurTime() + 1
+			end
+		end
+	end
+end
+
+-- true: nothing holds you (any more). A hand can be shaken off with a few
+-- tries, harder when you hurt; a physgun can't.
+local function FreeOfHands(ply, rag)
+	local how, who = HeldBy(rag, ply)
+	if not how then return true end
+	if how == "hands" and (ply.hgShakeOff or 0) < CurTime() then
+		ply.hgShakeOff = CurTime() + 0.6
+		if math.random() < 0.4 * (1 - 0.7 * Frac(EffPain(ply.organism), 10, 90)) then
+			LetGo(who, rag)
+			return true
+		end
+	end
+	if ply.Notify then ply:Notify("Something has got my legs!", 5, "getup_held", 0) end
+	return false
+end
+
+-- physbone: the part that was grabbed. Legs go out from under you at once;
+-- anything else has to be pulled (hg_ragdoll_anim watches that). nil: the lot.
+local function StopGrabbed(ent, physbone, by)
+	if not IsValid(ent) then return end
+	local own = ent:IsPlayer() and ent or ent:IsRagdoll() and hg.RagdollOwner(ent)
+	if not IsValid(own) or not hg.InGetup(own) then return end
+	local rag = ent:IsRagdoll() and ent or own.FakeRagdoll
+	if physbone and IsValid(rag) and not IsLeg(rag, physbone) then return end
+	local push
+	if IsValid(by) then
+		-- the legs go towards whoever took them, the rest the other way
+		push = own:EyeAngles():Forward()
+		if IsValid(rag) then push = rag:GetPos() - by:GetPos() end
+		push.z = 0
+		push = push:GetNormalized() * 90
+	end
+	hg.CancelGetup(own, push)
+end
+hg.StopGetupOnGrab = StopGrabbed
+
+hook.Add("OnPhysgunPickup", "HG-GetupAnim", function(ply, ent)
+	if not IsValid(ent) or not ent:IsRagdoll() then return end
+	ent.hgPhysgunBy = ply
+	StopGrabbed(ent)
+end)
+hook.Add("PhysgunDrop", "HG-GetupAnim", function(_, ent)
+	if IsValid(ent) then ent.hgPhysgunBy = nil end
+end)
 
 local function IsKick(attacker)
 	if not IsValid(attacker) or not attacker:IsPlayer() then return false end
@@ -137,7 +297,22 @@ local function GetLyingSeqBones(rag)
 	return seq
 end
 
+-- Which way up the chest is decides it. The face used to: somebody on their belly
+-- with the head turned to the side got the clip for lying on the back, and was
+-- turned over inside out on the way into it.
 local function GetLyingSeq(rag)
+	local BD = hg.BodyDrive
+	local body = BD and BD.Build(rag)
+	if body then
+		local _, chest = BD.SpineFrame(body)
+		local _, hips = BD.PelvisFrame(body)
+		local up = chest.z * 0.65 + hips.z * 0.35
+		if up > 0.12 then return SEQ_BACK end
+		if up < -0.12 then return SEQ_FRONT end
+		-- on the side: the way the hips already lean
+		return hips.z > 0 and SEQ_BACK or SEQ_FRONT
+	end
+
 	local att = rag:GetAttachment(rag:LookupAttachment("eyes"))
 	local fwd = att and att.Ang:Forward()
 	if fwd then
@@ -247,25 +422,21 @@ local function CanKipup(org)
 	return true
 end
 
+-- lifts the torso first (fake/sv_control.lua reads GetupRaising like a held E)
 local function StartRaisePhase(ply, rag)
 	DebugPrint("raising upper body for " .. RAISE_TIME .. "s")
 	ply.GetupRaising = true
 	ply:SetNWFloat("InGetup", CurTime() + RAISE_TIME + 1)
-	ply:ConCommand("+use")
 	timer.Create("GetupRaise" .. ply:EntIndex(), RAISE_TIME, 1, function()
-		if IsValid(ply) then
-			ply:ConCommand("-use")
-			ply.GetupRaising = nil
-			ClearGetup(ply)
-		end
-		if not IsValid(ply) or not IsValid(rag) or not ply:Alive() or ply.FakeRagdoll ~= rag then return end
+		if not IsValid(ply) then return end
+		ClearGetup(ply)
+		if not IsValid(rag) or not ply:Alive() or ply.FakeRagdoll ~= rag then return end
 		if not hg.PlayGetupAnim(ply, true) then
 			hg.FakeUp(ply)
 		end
 	end)
 	return true
 end
-
 -- noRaise: skip the short "lift torso" phase before a back stand-up.
 -- forced: ignore "Should Fake Up" blockers (used by WWE.StandUp / tests).
 -- seqOverride: optional sequence name (test command).
@@ -278,12 +449,23 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	if not IsOnGround(rag, ply) then DebugPrint("not on ground") return false end
 	ply.Disrupt = nil
 
-	local org = ply.organism
-	if org and (org.brain or 0) > BRAIN_DAMAGE_DIS then
-		org.disorientation = DISORIENT_MAX
-		DebugPrint("brain damage -> max disorientation")
+	-- no room to stand (vent, under a table): the plain exit crouches you
+	local at = rag:GetPhysicsObjectNum(0)
+	at = IsValid(at) and at:GetPos() or rag:GetPos()
+	local floor = hg.GetupFloor and hg.GetupFloor(at, rag, ply)
+	if floor then
+		local roof = util.TraceLine({ start = Vector(at.x, at.y, floor + 4), endpos = Vector(at.x, at.y, floor + 68),
+			mask = MASK_PLAYERSOLID_BRUSHONLY })
+		-- Under something they could sit up beneath they try it, and hit their
+		-- head (hg_ragdoll_anim). Having done that, or with no room at all,
+		-- they crouch out from under it.
+		if roof.Hit and (roof.HitPos.z - floor < 40 or (ply.hgHeadBumped or -100) > CurTime() - 12) then
+			DebugPrint("no headroom")
+			return false
+		end
 	end
 
+	local org = ply.organism
 	local seq = GetLyingSeq(rag)
 	if not seq then
 		-- A body can end up perfectly on its side after a violent collision.
@@ -304,26 +486,21 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 		DebugPrint("kipup roll")
 	end
 
-	-- The raise phase works by holding +use on the client; bots have none.
-	if seq == SEQ_BACK and not noRaise and not ply:IsBot() and not ply:KeyDown(IN_USE) then
+	if seq == SEQ_BACK and not noRaise and not ply:KeyDown(IN_USE) then
 		return StartRaisePhase(ply, rag)
 	end
 
 	local dis = org and org.disorientation or 0
+	if org and (org.brain or 0) > BRAIN_DAMAGE_DIS then dis = math.max(dis, DISORIENT_MAX) end
 	local wobble = math.Clamp((dis - DISORIENT_MIN) / (DISORIENT_MAX - DISORIENT_MIN), 0, 1)
 	local immob = org and org.immobilization or 0
 	local rate = 1 - MAX_SLOWDOWN * math.Clamp((immob - IMMOB_MIN) / (IMMOB_MAX - IMMOB_MIN), 0, 1)
 
-	local painWobble = 0
-	if org then
-		local pain = org.pain or 0
-		local avgpain = org.avgpain or 0
-		local effPain = pain * PAIN_CUR_WEIGHT + avgpain * PAIN_AVG_WEIGHT
-		local painShake = math.Clamp((effPain - PAIN_MIN) / (PAIN_MAX - PAIN_MIN), 0, 1)
-		painWobble = painShake * PAIN_WOBBLE
-		rate = rate * (1 - PAIN_SLOWDOWN * painShake)
-	end
-
+	local effPain = EffPain(org)
+	local painWobble = Frac(effPain, PAIN_WOBBLE_FROM, 100) * PAIN_WOBBLE
+	-- the more it hurts, the slower: up to about half speed again
+	rate = rate * (1 - PAIN_SLOW_MAX * Frac(effPain, PAIN_SLOW_FROM, 100))
+	rate = rate * (1 - 0.18 * BadLegs(org))
 	local larmMissing = org and org.larmamputated
 	local rarmMissing = org and org.rarmamputated
 
@@ -339,18 +516,14 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 		rate = rate * FRONT_GETUP_RATE
 	end
 
+	-- unharmed on your feet again every time; pain is what makes you slip
 	local failCycle
-	local failSeverity = math.max(wobble, painWobble)
-	if failSeverity > 0 then
-		local chance = Lerp(failSeverity, FAIL_CHANCE_MIN, FAIL_CHANCE_MAX)
-		if (org and org.force_fake_up) or seqOverride then chance = 0 end
-
-		if math.random() < chance then
-			failCycle = FAIL_PROGRESS_MIN + math.random() * FAIL_PROGRESS_RANGE
-			DebugPrint("destined to fail at cycle " .. math.Round(failCycle, 2))
-		end
+	local chance = SlipChance(org)
+	if (org and org.force_fake_up) or seqOverride then chance = 0 end
+	if chance > 0 and math.random() < chance then
+		failCycle = FAIL_PROGRESS_MIN + math.random() * FAIL_PROGRESS_RANGE
+		DebugPrint("destined to fail at cycle " .. math.Round(failCycle, 2))
 	end
-
 	local pPhys = rag:GetPhysicsObjectNum(0)
 	local ragvel = IsValid(pPhys) and pPhys:GetVelocity() or rag:GetVelocity()
 
@@ -367,6 +540,10 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 		return false
 	end
 
+	-- The clip's own ground is at its origin. Standing it on the real floor
+	-- (not on wherever the pelvis happens to lie) keeps the feet out of it.
+	if floor and math.abs(floor - origin.z) < 24 then origin.z = floor end
+
 	local setupOk = anm:Setup(rag, nil, seq, {
 		pos = origin,
 		angles = Angle(0, yaw, 0),
@@ -374,14 +551,12 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 		align = false,
 		checkVoid = true,
 		rate = rate,
-	wobble = (wobble + painWobble) > 0 and (wobble + painWobble) or nil,
+		wobble = (wobble + painWobble) > 0 and (wobble + painWobble) or nil,
 		wobbleFunc = (wobble + painWobble) > 0 and function()
 			local org = ply.organism
 			if not org then return 0 end
-			local disWob = math.Clamp(((org.disorientation or 0) - DISORIENT_MIN) / (DISORIENT_MAX - DISORIENT_MIN), 0, 1)
-			local effPain = (org.pain or 0) * PAIN_CUR_WEIGHT + (org.avgpain or 0) * PAIN_AVG_WEIGHT
-			local painShake = math.Clamp((effPain - PAIN_MIN) / (PAIN_MAX - PAIN_MIN), 0, 1)
-			return math.Clamp(disWob + painShake * PAIN_WOBBLE, 0, 1)
+			local disWob = Frac(org.disorientation or 0, DISORIENT_MIN, DISORIENT_MAX)
+			return math.Clamp(disWob + Frac(EffPain(org), PAIN_WOBBLE_FROM, 100) * PAIN_WOBBLE, 0, 1)
 		end or nil,
 		failCycle = failCycle,
 		onFinish = function(anm, rag)
@@ -411,8 +586,11 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 			local ply = hg.RagdollOwner(rag)
 			if not IsValid(ply) and IsValid(anm.Player) then ply = anm.Player end
 			if not IsValid(ply) then return end
-			DebugPrint("failed (void/stuck/disorientation)")
+			DebugPrint("failed (void/stuck/slip)")
 			ClearGetup(ply)
+			if anm.Slipped and IsValid(rag) then
+				rag:EmitSound("physics/body/body_medium_impact_soft" .. math.random(1, 7) .. ".wav", 60, math.random(92, 104))
+			end
 		end,
 	})
 
@@ -428,7 +606,7 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	-- the ragdoll even when the server bone cache is one frame behind.
 	ply:SetNWEntity("GetupAnim", anm)
 
-	local dur = anm.Duration or ((anm.SeqDuration or anm:SequenceDuration()) / rate)
+	local dur = anm.TotalTime or anm.Duration or ((anm.SeqDuration or anm:SequenceDuration()) / rate)
 	ply.InGetup = CurTime() + dur + 0.15
 	ply:SetNWFloat("InGetup", ply.InGetup)
 
@@ -445,6 +623,7 @@ end
 
 hook.Add("Should Fake Up", "HG-GetupAnim", function(ply)
 	if (ply:GetNWFloat("InGetup", 0)) > CurTime() then return false end
+	if IsValid(ply.FakeRagdoll) and not FreeOfHands(ply, ply.FakeRagdoll) then return false end
 	local org = ply.organism
 	if org and org.larmamputated and org.rarmamputated then
 		local rag = ply.FakeRagdoll
@@ -467,9 +646,6 @@ hook.Add("PlayerSpawn", "HG-GetupAnim", function(ply)
 	else
 		ClearGetup(ply)
 	end
-	-- the raise phase holds +use on the client: release it, or E stayed held
-	-- after a respawn mid-raise
-	if ply.GetupRaising then ply:ConCommand("-use") end
 	ply.GetupRaising = nil
 end)
 
@@ -502,9 +678,26 @@ hook.Add("HomigradDamage", "HG-GetupAnim", function(victim, dmginfo)
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
 
-	if IsKick(dmginfo:GetAttacker()) and math.random() < KICK_CANCEL_CHANCE then
-		DebugPrint("cancelled by kick/dropkick")
-		hg.CancelGetup(ply)
+	-- the body brushing the floor or a wall while it is being raised
+	local att, inf = dmginfo:GetAttacker(), dmginfo:GetInflictor()
+	if (dmginfo:IsDamageType(DMG_CRUSH) or dmginfo:IsDamageType(DMG_FALL))
+		and (not IsValid(att) or att == ply or att == ply.FakeRagdoll) then return end
+
+	local dir = dmginfo:GetDamageForce()
+	dir.z = 0
+	if dir:LengthSqr() < 1 and IsValid(att) then
+		dir = ply:GetPos() - att:GetPos()
+		dir.z = 0
+	end
+	dir:Normalize()
+
+	-- a kick, on foot or from the floor (their body is what hits you then)
+	local kick = IsKick(att)
+	if not kick and IsValid(inf) and inf:IsRagdoll() and inf ~= ply.FakeRagdoll
+		and (dmginfo:IsDamageType(DMG_CLUB) or dmginfo:IsDamageType(DMG_CRUSH)) then kick = true end
+	if kick then
+		DebugPrint("cancelled by a kick")
+		hg.CancelGetup(ply, dir * 170)
 		return
 	end
 
@@ -518,7 +711,7 @@ hook.Add("HomigradDamage", "HG-GetupAnim", function(victim, dmginfo)
 	target.Disrupt = (target.Disrupt or 0) + dmg * mul
 	if target.Disrupt >= DISRUPT_MAX then
 		DebugPrint("cancelled by damage (" .. math.Round(target.Disrupt, 1) .. ")")
-		hg.CancelGetup(ply)
+		hg.CancelGetup(ply, dir * math.Clamp(60 + dmg * 3, 60, 220))
 	end
 end)
 
@@ -529,19 +722,59 @@ hook.Add("Ragdoll Collide", "HG-GetupAnim", function(rag, data)
 	local target = GetupTarget(ply)
 	if not target then return end
 
-	local speed = data.OurOldVelocity and data.OurOldVelocity:Length() or 0
-	if IsValid(data.HitEntity) and data.TheirOldVelocity then
-		speed = math.max(speed, data.TheirOldVelocity:Length())
-	end
+	-- only something that was thrown or driven into the body; the floor under
+	-- it and its own movement are not a hit
+	local other = data.HitEntity
+	if not IsValid(other) or other:IsWorld() or other == rag or other == ply then return end
+	local theirs = other:GetPhysicsObject()
+	if not IsValid(theirs) or theirs:GetMass() < 4 then return end
+	local speed = data.TheirOldVelocity and data.TheirOldVelocity:Length() or 0
 	if speed < IMPACT_MIN then return end
 
 	target.Disrupt = (target.Disrupt or 0) + (speed - IMPACT_MIN) * IMPACT_MUL
 	if target.Disrupt >= DISRUPT_MAX then
 		DebugPrint("cancelled by impact (" .. math.Round(speed) .. ")")
-		hg.CancelGetup(ply)
+		local dir = data.TheirOldVelocity:GetNormalized()
+		dir.z = 0
+		-- not from inside the physics callback
+		timer.Simple(0, function()
+			if IsValid(ply) and hg.InGetup(ply) then hg.CancelGetup(ply, dir * 150) end
+		end)
 	end
 end)
 
+--\\ Bots get up by themselves
+local cvBots = CreateConVar("hg_bot_getup", "1", FCVAR_ARCHIVE, "Bots stand up again after being knocked down", 0, 1)
+timer.Create("HG-BotGetup", 0.4, 0, function()
+	if not cvBots:GetBool() then return end
+	local now = CurTime()
+	for _, bot in ipairs(player.GetBots()) do
+		local rag = bot.FakeRagdoll
+		local org = bot.organism
+		local down = bot:Alive() and IsValid(rag) and org and not org.otrub and org.canmove ~= false
+			and (org.lightstun or 0) < now and not hg.InGetup(bot) and not bot:InVehicle()
+			and (bot.WWE_HoldDownUntil or 0) < now
+		if not down then bot.hgBotUpAt = nil continue end
+
+		local phys = rag:GetPhysicsObjectNum(0)
+		local still = IsValid(phys) and phys:GetVelocity():LengthSqr() < 70 * 70
+		if not bot.hgBotUpAt then
+			-- the worse they feel, the longer they stay down
+			bot.hgBotUpAt = now + math.Rand(1, 2.4) + EffPain(org) * 0.045
+		elseif now >= bot.hgBotUpAt and still then
+			bot.hgBotUpAt = nil
+			-- "Should Fake Up" is asked by hand here, like the key press does it
+			if hook.Run("Should Fake Up", bot) ~= nil then continue end
+			local ok, started = pcall(hg.PlayGetupAnim, bot)
+			if not ok then
+				ErrorNoHalt("[GetupAnim] bot: " .. tostring(started) .. "\n")
+			elseif not started and IsValid(bot.FakeRagdoll) then
+				hg.FakeUp(bot)
+			end
+		end
+	end
+end)
+--//
 --\\ Toggle + test command
 -- hg_getup_anim 0 restores the plain Z-City exit (instant stand-up).
 local cvGetup = CreateConVar("hg_getup_anim", "1", FCVAR_ARCHIVE, "Play stand-up animations when leaving fake (0 = stock Z-City exit)", 0, 1)

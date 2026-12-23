@@ -259,10 +259,12 @@ function hg.DoZManip(ent, ply)
         end
     end
 
+	-- some animation models have no left hand bone
 	local lh = ent:LookupBone("ValveBiped.Bip01_L_Hand")
-	local lhmat = ent:GetBoneMatrix(lh)
+	local lhmat = lh and ent:GetBoneMatrix(lh)
 	local wmlh = WorldModel:LookupBone("ValveBiped.Bip01_L_Hand")
-	local wmlhmat = WorldModel:GetBoneMatrix(wmlh)
+	local wmlhmat = wmlh and WorldModel:GetBoneMatrix(wmlh)
+	if not lhmat or not wmlhmat then return end
 
 	local lpos, lang = WorldToLocal(lhmat:GetTranslation(), lhmat:GetAngles(), wmlhmat:GetTranslation(), angle_zero)
 

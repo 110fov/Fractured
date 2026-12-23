@@ -24,178 +24,99 @@ net.Receive("slasher_start", function()
     end)
 end)
 
+local INTRO_LEN = 8.5
+local KILLER_AT, DAWN_AT = 60, 300
+
 function MODE:RenderScreenspaceEffects()
     zb.RemoveFade()
-    if zb.ROUND_START + 7.5 < CurTime() then return end
+    -- the intro (HUDPaint) brings its own black; spectators get a plain fade
+    if zb.ROUND_START + 7.5 < CurTime() or lply:Team() ~= TEAM_SPECTATOR then return end
     local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(), 0, 1)
     surface.SetDrawColor(0, 0, 0, 255 * fade)
     surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
 end
 
--- Fractured look: Georgia serif, black and white, colour only on the role
-local function SLFonts()
-    local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-    local function mk(name, size, weight, italic)
-        surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-    end
-    mk("FracSL_Kicker", 20, 400)
-    mk("FracSL_Mode", 34, 400, true)
-    mk("FracSL_YouAre", 24, 400, true)
-    mk("FracSL_Role", 72, 500)
-    mk("FracSL_Body", 26, 400)
-    mk("FracSL_Label", 16, 400)
-    mk("FracSL_Timer", 40, 500)
-end
-SLFonts()
-hook.Add("OnScreenSizeChanged", "FracSlasher_Fonts", SLFonts)
-
 local ROLES = {
-    [0] = { name = "SWAT", col = Color(130, 155, 230), obj = "Dawn is here. Find the survivors and put the killer down." },
-    [1] = { name = "a Bystander", col = Color(235, 235, 235), obj = "Survive until dawn. Something is coming for you." },
-    [2] = { name = "the Killer", col = Color(215, 45, 45), obj = "Hunt them all down before the sun comes up." },
+    [0] = { name = "SWAT", col = Color(70, 105, 190), obj = "Dawn is here. Find the survivors and put the killer down." },
+    [1] = { name = "Bystander", col = Color(225, 222, 214), obj = "Survive until dawn. Something is coming for you." },
+    [2] = { name = "Killer", col = Color(190, 30, 26), obj = "Hunt them all down before the sun comes up." },
 }
 
-local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
-
--- text that rises into place; `at` = seconds into the round it starts
-local function Calm(text, font, x, y, col, at, t, align)
-    local k = EaseOut((t - at) / 0.9)
-    if k <= 0 then return end
-    local a = (col.a or 255) * k
-    align = align or TEXT_ALIGN_CENTER
-    draw.SimpleText(text, font, x + 1, y + 1 + (1 - k) * 10, Color(0, 0, 0, a * 0.6), align, TEXT_ALIGN_CENTER)
-    draw.SimpleText(text, font, x, y + (1 - k) * 10, Color(col.r, col.g, col.b, a), align, TEXT_ALIGN_CENTER)
-end
-
-local function Rule(cx, y, half, a)
-    surface.SetDrawColor(255, 255, 255, a)
-    surface.DrawRect(cx - half, y, half * 2, 1)
-end
-
--- bottom-left countdown: small label, big time, a line that runs out
-local function Countdown(label, left, total, x, y, a, urgent)
-    local u = ScrH() / 1080
-    local v = 235
-    local col = Color(v, v, v, a)
-    if urgent then
-        local p = 0.5 + 0.5 * math.sin(CurTime() * 8)
-        col = Color(Lerp(p, 235, 215), Lerp(p, 235, 45), Lerp(p, 235, 45), a)
-    end
-    draw.SimpleText(label, "FracSL_Label", x, y, Color(150, 150, 150, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-    draw.SimpleText(string.FormattedTime(math.max(left, 0), "%02i:%02i"), "FracSL_Timer", x, y + 2 * u, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-    local w = 180 * u
-    surface.SetDrawColor(255, 255, 255, 30 * a / 255)
-    surface.DrawRect(x, y + 50 * u, w, 1)
-    surface.SetDrawColor(col.r, col.g, col.b, 180 * a / 255)
-    surface.DrawRect(x, y + 50 * u, w * math.Clamp(left / total, 0, 1), 1)
+-- a clock in the bottom left: what it counts to, and the time
+local function Countdown(label, left, x, y, a, urgent)
+    local K = hg.Kit
+    local beat = urgent and left > 0 and (left % 1) ^ 3 or 0
+    local col = urgent and Color(225, 60 + 60 * (1 - beat), 54 + 60 * (1 - beat), a) or Color(232, 229, 221, a)
+    K.Text(label, "FracK_Text", x, y, Color(176, 172, 165, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+    K.Text(string.FormattedTime(math.max(left, 0), "%01i:%02i"), "FracK_Title", x, y - K.U(6), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 end
 
 local slide = 0
-local slasherSc
 function MODE:HUDPaint()
+    local K = hg.Kit
     local now = CurTime()
     local t = now - zb.ROUND_START
-    local KILLER_AT, DAWN_AT = 60, 300
     local team_ = lply:Team()
-    local u = ScrH() / 1080
+    local w, h = ScrW(), ScrH()
 
     -- countdowns, sliding in once the intro is gone
     if t < DAWN_AT then
-        slide = Lerp(FrameTime() * 5, slide, t > 7.3 and 1 or 0)
+        slide = K.To(slide, t > INTRO_LEN - 0.6 and 1 or 0, 6)
         local a = 255 * slide
-        local x = sw * 0.03 - (1 - slide) * 260 * u
-        local y = sh * 0.86
+        local x = K.U(56) - (1 - slide) * K.U(260)
+        local y = h * 0.86
         if t < KILLER_AT and team_ ~= 2 then
-            Countdown("THE KILLER ARRIVES IN", KILLER_AT - t, KILLER_AT, x, y - 80 * u, a, KILLER_AT - t < 10)
+            Countdown("The killer arrives in", KILLER_AT - t, x, y - K.U(110), a, KILLER_AT - t < 10)
         end
-        Countdown("DAWN IN", DAWN_AT - t, DAWN_AT, x, y, a)
+        Countdown("Dawn in", DAWN_AT - t, x, y, a)
     end
 
     -- the killer waits in the dark until they're let in
-    if team_ == 2 and t >= 8.5 then
-        local fadeout = math.Clamp((KILLER_AT + 1.5 - t) / 1.5, 0, 1)
-        if fadeout > 0 then
-            local a = t < KILLER_AT and 1 or fadeout
-            local wt = t - 8.5 -- time since this screen came up
-            local red = ROLES[2].col
-            local left = math.max(KILLER_AT - t, 0)
-            local cx = sw * 0.5
-
-            surface.SetDrawColor(0, 0, 0, 255 * a)
-            surface.DrawRect(0, 0, sw, sh)
-
-            -- a slow red heartbeat bleeding in from the edges, faster near the end
+    if team_ == 2 and t >= INTRO_LEN and t < KILLER_AT + K.INTRO_OPEN then
+        local left = math.max(KILLER_AT - t, 0)
+        local open = math.Clamp((t - KILLER_AT) / K.INTRO_OPEN, 0, 1)
+        if open > 0 then
+            if hg.IntroCamera then hg.IntroCamera(KILLER_AT + K.INTRO_OPEN - t) end
+            K.Reveal(open)
+        else
+            surface.SetDrawColor(0, 0, 0, 255)
+            surface.DrawRect(0, 0, w, h)
+        end
+        local a = (1 - math.Clamp((t - KILLER_AT) / 0.25, 0, 1)) * math.Clamp((t - INTRO_LEN) / 0.8, 0, 1)
+        if a > 0 then
+            -- a slow red heartbeat behind you, faster near the end
             local rate = Lerp(math.Clamp(1 - left / 50, 0, 1), 1.1, 2.6)
             local beat = math.max(math.sin(now * rate * math.pi), 0) ^ 6
-            local edge = (0.35 + 0.65 * beat) * a
-            for i = 1, 14 do
-                local f = i / 14
-                local al = 9 * (1 - f) * edge
-                surface.SetDrawColor(red.r * 0.5, 0, 0, al)
-                local ix, iy = sw * 0.5 * f * 0.55, sh * 0.5 * f * 0.55
-                surface.DrawRect(0, 0, sw, iy)
-                surface.DrawRect(0, sh - iy, sw, iy)
-                surface.DrawRect(0, iy, ix, sh - iy * 2)
-                surface.DrawRect(sw - ix, iy, ix, sh - iy * 2)
-            end
+            local mx = math.floor(w * 0.075)
+            K.Glow(w * 0.74, h * 0.52, w * 0.4, h * 0.8, 150, 14, 10, (40 + 60 * beat) * a)
+            K.Person(w * 0.5, 0, w * 0.5, h, { light = (0.22 + 0.5 * beat) * a, yaw = -16, span = 40, z = 55, tint = ROLES[2].col })
+            K.Grad("l", w * 0.45, 0, w * 0.2, h, 0, 0, 0, 230)
+            K.Grad("d", 0, h * 0.7, w, h * 0.3, 0, 0, 0, 255)
 
-            -- the role decodes out of noise
-            if not slasherSc and hg.FracScramble then
-                slasherSc = hg.FracScramble("THE KILLER")
-                hg.FracScrambleStart(slasherSc, 0.2, 1.2)
-            end
-            local roleText = (slasherSc and hg.FracScrambleText) and hg.FracScrambleText(slasherSc) or "THE KILLER"
-
-            Calm("you are", "FracSL_YouAre", cx, sh * 0.38 - 52 * u, Color(150, 150, 150, 255 * a), 8.6, t)
-            local rk = EaseOut(wt / 0.9)
-            draw.SimpleText(roleText, "FracSL_Role", cx + 2, sh * 0.38 + 2, Color(0, 0, 0, 200 * a * rk), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            draw.SimpleText(roleText, "FracSL_Role", cx, sh * 0.38, Color(red.r, red.g, red.b, 255 * a * rk), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-            local lk = EaseOut((wt - 0.6) / 1.2)
-            if lk > 0 then Rule(cx, sh * 0.38 + 50 * u, sw * 0.09 * lk, 60 * a) end
-            Calm("They don't know you're coming.", "FracSL_Mode", cx, sh * 0.38 + 90 * u, Color(200, 200, 200, 255 * a), 9.4, t)
-
-            -- the countdown
-            Calm("YOU ARE LET IN IN", "FracSL_Label", cx, sh * 0.66 - 30 * u, Color(140, 140, 140, 255 * a), 9.8, t)
+            draw.SimpleText("They don't know you're coming.", "FracK_Large", mx, h * 0.34, Color(190, 184, 176, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
             local urgent = left < 10
-            local tc = Color(235, 235, 235, 255 * a)
-            if urgent then
-                tc = Color(Lerp(beat, 235, red.r), Lerp(beat, 235, red.g), Lerp(beat, 235, red.b), 255 * a)
-            end
-            Calm(string.FormattedTime(left, "%02i:%02i"), "FracSL_Timer", cx, sh * 0.66 + 4 * u, tc, 9.8, t)
-            local half = sw * 0.12
-            local by = sh * 0.66 + 40 * u
-            local bk = EaseOut((wt - 1.4) / 1)
-            if bk > 0 then
-                surface.SetDrawColor(255, 255, 255, 25 * a * bk)
-                surface.DrawRect(cx - half, by, half * 2, 1)
-                local k = math.Clamp(1 - left / (KILLER_AT - 8.5), 0, 1)
-                surface.SetDrawColor(red.r, red.g, red.b, 220 * a * bk)
-                surface.DrawRect(cx - half, by, half * 2 * k, 1)
-                surface.DrawRect(cx - half + half * 2 * k - 1, by - 3 * u, 2, 7 * u)
-            end
+            local g = urgent and 70 * (1 - beat) + 40 or 232
+            draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "FracK_Huge", mx - K.U(4), h * 0.35, Color(232, g, g * 0.96, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText("until you are let in", "FracK_Text", mx, h * 0.35 + K.U(132), Color(150, 145, 138, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            K.Grain(0, 0, w, h, 9 * a)
         end
-    elseif slasherSc then
-        slasherSc = nil
     end
+
     -- the intro
-    if t < 8.5 and team_ ~= TEAM_SPECTATOR then
-        local fa = math.Clamp(8.5 - t, 0, 1)
+    if t >= 0 and t < INTRO_LEN and team_ ~= TEAM_SPECTATOR then
         local role = ROLES[team_] or ROLES[1]
-        local white = Color(235, 235, 235, 255 * fa)
-        local grey = Color(150, 150, 150, 255 * fa)
-
-        Calm("SLASHER", "FracSL_Kicker", sw * 0.5, sh * 0.1, grey, 0.1, t)
-        Calm("the night is long", "FracSL_Mode", sw * 0.5, sh * 0.1 + 36 * u, white, 0.35, t)
-
-        Calm("you are", "FracSL_YouAre", sw * 0.5, sh * 0.5 - 44 * u, grey, 0.8, t)
-        Calm(role.name, "FracSL_Role", sw * 0.5, sh * 0.5, Color(role.col.r, role.col.g, role.col.b, 255 * fa), 1.0, t)
-
-        local lk = EaseOut((t - 2.0) / 1.2)
-        if lk > 0 then Rule(sw * 0.5, sh * 0.9 - 26 * u, sw * 0.18 * lk, 50 * fa) end
-        Calm(role.obj, "FracSL_Body", sw * 0.5, sh * 0.9, Color(210, 210, 210, 255 * fa), 2.2, t)
+        K.Intro(t, {
+            len = INTRO_LEN,
+            title = "Slasher",
+            kind = "The night is long",
+            role = role.name,
+            col = role.col,
+            goal = role.obj,
+            keep = team_ == 2, -- straight into the wait above
+        })
     end
 end
+
 local CreateEndMenu
 net.Receive("slasher_roundend", function()
     roundEnding = true

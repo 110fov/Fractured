@@ -142,7 +142,11 @@ if CLIENT then
 		surface.DrawRect(x - 25 * lerpthing * 0.1, y - 2.5, 50 * lerpthing * 0.1, 5)
 		surface.DrawRect(x - 2.5, y - 25 * lerpthing * 0.1, 5, 50 * lerpthing * 0.1)
 
-		if IsValid(tr.Entity) and not tr.Entity:IsPlayer() and not tr.Entity:IsRagdoll() and not self:GetPlanted() then
+		if IsValid(tr.Entity) and not tr.Entity:IsPlayer() and not self:GetPlanted() and tr.Entity:GetNetVar("Inventory") then
+			local text = tr.Entity:IsRagdoll() and "Hide it on the body." or "Hide it in the loot."
+			draw.SimpleText(text, "HomigradFont", toScreen.x + 3, toScreen.y + 27, color_black, TEXT_ALIGN_CENTER)
+			draw.SimpleText(text, "HomigradFont", toScreen.x, toScreen.y + 25, color_white, TEXT_ALIGN_CENTER)
+		elseif IsValid(tr.Entity) and not tr.Entity:IsPlayer() and not tr.Entity:IsRagdoll() and not self:GetPlanted() then
 			local min, max = tr.Entity:GetModelBounds()
 			local minmaxs = (max - min)
 			local size = minmaxs[1] + minmaxs[2] + minmaxs[3]
@@ -199,8 +203,9 @@ local function ExplodeTheItem(self,ent)
 	local owner = self:GetOwner()
 	ent:EmitSound("nokia.mp3",55,100,1,CHAN_AUTO)
 	timer.Simple(0.4,function()
-		if not IsValid(ent) then return end
+		if not IsValid(ent) or not IsValid(self) then return end
 		timer.Simple(0.1,function()
+			if not IsValid(ent) or not IsValid(self) then return end
 			net.Start("projectileFarSound")
 				net.WriteString(self.Sound[math.random(#self.Sound)])
 				net.WriteString(self.SoundFar[math.random(#self.SoundFar)])
@@ -231,6 +236,7 @@ local function ExplodeTheItem(self,ent)
 		end)
 
 		timer.Simple(0.2,function()
+			if not IsValid(self) then return end
 			if not IsValid(ent) then self:Remove() return end
 			util.BlastDamage(self, IsValid(self:GetOwner()) and self:GetOwner() or self, EntPos, BlastDis / 0.01905, BlastDamage * 0.1) -- эта функция полное говно кстати. бьет сковзь любые пропы...
 			
@@ -282,7 +288,7 @@ local function ExplodeTheItem(self,ent)
 
 			if FireEnts[ent:GetModel()] then
 				local Tr = util.QuickTrace(EntPos, -vector_up*500, {EntPos})
-				local fire = CreateVFire(game.GetWorld(), Tr.HitPos, Tr.HitNormal, 300, Ent)
+				local fire = CreateVFire(game.GetWorld(), Tr.HitPos, Tr.HitNormal, 300, ent)
 				if IsValid(fire) then
 					fire:ChangeLife(300)
 				end
@@ -354,6 +360,27 @@ local function ExplodeTheItem(self,ent)
 			end
 		end)
 	end)
+end
+
+-- found by somebody going through the loot (sv_inventory.lua). The phone may be
+-- long gone by then: the bomb still goes off
+if SERVER then
+	function hg.IEDExplode(wep, ent, planter)
+		if not IsValid(ent) then return end
+		if not IsValid(wep) then
+			wep = ents.Create("weapon_traitor_ied")
+			if not IsValid(wep) then return end
+			wep:SetPos(ent:GetPos())
+			wep:Spawn()
+			wep:SetNoDraw(true)
+			wep:SetNotSolid(true)
+			wep:SetMoveType(MOVETYPE_NONE)
+			if IsValid(planter) then wep:SetPhysicsAttacker(planter) end
+		end
+		if wep.KABOOM then return end
+		wep.HaveTheBomb = nil
+		ExplodeTheItem(wep, ent)
+	end
 end
 
 function SWEP:CanSecondaryAttack()
@@ -469,12 +496,16 @@ if SERVER then
 				local size = minmaxs[1] + minmaxs[2] + minmaxs[3]
 				if size <= 15 then return end
 
-				bomb = Tr.Entity
+				local bomb = Tr.Entity
 				--bomb:GetPhysicsObject():SetMass(bomb:GetPhysicsObject():GetMass()+20)
 
 				self.Planted = true
 				self.HaveTheBomb = bomb
 				bomb.bombowner = self
+				-- a body or a box people search: it goes in with the rest
+				if hg.HideIED and hg.HideIED(self, bomb, Owner) then
+					Owner:Notify("Hidden with the rest. The next one to dig it out sets it off.", 5)
+				end
 
 				self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
 

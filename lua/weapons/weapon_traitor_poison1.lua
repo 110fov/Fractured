@@ -105,23 +105,16 @@ function SWEP:CanInject(ent,bone)
 end
 
 if CLIENT then
-	local colred = Color(190,40,40)
 	function SWEP:DrawHUD()
 		if GetViewEntity() ~= LocalPlayer() then return end
-		if LocalPlayer():InVehicle() then return end
-        local tr = self:GetEyeTrace()
-        local toScreen = tr.HitPos:ToScreen()
-
-		local ply = tr.Entity
-		if IsValid(ply) and (ply:IsPlayer() or ply:IsRagdoll()) and caninjectbone[ply:GetBoneName(ply:TranslatePhysBoneToBone(tr.PhysicsBone))] and self:CanInject(ply,tr.PhysicsBone) then
-			draw.SimpleText( "Inject", "HomigradFont", toScreen.x + 3, toScreen.y + 27, color_black, TEXT_ALIGN_CENTER )
-			draw.SimpleText( "Inject", "HomigradFont", toScreen.x, toScreen.y + 25, colred, TEXT_ALIGN_CENTER )
-            surface.SetDrawColor(195,0,0,155)
-            surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
-        else
-            surface.SetDrawColor(255,255,255,155)
-            surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
-        end
+		if LocalPlayer():InVehicle() or not hg.PoisonLook then return end
+		local tr = self:GetEyeTrace()
+		local ply = tr and tr.Entity
+		local body = IsValid(ply) and (ply:IsPlayer() or ply:IsRagdoll())
+		local bone = body and ply:TranslatePhysBoneToBone(tr.PhysicsBone)
+		local fits = bone and bone >= 0 and caninjectbone[ply:GetBoneName(bone)] and self:CanInject(ply, tr.PhysicsBone)
+		hg.PoisonLook(self, { ent = fits and ply or nil, tag = "Tetrodotoxin", verb = "Inject the spine",
+			note = "Breathing stops in half a minute", idle = body and "From behind, into the spine" or nil })
 	end
 end
 

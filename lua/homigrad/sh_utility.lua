@@ -1378,7 +1378,8 @@ local IsValid = IsValid
 			holdingwheel = hg.GetCarSteering(Car) > 0
 		end
 
-		local deploying = wep and (wep.deploy and (wep.deploy - CurTime()) > (wep.CooldownDeploy / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
+		-- (picked up just now: both hands are on it already)
+		local deploying = wep and not (wep.FromHands and wep:FromHands()) and (wep.deploy and (wep.deploy - CurTime()) > (wep.CooldownDeploy / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
 
 		return (not ((((ply:GetTable().ChatGestureWeight or 0) > 0.1 or
 			(ply:GetNWBool("TauntLeftHand", false) and ply:GetNWFloat("StartTaunt", 0) + 0.1 < CurTime()) or
@@ -1534,7 +1535,12 @@ local IsValid = IsValid
 			if wep.DontEquipInstantly then wep.DontEquipInstantly = nil return end
 			if not ply.noSound and IsValid(wep) then
 				local oldwep = ply:GetActiveWeapon()
-				timer.Simple(0,function()
+				-- picked up by hand: it is raised once the hand has brought it in (sv_item_hands.lua)
+				local delay = SERVER and hg.ItemGrabDelay and hg.ItemGrabDelay(ply, wep) or 0
+				timer.Simple(delay,function()
+					if not IsValid(ply) or not IsValid(wep) or wep:GetOwner() ~= ply then return end
+					if delay > 0 and (not ply:Alive() or (ply.organism and ply.organism.otrub)
+						or (ply:GetActiveWeapon() ~= oldwep and ply:GetActiveWeapon() ~= wep)) then return end
 					hook.Run("PlayerSwitchWeapon",ply,oldwep,wep)
 					ply:SelectWeapon(wep:GetClass())
 					ply:SetActiveWeapon(wep)
@@ -1912,7 +1918,8 @@ if CLIENT then
 				end
 			end
 		end
-		return view
+		-- (returns nothing: a value here would end the hook, and whatever else moves the
+		-- view after it would never run)
 	end)
 end
 --//

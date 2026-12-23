@@ -200,6 +200,14 @@ hook.Add("PreHomigradDamageBulletBleedAdd", "ABL_WoundHit", function(ply, org, d
 	-- CTakeDamageInfo, the bullet table, the trail and the pose are only valid inside the hook: copy now.
 	local dmgClass = DamageClass(dmgInfo:GetDamageType())
 	local damage = dmgInfo:GetDamage()
+	-- fractured: the bones hit on the way leave almost nothing in dmgInfo, so no blow was "hard
+	-- enough to bruise" any more. Blunt marks are sized for 1 to about 8: scale the real blow down.
+	local raw = hg and hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or damage
+	if dmgClass == N.DMG_CLUB then
+		damage = math.max(damage, math.min(raw * 0.22, 9))
+	else
+		damage = math.max(damage, raw)
+	end
 	local force = dmgInfo:GetDamageForce()
 	local dir = force:LengthSqr() > 1 and force:GetNormalized() or nil
 	local dmgPos = dmgInfo:GetDamagePosition()
@@ -345,6 +353,23 @@ hook.Add("PreHomigradDamageBulletBleedAdd", "ABL_WoundHit", function(ply, org, d
 	end
 	timer.Simple(0, function() Try(0) end)
 end)
+
+-- fractured: a cut that did not come from a hit (glass shards, homigrad/fake/sv_glass_shards.lua).
+-- lPos is in the space of the bone; dir points into the body.
+function ABL.AddCut(body, bone, lPos, dir, damage, bleed, hitgroup)
+	if not ABL.Enabled() or not C.sv.netHits:GetBool() then return end
+	if not IsValid(body) or not bone or bone < 0 or bone > 255 then return end
+	local m = body:GetBoneMatrix(bone)
+	if not m then return end
+	local own = body:IsPlayer() and body or Z.GetOwner(body)
+	SendHit(body, {
+		entry = (LocalToWorld(lPos, angle_zero, m:GetTranslation(), m:GetAngles())), dir = dir,
+		class = N.DMG_SLASH, damage = damage, bleed = bleed, hitgroup = hitgroup or 0,
+		bone = bone, lEntry = lPos, pen = WD.PEN_SOFT, energy = 1, velocity = 0, diameter = 3,
+		range = WD.RANGE_DISTANT, flags = 0, seed = math.random(0, 65535), second = false, continued = false,
+		owner = (IsValid(own) and own:IsPlayer()) and own or nil,
+	})
+end
 
 ------------------------------------------------------------------------------------------
 -- Bloody ragdoll collisions (Z-City: "Ragdoll Collide", fired from PhysicsCollide)

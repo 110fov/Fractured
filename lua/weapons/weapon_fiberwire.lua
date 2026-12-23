@@ -248,6 +248,7 @@ local function StartStrangle(self, victim)
             foundRag._fw_strangled = true
             
             self:SetStrangling(true)
+            foundRag.Strangler, foundRag.StrangleLocked = owner, true
             self.StrangleRag = foundRag
             self.VictimPlayer = nil 
 
@@ -260,6 +261,7 @@ local function StartStrangle(self, victim)
             end
 
             PrepNPCDeathRagdoll(foundRag)
+            hg.Choke.Begin(owner, foundRag, "wire")
             owner:SetMoveType(MOVETYPE_WALK)
 
             self:PlayAnim("strangle_start", 1, false, nil, false, true)
@@ -278,6 +280,7 @@ local function StartStrangle(self, victim)
     -- Make sure the victim is ragdolled; do not ragdoll attacker
     local rag = victim
     if IsValid(victim) and victim:IsPlayer() then
+        victim.hg_no_fake_until = nil
         hg.Fake(victim)
         rag = victim.FakeRagdoll
     end
@@ -327,6 +330,7 @@ local function StartStrangle(self, victim)
     rag._oldCollisionGroup = rag._fiberwire_spawn_colgroup or rag:GetCollisionGroup()
     rag._fiberwire_spawn_colgroup = nil
     rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+    hg.Choke.Begin(owner, rag, "wire")
 
     -- FIX: Сохраняем исходную регенерацию кислорода жертвы
     local ragPly = hg.RagdollOwner(rag)
@@ -410,6 +414,8 @@ local function StopStrangle(self)
         end
     end
 
+
+    if IsValid(rag) then hg.Choke.End(rag) end
 
     self:SetStrangling(false)
     self.StrangleRag = nil
@@ -744,7 +750,7 @@ function SWEP:CustomThink()
                     if ragPly.organism and hg and hg.organism and hg.organism.ForceCarotid then
                         hg.organism.ForceCarotid(ragPly.organism, 16, dmg, owner:GetAimVector(), hitPos)
                     end
-                    sound.Play("neckslit.ogg", hitPos, 78, math.random(95, 105), 0.9)
+                    sound.Play("weapons/blades/slash.mp3", hitPos, 78, math.random(95, 105), 0.9)
                     WriteFiberwireKarma(self, rag, HITGROUP_NECK, zb and zb.MaximumHarm or 16, dmg)
                 end
                 
@@ -867,108 +873,13 @@ function SWEP:CustomThink()
         owner:SetEyeAngles( shotang )
     end
     
-    local ang = owner:EyeAngles()
-    ang:RotateAroundAxis(ang:Up(), 90)
-
-    self._fw_punchshit2 = self._fw_punchshit2 or 0
-    self._fw_punchshit = self._fw_punchshit or 0
-    
-    local headPhysNum = hg.realPhysNum(rag, 10)
-    local headPhys = headPhysNum and rag:GetPhysicsObjectNum(headPhysNum)
-    
-    local controlEntity = isFake and owner.FakeRagdoll or owner
-    
-    if IsValid(headPhys) then
-        if not self.StrangleStartTime then
-            self.StrangleStartTime = CurTime()
-            self.InitialHeadPos = headPhys:GetPos()
-            self.InitialHeadAng = headPhys:GetAngles()
-        end
-
-        local shootPos = isFake and controlEntity:GetPos() + Vector(0,0,50) or controlEntity:GetShootPos()
-        local aimVector = isFake and owner:GetAimVector() or controlEntity:GetAimVector()
-        
-        -- If strangler is ragdolled, try to attach to their hands
-        if isFake then
-            local lHandNum = hg.realPhysNum(controlEntity, 5)
-            local rHandNum = hg.realPhysNum(controlEntity, 7)
-            local lHandPhys = lHandNum and controlEntity:GetPhysicsObjectNum(lHandNum)
-            local rHandPhys = rHandNum and controlEntity:GetPhysicsObjectNum(rHandNum)
-            
-            if IsValid(lHandPhys) and IsValid(rHandPhys) then
-                shootPos = (lHandPhys:GetPos() + rHandPhys:GetPos()) / 2
-                aimVector = (shootPos - controlEntity:GetPos()):GetNormalized()
-                ang = aimVector:Angle()
-                ang:RotateAroundAxis(ang:Up(), 90)
-            end
-        end
-
-        local distanceOffset = isFake and 2 or 15
-        local finalPos = shootPos + (aimVector*(distanceOffset + self._fw_punchshit2))
-        local finalAng = ang
-        
-        local targetPos = finalPos
-        local targetAng = finalAng
-        
-        local frac = math.Clamp((CurTime() - self.StrangleStartTime) / 1.0, 0, 1)
-        if frac < 1 and self.InitialHeadPos and self.InitialHeadAng then
-            local smoothFrac = frac * frac * (3 - 2 * frac)
-            targetPos = LerpVector(smoothFrac, self.InitialHeadPos, finalPos)
-            targetAng = LerpAngle(smoothFrac, self.InitialHeadAng, finalAng)
-        end
-
-        -- Soft position hold, like the hands choke. Teleporting the head
-        -- (SetPos/SetAngles every frame) yanked the jointed body after it and
-        -- forced the head to the attacker's view angle, which twisted and
-        -- spun the whole victim whenever the attacker turned.
-        local spineNum = hg.realPhysNum and hg.realPhysNum(rag, 1) or 1
-        local spinePhys = rag:GetPhysicsObjectNum(spineNum)
-        if IsValid(spinePhys) then
-            local anchor = spinePhys:GetPos()
-            local diff = targetPos - anchor
-            if diff:Length() > 10 then targetPos = anchor + diff:GetNormalized() * 10 end
-        end
-        self._fw_punchshit2 = Lerp(FrameTime()*10, self._fw_punchshit2, 0)
-        hg.ShadowControl(rag, 10, 0.15, nil, nil, nil, targetPos, 800, 220)
-        local flat = Vector(aimVector.x, aimVector.y, 0)
-        if flat:LengthSqr() > 0.01 then
-            flat:Normalize()
-            hg.ShadowControl(rag, 1, 0.2, nil, nil, nil, targetPos - flat * 4 - Vector(0, 0, 9), 420, 140)
-        end
-        local _ = targetAng
-    end
-
-    -- Make victim show struggle only while a living player is being choked.
+    -- the body itself is held up by homigrad/fake/sv_chokehold.lua; here only the
+    -- jolts of someone fighting the wire
     local ragPly2 = hg.RagdollOwner and hg.RagdollOwner(rag) or nil
-    local ragOrg = ragPly2 and ragPly2.organism or nil
-    local knockedOut = ragOrg and ragOrg.otrub == true
-    local allowStruggle = IsValid(ragPly2) and ragPly2:IsPlayer() and ragPly2:Alive() and not knockedOut
-    
-    if allowStruggle then
-        local headPhysRef = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, 10))
-        local lhandPhys = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, 5))
-        local rhandPhys = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, 7))
-        
-        if IsValid(headPhysRef) and IsValid(lhandPhys) and IsValid(rhandPhys) then
-            local pos = headPhysRef:GetPos()
-            local lpos = lhandPhys:GetPos()
-            local rpos = rhandPhys:GetPos()
-
-            local leftOffset = pos - (pos - lpos):GetNormalized() * (2 + math.sin(CurTime() * 2) * 0.5)
-            local rightOffset = pos - (pos - rpos):GetNormalized() * (2 + math.cos(CurTime() * 1.8) * 0.5)
-
-            hg.ShadowControl(rag, 5, 0.001, nil, nil, nil, leftOffset, 80, 60)
-            hg.ShadowControl(rag, 7, 0.001, nil, nil, nil, rightOffset, 80, 60)
-        end
-        
-        if self._fw_punchshit < CurTime() then 
-            -- Only viewpunch if the owner is not fake
-            if not isFake then
-                owner:ViewPunch(Angle(math.Rand(0.8, 1.8), 0, 0))
-            end
-            self._fw_punchshit2 = math.random(-4, -2)
-            self._fw_punchshit = CurTime() + 0.3
-        end
+    local ragOrg = IsValid(ragPly2) and ragPly2:Alive() and ragPly2.organism or nil
+    if ragOrg and not ragOrg.otrub and not isFake and (self._fw_punchshit or 0) < CurTime() then
+        owner:ViewPunch(Angle(math.Rand(0.8, 1.8), 0, 0))
+        self._fw_punchshit = CurTime() + 0.3
     end
 
 
@@ -1077,7 +988,7 @@ if SERVER then
     hook.Add("HG_MovementCalc_2", "FiberwireSlowMove", function(mul, ply, cmd)
         local wep = IsValid(ply) and ply:GetActiveWeapon() or nil
         if not IsValid(wep) then return end
-        if wep:GetClass() ~= "weapon_zc_fiberwire_standalone" then return end
+        if wep:GetClass() ~= "weapon_fiberwire" then return end
         if wep.GetStrangling and wep:GetStrangling() then
             mul[1] = mul[1] * 0.6 -- modest slowdown while choking
         end
@@ -1125,7 +1036,7 @@ if SERVER then
     hook.Add("StartCommand", "FiberwireNoSprint", function(ply, cmd)
         local wep = IsValid(ply) and ply:GetActiveWeapon() or nil
         if not IsValid(wep) then return end
-        if wep:GetClass() ~= "weapon_zc_fiberwire_standalone" then return end
+        if wep:GetClass() ~= "weapon_fiberwire" then return end
         if wep.GetStrangling and wep:GetStrangling() then
             cmd:RemoveKey(IN_SPEED)
         end
@@ -1142,8 +1053,8 @@ if CLIENT then
             local y = ScrH() / 2
             
             local xrand, yrand = math.random(-1, 1), math.random(-1, 1)
-            draw.SimpleText("E + LMB to slit neck.", "HomigradFontMedium", x + 2 + xrand, y + 26 + yrand, color_black, TEXT_ALIGN_CENTER)
-            draw.SimpleText("E + LMB to slit neck.", "HomigradFontMedium", x + xrand, y + 25 + yrand, color_red, TEXT_ALIGN_CENTER)
+            draw.SimpleText("Hold E to cut the neck", "HomigradFontMedium", x + 2 + xrand, y + 26 + yrand, color_black, TEXT_ALIGN_CENTER)
+            draw.SimpleText("Hold E to cut the neck", "HomigradFontMedium", x + xrand, y + 25 + yrand, Color(226, 74, 62), TEXT_ALIGN_CENTER)
         end
     end
 end

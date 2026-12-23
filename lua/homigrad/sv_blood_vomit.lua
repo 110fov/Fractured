@@ -80,7 +80,7 @@ hook.Add("HomigradDamage", "hg_blood_vomit", function(victim, dmgInfo, hitgroup)
 	local ply = OwnerOf(victim)
 	if not ply or (ply.hgBloodVomitNext or 0) > CurTime() then return end
 
-	local dmg = dmgInfo:GetDamage() or 0
+	local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage() or 0
 	local lo, hi = cvMin:GetFloat(), math.max(cvSure:GetFloat(), cvMin:GetFloat() + 1)
 	if dmg < lo then return end
 	local chance = dmg >= hi and 1 or MAX_CHANCE_BELOW_SURE * (dmg - lo) / (hi - lo)

@@ -333,7 +333,7 @@ local function DrawWorldModel(self, force)
 		elseif owner:IsNPC() or (owner.GetActiveWeapon and owner:GetActiveWeapon() == self) then
 			self:WorldModel_Transform()
 			
-			if self.deploy then
+			if self.deploy and not self:FromHands() then
 				self:WorldModel_Transform_Holstered()
 			end
 			willdraw = true
@@ -703,6 +703,40 @@ SWEP.addAngle = Angle(0, 0, 0)
 local addAngle = Angle(0, 0, 0)
 local addHolsterPos = Vector(0, 1, 0)
 
+-- Long guns hang on the back. Most of them were written down for the chest
+-- (holsteredPos.y > 0 is in front of the spine): those are carried round the body,
+-- the stock ending up behind the right shoulder, where the hand can get at it.
+local SPINE = "ValveBiped.Bip01_Spine2"
+function SWEP:HolsterSpot()
+	local pos, ang = self.holsteredPos, self.holsteredAng
+	if self.holsteredBone ~= SPINE or pos.y <= 2 or self.shouldntDrawHolstered then return pos, ang end
+	if self.hgBackOf ~= pos then
+		self.hgBackOf = pos
+		local a, p = Angle(ang), Vector(pos.x, -math.max(pos.y - 3.6, 3.2), -pos.z)
+		a:RotateAroundAxis(Vector(1, 0, 0), 180)
+		-- it crosses the back the other way round then: turn it over its middle
+		local dir = a:Forward()
+		local turn = math.NormalizeAngle(2 * math.deg(math.atan2(dir.z, dir.x)))
+		a:RotateAroundAxis(Vector(0, 1, 0), turn)
+		local off = p - Vector(3, p.y, 0)
+		off:Rotate(Angle(turn, 0, 0))
+		self.hgBackPos, self.hgBackAng = Vector(3 + off.x, p.y, off.z), a
+	end
+	return self.hgBackPos, self.hgBackAng
+end
+
+-- picked up just now (homigrad/cl_item_hands.lua): it is in front of the chest already
+function SWEP:FromHands()
+	local owner = self:GetOwner()
+	return IsValid(owner) and owner.fracGrabHide == self:EntIndex() and CurTime() - (owner.fracGrabHideAt or 0) < 1.5
+end
+
+-- is it drawn from the back? Not when it was picked up off the floor just now
+function SWEP:FromBack()
+	if self.shouldntDrawHolstered or self.holsteredBone ~= SPINE then return false end
+	return not self:FromHands()
+end
+
 function SWEP:WorldModel_Transform_Holstered()
 	local model, owner = self.worldModel, self:GetOwner()
 	if not IsValid(model) then model = self:CreateWorldModel() end
@@ -724,8 +758,7 @@ function SWEP:WorldModel_Transform_Holstered()
 		--local pos = noSling and noSlingPos or self.holsteredPos
 		--local ang = noSling and noSlingAng or self.holsteredAng
 		local bone = self.holsteredBone
-		local pos = self.holsteredPos
-		local ang = self.holsteredAng
+		local pos, ang = self:HolsterSpot()
 
 		local matrix = ent:GetBoneMatrix(ent:LookupBone(bone))
 		if not matrix then return end
@@ -765,6 +798,12 @@ function SWEP:WorldModel_Transform_Holstered()
 		
 		local newPos = LerpVector(lerp, newPos, model:GetPos())
 		local newAng = LerpAngle(lerp, newAng, model:GetAngles())
+		if booba and self:FromBack() then
+			-- over the shoulder, not through the chest
+			local yaw = Angle(0, owner:EyeAngles().y, 0)
+			local arc = math.sin(lerp * math.pi)
+			newPos = newPos + yaw:Up() * (13 * arc) + yaw:Right() * (7 * arc)
+		end
 		
 		local matrix = Matrix()
 		matrix:SetTranslation(self.WorldPos)
@@ -872,9 +911,11 @@ function hg.RenderWeapons(ent, owner)
 
 	if owner.GetWeapons then
 		local weps = owner:GetWeapons()
+		-- still being picked up: it is in the hand (cl_item_hands.lua)
+		local hide = (owner.fracGrabHideAt or 0) > CurTime() and owner.fracGrabHide or -1
 		for i = 1, #weps do
 			local wep2 = weps[i]
-			if wep2.ishgweapon and wep2 ~= wep then
+			if wep2.ishgweapon and wep2 ~= wep and wep2:EntIndex() ~= hide then
 				DrawWorldModel(wep2)
 			end
 		end

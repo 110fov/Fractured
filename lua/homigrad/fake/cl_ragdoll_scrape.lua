@@ -30,6 +30,7 @@ local function NearRagdoll(pos)
 end
 
 hook.Add("EntityEmitSound", "HG_BlockRagdollBodyImpact", function(data)
+	if hg.hitSoundOpen then return end -- a punch or a kick (hg.HitSound)
 	local ent = data.Entity
 	local snd = string.lower(tostring(data.SoundName or "")):gsub("\\", "/")
 

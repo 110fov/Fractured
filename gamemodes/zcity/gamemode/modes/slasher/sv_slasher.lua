@@ -258,7 +258,7 @@ function MODE:GiveEquipment()
                     if not IsValid(buck) then
                         ply:Give("weapon_sogknife")
                     end
-                    ply:Give("weapon_hg_chainsaw")
+                    ply:Give("weapon_hg_fireaxe")
                     ply:Give("weapon_adrenaline")
                     ply:Give("weapon_bandage_sh")
 
@@ -266,7 +266,7 @@ function MODE:GiveEquipment()
 
                     timer.Simple(0.2, function()
                         if IsValid(ply) then
-                            ply:SelectWeapon("weapon_hg_chainsaw")
+                            ply:SelectWeapon("weapon_hg_fireaxe")
                         end
                     end)
 

@@ -114,46 +114,18 @@ SWEP.BlockHoldPos = Vector(-9.5, 15, -0.95)
 SWEP.BlockHoldAng = Angle(-5, 0, -45)
 SWEP.BlockSound = "physics/metal/metal_solid_impact_bullet3.wav"
 
--- play drill sound on swing (primary only)
-function SWEP:DoPrimaryAttack()
-    if not self:CanPrimaryAttack() then return end
-    if not IsFirstTimePredicted() then return end
-    local ply = self:GetOwner()
-    if not ply:IsPlayer() then return end
+-- the motor runs with every swing that really starts
+function SWEP:PrimaryAttack()
+    local before = self:GetLastAttack()
+    self.BaseClass.PrimaryAttack(self)
+    if CLIENT or self:GetLastAttack() == before or self:GetAttackType() ~= 1 then return end
 
-    local ent = hg.GetCurrentCharacter(ply)
-    if not (ent == ply or hg.KeyDown(ply,IN_USE) or (ply:GetNetVar("lastFake",0) > CurTime())) then return end
-    if (self:GetLastAttack() + self:GetAttackWait()) > CurTime() then return end
-
-    local mul = 1 / math.Clamp((180 - self:GetOwner().organism.stamina[1]) / 90,1,2)
-    self.HitEnts = nil
-    self.FirstAttackTick = false
-    self.AttackHitPlayed = false
-    self:PlayAnim("attack",self.AnimTime1 / mul,false,nil,false)
-    self:SetAttackType(1)
-    self:SetLastAttack(CurTime() + self.AttackTime / mul)
-    self:SetAttackTime( self:GetLastAttack() + (self.AttackTimeLength / mul) )
-    self:SetAttackLength(self.AttackLen1)
-    self:SetAttackWait(self.WaitTime1 / mul)
-    self:SetInAttack(true)
-    if CLIENT and not self:IsLocal() and ply.AnimRestartGesture then
-        self:GetOwner():AnimRestartGesture(GESTURE_SLOT_ATTACK_AND_RELOAD, ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM, true)
-    end
-    self.viewpunch = true
-
-    if SERVER then
-        -- delayed drill sound after swing start
-        timer.Simple(0.2, function()
-            if not IsValid(self) then return end
-            local owner = self:GetOwner()
-            if not IsValid(owner) then return end
-            if owner:GetActiveWeapon() ~= self then return end
-            owner:EmitSound("drill.mp3", 50, math.random(95, 105))
-        end)
-    end
-
-    -- end blocking after attack
-    self:EndBlock()
+    timer.Simple(0.2, function()
+        if not IsValid(self) then return end
+        local owner = self:GetOwner()
+        if not IsValid(owner) or owner:GetActiveWeapon() ~= self then return end
+        owner:EmitSound("drill.mp3", 60, math.random(95, 105))
+    end)
 end
 
 -- play hit sound on impact (both attack types)

@@ -32,19 +32,19 @@ SWEP.AnimList = {
 -- base_reload:      mag release 0.25, mag out 0.27-0.33, new mag in 0.62, seated 0.76
 -- base_reloadempty: bolt back + lock 0.12, mag release 0.30, mag out 0.35-0.40, mag in 0.60, bolt release 0.84
 SWEP.FakeReloadSounds = {
-	[0.41] = "tfa_ins2_wpns/tfa_ins2_hkump45/magrelease.wav",
-	[0.45] = "tfa_ins2_wpns/tfa_ins2_hkump45/magout.wav",
-	[0.78] = "tfa_ins2_wpns/tfa_ins2_hkump45/magin.wav",
+	[0.41] = "weapons/tfa_ins2/ump45/handling/ump45_magrelease.wav",
+	[0.45] = "weapons/hk_ump45/ump45_clipout1.mp3",
+	[0.78] = "weapons/hk_ump45/ump45_clipin1.mp3",
 	[0.97] = "weapons/universal/uni_crawl_l_04.wav",
 }
 
 SWEP.FakeEmptyReloadSounds = {
-	[0.28] = "tfa_ins2_wpns/tfa_ins2_hkump45/boltback.wav",
-	[0.31] = "tfa_ins2_wpns/tfa_ins2_hkump45/boltlock.wav",
-	[0.46] = "tfa_ins2_wpns/tfa_ins2_hkump45/magrelease.wav",
-	[0.51] = "tfa_ins2_wpns/tfa_ins2_hkump45/magout.wav",
-	[0.76] = "tfa_ins2_wpns/tfa_ins2_hkump45/magin.wav",
-	[1.0] = "tfa_ins2_wpns/tfa_ins2_hkump45/boltrelease.wav",
+	[0.28] = "weapons/tfa_ins2/ump45/handling/ump45_boltback.wav",
+	[0.31] = "weapons/tfa_ins2/ump45/handling/ump45_boltlock.wav",
+	[0.46] = "weapons/tfa_ins2/ump45/handling/ump45_magrelease.wav",
+	[0.51] = "weapons/hk_ump45/ump45_clipout1.mp3",
+	[0.76] = "weapons/hk_ump45/ump45_clipin1.mp3",
+	[1.0] = "weapons/tfa_ins2/ump45/handling/ump45_boltrelease.wav",
 }
 
 SWEP.FakeMagDropBone = 60
@@ -143,24 +143,24 @@ SWEP.Primary.Cone = 0
 SWEP.Primary.Damage = 44
 SWEP.Primary.Spread = 0
 SWEP.Primary.Force = 35
-SWEP.Primary.Sound = {"tfa_ins2_wpns/tfa_ins2_hkump45/fire.wav", 85, 90, 100}
-SWEP.SupressedSound = {"tfa_ins2_wpns/tfa_ins2_hkump45/silenced.wav", 65, 90, 100}
-SWEP.Primary.SoundEmpty = {"tfa_ins2_wpns/tfa_ins2_hkump45/empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
+SWEP.Primary.Sound = {"weapons/tfa_ins2/ump45/ump45_fp.wav", 85, 90, 100}
+SWEP.SupressedSound = {"weapons/tfa_ins2/usp_tactical/fp_suppressed1.wav", 65, 90, 100}
+SWEP.Primary.SoundEmpty = {"weapons/tfa_ins2/usp_tactical/empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
 SWEP.Primary.Wait = 0.07
 SWEP.ReloadTime = 4 -- the model's reloads run 3.3 s / 4.6 s
 -- fallback (non-animated) reload sounds
 SWEP.ReloadSoundes = {
 	"none",
 	"none",
-	"tfa_ins2_wpns/tfa_ins2_hkump45/magout.wav",
+	"weapons/hk_ump45/ump45_clipout1.mp3",
 	"none",
 	"none",
-	"tfa_ins2_wpns/tfa_ins2_hkump45/magin.wav",
+	"weapons/hk_ump45/ump45_clipin1.mp3",
 	"none",
 	"none",
 	"none",
 	"none",
-	"tfa_ins2_wpns/tfa_ins2_hkump45/boltrelease.wav",
+	"weapons/tfa_ins2/ump45/handling/ump45_boltrelease.wav",
 	"none",
 	"none",
 	"none",

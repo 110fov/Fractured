@@ -35,17 +35,17 @@ SWEP.AnimList = {
 -- reload_empty: mag out ~0.24, mag seated ~0.62, bolt back ~0.81, bolt forward ~0.88
 SWEP.FakeReloadSounds = {
 	[0.30] = "weapons/universal/uni_crawl_l_03.wav",
-	[0.46] = "pwb2/weapons/ru-556 clip out 1.wav",
-	[0.96] = "pwb2/weapons/ru-556 clip in 2.wav",
+	[0.46] = "pwb2/weapons/m4a1/ru-556 clip out 1.wav",
+	[0.96] = "pwb2/weapons/m4a1/ru-556 clip in 2.wav",
 	[1.10] = "weapons/universal/uni_crawl_l_04.wav",
 }
 
 SWEP.FakeEmptyReloadSounds = {
 	[0.26] = "weapons/universal/uni_crawl_l_03.wav",
-	[0.40] = "pwb2/weapons/ru-556 clip out 1.wav",
-	[0.78] = "pwb2/weapons/ru-556 clip in 2.wav",
-	[0.97] = "pwb2/weapons/ru-556 bolt back.wav",
-	[1.04] = "pwb2/weapons/ru-556 bolt release.wav",
+	[0.40] = "pwb2/weapons/m4a1/ru-556 clip out 1.wav",
+	[0.78] = "pwb2/weapons/m4a1/ru-556 clip in 2.wav",
+	[0.97] = "pwb2/weapons/m4a1/ru-556 bolt back.wav",
+	[1.04] = "pwb2/weapons/m4a1/ru-556 bolt forward.wav",
 }
 SWEP.DOZVUK = true
 
@@ -82,23 +82,23 @@ SWEP.Primary.Damage = 44
 SWEP.Primary.Spread = 0
 SWEP.Primary.Force = 35
 SWEP.Primary.Sound = {"m16a4/m16a4_fp.wav", 85, 80, 90}
-SWEP.SupressedSound = {"weapons/tfa_scp5k/ump/fire/ump_shot_sil_01.ogg", 65, 90, 100}
+SWEP.SupressedSound = {"sounds_zcity/sg552/supressor.wav", 65, 90, 100}
 SWEP.Primary.Wait = 0.07
 SWEP.ReloadTime = 3.8
 -- fallback (non-animated) reload sounds
 SWEP.ReloadSoundes = {
 	"none",
 	"none",
-	"pwb2/weapons/ru-556 clip out 1.wav",
+	"pwb2/weapons/m4a1/ru-556 clip out 1.wav",
 	"none",
 	"none",
-	"pwb2/weapons/ru-556 clip in 2.wav",
+	"pwb2/weapons/m4a1/ru-556 clip in 2.wav",
 	"none",
 	"none",
 	"none",
-	"pwb2/weapons/ru-556 bolt back.wav",
+	"pwb2/weapons/m4a1/ru-556 bolt back.wav",
 	"none",
-	"pwb2/weapons/ru-556 bolt forward.wav",
+	"pwb2/weapons/m4a1/ru-556 bolt forward.wav",
 	"none",
 	"none",
 	"none",

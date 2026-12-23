@@ -1,9 +1,13 @@
 -- Electrocution + faulty wiring (weapon_hg_faultywiring).
 --
 -- hg.RigFaultyWeapon(wep, rigger)  rig a weapon lying on the ground
--- hg.Electrocute(ply, opts)        shock a player: stumble, fall, seize,
---                                   severe pain, chars the body (no fire),
+-- hg.Electrocute(ply, opts)        shock a player: every muscle locks, they go over
+--                                   stiff, severe pain, chars the body (no fire),
 --                                   steam / fumes, high chance of death
+--   opts: lethal, weapon (what they hold), force, jolt (a short one, never kills)
+--
+-- The current goes on: whoever holds or drags the body while it is live, and
+-- everybody standing in the same water, gets a jolt of their own.
 --
 -- Picking up a rigged weapon electrocutes you. If you survive you drop it
 -- (still live). If it kills you, it stays gripped in the corpse's hand,
@@ -11,7 +15,7 @@
 --
 -- Console (admin / singleplayer):
 --   faultywiring_test            rig the weapon you are looking at
---   electrocute_test [0|1]       shock the player you look at (or yourself);
+--   electrocute_test [0|1|jolt]  shock the player you look at (or yourself);
 --                                1 = force death, 0 = force survival
 
 local cvDeath = CreateConVar("hg_faultywiring_death", "0.7", FCVAR_ARCHIVE,
@@ -31,10 +35,12 @@ function hg.RigFaultyWeapon(wep, rigger)
 	wep:CallOnRemove("hg_faultywired", function(e) rigged[e] = nil end)
 end
 
-local function SendFx(body, dur, strong)
+-- live: seconds of arcs and light, dur: seconds of fumes
+local function SendFx(body, live, dur, strong)
 	if not IsValid(body) then return end
 	net.Start("hg_electro_fx")
 		net.WriteEntity(body)
+		net.WriteFloat(live)
 		net.WriteFloat(dur)
 		net.WriteBool(strong and true or false)
 	net.SendPVS(body:GetPos())
@@ -69,18 +75,23 @@ local function CharCap(lethal)
 	return t1 + (t2 - t1) * 0.5
 end
 
--- tremor + jerks while the body seizes; harder once it is on the floor
-local function SeizeTick(rag, power)
-	local n = rag:GetPhysicsObjectCount()
-	local pelvis = rag:GetPhysicsObjectNum(0)
-	local onFloor = IsValid(pelvis) and pelvis:GetVelocity():LengthSqr() < 90 * 90
-	local k = onFloor and power * 2.2 or power
-	for b = 0, n - 1 do
-		local p = rag:GetPhysicsObjectNum(b)
-		if IsValid(p) then
-			p:AddAngleVelocity(VectorRand() * k * 6)
-			if onFloor and math.random(5) == 1 then
-				p:ApplyForceCenter((VectorRand() + Vector(0, 0, 0.6)) * p:GetMass() * k * 3)
+-- who else the current reaches: hands on the body, or the same water
+local function Conduct(ply, rag, caught)
+	local at = rag:GetPos()
+	local wet = rag:WaterLevel() > 0
+	for _, other in player.Iterator() do
+		if other ~= ply and other:Alive() and not caught[other] and (other.hgElectroUntil or 0) < CurTime() then
+			local body = IsValid(other.FakeRagdoll) and other.FakeRagdoll or other
+			local dist = body:GetPos():DistToSqr(at)
+			local touch = false
+			if dist < 110 * 110 then
+				local wep = other:GetActiveWeapon()
+				if IsValid(wep) and wep.GetCarrying and wep:GetCarrying() == rag then touch = true end
+				if IsValid(rag.Strangler) and rag.Strangler == other then touch = true end
+			end
+			if touch or (wet and body:WaterLevel() > 0 and dist < 260 * 260) then
+				caught[other] = true
+				hg.Electrocute(other, { jolt = true })
 			end
 		end
 	end
@@ -94,82 +105,99 @@ function hg.Electrocute(ply, opts)
 	local org = ply.organism
 	if not org then return end
 
-	local lethal = opts.lethal
-	if lethal == nil then lethal = math.Rand(0, 1) < cvDeath:GetFloat() end
-	local dur = lethal and math.Rand(4.5, 6) or math.Rand(3, 4)
-	ply.hgElectroUntil = now + dur + 6
+	local jolt = opts.jolt
+	local lethal = not jolt and opts.lethal
+	if not jolt and opts.lethal == nil then lethal = math.Rand(0, 1) < cvDeath:GetFloat() end
+	local dur = jolt and math.Rand(0.8, 1.4) or lethal and math.Rand(5, 6.5) or math.Rand(3.8, 4.8)
+	ply.hgElectroUntil = now + dur + (jolt and 3 or 6)
 
 	if ply:InVehicle() then ply:ExitVehicle() end
 
 	-- severe pain, shock, can't get up or control the body while it lasts
-	org.painadd = (org.painadd or 0) + (lethal and 90 or 60)
-	org.shock = math.min((org.shock or 0) + (lethal and 40 or 25), 90)
-	org.tasered = now + dur -- reuses the taser hooks (no get up / no control)
-	if hg.StunPlayer then hg.StunPlayer(ply, dur + 2) end
+	org.painadd = (org.painadd or 0) + (jolt and 22 or lethal and 90 or 60)
+	org.shock = math.min((org.shock or 0) + (jolt and 8 or lethal and 40 or 25), 90)
+	org.tasered = math.max(tonumber(org.tasered) or 0, now + dur) -- reuses the taser hooks (no get up / no control)
+	if hg.StunPlayer then hg.StunPlayer(ply, dur + (jolt and 0.6 or 2)) end
 
 	Zap(ply, 85)
 	-- tazer.wav loops until stopped (weapon_taser stops it too): cut it
 	-- after 3-5 s. The crackle zaps below stop at the same time.
-	local soundEnd = now + math.Rand(3, 5)
+	local soundEnd = now + (jolt and dur or math.Rand(3, 5))
 	ply:EmitSound("tazer.wav", 70, 80)
 	timer.Create("hg_electro_snd_" .. ply:EntIndex(), soundEnd - now, 1, function()
 		if IsValid(ply) then ply:StopSound("tazer.wav") end
 	end)
 	Spark(HandPos(ply), 3)
 
-	local cap = CharCap(lethal)
+	local cap = not jolt and CharCap(lethal) or nil
 	local startHeat = ply.hgBurnHeat or 0
 	local token = {}
 	ply.hgElectroToken = token
 
 	-- The pain is too much: pass out a little after the shock hits.
 	-- org.unconUntil is read by sv_organism every tick (keeps needotrub).
-	local knockFor = lethal and 30 or math.Rand(25, 45)
-	timer.Create("hg_electro_ko_" .. ply:EntIndex(), math.Rand(1.5, 3), 1, function()
-		if not IsValid(ply) or not ply:Alive() or ply.hgElectroToken ~= token then return end
-		local o = ply.organism
-		if not o then return end
-		o.unconUntil = math.max(o.unconUntil or 0, CurTime() + knockFor)
-	end)
-	local ticks = math.floor(dur / 0.05)
-	local i = 0
-	local stumbleDone = false
+	if not jolt then
+		local knockFor = lethal and 30 or math.Rand(14, 26)
+		timer.Create("hg_electro_ko_" .. ply:EntIndex(), lethal and math.Rand(1.5, 3) or dur + math.Rand(0.3, 1.2), 1, function()
+			if not IsValid(ply) or not ply:Alive() or ply.hgElectroToken ~= token then return end
+			local o = ply.organism
+			if not o then return end
+			o.unconUntil = math.max(o.unconUntil or 0, CurTime() + knockFor)
+		end)
+	end
 
-	timer.Simple(0, function()
-		if not IsValid(ply) or ply.hgElectroToken ~= token then return end
-		local rag = ply.FakeRagdoll
-		if not IsValid(rag) then return end
-		SendFx(rag, dur + (lethal and 8 or 3), lethal)
-		-- a couple of locked, staggering steps first, then the fall
-		if hg.StartRagdollStumble and hg.StartRagdollStumble(rag, {
-			time = 0.9, speed = 70,
-			onEnd = function() stumbleDone = true end,
-		}) then return end
-		stumbleDone = true
-	end)
+	local ticks = math.max(math.floor(dur / 0.05), 1)
+	local i, liveOn, nextZap, nextReach, caught = 0, nil, 0, now + 0.3, { [ply] = true }
 
 	timer.Create("hg_electro_" .. ply:EntIndex(), 0.05, ticks, function()
 		if not IsValid(ply) or ply.hgElectroToken ~= token then return end
 		i = i + 1
+		local t = CurTime()
 		local rag = ply.FakeRagdoll
 		if ply:Alive() and IsValid(rag) then
-			SeizeTick(rag, stumbleDone and (lethal and 14 or 10) or 3)
-			if math.random(8) == 1 then
-				if CurTime() < soundEnd then Zap(rag, 70) end
+			-- a new body (the first one can be a tick late, or gets replaced) is live too
+			if liveOn ~= rag then
+				liveOn = rag
+				local left = now + dur - t
+				SendFx(rag, math.max(left, 0.1), left + (jolt and 0 or lethal and 8 or 3), lethal)
+				if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "electrocuted") end
+				-- on their feet first, then down and seizing (fake/sv_body_motor.lua)
+				if hg.Motor then
+					hg.Motor.Start(rag, "electro", { time = math.max(left, 0.2) + 0.9, power = lethal and 1.5 or jolt and 0.9 or 1.2, grip = IsValid(opts.weapon),
+						stay = jolt and math.Rand(0.3, 0.5) or lethal and math.Rand(1.1, 1.9) or math.Rand(0.8, 1.4) })
+				end
+			end
+			if t >= nextZap then
+				nextZap = t + math.Rand(0.12, 0.6)
+				if t < soundEnd then Zap(rag, 70) end
 				Spark(HandPos(rag), 1)
+			end
+			if t >= nextReach then
+				nextReach = t + 0.2
+				Conduct(ply, rag, caught)
 			end
 		end
 		if cap and ply:Alive() and hg.Burn and hg.Burn.SetHeat then
 			local f = i / ticks
-			hg.Burn.SetHeat(ply, math.max(startHeat, startHeat + (cap - startHeat) * f))
+			hg.Burn.SetHeat(ply, math.max(ply.hgBurnHeat or 0, startHeat + (cap - startHeat) * f))
 		end
-		org.avgpain = (org.avgpain or 0) + 0.02
+		local o = ply.organism
+		if o then o.avgpain = (o.avgpain or 0) + 0.02 end
 
-		if i >= ticks then
-			if ply:Alive() and lethal then
-				org.heartstop = true
+		if i >= ticks and ply:Alive() then
+			if lethal then
+				if o then o.heartstop = true end
 				ply.hgElectroKilled = true
 				ply:Kill()
+			elseif o then
+				-- it is over, but the muscles don't believe it yet
+				o.disorientation = math.max(o.disorientation or 0, jolt and 0.8 or 3)
+				if istable(o.stamina) and o.stamina[1] then o.stamina[1] = o.stamina[1] * (jolt and 0.6 or 0.15) end
+				if IsValid(rag) and hg.Motor then
+					timer.Simple(0.95, function()
+						if IsValid(rag) and IsValid(ply) and ply.FakeRagdoll == rag then hg.Motor.Start(rag, "twitch", { time = jolt and 2 or 9 }) end
+					end)
+				end
 			end
 		end
 	end)
@@ -219,7 +247,7 @@ hook.Add("DoPlayerDeath", "hg_faultywiring", function(ply)
 		wep:SetPos(phys:GetPos() + phys:GetAngles():Forward() * 3)
 		wep:SetAngles(phys:GetAngles())
 		constraint.Weld(wep, rag, 0, pb, 0, true, false)
-		SendFx(rag, 10, true)
+		SendFx(rag, 0, 10, true)
 	end)
 end)
 
@@ -243,6 +271,9 @@ hook.Add("PlayerDeath", "hg_faultywiring_snd", function(ply)
 	ply.hgElectroUntil = nil
 	ply:StopSound("tazer.wav")
 end)
+
+-- the taser's darts: the same light and arcs, no burns
+function hg.ElectroFx(body, seconds) SendFx(body, seconds, seconds, false) end
 
 -- a rigged weapon lying around gives off a tiny spark now and then
 timer.Create("hg_faultywiring_sparks", 1, 0, function()
@@ -278,6 +309,6 @@ concommand.Add("electrocute_test", function(ply, _, args)
 	if not IsValid(target) or not target:IsPlayer() then target = ply end
 	local a = args[1]
 	local lethal = (a == "1" and true) or (a == "0" and false) or nil
-	local r = hg.Electrocute(target, { lethal = lethal, force = true })
+	local r = hg.Electrocute(target, { lethal = lethal, force = true, jolt = a == "jolt" })
 	ply:ChatPrint("[electrocute_test] " .. target:Nick() .. " lethal=" .. tostring(r))
 end)

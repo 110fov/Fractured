@@ -27,7 +27,8 @@ CH.Enabled = CreateConVar("hg_melee_charge", "1", {FCVAR_ARCHIVE, FCVAR_REPLICAT
 -- ── profiles ────────────────────────────────────────────────────────────────────
 -- wind: seconds to a full charge            min: share of the wind-up from which it counts as charged
 -- delay: seconds held before it winds up    dmg / pen / stam / bleed: multipliers at a full charge
--- native: len (seconds of the strike), hit (share of it at which the weapon lands)
+-- native: len (seconds of the strike), hit (share of it at which the weapon lands),
+--         upTo (share of the wind-up clip that is used), from (share of the strike it starts at)
 -- held:   hold / hit (cycle of the attack sequence it is held at / lands at), slow (sequence length multiplier)
 -- slash: also charges the slash mode of knives
 
@@ -44,13 +45,18 @@ local NATIVE = {
 	["models/weapons/tfa_nmrih/v_me_bat_metal.mdl"] = native(0.8, 1.6, 0.16),
 	["models/weapons/tfa_nmrih/v_me_hatchet.mdl"] = native(0.85, 1.3, 0.18, "_flashlight"),
 	["models/weapons/tfa_nmrih/v_me_fubar.mdl"] = native(1.1, 1.8, 0.25),
-	["models/weapons/tfa_nmrih/v_me_wrench.mdl"] = native(0.85, 1.3, 0.2),
+	["models/weapons/tfa_nmrih/v_me_wrench.mdl"] = native(0.85, 1.5, 0.215),
 	["models/weapons/tfa_nmrih/v_me_sledge.mdl"] = native(1.05, 1.8, 0.165),
 	["models/weapons/tfa_nmrih/v_me_pipe_lead.mdl"] = native(0.9, 1.35, 0.21),
 	["models/weapons/tfa_nmrih/v_me_machete.mdl"] = native(0.8, 1.5, 0.2),
 	["models/weapons/tfa_nmrih/v_me_cleaver.mdl"] = native(0.7, 1.4, 0.21),
 	["models/weapons/tfa_nmrih/v_tool_extinguisher.mdl"] = native(0.85, 1.35, 0.13),
 }
+
+-- The wrench's own wind-up goes on until the arm is far behind the head, out of sight. It is held
+-- raised over the shoulder instead and comes down from there.
+NATIVE["models/weapons/tfa_nmrih/v_me_wrench.mdl"].upTo = 0.4
+NATIVE["models/weapons/tfa_nmrih/v_me_wrench.mdl"].from = 0.155
 
 -- thrusts (spears, pitchfork, ram) on NMRiH models: the charge sequences are swings, so the thrust is held
 local THRUST = {delay = 0.12, wind = 0.75, min = 0.4, hold = 0.2, hit = 0.35, slow = 1.05, dmg = 1.4, pen = 1.4, stam = 2, bleed = 1.8}
@@ -85,11 +91,9 @@ local CLASSES = {
 	weapon_hg_glassshard_taped = SHARD,
 
 	-- these have their own attack logic, are thrown, or make no sense wound up
-	weapon_hg_chainsaw = false,
 	weapon_drill = false,
 	weapon_kabar = false,
 	weapon_fiberwire = false,
-	weapon_hg_fiberwire = false,
 	weapon_hg_faultywiring = false,
 	weapon_ballistic_shield = false,
 	weapon_hg_shuriken = false,
@@ -220,6 +224,9 @@ local function holdCycles(wep, prof, kind)
 	local time = kind == 2 and wep.Attack2Time or wep.AttackTime
 	local anim = kind == 2 and wep.AnimTime2 or wep.AnimTime1
 	local hit = math.Clamp((time or 0.3) / math.max(anim or 1, 0.1), 0.15, 0.5)
+	-- the frame the weapon is on its target, less the half of the blow that comes before it
+	local on = hg.MeleeHit and hg.MeleeHit.HitCycle(wep, kind)
+	if on then hit = math.Clamp(on - hg.MeleeHit.HalfWindow(wep, kind) / math.max((anim or 1) * (prof.slow or 1.1), 0.1), 0.12, 0.5) end
 
 	return hit * 0.5, hit
 end
@@ -251,7 +258,8 @@ function CH.Swing(wep, kind)
 	if prof.native and kind == 1 then
 		return {
 			anim = prof.len,
-			time = prof.len * prof.hit,
+			time = prof.len * (prof.hit - (prof.from or 0)),
+			from = prof.from,
 			wait = wait,
 			seq = "Attack_Charge_End" .. prof.suffix,
 		}
@@ -311,23 +319,6 @@ local function toIdle(wep, model)
 	end
 end
 
---[[ The swing is about to bounce off something: the weapon plays its animation backwards from here.
-	The first frame of a normal attack is the idle pose, but the first frame of the charged clip is
-	the wound-up one, so the weapon stayed there. Bounce back along the normal attack instead. ]]
-function CH.Bounce(wep)
-	if not wep.hgChargeEnd then return end
-	local model = wep:GetWM()
-	if not IsValid(model) then return end
-
-	wep.hgChargeEnd = nil
-	if not setSequence(model, wep.AnimList and wep.AnimList["attack"] or "attack") then return toIdle(wep, model) end
-
-	local len = math.max(wep.AnimTime1 or 0.7, 0.1)
-	local hit = math.Clamp((wep.AttackTime or 0.3) / len, 0.15, 0.6)
-	wep.animspeed = len
-	wep.animtime = CurTime() + len * (1 - hit)
-end
-
 -- The cycle to draw the weapon at while it winds up (its sequence is set here), else nil.
 function CH.AnimCycle(wep, model)
 	local kind, start = read(wep)
@@ -353,6 +344,10 @@ function CH.AnimCycle(wep, model)
 	local held = math.max(CurTime() - start, 0)
 
 	if prof.native and kind == 1 then
+		if prof.upTo then
+			if not setSequence(model, "Attack_Charge_Begin" .. prof.suffix) then return end
+			return ease(math.min(held / prof.wind, 1)) * prof.upTo
+		end
 		if held < prof.wind then
 			if setSequence(model, "Attack_Charge_Begin" .. prof.suffix) then return math.min(held / prof.wind, 0.99) end
 		elseif setSequence(model, "Attack_Charge_Idle" .. prof.suffix) then

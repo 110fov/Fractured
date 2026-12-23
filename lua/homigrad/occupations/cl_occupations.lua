@@ -1,97 +1,38 @@
--- Full-screen skill tree (bystander). Black and white, blue checkpoints only.
+-- Full-screen skill tree (bystander).
 --
---   left   : ability toggles (any you own, power split between them) and the
---            single tree you play (its loadout and tier bonuses)
---   middle : the tree. Doctor / Cook / Builder hang off your character;
---            Huntsman and Engineer sit behind checkpoints above and below
---   right  : the picked box, its requirements and a hold-to-unlock button;
---            the arrow on the far right goes to your player stats
+--   left   : the board. A row for each trade: switch its ability on, play its
+--            tree, and every step as the thing it gives you
+--   right  : the picked step written out, what it needs, hold to unlock
 hg.occs = hg.occs or {}
 local O = hg.occs
-
-local C = {
-	white = Color(245, 245, 245),
-	grey = Color(155, 155, 155),
-	dim = Color(60, 60, 60),
-	dark = Color(22, 22, 22),
-	blue = Color(40, 110, 255),
-	blueDim = Color(30, 62, 140),
-	green = Color(70, 200, 110),
-	greenDark = Color(14, 46, 26),
-}
-
--- small hand-drawn tick, cx/cy = left point, s = size
-local function Tick(cx, cy, s, col)
-	surface.SetDrawColor(col)
-	for k = 0, 1 do
-		surface.DrawLine(cx, cy + k, cx + s * 0.38, cy + s * 0.4 + k)
-		surface.DrawLine(cx + s * 0.38, cy + s * 0.4 + k, cx + s, cy - s * 0.45 + k)
-	end
-end
+local K = hg.Kit
 
 local function U(n) return math.floor(n * ScrH() / 1080) end
 
-local function SKFonts()
-	local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-	local function mk(name, size, weight, italic)
-		surface.CreateFont(name, { font = face, size = math.max(12, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
-	end
-	mk("FracSK_Title", 64, 500)
-	mk("FracSK_Medium", 34, 500)
-	mk("FracSK_Small", 24, 400)
-	mk("FracSK_Tiny", 18, 400)
-	mk("FracSK_TinyItalic", 18, 400, true)
-	mk("FracSK_Label", 15, 400)
-	mk("FracSK_LabelBold", 15, 800)
-	mk("FracSK_Node", 30, 700)
-	mk("FracSK_Role", 22, 600)
-end
-SKFonts()
-hook.Add("OnScreenSizeChanged", "FracSkills_Fonts", SKFonts)
+-- the kit's faces, plus the handful of sizes only this menu needs
+K.Fonts("FracSkills", function(mk)
+	mk("FracSK_Role", 34, 400, K.HEAD)
+	mk("FracSK_Node", 44, 400, K.HEAD)
+	mk("FracSK_Note", 20, 400)
+	mk("FracSK_NoteItalic", 20, 400, nil, true)
+	mk("FracSK_Trade", 52, 400, K.HEAD)
+	mk("FracSK_Switch", 22, 500)
+	mk("FracSK_Cap", 23, 400, K.HEAD)
+end)
 
-local function Ease(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+local PALE = Color(232, 229, 221)
+local SOFT = Color(170, 166, 158)
+local FAINT = Color(98, 95, 91)
+local INK = Color(26, 23, 21)
+local INKSOFT = Color(92, 84, 76)
 
-local function Diamond(x, y, r, col, outline, thick)
-	if col then
-		surface.SetDrawColor(col)
-		draw.NoTexture()
-		surface.DrawPoly({ { x = x, y = y - r }, { x = x + r, y = y }, { x = x, y = y + r }, { x = x - r, y = y } })
-	end
-	if outline then
-		surface.SetDrawColor(outline)
-		for k = 0, (thick or 1) - 1 do
-			local rr = r - k
-			surface.DrawLine(x, y - rr, x + rr, y)
-			surface.DrawLine(x + rr, y, x, y + rr)
-			surface.DrawLine(x, y + rr, x - rr, y)
-			surface.DrawLine(x - rr, y, x, y - rr)
-		end
-	end
-end
 
 local function Money(n)
-	if string.Comma then return string.Comma(math.floor(n or 0)) end
-	return tostring(math.floor(n or 0))
+	return string.Comma(math.floor(n or 0))
 end
 
 local function LevelAndMoney(ply)
 	return ply:GetNWInt("hg_xp_level", 1), ply:GetNWInt("hg_xp_fracture", 0)
-end
-
-local function Wrap(text, font, maxW)
-	surface.SetFont(font)
-	local lines, line = {}, ""
-	for _, word in ipairs(string.Explode(" ", text or "")) do
-		local test = line == "" and word or (line .. " " .. word)
-		if surface.GetTextSize(test) > maxW and line ~= "" then
-			lines[#lines + 1] = line
-			line = word
-		else
-			line = test
-		end
-	end
-	if line ~= "" then lines[#lines + 1] = line end
-	return lines
 end
 
 local function State(ply, role, key)
@@ -101,9 +42,9 @@ end
 
 local function NodeTitle(role, node)
 	local name = O.Info[role].name
-	if node.key == "gate" then return name .. " Checkpoint" end
+	if node.key == "gate" then return name .. " pass" end
 	if node.key == "base" then return name end
-	return name .. " Tier " .. node.key:sub(2)
+	return name .. " tier " .. node.key:sub(2)
 end
 
 local function NodeDesc(role, node)
@@ -134,243 +75,143 @@ local function CloseSkillsMenu(skipPause)
 	if IsValid(skillsFrame) and skillsFrame.Return then skillsFrame:Return(skipPause) end
 end
 
--- small header used by the left column
-local function Header(parent, text, sub, y, w)
-	local sc = hg.FracScramble and hg.FracScramble(text) or { text = text }
-	if hg.FracScrambleStart then hg.FracScrambleStart(sc, 0.3, 0.5) end
-	local p = vgui.Create("Panel", parent)
-	p:SetPos(0, y)
-	p:SetSize(w, U(58))
-	p:SetMouseInputEnabled(false)
-	p.Paint = function(self, pw, ph)
-		draw.SimpleText(hg.FracScrambleText and hg.FracScrambleText(sc) or text, "FracSK_Medium", 0, 0, C.white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(sub, "FracSK_Label", 1, U(38), C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+---------------------------------------------------------------------------
+-- the board: one row for each trade. Its name with the two things you can do
+-- with it (switch the ability on, play its tree), then what every step gives
+-- you, as the thing itself. Paint runs along the row as far as you have got.
+---------------------------------------------------------------------------
+local ROWS = { "doctor", "cook", "builder", "huntsman", "engineer" }
+
+-- what stands for each step: a few words and the thing (first model that exists)
+local STEP = {
+	doctor = {
+		base = { "Steady hands", "weapon_medkit_sh" },
+		t1 = { "Painkillers", "weapon_painkillers", "models/props_lab/jar01b.mdl" },
+		t2 = { "Read a pulse", "weapon_scalpel", "weapon_hg_scalpel" },
+		t3 = { "Field kit", "weapon_bigbandage_sh", "weapon_tourniquet", "weapon_bandage_sh" },
+	},
+	cook = {
+		base = { "Smell cyanide", "weapon_pan" },
+		t1 = { "Spot poison", "weapon_ducksoup", "models/props_junk/garbage_milkcarton002a.mdl" },
+		t2 = { "Kitchen knife", "weapon_kknife", "weapon_kitchenknife", "weapon_pocketknife" },
+		t3 = { "Pot helmet", "models/props_interiors/pot02a.mdl" },
+	},
+	builder = {
+		base = { "Nails and tape", "weapon_hammer" },
+		t1 = { "Molotovs", "weapon_hg_molotov_tpik", "models/props_junk/garbage_glassbottle003a.mdl" },
+		t2 = { "Save nails", "weapon_ducttape", "models/props_junk/cardboard_box004a.mdl" },
+		t3 = { "Strong arm", "models/props_junk/cinderblock01a.mdl" },
+	},
+	huntsman = {
+		base = { "See footprints", "models/maxofs2d/lamp_flashlight.mdl" },
+		t1 = { "Long legs", "models/props_junk/shoe001a.mdl" },
+		t2 = { "Bayonet", "weapon_bayonet", "weapon_hg_bayonet", "weapon_sogknife" },
+		t3 = { "Bear trap", "weapon_hg_beartrap", "models/props_junk/sawblade001a.mdl" },
+	},
+	engineer = {
+		base = { "Use scrap", "weapon_hg_wrench" },
+		t1 = { "Screwdriver", "models/props_c17/tools_wrench01a.mdl" },
+		t2 = { "Pot and luck", "models/props_interiors/pot02a.mdl" },
+		t3 = { "Every recipe", "models/props_lab/clipboard.mdl" },
+	},
+}
+local function StepModel(role, key)
+	local s = STEP[role] and STEP[role][key]
+	if not s then return end
+	if s.mdl ~= nil then return s.mdl or nil end
+	s.mdl = false
+	for i = 2, #s do
+		local m = string.EndsWith(s[i], ".mdl") and s[i] or K.WeaponModel(s[i])
+		if m and (util.IsValidModel(m) or file.Exists(m, "GAME")) then s.mdl = m break end
 	end
-	return y + U(64)
+	return s.mdl or nil
+end
+local function StepName(role, key)
+	if key == "gate" then return "Pass" end
+	return STEP[role] and STEP[role][key] and STEP[role][key][1] or key
 end
 
-local function BuildLeft(frame, x, y, w, h)
+local function BuildBoard(frame, x, y, w, h)
 	local ply = LocalPlayer()
-	local left = vgui.Create("Panel", frame)
-	left:SetPos(x, y)
-	left:SetSize(w, h)
-	local rowH = U(42)
-
-	local cy = Header(left, "ABILITIES", "Turn on any you own. Their power is shared.", 0, w)
-	for _, role in ipairs(O.TreeOrder) do
-		local r = role
-		local b = vgui.Create("DButton", left)
-		b:SetPos(0, cy)
-		b:SetSize(w, rowH)
-		b:SetText("")
-		b.hov, b.on = 0, 0
-		b.Paint = function(self, bw, bh)
-			local owned = O.Owned(ply, r, "base")
-			local on = O.Toggled(ply, r)
-			self.hov = LerpFT(0.2, self.hov, (self:IsHovered() and owned) and 1 or 0)
-			self.on = LerpFT(0.25, self.on, on and 1 or 0)
-			surface.SetDrawColor(255, 255, 255, 8 + 14 * self.hov)
-			surface.DrawRect(0, 0, bw, bh - 2)
-			local v = owned and Lerp(self.on, 170, 245) or 80
-			draw.SimpleText(O.Info[r].name, "FracSK_Small", U(12), bh / 2 - 1, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			-- switch
-			local sw, sh = U(46), U(20)
-			local sx, sy = bw - U(12) - sw, bh / 2 - sh / 2
-			if owned then
-				surface.SetDrawColor(255, 255, 255, 40 + 180 * self.on)
-				surface.DrawOutlinedRect(sx, sy, sw, sh, 1)
-				surface.SetDrawColor(236, 236, 236, 230 * self.on)
-				surface.DrawRect(sx + 2, sy + 2, (sw - 4) * self.on, sh - 4)
-				local kx = Lerp(self.on, sx + 3, sx + sw - 3 - (sh - 6))
-				surface.SetDrawColor(on and 15 or 200, on and 15 or 200, on and 15 or 200, 255)
-				surface.DrawRect(kx, sy + 3, sh - 6, sh - 6)
-				if on then
-					draw.SimpleText(math.Round(O.Power(ply, r) * 100) .. "%", "FracSK_Label", sx - U(10), bh / 2, C.grey, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-				end
-			else
-				draw.SimpleText("LOCKED", "FracSK_Label", bw - U(12), bh / 2, Color(90, 90, 90), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			end
-			return true
-		end
-		b.DoClick = function()
-			if not O.Owned(ply, r, "base") then surface.PlaySound("buttons/button10.wav") return end
-			surface.PlaySound("shitty/tap_release.wav")
-			Send("hg_occ_toggle", r, not O.Toggled(ply, r))
-		end
-		cy = cy + rowH + 2
-	end
-
-	cy = cy + U(26)
-	cy = Header(left, "TREE", "Play one. You get its loadout and tier bonuses.", cy, w)
-	for _, role in ipairs(O.TreeOrder) do
-		local r = role
-		local b = vgui.Create("DButton", left)
-		b:SetPos(0, cy)
-		b:SetSize(w, rowH)
-		b:SetText("")
-		b.hov, b.sel = 0, 0
-		b.Paint = function(self, bw, bh)
-			local owned = O.Owned(ply, r, "base")
-			local isTree = O.SelectedTree(ply) == r
-			self.hov = LerpFT(0.2, self.hov, (self:IsHovered() and owned) and 1 or 0)
-			self.sel = LerpFT(0.25, self.sel, isTree and 1 or 0)
-			surface.SetDrawColor(255, 255, 255, 8 + 14 * self.hov)
-			surface.DrawRect(0, 0, bw, bh - 2)
-			if self.sel > 0.01 then
-				surface.SetDrawColor(236, 236, 236, 235 * self.sel)
-				surface.DrawRect(0, 0, bw * self.sel, bh - 2)
-			end
-			local v = owned and Lerp(self.sel, Lerp(self.hov, 170, 235), 15) or 80
-			local cx = U(22)
-			Diamond(cx, bh / 2, U(7), isTree and Color(15, 15, 15) or nil, Color(v, v, v, 200), 1)
-			draw.SimpleText(O.Info[r].name, "FracSK_Small", U(40), bh / 2 - 1, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			local tier = 0
-			for t = 3, 1, -1 do if O.Owned(ply, r, "t" .. t) then tier = t break end end
-			if owned then
-				draw.SimpleText(tier > 0 and ("T" .. tier) or "BASE", "FracSK_Label", bw - U(12), bh / 2, Color(v, v, v, 170), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			else
-				draw.SimpleText("LOCKED", "FracSK_Label", bw - U(12), bh / 2, Color(90, 90, 90), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			end
-			return true
-		end
-		b.DoClick = function()
-			if not O.Owned(ply, r, "base") then surface.PlaySound("buttons/button10.wav") return end
-			surface.PlaySound("shitty/tap_release.wav")
-			-- playing a tree needs its ability on, so switch it on too
-			if not O.Toggled(ply, r) then Send("hg_occ_toggle", r, true) end
-			Send("hg_occ_tree", r)
-		end
-		cy = cy + rowH + 2
-	end
-
-	local foot = vgui.Create("Panel", left)
-	foot:SetPos(0, cy + U(16))
-	foot:SetSize(w, U(40))
-	foot:SetMouseInputEnabled(false)
-	foot.Paint = function(self, fw, fh)
-		local n = O.CountToggled(ply)
-		local text = (O.IsHero(ply) and "THE HERO HAS NO OCCUPATION THIS ROUND")
-			or (n > 0 and (n .. " ACTIVE   /   " .. math.Round(100 / n) .. "% POWER EACH") or "NO ABILITIES ON")
-		draw.SimpleText(text, "FracSK_Label", 0, 0, C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	end
-end
-
----------------------------------------------------------------------------
--- the tree canvas
----------------------------------------------------------------------------
-local function BuildTree(frame, x, y, w, h)
-	local ply = LocalPlayer()
-	local canvas = vgui.Create("Panel", frame)
+	local canvas = vgui.Create("EditablePanel", frame)
 	canvas:SetPos(x, y)
 	canvas:SetSize(w, h)
 
-	local cols = 6 -- portrait + 5
-	local colW = w / cols
-	local rowH = h / #O.TreeOrder
-	local tierS = math.floor(math.min(colW, rowH) * 0.5)
-	local baseW, baseH = math.floor(colW * 0.82), tierS
-	local gateR = math.floor(tierS * 0.42)
-
-	local function ColX(c) return colW * (c + 1) + colW / 2 end -- c = -1 is the portrait
-	local nodes, links = {}, {}
-	local rowOf = {}
-	for r, role in ipairs(O.TreeOrder) do
-		rowOf[role] = r
-		local cy = rowH * (r - 1) + rowH / 2
-		local list = O.NodesFor(role)
-		-- open roles start in column 0; gated roles put their checkpoint there
-		-- (under/over Doctor and Builder) so their base lands in column 1
-		for i, node in ipairs(list) do
-			local c = i - 1
-			local nw, nh
-			if node.checkpoint then nw, nh = gateR * 2, gateR * 2
-			elseif node.key == "base" then nw, nh = baseW, baseH
-			else nw, nh = tierS, tierS end
-			local n = { role = role, key = node.key, node = node, x = ColX(c), y = cy, w = nw, h = nh, idx = #nodes + 1 }
+	local footH = U(30)
+	local rowH = (h - footH) / #ROWS
+	local headW, passW, gap = U(330), U(92), U(24)
+	local cw = math.floor((w - headW - passW - gap * 3) / 4)
+	local ch = math.floor(rowH * 0.76)
+	local nodes, rows = {}, {}
+	for r, role in ipairs(ROWS) do
+		local cy = math.floor(rowH * (r - 1) + ch / 2 + U(4))
+		rows[r] = { role = role, y = cy, nodes = {}, k = 0, on = 0, hov = 0 }
+		local col = 0
+		for _, node in ipairs(O.NodesFor(role)) do
+			local n = { role = role, key = node.key, node = node, y = cy, row = rows[r], idx = #nodes + 1, k = 0 }
+			if node.checkpoint then
+				n.x, n.w, n.h = headW + passW / 2 - U(6), U(76), math.floor(ch * 0.56)
+			else
+				n.x, n.w, n.h = headW + passW + col * (cw + gap) + cw / 2, cw, ch
+				col = col + 1
+			end
+			-- pinned up by hand: nothing hangs quite straight
+			n.tilt = ((n.idx * 37) % 9 - 4) * 0.32
 			nodes[#nodes + 1] = n
-			if i > 1 then links[#links + 1] = { nodes[#nodes - 1], n } end
+			rows[r].nodes[#rows[r].nodes + 1] = n
 		end
-	end
-	local function Find(role, key)
-		for _, n in ipairs(nodes) do if n.role == role and n.key == key then return n end end
-	end
-	-- the spine: checkpoints hang off Doctor / Builder; the open roles chain together
-	links[#links + 1] = { Find("doctor", "base"), Find("huntsman", "gate"), spine = true }
-	links[#links + 1] = { Find("doctor", "base"), Find("cook", "base"), spine = true }
-	links[#links + 1] = { Find("cook", "base"), Find("builder", "base"), spine = true }
-	links[#links + 1] = { Find("builder", "base"), Find("engineer", "gate"), spine = true }
-
-	-- portrait of your character's face next to Cook (the middle of the tree)
-	local cookN = Find("cook", "base")
-	local ps = math.floor(math.min(colW, rowH) * 0.78)
-	local portrait = vgui.Create("DModelPanel", canvas)
-	portrait:SetSize(ps, ps)
-	portrait:SetPos(ColX(-1) - ps / 2, cookN.y - ps / 2)
-	portrait:SetFOV(26)
-	portrait:SetMouseInputEnabled(false)
-	portrait:SetAmbientLight(Color(50, 50, 50))
-	portrait:SetDirectionalLight(BOX_FRONT, Color(200, 200, 200))
-	portrait:SetDirectionalLight(BOX_TOP, Color(255, 255, 255))
-	local mdl = IsValid(ply) and ply:GetModel() or "models/player/group01/male_01.mdl"
-	portrait:SetModel(util.IsValidModel(mdl) and mdl or "models/player/group01/male_01.mdl")
-	if IsValid(portrait.Entity) then
-		local ent = portrait.Entity
-		for i = 0, ply:GetNumBodyGroups() - 1 do ent:SetBodygroup(i, ply:GetBodygroup(i)) end
-		for i = 0, 31 do local m = ply:GetSubMaterial(i) if m and m ~= "" then ent:SetSubMaterial(i, m) end end
-		ent:SetSkin(ply:GetSkin())
-		local col = ply:GetPlayerColor()
-		ent.GetPlayerColor = function() return col end
-	end
-	function portrait:LayoutEntity(ent)
-		ent:SetSequence(ent:LookupSequence("idle_all_01"))
-		ent:SetAngles(Angle(0, math.sin(RealTime() * 0.4) * 8, 0))
-		local b = ent:LookupBone("ValveBiped.Bip01_Head1")
-		local pos = b and ent:GetBonePosition(b) or Vector(0, 0, 64)
-		if pos == ent:GetPos() then pos = Vector(0, 0, 64) end
-		self:SetLookAt(pos + Vector(0, 0, 1))
-		self:SetCamPos(pos + Vector(28, 0, 2))
-	end
-	-- hats, glasses, masks etc. from the player's appearance
-	function portrait:PostDrawModel(ent)
-		local acc = IsValid(ply) and ply.GetNetVar and ply:GetNetVar("Accessories")
-		if not acc or not hg.Accessories or not DrawAccesories then return end
-		if not istable(acc) then acc = { acc } end
-		ent.PredictedAccessories = acc
-		for _, key in ipairs(acc) do
-			local data = hg.Accessories[key]
-			if data then DrawAccesories(ent, ent, key, data, false, true) end
-		end
-	end
-	local basePaint = portrait.Paint
-	function portrait:Paint(pw, ph)
-		surface.SetDrawColor(0, 0, 0, 170)
-		surface.DrawRect(0, 0, pw, ph)
-		basePaint(self, pw, ph)
-		surface.SetDrawColor(255, 255, 255, 60)
-		surface.DrawOutlinedRect(0, 0, pw, ph, 1)
-		local tk = U(10)
-		surface.SetDrawColor(235, 235, 235, 220)
-		surface.DrawRect(0, 0, tk, 2) surface.DrawRect(0, 0, 2, tk)
-		surface.DrawRect(pw - tk, ph - 2, tk, 2) surface.DrawRect(pw - 2, ph - tk, 2, tk)
 	end
 
-	local function Edge(a, b)
-		-- point on a's border facing b (boxes and diamonds)
-		local dx, dy = b.x - a.x, b.y - a.y
-		if math.abs(dx) > math.abs(dy) then
-			return a.x + (dx > 0 and a.w / 2 or -a.w / 2), a.y
+	-- the two switches under a trade's name
+	for _, row in ipairs(rows) do
+		local role = row.role
+		local bx = 0
+		local function Switch(width, isOn, words, click)
+			local b = vgui.Create("DButton", canvas)
+			b:SetPos(bx, row.y + U(8))
+			b:SetSize(width, U(38))
+			b:SetText("")
+			b.k, b.hov = 0, 0
+			b.Paint = function(self, bw, bh)
+				if not O.Owned(ply, role, "base") then return true end
+				local on = isOn()
+				local hot = self:IsHovered()
+				if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+				self.was = hot
+				self.k = K.To(self.k, on and 1 or 0, 11)
+				self.hov = K.To(self.hov, hot and 1 or 0, 14)
+				local k = K.Out(self.k)
+				local text = words(on)
+				local tw = K.TextW(text, "FracSK_Switch")
+				K.Stroke(0, U(3), tw + U(58), bh - U(6), k, 218, 213, 202, 255)
+				local v = Lerp(k, 132 + 90 * self.hov, 18)
+				draw.SimpleText(text, "FracSK_Switch", U(16), bh / 2, Color(v, v * 0.985, v * 0.955), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+				return true
+			end
+			b.Think = function(self) self:SetMouseInputEnabled(O.Owned(ply, role, "base")) end
+			b.DoClick = function() surface.PlaySound("shitty/tap_release.wav") click() end
+			bx = bx + width
 		end
-		return a.x, a.y + (dy > 0 and a.h / 2 or -a.h / 2)
+		Switch(U(164), function() return O.Toggled(ply, role) end, function(on)
+			return on and ("Ability " .. math.Round(O.Power(ply, role) * 100) .. "%") or "Ability off"
+		end, function() Send("hg_occ_toggle", role, not O.Toggled(ply, role)) end)
+		Switch(U(150), function() return O.SelectedTree(ply) == role end, function(on) return on and "Playing it" or "Play it" end, function()
+			-- playing a tree needs its ability on, so switch it on too
+			if not O.Toggled(ply, role) then Send("hg_occ_toggle", role, true) end
+			Send("hg_occ_tree", role)
+		end)
 	end
 
 	local hovered
 	canvas.Think = function(self)
 		local mx, my = self:ScreenToLocal(gui.MousePos())
 		local h2
-		for _, n in ipairs(nodes) do
-			if math.abs(mx - n.x) <= n.w / 2 + 4 and math.abs(my - n.y) <= n.h / 2 + 4 then h2 = n break end
+		if self:IsHovered() then
+			for _, n in ipairs(nodes) do
+				if math.abs(mx - n.x) <= n.w / 2 + 4 and math.abs(my - n.y) <= n.h / 2 + 4 then h2 = n break end
+			end
 		end
-		if h2 ~= hovered and h2 then surface.PlaySound("shitty/tap-resonant.wav") end
+		if h2 ~= hovered and h2 then surface.PlaySound("ui/buttonrollover.wav") end
 		hovered = h2
 		self:SetCursor(hovered and "hand" or "arrow")
 	end
@@ -381,241 +222,201 @@ local function BuildTree(frame, x, y, w, h)
 		if IsValid(frame.Detail) then frame.Detail:Restart() end
 	end
 
-	local openT = RealTime()
-	canvas.Paint = function(self, cw, ch)
+	local openT = RealTime() + 0.1
+	canvas.Paint = function(self, pw, ph)
 		local now = RealTime()
-		-- portrait to Cook
-		local px = ColX(-1) + ps / 2
-		local ex = cookN.x - cookN.w / 2
-		surface.SetDrawColor(255, 255, 255, 120)
-		surface.DrawRect(px, cookN.y, (ex - px) * Ease((now - openT - 0.1) / 0.4), 1)
+		local age = now - openT
+		local old = DisableClipping(true)
+		local sx, sy = self:LocalToScreen(0, 0)
 
-		for li, l in ipairs(links) do
-			local a, b = l[1], l[2]
-			if not a or not b then continue end
-			local x1, y1 = Edge(a, b)
-			local x2, y2 = Edge(b, a)
-			local k = Ease((now - openT - 0.15 - li * 0.02) / 0.4)
-			x2, y2 = Lerp(k, x1, x2), Lerp(k, y1, y2)
-			local lit = O.Owned(ply, a.role, a.key) and O.Owned(ply, b.role, b.key)
-			local half = O.Owned(ply, a.role, a.key) or O.Owned(ply, b.role, b.key)
-			surface.SetDrawColor(255, 255, 255, lit and 210 or (half and 90 or 35))
-			surface.DrawLine(x1, y1, x2, y2)
-			if lit then
-				-- a small light running along owned links
-				local p = (now * 0.5 + li * 0.17) % 1
-				local lx, ly = Lerp(p, x1, x2), Lerp(p, y1, y2)
-				surface.SetDrawColor(255, 255, 255, 200)
-				surface.DrawRect(lx - 2, ly - 2, 4, 4)
+		for r, row in ipairs(rows) do
+			local a = K.Out((age - r * 0.05) / 0.35)
+			if a <= 0 then continue end
+			local role = row.role
+			local owned = O.Owned(ply, role, "base")
+			local playing = O.SelectedTree(ply) == role
+			row.on = K.To(row.on, playing and 1 or 0, 6)
+			-- the lamp is on the one you play
+			if row.on > 0.01 then K.Glow(headW * 0.42, row.y, U(330), rowH * 0.72, 255, 236, 200, 30 * row.on * a) end
+			local v = owned and Lerp(row.on, 196, 240) or 92
+			K.Text(O.Info[role].name, "FracSK_Trade", U(14), row.y + U(6), Color(v, v * 0.985, v * 0.95, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+			if not owned then
+				draw.SimpleText(O.Info[role].desc, "FracK_Note", U(16), row.y + U(14), Color(98, 95, 91, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			end
+
+			-- how far you have come: a dark line all the way, red paint over it
+			local list = row.nodes
+			local x0 = headW - U(10)
+			local x1 = list[#list].x
+			K.Line(x0, row.y, x1, row.y, U(2), 70, 66, 62, 200 * a)
+			local far
+			for _, n in ipairs(list) do if O.Owned(ply, role, n.key) then far = n.x end end
+			row.k = K.To(row.k, far and (far - x0) / (x1 - x0) or 0, 5)
+			if row.k > 0.01 then
+				local full = (x1 - x0) * 1.06
+				K.Stroke(x0, row.y - U(15), full, U(30), row.k * K.InOut((age - 0.2 - r * 0.06) / 0.7), 158, 28, 24, 255 * a)
 			end
 		end
 
 		for _, n in ipairs(nodes) do
-			local a = Ease((now - openT - 0.2 - n.idx * 0.02) / 0.35)
-			if a <= 0 then continue end
-			local st = State(ply, n.role, n.key)
-			local owned, avail = st == "owned", st == "available"
-			local hot = hovered == n
-			local sel = selected.role == n.role and selected.key == n.key
+			local a = K.Out((age - 0.1 - n.idx * 0.022) / 0.3)
+			if a > 0 then
+				local st = State(ply, n.role, n.key)
+				local owned, avail = st == "owned", st == "available"
+				local sel = selected.role == n.role and selected.key == n.key
+				n.k = K.To(n.k, hovered == n and 1 or sel and 0.7 or 0, 12)
 
-			-- just unlocked while the menu is open: flash, ring and a crack sound
-			if n.wasOwned == false and owned then
-				n.burst = now
-				if hg.settingsUI and hg.settingsUI.PlayGlassShot then hg.settingsUI.PlayGlassShot() end
-			end
-			n.wasOwned = owned
-			local burst = n.burst and (now - n.burst) or 99
+				-- just unlocked while the menu is open: it lights up with a bang
+				if n.wasOwned == false and owned then
+					n.burst = now
+					if hg.settingsUI and hg.settingsUI.PlayGlassShot then hg.settingsUI.PlayGlassShot() end
+				end
+				n.wasOwned = owned
+				local hit = n.burst and math.max(0, 1 - (now - n.burst) / 0.7) or 0
 
-			local pulse = avail and (0.55 + 0.45 * math.sin(now * 4)) or 1
-			-- owned boxes glow softly so they read as "yours" at a glance
-			if owned then
-				local gr = U(10)
-				for i = gr, 1, -1 do
-					local ga = 14 * (1 - i / gr) ^ 1.5
-					if n.node.checkpoint then
-						Diamond(n.x, n.y, n.w / 2 + i, Color(80, 140, 255, ga))
-					else
-						surface.SetDrawColor(C.green.r, C.green.g, C.green.b, ga)
-						surface.DrawRect(n.x - n.w / 2 - i, n.y - n.h / 2 - i, n.w + i * 2, n.h + i * 2)
+				local pulse = 0.5 + 0.5 * math.sin(now * 3)
+				local cr, cg, cb = 34, 32, 31
+				if owned then cr, cg, cb = 224, 218, 204 elseif avail then cr, cg, cb = 104 + 22 * pulse, 98 + 21 * pulse, 88 + 19 * pulse end
+				if n.node.checkpoint then
+					if owned then cr, cg, cb = 118, 152, 204 elseif avail then cr, cg, cb = 60 + 14 * pulse, 78 + 18 * pulse, 108 + 24 * pulse else cr, cg, cb = 28, 35, 48 end
+				end
+				if sel or hit > 0 then K.Glow(n.x, n.y, n.w * 0.85, n.h * 1.15, 255, 240, 212, ((sel and 74 or 0) + 90 * hit) * a) end
+
+				local grow = 1 + 0.045 * n.k + 0.2 * hit ^ 3 - 0.1 * (1 - a)
+				K.Tilt(self, n.x, n.y, n.tilt * (1 - 0.8 * n.k), grow)
+				local px, py = n.x - n.w / 2, n.y - n.h / 2
+				K.Paper(px, py, n.w, n.h, cr, cg, cb, 255 * a, n.idx, 1 + n.k)
+				local ink = (owned or avail) and INK or Color(128, 122, 114)
+				local ic = Color(ink.r, ink.g, ink.b, 255 * a)
+				if n.node.checkpoint then
+					draw.SimpleText("Pass", "FracSK_Switch", n.x, n.y, ic, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				else
+					-- a dark ground for the thing to stand out from
+					if owned then K.Glow(n.x, py + n.h * 0.38, n.w * 0.42, n.h * 0.36, 60, 44, 26, 60 * a) end
+					draw.SimpleText(K.Fit(StepName(n.role, n.key), "FracSK_Cap", n.w - U(20)), "FracSK_Cap", n.x, py + n.h - U(22), ic, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				end
+				K.TiltEnd()
+
+				if not n.node.checkpoint then
+					local mdl = StepModel(n.role, n.key)
+					if mdl then
+						K.Model(mdl, sx + n.x - n.w * 0.4 * grow, sy + n.y - n.h * 0.46 * grow, n.w * 0.8 * grow, n.h * 0.68 * grow,
+							{ light = (owned and 1.05 or avail and 0.62 or 0.14) * a, yaw = 14 + (hovered == n and math.sin(now * 1.6) * 24 or 0), tilt = n.tilt })
 					end
 				end
-			end
-			if n.node.checkpoint then
-				local fill = owned and C.blue or Color(4, 4, 4, 240)
-				local line = owned and Color(235, 240, 255) or ((avail or hot) and Color(255, 255, 255, 255 * pulse) or C.blueDim)
-				Diamond(n.x, n.y, n.w / 2 * (0.9 + 0.1 * a), fill, line, (owned or avail or hot or sel) and 2 or 1)
-			else
-				local x0, y0 = n.x - n.w / 2, n.y - n.h / 2
-				if owned then
-					surface.SetDrawColor(C.greenDark.r, C.greenDark.g, C.greenDark.b, 245)
-				else
-					surface.SetDrawColor(4, 4, 4, 220)
-				end
-				surface.DrawRect(x0, y0, n.w, n.h)
-				if owned then
-					surface.SetDrawColor(C.green.r, C.green.g, C.green.b, hot and 255 or 210)
-				else
-					local ov = (avail or hot) and 255 or 70
-					surface.SetDrawColor(ov, ov, ov, (avail and 255 * pulse) or 255)
-				end
-				surface.DrawOutlinedRect(x0, y0, n.w, n.h, (owned or avail or hot) and 2 or 1)
-				local tv = owned and 240 or (avail and 245 or 110)
-				if n.key == "base" then
-					draw.SimpleText(string.upper(O.Info[n.role].name), "FracSK_Role", n.x, n.y, Color(tv, tv, tv, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				else
-					draw.SimpleText(n.node.label, "FracSK_Node", n.x, n.y, Color(tv, tv, tv, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				end
-				-- tick in the corner of owned boxes
-				if owned then
-					local cs = U(9)
-					local cx, cy = x0 + n.w - cs - U(5), y0 + U(5) + cs * 0.4
-					Tick(cx, cy, cs, C.green)
-				end
-			end
 
-			-- unlock burst
-			if burst < 0.8 then
-				local k = burst / 0.8
-				local grow = Ease(k) * U(40)
-				local al = 255 * (1 - k)
-				if n.node.checkpoint then
-					Diamond(n.x, n.y, n.w / 2 + grow, nil, Color(255, 255, 255, al), 2)
-				else
-					surface.SetDrawColor(255, 255, 255, al)
-					surface.DrawOutlinedRect(n.x - n.w / 2 - grow, n.y - n.h / 2 - grow, n.w + grow * 2, n.h + grow * 2, 2)
+				-- what it costs, under it
+				if not owned then
+					local info = n.node.checkpoint and ("Level " .. n.node.level) or ("Level " .. n.node.level .. (n.node.price > 0 and (", " .. Money(n.node.price) .. "$") or ", free"))
+					local c = avail and PALE or FAINT
+					draw.SimpleText(info, "FracK_Note", n.x, n.y + n.h / 2 + U(5), Color(c.r, c.g, c.b, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 				end
-				if burst < 0.15 then
-					surface.SetDrawColor(255, 255, 255, 200 * (1 - burst / 0.15))
-					surface.DrawRect(n.x - n.w / 2, n.y - n.h / 2, n.w, n.h)
-				end
-			end
-
-			-- price / level under the box
-			local info = owned and "UNLOCKED" or ("LV " .. n.node.level .. "  " .. (n.node.price > 0 and (Money(n.node.price) .. " F$") or "FREE"))
-			local infoCol = owned and C.green or (avail and C.white or Color(90, 90, 90))
-			draw.SimpleText(info, owned and "FracSK_LabelBold" or "FracSK_Label", n.x, n.y + n.h / 2 + U(6), infoCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-			if sel then
-				local pad, tk = U(8), U(10)
-				local x0, y0, x1, y1 = n.x - n.w / 2 - pad, n.y - n.h / 2 - pad, n.x + n.w / 2 + pad, n.y + n.h / 2 + pad
-				surface.SetDrawColor(255, 255, 255, 230)
-				surface.DrawRect(x0, y0, tk, 2) surface.DrawRect(x0, y0, 2, tk)
-				surface.DrawRect(x1 - tk, y0, tk, 2) surface.DrawRect(x1 - 2, y0, 2, tk)
-				surface.DrawRect(x0, y1 - 2, tk, 2) surface.DrawRect(x0, y1 - tk, 2, tk)
-				surface.DrawRect(x1 - tk, y1 - 2, tk, 2) surface.DrawRect(x1 - 2, y1 - tk, 2, tk)
 			end
 		end
+
+		local n = O.CountToggled(ply)
+		local text = (O.IsHero(ply) and "The hero has no occupation this round.")
+			or (n == 1 and "One ability on, at full power.")
+			or (n > 1 and (n .. " abilities on, sharing the power: " .. math.Round(100 / n) .. "% each.")) or "No abilities on."
+		draw.SimpleText(text .. " The tree you play brings its loadout and steps.", "FracK_Small", U(16), ph - U(8), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		DisableClipping(old)
 	end
 end
 ---------------------------------------------------------------------------
--- the picked box
+-- right: the picked scrap, written out
 ---------------------------------------------------------------------------
 local HOLD = 0.9
 local function BuildDetail(frame, x, y, w, h)
 	local ply = LocalPlayer()
-	local d = vgui.Create("Panel", frame)
+	local d = vgui.Create("EditablePanel", frame)
 	d:SetPos(x, y)
 	d:SetSize(w, h)
 	frame.Detail = d
-	local pad = U(22)
-	local titleSc = { text = "" }
+	local pad = U(30)
+	local btnH = U(64)
 
-	function d:Restart()
-		local node = O.NodeOf(selected.role, selected.key)
-		if not node then return end
-		titleSc = hg.FracScramble and hg.FracScramble(string.upper(NodeTitle(selected.role, node))) or { text = NodeTitle(selected.role, node) }
-		if hg.FracScrambleStart then hg.FracScrambleStart(titleSc, 0, 0.4) end
-		self.startT = RealTime()
-	end
+	function d:Restart() self.startT = RealTime() end
 	d:Restart()
 
 	d.Paint = function(self, pw, ph)
 		local role, node = selected.role, O.NodeOf(selected.role, selected.key)
 		if not node then return end
-		surface.SetDrawColor(0, 0, 0, 170)
-		surface.DrawRect(0, 0, pw, ph)
-		surface.SetDrawColor(255, 255, 255, 30)
-		surface.DrawOutlinedRect(0, 0, pw, ph, 1)
-		local tk = U(16)
-		surface.SetDrawColor(235, 235, 235, 200)
-		surface.DrawRect(0, 0, tk, 2) surface.DrawRect(0, 0, 2, tk)
-		surface.DrawRect(pw - tk, ph - 2, tk, 2) surface.DrawRect(pw - 2, ph - tk, 2, tk)
+		local t = RealTime() - self.startT
+		local old = DisableClipping(true)
+		K.Tilt(self, pw / 2, ph / 2, 0.6 * (1 - K.Out(t / 0.25)), 1 + 0.015 * (1 - K.Out(t / 0.25)))
+		K.Paper(0, 0, pw, ph, 221, 216, 203, 255, 5, 1.6)
 
 		local st, why = State(ply, role, selected.key)
-		local cy = pad
-		draw.SimpleText(string.upper(O.Info[role].name) .. (node.checkpoint and "  /  CHECKPOINT" or ""), "FracSK_Label", pad, cy, C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		cy = cy + U(22)
-		local title = hg.FracScrambleText and hg.FracScrambleText(titleSc) or titleSc.text
-		for _, line in ipairs(Wrap(title, "FracSK_Medium", pw - pad * 2)) do
-			draw.SimpleText(line, "FracSK_Medium", pad, cy, C.white, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			cy = cy + U(38)
+		local cy = U(30)
+		for _, line in ipairs(K.Wrap(node.key == "gate" and NodeTitle(role, node) or StepName(role, node.key), "FracK_Head", pw - pad * 2)) do
+			draw.SimpleText(line, "FracK_Head", pad, cy, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			cy = cy + U(50)
 		end
-		cy = cy + U(6)
-		surface.SetDrawColor(255, 255, 255, 40)
-		surface.DrawRect(pad, cy, pw - pad * 2, 1)
-		cy = cy + U(16)
+		if node.key ~= "gate" then
+			draw.SimpleText(NodeTitle(role, node), "FracSK_NoteItalic", pad, cy, INKSOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			cy = cy + U(30)
+		end
+		cy = cy + U(8)
 
-		local t = RealTime() - (self.startT or 0)
-		local limit = ph - U(236) -- keep clear of the requirements
+		local limit = ph - btnH - pad - U(176) -- what it needs goes below here
 		local n = 0
 		local function Para(text, font, col, lineH)
-			for _, line in ipairs(Wrap(text, font, pw - pad * 2)) do
+			for _, line in ipairs(K.Wrap(text, font, pw - pad * 2)) do
 				if cy + lineH > limit then return end
 				n = n + 1
-				local a = math.Clamp((t - n * 0.04) / 0.3, 0, 1)
-				draw.SimpleText(line, font, pad, cy + (1 - a) * U(5), Color(col.r, col.g, col.b, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+				draw.SimpleText(line, font, pad, cy, Color(col.r, col.g, col.b, 255 * math.Clamp((t - n * 0.025) / 0.2, 0, 1)), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 				cy = cy + lineH
 			end
 		end
-		-- what the role is (base box only), then what this box does
+		-- what the role is (its own scrap only), then what this one does
 		if node.key == "base" and O.Info[role].about then
-			Para(O.Info[role].about, "FracSK_TinyItalic", Color(150, 150, 150), U(23))
+			Para(O.Info[role].about, "FracSK_NoteItalic", INKSOFT, U(25))
 			cy = cy + U(12)
 		end
-		Para(NodeDesc(role, node), "FracSK_Tiny", Color(215, 215, 215), U(24))
+		Para(NodeDesc(role, node), "FracSK_Note", INK, U(25))
+		-- tiers stack: what this one brings along
+		if node.key:sub(1, 1) == "t" then
+			for tier = 1, tonumber(node.key:sub(2)) - 1 do
+				if tier == 1 then cy = cy + U(12) end
+				Para("Also tier " .. tier .. ": " .. O.Info[role].tiers[tier + 1], "FracK_Small", INKSOFT, U(23))
+			end
+		end
 		-- how it fits together
 		local how = (node.key == "base" and O.HowAbilities) or (node.key:sub(1, 1) == "t" and O.HowTree) or nil
 		if how then
 			cy = cy + U(12)
-			Para(how, "FracSK_Label", Color(120, 120, 120), U(19))
+			Para(how, "FracK_Small", INKSOFT, U(23))
 		end
 
-		-- tier bonuses stack: show what this box includes
-		if node.key:sub(1, 1) == "t" and tonumber(node.key:sub(2)) > 1 and cy + U(50) < limit then
-			cy = cy + U(10)
-			draw.SimpleText("INCLUDES", "FracSK_Label", pad, cy, C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			cy = cy + U(20)
-			local upto = tonumber(node.key:sub(2))
-			for tier = 1, upto - 1 do
-				for _, line in ipairs(Wrap("T" .. tier .. "  " .. O.Info[role].tiers[tier + 1], "FracSK_Label", pw - pad * 2)) do
-					if cy + U(19) > limit then break end
-					draw.SimpleText(line, "FracSK_Label", pad, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-					cy = cy + U(19)
-				end
-			end
-		end
-
-		-- requirements
-		local ry = ph - U(220)
-		draw.SimpleText("REQUIREMENTS", "FracSK_Label", pad, ry, C.grey, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		-- what it needs, ticked off as you get there
+		local ry = ph - btnH - pad - U(158)
+		draw.SimpleText(st == "owned" and "You have this." or "It takes", "FracSK_NoteItalic", pad, ry, INKSOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		ry = ry + U(32)
 		local lv, money = LevelAndMoney(ply)
-		local okLv, okMoney = lv >= node.level, money >= node.price
-		draw.SimpleText("LEVEL " .. node.level, "FracSK_Small", pad, ry + U(22), (okLv or st == "owned") and C.white or Color(110, 110, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(node.price > 0 and (Money(node.price) .. " FRACTURE$") or "FREE", "FracSK_Small", pad, ry + U(50), (okMoney or st == "owned") and C.white or Color(110, 110, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		local function Need(text, ok, have)
+			ok = ok or st == "owned"
+			if ok then K.Tick(pad, ry + U(12), U(16), 34, 128, 62, 255) end
+			draw.SimpleText(text, "FracK_Text", pad + U(28), ry, ok and INK or Color(150, 30, 26), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			if not ok and have then draw.SimpleText(have, "FracK_Small", pw - pad, ry + U(3), INKSOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP) end
+			ry = ry + U(31)
+		end
+		Need("Level " .. node.level, lv >= node.level, "you are " .. lv)
+		Need(node.price > 0 and (Money(node.price) .. " fracture$") or "No money", money >= node.price, "you have " .. Money(money))
 		local pr, pk = O.PrereqOf(role, selected.key)
 		if pr then
 			local pn = O.NodeOf(pr, pk)
-			local needText = pr == role and ("AFTER " .. pn.label) or ("AFTER " .. string.upper(O.Info[pr].name) .. " BASE")
-			draw.SimpleText(needText, "FracSK_Small", pad, ry + U(78), O.Owned(ply, pr, pk) and C.white or Color(110, 110, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			Need(NodeTitle(pr, pn) .. " first", O.Owned(ply, pr, pk))
+		elseif st == "locked" and why then
+			draw.SimpleText(why, "FracK_Small", pad + U(28), ry, INKSOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
-		if st == "locked" and why then
-			draw.SimpleText(why, "FracSK_Label", pw - pad, ry, Color(130, 130, 130), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-		end
+		K.TiltEnd()
+		DisableClipping(old)
 	end
 
-	-- hold-to-unlock
+	-- hold it down: red paint runs across, then it is yours
 	local btn = vgui.Create("DButton", d)
-	btn:SetSize(w - pad * 2, U(56))
-	btn:SetPos(pad, h - pad - U(56))
+	btn:SetSize(w - pad * 2 + U(16), btnH)
+	btn:SetPos(pad - U(8), h - pad - btnH + U(6))
 	btn:SetText("")
 	btn.k, btn.hov = 0, 0
 	local function Can() return State(ply, selected.role, selected.key) == "available" end
@@ -642,53 +443,29 @@ local function BuildDetail(frame, x, y, w, h)
 			elseif p >= 1 then
 				self.holdStart = nil
 				self:MouseCapture(false)
-				self.flash = RealTime()
 				surface.PlaySound("shitty/tap_release.wav")
 				Send("hg_occ_unlock", selected.role, selected.key)
 			end
 		else
-			self.k = LerpFT(0.3, self.k, 0)
+			self.k = K.To(self.k, 0, 9)
 		end
 	end
 	btn.Paint = function(self, bw, bh)
 		local st = State(ply, selected.role, selected.key)
-		local can = st == "available"
-		self.hov = LerpFT(0.2, self.hov, (self:IsHovered() and can) and 1 or 0)
-		surface.SetDrawColor(0, 0, 0, 150)
-		surface.DrawRect(0, 0, bw, bh)
-		surface.SetDrawColor(255, 255, 255, can and (60 + 120 * self.hov) or 30)
-		surface.DrawOutlinedRect(0, 0, bw, bh, 1)
-		if self.k > 0.005 then
-			surface.SetDrawColor(240, 240, 240, 240)
-			surface.DrawRect(0, 0, bw * self.k, bh)
-		end
-		local owned = st == "owned"
-		local text = owned and "UNLOCKED" or (can and "HOLD TO UNLOCK" or "LOCKED")
+		local can, owned = st == "available", st == "owned"
+		self.hov = K.To(self.hov, (self:IsHovered() and can) and 1 or 0, 12)
 		if owned then
-			surface.SetDrawColor(C.greenDark.r, C.greenDark.g, C.greenDark.b, 240)
-			surface.DrawRect(0, 0, bw, bh)
-			surface.SetDrawColor(C.green.r, C.green.g, C.green.b, 220)
-			surface.DrawOutlinedRect(0, 0, bw, bh, 1)
-			surface.SetFont("FracSK_Small")
-			local tw = surface.GetTextSize(text)
-			local s = U(16)
-			local gap = U(12)
-			local x = bw / 2 - (tw + s + gap) / 2
-			Tick(x, bh / 2 + U(1), s, C.green)
-			draw.SimpleText(text, "FracSK_Small", x + s + gap, bh / 2, C.green, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		else
-			local v = can and 240 or 110
-			draw.SimpleText(text, "FracSK_Small", bw / 2, bh / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			K.Tick(U(10), bh / 2 - U(2), U(26), 34, 128, 62, 255)
+			draw.SimpleText("Learned", "FracK_Sub", U(52), bh / 2, Color(34, 108, 56), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			return true
 		end
-		if self.k > 0.005 then
-			render.SetScissorRect(self:LocalToScreen(0, 0), select(2, self:LocalToScreen(0, 0)), select(1, self:LocalToScreen(bw * self.k, 0)), select(2, self:LocalToScreen(0, bh)), true)
-			draw.SimpleText(text, "FracSK_Small", bw / 2, bh / 2, Color(15, 15, 15), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-			render.SetScissorRect(0, 0, 0, 0, false)
+		if not can then
+			draw.SimpleText("Not yet", "FracK_Sub", U(8), bh / 2, Color(140, 132, 122), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			return true
 		end
-		if self.flash then
-			local f = 1 - (RealTime() - self.flash) / 0.4
-			if f > 0 then surface.SetDrawColor(255, 255, 255, 220 * f) surface.DrawRect(0, 0, bw, bh) else self.flash = nil end
-		end
+		K.Stroke(0, 0, bw, bh, 1, 24, 22, 21, 235 + 20 * self.hov)
+		K.Stroke(0, 0, bw, bh, self.k, 172, 28, 24, 255)
+		draw.SimpleText("Hold to learn", "FracK_Sub", bw * 0.44, bh / 2, PALE, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		return true
 	end
 end
@@ -711,65 +488,28 @@ function hg.OpenSkillsMenu(opts)
 	skillsFrame = frame
 	frame:SetSize(W, H)
 	frame:SetPos(0, 0)
-	frame:MakePopup()
+	frame:MakePopup() -- fades in by itself (cl_frac_menu_transitions)
 	frame:SetKeyboardInputEnabled(true)
 	frame.FromPause = opts.fromPause
-	frame.OpenTime = RealTime()
-	frame:SetAlpha(0)
-	frame:AlphaTo(255, 0.15, 0)
+	local name = ply.GetPlayerName and ply:GetPlayerName()
+	frame.PlayerName = (name and name ~= "") and name or ply:Nick()
 
 	local UI = hg.settingsUI
-	if UI and UI.ApplyBackground then
-		UI.ApplyBackground(frame)
-		frame.OnMousePressed = nil
-	end
-	local name = (ply.GetPlayerName and ply:GetPlayerName()) or ply:Nick()
-	if not name or name == "" then name = ply:Nick() end
-	local titleSc = hg.FracScramble and hg.FracScramble("BYSTANDER SKILL TREE") or { text = "BYSTANDER SKILL TREE" }
-	local subSc = hg.FracScramble and hg.FracScramble(string.upper(name)) or { text = string.upper(name) }
-	if hg.FracScrambleStart then
-		hg.FracScrambleStart(titleSc, 0.05, 0.6)
-		hg.FracScrambleStart(subSc, 0.25, 0.6)
-	end
 	if UI and UI.Music then UI.Music.Play("skills") end
 
 	frame.Paint = function(self, fw, fh)
-		surface.SetDrawColor(4, 4, 4, 255)
-		surface.DrawRect(0, 0, fw, fh)
-		local bands = 60
-		for b = 0, bands - 1 do
-			surface.SetDrawColor(34, 34, 34, 255 * (1 - b / bands) ^ 2.2)
-			surface.DrawRect(0, fh - (b + 1) * fh / bands * 0.6, fw, math.ceil(fh / bands * 0.6))
-		end
-		local now = RealTime()
-		if self.DrawSpecks then self:DrawSpecks(fw, fh, now) end
-		if self.DrawInk then self:DrawInk(now, now - (self.OpenTime or now)) end
-
-		local a = math.Clamp((now - self.OpenTime) / 0.4, 0, 1)
-		local mx = U(90)
-		draw.SimpleText(hg.FracScrambleText and hg.FracScrambleText(titleSc) or titleSc.text, "FracSK_Title", mx, U(70), Color(240, 240, 240, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(hg.FracScrambleText and hg.FracScrambleText(subSc) or subSc.text, "FracSK_Tiny", mx + 2, U(146), Color(140, 140, 140, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		K.Ground(fw, fh, 0.52, 0.3)
+		K.Text("Skill tree", "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+		draw.SimpleText("What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		local lv, money = LevelAndMoney(ply)
-		draw.SimpleText("LEVEL " .. lv .. "    " .. Money(money) .. " FRACTURE$", "FracSK_Small", fw - mx, U(132), Color(220, 220, 220, 255 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-		local lw = (fw - mx * 2) * Ease((now - self.OpenTime - 0.1) / 0.7)
-		surface.SetDrawColor(220, 220, 220, 55)
-		surface.DrawRect(mx, U(182), lw, 1)
-		draw.SimpleText("ESC TO GO BACK", "FracSK_Label", fw - mx, fh - U(70), C.grey, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		draw.SimpleText("Level " .. lv, "FracK_Head", fw - U(90), U(72), PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		draw.SimpleText(Money(money) .. " fracture$ to spend", "FracK_Text", fw - U(90), U(128), SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	end
 
 	function frame:Return(skipPause)
 		if self.Closing then return end
 		self.Closing = true
-		if not skipPause and hg.FracReturnCrack then hg.FracReturnCrack() end
-		self:SetMouseInputEnabled(false)
-		self:SetKeyboardInputEnabled(false)
-		self:AlphaTo(0, 0.12, 0, function() if IsValid(self) then self:Remove() end end)
-		if self.FromPause and not skipPause and vgui.GetControlTable("ZMainMenu") then
-			MainMenu = vgui.Create("ZMainMenu")
-			MainMenu:MakePopup()
-		elseif UI and UI.Music then
-			(UI.Music.ResetAll or UI.Music.Stop)()
-		end
+		K.GoBack(self, self.FromPause and not skipPause)
 	end
 	frame.OnKeyCodePressed = function(self, key)
 		if key == KEY_ESCAPE then CloseSkillsMenu() return true end
@@ -777,59 +517,20 @@ function hg.OpenSkillsMenu(opts)
 	frame.OnRemove = function() if skillsFrame == frame then skillsFrame = nil end end
 
 	-- layout
-	local top, bottom = U(215), H - U(130)
-	local leftW = U(330)
-	local arrowW = U(70)
-	local detailW = U(400)
-	local detailX = W - U(30) - arrowW - U(20) - detailW
-	BuildLeft(frame, U(90), top, leftW, bottom - top)
-	local treeX = U(90) + leftW + U(40)
-	BuildTree(frame, treeX, top, detailX - U(30) - treeX, bottom - top)
+	local top, bottom = U(214), H - U(124)
+	local detailW = U(430)
+	local detailX = W - U(80) - detailW
+	BuildBoard(frame, U(76), top, detailX - U(40) - U(76), bottom - top)
 	BuildDetail(frame, detailX, top, detailW, bottom - top)
 
-	-- arrow on the right: to your player stats
-	local arrow = vgui.Create("DButton", frame)
-	arrow:SetSize(arrowW, U(300))
-	arrow:SetPos(W - U(30) - arrowW, H / 2 - U(150))
-	arrow:SetText("")
-	arrow.hov = 0
-	arrow.Paint = function(self, aw, ah)
-		self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-		local v = Lerp(self.hov, 60, 225)
-		local push = self.hov * U(6)
-		draw.NoTexture()
-		surface.SetDrawColor(v, v, v, 255)
-		local sw = aw * 0.45
-		surface.DrawRect(push, ah * 0.3, sw, ah * 0.4)
-		surface.DrawPoly({ { x = push + sw, y = 0 }, { x = aw - 2 + push * 0, y = ah / 2 }, { x = push + sw, y = ah } })
-		draw.SimpleText("STATS", "FracSK_Label", aw / 2, ah + U(4), Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-		return true
-	end
-	arrow.DoClick = function()
-		surface.PlaySound("shitty/tap_release.wav")
-		CloseSkillsMenu(true)
-		timer.Simple(0.15, function() RunConsoleCommand("hg_xp") end)
-	end
-
-	-- Return, bottom left
-	local back = vgui.Create("DButton", frame)
-	back:SetPos(U(90), H - U(95))
-	back:SetSize(U(220), U(50))
-	back:SetText("")
-	back.hov = 0
-	back.Paint = function(self, bw, bh)
-		self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
-		local v = Lerp(self.hov, 150, 245)
-		draw.SimpleText("<  RETURN", "FracSK_Small", 0, bh / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		surface.SetFont("FracSK_Small")
-		local tw = surface.GetTextSize("<  RETURN")
-		surface.SetDrawColor(v, v, v, 200 * self.hov)
-		surface.DrawRect(0, bh / 2 + U(14), tw * self.hov, 1)
-		return true
-	end
-	back.DoClick = function() surface.PlaySound("shitty/tap_release.wav") CloseSkillsMenu() end
+	local back = K.Button(frame, { text = "Return", font = "FracK_Sub", click = function() CloseSkillsMenu() end })
+	back:SetPos(U(90) - U(18), H - U(92))
+	local stats = K.Button(frame, { text = "Your stats", font = "FracK_Sub", align = 2, click = function()
+		if frame.Closing then return end
+		K.GoTo(frame, function() RunConsoleCommand("hg_xp") end)
+	end })
+	stats:SetPos(W - U(80) - stats:GetWide(), H - U(92))
 end
-
 -- Esc in game while it's open goes back instead of opening the pause menu
 hook.Add("OnShowZCityPause", "FracSkillsMenu", function()
 	if IsValid(skillsFrame) then
@@ -844,34 +545,7 @@ function hg.DrawOccupationMenu()
 end
 
 ---------------------------------------------------------------------------
--- Doctor: pulse counter (T2) and damage detail (T3)
----------------------------------------------------------------------------
-hook.Add("HUDPaint", "hg_occ_doctor_readout", function()
-	local ply = LocalPlayer()
-	if not IsValid(ply) or not ply:Alive() then return end
-	local tier = O.Tier(ply, "doctor")
-	if tier < 2 then return end
-
-	local tr = ply:GetEyeTrace()
-	local ent = tr and tr.Entity
-	if not IsValid(ent) or not ent:IsPlayer() or ent == ply then return end
-	local org = ent.organism
-	if not org then return end
-	if ply:GetPos():DistToSqr(ent:GetPos()) > (180 * 180) then return end
-
-	local x = ScrW() * 0.5
-	local y = ScrH() * 0.36
-	local pulse = math.Round(org.heartbeat or org.pulse or 0)
-
-	draw.SimpleText("PULSE " .. pulse, "FracSK_Small", x, y, C.white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-	if tier >= 3 then
-		local wounds = 0
-		for _ in ipairs(org.wounds or {}) do wounds = wounds + 1 end
-		local info = "BLEED " .. math.Round(org.bleed or 0) .. "   WOUNDS " .. wounds .. "   PAIN " .. math.Round(org.pain or 0)
-		draw.SimpleText(info, "FracSK_Tiny", x, y + ScreenScale(14), C.grey, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-end)
+-- Doctor: pulse counter (T2) and damage detail (T3): cl_occ_pulse.lua
 
 ---------------------------------------------------------------------------
 -- Huntsman footprints: drawn by ZCity's own footstep tracking

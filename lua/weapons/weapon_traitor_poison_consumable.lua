@@ -132,22 +132,13 @@ local poisonable_entities = {
 }
 
 if CLIENT then
-	local colred = Color(150,0,0)
 	function SWEP:DrawHUD()
-		if GetViewEntity() ~= LocalPlayer() then return end
-		if LocalPlayer():InVehicle() then return end
+		if not hg.PoisonLook then return end
 		local tr = self:GetEyeTrace()
-		local toScreen = tr.HitPos:ToScreen()
-
-		if(IsValid(tr.Entity) and self:CanPoison(tr.Entity))then
-			draw.SimpleText("Poison "..(tr.Entity.PrintName or "Consumable"), "HomigradFont", toScreen.x + 3, toScreen.y + 27, color_black, TEXT_ALIGN_CENTER)
-			draw.SimpleText("Poison "..(tr.Entity.PrintName or "Consumable"), "HomigradFont", toScreen.x, toScreen.y + 25, colred, TEXT_ALIGN_CENTER)
-			surface.SetDrawColor(195,0,0,155)
-			surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
-		else
-			surface.SetDrawColor(255,255,255,155)
-			surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
-		end
+		local ent = tr and IsValid(tr.Entity) and self:CanPoison(tr.Entity) and tr.Entity or nil
+		hg.PoisonLook(self, { ent = ent, tag = "Potassium cyanide", verb = "Pour a dose in",
+			note = "Slow: about a minute and a half per dose", uses = self:GetUsesLeft(), maxUses = 5,
+			idle = "Look at food, drink or medicine" })
 	end
 end
 
@@ -164,9 +155,11 @@ function SWEP:DoPoison(ent)
 
 	ent.ConsumePoisoned_KCN = (ent.ConsumePoisoned_KCN or 0) + 1
 	
-	owner:ChatPrint((ent.PrintName or "Item").." was poisoned!")
+	if hg.PoisonDone then
+		hg.PoisonDone(owner, ent, ent.ConsumePoisoned_KCN > 1 and (ent.ConsumePoisoned_KCN .. " doses of cyanide in it") or "Laced with cyanide")
+	end
 
-	self:SetUsesLeft(math.max(self:GetUsesLeft(0) - 1, 0))
+	self:SetUsesLeft(math.max(self:GetUsesLeft() - 1, 0))
 end
 
 --\\Chemical resistance

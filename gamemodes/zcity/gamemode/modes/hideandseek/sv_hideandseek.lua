@@ -432,6 +432,7 @@ local function GiveSeekerKit(ply)
 	local inv = ply:GetNetVar("Inventory") or {}
 	inv["Weapons"] = inv["Weapons"] or {}
 	inv["Weapons"]["hg_sling"] = true
+	inv["Weapons"]["hg_melee_belt"] = true -- the big melee weapons go on the back
 	ply:SetNetVar("Inventory", inv)
 
 	ply:SetSuppressPickupNotices(false)
@@ -783,7 +784,9 @@ hook.Add("PlayerPostThink", "HNS_SeekerExecute", function(ply)
 	-- no angle needed; standing: the Manhunt execution
 	local done
 	if MODE.HNSDowned(victim) then
-		done = MODE:HNSSlam(ply, victim)
+		local ok, res = pcall(MODE.HNSSlam, MODE, ply, victim)
+		if not ok then ErrorNoHalt("[hideandseek] floor execution failed: " .. tostring(res) .. "\n") end
+		done = ok and res or MODE:HNSStomp(ply, victim)
 		if not done then print("[hideandseek] floor execution refused: " .. NameOf(ply) .. " on " .. NameOf(victim)) end
 	else
 		done = MH and MH.TryKill and MH.TryKill(ply, nil, victim)

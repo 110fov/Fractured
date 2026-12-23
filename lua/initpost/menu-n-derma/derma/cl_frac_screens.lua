@@ -3,8 +3,9 @@
 -- back to the pause menu on Return / Esc - same rules as Settings and Loadout.
 --
 --   local scr = hg.FracScreen({
---       title = "CREDITS",            -- big heading, decodes from gibberish
+--       title = "Credits",            -- big heading
 --       subtitle = "...",             -- small line under it (optional)
+--       lamp = { 0.5, 0.1 },          -- where the light stands, as a part of the screen (optional)
 --       track = "credits",            -- UI.Music track name (optional)
 --       fromPause = true,             -- reopen the pause menu when leaving
 --   })
@@ -58,99 +59,41 @@ function hg.FracScreen(opts)
     host.FromPause = opts.fromPause and true or false
     host.OpenTime = RealTime()
 
-    -- drifting dust and ink from the settings menu, no scratch lines, no click cracks
     local UI = hg.settingsUI
-    if UI and UI.ApplyBackground then
-        UI.ApplyBackground(host)
-        host.OnMousePressed = nil
-    end
-
-    local title = hg.FracScramble(opts.title or "")
-    local sub = hg.FracScramble(opts.subtitle or "")
-    hg.FracScrambleStart(title, 0.05, 0.6)
-    hg.FracScrambleStart(sub, 0.25, 0.6)
-
+    local K = hg.Kit
+    local title = K.Dec(opts.title or "", 0.05, 0.5)
+    local sub = K.Dec(opts.subtitle or "", 0.2, 0.6)
     host.Paint = function(self, pw, ph)
-        surface.SetDrawColor(4, 4, 4, 255)
-        surface.DrawRect(0, 0, pw, ph)
-        local bands = 60
-        for b = 0, bands - 1 do
-            local f = b / bands
-            surface.SetDrawColor(36, 36, 36, 255 * (1 - f) ^ 2.2)
-            surface.DrawRect(0, ph - (b + 1) * ph / bands * 0.6, pw, math.ceil(ph / bands * 0.6))
-        end
-        local now = RealTime()
-        if self.Decor then
-            if self.DrawSpecks then self:DrawSpecks(pw, ph, now) end
-            if self.DrawInk then self:DrawInk(now, now - (self.OpenTime or now)) end
-        end
-
-        local a = math.Clamp((now - self.OpenTime) / 0.4, 0, 1)
-        local mx = U(90)
-        draw.SimpleText(hg.FracScrambleText(title), "FracScr_Title", mx, U(70), Color(240, 240, 240, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        local lamp = opts.lamp or { 0.5, 0.08 }
+        K.Ground(pw, ph, lamp[1], lamp[2])
+        K.Text(K.DecText(title), "FracK_Title", U(88), U(62), Color(232, 229, 221), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
         if opts.subtitle then
-            draw.SimpleText(hg.FracScrambleText(sub), "FracScr_Sub", mx + 2, U(146), Color(140, 140, 140, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText(K.DecText(sub), "FracK_Text", U(90), U(146), Color(160, 156, 149), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
         end
-        local lw = (pw - mx * 2) * (1 - (1 - math.Clamp((now - self.OpenTime - 0.1) / 0.7, 0, 1)) ^ 3)
-        surface.SetDrawColor(220, 220, 220, 55)
-        surface.DrawRect(mx, U(182), lw, 1)
     end
-
     local content = vgui.Create("EditablePanel", host)
     content:SetPos(U(90), U(210))
     content:SetSize(w - U(180), h - U(210) - U(120))
     host.Content = content
 
     -- Return, bottom left
-    local back = hg.FracScramble("RETURN")
-    hg.FracScrambleStart(back, 0.4, 0.4)
-    local btn = vgui.Create("DButton", host)
-    btn:SetText("")
-    btn:SetSize(U(220), U(50))
-    btn:SetPos(U(90), h - U(90))
-    btn.hov = 0
-    btn.Think = function(self)
-        local hot = self:IsHovered()
-        self.hov = LerpFT(0.2, self.hov, hot and 1 or 0)
-        if hot and not self.wasHot then hg.FracScrambleStart(back, 0, 0.3) end
-        self.wasHot = hot
-    end
-    btn.Paint = function(self, bw, bh)
-        local v = Lerp(self.hov, 150, 245)
-        local txt = "<  " .. hg.FracScrambleText(back)
-        draw.SimpleText(txt, "FracScr_Button", 0, bh / 2, Color(v, v, v), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        surface.SetFont("FracScr_Button")
-        local tw = surface.GetTextSize(txt)
-        surface.SetDrawColor(v, v, v, 200 * self.hov)
-        surface.DrawRect(0, bh / 2 + U(16), tw * self.hov, 1)
-        return true
-    end
-    btn.DoClick = function()
-        surface.PlaySound("shitty/tap_release.wav")
-        host:Return()
-    end
+    local btn = K.Button(host, { text = "Return", font = "FracK_Sub", click = function() host:Return() end })
+    btn:SetPos(U(90) - U(18), h - U(92))
 
     function host:Return(silent)
         if self.Closing then return end
         self.Closing = true
-        if not silent and hg.FracReturnCrack then hg.FracReturnCrack() end
-        self:SetMouseInputEnabled(false)
-        self:SetKeyboardInputEnabled(false)
         if self.OnReturn then pcall(self.OnReturn, self) end
-        self:AlphaTo(0, 0.12, 0, function() if IsValid(self) then self:Remove() end end)
-        if Current == self then Current = nil end
-        if silent then return end
-        if self.FromPause and vgui.GetControlTable("ZMainMenu") then
-            MainMenu = vgui.Create("ZMainMenu") -- switches back to the main menu track
-            MainMenu:MakePopup()
-        elseif UI and UI.Music then
-            (UI.Music.ResetAll or UI.Music.Stop)()
+        if silent then
+            -- another one is about to open in its place
+            if Current == self then Current = nil end
+            self.hgFadeDone = true
+            self:Remove()
+            return
         end
+        K.GoBack(self, self.FromPause)
     end
-
-    host:SetAlpha(0)
-    host:AlphaTo(255, 0.15, 0)
-    host:MakePopup()
+    host:MakePopup() -- fades in by itself (cl_frac_menu_transitions)
     Current = host
     if opts.track and UI and UI.Music then UI.Music.Play(opts.track) end
     return host
@@ -170,8 +113,8 @@ end)
 function hg.OpenAppearanceMenu(opts)
     opts = opts or {}
     local scr = hg.FracScreen({
-        title = "APPEARANCE",
-        subtitle = "HOW THE WORLD SEES YOU",
+        title = "Appearance",
+        subtitle = "How the world sees you",
         track = "appearance",
         fromPause = opts.fromPause,
     })
@@ -198,7 +141,7 @@ end
 -- picture come from Steam; clicking a card opens their profile, hovering it
 -- shows what they made ("made" below - fill it in per person).
 ---------------------------------------------------------------------------
--- tier = row of the pyramid (1 at the top); roles show as stacked tags
+-- tier = row of the pyramid (1 at the top); roles are written under the name
 hg.FracCredits = {
     { id = "STEAM_0:0:664588334", tier = 1, roles = { "CO-OWNER"},  made = "Grandpapi has made many things. The most notable are dropkicks, siege improvements, posturings, economy, xp system, escape choke, ban funny, inspect+ and more of course" }, -- hemorrhaged
     { id = "STEAM_0:0:581354086", tier = 1, roles = { "OWNER" },                  made = "Ouuu shii its me. I'm writing all of these :o. I have made a shit ton of things. I made the UI, gib improvements, fractured, disguised, fragile, meleecity (homicide mode), nosebleeds, new arteries, the arm holding shit with cut wrist, indian war, screen blood, skill tree, discoveries, more throwing weapons, the minigame heal things, other shit obviously but i cba writing allat. " }, -- Dante
@@ -206,7 +149,6 @@ hg.FracCredits = {
     { id = "STEAM_0:0:146114588", tier = 2, roles = { "DEVELOPER" },              made = "Doctos has made gun game, silverballer, the cards that i used for round end screen, smoke changes and ported many other weapons but if u see this bro u lowkey gotta write here cuz i dont remember the names of the weapons." }, -- Doctos
     { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and settings menu then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
 }
-local LEAD_ROLES = { OWNER = true, ["CO-OWNER"] = true } -- white tags
 
 -- the people who made MeleeCity
 hg.FracCreditsMelee = {
@@ -217,43 +159,38 @@ hg.FracCreditsMelee = {
 -- people whose work helped build Fractured
 hg.FracThanks = {
     { id = "STEAM_0:0:635171750", tier = 1, roles = { "THANKS" }, made = "Made the Fractured logo." },
-    { id = "STEAM_0:0:939421975", tier = 1, roles = { "THANKS"}, made = "Helped make stumbling by giving us his code."},
     { id = "STEAM_0:0:601135498", tier = 2, roles = { "THANKS" }, made = "Features taken from Judge and his blood effects." },
     { id = "STEAM_0:1:522363077", tier = 2, roles = { "THANKS", "FUNDING" }, made = "Overdosing visual effects and funding me and grandpapa by pumping his api keys in us through major parts of development." },
 }
 
 local CreditNames = {} -- steamid64 -> name, cached once Steam answers
 
-local function WrapText(text, font, maxW)
-    surface.SetFont(font)
-    local lines, line = {}, ""
-    for word in string.gmatch(text, "%S+") do
-        local try = line == "" and word or (line .. " " .. word)
-        if surface.GetTextSize(try) > maxW and line ~= "" then
-            lines[#lines + 1] = line
-            line = word
-        else
-            line = try
-        end
-    end
-    if line ~= "" then lines[#lines + 1] = line end
-    return lines
+-- "CO-OWNER", "DEVELOPER" -> "Co-owner, developer"
+local function RoleLine(entry)
+    local s = string.lower(table.concat(entry.roles or { entry.role or "developer" }, ", "))
+    return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2)
 end
 
+local CARD_TEXT = 84 -- room under the picture for the name and what they are
+
 local function CreditCard(parent, entry, index, cw, ch)
+    local K = hg.Kit
     local id64 = util.SteamIDTo64(entry.id)
-    local roles = entry.roles or { entry.role or "DEVELOPER" }
-    local owner = entry.tier == 1
     local card = vgui.Create("DButton", parent)
     card:SetText("")
     card:SetSize(cw, ch)
-    card.hov, card.born = 0, RealTime() + 0.25 + index * 0.08
+    card.hov, card.born = 0, RealTime() + 0.15 + index * 0.06
     card.creditEntry = entry
+    -- no two lie quite the same way
+    local lean = (index * 37 % 11 - 5) * 0.42
+    if math.abs(lean) < 0.4 then lean = 0.9 end
+    local role = RoleLine(entry)
 
+    local pad = U(14)
     local av = vgui.Create("AvatarImage", card)
-    local as = cw - U(24)
+    local as = cw - pad * 2
     av:SetSize(as, as)
-    av:SetPos(U(12), U(12))
+    av:SetPos(pad, pad + U(4))
     av:SetSteamID(id64, 184)
     av:SetPaintedManually(true)
     av:SetMouseInputEnabled(false)
@@ -263,85 +200,29 @@ local function CreditCard(parent, entry, index, cw, ch)
             if name and name ~= "" and name ~= "[unknown]" then CreditNames[id64] = name end
         end)
     end
-    local nameSc, lastName
 
-    card.Think = function(self)
+    card.Paint = function(self, w, h)
+        local t = RealTime() - self.born
+        if t <= 0 then return true end
         local hot = self:IsHovered()
-        self.hov = LerpFT(0.18, self.hov, hot and 1 or 0)
         if hot and not self.wasHot then surface.PlaySound("shitty/tap_depress.wav") end
         self.wasHot = hot
-    end
-    card.Paint = function(self, w, h)
-        local now = RealTime()
-        local a = math.Clamp((now - self.born) / 0.4, 0, 1)
+        self.hov = K.To(self.hov, hot and 1 or 0, 11)
         local k = self.hov
-        local rise = (1 - a) * U(24) + k * U(-6)
+        local a = math.Clamp(t / 0.12, 0, 1)
+        local land = 1 - K.Back(t / 0.38) -- thrown down on the table
         local old = DisableClipping(true)
-
-        -- paper card with a shadow that grows on hover
-        for i = 3, 1, -1 do
-            surface.SetDrawColor(0, 0, 0, (30 + 25 * k) * a)
-            surface.DrawRect(U(4) * i * (0.6 + k), rise + U(5) * i * (0.6 + k), w, h)
-        end
-        surface.SetDrawColor(236, 232, 222, 255 * a)
-        surface.DrawRect(0, rise, w, h)
-        surface.SetDrawColor(0, 0, 0, 40 * a)
-        surface.DrawOutlinedRect(0, rise, w, h, 1)
-
-        -- picture
-        local ax, ay = U(12), U(12) + rise
-        av:SetPos(ax, ay)
+        K.Tilt(self, w / 2, h / 2, lean * (1 - k) - land * 7, 1 + land * 0.16 + k * 0.045)
+        K.Paper(0, 0, w, h, 221, 216, 203, 255 * a, index * 3, 1.2 + k * 1.6)
         av:SetAlpha(255 * a)
         av:PaintManual()
-        for i = 0, 4 do
-            surface.SetDrawColor(0, 0, 0, 60 * (1 - i / 5) * a)
-            surface.DrawOutlinedRect(ax + i, ay + i, as - i * 2, as - i * 2, 1)
-        end
-
-
-        -- Steam name (decodes in once Steam sends it) and their id
-        local name = CreditNames[id64] or "..."
-        if name ~= lastName then
-            lastName = name
-            nameSc = hg.FracScramble(name)
-            hg.FracScrambleStart(nameSc, 0, 0.5)
-        end
-        local ny = ay + as + U(10)
-        local nameText = hg.FracScrambleText(nameSc)
-        local nf = owner and "FracScr_Body" or "FracScr_Sub"
-        surface.SetFont(nf)
-        if surface.GetTextSize(nameText) > w - U(12) then nf = "FracScr_Small" end
-        draw.SimpleText(nameText, nf, w / 2, ny, Color(20, 20, 20, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-        surface.SetFont(nf)
-        local _, nh = surface.GetTextSize("A")
-        -- what they are, in small capitals: lead roles in red ink, the rest
-        -- softer; on one line if it fits, otherwise one role per line
-        surface.SetFont("FracScr_Small")
-        local _, rh = surface.GetTextSize("A")
-        local sep = "  /  "
-        local total = 0
-        for i, role in ipairs(roles) do total = total + surface.GetTextSize(role) + (i > 1 and surface.GetTextSize(sep) or 0) end
-        local ry = ny + nh + U(2)
-        local function RoleCol(role) return LEAD_ROLES[role] and Color(120, 24, 24, 255 * a) or Color(95, 88, 80, 255 * a) end
-        if total <= w - U(12) then
-            local rx = w / 2 - total / 2
-            for i, role in ipairs(roles) do
-                if i > 1 then
-                    draw.SimpleText(sep, "FracScr_Small", rx, ry, Color(160, 150, 140, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-                    rx = rx + surface.GetTextSize(sep)
-                end
-                draw.SimpleText(role, "FracScr_Small", rx, ry, RoleCol(role), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-                rx = rx + surface.GetTextSize(role)
-            end
-        else
-            for i, role in ipairs(roles) do
-                draw.SimpleText(role, "FracScr_Small", w / 2, ry + (i - 1) * rh, RoleCol(role), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-            end
-        end
-        surface.SetFont("FracScr_Small")
-        local idText = entry.id
-        if surface.GetTextSize(idText) > w - U(10) then idText = string.gsub(idText, "^STEAM_", "") end
-        draw.SimpleText(idText, "FracScr_Small", w / 2, h + rise - U(12), Color(110, 105, 95, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+        K.Inset(pad, pad + U(4), as, as, U(10), 90 * a)
+        -- the name arrives when Steam sends it
+        local name = K.Fit(CreditNames[id64] or "...", "FracK_Sub", w - U(16))
+        local mid = pad + U(4) + as
+        draw.SimpleText(K.Say("credit" .. entry.id, name, 0.1, 0.45), "FracK_Sub", w / 2, mid + U(28), Color(26, 23, 21, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(role, K.TextW(role, "FracCr_Italic") > w - U(14) and "FracCr_Tiny" or "FracCr_Italic", w / 2, mid + U(56), Color(150, 30, 26, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        K.TiltEnd()
         DisableClipping(old)
         return true
     end
@@ -352,12 +233,20 @@ local function CreditCard(parent, entry, index, cw, ch)
     return card
 end
 
+hg.Kit.Fonts("FracCredits", function(mk)
+    mk("FracCr_Italic", 21, 400, nil, true)
+    mk("FracCr_Tiny", 17, 400, nil, true)
+    mk("FracCr_Body", 21, 400)
+end)
+
 function hg.OpenCreditsMenu(opts)
     opts = opts or {}
+    local K = hg.Kit
     local scr = hg.FracScreen({
-        title = "CREDITS",
-        subtitle = "THE PEOPLE BEHIND FRACTURED   /   HOVER A CARD TO SEE HOW THEY HELPED",
+        title = "Credits",
+        subtitle = "The people behind Fractured. Hold the mouse over a card to read what they did, click it for their profile",
         track = "credits",
+        lamp = { 0.3, 0.3 },
         fromPause = opts.fromPause,
     })
     local content = scr.Content
@@ -365,7 +254,7 @@ function hg.OpenCreditsMenu(opts)
     local c1W = math.floor(cw * 0.44)
     local c2W = math.floor((cw - c1W) / 2)
     local X1, X2, X3 = c1W / 2, c1W + c2W / 2, c1W + c2W * 1.5 -- column centres
-    local headH = U(110)
+    local headH = U(126)
     local n = 0
 
     -- a pyramid inside one column: a row per tier, a little smaller each row down
@@ -378,7 +267,7 @@ function hg.OpenCreditsMenu(opts)
             maxTier = math.max(maxTier, tr)
         end
         scale = scale or { 1, 0.88, 0.8, 0.74, 0.7 }
-        local textH, gapY, gapX = U(100), U(16), U(26)
+        local textH, gapY, gapX = U(CARD_TEXT), U(26), U(26)
         local sumScale = 0
         for r = 1, maxTier do if tiers[r] then sumScale = sumScale + (scale[r] or 0.7) end end
         local rows = table.Count(tiers)
@@ -388,10 +277,7 @@ function hg.OpenCreditsMenu(opts)
             base = math.min(base, (w - U(20) - (#l - 1) * gapX) / (#l * sc))
         end
         base = math.min(base, maxBase)
-        -- centre the whole pyramid in the height given
-        local used = -gapY
-        for r = 1, maxTier do if tiers[r] then used = used + math.floor(base * (scale[r] or 0.7)) + textH + gapY end end
-        local y = y0 + math.max(0, (h - used) / 2)
+        local y = y0
         for r = 1, maxTier do
             local l = tiers[r]
             if l then
@@ -410,12 +296,10 @@ function hg.OpenCreditsMenu(opts)
         end
     end
 
-    local bodyH = ch - headH - U(10)
-    -- the owner on top, then two even rows of two, lined up as a grid
-    -- Dante between the co-owner and maks, the developers in a row under them
+    local bodyH = ch - headH
     Pyramid(hg.FracCredits, 0, headH, c1W, bodyH, U(220), { 1, 0.86 })
-    Pyramid(hg.FracThanks, c1W, headH, c2W, bodyH, U(200), { 1, 0.86 })
-    Pyramid(hg.FracCreditsMelee, c1W + c2W, headH, c2W, bodyH, U(210), { 1, 1 })
+    Pyramid(hg.FracThanks, c1W, headH, c2W, bodyH, U(200), { 1, 1 })
+    Pyramid(hg.FracCreditsMelee, c1W + c2W, headH, c2W, bodyH, U(200), { 1, 1 })
 
     -- a heading over each column: the two logos, and the thanks
     local fracLogo = Material("fractured/logo.png", "smooth mips")
@@ -434,90 +318,65 @@ function hg.OpenCreditsMenu(opts)
         return true
     end
 
-    -- the little box that slides out of a hovered card: what they did
-    local function InfoBox(card, a)
+    -- the note that slides out from under a card: what they did
+    local over
+    local function Note(card, k)
         local e = card.creditEntry
-        local k = math.Clamp(card.hov or 0, 0, 1)
-        if k < 0.01 or not e then return end
-        local cxp, cyp = card:GetPos()
-        local w, h = card:GetSize()
-        local rise = k * U(-6)
-        local made = (e.made and e.made ~= "") and e.made or "Details coming soon."
-        local bw = U(250)
-        local inner = bw - U(28)
-        local lines = WrapText(made, "FracScr_Small", inner)
-        surface.SetFont("FracScr_Small")
-        local _, lh = surface.GetTextSize("A")
-        local bh = U(14) + lh + U(10) + #lines * (lh + U(2)) + U(14)
+        local bw, pad, lh = U(330), U(26), U(27)
+        if not card.noteLines then
+            card.noteLines = K.Wrap((e.made and e.made ~= "") and string.Trim(e.made) or "Details coming soon.", "FracCr_Body", bw - pad * 2)
+        end
+        local lines = card.noteLines
+        local cx, cy = card:GetPos()
+        local w = card:GetWide()
+        local bh = pad * 2 + U(40) + #lines * lh + U(30)
         -- to the right of the card, or the left if it would run off
-        local right = cxp + w + U(14) + bw < content:GetWide()
-        local slide = (1 - k) * U(14)
-        local bx = right and (cxp + w + U(14) - slide) or (cxp - U(14) - bw + slide)
-        local by = math.floor(cyp + rise + U(12))
-        local al = k * a
-        for i = 3, 1, -1 do
-            surface.SetDrawColor(0, 0, 0, 45 * al)
-            surface.DrawRect(bx + i * 2, by + i * 3, bw, bh)
+        local right = cx + w + U(18) + bw < cw
+        local slide = (1 - K.Out(k)) * U(70)
+        local bx = right and cx + w + U(18) - slide or cx - U(18) - bw + slide
+        local by = math.Clamp(cy + U(10), 0, math.max(0, ch - bh))
+        local al = 255 * math.Clamp(k * 1.6, 0, 1)
+        K.Tilt(over, bx + bw / 2, by + bh / 2, (right and 1 or -1) * (1.3 + (1 - k) * 4))
+        K.Paper(bx, by, bw, bh, 206, 199, 182, al, #lines, 2)
+        draw.SimpleText("What they did", "FracK_Sub", bx + pad, by + pad - U(4), Color(150, 30, 26, al), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        for i, l in ipairs(lines) do
+            local la = al * K.Out(k * 2.2 - i * 0.06)
+            draw.SimpleText(l, "FracCr_Body", bx + pad, by + pad + U(40) + (i - 1) * lh, Color(26, 23, 21, la), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
         end
-        surface.SetDrawColor(10, 10, 11, 240 * al)
-        surface.DrawRect(bx, by, bw, bh)
-        surface.SetDrawColor(255, 255, 255, 30 * al)
-        surface.DrawOutlinedRect(bx, by, bw, bh, 1)
-        surface.SetDrawColor(240, 240, 240, 200 * al)
-        surface.DrawRect(bx, by, bw, 1)
-        -- a small notch pointing at the card
-        draw.NoTexture()
-        surface.SetDrawColor(10, 10, 11, 240 * al)
-        local ny = by + U(22)
-        if right then
-            surface.DrawPoly({ { x = bx - U(8), y = ny }, { x = bx, y = ny - U(8) }, { x = bx, y = ny + U(8) } })
-        else
-            surface.DrawPoly({ { x = bx + bw + U(8), y = ny }, { x = bx + bw, y = ny + U(8) }, { x = bx + bw, y = ny - U(8) } })
-        end
-        local tx, ty = bx + U(14), by + U(14)
-        draw.SimpleText("HOW THEY HELPED", "FracScr_Small", tx, ty, Color(140, 140, 140, 255 * al), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-        ty = ty + lh + U(4)
-        surface.SetDrawColor(255, 255, 255, 50 * al)
-        surface.DrawRect(tx, ty, inner * k, 1)
-        ty = ty + U(6)
-        for _, l in ipairs(lines) do
-            draw.SimpleText(l, "FracScr_Small", tx, ty, Color(235, 235, 235, 255 * al), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-            ty = ty + lh + U(2)
-        end
+        draw.SimpleText(e.id, "FracCr_Tiny", bx + bw - pad, by + bh - pad + U(2), Color(92, 84, 76, al), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+        K.TiltEnd()
     end
-    local over = vgui.Create("DPanel", content)
+    local cards = {}
+    for _, c in ipairs(content:GetChildren()) do
+        if c.creditEntry then cards[#cards + 1] = c end
+    end
+    over = vgui.Create("DPanel", content)
     over:SetPos(0, 0)
     over:SetSize(cw, ch)
     over:SetMouseInputEnabled(false)
     over:SetZPos(1000)
     over.Paint = function(self, w, h)
-        local a = math.Clamp((RealTime() - opened) / 0.5, 0, 1)
-        for _, c in ipairs(content:GetChildren()) do
-            if c.creditEntry then InfoBox(c, a) end
+        local old = DisableClipping(true)
+        for _, c in ipairs(cards) do
+            if IsValid(c) and c.hov > 0.01 then Note(c, math.Clamp(c.hov, 0, 1)) end
         end
+        DisableClipping(old)
     end
     content.Paint = function(self, w, h)
-        local a = math.Clamp((RealTime() - opened) / 0.5, 0, 1)
-        local cy = headH * 0.42
-        if not Logo(fracLogo, X1, cy, c1W * 0.5, headH * 0.62, a) then
-            draw.SimpleText("FRACTURED", "FracScr_Big", X1, cy, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        local t = RealTime() - opened
+        local a = K.Out(t / 0.5)
+        local cy = U(38)
+        if not Logo(fracLogo, X1, cy, c1W * 0.5, U(72), a) then
+            K.Text(K.Say("cr h1", "Fractured", 0.1), "FracK_Head", X1, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
-        if not Logo(meleeLogo, X3, cy, c2W * 0.72, headH * 0.78, a, 0.05, 0.3, 0.96, 0.72) then
-            draw.SimpleText("MELEECITY", "FracScr_Big", X3, cy, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        if not Logo(meleeLogo, X3, cy, c2W * 0.72, U(84), a, 0.05, 0.3, 0.96, 0.72) then
+            K.Text(K.Say("cr h3", "Meleecity", 0.3), "FracK_Head", X3, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
-        draw.SimpleText("SPECIAL THANKS", "FracScr_Big", X2, cy, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        local sub = Color(130, 130, 130, 255 * a)
-        draw.SimpleText("THE DEVELOPERS OF FRACTURED", "FracScr_Small", X1, headH - U(14), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-        draw.SimpleText("THE DEVELOPERS OF MELEECITY", "FracScr_Small", X3, headH - U(14), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-        draw.SimpleText("WHOSE WORK HELPED BUILD FRACTURED", "FracScr_Small", X2, headH - U(14), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-        -- thin dividers between the columns, fading at both ends
-        for _, x in ipairs({ c1W, c1W + c2W }) do
-            for i = 0, 19 do
-                local f = math.sin((i + 0.5) / 20 * math.pi)
-                surface.SetDrawColor(255, 255, 255, 30 * f * a)
-                surface.DrawRect(math.floor(x), U(10) + (h - U(20)) * i / 20, 1, math.ceil((h - U(20)) / 20))
-            end
-        end
+        K.Text(K.Say("cr h2", "Special thanks", 0.2), "FracK_Head", X2, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        local sub = Color(150, 146, 139, 255 * a)
+        draw.SimpleText(K.Say("cr s1", "Who makes it", 0.25), "FracK_Text", X1, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(K.Say("cr s2", "Their work helped build it", 0.35), "FracK_Text", X2, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(K.Say("cr s3", "Who made Meleecity", 0.45), "FracK_Text", X3, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
     return scr
 end
@@ -538,8 +397,8 @@ local function DiscordFonts()
     mk("FracDC_Name", 58, 600)
     mk("FracDC_Link", 22, 400)
     mk("FracDC_Stat", 19, 400)
-    mk("FracDC_Btn", 26, 500)
-    mk("FracDC_Tag", 17, 400)
+    mk("FracDC_Tag", 19, 400)
+    surface.CreateFont("FracDC_Btn", { font = hg.Kit.HEAD, size = math.max(12, U(38)), weight = 400, antialias = true, extended = true })
 end
 DiscordFonts()
 hook.Add("OnScreenSizeChanged", "FracDiscord_Fonts", DiscordFonts)
@@ -562,89 +421,41 @@ local function FetchDiscordInfo()
     end)
 end
 
-local function Ring(x, y, r, a0, a1, segs, a)
+-- an arc in the current draw colour
+local function Ring(x, y, r, a0, a1, segs)
+    local c = surface.GetDrawColor()
     local step = (a1 - a0) / segs
     for s = 0, segs - 1 do
         local t1, t2 = a0 + s * step, a0 + (s + 1) * step
-        surface.DrawLine(x + math.cos(t1) * r, y + math.sin(t1) * r, x + math.cos(t2) * r, y + math.sin(t2) * r)
+        hg.Kit.Line(x + math.cos(t1) * r, y + math.sin(t1) * r, x + math.cos(t2) * r, y + math.sin(t2) * r, 1.6, c.r, c.g, c.b, c.a)
     end
 end
 
-local function Spaced(text, font, x, y, gap, col, align)
-    surface.SetFont(font)
-    local total = 0
-    for _, code in utf8.codes(text) do total = total + surface.GetTextSize(utf8.char(code)) + gap end
-    total = total - gap
-    local cx = align == TEXT_ALIGN_CENTER and x - total / 2 or x
-    for _, code in utf8.codes(text) do
-        local ch = utf8.char(code)
-        draw.SimpleText(ch, font, cx, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        cx = cx + surface.GetTextSize(ch) + gap
-    end
-    return total
-end
-
--- one big button: a white fill sweeps in on hover, a shockwave on click
+-- one of the two big words under the card
 local function DiscordButton(parent, label, primary, onClick)
-    local sc = hg.FracScramble(label)
-    hg.FracScrambleStart(sc, primary and 0.55 or 0.65, 0.5)
     local b = vgui.Create("DButton", parent)
     b:SetText("")
-    b.hov, b.label, b.sc = 0, label, sc
+    b.hov = 0
     b.Think = function(self)
         local hot = self:IsHovered()
         self.hov = LerpFT(0.18, self.hov, hot and 1 or 0)
-        if hot and not self.wasHot then
-            hg.FracScrambleStart(self.sc, 0, 0.25)
-            surface.PlaySound("shitty/tap_depress.wav")
-        end
+        if hot and not self.wasHot then surface.PlaySound("ui/buttonrollover.wav") end
         self.wasHot = hot
     end
     b.Paint = function(self, bw, bh)
-        local now = RealTime()
-        local oldClip = DisableClipping(true) -- corner ticks and the shockwave sit outside
-        local k = self.hov
-        local base = primary and 0.22 or 0
-        local fill = math.max(base, k)
-        surface.SetDrawColor(235, 235, 235, 255 * fill)
-        surface.DrawRect(0, 0, bw * (primary and 1 or k), bh)
-        surface.SetDrawColor(235, 235, 235, 200)
-        surface.DrawOutlinedRect(0, 0, bw, bh, 1)
-        -- corner ticks that slide outward on hover
-        local o, l = U(4) + U(5) * k, U(12)
-        surface.SetDrawColor(255, 255, 255, 230)
-        surface.DrawRect(-o, -o, l, 2) surface.DrawRect(-o, -o, 2, l)
-        surface.DrawRect(bw + o - l, -o, l, 2) surface.DrawRect(bw + o - 2, -o, 2, l)
-        surface.DrawRect(-o, bh + o - 2, l, 2) surface.DrawRect(-o, bh + o - l, 2, l)
-        surface.DrawRect(bw + o - l, bh + o - 2, l, 2) surface.DrawRect(bw + o - 2, bh + o - l, 2, l)
-        local v = Lerp(math.max(k, primary and 0.22 or 0) ^ 0.7, 235, 12)
-        if not primary then v = Lerp(k, 210, 12) end
-        local txt = self.flashText and now < self.flashUntil and self.flashText or hg.FracScrambleText(self.sc)
-        Spaced(string.upper(txt), "FracDC_Btn", bw / 2, bh / 2, U(5), Color(v, v, v), TEXT_ALIGN_CENTER)
-        -- click shockwave
-        if self.clickAt then
-            local t = now - self.clickAt
-            if t < 0.5 then
-                surface.SetDrawColor(255, 255, 255, 220 * (1 - t / 0.5))
-                local g = t * U(140)
-                surface.DrawOutlinedRect(-g, -g, bw + g * 2, bh + g * 2, 2)
-            end
-        end
-        DisableClipping(oldClip)
+        local txt = self.flashText and RealTime() < self.flashUntil and self.flashText or label
+        hg.Kit.Painted(txt, "FracDC_Btn", bw / 2, bh / 2, 1, self.hov, 1, primary and 236 or 185)
         return true
     end
-    b.DoClick = function(self)
-        self.clickAt = RealTime()
-        onClick(self)
-    end
+    b.DoClick = onClick
     return b
 end
 
 function hg.OpenDiscordMenu(opts)
     opts = opts or {}
     local scr = hg.FracScreen({
-        title = "DISCORD",
-        subtitle = "AS REALITY SHATTERS AROUND US",
+        title = "Discord",
+        subtitle = "News, events, bug reports and ideas",
         track = "discord",
         fromPause = opts.fromPause,
     })
@@ -657,10 +468,6 @@ function hg.OpenDiscordMenu(opts)
     local cw, ch = content:GetWide(), content:GetTall()
     local open = RealTime()
     local link = "discord.gg/" .. DiscordCode()
-    local linkSc = hg.FracScramble(string.upper(link))
-    hg.FracScrambleStart(linkSc, 0.4, 0.7)
-    local tags = hg.FracScramble("UPDATES  /  EVENTS  /  BUG REPORTS  /  SUGGEST FEATURES")
-    hg.FracScrambleStart(tags, 0.8, 0.9)
 
     -- the card in the middle
     local cardW, cardH = math.min(cw, U(900)), U(330)
@@ -758,7 +565,7 @@ function hg.OpenDiscordMenu(opts)
             local a = i / 18 * math.pi * 2 + now * 0.05
             local len = U(520) + U(140) * math.sin(now * 1.3 + i * 1.7) + U(160) * bassKick
             surface.SetDrawColor(255, 255, 255, (5 + 8 * pulse + 22 * bassKick) * intro)
-            surface.DrawLine(cx + math.cos(a) * U(200), cy + math.sin(a) * U(200), cx + math.cos(a) * len, cy + math.sin(a) * len)
+            hg.Kit.Line(cx + math.cos(a) * U(200), cy + math.sin(a) * U(200), cx + math.cos(a) * len, cy + math.sin(a) * len, 1.6, 255, 255, 255, (5 + 8 * pulse + 22 * bassKick) * intro)
         end
 
         cam.PopModelMatrix()
@@ -838,21 +645,7 @@ function hg.OpenDiscordMenu(opts)
         -- card body, nudged by the kick
         local kx, ky = math.Rand(-1, 1) * U(3) * bassKick, math.Rand(-1, 1) * U(3) * bassKick
         local x0, y0 = cx - cardW / 2 + kx, cy - cardH / 2 + (1 - intro) * U(30) + ky
-        surface.SetDrawColor(0, 0, 0, 235 * intro)
-        surface.DrawRect(x0, y0, cardW, cardH)
-        for b = 0, 11 do
-            surface.SetDrawColor(255, 255, 255, 3 * (12 - b) / 12 * intro)
-            surface.DrawRect(x0, y0 + b * cardH / 24, cardW, cardH / 24)
-        end
-        -- border draws itself around the card
-        local per = math.Clamp((age - 0.1) / 0.7, 0, 1)
-        surface.SetDrawColor(235, 235, 235, 180 * intro)
-        local top = cardW * math.min(1, per * 2)
-        surface.DrawRect(x0, y0, top, 1)
-        surface.DrawRect(x0 + cardW - top, y0 + cardH - 1, top, 1)
-        local side = cardH * math.Clamp(per * 2 - 1, 0, 1)
-        surface.DrawRect(x0 + cardW - 1, y0, 1, side)
-        surface.DrawRect(x0, y0 + cardH - side, 1, side)
+        hg.Kit.Paper(x0, y0, cardW, cardH, 14, 14, 14, 250 * intro, 21)
         -- emblem: the logo in a cracked, turning ring
         local ex, ey, er = x0 + U(170), y0 + cardH / 2, U(118)
         surface.SetDrawColor(235, 235, 235, 200 * intro)
@@ -883,26 +676,18 @@ function hg.OpenDiscordMenu(opts)
             surface.SetDrawColor(255, 255, 255, 255 * intro)
             surface.DrawTexturedRect(tx - U(6), y0 + U(92) - lh / 2, lw, lh)
         else
-            local name = string.upper((DiscordInfo and DiscordInfo.name) or "Fractured")
-            Spaced(name, "FracDC_Name", tx, y0 + U(92), U(6), Color(245, 245, 245, 255 * intro))
+            local name = (DiscordInfo and DiscordInfo.name) or "Fractured"
+            draw.SimpleText(name, "FracDC_Name", tx, y0 + U(92), Color(245, 245, 245, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
-        Spaced(hg.FracScrambleText(linkSc), "FracDC_Link", tx + 2, y0 + U(146), U(3), Color(150, 150, 150, 255 * intro))
-        surface.SetDrawColor(235, 235, 235, 50 * intro)
-        surface.DrawRect(tx, y0 + U(178), (cardW - U(370)) * per, 1)
-        local sy = y0 + U(214)
+        draw.SimpleText(link, "FracDC_Link", tx + 2, y0 + U(150), Color(176, 172, 165, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        local sy = y0 + U(206)
         if DiscordInfo then
-            local dot = 0.6 + 0.4 * math.sin(now * 3)
-            surface.SetDrawColor(255, 255, 255, 255 * dot * intro)
-            surface.DrawRect(tx, sy - U(4), U(8), U(8))
-            local w1 = Spaced(string.Comma(DiscordInfo.online or 0) .. " ONLINE", "FracDC_Stat", tx + U(18), sy, U(3), Color(230, 230, 230, 255 * intro))
-            surface.SetDrawColor(140, 140, 140, 255 * intro)
-            surface.DrawOutlinedRect(tx + U(48) + w1, sy - U(4), U(8), U(8), 1)
-            Spaced(string.Comma(DiscordInfo.members or 0) .. " MEMBERS", "FracDC_Stat", tx + U(66) + w1, sy, U(3), Color(150, 150, 150, 255 * intro))
+            hg.Kit.Disc(tx + U(6), sy, U(5), 96, 190, 112, (165 + 90 * math.sin(now * 3)) * intro)
+            draw.SimpleText(string.Comma(DiscordInfo.online or 0) .. " online now, " .. string.Comma(DiscordInfo.members or 0) .. " members", "FracDC_Stat", tx + U(20), sy, Color(226, 222, 214, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         else
-            local dots = string.rep(".", math.floor(now * 3) % 4)
-            Spaced("REACHING THE SERVER" .. dots, "FracDC_Stat", tx, sy, U(3), Color(120, 120, 120, 255 * intro))
+            draw.SimpleText("Asking the server who is there", "FracDC_Stat", tx, sy, Color(130, 127, 122, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
-        Spaced(hg.FracScrambleText(tags), "FracDC_Tag", tx, y0 + U(262), U(2), Color(110, 110, 110, 255 * intro))
+        draw.SimpleText("Come and tell us what broke, or what you want next.", "FracDC_Tag", tx, y0 + U(244), Color(140, 137, 131, 255 * intro), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 
         DisableClipping(old)
     end

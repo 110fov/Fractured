@@ -37,8 +37,7 @@ SWEP.weaponPos = Vector(0,0,0)
 SWEP.weaponAng = Angle(0,-90,0)
 
 SWEP.DamageType = DMG_CLUB
--- The mace's heavy swing should not freeze the viewmodel/ragdoll time.
-SWEP.NoHitstop = true
+SWEP.weight = 1.4
 SWEP.DamagePrimary = 45
 SWEP.DamageSecondary = 30
 SWEP.BreakBoneMul = 2.5

@@ -638,7 +638,8 @@ function hg.MainTPIKFunction(ent, ply, wpn)
     if not IsValid(ply) then return end
     if not ply:IsPlayer() then return end
     if not ply.InVehicle then return end
-    if ply:GetNWFloat("InGetup", 0) > CurTime() then return end
+    -- getting up: the animation has the arms, unless E is held to use the gun
+    if ply:GetNWFloat("InGetup", 0) > CurTime() and not ply:GetNWBool("GetupAim", false) then return end
     if ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime() then return end
     -- The pull pose owns the arms; applying weapon hand IK here would snap
     -- them back to the idle hold and hide the frozen attack gesture.
@@ -667,6 +668,9 @@ function hg.MainTPIKFunction(ent, ply, wpn)
             wpn.rhandik = false
             wpn.lhandik = false
         end
+
+        -- bending down to something, or giving at the knees (cl_item_hands.lua)
+        if hg.BodyDip then hg.BodyDip(ply, ent, wpn) end
 
         //print("sethandpos: ", SysTime() - systime)
         
@@ -729,12 +733,39 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 		if hg.EvalHands then
 			hg.EvalHands(ply, ent, wpn)
 		end
+
+		-- clutching an opened wrist / a slit throat (cl_frac_hands.lua)
+		if hg.WristHands then
+			hg.WristHands(ply, ent, wpn)
+			hg.NeckHands(ply, ent, wpn)
+		end
+
+		-- an arm round someone's neck (fake/cl_chokehold.lua)
+		if hg.ChokeHands then
+			hg.ChokeHands(ply, ent, wpn)
+		end
+
+		-- looking over a melee weapon (cl_melee_inspect.lua)
+		if hg.MeleeInspectHands then
+			hg.MeleeInspectHands(ply, ent, wpn)
+		end
+
+		-- wiping a bloody nose (autorun/sh_nosebleed.lua)
+		if hg.NoseHands then
+			hg.NoseHands(ply, ent, wpn)
+		end
+
+		-- picking something up, letting something go (cl_item_hands.lua)
+		if hg.ItemHands then
+			hg.ItemHands(ply, ent, wpn)
+		end
         
         //print("DragHands: ", SysTime() - systime)
         hg.DoZManip(ent, ply)
         //local systime = SysTime()
         hg.DoTPIK(ply, ent)
         if hg.EvalFingers then hg.EvalFingers(ply, ent) end
+        if hg.FracHands then hg.FracHands.AfterIK(ply, ent) end
         --hg._DeprecatedDoTPIK(ply, ent)
         //print("DoTPIK: ", SysTime() - systime)
     end
@@ -1065,7 +1096,7 @@ function hg.DoTPIK(ply, ent)
     if lerp_rh != 0 then
         local segments = ply.segmentsr
 
-        if shouldrebuild then
+        if shouldrebuild or not segments[3] then -- (the arm can start being posed between rebuilds)
             local old = segments[2] and ((segments[2].Pos - segments[1].Pos):GetNormalized() * 2) or vector_origin
 
             local eyeang = -(-eyeang)
@@ -1211,7 +1242,7 @@ function hg.DoTPIK(ply, ent)
     if lerp_lh != 0 then
         local segments = ply.segmentsl
         
-        if shouldrebuild then
+        if shouldrebuild or not segments[3] then -- (the arm can start being posed between rebuilds)
             local old = segments[2] and ((segments[2].Pos - segments[1].Pos):GetNormalized() * 2) or vector_origin
             local eyeang = -(-eyeang)
             eyeang.p = math.NormalizeAngle(eyeang.p) * 0.5
@@ -2074,6 +2105,37 @@ local function SwingBone(ent, bone, from, to)
     hg.bone_apply_matrix(ent, bone, mat)
 end
 
+-- Bends a limb of two bones so that its end is at target, the joint between them
+-- pointing along bendDir.
+-- straight: how far of its length it may stretch (never quite all, or the joint pops)
+function hg.ReachLimb(ent, upper, lower, tip, target, bendDir, straight)
+    local thigh, calf, foot = ent:LookupBone(upper), ent:LookupBone(lower), ent:LookupBone(tip)
+    local mt, mc, mf = thigh and ent:GetBoneMatrix(thigh), calf and ent:GetBoneMatrix(calf), foot and ent:GetBoneMatrix(foot)
+    if not mt or not mc or not mf then return end
+    local hip, knee, ankle = mt:GetTranslation(), mc:GetTranslation(), mf:GetTranslation()
+    local l1, l2 = math.max((knee - hip):Length(), 1), math.max((ankle - knee):Length(), 1)
+    local dir = target - hip
+    local dist = dir:Length()
+    if dist < 0.01 then return end
+    dir = dir / dist
+    dist = math.Clamp(dist, math.abs(l1 - l2) + 2, (l1 + l2) * (straight or 0.99))
+    local a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+    local bend = bendDir - dir * bendDir:Dot(dir)
+    if bend:LengthSqr() < 0.0001 then return end
+    bend:Normalize()
+    local newKnee = hip + dir * a + bend * math.sqrt(math.max(l1 * l1 - a * a, 0))
+    SwingBone(ent, thigh, knee - hip, newKnee - hip)
+    mc, mf = ent:GetBoneMatrix(calf), ent:GetBoneMatrix(foot)
+    if not mc or not mf then return end
+    knee = mc:GetTranslation()
+    SwingBone(ent, calf, mf:GetTranslation() - knee, hip + dir * dist - knee)
+end
+
+-- the same for a leg (cl_item_hands.lua bends the knees with it)
+function hg.ReachLeg(ent, side, target, kneeDir)
+    local pre = "ValveBiped.Bip01_" .. side
+    hg.ReachLimb(ent, pre .. "_Thigh", pre .. "_Calf", pre .. "_Foot", target, kneeDir)
+end
 -- Procedural right-leg kick for player models that do not own the extended
 -- DynaBase kick sequences (the common case: models/player/group01/*.mdl).
 -- The authored kick sequence is still preferred by MFPlayClientKick; this
@@ -2096,6 +2158,9 @@ function hg.ApplyKickPose(ent, ply, wep)
         ply.HG_KickFallback = nil
         return
     end
+
+    local style = ent == ply and hg.KickStyleOf and hg.KickStyleOf(ply)
+    if style then return hg.StyledKick(ent, ply, wep, style) end -- cl_kick_pose.lua
 
     -- Prefer the authored DynaBase kick sequence when the client model has it.
     -- If the sequence is missing (custom player model / kick model not mounted),

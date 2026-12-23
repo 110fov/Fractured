@@ -177,6 +177,7 @@ function MODE:HUDPaint()
     if not (rnd and rnd.name == "brawl") then return end
     if zb and zb.ROUND_STATE and zb.ROUND_STATE ~= 1 then return end
     flash = math.Approach(flash, 0, FrameTime() * 1.5)
+    local hudY = ScrH() * 0.012 -- under the clock (hud/cl_frac_round_ui.lua)
     if roundSeconds > 0 then
         local roundStart = (zb and zb.ROUND_START) or 0
         local remain = math.max(0, roundStart + roundSeconds - CurTime())
@@ -192,31 +193,21 @@ function MODE:HUDPaint()
             end)
             lastMinutePlayed = true
         end
-        draw.SimpleText(string.FormattedTime(remain, "%02i:%02i"), "ZB_InterfaceMedium", ScrW() * 0.5, ScreenScale(3), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        -- (not over the round intro)
+        if CurTime() > roundStart + 8.5 then
+            hudY = hg.RoundTimer("Brawl", "Brawl", roundStart + roundSeconds, roundSeconds)
+        end
     end
-    if CurTime() < graceEnd and graceEnd > 0 then
-        local left = math.ceil(math.max(0, graceEnd - CurTime()))
-        draw.SimpleText("Prepare to Brawl — " .. left .. "s", "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScrH() * 0.45, Color(220, 220, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    -- (not over the round intro)
+    if CurTime() < graceEnd and graceEnd > 0 and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+        hg.ReadyCount("Prepare to brawl", graceEnd)
     end
-    if currentStage and stageTotal and currentWeapon ~= nil then
-        local w = ScrW()
-        local h = ScreenScale(40)
-        local bg = Color(0, 0, 0, 150)
-        local x = w * 0.3
-        local y = ScreenScale(10)
-        local outline = Color(235, 235, 235, 70)
-
-        draw.RoundedBox(0, x, y, w * 0.4, h, bg)
-
-        surface.SetDrawColor(outline)
-        surface.DrawOutlinedRect(x, y, w * 0.4, h, 1)
-
-        draw.SimpleText(string.format("BRAWL - STAGE %d / %d", currentStage, stageTotal), "ZB_InterfaceMediumLarge", w * 0.5, ScreenScale(18), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText("Current Weapon: " .. (currentWeapon or ""), "ZB_InterfaceMedium", w * 0.5, ScreenScale(28), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText("Kills: " .. tostring(kills or 0), "ZB_InterfaceMedium", w * 0.5, ScreenScale(36), Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    if currentStage and stageTotal and currentWeapon ~= nil and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+        hudY = hg.StagePlate("brawl", { title = "Stage", stage = currentStage, total = stageTotal, y = hudY,
+            weapon = currentWeapon or "", kills = kills, next = currentStage >= stageTotal and "Final stage" or "" })
     end
     if (lastStageBannerUntil or 0) > CurTime() and lastStageName ~= "" then
-        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScreenScale(52), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, hudY + ScreenScale(8), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
 end
 

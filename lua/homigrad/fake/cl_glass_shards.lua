@@ -1,13 +1,14 @@
---\\ Glass shards stuck in the body.
--- The server sends hg_glass_shards_stuck when shards get stuck in your body or
--- get pulled out of it. Shards are lodged entities (rendered like lodged
--- arrows), they hurt while stuck and the Q menu lets you pull them out of
--- yourself or out of whoever you are looking at.
+-- ============================================================================
+-- Glass shards stuck in the body (client): thoughts and the Q menu.
+-- The shards themselves are lodged entities and are drawn with the arrows
+-- (entities/projectile_nonexplosive_base.lua). Server: sv_glass_shards.lua.
+-- ============================================================================
+if not CLIENT then return end
+
 -- red like the pain thoughts (g/b = 0 keeps it red at any pain level)
 local SHARD_COLOR = Color(255, 0, 0)
 
--- personal self-thoughts shown when shards get stuck in your body
-local STUCK_THOUGHTS = {
+local THOUGHTS = {
 	"There's glass in me..",
 	"I can feel it stuck in me..",
 	"Glass.. it's digging into me..",
@@ -15,7 +16,7 @@ local STUCK_THOUGHTS = {
 	"I can feel it cutting me inside..",
 }
 
-local STUCK_THOUGHTS_MANY = {
+local THOUGHTS_MANY = {
 	"There's glass all over me..",
 	"I'm covered in glass..",
 	"There's glass everywhere..",
@@ -26,68 +27,55 @@ net.Receive("hg_glass_shards_stuck", function()
 	local mode = net.ReadUInt(2)
 	local count = net.ReadUInt(4)
 
+	-- mode 1: one was pulled out, the pain says enough
 	local lp = LocalPlayer()
-	if not IsValid(lp) or count <= 0 then return end
+	if mode == 1 or count <= 0 or not IsValid(lp) or not lp.Notify then return end
 
-	-- no message when someone pulls a shard out of you
-
-	if mode != 1 then
-		-- personal thoughts instead of a system message, as if the player
-		-- is thinking it to themselves
-		local msg
-		if count > 1 then
-			msg = STUCK_THOUGHTS_MANY[math.random(#STUCK_THOUGHTS_MANY)]
-		else
-			msg = STUCK_THOUGHTS[math.random(#STUCK_THOUGHTS)]
-		end
-
-		lp:Notify(msg, 5, SHARD_COLOR)
-	end
+	local list = count > 2 and THOUGHTS_MANY or THOUGHTS
+	lp:Notify(list[math.random(#list)], 5, SHARD_COLOR)
 end)
 
---\\ Radial menu: pull glass shards out.
-local function HasGlassShards(org)
+local function CountShards(org)
 	local lodged = org and org.LodgedEntities
-	if not lodged then return false end
-
-	for i = 1, #lodged do
-		local settings = lodged[i]
-		if istable(settings) then
-			if settings.GlassShard then return true end
-			if settings.takeent == "weapon_hg_glassshard" or settings.takeent == "weapon_hg_glassshard_taped" then return true end
-			if isstring(settings.model) and string.find(settings.model, "glass", 1, true) != nil then return true end
+	if not istable(lodged) then return 0 end
+	local count = 0
+	for _, entry in pairs(lodged) do
+		if istable(entry) and (entry.GlassShard
+			or entry.takeent == "weapon_hg_glassshard" or entry.takeent == "weapon_hg_glassshard_taped"
+			or (isstring(entry.model) and string.find(entry.model, "glass", 1, true) ~= nil)) then
+			count = count + 1
 		end
 	end
+	return count
+end
 
-	return false
+local function AddOption(text, other, careful)
+	hg.radialOptions[#hg.radialOptions + 1] = {
+		function() RunConsoleCommand("hg_removeglassshard", "1", other, careful) end,
+		text,
+	}
 end
 
 hook.Add("radialOptions", "HG_GlassShards", function()
 	local lp = LocalPlayer()
-	if not IsValid(lp) or not lp:Alive() or not lp.organism then return end
+	if not IsValid(lp) or not lp:Alive() then return end
+	local org = lp.organism
+	if not org or org.otrub or org.canmove == false or lp:GetNetVar("handcuffed", false) then return end
 
-	-- your own shards
-	if HasGlassShards(lp.organism) then
-		hg.radialOptions[#hg.radialOptions + 1] = {
-			function()
-				RunConsoleCommand("hg_removeglassshard", 1, 0)
-			end,
-			"Remove glass shard"
-		}
+	if CountShards(org) > 0 then
+		AddOption("Remove glass shard", "0", "0")
+		AddOption("Carefully remove glass shard", "0", "1")
 	end
 
-	-- pull a shard out of whoever you are looking at (interacting with them)
-	local ent = hg.eyeTrace(lp).Entity
+	-- somebody you are looking at
+	local tr = hg.eyeTrace(lp, 100)
+	local ent = tr and tr.Entity
+	if not IsValid(ent) or ent == lp or ent == lp.FakeRagdoll or CountShards(ent.organism) <= 0 then return end
 
-	if IsValid(ent) and ent != lp and ent.organism and HasGlassShards(ent.organism) then
-		local name = ent:GetPlayerName()
-		if name == "" and ent:IsPlayer() then name = ent:Nick() end
+	local name = ent.GetPlayerName and ent:GetPlayerName() or ""
+	if (not name or name == "") and ent:IsPlayer() then name = ent:Nick() end
+	if not name or name == "" then name = "Someone" end
 
-		hg.radialOptions[#hg.radialOptions + 1] = {
-			function()
-				RunConsoleCommand("hg_removeglassshard", 1, 1)
-			end,
-			"Remove " .. name .. "'s glass shard"
-		}
-	end
+	AddOption("Remove " .. name .. "'s glass shard", "1", "0")
+	AddOption("Carefully remove " .. name .. "'s glass shard", "1", "1")
 end)

@@ -355,6 +355,8 @@ else
 		local name = util.DecalMaterial("Impact.Flesh")
 		if not name or name == "" then return end
 		fleshMats[name] = fleshMats[name] or Material(name)
+		-- no hitbox on the neck: the decal of a neck hit is set on the skin itself
+		if hg.NeckDecal and hg.NeckDecal(ent, pos, fleshMats[name], color_white, 1) then return end
 		decalEx(fleshMats[name], ent, pos, normal, color_white, 1, 1)
 	end)
 end

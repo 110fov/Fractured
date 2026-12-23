@@ -3,10 +3,11 @@
 -- zb.HarmDone (whoever did the most harm to a victim), shots/hits per bullet,
 -- favourite weapon by damage dealt (so melee counts too).
 util.AddNetworkString("frac_roundend")
+util.AddNetworkString("frac_roundend_log")
 
 local R = {
 	kills = {}, shots = {}, hits = {}, weaponDmg = {}, killedBy = {}, recorded = {},
-	traitor = {}, gunner = {}, dealt = {}, taken = {}, karmaStart = {}, deaths = {},
+	traitor = {}, gunner = {}, dealt = {}, taken = {}, karmaStart = {}, deaths = {}, log = {}, lastWep = {},
 }
 
 local function InHomicide()
@@ -98,9 +99,34 @@ local function RecordKill(victim, fallback)
 	if attacker ~= victim then R.kills[attacker] = (R.kills[attacker] or 0) + 1 end
 end
 
+local function ShownName(ply)
+	local n = ply.GetPlayerName and ply:GetPlayerName() or ""
+	return n ~= "" and n or ply:Nick()
+end
+-- the order people died in, for "How it went"
+local lastLogged = setmetatable({}, { __mode = "k" })
+local function LogDeath(ply)
+	if not IsValid(ply) or not zb or zb.ROUND_STATE ~= 1 or #R.log >= 40 then return end
+	if CurTime() - (lastLogged[ply] or -10) < 2 then return end
+	lastLogged[ply] = CurTime()
+	local e = { t = CurTime() - (zb.ROUND_START or CurTime()), who = ShownName(ply), by = "", wep = "" }
+	R.log[#R.log + 1] = e
+	-- who did it is only settled a moment later
+	timer.Simple(0.25, function()
+		if not IsValid(ply) then return end
+		local killer = R.killedBy[ply]
+		if killer == ply then e.own = true return end
+		if not IsValid(killer) then return end
+		e.by = ShownName(killer)
+		local w = R.lastWep[ply]
+		if w and w.by == killer then e.wep = w.name end
+	end)
+end
+
 local function OnDeath(ply, inflictor, attacker)
 	RecordKill(ply)
 	timer.Simple(0.1, function() RecordKill(ply, attacker) end)
+	LogDeath(ply)
 end
 hook.Add("PlayerDeath", "FracRoundEnd_Kill", OnDeath)
 hook.Add("Player_Death", "FracRoundEnd_Kill", OnDeath)
@@ -179,7 +205,10 @@ hook.Add("HomigradDamage", "FracRoundEnd_Damage", function(ent, dmg, hitgroup, e
 	if not IsValid(attacker) or attacker == victim then return end
 	R.dealt[attacker] = (R.dealt[attacker] or 0) + amount
 	local e = WeaponEntry(attacker, WeaponOf(attacker, dmg))
-	if e then e.dmg = e.dmg + amount end
+	if e then
+		e.dmg = e.dmg + amount
+		R.lastWep[victim] = { by = attacker, name = e.name }
+	end
 end)
 
 local function Favourite(ply)
@@ -252,6 +281,17 @@ local function SendStats()
 			net.WriteUInt(math.Clamp(s.dealt, 0, 65535), 16)
 			net.WriteUInt(math.Clamp(s.taken, 0, 65535), 16)
 			net.WriteFloat(s.karma)
+		end
+	net.Broadcast()
+
+	net.Start("frac_roundend_log")
+		net.WriteUInt(#R.log, 6)
+		for _, e in ipairs(R.log) do
+			net.WriteUInt(math.Clamp(math.floor(e.t), 0, 65535), 16)
+			net.WriteString(e.who)
+			net.WriteString(e.by)
+			net.WriteString(e.wep)
+			net.WriteBool(e.own == true)
 		end
 	net.Broadcast()
 end

@@ -410,6 +410,8 @@ local function Request(f)
 		net.WriteUInt(math.Clamp(s.days, 0, 1000), 10)
 		net.WriteString(string.sub(s.who, 1, 48))
 		net.WriteString(string.sub(kind == 1 and s.target or "", 1, 48))
+		local hideOwners = GetConVar("frac_admin_hide_owners")
+		net.WriteBool(hideOwners ~= nil and hideOwners:GetBool())
 	net.SendToServer()
 end
 
@@ -927,8 +929,8 @@ local function OpenLogs(opts)
 	if hg.FracScreen then
 		local hasMusic = MenuMusic() ~= nil
 		host = hg.FracScreen({
-			title = "ADMIN LOGS",
-			subtitle = "OWNER ONLY   /   RECORDED ON THE SERVER, KEPT ACROSS RESTARTS   /   CLICK A ROW FOR DETAILS, RIGHT-CLICK FOR MORE",
+			title = "Admin logs",
+			subtitle = "Only you can see this. Click a row for details, right-click for more.",
 			fromPause = opts.fromPause,
 			track = (hasMusic and IsDante() and cvMusic:GetBool()) and MUSIC_TRACK or nil,
 		})
@@ -1040,6 +1042,22 @@ local function OpenLogs(opts)
 	points:Dock(RIGHT)
 	points:SetWide(U(210))
 	points:DockMargin(U(10), 0, U(4), U(6))
+	-- leaves out what the owner and co-owner did (also used by the abuse panel's player list)
+	local owners = Btn(tabs, "HIDE OWNERS", function()
+		local cv = GetConVar("frac_admin_hide_owners")
+		if not cv then return end
+		cv:SetBool(not cv:GetBool())
+		Refresh(f, true)
+	end)
+	owners:Dock(RIGHT)
+	owners:SetWide(U(170))
+	owners:DockMargin(U(10), 0, 0, U(6))
+	owners.Think = function(s)
+		local cv = GetConVar("frac_admin_hide_owners")
+		local on = cv ~= nil and cv:GetBool()
+		s.Label = on and "OWNERS HIDDEN" or "HIDE OWNERS"
+		s.Col = on and C.bad or nil
+	end
 	if IsDante() then
 		local function SetHidden(on)
 			net.Start("frac_uc_set")

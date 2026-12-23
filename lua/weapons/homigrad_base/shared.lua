@@ -418,6 +418,8 @@ function SWEP:CanUse()
 	end
 
 	local sprinting = owner:IsPlayer() and self:IsSprinting()
+	-- running does not stop you from starting a reload
+	if sprinting and self:KeyDown(IN_RELOAD) and not self:KeyDown(IN_ATTACK) and owner:IsOnGround() then sprinting = false end
 	local otrub = owner.organism and owner.organism.otrub
 
 	local blockedState = self.reload or self.deploy or sprinting or otrub
@@ -433,6 +435,9 @@ function SWEP:IsSprinting()
 	if ply:IsNPC() then
 		return false
 	end
+
+	-- the hands are busy with the magazine: the gun is not carried the running way
+	if self.reload or self:GetNetVar("shootgunReload", 0) > CurTime() then return false end
 
 	local jumpshoot = hg_gunbase_allow_jumpshoot:GetBool()
 
@@ -1089,16 +1094,6 @@ if CLIENT then
 	-- reloading, a bar with the time left.
 	---------------------------------------------------------------------------
 	local function AU(n) return math.floor(n * ScrH() / 1080) end
-	local function AmmoFonts()
-		local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
-		surface.CreateFont("FracAmmo_Big", { font = face, size = AU(30), weight = 500, antialias = true, extended = true })
-		surface.CreateFont("FracAmmo_Small", { font = face, size = AU(15), weight = 600, antialias = true, extended = true })
-		surface.CreateFont("FracAmmo_Status", { font = face, size = AU(19), weight = 400, italic = true, antialias = true, extended = true })
-	end
-	AmmoFonts()
-	hook.Add("OnScreenSizeChanged", "FracAmmo_Fonts", AmmoFonts)
-
-	local ammoGrad = Material("vgui/gradient-l")
 	local fracShown, fracLong, fracKick = 0, 0, 0
 	local fracShowUntil = 0
 	local fracBulletCol = Color(230, 230, 230, 255)
@@ -1107,7 +1102,7 @@ if CLIENT then
 	local function AmmoName(self)
 		local name = game.GetAmmoName(self:GetPrimaryAmmoType() or -1) or self.Primary.Ammo or ""
 		if string.sub(name, 1, 1) == "#" then name = language.GetPhrase(string.sub(name, 2)) end
-		return string.upper(name)
+		return name
 	end
 
 	local function FillText(clip, clipsize, openBolt)
@@ -1144,45 +1139,41 @@ if CLIENT then
 		if shoot < 0.03 then fracKick = 1 end
 		if fracShown < 0.01 then return end
 
-		-- fractured: vertical panel. Each round lies sideways (tip to the left)
+		-- fractured: a dark torn strip. Each round lies sideways (tip to the left)
 		-- on its own row, rows going down with a gap so they never overlap; the
-		-- chambered round is the top row. The rounds are drawn as shapes, not
-		-- the ammo icon, so every row has the same exact height. Shell-by-shell
-		-- weapons show the empty tube slots and the shell being loaded slides
-		-- in; a bar beside the rows fills upward while reloading.
+		-- chambered round is the top row. Shell-by-shell weapons show the empty
+		-- tube slots and the shell being loaded slides in. While reloading, paint
+		-- runs over the word at the foot as far as the reload has got.
+		local K = hg.Kit
 		local a = fracShown
 		local ea = math.ease.OutExpo(a)
 		local sw, sh = ScrW(), ScrH()
 		local insert = self.AnimInsert and true or false
 		local ammoName = AmmoName(self)
-		local isShell = insert or string.find(ammoName, "GAUGE", 1, true) or string.find(ammoName, "BUCK", 1, true)
+		local upName = string.upper(ammoName)
+		local isShell = insert or string.find(upName, "GAUGE", 1, true) or string.find(upName, "BUCK", 1, true)
 		-- tube / cylinder: one row per round it holds. The extra chamber round
 		-- only gets a row when it's actually there, so a full tube doesn't
 		-- show a phantom empty slot under it
 		local slots = insert and math.Clamp(math.max(self:GetMaxClip1(), clip), 1, 10) or 8
 		local shown = math.min(clip, slots)
 
-		local pad = AU(14)
-		local w = AU(178)
+		local pad = AU(24)
+		local w = AU(214)
 		-- the ammo icons (vgui/hud/bullets/*.png) are square pictures with the
 		-- round lying sideways on the right, at most 28% of the picture tall:
 		-- drawn unrotated at iconS, a row step of 31% of iconS never overlaps
-		local iconS = AU(isShell and 92 or 100)
+		local iconS = AU(isShell and 96 or 106)
 		local rowH = math.ceil(iconS * 0.28)
 		local rowGap = AU(3)
 		local rowStep = rowH + rowGap
-		local roundLen = math.floor(iconS * 0.66)
-		local headH = AU(26)
+		local headH = AU(40)
 		local colH = slots * rowStep - rowGap
-		local footH = AU(64)
-		local h = pad + headH + colH + AU(14) + footH
+		local footH = AU(70)
+		local h = AU(20) + headH + colH + AU(10) + footH
 		local x = sw - w - AU(48) + (1 - ea) * AU(80)
 		local y = math.max(sh * 0.9 - h, AU(20))
-
-		local function Txt(s, font, tx, ty, col, ax, ay)
-			draw.SimpleText(s, font, tx + 1, ty + 1, Color(0, 0, 0, 170 * a), ax, ay)
-			draw.SimpleText(s, font, tx, ty, col, ax, ay)
-		end
+		K.Plate(x, y, w, h, 255 * a, 5)
 
 		-- one round from the ammo icon, lying sideways in its row. rx = where
 		-- the round's visible part starts, k = brightness 0..1, al = alpha 0..1
@@ -1197,26 +1188,19 @@ if CLIENT then
 			surface.SetMaterial(tex)
 			surface.SetDrawColor(0, 0, 0, 170 * al)
 			surface.DrawTexturedRect(x0 + 2, y0 + 2, iconS, iconS)
-			surface.SetDrawColor(255 * k, 255 * k, 255 * k, 245 * al)
+			surface.SetDrawColor(255 * k, 252 * k, 245 * k, 245 * al)
 			surface.DrawTexturedRect(x0, y0, iconS, iconS)
 		end
 
-		-- the box: dark rounded body, thin border, accent strip on the left
-		draw.RoundedBox(AU(6), x, y, w, h, Color(10, 10, 12, 205 * a))
-		surface.SetDrawColor(255, 255, 255, 26 * a)
-		surface.DrawOutlinedRect(x, y, w, h, 1)
-		local amber = Color(235, 190, 90, 230 * a)
-		surface.SetDrawColor(reloading and amber or Color(235, 235, 235, 200 * a))
-		surface.DrawRect(x + 1, y + AU(10), AU(2), h - AU(20))
-
-		-- header: ammo name
-		Txt(ammoName, "FracAmmo_Small", x + pad, y + pad, Color(165, 165, 165, 235 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(K.Fit(ammoName, "FracK_Num", w - pad * 2), "FracK_Num", x + pad, y + AU(18), Color(232, 226, 214, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
 		-- rows of rounds
-		local colTop = y + pad + headH
-		local rx = x + pad + AU(8) - fracKick * AU(5)
+		local colTop = y + AU(20) + headH
+		local rx = x + pad + AU(6) - fracKick * AU(5)
 		local left = reloading and math.max(self.reload - now, 0) or 0
 		local frac = reloading and (1 - math.Clamp(left / reloadDur, 0, 1)) or 0
+		-- the lamp is on the one in the chamber
+		if shown > 0 then K.Glow(rx + iconS * 0.33, colTop + rowH / 2, iconS * 0.75, rowH * 1.5, 255, 236, 200, (34 + 60 * fracKick) * a) end
 		render.PushFilterMin(TEXFILTER.ANISOTROPIC)
 		render.PushFilterMag(TEXFILTER.ANISOTROPIC)
 		for i = 1, slots do
@@ -1240,45 +1224,20 @@ if CLIENT then
 		render.PopFilterMag()
 		render.PopFilterMin()
 		draw.NoTexture()
-		if shown > 0 then
-			-- chamber marker left of the top round
-			surface.SetDrawColor(235, 235, 235, 220 * a)
-			surface.DrawRect(rx - AU(8), colTop + rowH * 0.2, AU(2), rowH * 0.6)
-		end
 
-		-- reload bar: right of the rows, fills upward
-		local barW = AU(4)
-		local barX = x + w - pad - barW
-		surface.SetDrawColor(255, 255, 255, 16 * a)
-		surface.DrawRect(barX, colTop, barW, colH)
+		-- the foot: how it's going, and what is left in your pockets
+		local by = colTop + colH + AU(10)
 		if reloading then
-			local fh = math.floor(colH * frac)
-			surface.SetDrawColor(amber)
-			surface.DrawRect(barX, colTop + colH - fh, barW, fh)
-			surface.SetDrawColor(255, 240, 200, 255 * a)
-			surface.DrawRect(barX - 1, colTop + colH - fh, barW + 2, AU(2))
-		elseif insert and clipsize > 0 then
-			local fh = math.floor(colH * math.Clamp(clip / slots, 0, 1))
-			surface.SetDrawColor(235, 235, 235, 110 * a)
-			surface.DrawRect(barX, colTop + colH - fh, barW, fh)
+			K.Painted(insert and "Loading" or "Reloading", "FracK_Num", x + pad, by + AU(18), 0, frac, a, 190)
+		else
+			local word = clip > 0 and FillText(clip, clipsize, self.OpenBolt) or "Empty"
+			local wa = clip > 0 and fracLong or 1
+			local c = clip > 0 and Color(206, 200, 189, 255 * a * wa) or Color(196, 52, 42, 255 * a)
+			draw.SimpleText(word, "FracK_Num", x + pad, by + AU(18), c, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		end
-
-		-- footer: spare rounds / mags and the status line
-		local by = colTop + colH + AU(14)
-		surface.SetDrawColor(255, 255, 255, 22 * a)
-		surface.DrawRect(x + pad, by - AU(6), w - pad * 2, 1)
-		if magCount > 0 then
-			Txt("+" .. magCount, "FracAmmo_Big", x + w - pad, by + AU(14), Color(235, 235, 235, 235 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			Txt(insert and "LOOSE" or (magCount == 1 and "MAG" or "MAGS"), "FracAmmo_Small", x + w - pad, by + AU(32), Color(120, 120, 120, 230 * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-		end
-		if reloading then
-			Txt(insert and "LOADING" or "RELOADING", "FracAmmo_Small", x + pad, by + AU(4), amber, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-			Txt(string.format("%.1fs", left), "FracAmmo_Small", x + pad, by + AU(22), Color(225, 225, 225, 230 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		elseif fracLong > 0.02 then
-			Txt(FillText(clip, clipsize, self.OpenBolt), "FracAmmo_Status", x + pad, by + AU(6), Color(225, 225, 225, 230 * a * fracLong), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		end
+		local spare = magCount > 0 and (insert and (magCount .. " loose") or (magCount .. (magCount == 1 and " magazine" or " magazines"))) or "None spare"
+		draw.SimpleText(spare, "FracK_Small", x + pad, by + AU(37), Color(150, 144, 134, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	end
-
 	SWEP.AmmoDrawMetod = "Default"
 
 	function SWEP:DrawHUD()
@@ -2047,12 +2006,33 @@ function SWEP:GetAdditionalValues()
 	
 	local val = math.Clamp((self.deploy and ((self.deploy - CurTime()) * 10) --[[or self.holster and (((self.CooldownDeploy / self.Ergonomics) - (self.holster - CurTime())) * 10)]] or 0) / (self.CooldownDeploy / self.Ergonomics),0,10)
 
-	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - val * 1.5
-	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - val * 2 * (self:IsPistolHoldType() and 0.5 or 0.75)
-	
-	self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + val / 10 * 40
-	self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + val / 10 * -90
-	self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + val / 10 * -90
+	if CLIENT and val > 0 and self:FromBack() then
+		-- off the back: over the right shoulder, muzzle up, and down in front of you
+		local k = val / 10
+		local over = math.sin(math.Clamp(k * 1.25, 0, 1) * math.pi)
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - 17 * k
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - 6 * k
+		self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] + 9 * k + 3 * over
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] - 78 * k
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + 24 * k
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + 30 * k
+	elseif CLIENT and val > 0 and self:FromHands() then
+		-- just picked up: from the chest, muzzle low, up to where it is held
+		local k = math.ease.InOutSine(val / 10)
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - 3 * k
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] + 1.5 * k
+		self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - 4 * k
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + 14 * k
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + 22 * k
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] - 16 * k
+	else
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - val * 1.5
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - val * 2 * (self:IsPistolHoldType() and 0.5 or 0.75)
+
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + val / 10 * 40
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + val / 10 * -90
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + val / 10 * -90
+	end
 
 	local animpos = self:GetNWFloat("addAttachment")
 	animpos = 1 - math.Clamp((animpos + 1 - CurTime()) / 1,0,1)

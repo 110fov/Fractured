@@ -118,7 +118,9 @@ function HGAddView(ply, origin, angles, velLen)
 		camera_position_addition[2] = 0
 		camera_position_addition[3] = (math.sin(breathing_amount + math.pi)) * 0.5
 
-		local anga2 = ply:GetBoneMatrix(ply:LookupBone("ValveBiped.Bip01_Spine")):GetAngles()---(-angles)
+		local spine = ply:LookupBone("ValveBiped.Bip01_Spine")
+		local spinem = spine and ply:GetBoneMatrix(spine)
+		local anga2 = spinem and spinem:GetAngles() or Angle(-90, ply:EyeAngles().y, 0)
 		anga2:RotateAroundAxis(anga2:Right(), 90)
 		--anga2[1] = 0
 		camera_position_addition:Rotate(anga2)
@@ -573,7 +575,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		anglegopro[1] = anglegopro[1] + math.cos(CurTime() * 1) * math.sin(CurTime() * 1.25) * 3
 		
 		hg.bone.Set(ply, "head", vector_origin, anglegopro, "gopro")
-		return GoProCam(ply, origin, angles, fov, znear, zfa)
+		return GoProCam(ply, origin, angles, fov, znear, zfar)
 	end
 
 	if result == view then

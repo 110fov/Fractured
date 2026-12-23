@@ -140,15 +140,7 @@ if CLIENT then
 			-- A helmet/face mask must not render on a beheaded body.
 			if placement == "head" or placement == "face"
 				or armorData["bone"] == "ValveBiped.Bip01_Head1" then
-				local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
-					or ent:GetNWBool("HG_NoHead", false)
-					or ent:GetNWBool("HG_Amputated_head", false)))
-					or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
-						or ply:GetNWBool("HG_NoHead", false)
-						or ply:GetNWBool("HG_Amputated_head", false)))
-					or (ent.organism and ent.organism.headamputated)
-					or (ply.organism and ply.organism.headamputated)
-				if headGone then continue end
+				if hg.HeadGone(ent, ply) then continue end
 			end
 
 			ply.modelArmor = ply.modelArmor or {}
@@ -423,6 +415,10 @@ if CLIENT then
 			tbl["hg_sling"] = inventory["Weapons"]["hg_sling"]
 		end
 
+		for _, item in ipairs({"hg_melee_belt", "hg_meleeholster"}) do
+			if inventory["Weapons"][item] then tbl[item] = true end
+		end
+
 		if inventory["Weapons"]["hg_brassknuckles"] then
 			tbl["hg_brassknuckles"] = inventory["Weapons"]["hg_brassknuckles"]
 		end
@@ -490,6 +486,10 @@ if CLIENT then
 			tblcpy["hg_sling"] = inventory["Weapons"]["hg_sling"]
 		end
 
+		for _, item in ipairs({"hg_melee_belt", "hg_meleeholster"}) do
+			if inventory["Weapons"][item] then tblcpy[item] = true end
+		end
+
 		if inventory["Weapons"]["hg_brassknuckles"] then
 			tblcpy["hg_brassknuckles"] = inventory["Weapons"]["hg_brassknuckles"]
 		end
@@ -505,108 +505,131 @@ if CLIENT then
 		end
 	end)
 
-	local mat = Material("homigrad/vgui/gradient_left.png")
+	-- what you are wearing, on a sheet of paper: point at something, click to drop it
+	local SLOTS = { torso = "Body", head = "Head", face = "Face", ears = "Ears", back = "Back", legs = "Legs" }
+	local EQ_VIS = 6
 
 	CreateMenu = function()
 		if IsValid(hg.armorMenuPanel) then
 			hg.armorMenuPanel:Remove()
 			hg.armorMenuPanel = nil
 		end
-	
-		local tblcpy = refreshtbl()
+		local K = hg.Kit
+		local U = K.U
 
-		local frame = vgui.Create( "ZFrame" )
+		local frame = vgui.Create("EditablePanel")
 		hg.armorMenuPanel = frame
-		frame:SetTitle("")
-		frame:SetSize( ScrW() / 3, ScrH() / 2 )
-		frame:SetPos( ScrW() * 0.5 - frame:GetWide() * 0.5,ScrH() + 500 )
+		frame:SetSize(ScrW(), ScrH())
 		frame:MakePopup()
 		frame:SetKeyboardInputEnabled(false)
-
-		frame:SetAlpha(0)
-	
-		frame:MoveTo(frame:GetX(), ScrH() / 2 - frame:GetTall() / 2, 0.5, 0, 0.3, function() end)
-		frame:AlphaTo( 255, 0.2, 0.1, nil )
-
-		function frame:First()
-		end
-
-		local lbl = vgui.Create("DLabel", frame)
-		lbl:SetText( "" )
-		lbl:SetFont("ZCity_Tiny")
-		lbl:SetSize(0, ScreenScaleH(15))
-		lbl:Dock(BOTTOM)
-		lbl:DockMargin(10,0,0,10)
-
-		lbl.Paint = function(self, w, h)
-			draw.SimpleText("LMB - Drop equipment", "ZCity_Tiny", w * 0.5, h * 0.5, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		end
-
-		local scroll = vgui.Create("DScrollPanel",frame)
-		scroll:Dock(FILL)
-		frame.scroll = scroll
-	
-		local sbar = scroll:GetVBar()
-		sbar:SetHideButtons(true)
-
-		function sbar:Paint(w, h)
-			draw.RoundedBox(0, 0, 0, w, h, Color(0, 0, 0, 100))
-		end
-
-		function sbar.btnGrip:Paint(w, h)
-			self.lerpcolor = Lerp(FrameTime() * 10, self.lerpcolor or 0.2,(self:IsHovered() and 1 or 0.2))
-			draw.RoundedBox(0, 0, 0, w, h, Color(100 * self.lerpcolor, 10, 10))
-		end
+		frame.born, frame.scroll = RealTime(), 0
 
 		function frame:RefreshTbl()
-			tblcpy = refreshtbl()
-
-			if IsValid(scroll) then
-				scroll:Remove()
+			local where = {}
+			for placement, name in pairs(lply:GetNetVar("Armor", {})) do
+				if name then where[name] = SLOTS[placement] or string.NiceName(placement) end
 			end
+			local list = {}
+			for k, v in pairs(refreshtbl()) do
+				if not hg.armorNames[v] and isnumber(k) then continue end
+				local key = tostring(k)
+				local prefix = string.find(key, "_", 1, true)
+				if prefix then key = string.sub(key, prefix + 1) end
+				list[#list + 1] = {
+					drop = isnumber(k) and v or key,
+					name = hg.armorNames[v] or string.NiceName(key),
+					where = where[v] or "Carried",
+					icon = hg.armorIcons[v] and Material(hg.armorIcons[v], "smooth mips") or nil,
+				}
+			end
+			table.SortByMember(list, "name", true)
+			self.list = list
+			self.scroll = math.Clamp(self.scroll, 0, math.max(0, #list - EQ_VIS))
+		end
+		frame:RefreshTbl()
 
-			scroll = vgui.Create("DScrollPanel", frame)
-			scroll:Dock(FILL)
-			frame.scroll = scroll
-			
-			for k, v in pairs(tblcpy) do
-				if !hg.armorNames[v] and isnumber(k) then continue end
-				//if hg.armor[v][k].nodrop then continue end
-				local but = vgui.Create("DButton")
-				local prefix = string.find(k, "_")
-				if prefix then
-					k = string.sub(k, prefix + 1)
-				end
-
-				but:SetText( hg.armorNames[v] or string.NiceName(k) )
-				but:SetFont("ZCity_Tiny")
-				but:Dock( TOP )
-				but:DockMargin( 0, 0, 0, 5 )
-				but:SetSize(0, ScreenScaleH(20))
-
-				but.Paint = function(self, w, h)
-					surface.SetMaterial(mat)
-					surface.SetDrawColor(100, 0, 0, 255)
-					surface.DrawTexturedRect(0, 0, w, h)
-				end
-	
-				local img = vgui.Create("DImage", but)
-				img:SetSize(ScreenScaleH(20), ScreenScaleH(20))
-				img:Dock(LEFT)
-				img:DockMargin( 5, 0, 0, 0 )
-				if hg.armorIcons[v] then img:SetImage( hg.armorIcons[v] ) end
-	
-				but.DoClick = function()
-					dropArmor(isnumber(k) and v or k)
-				end
-	
-				scroll:AddItem(but)
+		function frame:Sheet()
+			local w = U(640)
+			local rows = math.Clamp(#self.list, 1, EQ_VIS)
+			local h = U(150) + rows * U(84) + U(66)
+			return math.floor((self:GetWide() - w) / 2), math.floor((self:GetTall() - h) / 2), w, h, rows
+		end
+		function frame:Close()
+			if not self.closing then self.closing = RealTime() end
+			self:SetMouseInputEnabled(false)
+		end
+		function frame:Think()
+			if self.closing then
+				if RealTime() - self.closing > 0.2 then self:Remove() end
+			elseif not lply:Alive() or gui.IsGameUIVisible() or (lply.organism and lply.organism.otrub) then
+				self:Close()
 			end
 		end
+		function frame:OnMouseWheeled(d)
+			self.scroll = math.Clamp(self.scroll - d, 0, math.max(0, #self.list - EQ_VIS))
+		end
+		function frame:OnMousePressed(code)
+			if code == MOUSE_RIGHT then self:Close() return end
+			if code ~= MOUSE_LEFT then return end
+			if self.over then
+				surface.PlaySound("shitty/tap_release.wav")
+				dropArmor(self.over.drop)
+				return
+			end
+			local x, y, w, h = self:Sheet()
+			local mx, my = self:CursorPos()
+			if mx < x or mx > x + w or my < y or my > y + h then self:Close() end
+		end
 
-		frame:RefreshTbl()
+		function frame:Paint(sw, sh)
+			local e = K.Out((RealTime() - self.born) / 0.3)
+			if self.closing then e = e * (1 - K.Out((RealTime() - self.closing) / 0.2)) end
+			surface.SetDrawColor(0, 0, 0, 150 * e)
+			surface.DrawRect(0, 0, sw, sh)
+			local x, y, w, h, rows = self:Sheet()
+			y = y + math.floor((1 - e) * U(40))
+			K.Glow(sw / 2, y + h / 2, w * 0.8, h * 0.8, 255, 236, 200, 26 * e)
+			K.Paper(x, y, w, h, 220, 213, 197, 255 * e, 9, 2.4)
+			local a = 255 * e
+			local soft = Color(98, 89, 79, a)
+			draw.SimpleText(K.Say("equipment", "Equipment", 0.1, 0.5), "FracK_Title", x + U(36), y + U(24), Color(26, 23, 21, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText("What you have on you", "FracK_Text", x + U(38), y + U(106), soft, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+			local mx, my = self:CursorPos()
+			local was = self.over
+			self.over = nil
+			local ry, rh = y + U(144), U(76)
+			if #self.list == 0 then
+				draw.SimpleText("Nothing you could take off.", "FracK_Text", x + w / 2, ry + rh / 2, soft, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			end
+			for i = 1, rows do
+				local r = self.list[i + self.scroll]
+				if not r then break end
+				local rx, rw = x + U(26), w - U(52)
+				local hov = not self.closing and mx >= rx and mx <= rx + rw and my >= ry and my <= ry + rh
+				if hov then self.over = r end
+				r.k = K.To(r.k or 0, hov and 1 or 0, 14)
+				local ra = a * K.Out((RealTime() - self.born - 0.08 - i * 0.04) / 0.3)
+				K.Stroke(rx + U(88), ry, rw - U(170), rh, K.Out(r.k), 30, 27, 25, ra)
+				local v = Lerp(r.k, 26, 238)
+				if r.icon and not r.icon:IsError() then
+					-- the pictures are pale: a smudge under them
+					K.Glow(rx + U(48), ry + rh / 2, U(58), U(42), 24, 21, 19, 170 * ra / 255)
+					surface.SetMaterial(r.icon)
+					surface.SetDrawColor(255, 255, 255, ra)
+					surface.DrawTexturedRect(rx + U(16), ry + U(6), U(64), U(64))
+				end
+				draw.SimpleText(K.Fit(r.name, "FracK_Num", rw - U(280)), "FracK_Num", rx + U(104) + U(8) * r.k, ry + rh / 2, Color(v, v * 0.98, v * 0.94, ra), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+				draw.SimpleText(r.k > 0.5 and "Drop it" or r.where, "FracK_Text", rx + rw - U(24), ry + rh / 2, Color(Lerp(r.k, 98, 150), Lerp(r.k, 89, 28), Lerp(r.k, 79, 24), ra), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+				ry = ry + U(84)
+			end
+			if self.over and self.over ~= was then surface.PlaySound("ui/buttonrollover.wav") end
+			self:SetCursor(self.over and "hand" or "arrow")
+			local foot = "Click to drop, right click to close"
+			if #self.list > EQ_VIS then foot = (self.scroll + 1) .. " to " .. math.min(self.scroll + EQ_VIS, #self.list) .. " of " .. #self.list .. ".  " .. foot end
+			draw.SimpleText(foot, "FracK_Small", x + U(38), y + h - U(26), soft, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+		end
 	end
-
 	concommand.Add("hg_get_equipment", function(ply, cmd, args)
 		if ply == LocalPlayer() then
 			CreateMenu()

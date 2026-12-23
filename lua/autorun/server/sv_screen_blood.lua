@@ -64,14 +64,16 @@ end
 
 hook.Add("HomigradDamage", "HG_ScreenBlood_HeadHit", function(victim, dmgInfo, hitgroup)
 	if hitgroup ~= HITGROUP_HEAD or not dmgInfo then return end
-	local dmg = dmgInfo:GetDamage() or 0
+	-- the skull soaks up nearly all the damage left in dmgInfo: ask for what the
+	-- hit came in with
+	local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage() or 0
 	if dmg < HEAD_HIT_MIN_DAMAGE then return end
 	local ply = OwnerOf(victim)
 	if not ply then return end
 	Splash(ply, math.Clamp(0.45 + (dmg - HEAD_HIT_MIN_DAMAGE) / 60, 0.45, 1))
 end)
 
-hook.Add("EntityTakeDamage", "HG_ScreenBlood_PointBlank", function(target, dmgInfo)
+local function PointBlank(target, dmgInfo)
 	if not IsValid(target) or not dmgInfo:IsBulletDamage() then return end
 	if not (target:IsPlayer() or target:IsNPC() or target:IsNextBot() or target:IsRagdoll()) then return end
 
@@ -94,5 +96,13 @@ hook.Add("EntityTakeDamage", "HG_ScreenBlood_PointBlank", function(target, dmgIn
 			end
 		end
 	end
+end
+
+-- The organism's own damage hook can end the EntityTakeDamage chain before it
+-- gets here, so people are also caught through HomigradDamage. The cooldown in
+-- Splash keeps one shot from counting twice.
+hook.Add("EntityTakeDamage", "HG_ScreenBlood_PointBlank", PointBlank)
+hook.Add("HomigradDamage", "HG_ScreenBlood_PointBlank", function(victim, dmgInfo, hitgroup, ent)
+	if dmgInfo then PointBlank(IsValid(ent) and ent or victim, dmgInfo) end
 end)
 timer.Simple(1, DisableLegacyScreenBlood)

@@ -189,21 +189,18 @@ function MODE.DisarmOther(ply, other_ply, aim_ent)
 		timer.Simple(0,function()
 			local rag = hg.GetCurrentCharacter(other_ply)
 			if IsValid(rag) and rag ~= other_ply then
-				-- Carry the victim by their weapon arm, upright: carrying by the
-				-- head with the old -90 pitch rotation flipped them upside down,
-				-- which looked like being grabbed by the legs.
-				local bon = rag:LookupBone("ValveBiped.Bip01_R_Forearm")
-					or rag:LookupBone("ValveBiped.Bip01_R_Hand")
-					or rag:LookupBone("ValveBiped.Bip01_Head1")
-				if not bon then return end
-
-				local physnum = rag:TranslateBoneToPhysBone(bon)
-				if not physnum or physnum < 0 then return end
-
+				-- Hold the victim by the part you are aiming at, upright
+				-- (the chest when the aim is off the body).
+				local physnum, grabPos
+				if hg.ResolveGrabBone then physnum, grabPos = hg.ResolveGrabBone(ply, rag, rag:GetPos()) end
+				if not physnum or physnum < 0 or not IsValid(rag:GetPhysicsObjectNum(physnum)) then return end
+				local bon = rag:TranslatePhysBoneToBone(physnum)
+				if not bon or bon < 0 then return end
 				local phys = rag:GetPhysicsObjectNum(physnum)
 				local dist = 25
 
-				hg.SetCarryEnt2(ply, rag, bon, phys:GetMass(), Vector(-2,0,0), ply:GetAimVector() * dist + ply:EyeAngles():Up() * 5 + ply:GetShootPos(), ply:EyeAngles())
+				local carryPos = grabPos and WorldToLocal(grabPos, angle_zero, phys:GetPos(), phys:GetAngles()) or Vector(-2, 0, 0)
+				hg.SetCarryEnt2(ply, rag, bon, phys:GetMass(), carryPos, ply:GetAimVector() * dist + ply:EyeAngles():Up() * 5 + ply:GetShootPos(), ply:EyeAngles())
 			end
 		end)
 	end

@@ -87,6 +87,8 @@ local validBone = {
 	["ValveBiped.Bip01_R_Foot"] = true
 }
 
+local SetupHeadGibPhysics
+
 function SpawnGore(ent, pos, headpos)
 	local owner = ent
 
@@ -262,7 +264,7 @@ timer.Create("hg_headgib_stuck", 0.25, 0, function()
 	end
 end)
 
-local function SetupHeadGibPhysics(gib, owner)
+SetupHeadGibPhysics = function(gib, owner)
 	if not IsValid(gib) then return end
 
 	gib:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
@@ -451,8 +453,12 @@ function Gib_Input(rag, bone, force, quiet)
 		rag:SetNWBool("HG_HeadAmputated", true)
 		rag:SetNWBool("HG_NoHead", true)
 		rag:SetNWBool("HG_Amputated_head", true)
-		local owner = (hg.RagdollOwner and hg.RagdollOwner(rag)) or rag.ply
-		if IsValid(owner) and owner:IsPlayer() then
+		-- only the player this body belongs to right now. An old corpse still knows
+		-- its player: shooting its head off marked the respawned player as headless,
+		-- and their next body lay there without a head.
+		local owner = rag.ply
+		if IsValid(owner) and owner:IsPlayer()
+			and (owner.FakeRagdoll == rag or (not owner:Alive() and owner:GetNWEntity("RagdollDeath") == rag)) then
 			owner:SetNWBool("HG_HeadAmputated", true)
 			owner:SetNWBool("HG_NoHead", true)
 			owner:SetNWBool("HG_Amputated_head", true)

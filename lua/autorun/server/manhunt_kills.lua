@@ -51,7 +51,7 @@ local BLUNT = {
 MH.Sounds = {
 	Cleaver = { impacts = { FLESH[1], FLESH[2], FLESH[3], FLESH[4], "physics/flesh/flesh_bloody_break.wav" } },
 	Knife = { impacts = { FLESH[1], FLESH[2], FLESH[3], FLESH[4] } },
-	IceAxe = { impacts = { "weapons/iceaxe/iceaxe_impact1.wav", FLESH[2], "physics/flesh/flesh_bloody_break.wav" } },
+	IceAxe = { impacts = { "weapons/crowbar/crowbar_impact1.wav", FLESH[2], "physics/flesh/flesh_bloody_break.wav" } },
 	Bat = { impacts = { BLUNT[1], BLUNT[2], BLUNT[3], BLUNT[4], "physics/flesh/flesh_bloody_break.wav" } },
 	Hammer = { impacts = { BLUNT[2], BLUNT[3], "physics/flesh/flesh_bloody_break.wav" } },
 	Crowbar = { impacts = { "weapons/crowbar/crowbar_impact1.wav", "weapons/crowbar/crowbar_impact2.wav", BLUNT[1] } },
@@ -487,6 +487,7 @@ local function down(ply, pos, ang, dur)
 	ply:SetEyeAngles(ang)
 	ply.illbeback = ply.illbeback or 0
 
+	ply.hg_no_fake_until = nil
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
 	ply.MH_HoldUntil = CurTime() + dur
 	ply:SetNWFloat("MH_Kill", CurTime() + dur)

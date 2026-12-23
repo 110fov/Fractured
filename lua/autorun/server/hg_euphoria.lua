@@ -444,12 +444,11 @@ hook.Add("Tick", "hg_euphoria_fade", function()
 end)
 
 -- The animation owns the body: no fake control and no getup while it runs.
--- A stumble's upper-body pose (hg_stumble.lua sets rag.hgStumblePose to its
--- sequence) is not a posture: it must not take fake control or block getting
--- up, or every stumble froze the player for its whole length
+-- A stumble's hunched upper body (hg_stumble.lua) is no posture: the player
+-- keeps control of the arms.
 local function Blocks(rag)
-	local d = E.Active[rag]
-	return d ~= nil and not (rag.hgStumblePose and d.seq == rag.hgStumblePose)
+	local drive = E.Active[rag]
+	return drive ~= nil and not (rag.hgStumblePose and drive.seq == rag.hgStumblePose)
 end
 
 hook.Add("CanControlFake", "hg_euphoria", function(ply, rag)
@@ -483,45 +482,17 @@ end)
 -- Optional joint stiffener (the Euphoria-style part)
 -- ---------------------------------------------------------------------------
 
+-- Stiffening is muscle tension (homigrad/fake/sv_body_motor.lua): the joints
+-- hold the pose the body has, but they give way and sag like flesh does. It used
+-- to tie every bone to the hips, and people froze like planks.
 local function Unstiffen(rag, smooth)
 	if not rag then return end
 
 	E.Stiffened[rag] = nil
 	if not IsValid(rag) then return end
 
-	-- Cancel a release that is already in progress.
-	rag.hgStiffReleaseToken = nil
-
-	local stiff = rag.hgEuphoriaStiff
 	rag.hgEuphoriaStiff = nil
-
-	local constraints = (stiff and stiff.constraints) or rag.hgStiffReleasing
-	rag.hgStiffReleasing = nil
-	if not constraints or #constraints == 0 then return end
-
-	smooth = smooth or 1.8
-	if smooth <= 0 then
-		for _, c in ipairs(constraints) do
-			if IsValid(c) then c:Remove() end
-		end
-		return
-	end
-
-	local token = {}
-	rag.hgStiffReleaseToken = token
-	rag.hgStiffReleasing = constraints
-
-	local step = smooth / #constraints
-	for i, c in ipairs(constraints) do
-		timer.Simple(step * (i - 1), function()
-			if not IsValid(rag) or rag.hgStiffReleaseToken ~= token then return end
-			if IsValid(c) then c:Remove() end
-			if i == #constraints then
-				rag.hgStiffReleaseToken = nil
-				rag.hgStiffReleasing = nil
-			end
-		end)
-	end
+	if hg.Motor then hg.Motor.Release(rag, smooth or 1.8) end
 end
 
 E.Unstiffen = Unstiffen
@@ -571,67 +542,25 @@ end, "hg_euphoria_stiffen_toggle")
 local function ApplyStiffen(rag, seconds, bones, soft)
 	if (rag.hgStiffenSuppressedUntil or 0) > CurTime() then return end
 	local owner = rag.ply
-	local org = IsValid(owner) and owner.organism or rag.organism
+	-- a corpse has its own organism, its player may already have a fresh one
+	local living = IsValid(owner) and owner:Alive() and owner.FakeRagdoll == rag
+	local org = living and owner.organism or rag.organism
 	if NeckCutOwns(org) then return end
+	if org and living and org.seizureActive then return end
+	-- the organism is moving this body; sv_tonic.lua asks for the lock once the
+	-- pose is reached, and an old pose that has eased out is free to lock
+	if org and org.brainfuckv2Posture and not rag.hgDecerebrateRigidity
+		and not (rag.hgTonic and rag.hgTonic.phase == "hold")
+		and (not rag.brainfuckv2PoseStart or CurTime() - rag.brainfuckv2PoseStart < 8) then return end
 	if rag.noHead or (rag.GetNWBool and rag:GetNWBool("HG_NoHead")) then return end
 	Unstiffen(rag, 0)
 
-	-- fractured: the stiffened body is rigid, so the stumble controller must
-	-- let go first. Both driving the same bones (the controller adding angular
-	-- velocity, the locks holding the pose) pumped energy into the body and
-	-- flew it around like a deflating balloon (battering ram to the head).
-	if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, true) end
 
-	local count = rag:GetPhysicsObjectCount()
-	if count <= 1 then return end
-
-	local rootBone = rag:TranslatePhysBoneToBone(0)
-	if not rootBone or rootBone == -1 then return end
-
-	-- anchors come from the physics objects themselves: GetBonePosition on a
-	-- ragdoll made this same tick can still hold the spawn pose, and a lock
-	-- built from it starts out violently stretched
-	local rootPhys = rag:GetPhysicsObjectNum(0)
-	if not IsValid(rootPhys) then return end
-
-	local constraints = {}
-
-	for i = 1, count - 1 do
-		local phys = rag:GetPhysicsObjectNum(i)
-		if IsValid(phys) then
-			local bone = rag:TranslatePhysBoneToBone(i)
-			local name = bone and bone ~= -1 and rag:GetBoneName(bone) or nil
-			local bonePos = phys:GetPos()
-
-			-- Full-body stiffening keeps feet locked so the legs stay stable, but
-			-- leaves hands and toes free so the body is not a perfect statue.
-			-- The soft stage also frees the elbows a little.
-			local distal = name and (string.find(name, "Hand", 1, true)
-				or string.find(name, "Toe", 1, true))
-			local softDistal = soft and name and string.find(name, "Forearm", 1, true)
-			local skipDistal = (distal or softDistal) and not bones
-
-			if bonePos and not skipDistal and (not bones or (name and bones[name])) then
-				-- Anchor each bone at its current offset from the pelvis so the
-				-- pose is preserved instead of collapsing onto the root. Mass and
-				-- damping are left alone so the body keeps its normal weight.
-				local localPos = rootPhys:WorldToLocal(bonePos)
-				local ok, c = pcall(constraint.AdvBallsocket, rag, rag, 0, i,
-					localPos, nil, 0, 0,
-					-180, -180, -180, 180, 180, 180,
-					0, 0, 0, 0, 1)
-
-				if ok and IsValid(c) then constraints[#constraints + 1] = c end
-			end
-		end
-	end
-
+	if not hg.Motor then return end
 	local token = {}
-	rag.hgEuphoriaStiff = {
-		constraints = constraints,
-		token = token,
-	}
+	rag.hgEuphoriaStiff = { token = token }
 	E.Stiffened[rag] = true
+	hg.Motor.Hold(rag, { bones = bones, tone = soft and 0.38 or living and 0.62 or 0.8, corpse = not living })
 
 	if seconds and seconds > 0 then
 		timer.Simple(seconds, function()

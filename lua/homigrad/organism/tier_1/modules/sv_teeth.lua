@@ -198,7 +198,7 @@ if SERVER then
             local ent = ents.Create("prop_physics")
             if not IsValid(ent) then return nil end
             ent:SetModel(TOOTH_MODEL)
-            ent.HGIsTooth = true -- blocks pickup / use (sv_bone hooks)
+            ent.HGIsTooth = true -- blocks pickup / use (hooks at the end of this file)
             ent:SetPos(pos)
             ent:SetAngles(ang)
             ent:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
@@ -244,11 +244,20 @@ if SERVER then
         local pos, face = hg.organism.MouthPos(body)
         if not pos then return n end
 
-        local dir = isvector(opts.dir) and opts.dir or face or vector_up
-        local speed = opts.speed or 90
+        -- out of the mouth, forwards. Only a mouth pressed to the floor sends them
+        -- the way of the blow instead.
+        local hitDir = isvector(opts.dir) and opts.dir or nil
+        local dir = face or hitDir or vector_up
+        if face and hitDir and face.z < -0.6 then dir = hitDir end
+        local speed = (opts.speed or 90) * 1.7
+        local carry = (owner.GetVelocity and owner or body):GetVelocity() * 0.6
         for _ = 1, n do
-            local v = (dir * math.Rand(0.6, 1.2) + VectorRand() * 0.55 + Vector(0, 0, 0.35)) * speed
-            SpawnTooth(pos + VectorRand() * 1.5, AngleRand(), v)
+            local v = (dir * math.Rand(0.7, 1.35) + VectorRand() * 0.2 + Vector(0, 0, 0.22)) * speed + carry
+            SpawnTooth(pos + dir * 2.5 + VectorRand() * 0.8, AngleRand(), v)
+        end
+        -- blood round the mouth until they respawn (cl_teeth_bloodcloud.lua)
+        if IsValid(owner) then
+            owner:SetNWInt("hg_mouthblood", math.min(owner:GetNWInt("hg_mouthblood", 0) + n, 32))
         end
         body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 75, n > 2 and 170 or 200, 1, CHAN_AUTO)
 
@@ -262,6 +271,10 @@ if SERVER then
         org.painadd = (org.painadd or 0) + 3 * n
         return n
     end
+
+    hook.Add("Player Spawn", "hg_mouthblood", function(ply)
+        if IsValid(ply) and ply:GetNWInt("hg_mouthblood", 0) ~= 0 then ply:SetNWInt("hg_mouthblood", 0) end
+    end)
 
     -- direction the hit pushes the teeth, nil = straight out of the face
     local function ThrowDir(dmgInfo)
@@ -321,3 +334,13 @@ if SERVER then
         ply:ChatPrint("teeth_test: knocked out " .. n .. ", " .. (ply.organism.teeth_broken or 0) .. " gone in total")
     end)
 end
+
+
+-- teeth can't be picked up or used
+hook.Add("AllowPlayerPickup", "HG_NoPickup_Teeth", function(ply, ent)
+	if IsValid(ent) and ent.HGIsTooth then return false end
+end)
+
+hook.Add("PlayerUse", "HG_NoUse_Teeth", function(ply, ent)
+	if IsValid(ent) and ent.HGIsTooth then return false end
+end)

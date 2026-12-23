@@ -216,6 +216,9 @@ function SWEP:InUse()
 		return false
 	end
 
+	-- on the floor: LMB swings without having to hold E (Ctrl + LMB / RMB are kicks)
+	if ent ~= ply and (self:GetInAttack() or (self:KeyDown(IN_ATTACK) and not self:KeyDown(IN_DUCK))) then return true end
+
 	return ( ((not ply.InVehicle || !ply:InVehicle()) and !hg.RagdollCombatInUse(ply)) && self:KeyDown(IN_USE)) || ((ply.InVehicle && ply:InVehicle() or hg.RagdollCombatInUse(ply) or ent == ply) && not self:KeyDown(IN_USE)) || (IsValid(ply.OldRagdoll))
 end
 
@@ -559,6 +562,7 @@ end
                 local timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
                 timing = self.reverseanim and (1 - timing) or timing
 				timing = self.CustomTiming and self:CustomTiming() or timing
+                if hg.MeleeHit then timing = hg.MeleeHit.BackCycle(self) or hg.MeleeHit.Warp(self, timing) end
                 timing = ApplyPullTiming(timing)
                 
                 WorldModel:SetCycle(timing)
@@ -581,6 +585,10 @@ end
             end
             
             local pos, ang = self:ModelAnim(WorldModel)
+            if pos and ang then pos, ang = self:HitStopPose(pos, ang) end
+            if pos and ang and self.hgBlockAt and hg.MeleeCombat and hg.MeleeCombat.BlockPose then
+                pos, ang = hg.MeleeCombat.BlockPose(self, pos, ang)
+            end
 
 			WorldModel:SetRenderOrigin(pos)
 			WorldModel:SetRenderAngles(ang)
@@ -600,15 +608,30 @@ end
 		end
 
         WorldModel:SetupBones()
+
+        -- where the hands hold it. The hands are placed from this (SetHandPos): while
+        -- it hangs on the hand itself they would be chasing each other
+        if inuse and not pulling and IsValid(owner) and (self.hgLook or self.hgWantMeasure) then
+            local hold = {}
+            for i = 0, WorldModel:GetBoneCount() - 1 do hold[i] = WorldModel:GetBoneMatrix(i) end
+            self.hgHold = hold
+        else
+            self.hgHold = nil
+        end
         
         -- While pulling, always follow the animated right hand. Holding E keeps
         -- InUse true for the whole minigame, which used to freeze the weapon at
         -- the idle hold position instead of the attack follow-through.
-        if IsValid(owner) and (!inuse or pulling) then
+        -- (looked over, it hangs on the hand too: cl_melee_inspect.lua)
+        if IsValid(owner) and (!inuse or pulling or self.hgLook or self.hgWantMeasure) then
             local bon = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             if not bon then return end
             local mat = ent:GetBoneMatrix(bon)
             if not mat then return end
+
+            -- looked at for the first time: measured in the hand it is really drawn in
+            if self.hgWantMeasure then self.hgDrawnHand = Matrix(mat) end
+            if self.hgLook and hg.MeleeInspect then mat = hg.MeleeInspect.Drawn(self, mat) end
 
             local pos, ang = mat:GetTranslation(), mat:GetAngles()
             //local oldpos, oldang = WorldModel:GetPos(), WorldModel:GetAngles()
@@ -679,6 +702,8 @@ end
             self.worldModel2:DrawModel()
         end
 		
+		if self.hgWantMeasure and self.hgDrawnHand and hg.MeleeInspect then hg.MeleeInspect.Measure(self) end
+
 		if(self.DrawPostWorldModel)then
 			self:DrawPostWorldModel()
 		end
@@ -772,6 +797,12 @@ function SWEP:ModelAnim(model, pos, ang)
         addAngLerp:Set(self.SuicideAng)
     end
 
+    -- a blade at the throat turns the hand right round; without this the forearm stays behind and the
+    -- wrist is wrung to a thread
+    if (self.CanSuicide and owner.suiciding or self.cutthroat and self.cutthroat + 1 > CurTime()) and hg.FracHands and hg.FracHands.Untwist then
+        hg.FracHands.Untwist(owner, "R")
+    end
+
     self.lerpedAddPos = LerpFT(0.06, self.lerpedAddPos or Vector(), addPosLerp)
     self.lerpedAddAng = LerpFT(0.06, self.lerpedAddAng or Angle(), addAngLerp)
 
@@ -811,19 +842,85 @@ function SWEP:ModelAnim(model, pos, ang)
     local hpos = self.HoldPos
     local hang = self.HoldAng
     
-    if self.SuicideStart and self.SuicideStart + self.SuicideTime > CurTime() then
-        local animpos = (1 - math.Clamp((self.SuicideStart + self.SuicideTime - CurTime()) / self.SuicideTime, 0, 1))
-        animpos = math.ease.OutElastic(animpos)
-        
-        addPos:Add(self.SuicideCutVec * animpos)
-        addAng:Add(self.SuicideCutAng * animpos)
+    -- the cut: the edge is set on the far side of the neck, then the whole arm rips it across and
+    -- is flung out by it. After that the arm falls away (cutthroat).
+    if self.SuicideStart and self.SuicideStart + self:CutTime() > CurTime() then
+        local t = CurTime() - self.SuicideStart
+        local rip = self:CutTime() * 0.36
+        local k
+        if t < rip then
+            k = -0.95 * math.ease.OutCubic(t / rip)
+            -- everything in the arm goes tight
+            addPos:Add(VectorRand(-0.1, 0.1) * (t / rip))
+        else
+            k = Lerp(math.ease.OutCubic(math.min((t - rip) / 0.13, 1)), -0.95, 2.7)
+            if self:IsLocal() and self.hgRipped ~= self.SuicideStart then
+                self.hgRipped = self.SuicideStart
+                local side = self.SuicideCutVec.y < 0 and 1 or -1
+                ViewPunch(Angle(-9, 13 * side, 9 * side))
+                ViewPunch2(Angle(-4, 6 * side, 5 * side))
+                util.ScreenShake(self:GetPos(), 9, 30, 0.45, 60)
+            end
+        end
+        addPos:Add(self.SuicideCutVec * k)
+        addAng:Add(self.SuicideCutAng * k)
+        addAng.r = addAng.r + math.max(k, 0) * 9
+    end
+
+    -- the hand isn't steady; now and then it comes away and is brought back
+    -- (when: ZC_NeckHesitate in autorun/sh_neck_slash.lua)
+    if self.CanSuicide and owner.suiciding and not self.SuicideStart then
+        -- One value (0 at the throat, 1 taken away) that glides after where the hand wants
+        -- to be, with its own speed, so a new hesitation picks up from wherever the hand
+        -- is and nothing ever starts over. The tremble is several slow waves that never
+        -- line up, so it has no loop to see.
+        local now = CurTime()
+        self.throatAt = self.throatAt or now
+        local h = self.throatHand
+        if not h or now - h.at > 0.5 or now < h.at then
+            h = { at = now, x = 0, v = 0, seed = math.Rand(0, 100) }
+            self.throatHand = h
+        end
+        local dt = math.min(now - h.at, 0.1)
+        h.at = now
+        local t = now - owner:GetNWFloat("ZC_HesitateAt", -10)
+        -- away for a moment, half way back, a second thought, and home
+        local want = 0
+        if t >= 0 and t < 2.7 then
+            want = t < 1.15 and 1 or t < 1.7 and 0.5 or t < 2.15 and 0.72 or 0.2
+        end
+        local rate = want > h.x and 4.2 or 2.6
+        for _ = 1, 2 do
+            h.v = h.v + ((want - h.x) * rate * rate - h.v * 2 * rate) * dt * 0.5
+            h.x = h.x + h.v * dt * 0.5
+        end
+        local away = math.Clamp(h.x, 0, 1.05)
+
+        local held = math.Clamp((now - self.throatAt) / 6, 0.2, 1)
+        local s = h.seed
+        -- breathing carries the whole arm
+        local breath = math.sin(now * 1.9 + s) + 0.35 * math.sin(now * 3.1 + s * 2)
+        local slow = Vector(math.sin(now * 0.83 + s) * 0.22, math.sin(now * 1.07 + s * 1.3) * 0.26, breath * 0.24)
+        -- the shaking comes in waves
+        local wave = held * (0.3 + 0.7 * away) * (0.55 + 0.45 * math.sin(now * 0.71 + s) * math.sin(now * 0.43 + s * 1.7))
+        local function n(a, b, c) return (math.sin(now * a + s) + math.sin(now * b + s * 1.9) + math.sin(now * c + s * 0.7)) / 3 end
+        addPos:Add(slow * held + Vector(n(11.3, 14.9, 8.1), n(12.7, 9.4, 16.3), n(10.1, 15.7, 7.3)) * (0.3 * wave))
+        addAng:Add(Angle(n(10.7, 13.3, 7.9) * 1.7 + breath * 0.5, n(12.1, 8.7, 15.1) * 1.4, n(9.3, 14.1, 6.7) * 2.1) * wave)
+        addPos:Sub(self.lerpedAddPos * (0.34 * away))
+        addAng:Sub(self.lerpedAddAng * (0.2 * away))
+        addPos.z = addPos.z - 0.9 * away
+    else
+        self.throatAt, self.throatHand = nil, nil
     end
 
     if self.cutthroat then
         local animpos = math.Clamp((self.cutthroat - CurTime() + 1) / 1, 0, 1)
-        animpos = math.ease.InOutCubic(animpos)
+        animpos = math.ease.InOutCubic(animpos) * 2.7
         addPos:Add(self.SuicideCutVec * animpos)
         addAng:Add(self.SuicideCutAng * animpos)
+        addAng.r = addAng.r + animpos * 9
+        -- the arm has no strength left in it
+        addPos.z = addPos.z - 5 * math.sin(math.Clamp((CurTime() - self.cutthroat) / 1, 0, 1) * math.pi)
     end
 
     local pos, ang = LocalToWorld(hpos + addPos + self.lerpedAddPos, hang + addAng + self.lerpedAddAng, tr.StartPos + self.velocityAdd, eyeAng)
@@ -879,7 +976,7 @@ function SWEP:Camera(eyePos, eyeAng, view, vellen)
     local camBone = (WorldModel:LookupBone(self.FakeViewBobBone) or (self.FakeVPShouldUseHand and WorldModel:LookupBone("ValveBiped.Bip01_R_Hand") or WorldModel:LookupBone("Weapon"))) or WorldModel:LookupBone("ValveBiped.Bip01_R_Hand")
     
     if camBone then
-        local matrix = WorldModel:GetBoneMatrix(camBone)
+        local matrix = self.hgHold and self.hgHold[camBone] or WorldModel:GetBoneMatrix(camBone)
 
         if matrix then
             local gAngles = matrix:GetAngles()
@@ -933,6 +1030,7 @@ function SWEP:SetHandPos(noset)
 
 	local wm = self:GetWM()
 	if !IsValid(wm) then return end
+	local hold = self.hgHold
 	-- ent:SetupBones()
 
 	self.rhandik = self.setrh and IsValid(owner)//self.setrh
@@ -952,7 +1050,7 @@ function SWEP:SetHandPos(noset)
 		for _, bone in ipairs(bones) do
 			local wm_boneindex = wm:LookupBone(bone)
 			if !wm_boneindex then continue end
-			local wm_bonematrix = wm:GetBoneMatrix(wm_boneindex)
+			local wm_bonematrix = hold and hold[wm_boneindex] or wm:GetBoneMatrix(wm_boneindex)
 			if !wm_bonematrix then continue end
 			
 			local ply_boneindex = ent:LookupBone(bone)
@@ -1007,7 +1105,7 @@ function SWEP:SetHandPos(noset)
 				wm_boneindex = self.basebone or 1
 			end
 			if !wm_boneindex then continue end
-			local wm_bonematrix = wm:GetBoneMatrix(wm_boneindex)
+			local wm_bonematrix = hold and hold[wm_boneindex] or wm:GetBoneMatrix(wm_boneindex)
 			if !wm_bonematrix then continue end
 			
 			local ply_boneindex = ent:LookupBone(bone)
@@ -1252,7 +1350,7 @@ function SWEP:PlayEffects(trace, attacktype)
             if hg.PlayFleshHitSound then
                 hg.PlayFleshHitSound(trace.Entity, hitSnd, trace.HitPos)
             elseif IsValid(trace.Entity) then
-                trace.Entity:EmitSound(hitSnd, 70, math.random(95, 105), 1)
+                hg.HitSound(hitSnd, trace.HitPos, 70, math.random(95, 105), 1)
             else
                 sound.Play(hitSnd, trace.HitPos, 70, math.random(95, 105), 1)
             end
@@ -1285,6 +1383,33 @@ function SWEP:DealMeleeDamage(ent, dmginfo)
     self.BleedMultiplier = (old or 1) * bleed
     ent:TakeDamageInfo(dmginfo)
     self.BleedMultiplier = old
+end
+
+-- A blow lands in flesh (client): the weapon bites for a moment and shudders,
+-- then the swing carries on at its own speed. Heavier and charged ones bite
+-- longer. Once per swing.
+function SWEP:HitStop()
+    local pow = math.Clamp(0.35 + (self.weight or 1) * 0.35, 0.4, 1.3)
+    if self.hgSwing then pow = pow + 0.35 * (self.hgSwing.power or 1) end
+    self.stopanim = 0.045 + 0.06 * pow
+    self.hgStopAt, self.hgStopPow = CurTime(), pow
+    util.ScreenShake(self:GetPos(), 1 + 3 * pow, 25, 0.12 + 0.12 * pow, 60)
+end
+
+-- the shudder of the weapon in the hands after it struck something
+function SWEP:HitStopPose(pos, ang)
+    local at = self.hgStopAt
+    if !at then return pos, ang end
+    local t = CurTime() - at
+    if t > 0.45 or t < -0.5 then self.hgStopAt = nil return pos, ang end
+    -- the blow is predicted: it can lie a moment ahead of the picture
+    if t < 0 then return pos, ang end
+
+    local k = self.hgStopPow * math.exp(-t * 11)
+    pos = pos - ang:Forward() * (0.55 * k * math.exp(-t * 6)) + ang:Up() * (math.sin(t * 95) * 0.14 * k)
+    ang:RotateAroundAxis(ang:Right(), math.sin(t * 80) * 2.2 * k)
+    ang:RotateAroundAxis(ang:Up(), math.sin(t * 62 + 0.6) * 1.3 * k)
+    return pos, ang
 end
 
 function SWEP:BreakGlass(ent)
@@ -1345,6 +1470,10 @@ function SWEP:BlockingLogic(ent, mul, attacktype, trace)
     local ent = hg.RagdollOwner(ent) or ent
 	local owner = self:GetOwner()
 
+    -- blades that cut through several ticks of one swing: the guard counts for all of them
+    local done = self.hgBlockDone
+    if done and done.swing == self.HitEnts and done.ent == ent then return done.mul end
+
 	if ent:IsPlayer() and ((istable(self.HitEnts) and !table.HasValue(self.HitEnts, ent)) or owner:IsNPC()) then
         local wep = ent:GetActiveWeapon()
 
@@ -1375,7 +1504,9 @@ function SWEP:BlockingLogic(ent, mul, attacktype, trace)
         if wep.GetBlocking and wep:GetBlocking() and wep.GetStartedBlocking and dist < 10 then
             -- timed block: parry (perfect, no damage), strong or weak. Effects, sounds,
             -- stamina and the attacker's stagger are handled in melee_combat/sv_melee_combat.lua
-            return (MC.ResolveBlock(owner, self, ent, wep, hitPos, {mul = mul, attacktype = attacktype}))
+            local blockMul = MC.ResolveBlock(owner, self, ent, wep, hitPos, {mul = mul, attacktype = attacktype})
+            self.hgBlockDone = self.HitEnts and {swing = self.HitEnts, ent = ent, mul = blockMul} or nil
+            return blockMul
         end
     end
 
@@ -1422,38 +1553,19 @@ function SWEP:CustomThink()
             if self.SuicideFunc then
                 self:SuicideFunc()
             else
-                local dmgInfo = DamageInfo()
-                dmgInfo:SetDamageType(DMG_SLASH)
-
-                local org = owner.organism
-                local ent = hg.GetCurrentCharacter(owner)
-                
-                local ang = ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_Neck1")):GetAngles()
-                local _, ang = LocalToWorld(vector_origin, Angle(0, -60, 0), vector_origin, ang)
-                
-                hg.organism.input_list["arteria"](org, 0, 5, dmgInfo, nil, -ang:Forward())
-                
-                for i = 1, 5 do
-                    hg.organism.AddWoundManual(owner, 50, VectorRand(-2, 2), ang, "ValveBiped.Bip01_Neck1", CurTime() + math.Rand(0, 2))
-                end
-
-                owner:AddNaturalAdrenaline(math.max(2 - org.adrenaline, 0))
-                org.fear = math.max(org.fear, 1)
-
-                --timer.Simple(0, function()
-                --    hg.organism.Vomit(owner, "player/flesh/flesh_bullet_impact_03.wav")
-                --end)
-                hook.Run("HomigradDamage", owner, dmgInfo, HITGROUP_HEAD, hg.GetCurrentCharacter(org.owner), 15)
-                owner:EmitSound(self.SuicideSound or self.Attack2HitFlesh, 50)
-                
-                --timer.Simple(0.05, function()
-                --    owner:ViewPunch(self.SuicidePunchAng or Angle(5, 10, 0))
-                --end)
+                -- when the blade goes across, not when the button goes down
+                self.hgCutAt = CurTime() + self:CutTime() * 0.4
             end
         end
     end
 
-    if self.SuicideStart and self.SuicideStart + self.SuicideTime < CurTime() then
+    if SERVER and self.hgCutAt and self.hgCutAt <= CurTime() then
+        local late = CurTime() - self.hgCutAt > 0.3 -- put away half way through
+        self.hgCutAt = nil
+        if not late and self.SuicideStart and owner:Alive() then self:OwnThroatCut(owner) end
+    end
+
+    if self.SuicideStart and self.SuicideStart + self:CutTime() < CurTime() then
         owner.suiciding = false
         self.cutthroat = CurTime()
         self.SuicideStart = nil
@@ -1554,52 +1666,8 @@ function SWEP:CustomThink()
 
 			-- The weight check used to be here, but the base default is exactly 0.4
 			-- and the test was > 0.4, so the default knife never got a stop animation.
-			if CLIENT and IsFirstTimePredicted() and (!self.stopanim or (!soft and !self.HitWorld)) and !hg_nomeleestop:GetBool() then
-				if !soft or self.AnimAlwaysBack or self.HitWorld then   
-                    if hg.MeleeCharge then hg.MeleeCharge.Bounce(self) end
-                    local mul = 5
-                    self.animspeed = self.animspeed * mul
-
-                    self.animtime = CurTime() - (self.animtime - CurTime()) * mul + self.animspeed - 0.1
-                    
-                    timer.Simple(0.4, function()
-                        if !IsValid(self) then return end
-
-                        local timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
-                        local mul = 0.25
-                        
-                        self.animtime = CurTime() - timing * self.animspeed * mul + self.animspeed * mul
-                        self.animspeed = self.animspeed * mul
-                    end)
-
-                    util.ScreenShake(self:GetPos(), 35, 1, 1, 100)
-
-                    self.stopanim = 0.2
-					self.reverseanim = true
-                    self.HitWorld = true
-				else
-                    local timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
-                    local mul = 5
-                    
-                    self.animtime = CurTime() - timing * self.animspeed * mul + self.animspeed * mul
-                    self.animspeed = self.animspeed * mul
-                    
-                    timer.Simple(0.1, function()
-                        if !IsValid(self) then return end
-
-                        local timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
-                        local mul = 0.3
-                        
-                        self.animtime = CurTime() - timing * self.animspeed * mul + self.animspeed * mul
-                        self.animspeed = self.animspeed * mul
-                    end)
-
-                    util.ScreenShake(self:GetPos(), 35, 1, 1, 100)
-
-                    self.stopanim = 0.2
-					--self.reverseanim = true
-				end
-			end
+			-- what the weapon does on screen: melee_combat/sh_melee_hit.lua
+			if CLIENT and IsFirstTimePredicted() then hg.MeleeHit.Struck(self, soft, 1) end
 
             if CLIENT then goto meleeskip1 end
 
@@ -1634,7 +1702,7 @@ function SWEP:CustomThink()
                     dmg = dmg / 1.5
                 end
 
-                hg.AddForceRag(ent, trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
+                hg.AddForceRag(ent, hg.HitPhysBone(ent, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
                                 
                 local dmginfo = DamageInfo()
 
@@ -1662,7 +1730,7 @@ function SWEP:CustomThink()
                     hg.MeleeImpactFeedback(owner, ent, trace.HitPos, trace.Normal, dmg, self.DamageType, self.weight, trace)
                 end
 
-                local phys = ent:GetPhysicsObjectNum(trace.PhysicsBone or 0)
+                local phys = ent:GetPhysicsObjectNum(hg.HitPhysBone(ent, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0)
 
                 if IsValid(phys) then
                     phys:ApplyForceOffset(trace.Normal * math.min(dmg, 25) * 400, trace.HitPos)
@@ -1709,7 +1777,10 @@ function SWEP:CustomThink()
                 self:AddDecal()
             end
 
-            if CLIENT then goto meleeskip2 end
+            if CLIENT then
+                if IsFirstTimePredicted() then hg.MeleeHit.Struck(self, self:IsEntSoft(ent), 2) end
+                goto meleeskip2
+            end
 
             ent:PrecacheGibs()
 
@@ -1747,7 +1818,7 @@ function SWEP:CustomThink()
                     dmg = dmg / math.max(1,self.AttackRads2 * self.Attack2TimeLength)
                 end
 
-                hg.AddForceRag(ent, trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
+                hg.AddForceRag(ent, hg.HitPhysBone(ent, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
 
                 local dmginfo = DamageInfo()
 
@@ -1769,7 +1840,7 @@ function SWEP:CustomThink()
                     if not stickOK then ErrorNoHalt("[stuck melee] " .. tostring(stickErr) .. "\n") end
                 end
 
-                local phys = ent:GetPhysicsObjectNum(trace.PhysicsBone or 0)
+                local phys = ent:GetPhysicsObjectNum(hg.HitPhysBone(ent, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0)
 
                 self:PunchPlayer(ent, true, trace.Normal, dmg)
 
@@ -1820,6 +1891,46 @@ SWEP.AttackRads2 = 65
 
 SWEP.SwingAng = -90
 SWEP.SwingAng2 = 0
+
+-- how long the cut takes, from setting the edge to letting go
+function SWEP:CutTime()
+    return math.max(self.SuicideTime or 0.5, 0.62)
+end
+
+function SWEP:OwnThroatCut(owner)
+    if not owner.organism or not IsValid(hg.GetCurrentCharacter(owner)) then return end
+    local dmgInfo = DamageInfo()
+    dmgInfo:SetDamageType(DMG_SLASH)
+
+    local org = owner.organism
+    local ent = hg.GetCurrentCharacter(owner)
+    
+    local ang = ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_Neck1")):GetAngles()
+    local _, ang = LocalToWorld(vector_origin, Angle(0, -60, 0), vector_origin, ang)
+    
+    hg.organism.input_list["arteria"](org, 0, 5, dmgInfo, nil, -ang:Forward())
+    
+    for i = 1, 5 do
+        hg.organism.AddWoundManual(owner, 50, VectorRand(-2, 2), ang, "ValveBiped.Bip01_Neck1", CurTime() + math.Rand(0, 2))
+    end
+
+    -- the generic line about a bleeding neck does not belong here (sh_neck_slash.lua)
+    owner.msgs = owner.msgs or {}
+    owner.msgs["arteria"] = true
+
+    owner:AddNaturalAdrenaline(math.max(2 - org.adrenaline, 0))
+    org.fear = math.max(org.fear, 1)
+
+    --timer.Simple(0, function()
+    --    hg.organism.Vomit(owner, "player/flesh/flesh_bullet_impact_03.wav")
+    --end)
+    hook.Run("HomigradDamage", owner, dmgInfo, HITGROUP_HEAD, hg.GetCurrentCharacter(org.owner), 15)
+    owner:EmitSound(self.SuicideSound or self.Attack2HitFlesh, 50)
+    
+    --timer.Simple(0.05, function()
+    --    owner:ViewPunch(self.SuicidePunchAng or Angle(5, 10, 0))
+    --end)
+end
 
 function SWEP:PrimaryAttack()
     if not game.SinglePlayer() and not IsFirstTimePredicted() then return end
@@ -2015,7 +2126,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
     if forceThrow then
         -- The hatchet's 0.4s wind-up is why its throw animation is readable.
         -- Forced throws get a comparable minimum instead of blinking out.
-        windup = math.max(windup, 0.35)
+        windup = math.max(windup, 0.42)
         self.hgThrowForceUntil = CurTime() + windup + attackWindow + 0.5
     end
     local mainThrow = not forceThrow and MAIN_NATIVE_THROW[self:GetClass()] == true
@@ -2026,7 +2137,11 @@ function SWEP:SecondaryAttack(override, forceThrow)
     self.AttackHitPlayed = false
     self.HitWorld = false
     local throwForceSeq = (hatchetThrowAnim and not mainThrow) and "Attack_Quick" or nil
-    self:PlayAnim("attack2", (swing and swing.anim or self.AnimTime2 or 0.6) / mul, false, nil, false, false, throwForceSeq, swing and swing.from)
+    local clip = swing and swing.anim or self.AnimTime2 or 0.6
+    -- the arm is on its way forward, not yet all the way there, when the weapon leaves
+    -- the hand: that is 25% into the clip
+    if forceThrow and throwForceSeq then clip = windup / 0.25 end
+    self:PlayAnim("attack2", clip / mul, false, nil, false, false, throwForceSeq, swing and swing.from)
     self.hgThrowWindup = nil
     self:SetAttackType(2)
     self:SetLastAttack(CurTime() + windup / mul)
@@ -2215,6 +2330,9 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
 		return
 	end
     self.tries = 10
+    -- a lagging client runs the same attack again and again until the server has seen it
+    if GetPredictionPlayer and IsValid(GetPredictionPlayer()) and not IsFirstTimePredicted() then return end
+    if hg.MeleeHit then hg.MeleeHit.Started(self, anim, time, not forceSeq and not fromCycle and not cycling and not reverse) end
     if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self, forceSeq) end
 
     local heldModel = self:ResolveWorldModel(true)
@@ -2222,6 +2340,8 @@ function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, for
     
     local seqName = forceSeq or self.AnimList[anim] or anim
     local seq = self:GetWM():LookupSequence(seqName)
+    -- a throw borrowed from another weapon that this model does not have: its own swing
+    if forceSeq and (not seq or seq < 0) then seq = self:GetWM():LookupSequence(self.AnimList[anim] or anim) end
     if seq and seq >= 0 then
         self:GetWM():SetSequence(seq)
     end
@@ -2344,11 +2464,11 @@ function SWEP:NPCThink()
 					dmg = dmg * mul
 
                     if trEnt:IsPlayer() then
-						hg.AddForceRag(trEnt, trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
+						hg.AddForceRag(trEnt, hg.HitPhysBone(trEnt, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0, trace.Normal * math.min(dmg, 25) * 400, 0.5)
 
 						self:PunchPlayer(trEnt, false, trace.Normal, dmg)
 		
-						local phys = trEnt:GetPhysicsObjectNum(trace.PhysicsBone or 0)
+						local phys = trEnt:GetPhysicsObjectNum(hg.HitPhysBone(trEnt, trace.HitPos, trace.HitGroup) or trace.PhysicsBone or 0)
 		
 						if IsValid(phys) then
 							phys:ApplyForceOffset(trace.Normal * math.min(dmg, 25) * 400, trace.HitPos)
@@ -2572,6 +2692,14 @@ local BLUNT_THROWABLE = {
 	weapon_hammer = true,
 }
 
+-- how something blunt leaves the hand: handle upright, the striking face to the front.
+-- It then turns end over end in the direction it flies.
+local THROW_POSE = {
+	weapon_hammer = function(aim, right, up) return right:AngleEx(-aim) end, -- handle along Y, face along -Z
+	weapon_leadpipe = function(aim, right, up) return aim:AngleEx(up) end, -- long along Z
+}
+local TUMBLE = 760 -- degrees a second
+
 function SWEP:IsThrowableWeapon()
 	return THROWABLE_MELEE[self:GetClass()] == true
 end
@@ -2635,6 +2763,7 @@ function SWEP:ThrowWeapon(ply)
 
 	ent:SetOwner(ply)
 	ent:Spawn()
+	ply.hgThrownEnt, ply.hgThrewAt = ent, CurTime() -- brawl / gun game: no new weapon for a thrown one
 
 	ent.localshit = Vector(0, 0, 0)
 	ent.wep = self:GetClass()
@@ -2696,16 +2825,28 @@ function SWEP:ThrowWeapon(ply)
 	if IsValid(phys) then
 		phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed)
 		if blunt then
-			phys:AddAngleVelocity(VectorRand() * 220)
+			local eye = ply:EyeAngles()
+			local pose = THROW_POSE[ent.wep]
+			if pose then
+				local a = pose(eye:Forward(), eye:Right(), eye:Up())
+				ent:SetAngles(a)
+				phys:SetAngles(a)
+				phys:SetVelocity(ply:GetAimVector() * ent.MaxSpeed + Vector(0, 0, 45))
+			end
+			phys:SetAngleVelocity(phys:WorldToLocalVector(eye:Right()) * -TUMBLE)
+			-- nothing slows the turning down in the air
+			phys:SetDamping(0, 0)
 		else
 			phys:SetAngleVelocity(Vector(0, 0, 0))
 			if ent.UpdatePointFirst then ent:UpdatePointFirst() end
 		end
 	end
 
-	ply:ViewPunch(Angle(0, 0, blunt and -5 or -8))
+	ply:ViewPunch(Angle(blunt and 3 or 0, 0, blunt and -5 or -8))
 	ply:EmitSound("weapons/slam/throw.wav", 55, math.random(95, 105))
 	ply:SelectWeapon("weapon_hands_sh")
+	-- the arm goes on where the weapon left it (sv_item_hands.lua)
+	if hg.ThrowFollow and not IsValid(ply.FakeRagdoll) then hg.ThrowFollow(ply) end
 
 	self:Remove()
 	return true

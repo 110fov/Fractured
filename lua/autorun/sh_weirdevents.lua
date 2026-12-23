@@ -126,7 +126,9 @@ if SERVER then
 
 	-- The whole director belongs to the Fractured round only (see the gate in
 	-- the Think hook); every other mode runs without it.
+	local testUntil = 0 -- hg_halluc turns it on anywhere for a while
 	local function IsFracturedRound()
+		if CurTime() < testUntil then return true end
 		if not CurrentRound then return false end
 
 		-- CurrentRound() returns the mode table and the round/submode name.
@@ -145,6 +147,7 @@ if SERVER then
 	local function ClearFigure(ply)
 		local f = figures[ply]
 		if f and IsValid(f.ent) then f.ent:Remove() end
+		for _, e in pairs(f and f.ents or {}) do if IsValid(e) then e:Remove() end end
 		figures[ply] = nil
 	end
 
@@ -166,6 +169,13 @@ if SERVER then
 		return 0
 	end
 
+	-- nobody else ever receives it
+	local function OnlyFor(ent, ply)
+		ent:SetWhiteListToSee(true)
+		ent:SetNetVar("CanSeeUserID", {[ply:UserID()] = true})
+		for _, other in player.Iterator() do ent:SetPreventTransmit(other, other ~= ply) end
+	end
+
 	local function BaseFigure(ply, pos, ang, alpha)
 		local ent = ents.Create("ent_zc_anim")
 		if not IsValid(ent) then return nil end
@@ -181,12 +191,361 @@ if SERVER then
 		ent:SetRenderMode(RENDERMODE_TRANSALPHA)
 		ent:SetColor(Color(255, 255, 255, alpha or 190))
 
-		-- only the target ever receives this entity
-		ent:SetWhiteListToSee(true)
-		ent:SetNetVar("CanSeeUserID", {[ply:UserID()] = true})
-
+		OnlyFor(ent, ply)
 		return ent
 	end
+
+	--\\ visions: the figures that mean something
+	-- hunter  somebody you know comes at you with a knife, straight through walls. He
+	--         puts you on the ground if he gets there; shoot or strike him and your head
+	--         clears. Your bullets are real, and so is whoever stands behind him
+	-- guide   one of the dead shows you the way to a body or a gun that really is there
+	-- echo    you see a killing again, where it happened. For a moment, who did it
+	local COLOURS = {
+		{ "red", 0.8, 0.1, 0.1 }, { "orange", 0.9, 0.45, 0.1 }, { "yellow", 0.9, 0.85, 0.2 }, { "green", 0.15, 0.6, 0.2 },
+		{ "blue", 0.15, 0.3, 0.8 }, { "light blue", 0.4, 0.75, 0.9 }, { "purple", 0.5, 0.2, 0.7 }, { "pink", 0.95, 0.5, 0.7 },
+		{ "white", 0.95, 0.95, 0.95 }, { "grey", 0.5, 0.5, 0.5 }, { "black", 0.07, 0.07, 0.07 }, { "brown", 0.4, 0.25, 0.12 },
+	}
+	local function ColourName(v)
+		local best, bestD = "grey", 9
+		for _, c in ipairs(COLOURS) do
+			local d = (v.x - c[2]) ^ 2 + (v.y - c[3]) ^ 2 + (v.z - c[4]) ^ 2
+			if d < bestD then best, bestD = c[1], d end
+		end
+		return best
+	end
+
+	local function Tell(ply, text)
+		if IsValid(ply) and ply:Alive() and ply.Notify then pcall(ply.Notify, ply, text, 0, nil, 1, nil, Color(170, 130, 220, 255)) end
+	end
+
+	-- how somebody looks right now, to put on a figure later
+	local function LooksOf(ply)
+		local l = { mdl = ply:GetModel(), skin = ply:GetSkin(), col = ply:GetPlayerColor(), bg = {}, sub = {} }
+		for i = 0, ply:GetNumBodyGroups() - 1 do l.bg[i] = ply:GetBodygroup(i) end
+		for i = 0, 31 do local s = ply:GetSubMaterial(i) if s and s ~= "" then l.sub[i] = s end end
+		return l
+	end
+	local function Dress(ent, l)
+		if not l or not l.mdl or l.mdl == "" then return end
+		ent:SetModel(l.mdl)
+		ent:SetSkin(l.skin or 0)
+		for i, v in pairs(l.bg) do ent:SetBodygroup(i, v) end
+		for i, v in pairs(l.sub) do ent:SetSubMaterial(i, v) end
+		ent:SetNWVector("FracPlyCol", l.col)
+	end
+	local function Play(ent, mx, ...)
+		ent:ResetSequence(SeqOr(ent, ...))
+		ent:SetCycle(0)
+		ent:SetPlaybackRate(1)
+		ent:SetPoseParameter("move_x", mx)
+		ent:SetPoseParameter("move_y", 0)
+	end
+	local function InHand(ply, holder, mdl)
+		local at = holder:LookupAttachment("anim_attachment_RH")
+		if not at or at <= 0 then return end
+		local e = ents.Create("ent_zc_anim")
+		if not IsValid(e) then return end
+		e:SetModel(mdl)
+		e:SetPos(holder:GetPos())
+		e:Spawn()
+		e:SetNotSolid(true)
+		e:SetMoveType(MOVETYPE_NONE)
+		e:SetParent(holder, at)
+		e:SetLocalPos(vector_origin)
+		e:SetLocalAngles(angle_zero)
+		OnlyFor(e, ply)
+		return e
+	end
+
+	-- what has died this round and what did it, for the echoes
+	local deaths = {}
+	hook.Add("PlayerDeath", "ZC_WeirdDeaths", function(victim, inflictor, attacker)
+		local by = attacker
+		if IsValid(by) and by:IsRagdoll() and hg.RagdollOwner then by = hg.RagdollOwner(by) end
+		if not (IsValid(by) and by:IsPlayer()) or by == victim then
+			by = nil
+			for p in pairs(victim.hgEmoHurtBy or {}) do if IsValid(p) and p ~= victim then by = p end end
+		end
+		local body = IsValid(victim.FakeRagdoll) and victim.FakeRagdoll or victim
+		deaths[#deaths + 1] = {
+			at = CurTime(), pos = GroundSpot(body:WorldSpaceCenter()) or victim:GetPos(), yaw = victim:EyeAngles().y,
+			who = victim, looks = LooksOf(victim), by = by and LooksOf(by), killer = by,
+			from = by and by:GetPos(), seen = {},
+		}
+		if #deaths > 24 then table.remove(deaths, 1) end
+	end)
+	hook.Add("PostCleanupMap", "ZC_WeirdDeaths", function() deaths = {} end)
+
+	local VISIONS = {}
+	local function EndVision(ply) ClearFigure(ply) end
+
+	-------------------------------------------------------- hunter
+	VISIONS.hunter = {}
+	function VISIONS.hunter.start(ply)
+		local spot
+		for _ = 1, 10 do
+			local a = ply:EyeAngles().y + math.Rand(-75, 75)
+			local s = GroundSpot(ply:GetPos() + Angle(0, a, 0):Forward() * math.Rand(520, 950))
+			if s and math.abs(s.z - ply:GetPos().z) < 220 then spot = s break end
+		end
+		if not spot then return end
+		local others = {}
+		for _, p in player.Iterator() do if p ~= ply and p:Alive() then others[#others + 1] = p end end
+		local ent = BaseFigure(ply, spot, (ply:GetPos() - spot):Angle(), 255)
+		if not ent then return end
+		Dress(ent, LooksOf(#others > 0 and others[math.random(#others)] or ply))
+		Play(ent, 1, "run_knife", "run_melee", "run_all_01")
+		PlayFor(ply, PickSound(SND_WHISPER), spot, 80, 70, 1)
+		return { ent = ent, ents = { InHand(ply, ent, "models/weapons/w_knife_ct.mdl") }, removeAt = CurTime() + 16, step = 0 }
+	end
+
+	local function Strikes(ply, target)
+		if not ply:KeyDown(IN_ATTACK) then return end
+		local wep = ply:GetActiveWeapon()
+		if not IsValid(wep) then return end
+		local eye, aim = ply:EyePos(), ply:GetAimVector()
+		local to = target - eye
+		if wep.ishgweapon or wep.ishgwep or (wep.Clip1 and wep:GetMaxClip1() > 0 and not wep.ismelee) then
+			if wep:Clip1() <= 0 then return end
+			local along = to:Dot(aim)
+			return along > 0 and (aim * along - to):Length() < 26
+				and not util.TraceLine({ start = eye, endpos = target, mask = MASK_SOLID_BRUSHONLY }).Hit
+		end
+		return to:Length() < 95 and to:GetNormalized():Dot(aim) > 0.6
+	end
+
+	function VISIONS.hunter.think(ply, f, now, dt)
+		local ent = f.ent
+		if f.gone then
+			local k = (now - f.gone) / 0.7
+			ent:SetColor(Color(255, 255, 255, 255 * math.max(0, 1 - k)))
+			if k >= 1 then EndVision(ply) end
+			return
+		end
+		local body = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+		local pos, goal = ent:GetPos(), body:GetPos()
+		local to = goal - pos
+		to.z = 0
+		local dist = to:Length()
+		if dist > 1 then to:Div(dist) end
+		local nextPos = pos + to * 265 * dt
+		local floor = GroundSpot(nextPos)
+		nextPos.z = floor and math.abs(floor.z - pos.z) < 90 and Lerp(math.min(dt * 12, 1), pos.z, floor.z) or Lerp(math.min(dt * 4, 1), pos.z, goal.z)
+		ent:SetPos(nextPos)
+		ent:SetAngles(to:Angle())
+		if now > f.step then
+			f.step = now + 0.29
+			PlayFor(ply, PickSound(SND_STEPS), nextPos, 74, math.random(92, 104), 0.9)
+		end
+
+		if Strikes(ply, nextPos + Vector(0, 0, 44)) then
+			-- nobody there. The head clears
+			f.gone = now
+			Play(ent, 0, "death_01", "idle_all_01")
+			PlayFor(ply, "ambient/energy/whiteflash.wav", nextPos, 70, 130, 0.5)
+			Tell(ply, "There was nobody there. There never was.")
+			local org = ply.organism
+			if org then
+				org.fearadd = 0
+				org.fear = math.min(org.fear or 0, 0)
+				org.adrenalineAdd = math.min((org.adrenalineAdd or 0) + 0.4, 1.5)
+			end
+			ply.ZC_HalluUntil = math.min(ply.ZC_HalluUntil or 0, now + 1)
+		elseif dist < 48 and math.abs(goal.z - nextPos.z) < 90 then
+			f.gone = now
+			Play(ent, 0, "seq_meleeattack01", "range_melee", "idle_all_01")
+			PlayFor(ply, PickSound(SND_SCARE), ply:EyePos(), 95, 100, 1)
+			ply:ViewPunch(Angle(-14, math.Rand(-9, 9), math.Rand(-8, 8)))
+			ply:ScreenFade(SCREENFADE.IN, Color(20, 0, 0, 240), 0.9, 0.12)
+			local org = ply.organism
+			if org then
+				org.painadd = (org.painadd or 0) + 22
+				org.fearadd = (org.fearadd or 0) + 1.5
+			end
+			if hg.LightStunPlayer then pcall(hg.LightStunPlayer, ply, 1.6) end
+			timer.Simple(2.4, function() Tell(ply, "I felt the knife go in. There's no wound.") end)
+		end
+	end
+
+	-------------------------------------------------------- guide
+	VISIONS.guide = {}
+	local function GuideGoals(ply)
+		local out, me = {}, ply:GetPos()
+		for _, e in ipairs(ents.FindByClass("prop_ragdoll")) do
+			if e.hgEmoCorpse and not (e.hgEmoHurtBy and e.hgEmoHurtBy[ply]) then
+				local d = e:GetPos():Distance(me)
+				if d > 420 and d < 3500 then out[#out + 1] = { ent = e, body = true } end
+			end
+		end
+		for _, w in ipairs(ents.FindByClass("weapon_*")) do
+			if w:IsWeapon() and not IsValid(w:GetOwner()) and (w.ishgweapon or w.ishgwep or w:GetMaxClip1() > 0) and not w:GetNoDraw() then
+				local d = w:GetPos():Distance(me)
+				if d > 420 and d < 3500 then out[#out + 1] = { ent = w } end
+			end
+		end
+		return out
+	end
+
+	-- the next place he waits: in sight from where you stand, nearer to it
+	local function GuideSpot(ply, f)
+		local eye, goal = ply:EyePos(), f.goal.ent:GetPos()
+		local best, bestScore
+		for i = 0, 15 do
+			local dir = Angle(0, i * 22.5 + math.Rand(-8, 8), 0):Forward()
+			local tr = util.TraceHull({ start = eye, endpos = eye + dir * 460, mins = Vector(-14, -14, -10), maxs = Vector(14, 14, 10), mask = MASK_SOLID_BRUSHONLY })
+			local s = tr.Fraction * 460 > 130 and GroundSpot(tr.HitPos - dir * 24)
+			if s and math.abs(s.z - ply:GetPos().z) < 160 then
+				local score = s:Distance(goal)
+				for _, old in ipairs(f.path) do if old:DistToSqr(s) < 150 * 150 then score = score + 350 end end
+				if not best or score < bestScore then best, bestScore = s, score end
+			end
+		end
+		return best
+	end
+
+	function VISIONS.guide.start(ply)
+		local goals = GuideGoals(ply)
+		if #goals == 0 then return end
+		local f = { goal = goals[math.random(#goals)], path = {}, removeAt = CurTime() + 75, alpha = 0, moveAt = 0 }
+		local spot = GuideSpot(ply, f)
+		if not spot then return end
+		local ent = BaseFigure(ply, spot, (ply:GetPos() - spot):Angle(), 0)
+		if not ent then return end
+		local dead
+		for _, d in ipairs(deaths) do if d.who ~= ply and math.random(2) == 1 then dead = d.looks end end
+		dead = dead or deaths[1] and deaths[1].who ~= ply and deaths[1].looks or LooksOf(ply)
+		Dress(ent, dead)
+		Play(ent, 0, "idle_all_01")
+		f.ent = ent
+		f.path[1] = spot
+		PlayFor(ply, PickSound(SND_WHISPER), spot, 78, 82, 1)
+		Tell(ply, "They want me to follow.")
+		return f
+	end
+
+	function VISIONS.guide.think(ply, f, now, dt)
+		local ent, goal = f.ent, f.goal.ent
+		if not IsValid(goal) or (goal:IsWeapon() and IsValid(goal:GetOwner())) then EndVision(ply) return end
+		local me = ply:GetPos()
+		if not f.done and me:Distance(goal:GetPos()) < 170 then
+			f.done = now
+			local text
+			if f.goal.body then
+				local killer = goal.hgEmoKiller
+				text = IsValid(killer) and ("The one who did it wore " .. ColourName(killer:GetPlayerColor()) .. ".") or "Nobody did this. Nobody we can name."
+				if hg.organism and ply.isTraitor then text = "They know it was one of us." end
+			else
+				text = "Take it. You will need it."
+			end
+			PlayFor(ply, PickSound(SND_WHISPER), goal:GetPos(), 78, 70, 1)
+			Tell(ply, text)
+		end
+		f.alpha = math.Approach(f.alpha, (f.done or f.leave) and 0 or 165, dt * 330)
+		ent:SetColor(Color(200, 215, 235, f.alpha))
+		if f.done then
+			if f.alpha <= 0 then EndVision(ply) ply.ZC_HalluUntil = math.min(ply.ZC_HalluUntil or 0, now + 2) end
+			return
+		end
+		-- turns to where it is and lifts a hand that way, looks back at you now and then
+		local look = (now % 5 < 3.4 and goal:GetPos() or me) - ent:GetPos()
+		ent:SetAngles(Angle(0, math.ApproachAngle(ent:GetAngles().y, look:Angle().y, dt * 160), 0))
+		if not f.leave and (me:Distance(ent:GetPos()) < 150 or now > f.moveAt + 14 and f.moveAt > 0) then f.leave = true f.moveAt = now end
+		if f.moveAt == 0 then f.moveAt = now end
+		if f.leave and f.alpha <= 0 then
+			local spot = GuideSpot(ply, f)
+			if not spot or #f.path > 22 then EndVision(ply) return end
+			f.path[#f.path + 1] = spot
+			f.leave, f.moveAt = nil, now
+			ent:SetPos(spot)
+			PlayFor(ply, PickSound(SND_STEPS), spot, 72, 90, 0.8)
+		end
+	end
+
+	-------------------------------------------------------- echo
+	VISIONS.echo = {}
+	local function EchoNear(ply, range)
+		local me, best, bestD = ply:GetPos(), nil, range * range
+		for _, d in ipairs(deaths) do
+			if d.who ~= ply and d.killer ~= ply and d.by and not d.seen[ply] and CurTime() - d.at > 12 then
+				local far = d.pos:DistToSqr(me)
+				if far < bestD then best, bestD = d, far end
+			end
+		end
+		return best
+	end
+	function VISIONS.echo.start(ply)
+		local d = EchoNear(ply, 1000)
+		if not d then return end
+		d.seen[ply] = true
+		local from = (d.from or d.pos) - d.pos
+		from.z = 0
+		if from:LengthSqr() < 100 then from = Angle(0, d.yaw + 180, 0):Forward() end
+		from:Normalize()
+		local victim = BaseFigure(ply, d.pos, Angle(0, d.yaw, 0), 0)
+		local start = GroundSpot(d.pos + from * 190) or d.pos + from * 190
+		local killer = BaseFigure(ply, start, (-from):Angle(), 0)
+		if not victim or not killer then
+			if IsValid(victim) then victim:Remove() end
+			if IsValid(killer) then killer:Remove() end
+			return
+		end
+		Dress(victim, d.looks)
+		Dress(killer, d.by)
+		Play(victim, 0, "idle_all_scared", "idle_all_01")
+		Play(killer, 1, "walk_knife", "walk_all")
+		killer:SetMaterial("models/debug/debugwhite")
+		PlayFor(ply, PickSound(SND_WHISPER), d.pos, 84, 62, 1)
+		Tell(ply, "It happened right here.")
+		return { ent = victim, ents = { killer }, killer = killer, removeAt = CurTime() + 9, born = CurTime(), from = from, d = d }
+	end
+	function VISIONS.echo.think(ply, f, now, dt)
+		local t = now - f.born
+		local fade = math.Clamp(t / 0.8, 0, 1) * math.Clamp((8.2 - t) / 1.2, 0, 1)
+		local killer = f.killer
+		if not IsValid(killer) then EndVision(ply) return end
+		f.ent:SetColor(Color(205, 215, 235, 190 * fade))
+		if t < 3 then
+			local at = f.d.pos + f.from * Lerp(t / 3, 190, 34)
+			at = GroundSpot(at) or at
+			killer:SetPos(at)
+		elseif not f.hit then
+			f.hit = true
+			Play(killer, 0, "seq_meleeattack01", "range_melee", "idle_all_01")
+			timer.Simple(0.25, function()
+				if IsValid(f.ent) then Play(f.ent, 0, "death_01") f.ent:SetPlaybackRate(0.8) end
+				PlayFor(ply, "physics/flesh/flesh_impact_bullet3.wav", f.d.pos, 80, 80, 1)
+			end)
+		end
+		-- a shadow all the way, until he turns to you
+		if t > 4.6 and not f.shown then
+			f.shown = true
+			killer:SetMaterial("")
+			killer:SetAngles(Angle(0, (ply:GetPos() - killer:GetPos()):Angle().y, 0))
+			Play(killer, 0, "idle_all_01")
+			PlayFor(ply, PickSound(SND_WHOOSH), f.d.pos, 84, 60, 1)
+		end
+		killer:SetColor(f.shown and Color(255, 255, 255, 235 * fade) or Color(0, 0, 0, 225 * fade))
+		if t > 8.2 then EndVision(ply) end
+	end
+
+	local function StartVision(ply, kind)
+		if figures[ply] or not IsValid(ply) or not ply:Alive() then return false end
+		if ply.organism and ply.organism.otrub then return false end
+		local f = VISIONS[kind].start(ply)
+		if not f then return false end
+		f.vision, f.kind, f.lastMove = VISIONS[kind], kind, CurTime()
+		figures[ply] = f
+		return true
+	end
+	-- a killing nearby first, then whichever of the other two has something to go on
+	local function AnyVision(ply)
+		if EchoNear(ply, 700) and StartVision(ply, "echo") then return true end
+		local a, b = "hunter", "guide"
+		if math.random(100) <= 55 then a, b = b, a end
+		return StartVision(ply, a) or StartVision(ply, b)
+	end
+	--//
 
 	local function SpawnFigure(ply, kind)
 		if not IsValid(ply) or not ply:Alive() then return end
@@ -338,14 +697,15 @@ if SERVER then
 	end
 
 	--\\ Events
-	local function StartHallu(ply)
+	local function StartHallu(ply, forced)
 		if not IsValid(ply) or not ply:Alive() then return end
 		if ply.FracHallucinating then return end
 
 		local now = CurTime()
-		local duration = math.Rand(math.max(5, cvHalluMin:GetFloat()), math.max(6, cvHalluMax:GetFloat()))
+		local duration = forced or math.Rand(math.max(5, cvHalluMin:GetFloat()), math.max(6, cvHalluMax:GetFloat()))
 
 		ply.FracHallucinating = true
+		ply.ZC_NextVision = now + math.Rand(6, 13)
 		ply:SetNWBool(HALLU_NW, true)
 		ply.ZC_HalluUntil = now + duration
 		ply.ZC_NextFig = now + math.Rand(1, 4)
@@ -357,6 +717,17 @@ if SERVER then
 		pcall(ply.ViewPunch, ply, Angle(1.5, 0, 0))
 		if ply.Notify then
 			pcall(ply.Notify, ply, "you feel watched", 0, nil, 1, nil, Color(170, 130, 220, 255))
+		end
+	end
+
+	-- the one place a hallucination is started or drawn out (sv_fractured.lua asks here).
+	-- There used to be two clocks, and each ended what the other had begun within a second
+	function hg.FracStartHallu(ply, seconds)
+		if not IsValid(ply) or not ply:Alive() then return end
+		if ply.FracHallucinating then
+			ply.ZC_HalluUntil = math.max(ply.ZC_HalluUntil or 0, CurTime() + (seconds or 40))
+		else
+			StartHallu(ply, seconds)
 		end
 	end
 
@@ -496,6 +867,12 @@ if SERVER then
 				if not ply:Alive() or now >= (ply.ZC_HalluUntil or 0) then
 					EndHallu(ply)
 				else
+					-- the visions: they do something, and they mean something
+					if now >= (ply.ZC_NextVision or 0) and not figures[ply] then
+						ply.ZC_NextVision = now + (AnyVision(ply) and math.Rand(24, 36) or 4)
+						ply.ZC_NextFig = math.max(ply.ZC_NextFig or 0, now + 8)
+					end
+
 					-- fake figures while hallucinating
 					if now >= (ply.ZC_NextFig or 0) then
 						ply.ZC_NextFig = now + math.Rand(cvFigGapMin:GetFloat(), cvFigGapMax:GetFloat())
@@ -518,6 +895,12 @@ if SERVER then
 					figures[ply] = nil
 				elseif not ply:Alive() then
 					ClearFigure(ply)
+				elseif f.vision then
+					local dt = math.Clamp(now - (f.lastMove or now), 0, 0.25)
+					f.lastMove = now
+					local ok, err = pcall(f.vision.think, ply, f, now, dt)
+					if not ok then ErrorNoHalt("[visions] " .. tostring(err) .. "\n") end
+					if not ok or now >= f.removeAt then ClearFigure(ply) end
 				elseif f.kind == "runpast" then
 					local dt = now - (f.lastMove or now)
 					f.lastMove = now
@@ -564,6 +947,25 @@ if SERVER then
 		else
 			local fn = PickEvent()
 			if fn then fn(target) end
+		end
+	end)
+
+	-- hg_halluc hunter|guide|echo|stare|runpast|scare, or nothing for a whole spell of it
+	concommand.Add("hg_halluc", function(ply, _, args)
+		if not IsValid(ply) or not (ply:IsAdmin() or game.SinglePlayer()) then return end
+		testUntil = CurTime() + 90
+		local kind = args[1]
+		ClearFigure(ply)
+		if not kind then
+			ply.FracHallucinating = false
+			StartHallu(ply, 75)
+			ply.ZC_NextVision = CurTime() + 2
+			return
+		end
+		if VISIONS[kind] then
+			if not StartVision(ply, kind) then ply:ChatPrint("[halluc] " .. kind .. ": nothing to show here (echo needs a killing nearby, guide a body or a gun further off)") end
+		else
+			SpawnFigure(ply, kind)
 		end
 	end)
 end

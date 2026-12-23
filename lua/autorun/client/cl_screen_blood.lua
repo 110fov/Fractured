@@ -243,7 +243,11 @@ function hg.BodyBloodHit(ent, pos, normal, artery)
             bodyDecalBudget = bodyDecalBudget + 1
             local n = (isvector(normal) and normal:LengthSqr() > 0.01) and normal or Vector(0, 0, 1)
             local s = artery and math.Rand(0.22, 0.34) or math.Rand(0.15, 0.24)
-            pcall(decalEx, mat, ent, pos + n * 0.5, n, Color(140, 18, 18, 255), s, s * 0.8)
+            local ok, onNeck = false, false
+            if hg.NeckDecal then ok, onNeck = pcall(hg.NeckDecal, ent, pos, mat, Color(140, 18, 18, 255), s) end
+            if not (ok and onNeck) then
+                pcall(decalEx, mat, ent, pos + n * 0.5, n, Color(140, 18, 18, 255), s, s * 0.8)
+            end
         end
     end
 

@@ -447,7 +447,14 @@ local function BuildPlayerList(list)
 	local players = player.GetAll()
 	table.sort(players, function(a, b) return a:Nick():lower() < b:Nick():lower() end)
 
+	local cv = GetConVar("frac_admin_hide_owners")
+	local noOwners = cv ~= nil and cv:GetBool() and hg.IsOwnerAccount ~= nil
+
 	for _, ply in ipairs(players) do
+		if noOwners and hg.IsOwnerAccount(ply) then
+			if selected == ply then selected = nil end
+			continue
+		end
 		local row = list:Add("SkeetButton")
 		row:Dock(TOP)
 		row:DockMargin(0, 0, 0, 3)
@@ -553,6 +560,19 @@ local function OpenPanel()
 	refresh:Dock(BOTTOM)
 	refresh:DockMargin(0, 4, 0, 0)
 
+	local cvOwners = GetConVar("frac_admin_hide_owners")
+	if cvOwners then
+		local hideOwners = mid:Add("SkeetCheckbox")
+		hideOwners.Label = "Hide owner / co-owner"
+		hideOwners:Dock(BOTTOM)
+		hideOwners:DockMargin(0, 6, 0, 2)
+		hideOwners.Checked = cvOwners:GetBool()
+		hideOwners.OnToggle = function(_, on)
+			cvOwners:SetBool(on)
+			BuildPlayerList(scroll)
+		end
+	end
+
 	-- right: actions on the selected player, then round controls
 	local right = columns:Add("DPanel")
 	right:Dock(FILL)
@@ -586,7 +606,7 @@ local function OpenPanel()
 		{"Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end},
 		{"Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end},
 		{"Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, "copied " .. selected:SteamID()) end end},
-		{"Black figure", T("figure")},
+		{"Black figure", T("figure")}, {"Implode", T("implode")},
 	})
 	for _, b in ipairs(targetButtons) do
 		local think = b.Think

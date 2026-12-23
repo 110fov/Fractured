@@ -62,6 +62,7 @@ function PANEL:MakePopup(...)
 	local r = origPopup(self, ...)
 	if cv:GetBool() and not self.hgTransIn and not Skip(self) then
 		self.hgTransIn = true
+		if hg.Kit and hg.Kit.Covered() then return r end -- opened behind the black sheet
 		local target = self:GetAlpha()
 		if target <= 10 then target = 255 end
 		self:SetAlpha(0)

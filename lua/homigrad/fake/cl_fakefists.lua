@@ -48,7 +48,7 @@ local ACTION_SEQUENCES = {
 	[ACT_RAISE] = { "fists_draw", "draw", "fists_idle_01", "Idle", "idle" },
 	[ACT_LEFT] = { "attack_quick_2", "fists_left", "Attack_Quick2", "fists_right", "attack_quick_1", "Idle" },
 	[ACT_RIGHT] = { "attack_quick_1", "fists_right", "Attack_Quick", "fists_left", "attack_quick_2", "Idle" },
-	[ACT_UPPER] = { "fists_uppercut", "attack_charge_end", "Attack_Charge_End", "attack_quick_1", "fists_right", "Idle" },
+	[ACT_UPPER] = { "fists_right", "attack_charge_end", "Attack_Charge_End", "attack_quick_1", "Idle" }, -- the heavy one: a right
 	[ACT_PUSH] = { "Shove", "attack_quick_1", "fists_right", "Idle" },
 }
 

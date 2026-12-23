@@ -1082,34 +1082,53 @@ end
 	--CopyRight("ЖДИ ДОКС ЖДИ СВАТ","HomigradFontBig",ScrW()/2 +(math.cos(CurTime()*1)*15*i),ScrH()/2+(math.sin(CurTime()*1)*55*i)+15,Color(255,255,255),math.cos(CurTime()*1)*1,2+math.sin(CurTime()*1)*0.5)
 --end)
 
+-- the name of whoever you look at: fades and rises in, a thin line opens under it
+local nameUI = { a = 0, text = "", at = 0 }
 hook.Add("HUDPaint","Identifier",function()
-	if lply.organism and lply.organism.otrub then return end
-	if !lply:Alive() then return end
-	if lply:GetNetVar("disappearance", nil) then return end 
-	
-	local trace = hg.eyeTrace(lply)
-	
-	if not trace then return end
-
-	local Size = math.max(math.min(1 - trace.Fraction, 1), 0.1)
-	local x, y = trace.HitPos:ToScreen().x, trace.HitPos:ToScreen().y
-
-	if trace.Hit and (trace.Entity:IsRagdoll() or trace.Entity:IsPlayer()) then
-		if trace.Entity.PlayerClassName == "sc_infiltrator" then return end
-		if trace.Entity:GetNetVar("disappearance", nil) then return end
-
-		draw.NoTexture()
-
-		local col = trace.Entity:GetPlayerColor():ToColor()
-		col.a = 255 * Size * 1.5
-
-		local coloutline = (col.r < 50 and col.g < 50 and col.b < 50) and Color(100,100,100) or Color(0,0,0)
-		coloutline.a = 255 * Size * 1
-
-		draw.DrawText(trace.Entity:GetPlayerName() or "", "HomigradFontLarge", x + 1, y + 31, coloutline, TEXT_ALIGN_CENTER)
-
-		draw.DrawText(trace.Entity:GetPlayerName() or "", "HomigradFontLarge", x, y + 30, col, TEXT_ALIGN_CENTER)
+	if not IsValid(lply) or not lply:Alive() or (lply.organism and lply.organism.otrub) or lply:GetNetVar("disappearance", nil) then
+		nameUI.a, nameUI.ent = 0, nil
+		return
 	end
+
+	local trace = hg.eyeTrace(lply)
+	local ent = trace and trace.Hit and trace.Entity
+	if not IsValid(ent) or not (ent:IsRagdoll() or ent:IsPlayer()) or ent.PlayerClassName == "sc_infiltrator" or ent:GetNetVar("disappearance", nil) then
+		ent = nil
+	end
+
+	local ft = FrameTime()
+	if ent then
+		local name = ent:GetPlayerName() or ""
+		if name ~= nameUI.text then nameUI.text, nameUI.at = name, RealTime() end
+		if nameUI.a <= 0 then nameUI.at = RealTime() end
+		nameUI.ent = ent
+		local scr = trace.HitPos:ToScreen()
+		local k = nameUI.a <= 0 and 1 or 1 - math.exp(-ft * 16)
+		nameUI.x, nameUI.y = Lerp(k, nameUI.x or scr.x, scr.x), Lerp(k, nameUI.y or scr.y, scr.y)
+		-- further away, fainter
+		nameUI.near = math.Clamp(math.max(math.min(1 - trace.Fraction, 1), 0.1) * 1.5, 0, 1)
+		local c = ent:GetPlayerColor()
+		-- dark colours are lifted so they can be read
+		local lift = math.max(0.45 - math.max(c.x, c.y, c.z), 0)
+		nameUI.r, nameUI.g, nameUI.b = math.min(c.x + lift, 1) * 255, math.min(c.y + lift, 1) * 255, math.min(c.z + lift, 1) * 255
+	end
+	nameUI.a = math.Approach(nameUI.a, ent and 1 or 0, ft * (ent and 7 or 4))
+	if nameUI.a <= 0 or nameUI.text == "" or not nameUI.x then return end
+
+	local a = 255 * nameUI.a * (nameUI.near or 1)
+	local open = 1 - (1 - math.Clamp((RealTime() - nameUI.at) / 0.35, 0, 1)) ^ 3
+	local x, y = math.floor(nameUI.x), math.floor(nameUI.y + ScrH() * (0.028 + 0.008 * (1 - open)))
+	surface.SetFont("FracLook_Title")
+	local tw, th = surface.GetTextSize(nameUI.text)
+	for i = 1, 2 do
+		draw.SimpleText(nameUI.text, "FracLook_Title", x + i, y + i, Color(0, 0, 0, a * 0.55), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	end
+	draw.SimpleText(nameUI.text, "FracLook_Title", x, y, Color(nameUI.r, nameUI.g, nameUI.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	local lw = math.floor((tw + 12) * open)
+	surface.SetDrawColor(0, 0, 0, a * 0.5)
+	surface.DrawRect(x - math.floor(lw / 2) + 1, y + th + 4, lw, 1)
+	surface.SetDrawColor(nameUI.r, nameUI.g, nameUI.b, a * 0.6)
+	surface.DrawRect(x - math.floor(lw / 2), y + th + 3, lw, 1)
 end)
 
 --sound.PlayURL("https://cdn.discordapp.com/attachments/1254022273661145108/1257385761414582382/pon_pon_016eb317d_1.mp4?ex=66882bbe&is=6686da3e&hm=429f0e4427bdc9d80673d3bfa2eccf48221ae5572ec508fb7699274c2c7041ef&","",function() end)
@@ -1175,17 +1194,9 @@ function hg.BasicHudHint(ent, trace)
 	local x, y = trace.HitPos:ToScreen().x, trace.HitPos:ToScreen().y
 	y = y + 145 + -45
 
-	-- Fractured hint plate: dark glass, hairline, small light accent on the left
+	-- Fractured hint: a dark torn scrap
 	local f = HintBackgroundColor.a / 200
-	local bx, by = x - hint:GetWidth() / 2 - 8, y - 5
-	local bw, bh = hint:GetWidth() + 16, hint:GetHeight() + 10
-	surface.SetDrawColor(8, 8, 9, 215 * f)
-	surface.DrawRect(bx, by, bw, bh)
-	surface.SetDrawColor(255, 255, 255, 30 * f)
-	surface.DrawOutlinedRect(bx, by, bw, bh, 1)
-	surface.SetDrawColor(235, 235, 235, 190 * f)
-	surface.DrawRect(bx, by + 3, 2, bh - 6)
-	
+	hg.Kit.Plate(x - hint:GetWidth() / 2 - 20, y - 16, hint:GetWidth() + 40, hint:GetHeight() + 32, 255 * f, 4)
 	hint:Draw(x, y, TEXT_ALIGN_CENTER, nil, 175 * (HintBackgroundColor.a / 200), TEXT_ALIGN_CENTER)
 
 	if ent.AdditionalInfoFunc then

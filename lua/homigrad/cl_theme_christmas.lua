@@ -343,7 +343,7 @@ local function DrawPile(w, h, menu, dt)
 	end
 end
 
-local gradDown = Material("gui/gradient_down")
+local gradDown = hg.GradMat("gui/gradient_down")
 -- (the white frost vignette round the screen edges was removed: it washed
 -- the menus out. A faint warm glow sits under the lights instead.)
 local function DrawWarmth(w, h, k)
@@ -536,6 +536,6 @@ local function Register()
 	return true
 end
 if not Register() then
-	hook.Add("InitPostEntity", "HG_ThemeSettings", Register)
+	hook.Add("InitPostEntity", "HG_ThemeSettings", function() Register() end)
 	timer.Simple(2, Register)
 end
