@@ -1621,7 +1621,8 @@ function SWEP:Think()
 	self.Checking = math.max(self.Checking - FrameTime(), 0)
 	if IsValid(owner) and owner:IsPlayer() then
 		self:UpperThink(owner)
-		self:PowerThink(owner)
+		self:EarlyClick(owner)
+	self:PowerThink(owner)
 		if SERVER then self:FistHitThink(owner) end
 	end
 
@@ -1728,7 +1729,7 @@ end
 -- it. With E it is a push that is held the same way. A tap is a punch (or a plain push),
 -- same as the charged swings of the melee weapons (melee_combat/sh_melee_charge.lua)
 -- HIT and FIST_HIT are when the fist gets there on screen: homigrad/cl_fist_pose.lua
-local HOOK = { DELAY = 0.14, WIND = 0.55, MIN = 0.12, HIT = 0.14, UPHIT = 0.2, LEN = 0.95 }
+local HOOK = { DELAY = 0.14, WIND = 0.55, MIN = 0.12, HIT = 0.17, UPHIT = 0.2, LEN = 0.95 }
 
 local function CanHook(self, owner)
 	if not owner:IsPlayer() or owner:IsBot() or owner.PlayerClassName == "furry" then return false end
@@ -1741,7 +1742,8 @@ end
 
 -- The blow lands when the fist is out there, not on the click: that is also what
 -- the hit stop holds. Run from Think, so the lag compensation is the attacker's own.
-local FIST_HIT = 0.11
+-- jab, cross, lead hook, overhand: the same times as in homigrad/cl_fist_pose.lua
+local FIST_HIT = { 0.11, 0.13, 0.15, 0.16 }
 
 -- the four of a combination: jab, cross, hook, overhand
 function SWEP:NextPunch()
@@ -1787,6 +1789,30 @@ function SWEP:UpperThink(owner)
 	self:PrimaryAttack(true)
 	self.hgFistGo, self.hgUpNow = nil, nil
 	self.hgUpReady = self:GetNextPrimaryFire()
+end
+
+-- A click a moment before the last punch is over still counts: the next one is thrown as
+-- soon as it may be. No faster than before, but none is lost
+local EARLY = 0.35
+function SWEP:EarlyClick(owner)
+	if CLIENT and (owner ~= LocalPlayer() or not IsFirstTimePredicted()) then return end
+	local down = owner:KeyDown(IN_ATTACK)
+	local pressed = down and not self.hgClickDown
+	self.hgClickDown = down
+	if not pressed and not self.hgClickEarly then return end
+
+	if not self:GetFists() or self:GetBlocking() or self:GetIsShoving() or self:GetIsChoking() or owner:KeyDown(IN_ATTACK2)
+		or owner:KeyDown(IN_USE) or owner:KeyDown(IN_RELOAD) or IsValid(owner.FakeRagdoll) or owner:InVehicle() then
+		self.hgClickEarly = nil
+		return
+	end
+	local wait = self:GetNextPrimaryFire() - CurTime()
+	if pressed and wait > 0 and wait <= EARLY then self.hgClickEarly = CurTime() end
+	if not self.hgClickEarly or wait > 0 then return end
+	local fresh = CurTime() - self.hgClickEarly <= EARLY + 0.1
+	self.hgClickEarly = nil
+	-- (still held: the game itself goes on from there, it may become a hook)
+	if fresh and not down and not self.hgFistHold then self:PrimaryAttack() end
 end
 
 function SWEP:PowerThink(owner)
@@ -1965,7 +1991,7 @@ function SWEP:PrimaryAttack(forcespecial)
 			-- (the engine keeps sounds of a predicted attack from the attacker)
 			SuppressHostEvents(NULL)
 			sound.Play("weapons/nmrih/items/shove_0" .. math.random(1,5) .. ".wav", self:GetPos(), 70, math.random(130, 150))
-			self:FistHit(FIST_HIT, false, rand)
+			self:FistHit(FIST_HIT[self.hgPunchN] or 0.11, false, rand)
 		end
 	end
 
@@ -2780,6 +2806,8 @@ function SWEP:DoBFSAnimation(anim,time)
 		end
 		if asked == "Attack_Charge_End" then
 			self.upAt = CurTime()
+			-- the next one is a jab again, as it is on the server
+			self.jabKind, self.jabLast = 0, CurTime()
 			self.upKind = self:WindKind() == 1 and 1 or 0
 			self.upDone = self.GetUpperStart and self:GetUpperStart() or nil
 		elseif asked == "Shove" then
