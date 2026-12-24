@@ -522,7 +522,7 @@ local RoleConfigs = {
             ["weapon_traitor_poison_consumable"] = {cost = 3, name = "Potassium Cyanide Powder"},
             ["weapon_traitor_suit"] = {cost = 1, name = "Traitor Suit"},
             ["weapon_hg_jam"] = {cost = 1, name = "Door Jam"},
-            ["weapon_walkie_talkie"] = {cost = 1, name = "Walkie-Talkie"}
+            ["weapon_walkie_talkie"] = {cost = 0, name = "Walkie-Talkie"}
         },
         addons = {
             ["weapon_p22_silencer"] = {cost = 2, name = "P22 Silencer", parent = "weapon_p22"},

@@ -12,12 +12,13 @@ local MOTD = {
 Welcome to Fractured!
 
 INFORMATION:
-This server is a recreation of meleecityv1
-We are expanding on what meleecity was and will be
-All credits for meleecity v1 go to Kazoo and Crow
+Fractured is a fork of Z-city that focuses on its players.
+We want to focus on making what our community wants,
+join the discord to suggest features, I (Dante) will
+probably make them.
 
 NEW BINDS:
-Kick = bind "key" "mightyfootengaged"  (the kick bind is different to regular zcity)
+RMB+LMB with knives to throw them
 Alt+E on a ragdolled player to choke them
 
 Join the discord!
