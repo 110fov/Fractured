@@ -373,6 +373,8 @@ end
 local ARM = {
 	-- a slash: out to the side and up behind the shoulder, right across and down
 	slash = { back = { -4.2, 3.6, 2.4, -9, -15, 17 }, past = { 4.6, -4.4, -2.8, 9, 17, -15 }, twist = 17, lean = 6 },
+	-- the pocket knife: the arm is drawn across the body to the left and cuts out to the right
+	cross = { back = { 0.5, -6.5, 1.8, 3, 12, -24 }, past = { 1, 1, -1, -3, -10, 14 }, twist = -20, lean = 6, eyes = 1 },
 	-- a stab: elbow back, low at the ribs, then the whole arm behind the point
 	stab = { back = { -5.6, 1.4, -1.6, -5, -4, 9 }, past = { 6, -1.2, 0.6, 4, 3, -6 }, twist = 14, lean = 11 },
 }
@@ -402,9 +404,10 @@ local function ArmPose(wep, kind, start, pos, ang)
 			arm = { wind = 0, base = arm and select(1, Phase(wep)) or 0 }
 			wep.hgArm = arm
 		end
-		arm.def = (kind == 2 or wep:GetNetVar("mode")) and ARM.slash or ARM.stab
+		local slash = kind == 2 or wep:GetNetVar("mode")
+		arm.def = slash and (wep.ChargeCross and ARM.cross or ARM.slash) or ARM.stab
 		-- (its own animation goes far up already: in your own eyes it would be out of sight)
-		arm.eyes = prof.eyes or 1
+		arm.eyes = arm.def.eyes or prof.eyes or 1
 		-- most of it quickly, the last bit slowly
 		local x = math.Clamp((CurTime() - start) / prof.wind, 0, 1)
 		arm.wind = math.max(arm.base * (1 - smooth(x * 3)), smooth(math.min(x * 1.25, 1)) * 0.88 + 0.12 * smooth(x))

@@ -1948,16 +1948,70 @@ end)
 
 hg.velocityDamage = velocityDamage
 
+-- fractured: DeltaTime is the time since the body last touched the same thing, whichever part
+-- of it did. In a fall the first part to meet the ground was the only one that was hurt, and
+-- a drop of 25 metres cost a bruised leg. In a hard landing every part counts, once.
+local LAND_FROM, LAND_FULL = 470, 800 -- units/s into the ground: none of the other parts, all of them
+local LAND_DEAD = 1080
+local cvFall
+local function Landing(ragdoll, data)
+	if not data.HitEntity:IsWorld() then return end
+	local speed = math.abs((data.OurOldVelocity - data.TheirOldVelocity):Dot(data.HitNormal))
+	if speed <= LAND_FROM then return end
+	local ply = hg.RagdollOwner(ragdoll)
+	if not IsValid(ply) or ply.FakeRagdoll ~= ragdoll or not ply:Alive() or ply.zcNoFall or ply:HasGodMode() then return end
+	if IsValid(ragdoll.AnimModule) or IsValid(ply.GetupAnim) or ply.GetupRaising then return end
+	local org = ragdoll.organism
+	if not org or org.godmode then return end
+	cvFall = cvFall or GetConVar("hg_falldamage")
+	local mul = cvFall and cvFall:GetFloat() or 1
+	if mul <= 0 then return end
+
+	local now = CurTime()
+	local parts = ragdoll.hgLandParts
+	if not parts then parts = {} ragdoll.hgLandParts = parts end
+	local id = -1
+	for i = 0, ragdoll:GetPhysicsObjectCount() - 1 do
+		if ragdoll:GetPhysicsObjectNum(i) == data.PhysObject then id = i break end
+	end
+	if (parts[id] or 0) > now then return end
+	parts[id] = now + 1
+
+	-- what it does to the whole of you, once a landing
+	if speed > 620 and (ragdoll.hgLandNext or 0) < now then
+		ragdoll.hgLandNext = now + 1
+		local k = (speed - LAND_FROM) / (LAND_DEAD - LAND_FROM)
+		org.painadd = org.painadd + 40 * k * mul
+		org.shock = org.shock + 22 * k * mul
+		if k > 0.45 then org.internalBleed = org.internalBleed + (k - 0.45) * 7 * mul end
+		if k > 0.8 then
+			org.consciousness = math.max(org.consciousness - (k - 0.5) * mul, 0)
+			org.needotrub = true
+		end
+		if k >= 1 and k * mul >= 1 then
+			org.brain = math.min((org.brain or 0) + (k - 0.4) * mul, 1)
+			if k * mul > 1.15 then timer.Simple(0, function() if IsValid(ply) and ply:Alive() and ply.organism == org then ply:Kill() end end) end
+		end
+	end
+	return math.Clamp((speed - LAND_FROM) / (LAND_FULL - LAND_FROM), 0, 1) * mul
+end
+
 hook.Add("Ragdoll Collide", "organism", function(ragdoll, data)
 	if ragdoll == data.HitEntity then return end
-	if data.DeltaTime < 0.25 then return end
 	if not ragdoll:IsRagdoll() then return end
+	local land = Landing(ragdoll, data)
+	if land and land > data.DeltaTime then data.DeltaTime = land end
+	if data.DeltaTime < 0.25 then return end
 	if data.HitEntity:IsPlayerHolding() then return end
 
-	-- fractured: a pile of gibs hitting one body in a tick ran this chain for each of them
-	local now = CurTime()
-	if (ragdoll.hgVelDamageNext or 0) > now then return end
-	ragdoll.hgVelDamageNext = now + 0.05
+	-- fractured: a pile of gibs hitting one body in a tick ran this chain for each of them.
+	-- Only for loose things: the ground hits every part of a falling body in the same
+	-- tick, and the first soft touch must not swallow the hard ones after it.
+	if not data.HitEntity:IsWorld() then
+		local now = CurTime()
+		if (ragdoll.hgVelDamageNext or 0) > now then return end
+		ragdoll.hgVelDamageNext = now + 0.05
+	end
 
 	velocityDamage(ragdoll, data)
 	--if data.Speed < 250 then return end

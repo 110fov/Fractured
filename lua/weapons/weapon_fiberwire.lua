@@ -443,7 +443,8 @@ local function StopStrangle(self)
     self._fw_last_victim_o2 = nil
     
     self:SetNW2Float("hgSaw", 0)
-    self._fw_saw_done = nil
+    self:SetNW2Bool("hgSlit", false)
+    self._fw_saw_done, self._fw_slit = nil, nil
     if IsValid(rag) and self._fw_choke then rag:StopSound(self._fw_choke) end
     self._fw_choke = nil
     -- what the strokes hurt comes all at once afterwards: no cry of pain on every press
@@ -524,7 +525,9 @@ if SERVER then
             end
             WriteFiberwireKarma(self, rag, HITGROUP_NECK, zb and zb.MaximumHarm or 16, dmg)
         end
-        StopStrangle(self)
+        -- they stay in the wire: only letting go (LMB) drops them
+        self._fw_slit = true
+        self:SetNW2Bool("hgSlit", true)
         if victim and victim:Alive() and ZC_NeckSlash then ZC_NeckSlash(victim, "weapon_fiberwire", false, 0.55) end
     end
 
@@ -549,9 +552,8 @@ if SERVER then
         local side = owner:GetRight() * s
         -- the cleaver going into somebody, on every stroke
         sound.Play("cleaver/hit" .. math.random(3) .. ".mp3", pos, 70, math.random(97, 109), 0.6 + 0.3 * cut)
-        if cut > 0.2 then
-
-            -- blood: a few drops first, more the deeper it gets
+        do
+            -- blood: a few drops with the very first stroke, more the deeper it gets
             local ed = EffectData()
             ed:SetOrigin(pos + aim * 3 + side * 2)
             ed:SetNormal((side + aim * 0.5):GetNormalized())
@@ -591,8 +593,9 @@ if SERVER then
             if now < self._fw_saw_done then return end
             self._fw_saw_done = nil
             Slit(self, rag, victim)
-            return true
+            return
         end
+        if self._fw_slit then return end
         local use = owner:KeyDown(IN_USE)
         local pressed = use and not self._fw_use
         self._fw_use = use
@@ -916,6 +919,22 @@ function SWEP:CustomAttack()
         return true
     end
 
+    -- not round the neck: the wire still cuts the skin a little
+    local body = hg.RagdollOwner and hg.RagdollOwner(hitEnt) or hitEnt
+    if tr.HitPos:DistToSqr(owner:GetShootPos()) < 75 * 75 and (hitEnt:IsPlayer() or hitEnt:IsNPC() or hitEnt:IsRagdoll()) then
+        local ed = EffectData()
+        ed:SetOrigin(tr.HitPos)
+        ed:SetNormal(tr.HitNormal)
+        ed:SetEntity(hitEnt)
+        util.Effect("BloodImpact", ed, true, true)
+        util.Decal("Blood", tr.HitPos, tr.HitPos + owner:GetAimVector() * 60 - Vector(0, 0, 50), { hitEnt, owner })
+        sound.Play("cleaver/hit" .. math.random(3) .. ".mp3", tr.HitPos, 65, math.random(108, 118), 0.4)
+        local bone = tr.PhysicsBone and hitEnt:TranslatePhysBoneToBone(tr.PhysicsBone)
+        if IsValid(body) and body:IsPlayer() and body:Alive() and body.organism and bone and bone >= 0 and hg.organism.AddWoundManual then
+            hg.organism.AddWoundManual(body, 3, vector_origin, angle_zero, hitEnt:GetBoneName(bone), CurTime())
+        end
+    end
+
     -- No blunt damage: always cancel base attack flow
     return true
 end
@@ -1037,7 +1056,7 @@ function SWEP:CustomThink()
 
     if not isFake then
         local shotang = owner:EyeAngles()
-        shotang.pitch = Lerp(FrameTime()*10, shotang.pitch, 0)
+        shotang.pitch = Lerp(math.min(FrameTime() * 7, 1), shotang.pitch, 17) -- down at the neck
         owner:SetEyeAngles( shotang )
     end
     
@@ -1068,10 +1087,7 @@ function SWEP:CustomThink()
     -- drain oxygen and stamina while choking (server-side)
     local ragPly = hg.RagdollOwner(rag)
     if IsValid(ragPly) and ragPly:IsPlayer() and ragPly.organism then
-        if not ragPly:Alive() then
-            StopStrangle(self)
-            return
-        end
+        if not ragPly:Alive() then return end -- the body hangs in the wire until it is let go
 
         local org = ragPly.organism
         local dt = FrameTime()
@@ -1131,14 +1147,15 @@ end
 
 -- Slow attacker movement while they are strangling
 if SERVER then
-    local function StopFiberwireForPlayer(ply)
+    -- died: their own wire goes slack, but somebody who dies in one keeps hanging in it
+    local function StopFiberwireForPlayer(ply, died)
         if not IsValid(ply) then return end
 
         for _, ent in ipairs(ents.GetAll()) do
             if IsValid(ent) and ent.GetStrangling and ent:GetStrangling() then
                 local owner = ent.GetOwner and ent:GetOwner() or nil
                 local victim = GetFiberwireVictimPlayer(ent.StrangleRag)
-                if owner == ply or victim == ply then
+                if owner == ply or victim == ply and not died then
                     StopStrangle(ent)
                 end
             end
@@ -1146,7 +1163,7 @@ if SERVER then
     end
 
     hook.Add("PlayerDeath", "FiberwireStopOnDeath", function(ply)
-        StopFiberwireForPlayer(ply)
+        StopFiberwireForPlayer(ply, true)
     end)
 
     hook.Add("PlayerDisconnected", "FiberwireStopOnDisconnect", function(ply)
@@ -1233,6 +1250,16 @@ if CLIENT then
     function SWEP:DrawSawPrompt()
         if not K then return end
         local W, H = ScrW(), ScrH()
+        if self:GetNW2Bool("hgSlit", false) then -- done: they hang in it until you let go
+            local at = self.hgSlitAt or CurTime()
+            self.hgSlitAt = at
+            local a = 235 * math.Clamp((CurTime() - at - 0.6) / 0.5, 0, 1)
+            local tw = K.TextW("Let go", "FracSawLine")
+            K.Key(W / 2 - tw / 2 - 62 * H / 1080, H * 0.76 - 13 * H / 1080, "LMB", a, true)
+            draw.SimpleText("Let go", "FracSawLine", W / 2 - tw / 2 + 8 * H / 1080, H * 0.76, Color(236, 230, 218, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            return
+        end
+        self.hgSlitAt = nil
         local s, ft, now = H / 1080, math.min(FrameTime(), 0.05), CurTime()
         local cut, n = self:GetNW2Float("hgSaw", 0), self:GetNW2Int("hgSawN", 0)
         local h = self.hgSawUI

@@ -386,7 +386,7 @@ function SWEP:IsZoom()
 		return false
 	end
 
-	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner)) or (owner:IsOnGround() or owner:InVehicle() or CanAimInAir(owner))
+	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner) or hg.StumbleArm and hg.StumbleArm.On(owner)) or (owner:IsOnGround() or owner:InVehicle() or CanAimInAir(owner))
 
 	if not canzoom then
 		return false
@@ -438,6 +438,9 @@ function SWEP:IsSprinting()
 
 	-- the hands are busy with the magazine: the gun is not carried the running way
 	if self.reload or self:GetNetVar("shootgunReload", 0) > CurTime() then return false end
+
+	-- stumbling is not running: the gun is up (homigrad/sh_stumble_arm.lua)
+	if hg.StumbleArm and hg.StumbleArm.On(ply) then return false end
 
 	local jumpshoot = hg_gunbase_allow_jumpshoot:GetBool()
 
@@ -2380,6 +2383,9 @@ function SWEP:InUse()
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 	local org = ply.organism
 
+	-- held up through a stumble (homigrad/sh_stumble_arm.lua)
+	if ent != ply and hg.StumbleArm and hg.StumbleArm.On(ply) then return true end
+
 	local power = ply:GetNWFloat("power", 1)
 
 	if power < 0.4 and ent != ply then
@@ -2411,7 +2417,7 @@ function SWEP:SetHandPos(noset)
 		self.lhandik = false
 	end
 	
-	if (ent ~= ply and ent ~= ply.OldRagdoll and !hg.RagdollCombatInUse(ply)) then
+	if (ent ~= ply and ent ~= ply.OldRagdoll and !hg.RagdollCombatInUse(ply)) and not (hg.StumbleArm and hg.StumbleArm.On(ply)) then
 		self.lhandik = self.lhandik and !((hg.KeyDown(ply, IN_FORWARD + IN_BACK) or ent:GetManipulateBoneAngles(ent:LookupBone("ValveBiped.Bip01_L_Finger11"))[2] < 0) and !self.reload and !ply:InVehicle())
 	end
 

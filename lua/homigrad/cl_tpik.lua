@@ -1028,6 +1028,8 @@ function hg.DoTPIK(ply, ent)
     if not ply_r_hand_matrix or not ply_l_hand_matrix then return end
 
 	local self = ply:GetActiveWeapon()
+	-- (still busy putting the last one away: homigrad/cl_melee_draw.lua)
+	if ply.hgPut and IsValid(ply.hgPut.wep) then self = ply.hgPut.wep end
 
     local lhik2 = ((IsValid(self) and self.lhandik) or ply:InVehicle()) and hg.CanUseLeftHand(ply)
     local rhik2 = ((IsValid(self) and self.rhandik) or ply:InVehicle()) and hg.CanUseRightHand(ply)

@@ -13,29 +13,47 @@ local vector_up = Vector(0, 0, 1)
 
 local mat, gamemod = "models/flesh", engine.ActiveGamemode()
 
--- same cleanup rule the stock gib code uses
-local function shouldDespawn()
-	return (zb and zb.CROUND and zb.CROUND ~= "hmcd") or gamemod == "sandbox"
-end
+-- Every loose piece of a body goes through here (this file and gib/init_sv.lua): it
+-- shrinks away after a while, and the oldest go first when there are too many.
+local cvGibMax = CreateConVar("hg_gib_max", "40", FCVAR_ARCHIVE, "Most loose body pieces on the map, the oldest go first", 0, 200)
+local cvGibLife = CreateConVar("hg_gib_life", "25", FCVAR_ARCHIVE, "Seconds a loose body piece stays (0 = until there are too many)", 0, 300)
+local cvGibAmount = CreateConVar("hg_gib_amount", "1", FCVAR_ARCHIVE, "How many pieces fly out: 0 none, 1 normal", 0, 2)
+hg.LiveGibs = hg.LiveGibs or {}
+local liveGibs = hg.LiveGibs
+local GIB_SHRINK = 1.5
 
-local gibRemoveTime = 60 --120
+function hg.GibCount(n) return math.floor(n * cvGibAmount:GetFloat() + 0.5) end
 
--- small head bits always despawn quickly so headshot fights do not leave
--- hundreds of tiny props littering the map (performance)
--- (declared at the top: the gib functions below reference it, so a later
--- local would be out of scope for them)
-local HEAD_BIT_LIFETIME = 40 -- was 5: the bits vanished before anyone saw them
-local HEAD_BIT_SHRINK = 4    -- they keep full size, then shrink away over the last few seconds
-
--- full size for the lifetime, shrink at the end, then remove
-local function FadeBit(ent, life)
-	life = life or HEAD_BIT_LIFETIME
+-- mul: stays this many times longer (a whole arm or leg)
+function hg.TrackGib(ent, mul)
+	if not IsValid(ent) or ent.hgGibAt then return end
+	ent.hgGibAt, ent.hgGibMul = CurTime(), mul or 1
 	ent:DrawShadow(false)
-	timer.Simple(math.max(life - HEAD_BIT_SHRINK, 0), function()
-		if IsValid(ent) then ent:SetModelScale(0, HEAD_BIT_SHRINK) end
-	end)
-	SafeRemoveEntityDelayed(ent, life)
+	liveGibs[#liveGibs + 1] = ent
 end
+
+timer.Create("hg_gib_cleanup", 0.5, 0, function()
+	local n = #liveGibs
+	if n == 0 then return end
+	local now, life, keep = CurTime(), cvGibLife:GetFloat(), {}
+	local over = n - cvGibMax:GetInt()
+	for i = 1, n do
+		local ent = liveGibs[i]
+		if not IsValid(ent) then
+			over = over - 1
+		elseif over > 0 or life > 0 and now - ent.hgGibAt > life * ent.hgGibMul then
+			over = over - 1
+			ent:SetModelScale(0, GIB_SHRINK)
+			SafeRemoveEntityDelayed(ent, GIB_SHRINK)
+		else
+			keep[#keep + 1] = ent
+		end
+	end
+	table.Empty(liveGibs)
+	for i = 1, #keep do liveGibs[i] = keep[i] end
+end)
+
+local function FadeBit(ent) hg.TrackGib(ent) end
 
 -- ---------------------------------------------------------------------------
 -- gore models
@@ -95,26 +113,11 @@ local goreLimbs = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gor
 	},
 } or {}
 
--- Fallout gore pack: the severed head chunks, tumbling away
--- (no plain gorehead.mdl: it is a whole neck/spine/jaw lump, not a head piece)
-local goreHeads = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gorehead01.mdl", "GAME")) and {
-	"models/mosi/fnv/props/gore/gorehead01.mdl",
-	"models/mosi/fnv/props/gore/gorehead02.mdl",
-	"models/mosi/fnv/props/gore/gorehead03.mdl",
-	"models/mosi/fnv/props/gore/gorehead04.mdl",
-	"models/mosi/fnv/props/gore/gorehead05.mdl",
-	"models/mosi/fnv/props/gore/gorehead06.mdl",
-} or nil
-
 -- Precache every gore model up front: SetModel on a model the engine has
 -- never seen parses it mid-frame, which was a big visible hitch on the first
 -- amputation / decapitation.
 for _, models in pairs(goreLimbs) do
 	for _, mdl in ipairs(models) do util.PrecacheModel(mdl) end
-end
-
-if goreHeads then
-	for _, mdl in ipairs(goreHeads) do util.PrecacheModel(mdl) end
 end
 
 -- ---------------------------------------------------------------------------
@@ -358,7 +361,7 @@ end
 -- meat chunks (used by limb amputation and organ damage)
 function SpawnMeatGore(mainent, pos, count, force, scale)
 	force = force or vecZero
-	count = count or math.random(6, 8)
+	count = hg.GibCount(count or math.random(6, 8))
 
 	-- all chunks spawn instantly, in the same frame as the blood cloud; the
 	-- old per-frame stagger (up to 0.2s) made the gibs visibly pop out after
@@ -382,11 +385,7 @@ function SpawnMeatGore(mainent, pos, count, force, scale)
 			phys:AddAngleVelocity(VectorRand(-65, 65))
 		end
 
-		if shouldDespawn() then
-			ent:DrawShadow(false)
-			ent:SetModelScale(0, gibRemoveTime)
-			SafeRemoveEntityDelayed(ent, gibRemoveTime)
-		end
+		hg.TrackGib(ent)
 
 		ent:AddCallback("PhysicsCollide", PhysCallback)
 		-- same blood trail the small head gibs get: spray along the flight
@@ -401,7 +400,7 @@ function SpawnNuggets(mainent, pos, count, dir, power)
 	dir = (isvector(dir) and dir:LengthSqr() > 0.0001) and dir:GetNormalized() or vector_up
 	power = power or 1
 	local baseVel = IsValid(mainent) and mainent:GetVelocity() or vecZero
-	for i = 1, count do
+	for i = 1, hg.GibCount(count) do
 		for j = #nuggets, 1, -1 do
 			if not IsValid(nuggets[j]) then table.remove(nuggets, j) end
 		end
@@ -454,11 +453,7 @@ function hg.SpawnLimbGib(ent, limb, pos)
 	gib:AddCallback("PhysicsCollide", PhysCallback)
 	hg.MakeGibBloodTrail(gib)
 
-	if shouldDespawn() then
-		gib:DrawShadow(false)
-		gib:SetModelScale(0, gibRemoveTime)
-		SafeRemoveEntityDelayed(gib, gibRemoveTime)
-	end
+	hg.TrackGib(gib, 3)
 end
 
 -- Called by hg.ExplodeHead right after the stock Gib_Input ran, so the normal
@@ -499,44 +494,13 @@ function hg.SpawnExtraHeadGibs(rag, bone, force)
 	timer.Simple(0, function()
 		if not IsValid(rag) then return end
 
-		-- 2 extra head chunks bursting out along the hit direction. The stock
-		-- gib pass already produces the full severed head set; keeping the
-		-- add-on layer small avoids 15-20 physics props per decapitation.
-		if goreHeads then
-			for i = 1, 10 do
-				local chunk = newProp(goreHeads[math.random(#goreHeads)], headPos + VectorRand(-6, 6), math.Rand(0.35, 0.75))
-				local cphys = chunk:GetPhysicsObject()
-				if IsValid(cphys) then
-					cphys:SetVelocity(baseVel + dir * math.Rand(160, 320) + vector_up * math.Rand(30, 90) + VectorRand(-90, 90))
-					cphys:AddAngleVelocity(VectorRand(-260, 260))
-				end
-				chunk:AddCallback("PhysicsCollide", PhysCallback)
-				hg.MakeGibBloodTrail(chunk)
-
-				FadeBit(chunk)
-			end
-
-			-- the eyes pop out too; the gore pack has no standalone eyeball
-			-- model (they're baked into the head meshes), so a small tinted
-			-- meatbit reads as an eyeball
-			for _ = 1, 2 do
-				local eye = newProp(meatModels[1], headPos + VectorRand(-4, 4), 0.35)
-				eye:SetColor(Color(232, 226, 214, 255))
-				local ephys = eye:GetPhysicsObject()
-				if IsValid(ephys) then
-					ephys:SetVelocity(baseVel + dir * math.Rand(60, 150) + vector_up * math.Rand(75, 115) + VectorRand(-120, 120))
-					ephys:AddAngleVelocity(VectorRand(-260, 260))
-				end
-				eye:AddCallback("PhysicsCollide", PhysCallback)
-				hg.MakeGibBloodTrail(eye)
-
-				FadeBit(eye)
-			end
-		end
-
-		-- meaty splash: big chunks plus a spray of small nuggets out of the neck
-		SpawnMeatGore(rag, headPos, math.random(5, 7), force, 1)
-		SpawnNuggets(rag, headPos, math.random(10, 14), dir, 1)
+		-- meaty splash: a few chunks, then a spray of small nuggets out of the neck.
+		-- (Ten more shrunken head pieces came out here too, every one with its own pair
+		-- of eyes: that was the pile of little eyeballs.)
+		SpawnMeatGore(rag, headPos, math.random(3, 4), force, 1)
+	end)
+	timer.Simple(0.04, function()
+		if IsValid(rag) then SpawnNuggets(rag, headPos, math.random(6, 8), dir, 1) end
 	end)
 
 	-- Gib_Input (gib/init_sv.lua) already threw the decapitation cloud this tick

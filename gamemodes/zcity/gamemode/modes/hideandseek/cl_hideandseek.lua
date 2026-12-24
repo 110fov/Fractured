@@ -290,9 +290,10 @@ local function OpenWait()
 		b:SetPos(c.cx - colW / 2 + U(10), rows == 1 and H * 0.27 or c.cy - rowH * 0.46)
 		b.Paint = function() return true end
 		b.OnCursorEntered = function()
-			if cvar:GetInt() ~= i then surface.PlaySound("ui/buttonrollover.wav") end
+			if cvar:GetInt() ~= i and CurTime() - introAt >= INTRO_LEN then surface.PlaySound("ui/buttonrollover.wav") end
 		end
 		b.DoClick = function()
+			if CurTime() - introAt < INTRO_LEN then return end -- they are not up yet
 			c.hit = RealTime()
 			surface.PlaySound("physics/metal/weapon_impact_soft" .. math.random(1, 3) .. ".wav")
 			if cvar:GetInt() == i then return end
@@ -339,16 +340,22 @@ local function OpenWait()
 
 	p.Paint = function(s, w, h)
 		local now = RealTime()
-		-- comes up over the end of the intro (the intro itself is black for
-		-- seekers), then stays solid
-		local a = math.Clamp((CurTime() - introAt - INTRO_LEN + 1) / 1, 0, 1)
+		-- one thing at a time on the same black: who you are, and when that has
+		-- gone, the weapons
+		local e = CurTime() - introAt
+		local a = K.InOut((e - INTRO_LEN) / 0.9)
+		surface.SetDrawColor(7, 6, 6, 255)
+		surface.DrawRect(0, 0, w, h)
+		if e < INTRO_LEN then
+			MODE.HNSSeekerIntro(e)
+			K.Grain(0, 0, w, h, 8)
+			return
+		end
 		local t = ReleaseAt()
 		local left = t > 0 and math.max(t - CurTime(), 0) or nil
 		local urgent = left and left <= 10
 		local beat = urgent and (left % 1) ^ 3 or 0
 
-		surface.SetDrawColor(7, 6, 6, 255 * a)
-		surface.DrawRect(0, 0, w, h)
 		K.Glow(w * 0.5, h * 0.3, w * 0.6, h * 0.7, 70, 30, 26, (110 + 60 * beat) * a)
 		K.Grad("d", 0, h * 0.5, w, h * 0.5, 0, 0, 0, 230 * a)
 		K.Grad("l", 0, 0, w * 0.2, h, 0, 0, 0, 190 * a)
@@ -617,14 +624,14 @@ hook.Add("Think", "HNS_IntroChat", function()
 end)
 
 -- The hiders' own: you are already in the closet. Light falls through the slats
--- of the door, and somebody walks past outside.
-local SHADOW_FROM, SHADOW_TIME = 1.1, 3.6
+-- of the door. Somebody comes, stops, turns to face the door, and the light goes out.
+local COME, STOP, TURN = 1.2, 3.5, 4.4
 local shadow = {}
 local function DropShadow()
 	for _, k in ipairs({ "ent", "wep" }) do if IsValid(shadow[k]) then shadow[k]:Remove() end end
 	shadow = {}
 end
-local function DrawShadow(k, w, h, dt)
+local function DrawShadow(e, w, h, dt)
 	if not IsValid(shadow.ent) then
 		if shadow.tried then return end
 		shadow.tried = true
@@ -645,10 +652,16 @@ local function DrawShadow(k, w, h, dt)
 		shadow.ent, shadow.wep = ent, wep
 	end
 	local ent = shadow.ent
-	ent:SetPos(Vector(0, Lerp(k, 100, -100), 0))
-	ent:SetAngles(Angle(0, -90, 0))
-	-- looks at the door for a moment as it goes by
-	ent:SetPoseParameter("head_yaw", 62 * math.sin(math.Clamp((k - 0.25) / 0.5, 0, 1) * math.pi))
+	local turn = Smooth((e - TURN) / 0.9)
+	if e > STOP and not shadow.still then
+		shadow.still = true
+		ent:ResetSequence(ent:LookupSequence("idle_all_01"))
+	end
+	-- faces the door in the end, and comes a step closer
+	ent:SetPos(Vector(26 * Smooth((e - TURN - 1) / 0.8), Lerp(math.Clamp((e - COME) / (STOP - COME), 0, 1), 120, 0), 0))
+	ent:SetAngles(Angle(0, Lerp(turn, -90, 0), 0))
+	-- the head goes first
+	ent:SetPoseParameter("head_yaw", 62 * Smooth((e - STOP - 0.2) / 0.5) * (1 - turn))
 	ent:FrameAdvance(dt)
 	ent:InvalidateBoneCache()
 	ent:SetupBones()
@@ -668,7 +681,7 @@ local function HiderIntro(e, hold)
 	local w, h = ScrW(), ScrH()
 	local cine = hold > 0
 	-- without the camera intro the black has to be gone at INTRO_LEN
-	local out = cine and INTRO_LEN - 0.3 or INTRO_LEN - K.INTRO_OPEN
+	local out = cine and INTRO_LEN + 0.9 or INTRO_LEN - K.INTRO_OPEN
 	if e >= out and not cine then
 		if hg.IntroCamera then hg.IntroCamera(INTRO_LEN - e) end
 		K.Reveal(K.IntroOpen(e, INTRO_LEN))
@@ -677,21 +690,27 @@ local function HiderIntro(e, hold)
 	surface.SetDrawColor(0, 0, 0, 255)
 	surface.DrawRect(0, 0, w, h)
 	if e > out then return end
-	local a = math.Clamp((out - e) / 0.5, 0, 1)
+	local a = math.Clamp((out - e) / 0.4, 0, 1)
 
+	-- the light outside: flickers, then it is gone
+	local off = out - 1.1
 	local light = Smooth((e - 0.25) / 1.1) * a
-	local k = math.Clamp((e - SHADOW_FROM) / SHADOW_TIME, 0, 1)
+	if e > off then light = 0 elseif e > off - 0.5 then light = light * (math.sin(e * 71) > -0.2 and 1 or 0.25) end
+	if e > off and not shadow.off then
+		shadow.off = true
+		surface.PlaySound("buttons/lightswitch2.wav")
+	end
 	if light > 0 then
 		-- the room outside
 		surface.SetDrawColor(30 * light, 37 * light, 46 * light, 255)
 		surface.DrawRect(0, 0, w, h)
 		K.Glow(w * 0.5, h * 0.36, w * 0.52, h * 0.62, 176, 192, 210, 215 * light)
-		if k > 0 and k < 1 then
-			DrawShadow(k, w, h, math.min(RealFrameTime(), 0.1))
-			local step = math.floor((e - SHADOW_FROM) / 0.56)
-			if step ~= shadow.step then
+		if e > COME then
+			DrawShadow(e, w, h, math.min(RealFrameTime(), 0.1))
+			local step = math.floor((e - COME) / 0.56)
+			if step ~= shadow.step and (e < STOP or e > TURN + 1 and e < TURN + 1.8) then
 				shadow.step = step
-				LocalPlayer():EmitSound("player/footsteps/wood" .. (step % 4 + 1) .. ".wav", 60, 88, 0.12 + 0.3 * math.sin(k * math.pi))
+				LocalPlayer():EmitSound("player/footsteps/wood" .. (step % 4 + 1) .. ".wav", 60, 88, 0.14 + 0.1 * math.min(step, 4))
 			end
 		end
 		-- the door: slats, each with the light lying on its upper edge
@@ -747,11 +766,17 @@ end)
 local function DrawIntro()
 	local e, hold = IntroTime()
 	if not e then return end
-	if not IsSeeker() then
-		local ok, err = pcall(HiderIntro, e, hold)
-		if not ok and not shadow.err then shadow.err = true ErrorNoHalt("[hideandseek] hider intro: " .. tostring(err) .. "\n") end
+	if IsSeeker() then
+		-- theirs is part of the waiting screen; this is only for when that is not up
+		if not IsValid(waitPanel) then MODE.HNSSeekerIntro(e) end
 		return
-	end	local name, goal, col
+	end
+	local ok, err = pcall(HiderIntro, e, hold)
+	if not ok and not shadow.err then shadow.err = true ErrorNoHalt("[hideandseek] hider intro: " .. tostring(err) .. "\n") end
+end
+
+function MODE.HNSSeekerIntro(e)
+	local name, goal, col
 	if role == ROLE_LEAD then
 		name, goal, col = "Lead Seeker", "Kill them all.", Color(176, 26, 22)
 	else

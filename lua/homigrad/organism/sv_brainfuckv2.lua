@@ -278,6 +278,13 @@ local function getPostureState(org)
 	if org.headamputated or neckCutOwns(org) then return end
 	-- fractured: a forced pose (hg_posture_force / hg_posture_test) has the body
 	if org.hgPostureForced and org.hgPostureVariant then return end
+	-- the dead do not posture (hg_posture_dead)
+	local body = org.owner
+	if hg.PostureDead and not hg.PostureDead() and IsValid(body)
+		and (body:IsPlayer() and not body:Alive() or body:IsRagdoll() and not org.fakePlayer) then return end
+	-- one posture for one injury: sv_posture_force.lua already gave this body its own,
+	-- and only clearly more damage brings on another
+	if org.hgPostureVariant or (org.brain or 0) < (org.hgPostureDone or -1) + 0.2 then return end
 
 	local selected
 	local selectedSeverity
@@ -346,11 +353,11 @@ end
 local shadowParams = {}
 local brainfuckv2Rev = 10
 local poseFadeTime = 8
-local taserPhaseTime = 0.5
+local taserPhaseTime = 0 -- fractured: no other pose for half a second first, it snapped
 local skipChance = 0.25
 local flopChance = 0.25
 local flopSpeed = 55
-local legChance = 0.3
+local legChance = 0 -- fractured: both postures are done with straight legs and pointed feet, never knees up
 local slowTime = 3
 local legBones = {[8] = true, [9] = true, [11] = true, [12] = true, [13] = true, [14] = true}
 local taserBones = {2, 3, 4, 5, 6, 7, 8, 9, 11, 12}
@@ -550,6 +557,11 @@ local function applyPosture(rag, posture)
 
 	local dampNow = 10 + 40 * fade
 	local ssNow = 0.001 + (1 - fade) * 0.4
+	-- fractured: the muscles draw up over a second and a half, not in one frame
+	local rise = math.Clamp(elapsed / 1.6, 0, 1)
+	rise = rise * rise * (3 - 2 * rise)
+	ssNow = math.max(ssNow, 0.5 * (1 - rise))
+	pulseMul = pulseMul * (0.2 + 0.8 * rise)
 
 	local female = string.find(string.lower(rag:GetModel() or ""), "female", 1, true) ~= nil
 	local legs = getLegOffsets(rag, female)
@@ -651,6 +663,7 @@ hook.Add("Org Clear", "BrainfuckV2", function(org)
 	org.brainfuckv2Severe = nil
 	org.brainfuckv2LastSeverity = nil
 	org.brainfuckv2Allowed = nil
+	org.hgPostureDone = nil
 end)
 
 hook.Add("Should Fake Up", "BrainfuckV2", function(ply)

@@ -92,6 +92,11 @@ function T.Find(st, time)
 	local trip = BodyAhead(st, dir, reach) or PropAhead(st, dir, reach)
 	if not trip then return end
 	trip.speed = v
+	-- going carefully they see it and lift the foot over, if it is low enough
+	if (st.haste or 0) < -0.35 and not trip.tall and trip.top < 16 and math.random() < 0.6 then
+		st.nextTrip = time + 0.6
+		return
+	end
 	-- leaning on a wardrobe is no fall, running into one is
 	if trip.tall and v < 85 then return end
 

@@ -32,6 +32,9 @@ UI.FontFace = "Georgia" -- serif system font; change here to restyle every text 
 UI.Subtitle = "Everything takes effect as you change it"
 
 UI.CategoryOrder = {
+	"Keybinds",
+	"Performance",
+	"Server performance",
 	"Gameplay",
 	"View",
 	"Weapons",
@@ -76,6 +79,7 @@ local function SY(px) return math.Round(px * ScrH() / 1080) end
 
 function UI.SetValue(opt, value)
 	if isbool(value) then value = value and "1" or "0" end
+	if opt.set then opt.set(value) return end -- a server setting (cl_menu_performance.lua)
 	RunConsoleCommand(opt.convar, tostring(value))
 end
 
@@ -94,7 +98,7 @@ function UI.CollectOptions(categoryName)
 	if not cat then return list end
 
 	for convarName, data in pairs(cat) do
-		local cvar = GetConVar(convarName)
+		local cvar = data.cvarObj or GetConVar(convarName)
 		if not cvar then continue end
 
 		local desc = data.desc or cvar:GetHelpText() or ""
@@ -114,6 +118,8 @@ function UI.CollectOptions(categoryName)
 			max      = data.max,
 			order    = data.order or 0,
 			choices  = data.choices,
+			group    = data.group,
+			set      = data.set,
 		}
 	end
 
@@ -125,13 +131,18 @@ function UI.CollectOptions(categoryName)
 	return list
 end
 
+-- a category that builds its own content: UI.Pages[name] = function(menu, scroll) end
+UI.Pages = UI.Pages or {}
+
 local function CategoryShown(name)
 	local check = UI.CategoryVisible[name]
 	if check and not check() then return false end
+	if UI.Pages[name] then return true end
 	return #UI.CollectOptions(name) > 0
 end
 
 function UI.GetCategories()
+	for name in pairs(UI.Pages) do hg.settings.tbl[name] = hg.settings.tbl[name] or {} end
 	local out, seen = {}, {}
 	for _, name in ipairs(UI.CategoryOrder) do
 		if not seen[name] and hg.settings.tbl[name] and CategoryShown(name) then
@@ -759,7 +770,7 @@ function PANEL:Init()
 	self:SetSize(w, h)
 	self.Search = "" -- (fades in by itself: cl_frac_menu_transitions)
 	self.Categories = UI.GetCategories()
-	self.Category = self.Categories[1]
+	self.Category = table.HasValue(self.Categories, "Gameplay") and "Gameplay" or self.Categories[1]
 
 	self.marginL = SY(90)
 	local menu = self
@@ -823,6 +834,18 @@ function PANEL:AddHeader(text, first)
 	end
 end
 
+-- a smaller heading between rows
+function PANEL:AddGroup(text)
+	local hdr = vgui.Create("DPanel", self.Scroll)
+	hdr:Dock(TOP)
+	hdr:DockMargin(0, SY(14), 0, SY(4))
+	hdr:SetTall(SY(40))
+	local dec = K.Dec(Tr(text), 0.04)
+	function hdr:Paint(w, h)
+		draw.SimpleText(K.DecText(dec), "FracK_Sub", SY(18), h / 2, Color(190, 72, 62), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	end
+end
+
 function PANEL:AddEmpty(text)
 	local lbl = vgui.Create("DPanel", self.Scroll)
 	lbl:Dock(TOP)
@@ -842,7 +865,16 @@ function PANEL:Rebuild()
 	if q == "" then
 		if self.Category then
 			self:AddHeader(self.Category, true)
+			if UI.Pages[self.Category] then
+				UI.Pages[self.Category](self, scroll)
+				any = true
+			end
+			local group
 			for _, opt in ipairs(UI.CollectOptions(self.Category)) do
+				if opt.group and opt.group ~= group then
+					group = opt.group
+					self:AddGroup(group)
+				end
 				UI.BuildRow(scroll, opt)
 				any = true
 			end

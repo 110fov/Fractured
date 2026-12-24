@@ -4,7 +4,7 @@ util.AddNetworkString("hns_cine") -- s->c: kind, start, length, walk end, yaw, l
 
 local HULL_MIN, HULL_MAX = Vector(-16, -16, 0), Vector(16, 16, 72)
 local ROW, SIDE = 62, 56 -- between the rows / between shoulders
-local WALK_MAX = 460
+local WALK_MAX = 900
 
 local function NotPlayer(ent)
 	return not (ent:IsPlayer() or ent:IsWeapon() or ent:IsRagdoll())
@@ -200,7 +200,7 @@ function MODE:StageCine(kind, players)
 
 		local walk = 0
 		if kind == MODE.HNS_CINE_HIDER then
-			walk = now + math.min(K.len, ahead / math.max(ply:GetWalkSpeed(), 50))
+			walk = now + math.min(K.len, ahead / math.max(ply:GetRunSpeed(), 100))
 		end
 		local camYaw = yaw
 		if star then

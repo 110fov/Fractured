@@ -1368,10 +1368,8 @@ end
 local function WrapTurns(load) return math.Clamp(math.ceil(load / 6), 1, 7) end
 
 if CLIENT then
-	local matCircleInner = Material("vgui/bandagecircleinner.png")
 	local matOuter = Material("vgui/bandageouter.png")
 	local matRoll = Material("vgui/bandageroll.png")
-	local matStick = Material("vgui/bandagestick.png")
 
 	local function WoundWorldPos(ent, wound)
 		local bone = wound[4]
@@ -1702,6 +1700,17 @@ if CLIENT then
 
 	local gradMat = hg.GradMat("vgui/gradient-d")
 
+	local discPoly = {}
+	local function Disc(x, y, r)
+		for i = 1, 56 do
+			local a = math.pi * 2 * i / 56
+			local v = discPoly[i]
+			if not v then v = {} discPoly[i] = v end
+			v.x, v.y = x + math.cos(a) * r, y + math.sin(a) * r
+		end
+		surface.DrawPoly(discPoly)
+	end
+
 	-- a ring segment between radii r1 < r2, angles in degrees (clockwise on screen)
 	local function Ring(cx, cy, r1, r2, a0, a1, segStep)
 		if a1 <= a0 then return end
@@ -1785,9 +1794,9 @@ if CLIENT then
 		local r = size * (0.09 + 0.4 * sev) * (1 - 0.8 * cover) * (0.4 + 0.6 * intro) * (1 + beat)
 		local red = math.Clamp(sev * 2.4, 0, 1)
 		-- under the cloth it goes brown and faint
-		local cr = Lerp(red, 238, Lerp(cover, 172, 124))
-		local cg = Lerp(red, 226, Lerp(cover, 14, 30))
-		local cb = Lerp(red, 220, Lerp(cover, 14, 22))
+		local cr = Lerp(red, 158, Lerp(cover, 172, 124))
+		local cg = Lerp(red, 62, Lerp(cover, 14, 30))
+		local cb = Lerp(red, 50, Lerp(cover, 14, 22))
 		local a = 255 * intro * (1 - 0.45 * cover)
 		draw.NoTexture()
 		surface.SetDrawColor(cr * 0.55, cg * 0.5, cb * 0.5, a * 0.55)
@@ -1927,9 +1936,17 @@ if CLIENT then
 		-- (the stacked-disc glow on the wound was removed: it showed as banded rings)
 
 		-- the limb
-		surface.SetDrawColor(255, 255, 255, 255 * intro)
-		surface.SetMaterial(matCircleInner)
-		surface.DrawTexturedRectRotated(cx, cy, size * 2 * (0.9 + 0.1 * intro), size * 2 * (0.9 + 0.1 * intro), 0)
+		-- (skin, round: darker where it turns away, the light from above on the left)
+		draw.NoTexture()
+		local limbR = size * (0.9 + 0.1 * intro)
+		surface.SetDrawColor(0, 0, 0, 110 * intro)
+		Disc(cx + size * 0.03, cy + size * 0.05, limbR * 1.03)
+		for i = 0, 21 do
+			local k = i / 21
+			local e = 1 - (1 - k) ^ 2.2
+			surface.SetDrawColor(Lerp(e, 104, 205), Lerp(e, 68, 158), Lerp(e, 54, 132), 255 * intro)
+			Disc(cx - size * 0.1 * k, cy - size * 0.12 * k, limbR * (1 - 0.62 * k))
+		end
 
 		-- the track the roll travels along: fine dashes
 		local rollDist = size * 1.05
@@ -1941,8 +1958,15 @@ if CLIENT then
 		for i = 0, 71 do
 			if i % 2 == 0 then
 				surface.SetDrawColor(255, 255, 255, 38 * intro)
-				Ring(cx, cy, rollDist - 1, rollDist + 1, i * 5, i * 5 + 3, 3)
+				Ring(cx, cy, bandOut + size * 0.05, bandOut + size * 0.05 + 2, i * 5, i * 5 + 3, 3)
 			end
+		end
+
+		-- round the track: what this turn has done so far, filling up behind the roll
+		local lapDone = math.Clamp(progress - (lap - 1) * 360, 0, 360)
+		if lapDone > 1 then
+			surface.SetDrawColor(112, 176, 104, 215 * intro)
+			Ring(cx, cy, bandOut + size * 0.03, bandOut + size * 0.075, self.MinigameAngle - lapDone, self.MinigameAngle, 5)
 		end
 
 		-- the cloth going across it, lap after lap, and the wound underneath
@@ -1950,11 +1974,6 @@ if CLIENT then
 		self:DrawWoundMark(cx, cy, size, frac, intro)
 		-- the same cloth round the limb
 		self:DrawRoundLayers(cx, cy, size, progress, LayerRadius(1), layerStep, bandHalf)
-		-- the strip pulled from the roll to the limb
-		surface.SetDrawColor(255, 255, 255, 255 * intro)
-		surface.SetMaterial(matStick)
-		surface.DrawTexturedRectRotated(cx, cy, size * 2, size * 2, -self.MinigameAngle)
-
 		-- the roll, with a shadow and a glow when it can be grabbed
 		local rad = math.rad(self.MinigameAngle)
 		local painK = self.MinigamePainK or 0
@@ -1979,8 +1998,9 @@ if CLIENT then
 		surface.SetDrawColor(255, 255, 255, 255 * intro)
 		surface.DrawTexturedRectRotated(rx, ry, rs, rs, self.MinigameRollRot or 0)
 
-		-- before the first drag: a chevron trail showing which way to go
-		if not self.MinigameDragging and progress < 1 then
+		-- which way to go: always ahead of the roll, fainter while it is moving
+		self.MinigameLead = Lerp(math.min(FrameTime() * 8, 1), self.MinigameLead or 1, self.MinigameDragging and 0.35 or 1)
+		if progress < required then
 			for i = 1, 4 do
 				local a = rad + math.rad(10 + i * 9)
 				local pulse = (math.sin(now * 5 - i * 0.9) + 1) / 2
@@ -1988,7 +2008,7 @@ if CLIENT then
 				local tx, ty = -math.sin(a), math.cos(a)
 				local nx, ny = math.cos(a), math.sin(a)
 				local s = size * 0.06
-				surface.SetDrawColor(255, 255, 255, (60 + 150 * pulse) * intro)
+				surface.SetDrawColor(255, 255, 255, (60 + 150 * pulse) * intro * self.MinigameLead)
 				for k = 0, 1 do
 					surface.DrawLine(px - tx * s + nx * s + k, py - ty * s + ny * s, px + tx * s * 0.4 + k, py + ty * s * 0.4)
 					surface.DrawLine(px - tx * s - nx * s + k, py - ty * s - ny * s, px + tx * s * 0.4 + k, py + ty * s * 0.4)

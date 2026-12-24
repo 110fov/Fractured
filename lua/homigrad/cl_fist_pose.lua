@@ -15,141 +15,134 @@ local F = {}
 local UP = Vector(0, 0, 1)
 hg.FistPose = F
 
+-- the guard: fists closed tight at the height of the chin and as wide as the shoulders, the
+-- thumb side up and the knuckles to the front, the elbows a little outside the body. The
+-- lead hand is higher and further out. (A punch turns the fist over on its way.)
 local IDLE = {
-	L = { 9.4, 5, -6.1, 0.44, -0.2, 0.87, -0.6, -0.75, 0.2, 1, 8, -22 }, -- the lead hand
-	R = { 7.8, 4.8, -6.1, 0.34, -0.26, 0.9, -0.62, -0.75, 0.1, -1, 8.5, -22 }, -- the rear one, by the chin
+	L = { 10.6, 5.4, -6.2, 0.62, -0.24, 0.75, -0.6, -0.4, 0.7, -3, 15.5, -21 }, -- the lead hand, out in front
+	R = { 8.8, 5.4, -7.9, 0.64, -0.26, 0.72, -0.6, -0.42, 0.68, -4, 16, -21 }, -- the rear one, by the chin
 }
--- both forearms upright in front of the face, the fists at the brow, elbows in
--- and down: you look out between them
-local BLOCK = { 7.2, 3.9, -1.5, 0.06, -0.16, 0.98, -0.62, -0.75, 0.06, 7, 5, -24 }
+-- what you see of them yourself: the way GMod holds its own fists, big and close, the
+-- thumbs to you and the forearms coming in from the corners
+local OWN = {
+	L = { 14, 5.4, -5.6, 0.76, -0.28, 0.59, -0.5, -0.4, 0.77, -3, 16, -21 },
+	R = { 12.4, 5.5, -6.7, 0.75, -0.29, 0.6, -0.5, -0.42, 0.76, -4, 16, -21 },
+}
+-- covered up: the lead hand out in front at the brow, the rear one tight against the
+-- cheek and lower, never the same twice over. The elbows hang outside the shoulders, or
+-- the forearms would cross as you look down
+local BLOCK = {
+	L = { 8.8, 3.3, -2, 0.2, -0.34, 0.92, -0.62, -0.75, 0.1, 3, 11, -21 },
+	R = { 6.6, 4.4, -3.6, 0.1, -0.24, 0.96, -0.64, -0.74, 0.06, 0, 10, -22 },
+}
+local OWN_BLOCK = {
+	L = { 11.4, 3.3, -3.4, 0.42, -0.3, 0.86, -0.5, -0.82, 0.24, 1, 12, -24 },
+	R = { 9.8, 4.5, -4.6, 0.36, -0.28, 0.89, -0.52, -0.82, 0.24, 0, 12, -24 },
+}
 -- the hand that is not punching
-local CHIN = { 7.4, 5.2, -5.9, 0.24, -0.28, 0.93, -0.62, -0.75, 0.1, 1, 7.5, -23 }
+local CHIN = { 7.8, 5.8, -6.8, 0.46, -0.3, 0.84, -0.66, -0.45, 0.6, -2, 13.5, -22 }
 local DOWN = { 5, 8, -17, 0.9, 0, -0.3, 0, -0.6, 0.8, 0, 12, -24 }
 -- the uppercut, loaded: the fist low by the ribs, the elbow behind it
-local LOW = { 8.6, 6.4, -9.8, 0.86, -0.2, 0.3, 0.1, 0.8, 0.55, -10, 9, -22 }
+local LOW = { 8, 6.2, -10, 0.86, -0.2, 0.3, 0.1, 0.8, 0.55, -10, 9, -22 }
 -- the other hand under a heavy blow: tucked in at the cheek, out of its way
-local TUCK = { 7.3, 6.2, -6.5, 0.24, -0.25, 0.94, -0.62, -0.75, 0.1, 0, 9, -23 }
+local TUCK = { 7.2, 6.4, -7.6, 0.34, -0.27, 0.9, -0.68, -0.48, 0.55, -1, 12.5, -22 }
 -- the right hook, drawn back
-local COCKED = { 6.8, 9.2, -6, 0.5, -0.35, 0.78, -0.75, -0.2, 0.6, -10, 20, -14 }
+local COCKED = { 6.6, 7.8, -5.6, 0.5, -0.35, 0.78, -0.75, -0.2, 0.6, -10, 16, -17 }
 
-<<<<<<< Updated upstream
--- load: drawn back a touch; through: the point the fist bends round; out: contact;
--- past: where it runs on to. body: the lean forward and the drop of the hips as it
--- lands, then both while it is drawn back
-local PUNCH = {
-	-- jab: snaps out and is back before you see it
-	{ load = { 8.4, 4.9, -6 }, through = { 13, 3.2, -3.4 }, out = { 15, 1.7, -1.5, 1, -0.12, 0.16, 0, -1, 0.12, 4, 6, -26 }, past = { 16, 1.4, -1.4, 1, -0.1, 0.12, 0.04, -1, 0.04, 5, 6, -26 }, stay = 0.04, back = 0.25, twist = 1, body = { 6, 1.4, 0, 0.6 } },
-	-- cross: the whole right side goes in behind it
-	{ load = { 6.4, 5.4, -6.6 }, through = { 12, 3.8, -2.6 }, out = { 15.6, 1.5, -1.4, 1, -0.12, 0.14, 0, -1, 0.12, 4, 7, -26 }, past = { 17, 0.8, -1.5, 0.98, -0.18, 0.08, 0.04, -1, 0.04, 5, 7, -26 }, stay = 0.06, back = 0.34, twist = 2.1, body = { 12, 2.8, -4, 1.6 } },
-	-- lead hook: a short whip with the elbow up behind it
-	{ load = { 7.2, 8.4, -6.6 }, through = { 15, 13, -1 }, out = { 13.6, 1.6, -0.9, 0.34, -0.94, 0.05, -0.25, -0.1, 0.96, 4, 22, -6 }, past = { 12, -3.2, -1.2, 0, -0.98, 0, -0.2, 0, 0.97, 6, 20, -7 }, stay = 0.08, back = 0.36, twist = 1.9, body = { 6, 3, -2, 2.4 } },
-	-- over the top: up beside the ear, then down through it
-	{ load = { 6.6, 6.8, -1.6 }, through = { 12.4, 6.6, 4.6 }, out = { 17.4, 0.8, -4.2, 0.85, -0.2, -0.48, 0.1, -1, 0.1, 3, 18, -4 }, past = { 15.8, -2, -8.6, 0.7, -0.3, -0.7, 0.1, -1, 0.1, 4, 17, -9 }, stay = 0.09, back = 0.4, twist = 2.2, body = { 17, 4.5, -5, 0 } },
-=======
 -- hit: seconds until it lands, the same as on the server (weapon_hands_sh.lua). load:
 -- drawn back; through: the point the fist bends round; out: contact; past: where it runs
 -- on to when nothing is in the way. sink: how far it goes on into somebody. body: the lean
 -- forward and the drop of the hips as it lands, then both while it is drawn back.
 -- own: the same blow laid out for your own view: just as long an arm, driven straight away
 -- from you out of the corner, the back of the fist up and the wrist in line behind it.
--- lunge: how far your eyes go in behind it
+-- lunge: how far your eyes go in behind it. lift: how much of the way the elbow is up already
+-- as it sets off (hooks); without it the elbow stays down behind the fist until the arm is
+-- nearly out
 local PUNCH = {
 	-- jab: snaps out and is back before you see it
 	{
-		hit = 0.11, stay = 0.05, back = 0.34, sink = 1, twist = 1.4, body = { 7, 1.4, -1, 0.8 },
+		hit = 0.11, stay = 0.035, back = 0.32, sink = 1.4, twist = 1.8, body = { 9, 1.6, -1.5, 1 },
 		load = { 6.6, 5.4, -6.2 }, through = { 11.5, 4.2, -4 },
-		out = { 16, 1.5, -2.2, 0.99, -0.17, 0.05, -0.06, -0.99, 0.12, 2, 14, -17 },
-		past = { 17.2, 1.1, -2.2, 0.99, -0.16, 0.02, -0.05, -0.99, 0.1, 3, 14, -17 },
+		out = { 16, 1.5, -2.2, 0.99, -0.17, 0.05, -0.06, -0.99, 0.12, 4, 11.5, -22 },
+		past = { 17.2, 1.1, -2.2, 0.99, -0.16, 0.02, -0.05, -0.99, 0.1, 4, 12, -21 },
 		own = {
-			lunge = 1.5, load = { 4.4, 5.6, -6.4 }, through = { 12, 3.9, -5 },
-			out = { 18.6, 1.5, -3.5, 0.98, -0.14, 0.12, -0.12, -0.97, 0.2, 0, 15, -16 },
-			past = { 20.4, 1.1, -3.4, 0.98, -0.12, 0.1, -0.1, -0.98, 0.18, 1, 15, -16 },
+			lunge = 1.5, load = { 10, 5.2, -6.4 }, through = { 12, 3.9, -5 },
+			out = { 18.6, 1.5, -3.5, 0.98, -0.14, 0.12, -0.12, -0.97, 0.2, 4, 12, -22 },
+			past = { 20.4, 1.1, -3.4, 0.98, -0.12, 0.1, -0.1, -0.98, 0.18, 4, 12.5, -21 },
 		},
 	},
 	-- cross: the whole right side goes in behind it
 	{
-		hit = 0.13, stay = 0.07, back = 0.42, sink = 1.6, twist = 2.6, body = { 13, 2.8, -5, 2 },
+		hit = 0.13, stay = 0.05, back = 0.4, sink = 2.2, twist = 3.2, body = { 16, 3.2, -6, 2.4 },
 		load = { 5.4, 6.6, -5.8 }, through = { 11, 6, -3.6 },
-		out = { 16.6, 1.5, -2, 0.93, -0.34, 0.1, -0.2, -0.97, 0.08, 2, 16, -15 },
-		past = { 18.2, 0.8, -2.4, 0.93, -0.34, 0.05, -0.18, -0.98, 0.04, 3, 16, -15 },
+		out = { 16.6, 1.5, -2, 0.93, -0.34, 0.1, -0.2, -0.97, 0.08, 4, 12.5, -21 },
+		past = { 18.2, 0.8, -2.4, 0.93, -0.34, 0.05, -0.18, -0.98, 0.04, 4, 13, -20 },
 		own = {
-			lunge = 2.6, load = { 3.6, 7.2, -5.6 }, through = { 12.4, 5.4, -4.2 },
-			out = { 19.4, 0.9, -3.3, 0.96, -0.24, 0.1, -0.2, -0.96, 0.18, 0, 16, -14 },
-			past = { 21.4, 0.1, -3.6, 0.96, -0.24, 0.06, -0.18, -0.97, 0.14, 1, 16, -14 },
+			lunge = 2.6, load = { 7.4, 6.4, -6 }, through = { 12.4, 5.4, -4.2 },
+			out = { 19.4, 0.9, -3.3, 0.96, -0.24, 0.1, -0.2, -0.96, 0.18, 4, 12.8, -21 },
+			past = { 21.4, 0.1, -3.6, 0.96, -0.24, 0.06, -0.18, -0.97, 0.14, 4, 13.2, -20 },
 		},
 	},
 	-- lead hook: a short whip with the elbow up behind it
 	{
-		hit = 0.15, stay = 0.12, back = 0.44, sink = 1.6, twist = 2.2, body = { 7, 3, -3, 2.4 }, carry = 0.35,
+		hit = 0.15, stay = 0.09, back = 0.42, sink = 2.2, twist = 2.9, body = { 9, 3.4, -4, 2.8 }, carry = 0.5, lift = 0.3,
 		load = { 6.6, 8.6, -5.4 }, through = { 15.5, 13, -1 },
-		out = { 13.6, 1.6, -0.9, 0.34, -0.94, 0.05, -0.25, -0.1, 0.96, 4, 22, -6 },
+		out = { 13.6, 1.6, -0.9, 0.34, -0.94, 0.05, -0.25, -0.1, 0.96, 3, 21, -10 },
 		past = { 11, -4.4, -1.6, -0.12, -0.98, -0.04, -0.2, 0.05, 0.97, 6, 20, -7 },
 		own = {
-			lunge = 1.6, load = { 5, 8.2, -5.4 }, through = { 17.5, 11.5, -2 },
-			out = { 14.6, 1.2, -2.2, 0.42, -0.9, 0.06, -0.28, -0.08, 0.95, 5, 22, -4 },
+			lunge = 1.6, load = { 9, 7.8, -5.6 }, through = { 17.5, 11.5, -2 },
+			out = { 14.6, 1.2, -2.2, 0.42, -0.9, 0.06, -0.28, -0.08, 0.95, 3, 21, -10 },
 			past = { 11.4, -4.6, -3, -0.05, -0.99, -0.06, -0.2, 0.05, 0.97, 7, 20, -6 },
 		},
 	},
 	-- over the top: up beside the ear, then down through it
 	{
-		hit = 0.16, stay = 0.1, back = 0.46, sink = 1.8, twist = 2.5, body = { 18, 4.5, -5, 0 }, carry = 0.3,
+		hit = 0.16, stay = 0.08, back = 0.44, sink = 2.4, twist = 3, body = { 21, 5, -6, 0 }, carry = 0.45, lift = 0.3,
 		load = { 5.8, 7.2, -1 }, through = { 12, 6.6, 4.6 },
-		out = { 15.8, 2, -2.4, 0.93, -0.3, -0.18, 0, -0.99, 0.12, 1, 20, -5 },
-		past = { 14.4, -0.6, -6.4, 0.78, -0.42, -0.45, 0, -0.98, 0.2, 2, 19, -9 },
+		out = { 15.8, 2, -2.4, 0.93, -0.3, -0.18, 0, -0.99, 0.12, 2, 18, -10 },
+		past = { 14.4, -0.6, -6.4, 0.78, -0.42, -0.45, 0, -0.98, 0.2, 3, 17, -13 },
 		own = {
-			lunge = 2.8, load = { 4.4, 7, -2.6 }, through = { 13.5, 5.6, 3.6 },
-			out = { 18.6, 1.1, -3.4, 0.94, -0.26, -0.12, -0.04, -0.98, 0.16, 1, 19, -4 },
-			past = { 17.4, -0.8, -7.6, 0.84, -0.36, -0.34, 0, -0.97, 0.22, 2, 18, -8 },
+			lunge = 2.8, load = { 7.6, 6.8, -3 }, through = { 13.5, 5.6, 3.6 },
+			out = { 18.6, 1.1, -3.4, 0.94, -0.26, -0.12, -0.04, -0.98, 0.16, 2, 18, -10 },
+			past = { 17.4, -0.8, -7.6, 0.84, -0.36, -0.34, 0, -0.97, 0.22, 3, 17, -13 },
 		},
 	},
->>>>>>> Stashed changes
 }
 -- the right hook: wide, level, the elbow up behind it, and on across
 local HOOK = {
-	load = { 6, 10.6, -6 }, through = { 17, 17, 0 },
-	out = { 14.8, 1.8, -0.8, 0.24, -0.97, 0.04, -0.2, -0.05, 0.97, 7, 24, -5 },
-<<<<<<< Updated upstream
-	past = { 11.6, -6, -2.6, -0.4, -0.86, -0.05, -0.2, 0.1, 0.96, 8, 20, -8 }, stay = 0.14, back = 0.5, twist = 3, body = { 11, 4, -5, 3 },
-=======
+	hit = 0.17, stay = 0.12, back = 0.52, sink = 3, twist = 3.9, body = { 15, 4.6, -6, 3.6 }, carry = 0.6, ready = 0.42, lift = 0.35,
+	load = { 5.8, 9.4, -5.6 }, through = { 17, 15, 0 },
+	out = { 14.8, 1.8, -0.8, 0.24, -0.97, 0.04, -0.2, -0.05, 0.97, 4, 22, -10 },
 	past = { 10.8, -6, -2.4, -0.42, -0.9, -0.05, -0.2, 0.1, 0.97, 8, 20, -8 },
 	own = {
-		lunge = 2.6, load = { 5, 8.8, -5.2 }, through = { 18.5, 13.5, -1.4 },
-		out = { 15, 1.2, -2, 0.34, -0.93, 0.05, -0.22, -0.05, 0.97, 7, 23, -3 },
+		lunge = 2.6, load = { 7.6, 8.8, -5.4 }, through = { 18.5, 13.5, -1.4 },
+		out = { 15, 1.2, -2, 0.34, -0.93, 0.05, -0.22, -0.05, 0.97, 4, 22, -10 },
 		past = { 11, -5.6, -3.2, -0.34, -0.93, -0.06, -0.2, 0.1, 0.97, 8, 20, -6 },
 	},
->>>>>>> Stashed changes
 }
 -- the uppercut: the knees go first, then straight up through the chin, the palm to
 -- yourself, and on over the top
 local UPPER = {
-<<<<<<< Updated upstream
-	load = { 7.6, 6.8, -14 }, through = { 18, 5, -16 },
-	out = { 14.6, 1.8, -5.4, 0.3, -0.06, 0.95, 0.1, 1, 0.05, 7, 5, -26 },
-	past = { 12, 1.6, -0.6, -0.1, -0.12, 0.97, 0.2, 1, 0.1, 8, 6, -26 }, stay = 0.15, back = 0.52, twist = 2.3, body = { -9, -2.5, 13, 8 }, ready = 0.5,
-=======
-	hit = 0.2, stay = 0.17, back = 0.58, sink = 2.2, twist = 2.7, body = { -9, -2.5, 13, 8 }, carry = 0.8, ready = 0.45,
+	hit = 0.2, stay = 0.14, back = 0.55, sink = 2.8, twist = 3.2, body = { -11, -2.5, 15, 8.8 }, carry = 0.9, ready = 0.54,
 	load = { 7.2, 6.4, -12 }, through = { 14.5, 4.4, -12.5 },
-	out = { 13, 1.8, -4.6, 0.3, -0.06, 0.95, 0.1, 1, 0.05, 5, 6, -25 },
-	past = { 10.6, 1.2, 2.6, -0.06, -0.12, 0.99, 0.2, 1, 0.1, 6, 7, -24 },
+	out = { 13, 1.8, -4.6, 0.3, -0.06, 0.95, 0.1, 1, 0.05, 4, 9, -25 },
+	past = { 10.6, 1.2, 2.6, -0.06, -0.12, 0.99, 0.2, 1, 0.1, 6, 10, -23 },
 	own = {
-		lunge = 1.8, load = { 6.4, 5, -10.2 }, through = { 14, 3.6, -11 },
-		out = { 12.6, 1.2, -3.4, 0.26, -0.08, 0.96, 0.1, 1, 0.05, 5, 7, -24 },
-		past = { 8.8, 0.8, 3.4, -0.1, -0.12, 0.98, 0.2, 1, 0.1, 6, 8, -22 },
+		lunge = 1.8, load = { 8.4, 5, -10.4 }, through = { 14, 3.6, -11 },
+		out = { 12.6, 1.2, -3.4, 0.26, -0.08, 0.96, 0.1, 1, 0.05, 4, 10, -25 },
+		past = { 8.8, 0.8, 3.4, -0.1, -0.12, 0.98, 0.2, 1, 0.1, 6, 11, -22 },
 	},
->>>>>>> Stashed changes
 }
-local PUSH_LOAD = { 8, 5.2, -7.4, 0.2, -0.1, 0.97, -0.15, -0.98, 0, -4, 13, -20 }
-local PUSH_OUT = { 17.8, 4.2, -4.4, 0.35, 0, 0.93, -0.15, -0.98, 0, 3, 12, -19 }
+-- the shove: palms drawn in wide by the chest, driven out together, and the hands drop
+-- over what they have just thrown away
+local PUSH_LOAD = { 6.6, 6.6, -7, 0.55, -0.33, 0.76, -0.42, -0.86, 0.28, -5, 13.5, -20 }
+local PUSH_OUT = { 17.4, 3.9, -4, 0.3, -0.28, 0.91, -0.36, -0.93, 0, 3, 14, -16 }
+local PUSH_AFTER = { 16.6, 4.4, -7, 0.9, -0.3, 0.12, -0.18, -0.97, 0.12, 2, 15, -16 }
 
-F.HIT, F.HOOK_HIT, F.UPPER_HIT = 0.11, 0.14, 0.2 -- when the server lands them (weapon_hands_sh)
-
-<<<<<<< Updated upstream
-=======
 local OWN_PUSH_OUT = { 11.4, 5.3, -4.4, 0.3, -0.28, 0.91, -0.36, -0.93, 0, 3, 14, -16 }
 local OWN_PUSH_AFTER = { 11.2, 5.6, -7.4, 0.9, -0.3, 0.4, -0.18, -0.97, 0.12, 2, 15, -16 }
-local OWN_CHIN = { 7, 5.4, -6.7, 0.44, -0.36, 0.82, -0.62, -0.74, 0.27, -3, 15, -16 }
-local OWN_TUCK = { 6.9, 5.8, -7, 0.36, -0.3, 0.88, -0.62, -0.75, 0.2, -2, 14, -18 }
->>>>>>> Stashed changes
+local OWN_CHIN = { 11.2, 5.5, -5.9, 0.64, -0.29, 0.71, -0.56, -0.44, 0.7, -3, 15, -22 }
+local OWN_TUCK = { 10.4, 5.9, -6.3, 0.58, -0.28, 0.77, -0.6, -0.46, 0.65, -3, 14.5, -22 }
 local function Smooth(x)
 	x = x < 0 and 0 or x > 1 and 1 or x
 	return x * x * (3 - 2 * x)
@@ -158,42 +151,113 @@ end
 local function Copy(out, a) for i = 1, 12 do out[i] = a[i] end return out end
 local function Mix(out, a, b, k) for i = 1, 12 do out[i] = a[i] + (b[i] - a[i]) * k end return out end
 
--- one hand of a punch, t seconds in. from: where the hand was, base: where it goes back to.
--- Returns how far into it the body is: -1 drawn back, 1 through the target
-local function Strike(out, way, from, base, t, hit)
-	local ready = hit * (way.ready or 0.38)
+-- pulled home by a spring: off at once, quick, a hair past the guard and still
+local function Home(x)
+	if x <= 0 then return 0 elseif x >= 1 then return 1 end
+	return 1 - math.exp(-7.5 * x) * (math.cos(7.5 * x) + math.sin(7.5 * x))
+end
+
+-- What a blow meets decides how it ends:
+--   soft   somebody: the fist sinks in, sticks, and comes away heavy
+--   guard  a raised guard: it glances off outwards
+--   hard   a wall: stopped dead, thrown back, the wrist gives and the hand is sore
+--   prop   something that can move: a short knock, a little of both
+-- nil: nothing at all, and it runs on to where the arm ends
+local META = {
+	soft = { hold = 0.045, slow = 1, jolt = 0.8 },
+	guard = { hold = 0.02, slow = 1, jolt = 0.95, bounce = 2, glance = 3 },
+	prop = { hold = 0.015, slow = 1, jolt = 0.95, bounce = 1.9 },
+	hard = { hold = 0, slow = 1.25, jolt = 1.3, bounce = 3.8, sore = 1 },
+}
+
+-- one hand of a punch, t seconds in. from: where the hand was, base: where it goes back to,
+-- met: what it hit (above). Returns how far into it the body is: -1 drawn back, 1 through
+-- the target; and how sore the hand is
+local function Strike(out, way, set, from, base, t, met)
+	local hit = way.hit
+	local ready = hit * (way.ready or 0.48)
+	local load, through, o = set.load, set.through, set.out
+	local lift = way.lift or 0
 	if t < ready then
 		local k = Smooth(t / ready)
 		Copy(out, from)
-		for i = 1, 3 do out[i] = from[i] + (way.load[i] - from[i]) * k end
-		return -k
+		for i = 1, 3 do out[i] = from[i] + (load[i] - from[i]) * k end
+		for i = 10, 12 do out[i] = from[i] + (o[i] - from[i]) * lift * k end
+		return -k, 0
 	end
-	local o = way.out
 	if t < hit then
-		local k = (t - ready) / (hit - ready)
-		k = k * (0.4 + 0.6 * k) -- gathers speed and is fastest where it lands
-		-- the elbow follows the shoulder, the fist only turns over at the end
-		local turn, elbow = Smooth(k * k), Smooth(k)
+		local lin = (t - ready) / (hit - ready)
+		local k = lin * (0.2 + 0.8 * lin) -- thrown: gathers speed and is fastest where it lands
+		-- a hook is led by its elbow, a straight keeps it down; the fist turns over at the end
+		local turn = Smooth(k * k)
+		local elbow = lift > 0 and lift + (1 - lift) * Smooth(lin * 1.4) or Smooth((lin - 0.25) / 0.75)
 		local g = 1 - k
-		for i = 1, 3 do out[i] = g * g * way.load[i] + 2 * g * k * way.through[i] + k * k * o[i] end
+		for i = 1, 3 do out[i] = g * g * load[i] + 2 * g * k * through[i] + k * k * o[i] end
 		for i = 4, 9 do out[i] = from[i] + (o[i] - from[i]) * turn end
 		for i = 10, 12 do out[i] = from[i] + (o[i] - from[i]) * elbow end
-		return -1 + 2 * Smooth(k)
+		-- the hips and the shoulder go first and the fist is whipped along behind them
+		return -1 + 2 * Smooth(lin * 1.2), 0
 	end
-	t = t - hit
-	local stay = way.stay
-	local k = 1 - (1 - math.min(t / stay, 1)) ^ 2
-	Mix(out, o, way.past, k)
-	if t <= stay then return 1 end
-	-- quick away from the target, then eases into the guard
-	k = math.min((t - stay) / way.back, 1)
-	k = 1 - (1 - Smooth(k)) ^ 1.6
-	Mix(out, out, base, k)
-	-- home low, the elbow coming down first
-	out[3] = out[3] - math.sin(k * math.pi) * 1.9
-	return 1 - k
-end
 
+	t = t - hit
+	-- the way it was going as it landed
+	local dx, dy, dz = o[1] - through[1], o[2] - through[2], o[3] - through[3]
+	local len = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.01)
+	dx, dy, dz = dx / len, dy / len, dz / len
+
+	local m = met and META[met]
+	local stay = way.stay
+	local sore, body = 0, 1
+	if not m then
+		Mix(out, o, set.past, 1 - (1 - math.min(t / stay, 1)) ^ 3)
+	else
+		stay = m.bounce and 0.06 + m.hold or stay + m.hold
+		local along
+		if m.bounce then
+			-- off it like a ball off a wall: fast first, then the arm catches it
+			Copy(out, o)
+			along = -m.bounce * (1 - math.exp(-t * 42))
+			body = 1 - 0.5 * (1 - math.exp(-t * 24))
+		else
+			-- into it, slower and slower
+			Mix(out, o, set.past, (way.carry or 0) * (1 - math.exp(-t * 17)))
+			along = way.sink * (1 - math.exp(-t * 38)) * (way.carry and 0.4 or 1)
+		end
+		-- the shock runs up the arm
+		local shake = m.jolt * math.exp(-t * 20)
+		out[1] = out[1] + dx * along - math.sin(t * 95) * 0.5 * shake
+		out[2] = out[2] + dy * along + math.sin(t * 120 + 1) * 0.35 * shake
+		out[3] = out[3] + dz * along + math.sin(t * 105) * 0.5 * shake
+		-- and the wrist folds back a little under it
+		local fold = m.jolt * math.min(t / 0.025, 1) * math.exp(-t * 9)
+		out[5] = out[5] + 0.16 * fold
+		out[6] = out[6] + 0.3 * fold
+		if m.glance then
+			local g = m.glance * (1 - math.exp(-t * 20))
+			out[2], out[3] = out[2] + g, out[3] + g * 0.45
+		end
+		if m.sore then sore = math.min(t / 0.05, 1) * (1 - Smooth((t - 0.3) / 0.3)) end
+	end
+	if t <= stay then return body, sore end
+
+	local x = (t - stay) / (way.back * (m and m.slow or 1))
+	local k = Home(x)
+	local e1, e2, e3 = out[10], out[11], out[12]
+	Mix(out, out, base, k)
+	-- the elbow falls back to the ribs first and the fist follows it
+	local e = Smooth(x * 2.6)
+	out[10], out[11], out[12] = e1 + (base[10] - e1) * e, e2 + (base[11] - e2) * e, e3 + (base[12] - e3) * e
+	-- home below the line it went out on, the elbow coming down first
+	local arc = math.sin(math.Clamp(k, 0, 1) * math.pi)
+	out[2] = out[2] + arc * 0.7
+	out[3] = out[3] - arc * (way.carry and 1.9 or 1.3)
+	-- a sore hand is shaken off, only just
+	if sore > 0 then
+		out[3] = out[3] + math.sin(t * 52) * 0.3 * sore
+		out[6] = out[6] + math.sin(t * 52 + 0.8) * 0.13 * sore
+	end
+	return body * (1 - math.Clamp(k, 0, 1)), sore
+end
 -- a weight on a spring: x runs after want and swings a little past it
 local function Spring(st, name, want, dt, stiff, damp)
 	local x, v = st[name] or 0, st[name .. "V"] or 0
@@ -217,6 +281,9 @@ function F.Eval(st, s)
 		L, R = Copy({}, DOWN), Copy({}, DOWN)
 		st.L, st.R, st.fromL, st.fromR = L, R, Copy({}, DOWN), Copy({}, DOWN)
 		st.hands = { L = L, R = R }
+		st.froms = { L = st.fromL, R = st.fromR }
+		st.off = { L = { 0, 0, 0 }, R = { 0, 0, 0 } }
+		st.part = { L = 1, R = 1 }
 		st.block, st.wind, st.up = 0, 0, 0
 	end
 	local dt = s.dt
@@ -231,15 +298,15 @@ function F.Eval(st, s)
 	local pace = s.pace * calm
 	for side, B in pairs(tmpBase) do
 		local lead = side == "L"
-		Mix(B, DOWN, IDLE[side], up)
-		if wind > 0 then Mix(B, B, st.windKind == 2 and PUSH_LOAD or lead and TUCK or st.windKind == 1 and LOW or COCKED, wind) end
-		if block > 0.001 then Mix(B, B, BLOCK, block) end
+		Mix(B, DOWN, (s.own and OWN or IDLE)[side], up)
+		if wind > 0 then Mix(B, B, st.windKind == 2 and PUSH_LOAD or lead and (s.own and OWN_TUCK or TUCK) or st.windKind == 1 and LOW or COCKED, wind) end
+		if block > 0.001 then Mix(B, B, (s.own and OWN_BLOCK or BLOCK)[side], block) end
 		local lag = lead and 0 or 0.8
-		-- the hands are never quite still: they circle, each in its own time
+		-- never quite still: a breath, no more
 		local side2 = lead and 1 or -1
-		B[1] = B[1] + (math.sin(s.now * 1.9 - lag) * 0.38 + math.sin(s.now * 0.8 - lag) * 0.2) * calm
-		B[2] = B[2] + math.sin(s.now * 1.15) * 0.24 * side2 * calm + math.sin(s.now * 4.2 - lag) * 0.3 * pace
-		B[3] = B[3] + math.cos(s.now * 1.9 - lag) * 0.34 * calm + math.sin(s.now * 8.4 - lag) * 0.36 * pace
+		B[1] = B[1] + math.sin(s.now * 1.5 - lag) * 0.16 * calm
+		B[2] = B[2] + math.sin(s.now * 0.9) * 0.1 * side2 * calm + math.sin(s.now * 4.2 - lag) * 0.3 * pace
+		B[3] = B[3] + math.cos(s.now * 1.5 - lag) * 0.2 * calm + math.sin(s.now * 8.4 - lag) * 0.36 * pace
 		if wind > 0.95 and (not lead or st.windKind == 2) then B[1] = B[1] + math.sin(s.now * 34) * 0.05 end
 	end
 	local BL, BR = tmpBase.L, tmpBase.R
@@ -248,28 +315,28 @@ function F.Eval(st, s)
 	if s.at ~= st.at then
 		st.at = s.at
 		Copy(st.fromL, L) Copy(st.fromR, R)
+		-- without what the shoulders added to it: that is added again below
+		for side, from in pairs(st.froms) do
+			local off = st.off[side]
+			for i = 1, 3 do from[i] = from[i] - off[i] end
+		end
 		st.wasOpen = st.open or 0
 		if s.act ~= "punch" then st.wind = 0 end
 	end
 	local t = s.at and math.max(s.clock - s.at, 0) or 99
 	st.open, st.twist = st.windKind == 2 and wind or 0, (st.windKind == 2 and 0 or -1.7) * wind
-<<<<<<< Updated upstream
-=======
 	st.openL, st.openR = 0, 0
+	st.longL, st.longR = 0, 0
 	st.firmL, st.firmR, st.lunge = 0, 0, st.windKind ~= 2 and -0.8 * wind or 0
->>>>>>> Stashed changes
-	st.squeezeL, st.squeezeR = block * 0.6, math.max(block * 0.6, wind)
+	st.squeezeL, st.squeezeR = 0.9, math.max(0.9, wind)
 	st.lean, st.drop = st.windKind == 2 and -6 * wind or -3 * wind + 4 * block, 2.5 * wind + 2 * block
 	local striking
 	local act = s.act
-	if act == "punch" and t < 0.62 or act == "hook" and t < 0.95 then
+	local way = act == "hook" and (s.upKind == 1 and UPPER or HOOK) or act == "punch" and (PUNCH[s.kind] or PUNCH[1]) or nil
+	if way and t < way.hit + way.stay + way.back * 1.35 + 0.1 then
 		local hook = act == "hook"
-		local up = hook and s.upKind == 1
-		local way = up and UPPER or hook and HOOK or PUNCH[s.kind] or PUNCH[1]
+		local set = s.own and way.own or way
 		local right = hook or s.right
-<<<<<<< Updated upstream
-		local k = Strike(right and R or L, way, right and st.fromR or st.fromL, right and BR or BL, t, up and F.UPPER_HIT or hook and F.HOOK_HIT or F.HIT)
-=======
 		-- looked at as it sets off (how near is it?) and once more as it lands (what is it?)
 		if s.probe and st.probed ~= s.at and t >= way.hit * 0.4 then
 			st.probed = s.at
@@ -291,40 +358,36 @@ function F.Eval(st, s)
 			if H[1] > room then H[1] = math.max(room, 3.5)
 			elseif met and room > set.out[1] then H[1] = H[1] + math.min(room - set.out[1], 2.6) * math.Clamp(k, 0, 1) end
 		end
->>>>>>> Stashed changes
 		-- the other hand covers the chin meanwhile
 		local other, from, base = right and L or R, right and st.fromL or st.fromR, right and BL or BR
 		local cover = math.max(k, 0)
 		striking = right and "R" or "L"
 		Mix(other, from, base, Smooth(t / 0.16))
-		Mix(other, other, hook and TUCK or CHIN, cover * (1 - block))
+		Mix(other, other, s.own and (hook and OWN_TUCK or OWN_CHIN) or hook and TUCK or CHIN, cover * (1 - block))
 		-- two of the same are never quite the same
 		local vary = math.min(1 - math.abs(k), 1)
 		vary = 1 - vary * vary
 		if st.varyAt ~= s.at then
 			st.varyAt = s.at
 			local seed = s.at * 37.3
-			st.varyY, st.varyZ = math.sin(seed) * 0.8, math.sin(seed * 1.7 + 2) * 0.9
+			st.varyY, st.varyZ = math.sin(seed) * 0.5, math.sin(seed * 1.7 + 2) * 0.55
 		end
-<<<<<<< Updated upstream
-		-- loose until it lands, then hard
-		local hard = math.Clamp(k * 1.6 + 0.3, 0, 1)
-=======
 		-- loose until it lands, then hard; a sore hand comes open a little
 		local hard = math.Clamp(k * 1.1 + 0.75, 0.45, 1) * (1 - 0.8 * sore)
 		local idle = right and "squeezeL" or "squeezeR"
 		st[idle] = math.max(st[idle], 0.6 * math.max(k, 0))
->>>>>>> Stashed changes
 		if right then st.squeezeR = math.max(st.squeezeR, hard) else st.squeezeL = math.max(st.squeezeL, hard) end
-		local H = right and R or L
+		st[right and "openR" or "openL"] = 0.24 * sore
 		H[2], H[3] = H[2] + st.varyY * vary, H[3] + st.varyZ * vary
 		local body = way.body
 		st[right and "firmR" or "firmL"] = math.max(k, 0)
+		if not hook and not way.lift then st[right and "longR" or "longL"] = Smooth((H[1] - 11) / 5) end
 		st.lunge = (set.lunge or 0) * (k > 0 and k or k * 0.35)
 		st.twist = (right and 1 or -1) * (k > 0 and k or k * 0.45) * way.twist
 		st.lean = k > 0 and body[1] * k or -body[3] * k
 		st.drop = k > 0 and body[2] * k or -body[4] * k
 	elseif act == "push" and t < 0.75 then
+		local PUSH_OUT, PUSH_AFTER = s.own and OWN_PUSH_OUT or PUSH_OUT, s.own and OWN_PUSH_AFTER or PUSH_AFTER
 		for i = 1, 2 do
 			local H, from, base = i == 1 and L or R, i == 1 and st.fromL or st.fromR, i == 1 and BL or BR
 			-- one hand a blink behind the other
@@ -340,10 +403,11 @@ function F.Eval(st, s)
 			else
 				-- the arms lock behind it for a moment and run on, then come away
 				local on = 1 - math.exp(-(tt - 0.19) * 14)
-				local k = Smooth((tt - 0.32) / 0.42)
-				Mix(H, PUSH_OUT, base, k)
-				H[1] = H[1] + 1.3 * on * (1 - k)
-				H[3] = H[3] + 0.8 * on * (1 - k) - math.sin(k * math.pi) * 1.6
+				local k = Smooth((tt - 0.36) / 0.38)
+				Mix(H, PUSH_OUT, PUSH_AFTER, Smooth((tt - 0.22) / 0.16))
+				Mix(H, H, base, k)
+				H[1] = H[1] + (s.own and 0.6 or 1.3) * on * (1 - k)
+				H[3] = H[3] - math.sin(k * math.pi) * 1.2
 			end
 		end
 		local go = t < 0.1 and -Smooth(t / 0.1) or t < 0.19 and -1 + 2 * Smooth((t - 0.1) / 0.09) or 1 - Smooth((t - 0.34) / 0.38)
@@ -356,24 +420,21 @@ function F.Eval(st, s)
 
 	-- the shoulders carry both hands: one goes in, the other is drawn back with its
 	-- side, and they swing a little when the weight comes home
-	Spring(st, "cam", st.lunge, dt, 420, 32)
-	local turn = Spring(st, "sway", st.twist or 0, dt, 260, 21)
-	local dip = Spring(st, "dip", (st.drop or 0) + (s.fall or 0), dt, 210, 19)
+	Spring(st, "cam", st.lunge, dt, 700, 38)
+	local turn = Spring(st, "sway", st.twist or 0, dt, 460, 28)
+	local dip = Spring(st, "dip", (st.drop or 0) + (s.fall or 0), dt, 300, 23)
 	for side, H in pairs(st.hands) do
 		local own = side == "R" and 1 or -1
-		local part = striking == side and 0.12 or 1
-		H[1] = H[1] + math.Clamp(turn * own * 0.9, -1.3, 1.6) * part
-		H[2] = H[2] - turn * own * 0.35 * part
-		H[3] = H[3] - math.Clamp(dip * 0.2, -1.6, 1.6) * (striking == side and 0.3 or 1)
+		-- (hardly the one that strikes, which has a way of its own)
+		local part = math.Approach(st.part[side], striking == side and 0.15 or 1, dt * 9)
+		st.part[side] = part
+		local off = st.off[side]
+		off[1] = math.Clamp(turn * own * 0.9, -1.3, 1.6) * part
+		off[2] = -turn * own * 0.35 * part
+		off[3] = -math.Clamp(dip * 0.2, -1.6, 1.6) * part
+		for i = 1, 3 do H[i] = H[i] + off[i] end
 	end
 
-	-- what the fist ran into pushes it back once
-	local j = s.stop and s.now - s.stop or 99
-	if j >= 0 and j < 0.3 and act ~= "push" then
-		local H = (act == "hook" or s.right) and R or L
-		local kick = 1.9 * math.exp(-j * 13) * math.cos(j * 26) * (s.stopPow or 1)
-		if act == "hook" and s.upKind == 1 then H[3] = H[3] - kick else H[1] = H[1] - kick end
-	end
 	return L, R
 end
 
@@ -469,6 +530,7 @@ local function Reference(kind)
 		if rh and lh then
 			if not open then
 				for side, h in pairs({ R = rh, L = lh }) do
+					h.held = h.bones -- as the arms model has them: loosely curled, the thumb beside
 					h.loose, h.bones = CloseHand(h.bones, side, "loose"), CloseHand(h.bones, side, "tight")
 				end
 			end
@@ -483,16 +545,28 @@ end
 -- onto the body
 ---------------------------------------------------------------------------
 local cvThird
-local function OwnEyes(wep)
+-- Are you looking out of your own eyes? A camera, a view through something else or the
+-- third person show you the way everybody else sees you.
+function hg.ThroughOwnEyes()
 	cvThird = cvThird or GetConVar("hg_thirdperson")
-	return wep:IsLocal() and not (cvThird and cvThird:GetBool())
+	if cvThird and cvThird:GetBool() then return false end
+	local me = LocalPlayer()
+	local through = GetViewEntity()
+	if IsValid(through) and through ~= me then return false end
+	return not isvector(hg.viewAt) or hg.viewAt:DistToSqr(me:EyePos()) < 3600
 end
 
-local ARM = 21 -- a little less than a whole arm: the elbow never locks
+local function OwnEyes(wep)
+	return wep:IsLocal() and hg.ThroughOwnEyes()
+end
+
+local ARM = 22.3 -- a little less than a whole arm: the elbow never locks
+local LONG = 22.95 -- a straight as it lands: all but locked
 
 -- The fist hold pulls the shoulders up to the ears and back, which leaves nothing of
 -- the arm for a punch. They come down to where shoulders are, and go in with the fist
-local function Shoulder(wep, ply, side, wrist, eye, ang)
+-- straight: 0-1, a jab or a cross at the end of its way; the arm is stretched for it
+local function Shoulder(wep, ply, side, wrist, eye, ang, straight)
 	local arm = ply:LookupBone("ValveBiped.Bip01_" .. side .. "_UpperArm")
 	local m = arm and ply:GetBoneMatrix(arm)
 	if not m then return end
@@ -500,49 +574,83 @@ local function Shoulder(wep, ply, side, wrist, eye, ang)
 	local pos
 	if OwnEyes(wep) then
 		local flat = Angle(ang.p * 0.35, ang.y, 0)
-		pos = eye - flat:Forward() * 4 + flat:Right() * (side == "R" and 6.2 or -6.2) - flat:Up() * 9.6
+		pos = eye - flat:Forward() * 4 + flat:Right() * (side == "R" and 7.6 or -7.6) - flat:Up() * 9.6
 	else
 		pos = Vector(was)
 		pos.z = math.min(pos.z, math.max(eye.z - 6, pos.z - 3))
 	end
 	local d = wrist - pos
 	local far = d:Length()
-	if far > ARM then pos = pos + d * (math.min(far - ARM, 5) / far) end
+	local arm2 = ARM + (LONG - ARM) * straight
+	if far > arm2 then pos = pos + d * (math.min(far - arm2, 5) / far)
+	elseif far > 18 then pos = pos - d * (math.min(arm2 - far, 1.8) * straight / far) end
 	local by = pos - was
-	if by:LengthSqr() > 200 then return end
+	-- (kept within reach, never let go of: that was a twitch)
+	local by2 = by:LengthSqr()
+	if by2 > 200 then
+		by:Mul(math.sqrt(200 / by2))
+		pos = was + by
+	end
+	-- (most clothes hang on small bones round the shoulder, the bicep and the elbow as well:
+	-- they have to come along, or the sleeve is torn apart)
 	local collar = ply:LookupBone("ValveBiped.Bip01_" .. side .. "_Clavicle")
 	local cm = collar and ply:GetBoneMatrix(collar)
 	if cm then
 		cm:SetTranslation(cm:GetTranslation() + by * 0.4)
-		ply:SetBoneMatrix(collar, cm)
+		hg.bone_apply_matrix(ply, collar, cm, arm)
 	end
 	m:SetTranslation(pos)
-	ply:SetBoneMatrix(arm, m)
+	hg.bone_apply_matrix(ply, arm, m, ply:LookupBone("ValveBiped.Bip01_" .. side .. "_Forearm"))
+	return pos
 end
 
-local function PutHand(wep, ply, side, pose, open, hard, firm, eye, ang)
+-- a fist sits in line with the forearm: how far the wrist may bend, in degrees
+local WRIST = 17
+local function Straight(ply, side, shoulder, wrist, pole, point, more)
+	local fore = ply:LookupBone("ValveBiped.Bip01_" .. side .. "_Forearm")
+	local len = fore and ply:BoneLength(fore) or 0
+	if len < 5 then len = 11.6 end
+	local d = wrist - shoulder
+	local far = d:Length()
+	if far < 1 then return point end
+	d:Mul(1 / far)
+	local bend = pole - shoulder
+	bend = bend - d * bend:Dot(d)
+	bend:Normalize()
+	local half = math.min(far * 0.5, len * 0.995)
+	local elbow = shoulder + d * half + bend * math.sqrt(len * len - half * half)
+	local arm = (wrist - elbow):GetNormalized()
+	local off = math.deg(math.acos(math.Clamp(arm:Dot(point), -1, 1)))
+	local may = WRIST + more
+	if off <= may or off > 175 then return point end
+	local side2 = point - arm * arm:Dot(point)
+	side2:Normalize()
+	return arm * math.cos(math.rad(may)) + side2 * math.sin(math.rad(may))
+end
+
+local function PutHand(wep, ply, side, pose, open, hard, firm, straight, eye, ang)
 	local fist = Reference("fist")
 	if not fist then return false end
 	local s = side == "R" and 1 or -1
 	local f, r, u = ang:Forward(), ang:Right() * s, ang:Up()
-	local out = pose[1]
-	-- looking down your own straight arm you would only see the sleeve
-	local tilt = 0
-	if out > 11.5 and OwnEyes(wep) then
-		tilt = math.Clamp((out - 11.5) / 3.5, 0, 1) * math.Clamp((pose[4] - 0.6) * 3.5, 0, 1)
-		out = 11.5 + (out - 11.5) * 0.5
+	local out, own = pose[1], OwnEyes(wep)
+	-- the camera moves well forward as you look down (hg.viewAt): the hands go with it, or
+	-- they would be cut off at the lens
+	local from = eye
+	if own and ang.p > 10 and isvector(hg.viewAt) then
+		local off = hg.viewAt - eye
+		local long = off:Length()
+		if long > 12 then off:Mul(12 / long) end
+		from = eye + off * Smooth((ang.p - 10) / 25)
 	end
-	local pos = eye + f * out + r * pose[2] + u * (pose[3] - 1.3 * tilt + (OwnEyes(wep) and math.Clamp(ang.p / 60, 0, 1.2) * 2.2 or 0))
-	local point = (f * pose[4] + r * pose[5] + u * (pose[6] + 0.6 * tilt)):GetNormalized()
+	local pos = from + f * out + r * pose[2] + u * pose[3]
+	local point = (f * pose[4] + r * pose[5] + u * pose[6]):GetNormalized()
 	local thumb = f * pose[7] + r * pose[8] + u * pose[9]
 	local ref = fist[side]
-<<<<<<< Updated upstream
-	Shoulder(wep, ply, side, pos, eye, ang)
-=======
-	local pole = eye + f * pose[10] + r * pose[11] + u * pose[12]
-	local shoulder = Shoulder(wep, ply, side, pos, eye, ang)
-	if shoulder then point = Straight(ply, side, shoulder, pos, pole, point, open * 50 + (own and 22 * (1 - firm) or 0) - 9 * firm) end
->>>>>>> Stashed changes
+	-- looking down the elbows stay out at the sides
+	local pole = eye + f * pose[10] + r * (pose[11] + (own and 9 * Smooth((ang.p - 15) / 45) or 0)) + u * pose[12]
+	local shoulder = Shoulder(wep, ply, side, pos, eye, ang, straight)
+	if shoulder then point = Straight(ply, side, shoulder, pos, pole, point, open * 50 + (own and 4 * (1 - firm) or 0) - 9 * firm) end
 	local _, handAng = LocalToWorld(vector_origin, ref.turn, vector_origin, point:AngleEx(thumb))
 
 	local hand = ply:LookupBone("ValveBiped.Bip01_" .. side .. "_Hand")
@@ -550,6 +658,9 @@ local function PutHand(wep, ply, side, pose, open, hard, firm, eye, ang)
 	if not hm then return false end
 	hm:SetTranslation(pos)
 	hm:SetAngles(handAng)
+	-- seen from behind an arm that reaches out, a fist all but vanishes in its sleeve
+	local big = own and 1 + Smooth((out - 6.8) / 3.6) * (0.16 + 0.26 * firm) or 1
+	if big > 1 then hm:SetScale(Vector(big, big, big)) end
 	ply:SetBoneMatrix(hand, hm)
 
 	local flat = open > 0.01 and Reference("open") or nil
@@ -563,15 +674,18 @@ local function PutHand(wep, ply, side, pose, open, hard, firm, eye, ang)
 			if soft then lp, la = LerpVector(hard, soft[1], lp), LerpAngle(hard, soft[2], la) end
 			local o = flat and flat[name]
 			if o then lp, la = LerpVector(open, lp, o[1]), LerpAngle(open, la, o[2]) end
-			local p, a = LocalToWorld(lp, la, pos, handAng)
+			local p, a = LocalToWorld(lp * big, la, pos, handAng)
 			m:SetTranslation(p)
 			m:SetAngles(a)
+			if big > 1 then m:SetScale(Vector(big, big, big)) end
 			ply:SetBoneMatrix(b, m)
 		end
 	end
 
+	-- the forearm takes its share when the fist turns over, or the wrist is wrung thin
+	if hg.FracHands and hg.FracHands.Untwist then hg.FracHands.Untwist(ply, side) end
 	if hg.FracHands and hg.FracHands.Pole then
-		hg.FracHands.Pole(ply, side, eye + f * pose[10] + r * pose[11] + u * pose[12])
+		hg.FracHands.Pole(ply, side, pole)
 	end
 	return true
 end
@@ -606,11 +720,11 @@ local function Body(wep, ply, st)
 	if st.bodyFrame ~= FrameNumber() then
 		st.bodyFrame = FrameNumber()
 		local dt = math.Clamp(FrameTime(), 0, 0.05)
-		Spring(st, "bTurn", st.twist or 0, dt, 300, 24)
-		Spring(st, "bLean", st.lean or 0, dt, 300, 26)
-		Spring(st, "bDrop", st.drop or 0, dt, 260, 24)
+		Spring(st, "bTurn", st.twist or 0, dt, 620, 36)
+		Spring(st, "bLean", st.lean or 0, dt, 560, 36)
+		Spring(st, "bDrop", st.drop or 0, dt, 460, 33)
 	end
-	local turn, lean, drop = math.Clamp(st.bTurn, -4, 4), math.Clamp(st.bLean, -14, 22), math.Clamp(st.bDrop, -2.5, 9)
+	local turn, lean, drop = math.Clamp(st.bTurn, -4.4, 4.4), math.Clamp(st.bLean, -15, 24), math.Clamp(st.bDrop, -2.5, 9)
 	if math.abs(turn) < 0.03 and math.abs(lean) < 0.4 and math.abs(drop) < 0.15 then return end
 	local flat = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = flat:Forward(), flat:Right()
@@ -652,8 +766,6 @@ local function Body(wep, ply, st)
 	if neck then T.TurnBone(ply, B .. "Neck1", neck, r, lean * 0.7, -turn * 14, vector_origin) end
 end
 
-<<<<<<< Updated upstream
-=======
 -- what the fist in front of these eyes is about to run into, and how far off it is.
 -- Asked for once or twice a punch, by whoever sees it: the blow itself is the server's
 local pWep, pPly
@@ -678,7 +790,7 @@ end
 local function OnLand(met, heavy, upper, right, kind)
 	if not met or not pWep:IsLocal() or not ViewPunch then return end
 	local side = right and 1 or -1
-	local much = (heavy and 1.7 or kind == 1 and 0.7 or 1) * (met == "hard" and 1.5 or met == "guard" and 1.2 or 1)
+	local much = (heavy and 2.3 or kind == 1 and 0.9 or 1.35) * (met == "hard" and 1.5 or met == "guard" and 1.2 or 1)
 	if upper then ViewPunch(Angle(-0.7 * much, 0.2, 0.3 * much)) return end
 	-- thrown back the way it came
 	ViewPunch(Angle(-0.45 * much, (met == "soft" and -0.3 or 0.5) * side * much, -0.7 * side * much))
@@ -696,7 +808,6 @@ function F.View(ply, view)
 	view.origin = view.origin + f * by - UP * math.max(by, 0) * 0.22
 end
 
->>>>>>> Stashed changes
 local input = {}
 function F.Apply(wep, ply)
 	local st = wep.fistState
@@ -715,8 +826,9 @@ function F.Apply(wep, ply)
 		st.frame = FrameNumber()
 		local s = input
 		s.now, s.dt = now, math.Clamp(now - (st.seen or now), 0, 0.1)
-		s.clock = hg.HitstopVisualTime and hg.HitstopVisualTime(wep) or now
+		s.clock = now -- a blow has its own way of stopping (META)
 		s.wind, s.block = wep:PowerWind(), wep:GetBlocking()
+		s.own = OwnEyes(wep)
 		s.windKind, s.upKind = wep:WindKind(), wep.upKind
 		s.pace = math.Clamp(ply:GetVelocity():Length2D() / 220, 0, 1) * (ply:OnGround() and 1 or 0)
 		-- whichever came last is the one you see
@@ -724,7 +836,8 @@ function F.Apply(wep, ply)
 		if wep.jabAt then s.act, s.at = "punch", wep.jabAt end
 		if wep.upAt and wep.upAt > (s.at or 0) then s.act, s.at = "hook", wep.upAt end
 		if wep.pushAt and wep.pushAt > (s.at or 0) then s.act, s.at = "push", wep.pushAt end
-		s.stop, s.stopPow = wep.hgFistStop, wep.hgFistStopPow
+		pWep, pPly = wep, ply
+		s.probe, s.onLand = Probe, OnLand
 		-- they drop as you land and float as you fall
 		local vz = ply:OnGround() and 0 or ply:GetVelocity().z
 		s.fall = math.Clamp((st.vz or 0) < -120 and ply:OnGround() and -st.vz * 0.05 or -vz * 0.012, -5, 14)
@@ -741,11 +854,6 @@ function F.Apply(wep, ply)
 
 	Body(wep, ply, st)
 	eye = eye + ang:Right() * st.sx + ang:Up() * st.sz
-<<<<<<< Updated upstream
-	if wep.rhandik then PutHand(wep, ply, "R", st.R, st.open, st.squeezeR, eye, ang) end
-	if wep.lhandik then PutHand(wep, ply, "L", st.L, st.open, st.squeezeL, eye, ang) end
-=======
-	if wep.rhandik then PutHand(wep, ply, "R", st.R, math.max(st.open, st.openR), st.squeezeR, st.firmR, eye, ang) end
-	if wep.lhandik then PutHand(wep, ply, "L", st.L, math.max(st.open, st.openL), st.squeezeL, st.firmL, eye, ang) end
->>>>>>> Stashed changes
+	if wep.rhandik then PutHand(wep, ply, "R", st.R, math.max(st.open, st.openR), st.squeezeR, st.firmR, st.longR, eye, ang) end
+	if wep.lhandik then PutHand(wep, ply, "L", st.L, math.max(st.open, st.openL), st.squeezeL, st.firmL, st.longL, eye, ang) end
 end

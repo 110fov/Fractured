@@ -281,7 +281,7 @@ hook.Add("Org Think", "hg_tonic", function(owner, org)
 	local posture = org.brainfuckv2Posture
 	local corpse = not owner:IsPlayer() and not org.fakePlayer
 	if posture and T.Enabled() and KINDS[posture]
-		and (corpse or org.otrub) and not (org.seizureActive and not corpse)
+		and (not corpse or not hg.PostureDead or hg.PostureDead()) and (corpse or org.otrub) and not (org.seizureActive and not corpse)
 		and not NeckCutOwns(org) and not Headless(rag, org)
 		and (not corpse or not hg.CorpseStiffeningEnabled or hg.CorpseStiffeningEnabled())
 		and hg.HasHeadTrauma and hg.HasHeadTrauma(org) then
@@ -312,6 +312,10 @@ end)
 -- a killing head wound leaves most bodies trembling for a few seconds
 hook.Add("RagdollDeath", "hg_tonic_death", function(ply, rag)
 	if not T.Enabled() or not IsValid(ply) or not IsValid(rag) or not rag:IsRagdoll() then return end
+	if hg.PostureDead and not hg.PostureDead() then
+		shaking[rag] = nil
+		return
+	end
 	if hg.CorpseStiffeningEnabled and not hg.CorpseStiffeningEnabled() then return end
 
 	-- the living pose drive must not stay behind on the corpse

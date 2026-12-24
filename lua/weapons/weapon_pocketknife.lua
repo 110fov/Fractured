@@ -7,6 +7,7 @@ SWEP.Spawnable = true
 SWEP.AdminOnly = false
 
 SWEP.WorldModel = "models/weapons/w_knife_swch.mdl"
+SWEP.ChargeCross = true -- a held slash goes from the left to the right
 SWEP.WorldModelReal = "models/weapons/salat/reanim/c_s&wch0014.mdl"
 SWEP.WorldModelExchange = false
 

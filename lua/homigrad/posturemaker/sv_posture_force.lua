@@ -553,6 +553,11 @@ local function ClearRagdollCache(rag, keepStiffen)
 	end
 end
 
+-- hg_posture_dead 1 lets fresh bodies posture and tremble too. Off: whatever was going
+-- on in the body stops when it dies and it goes limp.
+local cvDead = CreateConVar("hg_posture_dead", "0", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Posturing and trembling after death", 0, 1)
+function hg.PostureDead() return cvDead:GetBool() end
+
 -- Used when a heavier hit overrides an existing posture. Leaves the body as a
 -- normal limp ragdoll instead of a posed/stiffened one.
 function hg.ClearPosture(org, keepStiffen)
@@ -581,7 +586,7 @@ end
 -- Lazarus sign: a brief decorticate arm raise/drop in a brain-dead body.
 -- The reflex must not fight an active posture or stiffening.
 function hg.PlayLazarusSign(rag)
-	if not IsValid(rag) or not rag:IsRagdoll() or rag.hgLazarusActive then return false end
+	if not hg.PostureDead() or not IsValid(rag) or not rag:IsRagdoll() or rag.hgLazarusActive then return false end
 	local org = IsValid(rag.ply) and rag.ply.organism or rag.organism
 	if NeckCutOwns(org) then return false end
 	local tonic = rag.hgTonic
@@ -713,8 +718,7 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 
 	-- one owner per body: a seizure, or a remorse posture once the damage is
 	-- deep enough for one, takes over from here
-	if org.hgPostureVariant and (org.seizureActive
-		or (org.brainfuckv2Posture and not org.hgPostureForced)) then
+	if org.hgPostureVariant and org.seizureActive then
 		local body = org.hgPostureRag
 		if IsValid(body) and hg.Euphoria and hg.Euphoria.Unstiffen then hg.Euphoria.Unstiffen(body, 0) end
 		hg.ClearPosture(org)
@@ -744,6 +748,7 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 	end
 
 	if not org.hgPostureVariant then return end
+	org.hgPostureDone = math.max(org.hgPostureDone or 0, org.brain or 0)
 
 	-- A posture keeps the victim down: force the ragdoll and block getup while
 	-- the posture is active. Released when the posture clears (on waking).
@@ -772,6 +777,17 @@ end)
 -- Curl/decerebrate can also appear briefly after death. Fencing stays
 -- unconscious-only.
 hook.Add("RagdollDeath", "hg_posture_death", function(ply, rag)
+	if not hg.PostureDead() then
+		local org = IsValid(ply) and ply.organism
+		if not org or NeckCutOwns(org) then return end
+		if hg.StopSeizure then hg.StopSeizure(org) end
+		if IsValid(rag) and rag:IsRagdoll() then
+			local posed = org.hgPostureVariant or org.brainfuckv2Posture or rag.hgTonic
+			hg.ClearPosture(org)
+			if posed then ClearRagdollCache(rag) end
+		end
+		return
+	end
 	if hg.Tonic and not hg.Tonic.Enabled() then return end
 	if hg.CorpseStiffeningEnabled and not hg.CorpseStiffeningEnabled() then return end
 	if not IsValid(rag) or not rag:IsRagdoll() then return end

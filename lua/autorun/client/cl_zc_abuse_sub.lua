@@ -534,38 +534,17 @@ end)
 -- the Fractured lua at the time of writing). Left click runs it (no
 -- arguments), right click copies it so you can add arguments in the console.
 -- ----------------------------------------------------------------------------
-<<<<<<< Updated upstream
-local COMMANDS = {
-	"armartery_test", "bandage_wrap_test", "bhop_test", "bloodvomit_test", "brawl_debug_gear", "brawl_debug_respawn",
-	"burnfake_test", "burnmark_test", "conv_menu_test", "crash_debug", "crash_debug_stop", "curbstomp_test",
-	"defense_test_boss_banner", "disarm_test", "dislocation_minigame_test", "dropkick_selftest", "electrocute_test",
-	"face_pain_test", "face_wince_test", "fall_scream_test", "faultywiring_test", "implode_test", "female_burn_test", "fibular_test",
-	"frac_intro_test", "headgib_sound_test", "headimpact_test", "hg_artery_decals_debug",
-	"hg_burn_heal", "hg_burn_heat", "hg_burn_set", "choke_test", "hg_cleanup_corpses",
-	"hg_cleanup_status", "hg_deadrealm_debug", "hg_dynamic_fabric_debug", "hg_evaluate_test", "hg_fixdislocation",
-	"hg_getup_test", "hg_ladder_debug", "hg_lang_test", "hg_organism_clear", 
-	"hg_roundend_skip_status", "hg_stuckmelee_info", "hg_stuckmelee_pull", "hg_stuckmelee_test",
-	"hg_test_hints", 
-	"hg_xp_give", "hg_xp_reset", "hg_xp_setxp", "hg_xp_stats", "hitman_targets_test",
-	"hns_status", "jaw_chat_test", "jaw_test", "loadout_random_test", "male_burn_test", "mcity_motd_test",
-	"melee_clash_test", "menu_transition_test", "mouth_test", "neck_overlay_debug", "neckslash_status",
-	"neckslash_test", "nosebleed_test", "overdose_test", "poop_equip_test", "prosthetic_test", "screendamage_test",
-	"seenoevil_test", "selftest_aimbot", "strange_debug_drag", "strange_debug_drag_here", "strange_debug_drag_kill",
-	"strange_debug_drag_stop", "strange_debug_drag_to", "strange_debug_pin", "strange_debug_pin_kill", "teeth_test",
-	"testpart", "turboscanner_test", "wos_dynabase_debug_reloadfixedmodels", "zc_vault_test", "zcblood_debug",
-=======
 local COMMAND_GROUPS = {
 	{"Wounds and blood", {"abl_wound_test", "armartery_test", "bandage_wrap_test", "bloodvomit_test", "choke_test", "hg_bloodmist_test", "hg_artery_decals_debug", "neck_overlay_debug", "neckslash_status", "neckslash_test", "nosebleed_test", "overdose_test", "screendamage_test", "zcblood_debug", "glassshards_test"}},
 	{"Head and face", {"face_pain_test", "face_wince_test", "headgib_sound_test", "headimpact_test", "headpour_test", "jaw_chat_test", "jaw_test", "jawbreak_test", "mouth_test", "teeth_test"}},
 	{"Limbs and bones", {"dislocation_minigame_test", "fibular_test", "hg_fixdislocation", "prosthetic_test"}},
 	{"Fire, cold and shock", {"burnfake_test", "burnmark_test", "electrocute_test", "faultywiring_test", "female_burn_test", "male_burn_test", "hg_burn_heal", "hg_burn_heat", "hg_burn_set", "temperature_fx_test"}},
 	{"Falling and getting up", {"dropkick_selftest", "fall_scream_test", "hg_fall_test", "hg_getup_test", "hg_motor_test", "hg_posture_test", "hg_seizure_test", "hg_stumble_test", "hg_trip_test", "implode_test"}},
-	{"Fighting and weapons", {"curbstomp_test", "disarm_test", "hg_stuckmelee_info", "hg_stuckmelee_pull", "hg_stuckmelee_test", "melee_clash_test", "selftest_aimbot"}},
+	{"Fighting and weapons", {"bhop_test", "curbstomp_test", "disarm_test", "hg_stuckmelee_info", "hg_stuckmelee_pull", "hg_stuckmelee_test", "melee_clash_test", "selftest_aimbot"}},
 	{"Rounds and modes", {"brawl_debug_gear", "brawl_debug_respawn", "defense_test_boss_banner", "frac_intro_test", "hg_deadrealm_debug", "hg_evaluate_test", "hg_roundend_skip_status", "hitman_targets_test", "hns_banner_test", "hns_cine_test", "hns_music_test", "hns_popup_test", "hns_pursuit_test", "hns_status", "seenoevil_test"}},
 	{"Strange mode", {"strange_debug_drag", "strange_debug_drag_here", "strange_debug_drag_kill", "strange_debug_drag_stop", "strange_debug_drag_to", "strange_debug_pin", "strange_debug_pin_kill"}},
 	{"XP and menus", {"conv_menu_test", "hg_lang_test", "hg_test_hints", "hg_xp_give", "hg_xp_reset", "hg_xp_setxp", "hg_xp_stats", "loadout_random_test", "mcity_motd_test", "menu_transition_test", "poop_equip_test", "unlock_test"}},
 	{"World and clean-up", {"abl_debug_help", "crash_debug", "crash_debug_stop", "hg_cleanup_corpses", "hg_cleanup_status", "hg_corpse_acc_debug", "hg_dynamic_fabric_debug", "hg_ladder_debug", "hg_organism_clear", "testpart", "turboscanner_test", "wos_dynabase_debug_reloadfixedmodels", "zc_vault_test"}},
->>>>>>> Stashed changes
 }
 Sub.CommandGroups = COMMAND_GROUPS -- the main panel lists them too
 

@@ -210,6 +210,9 @@ function SWEP:InUse()
     local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 	local org = ply.organism
     
+	-- held up through a stumble (homigrad/sh_stumble_arm.lua)
+	if ent != ply and hg.StumbleArm and hg.StumbleArm.On(ply) then return true end
+
 	local power = ply:GetNWFloat("power", 1)
 
 	if power < 0.4 and ent != ply then
@@ -669,6 +672,8 @@ end
             end
         end
 
+        if self.hgDrawHide then return end -- the hand is still on its way to it
+
         if not self.WorldModelExchange then
             if self.hgSwapAt and hg.MeleeSwap then hg.MeleeSwap.TurnBones(self, WorldModel) end
             WorldModel:DrawModel()
@@ -753,6 +758,10 @@ function SWEP:ModelAnim(model, pos, ang)
     local ent = hg.GetCurrentCharacter(owner)
     local tr = hg.eyeTrace(owner, 40, ent)
     local eyeAng = owner:EyeAngles()
+    -- stumbling: it goes where the body throws it (homigrad/sh_stumble_arm.lua)
+    local SA = ent ~= owner and hg.StumbleArm
+    local stumble = SA and SA.Strength(owner) > 0
+    if stumble then eyeAng = SA.Turn(owner, eyeAng, 1.5) end
 
     local vel = ent:GetVelocity()
     local vellen = vel:Length()
@@ -935,6 +944,7 @@ function SWEP:ModelAnim(model, pos, ang)
     end
 
     local pos, ang = LocalToWorld(hpos + addPos + self.lerpedAddPos, hang + addAng + self.lerpedAddAng, tr.StartPos + self.velocityAdd, eyeAng)
+    if stumble then pos = pos + SA.Shift(owner, eyeAng) end
 
 	self.timetick2 = SysTime()
 
@@ -943,8 +953,10 @@ function SWEP:ModelAnim(model, pos, ang)
     end
 
     if self.ModelAnimAdd then
-        return self:ModelAnimAdd(model,pos,ang)
+        pos, ang = self:ModelAnimAdd(model,pos,ang)
     end
+    -- coming out of the pocket or off the back, or going back there (homigrad/cl_melee_draw.lua)
+    if self.hgDraw and hg.MeleeDraw then pos, ang = hg.MeleeDraw.Pose(self, owner, model, pos, ang) end
 
     return pos, ang
 end
@@ -977,7 +989,7 @@ function SWEP:Camera(eyePos, eyeAng, view, vellen)
         end
     end
 
-    self:DrawWorldModel2()
+    if self.DrawWorldModel2 then self:DrawWorldModel2() end
     if pulling then return end
 
     local WorldModel = self.worldModel
@@ -1045,7 +1057,9 @@ function SWEP:SetHandPos(noset)
 	-- ent:SetupBones()
 
 	self.rhandik = self.setrh and IsValid(owner)//self.setrh
-	self.lhandik = self.setlh and IsValid(owner) and (ply:GetTable().ChatGestureWeight < 0.1) and hg.CanUseLeftHand(ply) and !(owner.suiciding and self.SuicideNoLH)
+	self.lhandik = self.setlh and IsValid(owner) and (ply:GetTable().ChatGestureWeight < 0.1) and hg.CanUseLeftHand(ply) and !(owner.suiciding and self.SuicideNoLH) and not self.hgDraw
+	-- stumbling: one hand is enough for most of them, the other one is for the balance
+	if self.lhandik and !self.TwoHanded and hg.StumbleArm and hg.StumbleArm.On(ply) then self.lhandik = false end
 
 	local forcePullHands = self.GetNWFloat and self:GetNWFloat("HG_StuckPullUntil", 0) > CurTime()
 	if forcePullHands then
@@ -1288,7 +1302,10 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
     self.HitEnts = self.HitEnts or {owner, ent}
     
     local vellen = math.min(owner:GetVelocity():Length() * 0.05, 40)
-    local eyetr = hg.eyeTrace(owner, (self:GetAttackLength() + vellen), ent, owner:GetAimVector())
+    local aim = owner:GetAimVector()
+    -- stumbling: the blow lands where the weapon really is, not where they look
+    if ent ~= owner and hg.StumbleArm and hg.StumbleArm.On(owner) then aim = hg.StumbleArm.Turn(owner, aim:Angle(), 1.5):Forward() end
+    local eyetr = hg.eyeTrace(owner, (self:GetAttackLength() + vellen), ent, aim)
     //debugoverlay.Line(eyetr.StartPos, eyetr.StartPos + eyetr.Normal * (self:GetAttackLength() + vellen), 3, color_white)
     //local ent = ents.Create("prop_physics")
     //ent:SetModel("models/props_interiors/pot01a.mdl")
@@ -1963,7 +1980,7 @@ function SWEP:PrimaryAttack()
     if charge and charge.Busy(self) then return end
 
     -- While faked and holding Ctrl the weapon must stay in hand, but cannot swing.
-    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) then return end
+    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) and not (hg.StumbleArm and hg.StumbleArm.On(ply)) then return end
 
     if self.cutthroat and self.cutthroat + 1 > CurTime() then return end
     if self.CanSuicide and ply.suiciding then return end
@@ -2082,7 +2099,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
     if ply.organism and ply.organism.larmamputated and self.TwoHanded then return end
 
     -- While faked and holding Ctrl the weapon must stay in hand, but cannot block.
-    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) then return end
+    if IsValid(ply.FakeRagdoll) and hg.KeyDown(ply, IN_DUCK) and not (hg.StumbleArm and hg.StumbleArm.On(ply)) then return end
 
     if not forceThrow and self:CutDuct() then
         return

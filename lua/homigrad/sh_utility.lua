@@ -704,6 +704,7 @@ local IsValid = IsValid
 			if !self.shouldTransmit then return end
 			ent = IsValid(ent) and ent or self
 			if ent:GetMaterial() == "NULL" then return end
+			if hg.Perf and not hg.Perf.Shadow(ent) then return end
 			hg.InShadowPass = true
 			local ok, err = pcall(function()
 				DrawPlayerRagdoll(ent, self)

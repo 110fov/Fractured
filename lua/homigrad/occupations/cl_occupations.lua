@@ -568,6 +568,42 @@ local function BuildDetail(frame, x, y, w, h)
 end
 
 ---------------------------------------------------------------------------
+-- "What the fuck is this?": the whole thing in plain words
+local HELP = {
+	{ "The short version", "Everybody here had a job before all this. Learn one and you are better at it in the round: a doctor heals better, a huntsman sees footprints, and so on." },
+	{ "Paying for it", "Every box costs Fracture$ and asks for a level. You get both by playing: kills, assists, headshots, melee kills and streaks. Levelling up pays Fracture$ as well." },
+	{ "Learning", "Click a box to read what it does, then hold the button on the right until it fills. Go from left to right: the job first, then tier 1, 2 and 3. Tiers add up, you keep the earlier ones." },
+	{ "The passes", "Doctor, Cook and Builder are open to anyone. Huntsman needs the Doctor first and Engineer needs the Builder, and both ask for a pass before you can start on them." },
+	{ "Ability on or off", "A job only works while its ability is on. You can switch on several, but they share your strength: one gives 100%, two give 50% each, all five only 20% each." },
+	{ "Play it", "Pick the one job you really are. Only that one uses its tiers and gives you its starting kit, and the kit is only handed out in homicide rounds. Traitors keep theirs as cover." },
+}
+local function BuildHelp(frame, x, y, w, h)
+	local p = vgui.Create("EditablePanel", frame)
+	p:SetPos(x, y)
+	p:SetSize(w, h)
+	local rowH = h / #HELP
+	local left = math.floor(w * 0.27)
+	local textW = math.min(w - left, U(1080))
+	local lines = {}
+	for i, row in ipairs(HELP) do lines[i] = K.Wrap(row[2], "FracK_Text", textW) end
+	surface.SetFont("FracK_Text")
+	local _, lineH = surface.GetTextSize("Ag")
+	lineH = lineH + U(3)
+	p.Paint = function()
+		for i, row in ipairs(HELP) do
+			local ry = math.floor((i - 1) * rowH)
+			surface.SetDrawColor(232, 229, 221, 26)
+			surface.DrawRect(0, ry, w, 1)
+			K.Text(K.Say("skills help " .. i, row[1], 0.05 + i * 0.05), "FracK_Sub", 0, ry + U(20), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.4)
+			for n, line in ipairs(lines[i]) do
+				draw.SimpleText(line, "FracK_Text", left, ry + U(22) + (n - 1) * lineH, SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			end
+		end
+	end
+	return p
+end
+
+---------------------------------------------------------------------------
 O.RefreshMenu = function() end -- everything draws from live data
 
 function hg.OpenSkillsMenu(opts)
@@ -597,8 +633,8 @@ function hg.OpenSkillsMenu(opts)
 
 	frame.Paint = function(self, fw, fh)
 		K.Ground(fw, fh, 0.52, 0.3)
-		K.Text(K.Say("skills title", self.Record and "Your record" or "Skill tree", 0.05), "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
-		draw.SimpleText(self.Record and "What " .. self.PlayerName .. " has done so far" or "What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		K.Text(K.Say("skills title", self.Help and "What is this?" or self.Record and "Your record" or "Skill tree", 0.05), "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+		draw.SimpleText(self.Help and "How the skill tree works" or self.Record and "What " .. self.PlayerName .. " has done so far" or "What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		local lv, money = LevelAndMoney(ply)
 		draw.SimpleText("Level " .. lv, "FracK_Head", fw - U(90), U(72), PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		draw.SimpleText(Money(money) .. " fracture$ to spend", "FracK_Text", fw - U(90), U(128), SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
@@ -610,7 +646,10 @@ function hg.OpenSkillsMenu(opts)
 		K.GoBack(self, self.FromPause and not skipPause)
 	end
 	frame.OnKeyCodePressed = function(self, key)
-		if key == KEY_ESCAPE then CloseSkillsMenu() return true end
+		if key == KEY_ESCAPE then
+			if self.Help then self:ShowHelp(false) else CloseSkillsMenu() end
+			return true
+		end
 	end
 	frame.OnRemove = function() if skillsFrame == frame then skillsFrame = nil end end
 
@@ -639,19 +678,42 @@ function hg.OpenSkillsMenu(opts)
 		end, { down = not on })
 	end
 
+	-- the explanation, over the same ground
+	local help
+	function frame:ShowHelp(on)
+		if self.Closing or on == IsValid(self.Help) then return end
+		K.Swap(function()
+			if not IsValid(self) then return end
+			if IsValid(self.Help) then self.Help:Remove() end
+			self.Help = nil
+			if on then
+				if IsValid(self.Record) then self.Record:Remove() end
+				self.Record = nil
+				self.Help = BuildHelp(self, U(90), U(214), W - U(180), H - U(214) - U(124))
+			end
+			board:SetVisible(not on)
+			self.Detail:SetVisible(not on)
+			help:SetVisible(not on)
+			self.StatsButton:SetVisible(not on)
+		end, { down = not on })
+	end
+
 	local back = K.Button(frame, { text = "Return", font = "FracK_Sub", click = function()
-		if frame.Record then frame:ShowRecord(false) else CloseSkillsMenu() end
+		if frame.Help then frame:ShowHelp(false) elseif frame.Record then frame:ShowRecord(false) else CloseSkillsMenu() end
 	end })
 	back:SetPos(U(90) - U(18), H - U(92))
+	help = K.Button(frame, { text = "What the fuck is this?", font = "FracK_Sub", align = 1, click = function() frame:ShowHelp(true) end })
+	help:SetPos((W - help:GetWide()) / 2, H - U(92))
 	local stats = K.Button(frame, { text = function() return frame.Record and "Skill tree" or "Your stats" end, font = "FracK_Sub", align = 2, click = function()
 		frame:ShowRecord(not frame.Record)
 	end })
 	stats:SetPos(W - U(80) - stats:GetWide(), H - U(92))
+	frame.StatsButton = stats
 end
 -- Esc in game while it's open goes back instead of opening the pause menu
 hook.Add("OnShowZCityPause", "FracSkillsMenu", function()
 	if IsValid(skillsFrame) then
-		if skillsFrame.Record then skillsFrame:ShowRecord(false) else CloseSkillsMenu() end
+		if skillsFrame.Help then skillsFrame:ShowHelp(false) elseif skillsFrame.Record then skillsFrame:ShowRecord(false) else CloseSkillsMenu() end
 		return false
 	end
 end)

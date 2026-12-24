@@ -1,18 +1,14 @@
 local MODE = MODE
 
--- The camera of the Hide and Seek intros (see sh_hns_cinematic.lua). It always
--- looks at a pivot from a distance: far and steep at first, then close and
--- level in front of the group. To go into first person the pivot slides to
--- your own eyes while the camera swings round behind you and the distance runs
--- to zero, so its last frame is exactly the normal view: no cut anywhere.
--- That is the hiders' one. For the seekers it comes down in front of the lead
--- seeker, stays there facing them, and cuts to your own eyes through black:
--- nothing turns round.
+-- The camera of the Hide and Seek intros (see sh_hns_cinematic.lua): a few shots with
+-- hard cuts. A shot gives where the camera is and what it looks at, both measured from
+-- the feet of whoever leads (forward, right, up). A wall in between pulls the camera
+-- closer, and a side shot takes the side with more room.
 
 local KIND_SEEKER = 1
 local LOOK = {
-	[0] = { high = 1300, near = 150, pitch0 = 74, pitch1 = 7, swing = 55, fov = 68, z = 50, bar = Color(60, 120, 220) }, -- hiders
-	[1] = { high = 1700, near = 128, pitch0 = 80, pitch1 = 1, swing = 38, fov = 60, z = 56, bar = Color(200, 35, 35) },  -- seekers
+	[0] = { z = 50, col = Color(150, 166, 188), sat = 0.62, bright = -0.015 }, -- hiders
+	[1] = { z = 56, col = Color(176, 26, 22), sat = 0.42, bright = -0.03 },    -- seekers
 }
 
 local cine
@@ -36,13 +32,11 @@ net.Receive("hns_cine", function()
 	local start, len, walk, yaw = net.ReadFloat(), net.ReadFloat(), net.ReadFloat(), net.ReadFloat()
 	local lead, focus, rows = net.ReadEntity(), net.ReadVector(), net.ReadUInt(4)
 	local camYaw, role = net.ReadFloat(), net.ReadUInt(2)
-	local K, L = MODE.HNS_CINE[kind], LOOK[kind]
+	local K = MODE.HNS_CINE[kind]
 	cine = {
 		kind = kind, start = start, len = len, yaw = camYaw, lead = lead, focus = focus, role = role,
-		fall = K.fall, flyAt = K.flyAt, L = L,
-		near = L.near + rows * 16, -- step back for a bigger group
-		pivot = focus + Vector(0, 0, L.z),
-		got = RealTime(),
+		flyAt = K.flyAt, cuts = K.cuts, L = LOOK[kind], rows = rows,
+		pivot = focus, got = RealTime(),
 	}
 	MODE.HNSCineLocal = { untilT = start + len, yaw = yaw, walk = walk }
 	if MODE.HNSCloseWait then MODE.HNSCloseWait() end
@@ -53,61 +47,82 @@ end)
 -- ============================================================================
 
 local BOX = Vector(5, 5, 5)
-local function Free(from, ang, dist)
-	local tr = util.TraceHull({
-		start = from, endpos = from - ang:Forward() * dist,
-		mins = -BOX, maxs = BOX, mask = MASK_SOLID_BRUSHONLY,
-	})
-	if tr.StartSolid then return 4 end
-	return math.max(dist * tr.Fraction - 2, 4)
+local function Free(from, to) -- how much of the way is open, 0..1
+	local tr = util.TraceHull({ start = from, endpos = to, mins = -BOX, maxs = BOX, mask = MASK_SOLID_BRUSHONLY })
+	return tr.StartSolid and 0.1 or math.max(tr.Fraction, 0.1)
 end
 
--- before the first frame: how high can it start here? Open sky: straight up.
--- Under a roof: whichever slant leaves the most room.
-local function Prepare(c)
-	local L = c.L
-	local best, bestPitch = 0, L.pitch0
-	for _, p in ipairs({ L.pitch0, 66, 52, 38, 26 }) do
-		local d = Free(c.pivot, Angle(p, c.yaw + 180 + L.swing, 0), L.high)
-		if d > best * 1.15 then best, bestPitch = d, p end
-		if d > L.high * 0.75 then break end
+-- k runs 0..1 through the shot. Camera f, r, u; what it looks at f, r, u; fov
+-- r is mirrored when the other side has more room
+local SHOTS = {
+	[1] = {
+		-- boots, from the floor
+		function(k) return 66, Lerp(k, 46, -8), 9, 0, Lerp(k, 10, -4), Lerp(k, 12, 20), 48 end,
+		-- past them, hands and weapons
+		function(k) return Lerp(k, -34, 38), Lerp(k, 78, 62), Lerp(k, 36, 46), Lerp(k, -8, 2), 4, Lerp(k, 36, 50), 46 end,
+		-- up at all of them, coming closer
+		function(k, c) return Lerp(k, 168 + c.rows * 16, 112 + c.rows * 8), Lerp(k, 16, 4), Lerp(k, 20, 27), 0, 0, 50, 54 end,
+		-- the face
+		function(k) return Lerp(k, 52, 40), Lerp(k, 7, 4), 60, 0, 0, 64, 34 end,
+	},
+	[0] = {
+		-- along with their feet
+		function(k) return Lerp(k, 10, 44), 74, Lerp(k, 12, 18), Lerp(k, 0, 6), 0, Lerp(k, 16, 30), 58 end,
+		-- ahead of them, looking back
+		function(k, c) return Lerp(k, 104, 138), Lerp(k, 30, 12), Lerp(k, 50, 58), 0, 0, 50, 56 end,
+	},
+}
+
+local function ShotAt(c, t)
+	local n = 1
+	for i, at in ipairs(c.cuts) do if t >= at then n = i end end
+	return n, math.Clamp((t - c.cuts[n]) / ((c.cuts[n + 1] or c.len) - c.cuts[n]), 0, 1)
+end
+
+local function Place(c, n, k, side)
+	local fn = SHOTS[c.kind][n]
+	if not fn then return end
+	local f, r, u, tf, tr, tu, fov = fn(k, c)
+	local ang = Angle(0, c.yaw, 0)
+	local fwd, right = ang:Forward(), ang:Right()
+	local pos = c.pivot + fwd * f + right * r * side
+	pos.z = pos.z + u
+	local at = c.pivot + fwd * tf + right * tr * side
+	at.z = at.z + tu
+	return pos, at, fov
+end
+
+-- the hiders' last one: from above and behind, down into your own eyes
+local function Into(c, k, view)
+	local s = Smoother(k)
+	local ang = view.angles
+	local flat = Angle(0, ang.y, 0)
+	local from = view.origin - flat:Forward() * 150 + Vector(0, 0, 74)
+	from = LerpVector(Free(view.origin, from), view.origin, from)
+	return LerpVector(s, from, view.origin), Angle(Lerp(s, 21, ang.p), ang.y, ang.r * s), Lerp(s, 62, view.fov or 90)
+end
+
+local HIT = { "ambient/machines/thumper_hit.wav", "ambient/wind/wind_hit2.wav" }
+local function Cut(c, n, ply)
+	c.n, c.ratio = n, nil
+	c.side = 1
+	-- the side with more room
+	if SHOTS[c.kind][n] then
+		local room = {}
+		for _, side in ipairs({ 1, -1 }) do
+			room[side] = 1
+			for _, k in ipairs({ 0, 0.5, 1 }) do
+				local pos, at = Place(c, n, k, side)
+				room[side] = math.min(room[side], Free(at, pos))
+			end
+		end
+		if room[-1] > room[1] + 0.05 then c.side = -1 end
 	end
-	c.near = math.min(c.near, Free(c.pivot, Angle(L.pitch1, c.yaw + 180, 0), c.near))
-	c.high = math.max(best, c.near * 1.02)
-	c.pitch0 = bestPitch
-end
-
--- distance and direction at time t, before it leaves for your head
-local function Path(c, t)
-	local s = 1 - (1 - math.Clamp(t / c.fall, 0, 1)) ^ 3
-	-- the distance shrinks by ratio, so the fall looks even all the way down
-	local dist = c.high * (c.near / c.high) ^ s
-	local ang = Angle(Lerp(s ^ 1.5, c.pitch0, c.L.pitch1), c.yaw + 180 + c.L.swing * (1 - s), 0)
-	return dist, ang
-end
-
-local function FlyK(c, t)
-	if c.kind == KIND_SEEKER then return 0 end -- stays in front of the lead seeker
-	return Smoother((t - c.flyAt) / (c.len - c.flyAt))
-end
-
--- the full shot at time t: pivot, distance, angles, fov
-local function Shot(c, t, view)
-	local dist, ang = Path(c, t)
-	local f = FlyK(c, t)
-	-- a hand holding it, barely
-	ang.p = ang.p + math.sin(t * 0.9) * 0.22 * (1 - f)
-	ang.y = ang.y + math.sin(t * 0.7 + 1) * 0.3 * (1 - f)
-	if f <= 0 then return c.pivot, dist, ang, c.L.fov end
-
-	-- round the outside: past your own side of the group, a little over the heads
-	local turn = (view.angles.y - ang.y) % 360
-	if c.side > 0 then turn = turn - 360 end
-	local out = Angle(
-		Lerp(f, ang.p, view.angles.p) + math.sin(f * math.pi) * 16,
-		ang.y + turn * f,
-		view.angles.r * f)
-	return LerpVector(f, c.pivot, view.origin), dist * (1 - f), out, Lerp(f, c.L.fov, view.fov or 90)
+	if c.kind == KIND_SEEKER then
+		ply:EmitSound(HIT[1], 75, n == 4 and 62 or 84 - n * 4, 0.28 + n * 0.05)
+	else
+		ply:EmitSound(HIT[2], 75, 105 + n * 8, 0.3)
+	end
 end
 
 local function Camera(ply, view)
@@ -120,37 +135,43 @@ local function Camera(ply, view)
 	local dt = c.frame ~= frame and math.Clamp(RealTime() - (c.last or RealTime()), 0, 0.1) or 0
 	if c.frame ~= frame then c.frame, c.last = frame, RealTime() end
 
-	-- follow the leader (they walk in the hiders' one), without the tick steps
+	-- follow the leader (they run in the hiders' one), without the tick steps
 	local lead = c.lead
 	if IsValid(lead) and not lead:IsDormant() and lead:Alive() then
-		local want = lead:GetPos() + Vector(0, 0, c.L.z)
+		local want = lead:GetPos()
 		if not c.ready or want:DistToSqr(c.pivot) > 300 * 300 then c.pivot = want end
 		c.pivot = LerpVector(1 - math.exp(-14 * dt), c.pivot, want)
 	end
 	if not c.ready then
 		c.ready = true
 		c.shown = RealTime()
-		-- which way round to come: the side of the group you stand on
-		local right = Angle(0, c.yaw, 0):Right()
-		c.side = (ply:GetPos() - c.focus):Dot(right) < -4 and -1 or 1
-		Prepare(c)
-		ply:EmitSound("ambient/wind/wind_hit2.wav", 75, c.kind == KIND_SEEKER and 95 or 115, 0.45)
 	end
 
-	local pivot, dist, ang, fov = Shot(c, t, view)
-	-- walls: look a little ahead along the path and ease in before one is
-	-- reached, instead of snapping when the camera touches it
-	local room = Free(pivot, ang, dist)
-	local ratio = math.min(room / math.max(dist, 1), 1)
-	for _, ahead in ipairs({ 0.15, 0.35, 0.6 }) do
-		local p2, d2, a2 = Shot(c, math.min(t + ahead, c.len), view)
-		if d2 > 8 then ratio = math.min(ratio, Free(p2, a2, d2) / d2) end
-	end
-	c.ratio = c.ratio and Lerp(1 - math.exp(-6 * dt), c.ratio, ratio) or ratio
+	local n, k = ShotAt(c, t)
+	if n ~= c.n then Cut(c, n, ply) end
 
-	-- your own head shows until the camera is about to enter it
 	local eye = ply:EyePos()
-	view.origin = pivot - ang:Forward() * math.min(dist * c.ratio, room)
+	local pos, at, fov = Place(c, n, k, c.side)
+	local ang
+	if pos then
+		-- walls: ease in before one is reached instead of snapping when it touches
+		local ratio = Free(at, pos)
+		local p2, a2 = Place(c, n, math.min(k + 0.25, 1), c.side)
+		c.ratio = c.ratio and Lerp(1 - math.exp(-6 * dt), c.ratio, math.min(ratio, Free(a2, p2))) or ratio
+		pos = LerpVector(math.min(c.ratio, ratio), at, pos)
+		ang = (at - pos):Angle()
+	else
+		pos, ang, fov = Into(c, k, view)
+	end
+	-- a hand holding it: calm for the seekers, out of breath for the hiders
+	local hand = (c.kind == KIND_SEEKER and 0.35 or 1.15) * (SHOTS[c.kind][n] and 1 or 1 - Smooth(k * 1.4))
+	local fast = c.kind == KIND_SEEKER and 1 or 3.2
+	ang.p = ang.p + (math.sin(t * 1.3 * fast) + math.sin(t * 2.9 * fast) * 0.4) * hand
+	ang.y = ang.y + (math.sin(t * 0.9 * fast + 1) + math.sin(t * 2.3 * fast) * 0.4) * hand
+	ang.r = ang.r + math.sin(t * 0.7 * fast + 2) * hand * 0.8
+
+	view.origin = pos
+	-- your own head shows until the camera is about to enter it
 	c.outside = view.origin:DistToSqr(eye) > 14 * 14
 	if c.outside then
 		if not IsValid(watcher) then
@@ -183,13 +204,14 @@ hook.Add("Think", "HNS_Cine", function()
 		Stop()
 		return
 	end
-	if t >= c.flyAt and c.shown and not c.flew then
-		c.flew = true
-		lp:EmitSound("ambient/wind/wind_hit1.wav", 75, 135, 0.35)
+	-- a heart, faster for the ones who run
+	if c.shown and t < c.len - 0.3 and t > (c.beat or 0) then
+		c.beat = t + (c.kind == KIND_SEEKER and 1.05 or 0.62)
+		lp:EmitSound("player/heartbeat1.wav", 75, c.kind == KIND_SEEKER and 86 or 112, 0.5)
 	end
-	if t >= c.fall * 0.62 and c.shown and not c.landed and c.kind == KIND_SEEKER then
-		c.landed = true
-		lp:EmitSound("ambient/machines/thumper_hit.wav", 75, 80, 0.3)
+	if c.kind == KIND_SEEKER and c.shown and not c.shut and t >= c.len - 0.42 then
+		c.shut = true
+		lp:EmitSound("doors/heavy_metal_stop1.wav", 75, 78, 0.6)
 	end
 end)
 
@@ -240,55 +262,86 @@ hook.Add("Bones", "HNS_CineHeads", function(ply)
 end)
 
 -- ============================================================================
--- Over the picture: up out of black, film bars that open as it reaches you
+-- Over the picture: film bars, less colour, the words, black at both ends
 -- ============================================================================
 
-local ROLE = { [0] = "HIDER", [1] = "SEEKER", [2] = "LEAD SEEKER" }
-local function RoleFont() surface.CreateFont("HNS_CineRole", { font = "Arial", size = math.max(U(84), 24), weight = 900, antialias = true, extended = true }) end
-RoleFont()
-hook.Add("OnScreenSizeChanged", "HNS_CineRole", RoleFont)
+-- how much of a film it still is: goes as the camera reaches your eyes
+local function Film(c, t)
+	if t >= c.len then return 0 end
+	return c.kind == KIND_SEEKER and 1 or 1 - Smoother((t - c.flyAt) / (c.len - c.flyAt))
+end
+
+local MODIFY = { ["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0, ["$pp_colour_addb"] = 0, ["$pp_colour_mulr"] = 0, ["$pp_colour_mulg"] = 0, ["$pp_colour_mulb"] = 0 }
+hook.Add("RenderScreenspaceEffects", "HNS_Cine", function()
+	local c = cine
+	if not c then return end
+	local f = Film(c, CurTime() - c.start)
+	if f <= 0 then return end
+	MODIFY["$pp_colour_brightness"] = c.L.bright * f
+	MODIFY["$pp_colour_contrast"] = 1 + 0.16 * f
+	MODIFY["$pp_colour_colour"] = Lerp(f, 1, c.L.sat)
+	DrawColorModify(MODIFY)
+end)
+
+-- { from, to, words, font, height on the screen, on a brush stroke }
+local WORDS = {
+	[1] = {
+		{ 0.5, 3.6, "Ready or not", "FracK_Title", 0.75 },
+		{ 4.1, 6.3, "here we come", "FracK_Huge", 0.72, true },
+	},
+	[0] = {
+		{ 0.4, 1.6, "Run", "FracK_Huge", 0.73 },
+		{ 2.0, 4.4, "Do not let them find you", "FracK_Title", 0.75 },
+	},
+}
 
 hook.Add("DrawOverlay", "HNS_Cine", function()
 	local c = cine
 	if not c then return end
+	local K = hg.Kit
 	local w, h = ScrW(), ScrH()
 	local t = CurTime() - c.start
+	local f = Film(c, t)
 
-	if t < c.len then
-		local f = FlyK(c, t)
-		local bh = h * 0.115 * (1 - f)
-		if bh >= 1 then
-			surface.SetDrawColor(0, 0, 0, 255)
-			surface.DrawRect(0, 0, w, bh)
-			surface.DrawRect(0, h - bh, w, bh + 1)
-			local col = c.L.bar
-			surface.SetDrawColor(col.r, col.g, col.b, 170 * (1 - f))
-			surface.DrawRect(0, bh, w, 1)
-			surface.DrawRect(0, h - bh - 1, w, 1)
+	if f > 0 then
+		K.Grad("d", 0, h * 0.5, w, h * 0.4, 0, 0, 0, 170 * f)
+		K.Grain(0, 0, w, h, 7 * f)
+		local bh = h * 0.12 * f
+		surface.SetDrawColor(0, 0, 0, 255)
+		surface.DrawRect(0, 0, w, bh)
+		surface.DrawRect(0, h - bh, w, bh + 1)
+	end
+
+	if c.shown then
+		for _, o in ipairs(WORDS[c.kind]) do
+			local a = Smooth((t - o[1]) / 0.25) * (1 - Smooth((t - o[2] + 0.35) / 0.35))
+			if a > 0.01 then
+				-- it creeps closer all the while
+				local grow = 1 + 0.035 * (t - o[1])
+				local x, y = w / 2, h * o[5]
+				local m = Matrix()
+				m:Translate(Vector(x, y, 0))
+				m:Scale(Vector(grow, grow, 1))
+				m:Translate(Vector(-x, -y, 0))
+				cam.PushModelMatrix(m, true)
+				if o[6] then
+					local tw, th = K.TextW(o[3], o[4]), draw.GetFontHeight(o[4])
+					local col = c.L.col
+					K.Stroke(x - tw * 0.62, y - th * 0.52, tw * 1.36, th * 1.06, K.Out((t - o[1]) / 0.4), col.r, col.g, col.b, 235 * a)
+				end
+				K.Text(o[3], o[4], x, y, Color(238, 235, 228, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 0.6)
+				cam.PopModelMatrix()
+			end
 		end
 	end
 
-	-- who you are this round
-	local role = ROLE[c.role or 0]
-	local a = Smooth((t - 0.7) / 0.6) * (1 - Smooth((t - c.len + 1.1) / 0.6))
-	if role and c.shown and a > 0.01 then
-		local col, y = c.L.bar, h * 0.75
-		surface.SetFont("HNS_CineRole")
-		local tw, th = surface.GetTextSize(role)
-		local lw = tw * 0.5 * Smooth((t - 0.7) / 1.1)
-		draw.SimpleText(role, "HNS_CineRole", w / 2 + U(3), y + U(3), Color(0, 0, 0, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		draw.SimpleText(role, "HNS_CineRole", w / 2, y, Color(240, 240, 240, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		surface.SetDrawColor(col.r, col.g, col.b, 230 * a)
-		surface.DrawRect(w / 2 - lw, y + th * 0.5, lw * 2, math.max(U(3), 1))
-	end
-
 	-- black until there is a picture, then lifting
-	local black = c.shown and 1 - Smooth((RealTime() - c.shown - 0.1) / 0.7) or 1
-	-- and a blink as it goes in, over the frames inside the head
-	local x = (t - (c.len - 0.09)) / 0.1
-	black = math.max(black, 0.8 * math.exp(-x * x))
+	local black = c.shown and 1 - Smooth((RealTime() - c.shown - 0.1) / 0.5) or 1
 	if c.kind == KIND_SEEKER then -- the cut to your own eyes
-		black = math.max(black, t < c.len and Smooth((t - c.len + 0.4) / 0.35) or 1 - Smooth((t - c.len - 0.05) / 0.5))
+		black = math.max(black, t < c.len and Smooth((t - c.len + 0.42) / 0.06) or 1 - Smooth((t - c.len - 0.05) / 0.5))
+	else -- a blink over the frames inside the head
+		local x = (t - (c.len - 0.09)) / 0.1
+		black = math.max(black, 0.8 * math.exp(-x * x))
 	end
 	if black > 0.01 then
 		surface.SetDrawColor(0, 0, 0, 255 * math.min(black, 1))

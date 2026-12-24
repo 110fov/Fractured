@@ -41,6 +41,48 @@ local function GetEyeModel(path)
 	return IsValid(model) and model or nil
 end
 
+-- Where the eyes are on the head as it is drawn. An attachment only knows the plain
+-- animation, not the turned and leaning body, so its place on the head bone is
+-- measured once per model and carried along with that bone.
+-- (Hats and the like put the bones back once the body is drawn, so the head is written down
+-- while it is still posed.)
+local onHead = {}
+local posed = setmetatable({}, { __mode = "k" })
+hook.Add("CoolPostDrawAppearance", "hg_zoom_eyes_head", function(ent, ply)
+	if not IsValid(ply) or not eyeStates[ply] and not ply:GetNWBool("HG_Zooming", false) then return end
+	local b = ent:LookupBone("ValveBiped.Bip01_Head1")
+	local m = b and ent:GetBoneMatrix(b)
+	if not m then return end
+	local p = posed[ent]
+	if not p then p = {} posed[ent] = p end
+	p.at, p.pos, p.ang = FrameNumber(), m:GetTranslation(), m:GetAngles()
+end)
+local function HeadNow(ent, b)
+	local p = posed[ent]
+	if p and FrameNumber() - p.at <= 1 then return p.pos, p.ang end
+	local m = ent:GetBoneMatrix(b)
+	if m then return m:GetTranslation(), m:GetAngles() end
+end
+local function EyePlace(ent)
+	local b = ent:LookupBone("ValveBiped.Bip01_Head1")
+	local att = ent:LookupAttachment("eyes")
+	if not b or not att or att <= 0 then return end
+	local name = ent:GetModel()
+	local rel = onHead[name]
+	if not rel then
+		ent:SetupBones()
+		local m, a = ent:GetBoneMatrix(b), ent:GetAttachment(att)
+		if not m or not a then return end
+		rel = {WorldToLocal(a.Pos, a.Ang, m:GetTranslation(), m:GetAngles())}
+		if rel[1]:LengthSqr() > 400 then return a end
+		onHead[name] = rel
+	end
+	local hpos, hang = HeadNow(ent, b)
+	if not hpos then return end
+	local pos, ang = LocalToWorld(rel[1], rel[2], hpos, hang)
+	return {Pos = pos, Ang = ang}
+end
+
 local function DrawEye(att, path, offset, scale, ent, retract)
 	local model = GetEyeModel(path)
 	if not IsValid(model) then return end
@@ -51,15 +93,15 @@ local function DrawEye(att, path, offset, scale, ent, retract)
 	-- attachment's own axes are not guaranteed to line up with the face, so
 	-- use the actual head bone position instead of assuming a forward axis.
 	local headBone = ent and ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
-	local headMat = headBone and ent:GetBoneMatrix(headBone)
-	if headMat then
-		local inward = headMat:GetTranslation() - att.Pos
+	local headPos = headBone and HeadNow(ent, headBone)
+	if headPos then
+		local inward = headPos - att.Pos
 		if inward:LengthSqr() > 0.001 then
 			pos = pos + inward:GetNormalized() * (PULL_BACK + RETRACT_DISTANCE * (retract or 0))
 		end
 	end
 
-	pos = pos + vector_up * UP_OFFSET
+	pos = pos + att.Ang:Up() * UP_OFFSET
 
 	model:SetPos(pos)
 	model:SetAngles(ang)
@@ -104,11 +146,7 @@ hook.Add("PostDrawOpaqueRenderables", "hg_zoom_eyes_draw", function(bDepth, bSky
 		-- Faked players are rendered through their ragdoll.
 		local ent = (hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply)) or ply
 		if not IsValid(ent) then ent = ply end
-		if ent.SetupBones then ent:SetupBones() end
-
-		local attID = ent:LookupAttachment("eyes")
-		if not attID or attID <= 0 then continue end
-		local att = ent:GetAttachment(attID)
+		local att = EyePlace(ent)
 		if not att then continue end
 
 		local grow, retract

@@ -16,6 +16,7 @@
 --                 [blunt|sharp|punch|kick|drop|legs|bullet|shove]             admins
 -- hg_stumble_trip 0/1        they fall over props and bodies in their way
 -- hg_trip_test [body|crate|low|tall] [front|back|left|right]                 admins
+-- hg_stumble_steer 0/1       the view turns them, W/S push on or hold back
 -- hg_manual_stumble 0/1      pressing the fake key twice quickly stumbles
 if not SERVER then return end
 
@@ -94,6 +95,12 @@ local function LegGone(org, side)
 	return org[leg .. "amputated"] or (org[leg] or 0) >= 1 or org[leg .. "dislocation"] or false
 end
 
+-- Kicking from the floor (homigrad/fake/sv_ragdoll_kicks.lua). Its two timers are 0, not nil, on every
+-- body that is not kicking, and 0 counts as true in Lua: compare them, never just test them.
+local function FloorKick(rag)
+	return rag.fracKicking or (rag.leftKickStartTime or 0) > 0 or (rag.rightKickStartTime or 0) > 0
+end
+
 -- Is something else moving this body, or can it not stand at all? Returns why.
 local function BodyBusy(ply, rag, amputee)
 	local time = CurTime()
@@ -111,7 +118,7 @@ local function BodyBusy(ply, rag, amputee)
 	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or ply.GetupRaising or (ply.WWE_HoldDownUntil or 0) > time then return "an animation has the body" end
 	if (ply.MH_HoldUntil or 0) > time then return "execution" end
 	if IsValid(rag.Strangler) or rag.StrangleLocked or rag.hgChoke then return "being choked" end
-	if rag.fakeLegKick or rag.fracKicking or rag.leftKickStartTime or rag.rightKickStartTime or ply:GetNWFloat("InLegKick", 0) > time or ply:GetNWFloat("InDropkick", 0) > time then return "kicking" end
+	if rag.fakeLegKick or FloorKick(rag) or ply:GetNWFloat("InLegKick", 0) > time or ply:GetNWFloat("InDropkick", 0) > time then return "kicking" end
 	if hg.RagdollCombatInUse and hg.RagdollCombatInUse(ply) then return "ragdoll combat" end
 	if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 4) then return "a reflex has the body" end
 
@@ -369,6 +376,7 @@ local function EndStumble(rag, why)
 	local st = stumbling[rag]
 	if not st then return end
 	stumbling[rag] = nil
+	if hg.StumbleArm then hg.StumbleArm.Set(st.ply, 0) end
 	if IsValid(rag) then rag.stumbleCD = CurTime() + Cfg.Cooldown end
 	SDebug(string.format("%s: stumble ended after %.1fs, %d steps: %s", IsValid(st.ply) and st.ply:Nick() or "?", CurTime() - st.startTime, st.steps or 0, why or "stopped"))
 end
@@ -545,7 +553,7 @@ local function StartStep(st, side, time)
 	t = t * (1 - 0.2 * (st.short or 0))
 	foot.planted = false
 	foot.swing = {from = ank, t = 0, time = t, to = Vector(foot.pos), high = (rand(2.6, 5.2) + v * 0.012 + st.mv.high * rand(0.6, 1.3)) * (1 - 0.45 * (st.short or 0)),
-		sloppy = Vector(rand(-1, 1), rand(-1, 1), 0) * (1.5 + 5 * (1.1 - st.skill) + 4 * st.daze + 2.5 * st.worn)}
+		sloppy = Vector(rand(-1, 1), rand(-1, 1), 0) * (1.5 + 5 * (1.1 - st.skill) + 4 * st.daze + 2.5 * st.worn + 3 * max(st.haste or 0, 0)) * (1 + 0.4 * min(st.haste or 0, 0))}
 	-- going sideways the foot behind has to pass the other one: in front of it, next time behind it
 	local over = st.V:Dot(st.left)
 	if (st.side or st.move and st.move.def.cross) and abs(over) > 28 and (over > 0) == (side == "R") then
@@ -569,7 +577,7 @@ local function Aim(st, foot, other, w, left)
 	local body = Vector(s.x, s.y, 0) + x
 
 	-- how well they judge it. Short of the mark means the next step has to follow
-	local judge = 0.4 + 0.42 * st.skill - 0.14 * st.daze
+	local judge = 0.4 + 0.42 * st.skill - 0.14 * st.daze - 0.09 * (st.haste or 0)
 	-- somebody who wants to go on puts the foot down short of where it would stop them
 	local pace = foot.swing.time + 0.05
 	local half = st.go * (pace * 0.5)
@@ -595,8 +603,23 @@ local function Aim(st, foot, other, w, left)
 	return to
 end
 
-local function Walk(st, time, dt)
-	local body = st.body
+-- pushing on is a gamble, holding back pays off. Per second, so it is the same
+-- however long they do it and whatever the server runs at
+local function Gamble(st, time, dt)
+	local haste, v = st.haste or 0, st.V:Length()
+	if time - st.startTime < 0.5 or st.teeter or st.settleAt then return end
+	if haste > 0.2 and v > 45 then
+		local risk = 0.2 * haste * (1.3 - 0.7 * st.skill) * clamp(v / 100, 0.6, 1.7)
+		if random() < risk * dt then StartFall(st, time, "tripped over their own feet") end
+	elseif haste < -0.2 and st.willFall and not (st.noRecover or st.neck or st.kickedLow or st.gone.L or st.gone.R) then
+		if random() < -haste * (0.15 + 0.35 * st.skill) * dt then
+			st.willFall = false
+			SDebug((IsValid(st.ply) and st.ply:Nick() or "?") .. ": slowed down, they may stay up")
+		end
+	end
+end
+
+local function Walk(st, time, dt)	local body = st.body
 	local R, L = st.feet.R, st.feet.L
 	local h = max(st.z - st.floor, 18)
 	local w = sqrt(Cfg.Gravity / h)
@@ -668,7 +691,7 @@ local function Walk(st, time, dt)
 		stand = stand + st.front * clamp(rest:Dot(st.front), -2.5, 5.5)
 		st.miss = (aim - stand):Length()
 
-		if st.miss > 3.4 or st.V:LengthSqr() > 50 * 50 or st.go:LengthSqr() > 30 * 30 then
+		if st.miss > 3.4 or st.V:LengthSqr() > 50 * 50 or st.go:LengthSqr() > 30 * 30 or st.turnStep then
 			-- the foot that is left behind comes along
 			local ra, la = (cap - a):LengthSqr(), (cap - b):LengthSqr()
 			local side = ra > la and "R" or "L"
@@ -780,6 +803,22 @@ local function ArmGoal(st, side, time, fw, sd, need)
 	return 20 + (a - 20) * g, 14 + (o - 14) * g, r * g, 34 + (e - 34) * g
 end
 
+-- a gun or a melee weapon is held up in front of them instead of waved about
+-- (homigrad/sh_stumble_arm.lua). Not with a cut throat, on fire, or when the hands
+-- are needed for the floor
+local function Armed(st, need, spineAt, spineAng)
+	local SA, head = hg.StumbleArm, st.body.parts.head
+	st.armed = nil
+	if not SA then return end
+	local wep = head and not st.neck and not st.fire and not (st.fall and st.fall.reach) and SA.Weapon(st.ply)
+	if not wep then SA.Set(st.ply, 0) return end
+	SA.Set(st.ply, 0.3 + 0.4 * need + 0.35 * st.mv.wild + 0.35 * st.daze + 0.2 * st.worn)
+	local ang, right, left = SA.Hold(st.ply, wep, LocalToWorld(head.off, angle_zero, spineAt, spineAng))
+	if left and (st.ply.organism.larmamputated or (st.ply.organism.larm or 0) >= 1) then left = nil end
+	st.armed = {ang = ang, R = right, L = left}
+	return st.armed
+end
+
 local BOTH, ONLY_L, ONLY_R = {R = true, L = true}, {L = true}, {R = true}
 local function Arms(st, ang, k, time, dt, up, front, left, strong)
 	local body, ply, org = st.body, st.ply, st.ply.organism or {}
@@ -791,6 +830,7 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 	local need = clamp((st.miss or 0) / 13 + st.lean:Length() * 1.2, 0, 1)
 	local fall = st.fall
 	local spineAng = ang.spine
+	local armed = Armed(st, need, spineAt, spineAng)
 
 	for i = 1, 2 do
 		local side = i == 1 and "R" or "L"
@@ -799,7 +839,7 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 		if up_ then
 			local bone = side == "L" and "larm" or "rarm"
 			local key = side == "L" and IN_ATTACK or IN_ATTACK2
-			local free = not ply:KeyDown(key) and not org[bone .. "amputated"]
+			local free = (armed or not ply:KeyDown(key)) and not org[bone .. "amputated"]
 			local power = free and ((org[bone] or 0) >= 1 and 0.12 or 1) or 0
 			local shoulder = LocalToWorld(up_.off, angle_zero, spineAt, spineAng)
 			local w = 0.42 * strong
@@ -835,6 +875,11 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 					BD.ArmPose(ang, side, up, front, left, 60, 50, 0, 50)
 					w = 0.3 * fall.arms
 				end
+			elseif armed and armed[side] then
+				-- elbows down and a little out, the palm round the grip
+				local F, R, U = armed.ang:Forward(), armed.ang:Right(), armed.ang:Up()
+				BD.Arm(body, ang, side, shoulder, armed[side], left * (s * 0.7) - up * 0.9, side == "R" and -R or R * 0.6 + U * 0.8, F)
+				w = 0.6
 			elseif st.wall and (st.wall.to - shoulder):LengthSqr() < (body.arm * 1.25) ^ 2 then
 				local to = st.wall.to + st.wall.along * (s * 7 * (st.wall.along:Dot(left) >= 0 and 1 or -1)) + st.wall.normal * 1.5
 				BD.Arm(body, ang, side, shoulder, to, left * s * 0.6 - WUP * 0.5, -st.wall.normal, (WUP - st.wall.normal * 0.2 + left * s * 0.2):GetNormalized())
@@ -854,7 +899,8 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 	if WH and not st.fire then
 		local busy
 		if st.teeter then busy = BOTH
-		elseif fall and fall.reach then busy = st.keep == "R" and ONLY_L or st.keep == "L" and ONLY_R or BOTH end
+		elseif fall and fall.reach then busy = st.keep == "R" and ONLY_L or st.keep == "L" and ONLY_R or BOTH
+		elseif armed then busy = armed.L and BOTH or ONLY_R end
 		WH.Arms(body, ang, k, {neck = st.neck, busy = busy, strong = strong * (fall and fall.arms or 1)})
 	end
 	if st.neck and hg.NeckAnim and hg.NeckAnim.Fingers then
@@ -939,7 +985,19 @@ local function Update(rag, st, time, dt)
 	-- hits that turn them turn the feet too, slower
 	-- and they face what they want to face; feet that are both down turn little
 	local want = clamp(st.twist * 1.4, -90, 90)
-	if st.faceTo and not st.fall then
+	-- the player looks somewhere: chest and head go first, the feet step round after them
+	local steer, lead = not st.fall and st.steer, 0
+	st.turnStep = nil
+	if steer then
+		local off = math.AngleDifference(steer.yaw, st.front:Angle().y)
+		local grip = st.feet.R.planted and st.feet.L.planted and 0.4 or 1
+		local most = 25 + 185 * steer.ctl
+		lead = clamp(off, -38, 38) * (0.4 + 0.6 * steer.ctl)
+		st.turnStep = abs(off) > 28
+		want = clamp(want + clamp(off * 3.6 * grip * steer.ctl, -most, most), -210, 210)
+	end
+	st.lead = (st.lead or 0) + (lead - (st.lead or 0)) * Near(dt, steer and 2 + 5 * steer.ctl or 4)
+	if st.faceTo and not steer and not st.fall then
 		local grip = st.feet.R.planted and st.feet.L.planted and 0.4 or 1
 		want = clamp(want + math.AngleDifference(st.faceTo, st.front:Angle().y) * 3.2 * grip, -210, 210)
 	end
@@ -962,7 +1020,11 @@ local function Update(rag, st, time, dt)
 		st.fall.dir, st.fall.edge, st.fall.stairs = stairs.dir, true, true
 	end
 	local fall = st.fall
-	if not fall then hg.StumbleMoves.Think(st, time, dt) end
+	if not fall then
+		hg.StumbleMoves.Think(st, time, dt)
+		Gamble(st, time, dt)
+		fall = st.fall
+	end
 
 	------------------------------------------------------------- going down
 	if fall then
@@ -1107,17 +1169,17 @@ local function Update(rag, st, time, dt)
 	end
 	local pelvisUp = Lean(st, WUP, 0.42) - st.left * (side * swing * 0.12) - st.bent * 0.28
 	pelvisUp:Normalize()
-	local pf = BD.Flat(BD.Turn(st.front, WUP, st.twist * 0.25 - side * swing * 7), pelvisUp)
+	local pf = BD.Flat(BD.Turn(st.front, WUP, st.twist * 0.25 - side * swing * 7 + st.lead * 0.35), pelvisUp)
 	pf:Normalize()
 	local chestUp = Lean(st, WUP, 1) + st.left * (side * swing * 0.05) + st.bent
 	chestUp:Normalize()
-	local cf = BD.Flat(BD.Turn(st.front, WUP, st.twist + side * swing * 9), chestUp)
+	local cf = BD.Flat(BD.Turn(st.front, WUP, st.twist + side * swing * 9 + st.lead), chestUp)
 	cf:Normalize()
 	ang.pelvis, ang.spine = BD.PelvisAng(pelvisUp, pf), BD.SpineAng(chestUp, cf)
 	-- the head keeps itself level when it can
 	local headUp = (chestUp * (0.45 + 0.55 * st.daze) + WUP * (0.55 - 0.55 * st.daze)):GetNormalized()
 	headUp = BD.Turn(headUp, WUP:Cross(st.front), st.nod)
-	local hf = BD.Flat(BD.Turn(st.front, WUP, st.twist * 0.5), headUp)
+	local hf = BD.Flat(BD.Turn(st.front, WUP, st.twist * 0.5 + st.lead * 1.25), headUp)
 	hf:Normalize()
 	ang.head = BD.HeadAng(headUp, hf)
 	k.pelvis, k.spine, k.head = 0.62, 0.55, 0.42
@@ -1226,6 +1288,7 @@ hook.Add("Think", "hg_ragdollreactions_stumble", function()
 	for rag, st in pairs(stumbling) do
 		if not IsValid(rag) then
 			stumbling[rag] = nil
+			if hg.StumbleArm then hg.StumbleArm.Set(st.ply, 0) end
 		else
 			local why = EndReason(rag, st, time)
 			if not why then
@@ -1254,7 +1317,8 @@ end)
 -- the feet belong to the stumble; the arms are still the player's when they use them
 hook.Add("CanControlFake", "hg_reactions_stumble", function(ply, rag)
 	if asking or not stumbling[rag] then return end
-	if ply:KeyDown(IN_ATTACK) or ply:KeyDown(IN_ATTACK2) then return end
+	-- (with a weapon up they stay with the stumble: the weapon itself does the rest)
+	if not stumbling[rag].armed and (ply:KeyDown(IN_ATTACK) or ply:KeyDown(IN_ATTACK2)) then return end
 	return false
 end)
 
@@ -1325,7 +1389,7 @@ local function KindOf(ply, dmgInfo, bullet, time)
 		if IsValid(inf) and inf == att then inf = att:GetActiveWeapon() end
 		if att:GetNWFloat("InLegKick", 0) > time or att:GetNWFloat("InDropkick", 0) > time then return "kick" end
 		local rag = att.FakeRagdoll
-		if IsValid(rag) and (rag.fracKicking or rag.leftKickStartTime or rag.rightKickStartTime) then return "legs" end
+		if IsValid(rag) and FloorKick(rag) then return "legs" end
 		if IsValid(inf) and FISTS[inf:GetClass()] then return "punch" end
 	end
 	return "blunt"

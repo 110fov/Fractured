@@ -52,6 +52,7 @@ if SERVER then
 		if oldWeapon == newWeapon then return end
 		if not IsValid(oldWeapon) or not hg.IsLargeMelee(oldWeapon) or oldWeapon.NoDrop then return end
 		if hg.HasMeleeHolster(ply) then return end
+		if (ply.MH_HoldUntil or 0) > CurTime() then return end -- in an execution it stays in the hand
 
 		timer.Simple(0, function()
 			if IsValid(oldWeapon) and IsValid(ply) and oldWeapon:GetOwner() == ply then
@@ -147,12 +148,9 @@ local function BodyFrame(ent)
 	if right:LengthSqr() < 0.01 then return end
 	right:Normalize()
 
-	local fwd = up:Cross(right) -- R = F x U  ->  F = U x R, double checked against the face below
-	local att = ent:LookupAttachment("eyes")
-	if att and att > 0 then
-		local a = ent:GetAttachment(att)
-		if a and fwd:Dot(a.Ang:Forward()) < 0 then fwd = -fwd end
-	end
+	-- R = F x U  ->  F = U x R. (Never ask for an attachment here: it puts the bones back
+	-- to the plain animation before the body has been drawn.)
+	local fwd = up:Cross(right)
 
 	return {pelvis = pelvis, spine = spine2, up = up, right = right, fwd = fwd}
 end
@@ -198,6 +196,7 @@ local function GetModel(wep)
 	return mdl
 end
 
+local waiting = {} -- where they go, until the body has been drawn
 local function DrawStowed(wep, frame, slot)
 	local mdl = GetModel(wep)
 	if not IsValid(mdl) then return end
@@ -207,31 +206,53 @@ local function DrawStowed(wep, frame, slot)
 		local side = slot == "back1" and 1 or -1
 		along = (frame.up * 0.82 + frame.right * 0.57 * side):GetNormalized()
 		out = -frame.fwd
-		attach = frame.spine - frame.fwd * 7.5 - frame.up * 2
+		attach = frame.spine - frame.fwd * 4.4 - frame.up * 2
 	else
 		local side = slot == "hip1" and -1 or 1
 		along = (-frame.up + frame.fwd * 0.3):GetNormalized()
 		out = frame.right * side
-		attach = frame.pelvis + frame.right * 8 * side - frame.up * 2 + frame.fwd * 1.5
+		attach = frame.pelvis + frame.right * 6.3 * side - frame.up * 2 + frame.fwd * 1.5
 	end
 
 	local ang, center = OrientModel(mdl, along, out)
+	-- it lies against the body with its own thickness, not at a fixed distance
+	local mins, maxs = mdl:GetModelBounds()
+	local half = (maxs - mins) * 0.5 * mdl:GetModelScale()
+	local thick = math.abs(ang:Forward():Dot(out)) * half.x + math.abs(ang:Right():Dot(out)) * half.y + math.abs(ang:Up():Dot(out)) * half.z
+	attach = attach + out * math.min(thick, 3)
+	center = center * mdl:GetModelScale()
 	if wep.HolsterAngOffset then
 		ang = select(2, LocalToWorld(vector_origin, wep.HolsterAngOffset, vector_origin, ang))
 	end
 
 	local pos = LocalToWorld(-center + (wep.HolsterPosOffset or vector_origin), angle_zero, attach, ang)
 
-	mdl:SetRenderOrigin(pos)
-	mdl:SetRenderAngles(ang)
-	mdl:SetupBones()
-	mdl:DrawModel()
+	local q = {}
+	waiting[#waiting + 1] = q
+	q.mdl, q.pos, q.ang = mdl, pos, ang
 end
 
-hook.Add("PostDrawOpaqueRenderables", "zc_meleeholster", function(depth, sky)
-	if depth or sky then return end
+-- (Drawing anything between posing the body and drawing it throws the pose away, and with
+-- it the hidden head of your own body: you saw slivers of your face from inside.)
+hook.Add("PostDrawAppearance", "zc_meleeholster", function()
+	for i = 1, #waiting do
+		local q = waiting[i]
+		waiting[i] = nil
+		if IsValid(q.mdl) then
+			q.mdl:SetRenderOrigin(q.pos)
+			q.mdl:SetRenderAngles(q.ang)
+			q.mdl:SetupBones()
+			q.mdl:DrawModel()
+		end
+	end
+end)
 
-	for _, ply in player.Iterator() do
+-- together with the body, on the bones as they were just posed: a plain animation is not
+-- where the back is while somebody bends, steps or falls
+hook.Remove("PostDrawOpaqueRenderables", "zc_meleeholster")
+hook.Add("CoolPostDrawAppearance", "zc_meleeholster", function(ent, who)
+	if not IsValid(who) or not who:IsPlayer() then return end
+	for _, ply in ipairs({ who }) do
 		if not ply:Alive() or ply:IsDormant() then continue end
 		if not hg.HasMeleeHolster(ply) then continue end
 		if ply.NotSeen then continue end
@@ -241,12 +262,14 @@ hook.Add("PostDrawOpaqueRenderables", "zc_meleeholster", function(depth, sky)
 		local frame
 
 		for _, wep in ipairs(ply:GetWeapons()) do
-			if wep == active then continue end
+			local MD = hg.MeleeDraw
+			local still = MD and MD.Stowed(ply, wep)
+			if still == false or wep == active and not still then continue end
 			local spot = hg.MeleeStowSpot(wep)
 			-- (or still in the hand that picked it up: cl_item_hands.lua)
 			if not spot or (ply.fracGrabHideAt or 0) > CurTime() and ply.fracGrabHide == wep:EntIndex() then continue end
 
-			frame = frame or BodyFrame(hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) or ply)
+			frame = frame or BodyFrame(ent)
 			if not frame then break end
 
 			if spot == "back" then

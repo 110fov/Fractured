@@ -167,6 +167,11 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	self.setlhik = !self:IsPistolHoldType() or !ply.suiciding
 	self.setlhik = !self:IsResting() and (not (ply.posture == 7 or ply.posture == 8 or ( (self:IsPistolHoldType() or self.CanEpicRun) and self:IsSprinting() and !(ply.organism and ply.organism.rarmamputated) ) or (self:IsPistolHoldType() and ply.posture == 9) or (self:IsPistolHoldType() and ply.suiciding) ) or self.reload and self.setlhik or false)
 	self.setlhik = !(self:IsPistolHoldType() and (self:GetButtstockAttack() - CurTime() > -0.5)) and self.setlhik
+
+	-- stumbling: a small gun is held in one hand, the other one is for the balance
+	local SA = ent ~= ply and hg.StumbleArm
+	SA = SA and SA.Strength(ply) > 0 and SA
+	if SA and SA.On(ply) and !self.reload and SA.OneHand(self) and !(ply.organism and ply.organism.rarmamputated) then self.setlhik = false end
 	
 	local tr = hg.eyeTrace(ply, 60, ent)
 	if not tr then return end
@@ -218,6 +223,14 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 
 	ang[2] = ang[2] + self.prankang[2]
 	ang[1] = math.Clamp(ang[1] + self.prankang[1], -90, 90)
+
+	if SA then
+		-- it goes where the body throws it. ang is lying on its side here (+90)
+		ang[3] = ang[3] - 90
+		ang = SA.Turn(ply, ang, SA.OneHand(self) and 1 or 0.7)
+		pos = pos + SA.Shift(ply, ang)
+		ang[3] = ang[3] + 90
+	end
 
 	if CLIENT and self:IsLocal() then
 		ang[3] = ang[3] + position_difference3[2] * -4 - GetViewPunchAngles2()[2] * 0.25

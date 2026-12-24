@@ -1408,7 +1408,12 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 	if IsValid(ragdoll) then
 		local phys = ragdoll:GetPhysicsObject()
-		ply:SetVelocity(-ply:GetVelocity() + (IsValid(phys) and phys:GetVelocity() or vecZero)) --ð║ð░ð║ ÐìÐéð¥ ÐÇð░ð▒ð¥Ðéð░ðÁÐé ð▒**ð¢
+		-- of the speed of the body only a walk is left: nobody glides off after getting up, and
+		-- a bot, which never steers against it, stands still
+		local carry = IsValid(phys) and phys:GetVelocity() or Vector(0, 0, 0)
+		carry.z = math.min(carry.z, 0)
+		if ply:IsBot() then carry:Zero() elseif carry:Length2D() > 90 then carry:Mul(90 / carry:Length2D()) end
+		ply:SetLocalVelocity(carry)
 		--hg.SetFreemove(ply, true)
 
 		if pos then

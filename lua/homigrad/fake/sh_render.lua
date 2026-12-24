@@ -146,6 +146,8 @@ end
 		ply.prevragdoll_index = ply.ragdoll_index
 
 		local wep = ply.GetActiveWeapon and ply:GetActiveWeapon()
+		-- the hands may still be putting the last one away (homigrad/cl_melee_draw.lua)
+		if CLIENT and hg.MeleeDraw and ply:IsPlayer() then wep = hg.MeleeDraw.Weapon(ent, ply, wep) end
 
 		local lkp = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
 		if !ent.GetManipulateBoneScale or !lkp then return end
@@ -157,6 +159,10 @@ end
 		hg.RenderWeapons(ent, ply)
 
 		ent:SetupBones()
+
+		-- posed already for another pass of this same frame (cl_perf.lua)
+		local perf = CLIENT and hg.Perf and not IsValid(ply.OldRagdoll) and hg.Perf or nil
+		if not (perf and perf.Reuse(ent, ply)) then
 
 		-- The server already drives the ragdoll physics to the ghost pose
 		-- every tick. Mirroring the ghost's world-space bone angles on the
@@ -223,6 +229,9 @@ end
 		end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
 		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.MoveArms, ent, ply, wep) end
+
+		if perf then perf.Store(ent, ply) end
+		end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end

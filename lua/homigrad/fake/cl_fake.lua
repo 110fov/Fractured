@@ -492,6 +492,11 @@ function hg.UnfakeBlend(ent, ply)
 		ply.hgUpFrom, ply.hgUpAnchor = from, ply:GetPos()
 	end
 	local moved = ply:GetPos() - ply.hgUpAnchor
+	-- faster than anybody walks: the position was only put right, nobody went there
+	if moved:Length2D() > 40 + 260 * math.max(CurTime() - from, 0) then
+		ply.hgUpAnchor = ply:GetPos()
+		moved = Vector(0, 0, 0)
+	end
 	local k = math_Clamp((CurTime() - from) / fade, 0, 1)
 	k = k * k * (3 - 2 * k)
 

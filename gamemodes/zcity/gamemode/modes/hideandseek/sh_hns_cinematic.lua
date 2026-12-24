@@ -1,11 +1,11 @@
 local MODE = MODE
 
---[[ Hide and Seek camera intros.
-	seekers (released) : they stand in a triangle behind the lead seeker, the
-	                     camera falls out of the sky and settles in front of
-	                     them, then it flies round into
-	                     your own head and you get control.
-	hiders (round start): the same, faster, while they all walk forward.
+--[[ Hide and Seek camera intros, cut like a film.
+	seekers (released) : they stand in a triangle behind the lead seeker. Boots and
+	                     blades from the floor, past them from the side, up at all of
+	                     them, the lead's face, black, your own eyes.
+	hiders (round start): they run. Along with their feet, ahead of them looking back,
+	                     then from above into your own head without a cut.
 
 	sv_hns_cinematic.lua puts the group in formation and starts it,
 	cl_hns_cinematic.lua is the camera, this file holds everyone's input still. ]]
@@ -14,10 +14,10 @@ MODE.HNSCineCvar = CreateConVar("hg_hns_cinematics", "1", FCVAR_ARCHIVE + FCVAR_
 
 MODE.HNS_CINE_HIDER, MODE.HNS_CINE_SEEKER = 0, 1
 
--- len = the whole thing; fall = the way down; flyAt = when it leaves for your head
+-- len = the whole thing; flyAt = when the last shot starts; cuts = when each shot starts
 MODE.HNS_CINE = {
-	[MODE.HNS_CINE_SEEKER] = { len = 6.8, fall = 4.0, flyAt = 6.2 },
-	[MODE.HNS_CINE_HIDER] = { len = 4.2, fall = 2.7, flyAt = 2.8 },
+	[MODE.HNS_CINE_SEEKER] = { len = 7.6, flyAt = 6.3, cuts = { 0, 2.0, 3.8, 6.3 } },
+	[MODE.HNS_CINE_HIDER] = { len = 5.4, flyAt = 3.5, cuts = { 0, 1.7, 3.5 } },
 }
 
 -- both realms, so the client predicts the same walk the server does
@@ -36,6 +36,7 @@ hook.Add("StartCommand", "HNS_CineLock", function(ply, cmd)
 	cmd:SetViewAngles(Angle(0, yaw, 0))
 	if walk > now then
 		cmd:AddKey(IN_FORWARD)
-		cmd:SetForwardMove(ply:GetWalkSpeed())
+		cmd:AddKey(IN_SPEED)
+		cmd:SetForwardMove(ply:GetRunSpeed())
 	end
 end)

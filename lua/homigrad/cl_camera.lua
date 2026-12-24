@@ -677,6 +677,8 @@ concommand.Add("-altlook",function()
 	altlook = false
 end)
 
+-- where the mouse has asked the head to look; the head follows it smoothly
+local wantX, wantY = 0, 0
 local MaxLookX,MinLookX = 55,-55 
 local MaxLookY,MinLookY = 45,-45
 
@@ -685,22 +687,31 @@ hook.Add( "HG.InputMouseApply", "FreezeTurning", function( tbl )
 	MaxLookX,MinLookX = hg.MaxLookX or MaxLookX, hg.MinLookX or MinLookX
 	MaxLookY,MinLookY = hg.MaxLookY or MaxLookY, hg.MinLookY or MinLookY
 
-	if not altlook then
-		LookY = LerpFT(0.1, LookY, 0)
-		LookY = math.abs(LookY) > 0.01 and LookY or 0
-		LookX = LerpFT(0.1, LookX, 0)
-		LookX = math.abs(LookX) > 0.01 and LookX or 0
-	end
-	
 	if altlook and LocalPlayer():Alive() then
-		LookX = math.Clamp(LookX + tbl.x * 0.015, MinLookX, MaxLookX)
-    	LookY = math.Clamp(LookY + tbl.y * 0.015, MinLookY, MaxLookY)
-		
+		wantX = math.Clamp(wantX + tbl.x * 0.015, MinLookX, MaxLookX)
+		wantY = math.Clamp(wantY + tbl.y * 0.015, MinLookY, MaxLookY)
+
 		tbl.x = 0
 		tbl.y = 0
 	end
 
 end )
+
+-- the head follows once a frame. The mouse is asked for twice in some frames and once in
+-- others, so doing it up there gave big and small steps in turn
+hook.Add("Think", "FracAltLook", function()
+	if altlook then
+		local k = 1 - math.exp(-math.min(RealFrameTime(), 0.1) * 20)
+		LookX = LookX + (wantX - LookX) * k
+		LookY = LookY + (wantY - LookY) * k
+	elseif LookX ~= 0 or LookY ~= 0 then
+		LookY = LerpFT(0.1, LookY, 0)
+		LookY = math.abs(LookY) > 0.01 and LookY or 0
+		LookX = LerpFT(0.1, LookX, 0)
+		LookX = math.abs(LookX) > 0.01 and LookX or 0
+		wantX, wantY = LookX, LookY
+	end
+end)
 
 hg.CalcView = CalcView
 hook.Add("CalcView", "homigrad-view", function(ply, origin, angles, fov, znear, zfar)
@@ -778,6 +789,7 @@ local function renderscene(pos, angle, fov)
 	angle = eyeangles(lply)
 	local view = CalcView(lply, pos, angle, fov)
 	viewOverride = view
+	hg.viewAt = view and view.origin -- (hg.ThroughOwnEyes in cl_fist_pose.lua)
 	
 	local invert = invertCam:GetBool()
 	

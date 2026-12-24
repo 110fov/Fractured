@@ -138,6 +138,10 @@ local headGibModels = {
 	"models/mosi/fnv/props/gore/gorehead01.mdl",
 }
 
+-- loaded with the map: the first head to come apart stopped the server for a tenth of a second
+for _, mdl in ipairs(headGibModels) do util.PrecacheModel(mdl) end
+util.PrecacheModel("models/gleb/zcity/headboom.mdl")
+
 -- Wiley's ZCBlood decals (materials/zcblood, registered in
 -- lua/zcblood/sh_zcblood_decals.lua). Normal1/2 are the smallest droplet
 -- tiers, which is what little head gibs should leave when they hit.
@@ -268,6 +272,7 @@ SetupHeadGibPhysics = function(gib, owner)
 	if not IsValid(gib) then return end
 
 	gib:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+	if hg.TrackGib then hg.TrackGib(gib) end -- goes away on its own (headgib/init_sv.lua)
 
 	local phys = gib:GetPhysicsObject()
 	if IsValid(phys) then
@@ -409,7 +414,7 @@ function Gib_Input(rag, bone, force, quiet)
 			local j = math.random(i)
 			order[i], order[j] = order[j], order[i]
 		end
-		local numGibs = #order > 0 and #order or 3
+		local numGibs = math.min(hg.GibCount and hg.GibCount(6) or 6, #order)
 		for i = 1, numGibs do
 			local gib = ents.Create("prop_physics")
 			if #order > 0 then
@@ -545,9 +550,7 @@ local function SpawnIntestineChunks(parentEnt, basePos)
 
         -- loose gut chunks are added on top of the stock gibs; expire them so
         -- a long round cannot accumulate hundreds of permanent physics props
-        chunk:DrawShadow(false)
-        chunk:SetModelScale(0, life)
-        SafeRemoveEntityDelayed(chunk, life)
+        if hg.TrackGib then hg.TrackGib(chunk) else SafeRemoveEntityDelayed(chunk, life) end
     end
 end
 

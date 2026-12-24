@@ -74,16 +74,6 @@ end
 Make("win_indian_war", 1, "Muhammed Insaf Rafiq would be proud", "Insaf Rafiq", GROUP_MODES)
 
 local TOURIST = 10
-<<<<<<< Updated upstream
-Make("tourist", TOURIST, "Play " .. TOURIST .. " different gamemodes or Homicide types.", "Tourist", GROUP_GENERAL)
-Make("regular", 100, "Play 100 rounds.", "Regular", GROUP_GENERAL)
-Make("veteran", 1000, "Play 1000 rounds.", "Part of the Furniture", GROUP_GENERAL)
-Make("survivor", 25, "Be alive at the end of 25 Homicide rounds as an innocent.", "Still Breathing", GROUP_GENERAL)
-Make("wolf", 1, "Win a Homicide round as the traitor.", "Wolf in the Fold", GROUP_GENERAL)
-Make("wolfpack", 10, "Win 10 Homicide rounds as the traitor.", "Apex", GROUP_GENERAL)
-Make("speedrun", 1, "Die within 10 seconds of a round starting.", "Speedrun", GROUP_GENERAL)
-Make("sideways", 1, "Hit a headshot while bhopping quickly.", "Too much for Zblock", GROUP_GENERAL)
-=======
 Make("tourist", TOURIST, "Play " .. TOURIST .. " different gamemodes or Homicide types.", "Tourist", GROUP_ROUNDS)
 Make("regular", 100, "Play 100 rounds.", "Regular", GROUP_ROUNDS)
 Make("veteran", 1000, "Play 1000 rounds.", "Part of the Furniture", GROUP_ROUNDS)
@@ -91,7 +81,7 @@ Make("survivor", 25, "Be alive at the end of 25 Homicide rounds as an innocent."
 Make("wolf", 1, "Win a Homicide round as the traitor.", "Wolf in the Fold", GROUP_HOMICIDE)
 Make("wolfpack", 10, "Win 10 Homicide rounds as the traitor.", "Apex", GROUP_HOMICIDE)
 Make("speedrun", 1, "Die within 10 seconds of a round starting.", "Speedrun", GROUP_ROUNDS)
->>>>>>> Stashed changes
+Make("sideways", 1, "Hit a headshot while bhopping quickly.", "Too much for Zblock", GROUP_FIGHT)
 
 Make("regret", 1, "End your own life as the traitor.", "I regret nothing", GROUP_HOMICIDE)
 

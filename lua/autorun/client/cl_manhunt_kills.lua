@@ -116,6 +116,8 @@ local function hold2(wep, ply)
 	mine:SetTranslation(how[2])
 	mine:SetAngles(how[3])
 	wep.MH_Model = mdl
+	-- (a weapon carries its class' functions itself: this one has to be put back later)
+	if !wep.MH_Draw then wep.MH_Draw = {wep.DrawWorldModel2} end
 	wep.DrawWorldModel2 = function(self)
 		local owner = self:GetOwner()
 		local body = IsValid(owner) and hg.GetCurrentCharacter and hg.GetCurrentCharacter(owner) or owner
@@ -146,7 +148,7 @@ local function hold2(wep, ply)
 end
 
 local function letgo2(wep)
-	wep.DrawWorldModel2 = nil
+	if wep.MH_Draw then wep.DrawWorldModel2 = wep.MH_Draw[1] wep.MH_Draw = nil end
 	if IsValid(wep.MH_Model) then wep.MH_Model:Remove() end
 	wep.MH_Model = nil
 end

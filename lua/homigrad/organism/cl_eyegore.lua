@@ -112,6 +112,12 @@ end)
 
 hook.Add("PostDrawOpaqueRenderables", "hg_eye_gore_draw", function()
 	eachTarget(function(ent, org)
+		-- nearly everybody: healthy eyes. The attachment lookup below sets up the whole
+		-- skeleton, for every player, in every render pass.
+		if eyeValue(org, "l") < 1 and eyeValue(org, "r") < 1 then
+			if ent.hgEyeFlesh and next(ent.hgEyeFlesh) then resetFlesh(ent, "l") resetFlesh(ent, "r") end
+			return
+		end
 		if hiddenOwnHead(ent) or org.headamputated then return end
 		local attID = ent:LookupAttachment("eyes")
 		if not attID or attID <= 0 then return end

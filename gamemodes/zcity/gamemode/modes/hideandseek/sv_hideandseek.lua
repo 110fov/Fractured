@@ -280,6 +280,42 @@ end)
 -- Round flow
 -- ============================================================================
 
+-- hns_role lead|seeker|hider|any [name]: what someone is in the next Hide and Seek
+-- round (admins; once, then it is random again). Without a word it opens the menu.
+util.AddNetworkString("hns_role")
+local ROLE_WORD = { lead = "the lead seeker", seeker = "a seeker", hider = "a hider", any = "picked at random" }
+function MODE.HNSWantRole(admin, target, want)
+	if IsValid(admin) and not admin:IsAdmin() then return end
+	if not IsValid(target) or not target:IsPlayer() or not ROLE_WORD[want] then return end
+	if want == "lead" then -- there is only one
+		for _, ply in player.Iterator() do if ply.hnsWant == "lead" then ply.hnsWant = nil end end
+	end
+	target.hnsWant = want ~= "any" and want or nil
+	local msg = target:Nick() .. " will be " .. ROLE_WORD[want] .. " in the next Hide and Seek round."
+	if IsValid(admin) then admin:ChatPrint(msg) else print(msg) end
+end
+concommand.Add("hns_role", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	local want = string.lower(args[1] or "")
+	if want == "" and IsValid(ply) then
+		net.Start("hns_role")
+		net.WriteString(ply.hnsWant or "any")
+		net.Send(ply)
+		return
+	end
+	local target = ply
+	if args[2] and args[2] ~= "" then
+		target = nil
+		for _, v in player.Iterator() do if string.find(string.lower(v:Nick()), string.lower(args[2]), 1, true) then target = v break end end
+	end
+	if not ROLE_WORD[want] or not IsValid(target) then
+		local msg = "hns_role lead | seeker | hider | any [player name]"
+		if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, msg) else print(msg) end
+		return
+	end
+	MODE.HNSWantRole(ply, target, want)
+end)
+
 function MODE:Intermission()
 	game.CleanUpMap()
 	Reset()
@@ -301,7 +337,18 @@ function MODE:Intermission()
 		pool[i], pool[j] = pool[j], pool[i]
 	end
 
+	-- asked for beforehand (hns_role): the lead comes first, seekers next, hiders last
+	local rank = { lead = 1, seeker = 2, hider = 4 }
+	local place = {}
+	for i, ply in ipairs(pool) do place[ply] = (rank[ply.hnsWant or ""] or 3) * 1000 + i end
+	table.sort(pool, function(a, b) return place[a] < place[b] end)
+	-- someone who only wants to be a seeker does not have to lead
+	if #pool > 1 and count > 1 and pool[1].hnsWant == "seeker" and pool[2].hnsWant ~= "seeker" and pool[2].hnsWant ~= "hider" then
+		pool[1], pool[2] = pool[2], pool[1]
+	end
+
 	for i, ply in ipairs(pool) do
+		ply.hnsWant = nil
 		local seeker = i <= count
 		ply.hnsSeeker = seeker
 		ply.hnsLead = (i == 1)

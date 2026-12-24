@@ -224,7 +224,7 @@ local function Drive(S, now, dt)
 	local e = BD.Smooth((now - S.at) / (S.kind == "wire" and 0.45 or 0.85))
 	local base = by:GetPos()
 	local squeeze = S.squeeze
-	local lean = math.rad(17 + 5 * sin(S.roll * 0.7) * energy + 9 * heave + 3 * squeeze)
+	local lean = math.rad((S.kind == "wire" and 5 or 17) + 5 * sin(S.roll * 0.7) * energy + 9 * heave + 3 * squeeze)
 	local torso = 23
 	local wag = sin(S.roll) * (3 + 11 * heat + 9 * thrash) * energy     -- side to side
 	local twist = sin(S.roll * 0.61 + 1) * (4 + 13 * heat) * energy + sin(S.roll * 1.45) * 24 * thrash
@@ -238,12 +238,12 @@ local function Drive(S, now, dt)
 	local chest = BD.Turn(WUP * cos(lean) - fwd * sin(lean), fwd, wag)
 	local chestFront = BD.Turn(BD.Flat(fwd, chest):GetNormalized(), chest, twist)
 
-	local out1 = S.stand and 13 or S.kind == "wire" and 16 or 20
+	local out1 = S.stand and 13 or S.kind == "wire" and 23 or 20
 	local root = base + fwd * (out1 + 3 * heave) + left * (wag * 0.16)
 	local seat = BD.Floor(root.x, root.y, base.z, 30, 45) or base.z
 	local tall = Shoulder(by)
 	-- their head under the holder's chin, not in front of the holder's eyes
-	local hips = max(seat + 5.6, base.z + tall - (S.kind == "wire" and 5 or 13) - torso * cos(lean))
+	local hips = max(seat + 5.6, base.z + tall - (S.kind == "wire" and 15 or 13) - torso * cos(lean))
 	if S.stand then
 		-- on their toes against the holder; lower as the legs stop helping
 		local want = clamp(tall - 25, 14, 33) * clamp(0.45 + 0.75 * energy, 0.45, 1)
@@ -473,6 +473,13 @@ local function Step(S, now, dt)
 	local rag, by, ply = S.rag, S.by, S.ply
 	if not IsValid(by) or rag.StrangleLocked ~= true or rag.Strangler ~= by then C.End(rag) return end
 	if by:IsPlayer() and not by:Alive() then hg.BreakChoke(rag) return end
+	-- dead in the wire: the body still hangs in it until the one holding lets go
+	if S.kind == "wire" and IsValid(ply) and not ply:Alive() then
+		ply:SetNWBool("BeingChoked", false)
+		ply:SetNWEntity("ChokedBy", NULL)
+		if ply.organism then ply.organism.hgChoked = nil end
+		S.ply, ply = nil, nil
+	end
 	if IsValid(ply) and ply.FakeRagdoll ~= rag then hg.BreakChoke(rag) return end
 
 	S.heat = max((S.heat or 0) - dt * 0.55, 0)

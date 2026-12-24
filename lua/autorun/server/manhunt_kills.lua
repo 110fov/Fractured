@@ -10,6 +10,7 @@ AddCSLuaFile("entities/mh_anim/shared.lua")
 AddCSLuaFile("entities/mh_anim/cl_init.lua")
 util.AddNetworkString("mh_close_sound")
 util.AddNetworkString("mh_black")
+util.AddNetworkString("mh_static_hit") -- a blow landed: the static surges (cl_execution_static.lua)
 
 local IsValid, CurTime, random = IsValid, CurTime, math.random
 
@@ -219,6 +220,28 @@ local function gore(scene, bone, scale)
 	util.Decal("Blood", at, at - Vector(random(-20, 20), random(-20, 20), 80), ent)
 end
 
+-- The neck is really cut: the artery is open from here on, and once the scene lets go of
+-- them the neck slash system has them (hands on the throat, choking, bleeding out).
+local THROAT = { mh_shard4 = "Spine4" } -- its throat cut is written down one bone lower
+local function slitNeck(scene)
+	local v = scene.victim
+	if scene.slit or !IsValid(v) or !v:IsPlayer() or !v:Alive() or !v.organism then return end
+	if !isfunction(hg.organism.ForceCarotid) or !isfunction(ZC_NeckSlash) then return end
+	scene.slit = true
+
+	local at = spot(scene, "Neck1") or v:GetPos()
+	local killer = scene.killer
+	local dmg = DamageInfo()
+	dmg:SetDamage(10)
+	dmg:SetDamageType(DMG_SLASH)
+	dmg:SetAttacker(IsValid(killer) and killer or game.GetWorld())
+	dmg:SetInflictor(IsValid(killer) and killer or game.GetWorld())
+	dmg:SetDamagePosition(at)
+	hg.organism.ForceCarotid(v.organism, 16, dmg, IsValid(killer) and killer:GetAimVector() or Vector(0, 0, -1), at)
+	v:SetNWFloat("ZC_NeckSlitAt", CurTime())
+	v:SetNetVar("arterialwounds", v.organism.arterialwounds)
+end
+
 -- The weapon meeting the body. Everything here belongs to the moment of contact:
 -- blood thrown along the blow, a mark on whatever is behind it, a short stop in
 -- the motion and a knock to both cameras. power: 0.8 a scratch, 1 a hit, 1.5 a heavy one
@@ -229,6 +252,11 @@ local function strike(scene, bone, power)
 
 	local at, ent = spot(scene, bone)
 	if !at then return end
+
+	net.Start("mh_static_hit", true)
+		net.WriteEntity(scene.killer)
+		net.WriteEntity(scene.victim)
+	net.SendPVS(at)
 
 	local head = bone == "Head1"
 	if head then
@@ -246,6 +274,7 @@ local function strike(scene, bone, power)
 	dir:Normalize()
 
 	local blade = BLADE[famOf(scene.name)]
+	if blade and (bone == "Neck1" or THROAT[scene.name] == bone) then slitNeck(scene) end
 	if head or blade then
 		net.Start("hg_bloodimpact")
 			net.WriteVector(at)
@@ -472,12 +501,14 @@ EV.bleed = function(scene, ev)
 			"ValveBiped.Bip01_" .. bone, CurTime())
 	end
 
+	if bone == "Neck1" then slitNeck(scene) end
 	sound.Play(FLESH[random(4)], spot(scene, bone) or vector_origin, 70, random(90, 105), 0.7)
 	gore(scene, bone, 8)
 end
 
 EV.tear = function(scene, ev)
 	local bone = ev.bone or "Neck1"
+	if bone == "Neck1" then slitNeck(scene) end
 	local dur = math.max((ev.till or 0) - ev.t, 0.3)
 	local t = "mh_tear_" .. scene.killer:EntIndex()
 
@@ -601,8 +632,8 @@ local function down(ply, pos, ang, dur)
 	ply.illbeback = ply.illbeback or 0
 
 	ply.hg_no_fake_until = nil
+	ply.MH_HoldUntil = CurTime() + dur -- before going down: nothing is dropped for it
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
-	ply.MH_HoldUntil = CurTime() + dur
 	ply:SetNWFloat("MH_Kill", CurTime() + dur)
 
 	if isfunction(hg.SetFreemove) then
@@ -780,11 +811,30 @@ local function finish(scene, kill)
 		org.otrub = true
 	end
 
-	timer.Simple(0.1, function() finisher(IsValid(body) and body or victim) end)
+	-- an open throat takes its time: nothing else finishes them off for a few seconds
+	local slit = scene.slit and victim:Alive() and !(IsValid(body) and body.noHead)
+	if slit then
+		local wep = IsValid(killer) and killer:GetActiveWeapon()
+		ZC_NeckSlash(victim, IsValid(wep) and wep:GetClass() or nil, false, 0.9)
+	else
+		timer.Simple(0.1, function() finisher(IsValid(body) and body or victim) end)
+	end
 	if k and k.soft then return end
+	local wait = slit and 5 or 0
 
-	timer.Simple(0.4, bleedout)
-	timer.Simple(1.5, bleedout)
+	timer.Simple(0.4 + wait, bleedout)
+	-- without blood the heart and the brain ran on for minutes: an execution ends in death
+	timer.Simple(1.5 + wait, function()
+		bleedout()
+		if IsValid(victim) and victim:Alive() and victim.organism then victim.organism.brain = 1 end
+	end)
+	local org = victim.organism
+	timer.Simple(2.5 + wait, function()
+		if IsValid(victim) and victim:Alive() and victim.organism == org and IsValid(victim.FakeRagdoll) then
+			credit(scene)
+			victim:Kill()
+		end
+	end)
 end
 
 hook.Add("PlayerDeath", "manhunt_kills_dead", function(ply)

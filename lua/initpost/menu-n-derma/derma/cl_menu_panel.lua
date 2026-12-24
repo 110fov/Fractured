@@ -45,6 +45,9 @@ local Selects = {
     { Title = "Discoveries", Func = function(menu)
         if hg.OpenDiscoveriesMenu then Go(menu, function() hg.OpenDiscoveriesMenu({ fromPause = true }) end) end
     end },
+    { Title = "Keybinds", Func = function(menu)
+        if hg.OpenSettingsMenu then Go(menu, function() hg.OpenSettingsMenu({ fromPause = true, category = "Keybinds" }) end) end
+    end },
     { Title = "Settings", Func = function(menu)
         -- full-screen menu (cl_settings_menu.lua); "hg_settings_legacy 1" brings back the old panel
         local legacy = GetConVar("hg_settings_legacy")

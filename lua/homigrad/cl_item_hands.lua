@@ -65,11 +65,14 @@ hook.Add("Think", "frac_item_hands", function()
 			a.ghost:SetNoDraw(true)
 			a.ghost:Remove()
 		end
+		-- (nobody is being drawn with it, or no longer: it does not hang in the air alone)
+		if IsValid(a.ghost) and a.seen then a.ghost:SetNoDraw(FrameNumber() - a.seen > 2) end
 		if up or not IsValid(ply) or ply.fracItem ~= a then busy[ply] = nil end
 	end
 end)
 
 local function Ghost(ply, a)
+	a.seen = FrameNumber()
 	if a.ghost ~= nil then return IsValid(a.ghost) and a.ghost or nil end
 	a.ghost = false
 	-- (looked at for the first time when it is all but over)
@@ -421,6 +424,8 @@ function hg.BodyDip(ply, ent, wpn)
 	if trip and CurTime() - trip.at > 0.85 then ply.fracStumble, trip = nil, nil end
 	-- a knife drawn back for a charged blow (melee_combat/sh_melee_charge.lua)
 	local swing = IsValid(wpn) and wpn.hgArm and hg.MeleeCharge or nil
+	-- a weapon coming out of the pocket or off the back (cl_melee_draw.lua)
+	if not swing and IsValid(wpn) and wpn.hgDraw and hg.MeleeDraw then swing = hg.MeleeDraw end
 	if not neck and not a and not st and not loot and not trip and not swing then return end
 	if not hg.ReachLeg or not hg.bone_apply_matrix then return end
 	H = H or hg.FracHands

@@ -3960,6 +3960,11 @@ local function Tick(ply)
     end
     -- the stand-up animation moves the body itself
     if IsValid(ply.GetupAnim) or IsValid(rag.AnimModule) then return end
+    -- still held up by the wire that did it, or in the hands of an execution
+    if rag.StrangleLocked or ply.MH_HoldUntil then
+        st.rag, st.ready = nil, nil -- set up afresh once they are let go
+        return
+    end
     if knocked then
         -- nothing of this moves the body: it is limp, or the brain has it
         if not st.fallTime then st.fallTime = now end
@@ -4277,6 +4282,7 @@ end
 
 function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or ply.ZC_Neck then return false end
+    if ply.MH_HoldUntil then return false end -- the execution starts it when it is done (manhunt_kills.lua)
 
     local org = ply.organism
     if not org or not org.arterialwounds then

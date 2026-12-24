@@ -9,6 +9,9 @@
 -- st.go       velocity they are trying to keep, units/s
 -- st.mv       the rest of it, smoothed: sag, sway, wild, wide, run, high, bend
 -- st.faceTo   yaw they are turning to, nil = as they are
+-- st.steer    what the player does about it: yaw = where they look, ctl = how much of
+--             it the body obeys (pain, a ringing head), 0-1
+-- st.haste    1 = pushing on the way they are already going, -1 = holding back
 
 hg = hg or {}
 hg.StumbleMoves = hg.StumbleMoves or {}
@@ -152,8 +155,37 @@ function SM.Hit(st, kind, time)
 	st.move.till = time + rand(0.14, 0.3)
 end
 
+-- The player has a say in it: the body turns to where they look and the feet follow,
+-- and the movement keys push on or hold back. Badly hurt they hardly get it round.
+local cvSteer = CreateConVar("hg_stumble_steer", "1", {FCVAR_ARCHIVE, FCVAR_NOTIFY}, "Players steer their stumble: view turns them, movement keys push on or hold back", 0, 1)
+local function Steer(st, dt)
+	local ply = st.ply
+	local org = IsValid(ply) and ply.organism
+	st.steer = nil
+	local want = 0
+	if org and cvSteer:GetBool() and not st.fire and not ply:IsBot() and not org.otrub then
+		local hurt = clamp(((org.pain or 0) - 20) / 60, 0, 1)
+		local ctl = (1 - 0.82 * hurt) * (1 - 0.35 * st.daze) * (1 - 0.25 * st.worn) * clamp(org.consciousness or 1, 0.3, 1)
+		-- looking down the sights they mean it
+		if st.armed and ply:KeyDown(IN_ATTACK2) then ctl = ctl * 1.2 end
+		ctl = clamp(ctl, 0.1, 1)
+		st.steer = {yaw = ply:EyeAngles().y, ctl = ctl}
+
+		local f = (ply:KeyDown(IN_FORWARD) and 1 or 0) - (ply:KeyDown(IN_BACK) and 1 or 0)
+		local l = (ply:KeyDown(IN_MOVELEFT) and 1 or 0) - (ply:KeyDown(IN_MOVERIGHT) and 1 or 0)
+		if f ~= 0 or l ~= 0 then
+			local keys = st.front * f + st.left * l
+			keys:Normalize()
+			st.steer.keys = keys
+			-- with the way they are going, or against it
+			if st.V:LengthSqr() > 20 * 20 then want = keys:Dot(st.V:GetNormalized()) * (0.5 + 0.5 * ctl) end
+		end
+	end
+	st.haste = (st.haste or 0) + (want - (st.haste or 0)) * Near(dt, 5)
+end
+
 function SM.Think(st, time, dt)
-	local m = st.move
+	Steer(st, dt)	local m = st.move
 	if time >= m.till and not st.fall then
 		local deck = SM.Decks[st.kind]
 		if st.side and time < st.side.till - 0.3 and not st.neck and not st.fire then deck = SM.Decks.side
@@ -168,8 +200,19 @@ function SM.Think(st, time, dt)
 	local energy = st.vigor * (1 - (st.neck and 0.45 or 0.25) * life)
 
 	m.drift = clamp(m.drift + rand(-1, 1) * (M.wander or 0) * 6 * dt, -(M.wander or 0), M.wander or 0)
-	m.yaw = m.yaw + (m.drift + m.spin) * dt
-
+	local steer, haste = st.steer, st.haste
+	m.yaw = m.yaw + (m.drift + m.spin * (steer and 1 - 0.6 * steer.ctl or 1)) * dt
+	if steer and not M.carried then
+		if steer.keys and m.speed < 30 and m.name ~= "settle" then
+			-- all but standing: they go where they want to
+			m.yaw = m.yaw + math.AngleDifference(steer.keys:Angle().y, m.yaw) * Near(dt, 3 * steer.ctl)
+		else
+			-- the way bends round to where they look, or away from it when they go backwards
+			local off = math.AngleDifference(steer.yaw, m.yaw)
+			if abs(off) > 100 then off = math.AngleDifference(steer.yaw + 180, m.yaw) end
+			m.yaw = m.yaw + off * Near(dt, (M.along and 0.9 or 1.7) * steer.ctl)
+		end
+	end
 	-- burning they still run where they mean to, more or less
 	if st.fire and IsValid(st.ply) and not M.spin and st.ply:KeyDown(IN_FORWARD) then
 		m.yaw = m.yaw + math.AngleDifference(st.ply:EyeAngles().y, m.yaw) * Near(dt, 2.2)
@@ -196,8 +239,10 @@ function SM.Think(st, time, dt)
 	if M.carried then
 		goal = st.V * 0.55
 	else
-		goal = dir * (m.speed * energy)
-		if m.weave > 0 then
+		local speed = m.speed * energy
+		if haste > 0 then speed = speed * (1 + 0.35 * haste) + (m.name ~= "settle" and 22 * haste or 0)
+		else speed = speed * (1 + 0.5 * haste) end
+		goal = dir * speed		if m.weave > 0 then
 			goal = goal + Vector(-dir.y, dir.x, 0) * (m.weave * sin((time - m.at) * m.freq + m.phase) * min((time - m.at) * 2, 1))
 		end
 	end

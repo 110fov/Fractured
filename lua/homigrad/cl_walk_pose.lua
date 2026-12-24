@@ -28,7 +28,7 @@ end
 
 -- one foot of a turn on the spot: it stays where it was put down until the body has
 -- turned too far away from it, then it is lifted round and put down again
-local STEP = 0.26
+local STEP = 0.31
 
 local function State(ply, yaw)
 	local st = ply.hgWalk
@@ -108,6 +108,19 @@ local function Think(ply)
 	-- into the corner, as a bicycle does; the hips look where you go, the chest where you look
 	st.lean = Near(st.lean, crouch and 0 or clamp(st.rate * speed * 0.00011, -9, 9) * (st.ahead < -0.3 and -0.6 or 1), 7, dt)
 	st.turn = Near(st.turn, clamp(st.rate * 0.05, -14, 14) * moves, 9, dt)
+	-- turning on the spot: the shoulders go first, and swing out a little when you stop
+	do
+		local want = clamp(st.rate * 0.075, -15, 15) * st.w
+		local x, v = st.spin or 0, st.spinV or 0
+		for _ = 1, 2 do
+			v = v + ((want - x) * 95 - v * 13) * dt * 0.5
+			x = x + v * dt * 0.5
+		end
+		st.spin, st.spinV = clamp(x, -20, 20), clamp(v, -400, 400)
+	end
+	-- the weight goes over the foot that stands (right = above zero)
+	local over = ((st.L.u < 1 and sin(st.L.u * math.pi) or 0) - (st.R.u < 1 and sin(st.R.u * math.pi) or 0)) * st.w
+	st.over = Near(st.over or 0, over, 13, dt)
 	local creep = hg.WalkCreeps and hg.WalkCreeps(ply, speed) or false
 	st.creep = Near(st.creep, creep and 1 or 0, 7, dt)
 	-- the way it has gone, for the steps of the creep: they keep to the ground covered
@@ -135,6 +148,25 @@ local function SetFoot(ent, side, pos, ang, f, r, out)
 	hg.bone_apply_matrix(ent, foot.bone, m)
 end
 
+-- the arms, when there is nothing in them (what is held is put back into the hands after
+-- this). ahead: degrees the arm goes forward, out: away from the body, elbow: how far it bends
+local function Arm(ent, side, f, r, ahead, out, elbow, yaw)
+	local T = hg.PoseTools
+	local s = side == "R" and 1 or -1
+	local shoulder = T.PosOf(ent, B .. side .. "_UpperArm")
+	if not shoulder then return end
+	T.TurnBone(ent, B .. side .. "_UpperArm", shoulder, r, ahead, yaw or 0, vector_origin, false, f, -out * s)
+	local at = T.PosOf(ent, B .. side .. "_Forearm")
+	if at and elbow ~= 0 then T.TurnBone(ent, B .. side .. "_Forearm", at, r, elbow, 0, vector_origin) end
+end
+
+-- nothing in the hands and nothing else doing something with them
+local function FreeArms(ply)
+	local wep = ply:GetActiveWeapon()
+	if ply.fracItem or ply.hgPut then return false end
+	return not IsValid(wep) or wep:GetClass() == "weapon_hands_sh" and not (wep.GetFists and wep:GetFists()) and not (wep.GetCarrying and IsValid(wep:GetCarrying()))
+end
+
 -- the hips and the back, before the hands are put on what they hold
 function hg.WalkBody(ent, ply)
 	if not hg.PoseTools or not May(ent, ply) then return end
@@ -155,7 +187,9 @@ function hg.WalkBody(ent, ply)
 
 	local busy = st.creep > 0.02 or st.back > 0.02 or abs(st.lean) > 0.25 or abs(st.turn) > 0.4
 	local steps = st.w > 0.05 and (abs(math.AngleDifference(body, st.L.now or body)) > 1.5 or abs(math.AngleDifference(body, st.R.now or body)) > 1.5 or st.L.u < 1 or st.R.u < 1)
-	if not busy and not steps then return end
+	local spin, over = st.spin or 0, st.over or 0
+	local twisting = abs(spin) > 0.4 or abs(over) > 0.03
+	if not busy and not steps and not twisting then return end
 	st.posed = true
 
 	-- how far the hips go down, and forward or back
@@ -176,6 +210,14 @@ function hg.WalkBody(ent, ply)
 		hips = clamp(a * 0.5 * 0.55, -28, 28) * st.w
 	end
 	hips = hips + st.turn * 0.5 + st.aside * -10 * creep
+	-- creeping: from one leg to the other, up over the one that stands and down between them
+	local walks = creep * clamp((st.speed - 8) / 20, 0, 1)
+	local round = st.way * math.pi * 2
+	local sway = -cos(round - 1.82) * 1.7 * walks + over * 1.5
+	down = down - (cos(round * 2 - 3.64) * 0.9 - 0.2) * walks
+	hips = hips + cos(round) * 5 * walks
+	-- slow breath, a little deeper bent down like this
+	local breath = sin(CurTime() * 1.7 + ply:EntIndex()) * creep
 	-- (turning about the right hand side: below zero is forward, toes down)
 	local pitch = -7 * creep + (3.5 + 3 * st.fast) * back
 	if own then
@@ -184,16 +226,24 @@ function hg.WalkBody(ent, ply)
 		local waist = T.PosOf(ent, B .. "Spine1")
 		if waist then T.TurnBone(ent, B .. "Spine1", waist, f, 0, -hips * 0.5, UP * (down * 0.35)) end
 	else
-		T.TurnBone(ent, B .. "Pelvis", pelvis, r, pitch * 0.5, hips, UP * -down + r * (st.lean * 0.12), false, f, st.lean * 0.6)
+		T.TurnBone(ent, B .. "Pelvis", pelvis, r, pitch * 0.5, hips, UP * -down + r * (st.lean * 0.12 + sway), false, f, st.lean * 0.6 + spin * 0.1 - sway * 0.9)
 		local waist = T.PosOf(ent, B .. "Spine1")
 		-- creeping: the chest comes over the knees and the shoulders swing against the hips
-		local swing = sin(st.way * math.pi * 2) * 5 * creep
-		if waist then T.TurnBone(ent, B .. "Spine1", waist, r, pitch, -hips * 0.6 + swing, vector_origin, false, f, st.lean * 0.4) end
+		local swing = -cos(round) * 11 * walks + spin * 0.45
+		if waist then T.TurnBone(ent, B .. "Spine1", waist, r, pitch, -hips * 0.6 + swing, vector_origin, false, f, st.lean * 0.4 + sway * 1.3) end
 		local chest = T.PosOf(ent, B .. "Spine2")
-		if chest then T.TurnBone(ent, B .. "Spine2", chest, r, -9 * creep, -hips * 0.4 - swing * 0.4, vector_origin) end
+		if chest then T.TurnBone(ent, B .. "Spine2", chest, r, -9 * creep + breath * 1.1, -hips * 0.4 + swing * 0.25, vector_origin) end
 		local neck = T.PosOf(ent, B .. "Neck1")
 		-- the head stays up and level, and it looks into the turn first
-		if neck then T.TurnBone(ent, B .. "Neck1", neck, r, -pitch * 1.4 + 9 * creep, st.turn * 0.35, vector_origin, false, f, -st.lean * 0.7) end
+		if neck then T.TurnBone(ent, B .. "Neck1", neck, r, -pitch * 1.4 + 9 * creep - breath * 0.8, st.turn * 0.35 + spin * 0.3 - swing * 1.1, vector_origin, false, f, -st.lean * 0.7 - sway * 0.5) end
+		if (creep > 0.02 or twisting) and FreeArms(ply) then
+			-- each arm goes with the other leg, the elbows a little bent and away from the body:
+			-- somebody who does not want to be heard keeps the hands ready
+			local fwd = cos(round) * walks
+			local trail = clamp(spin * 0.9, -14, 14) -- they hang after the body as it turns
+			Arm(ent, "L", f, r, 9 * creep - 17 * fwd, 7 * creep + abs(trail) * 0.35, (24 - 11 * fwd) * creep + abs(trail) * 0.5, -trail)
+			Arm(ent, "R", f, r, 9 * creep + 17 * fwd, 7 * creep + abs(trail) * 0.35, (24 + 11 * fwd) * creep + abs(trail) * 0.5, -trail)
+		end
 	end
 
 	-- the legs again: the hips have moved and the feet have their own places
