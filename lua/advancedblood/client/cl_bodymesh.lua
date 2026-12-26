@@ -73,7 +73,9 @@ BM.Xform = Xform
 
 local function BuildJob(m, model, mask)
 	local lod = 0
-	local meshes, binds = util.GetModelMeshes(model, lod, mask)
+	local meshes, binds
+	-- (reading them freezes the picture for 10 to 80 ms: the stumps want the same ones, cl_stumps.lua)
+	if hg and hg.ModelMeshes then meshes, binds = hg.ModelMeshes(model, mask) else meshes, binds = util.GetModelMeshes(model, lod, mask) end
 	if not meshes or not binds then m.failed = true return end
 	yield()
 

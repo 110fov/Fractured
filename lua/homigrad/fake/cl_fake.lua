@@ -520,12 +520,29 @@ function hg.UnfakeBlend(ent, ply)
 	return true
 end
 
+-- The game leaves out what it takes to be off the screen, going by a box around the physics
+-- of the body. Arms, legs and what it wears reach out of that box, and with the box just out
+-- of view all of it was gone. A box with room for a whole person, however they lie
+local ROOM = Vector(76, 76, 76)
+local function GiveRoom(rag)
+	if rag.hgRoom == rag:GetModel() then return end
+	if not rag:LookupBone("ValveBiped.Bip01_Pelvis") then return end
+	rag.hgRoom = rag:GetModel()
+	rag:SetRenderBounds(-ROOM, ROOM)
+end
+timer.Create("hg_body_room", 0.5, 0, function()
+	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+		if rag:IsDormant() then rag.hgRoom = nil else GiveRoom(rag) end
+	end
+end)
+
 hook.Add("NetworkEntityCreated", "HG_GiveRenderOverride", function(ragdoll)
 	if ragdoll:GetClass() == "prop_ragdoll" then
+		GiveRoom(ragdoll)
 		if !IsValid(ragdoll:GetNWEntity("ply")) then
 			ragdoll.RenderOverride = function(self, flags)
 				if not IsValid(self) or self:IsDormant() then return end
-				if not self:GetBonePosition(1) or self:GetBonePosition(1):IsEqualTol(self:GetPos(), 0.01) then return end
+				if not hg.BodyPosed(self) then return end
 				if not self:GetNWString("PlayerName") then return end
 				local ply = self:GetNWEntity("ply")
 				local ply = (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == self) and ply or self
@@ -558,7 +575,7 @@ hook.Add("RagdollEntityCreated", "RagdollFinder", function(ply, ent, key)
 	if IsValid(ent) then
 		ent.RenderOverride = function(self, flags)
 			if not IsValid(self) or self:IsDormant() then return end
-			if not self:GetBonePosition(1) or self:GetBonePosition(1):IsEqualTol(self:GetPos(), 0.01) then return end
+			if not hg.BodyPosed(self) then return end
 			local ply = (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == self) and ply or self
 			
 			hg.renderOverride(ply, self, flags)

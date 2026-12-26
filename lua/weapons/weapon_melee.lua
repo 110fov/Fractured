@@ -993,6 +993,8 @@ function SWEP:SetupDataTables()
 	-- charged attacks, for everybody but the owner (melee_combat/sh_melee_charge.lua)
 	self:NetworkVar("Int", 9, "ChargeKind")
 	self:NetworkVar("Float", 10, "ChargeStart")
+	-- which way it is swung (melee_combat/sh_heavy_swing.lua)
+	self:NetworkVar("Int", 11, "SwingDir")
 end
 
 function SWEP:OwnerChanged()
@@ -1836,6 +1838,7 @@ function SWEP:PrimaryAttack()
 
     local mul = 1 / math.Clamp((180 - self:GetOwner().organism.stamina[1]) / 90, 1, 2)
     local swing = charge and charge.Swing(self, 1) -- timing of a charged swing, nil for a normal one
+    if hg.HeavySwing then hg.HeavySwing.Knife(self, false, swing ~= nil) end
     local attackTime = swing and swing.time or self.AttackTime
 
     self.HitEnts = nil
@@ -1965,6 +1968,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
         self.hgChargeLock = hg.KeyDown(ply, IN_ATTACK) or nil
     end
     local swing = charge and charge.Swing(self, 2)
+    if self.allowsec and not forceThrow and hg.HeavySwing then hg.HeavySwing.Knife(self, true, swing ~= nil) end
 
     local mul = 1 / math.Clamp((180 - ply.organism.stamina[1]) / 90, 1, 2)
     local windup = swing and swing.time or tonumber(self.Attack2Time) or 0.3

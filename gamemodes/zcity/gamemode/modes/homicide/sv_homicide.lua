@@ -58,7 +58,7 @@ MODE.LootTable = {
 
 		{4,"weapon_bat"},
 		{4,"weapon_hg_treebranch"},
-		{4,"hg_melee_belt"}, -- as rare as the bat
+		{6,"hg_melee_belt"}, -- a little more common than the bat
 		{4,"weapon_leadpipe"},
 		{3,"weapon_hg_extinguisher"},
 
@@ -163,7 +163,7 @@ MODE.LootTableStandard = {
 		{1,"weapon_pocketknife"},
 		{0.32,"weapon_bat"},
 		{0.32,"weapon_hg_treebranch"},
-		{0.32,"hg_melee_belt"}, -- as rare as the bat
+		{0.48,"hg_melee_belt"}, -- a little more common than the bat
 		{0.3,"weapon_leadpipe"},
 
 		{0.15,"weapon_hg_extinguisher"},

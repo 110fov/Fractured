@@ -825,12 +825,16 @@ hook.Add("Think", "Fake", function()
 		end
 		
 		if not wep.RagdollFunc then
+			-- something on the floor that they look at: the arm goes there by itself (sh_fake_reach.lua)
+			local reach = not legKick and not fallCoverActive and hg.FakeReach and not (IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking())
+				and hg.FakeReach.Aim(ply, ragdoll, org, wep, ishgweapon(wep) or wep.ismelee2) or nil
 			local force = math.max(1 - org.larm / 1.3, 0)
-			if not legKick and not fallCoverActive and (!IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and !ishgweapon(wep)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
+			if not legKick and not fallCoverActive and (reach and reach.L or !IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and !ishgweapon(wep)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
 				if org.canmove then
 					//if !ply:InVehicle() then
+						local angles = reach and reach.L or angles
 						ang2:Set(angles)
-						local lower = (ishgweapon(wep) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))
+						local lower = not (reach and reach.L) and (ishgweapon(wep) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))
 						ang2:RotateAroundAxis(angles:Right(), lower and -20 or 0)
 						ang2:RotateAroundAxis(angles:Up(), lower and 20 or 10)
 						ang2:RotateAroundAxis(angles:Forward(), -45)
@@ -840,7 +844,7 @@ hook.Add("Think", "Fake", function()
 						shadowControl(ragdoll, 4, 0.002, ang2, forceArm * force, forceArm_dump)
 						ang2:RotateAroundAxis(ang2:Forward(), 135)
 						ang2:RotateAroundAxis(ang2:Up(), 20)
-						shadowControl(ragdoll, 5, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5)):GetPos() + ang2:Forward() * 15 + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), 500, 50)
+						shadowControl(ragdoll, 5, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5)):GetPos() + (reach and reach.L and reach.LStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), 500, 50)
 						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5)):GetPos(), 5, 0) end
 					/*else
 						ang2:Set(angles)
@@ -941,10 +945,11 @@ hook.Add("Think", "Fake", function()
 
 			local force = math.max(1 - org.rarm / 1.3, 0)
 
-			if not legKick and not fallCoverActive and (!IsValid(ragdoll.ConsRH) and ply:KeyDown(IN_ATTACK2) or ((ishgweapon(wep) or wep.ismelee2) and ply:KeyDown(IN_USE))) then// || ply:InVehicle() then
+			if not legKick and not fallCoverActive and (reach and reach.R or !IsValid(ragdoll.ConsRH) and ply:KeyDown(IN_ATTACK2) or ((ishgweapon(wep) or wep.ismelee2) and ply:KeyDown(IN_USE))) then// || ply:InVehicle() then
 				if org.canmove then
 					--if org.shock > 1 and not ply:KeyDown(IN_ATTACK2) then angles = spine:GetAngles() end
 					//if !ply:InVehicle() then
+						local angles = reach and reach.R or angles
 						ang2:Set(angles)
 						ang2:RotateAroundAxis(angles:Up(), ishgweapon(wep) and -10 or 0)
 						ang2:RotateAroundAxis(angles:Right(), ishgweapon(wep) and 10 or 0)
@@ -958,7 +963,7 @@ hook.Add("Think", "Fake", function()
 						ang2:RotateAroundAxis(ang2:Forward(), 135)
 						ang2:RotateAroundAxis(ang2:Up(), ishgweapon(wep) and 1 or 20)
 						ang2:RotateAroundAxis(ang2:Forward(), ishgweapon(wep) and 120 or 0)
-						shadowControl(ragdoll, 7, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,7)):GetPos() + ang2:Forward() * 15 + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), ishgweapon(wep) and 500 or 500, ishgweapon(wep) and 50 or 50)
+						shadowControl(ragdoll, 7, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,7)):GetPos() + (reach and reach.R and reach.RStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), ishgweapon(wep) and 500 or 500, ishgweapon(wep) and 50 or 50)
 						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, ragdoll:GetPhysicsObjectNum(7):GetPos(), 5, 0) end
 					/*else
 						ang2:Set(angles)
@@ -1032,7 +1037,7 @@ hook.Add("Think", "Fake", function()
 
 				local wepinreload = wep and wep.reload
 				phys = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 5))
-				if (ragdoll.cooldownLH or 0) < time and not IsValid(ragdoll.ConsLH) and not wepinreload then
+				if (ragdoll.cooldownLH or 0) < time and not IsValid(ragdoll.ConsLH) and not wepinreload and not (reach and reach.LHold and not reach.LWeld) then
 
 					--\\ Find Use Entity in ragdoll
 						local usetrace = util_TraceHull({
@@ -1061,6 +1066,7 @@ hook.Add("Think", "Fake", function()
 						tr.mask = MASK_SOLID
 						trace = util_TraceLine(tr)
 					end
+					if reach and reach.LWeld and IsValid(reach.ent) then trace = { Hit = true, Entity = reach.ent, PhysicsBone = 0, HitNormal = vector_up } end
 
 					if IsValid(choking) or (trace.Hit and not trace.HitSky) then
 						ent = IsValid(choking) and choking or trace.Entity
@@ -1122,7 +1128,7 @@ hook.Add("Think", "Fake", function()
 
 				phys = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 7))
 
-				if (ragdoll.cooldownRH or 0) < time and not IsValid(ragdoll.ConsRH) then
+				if (ragdoll.cooldownRH or 0) < time and not IsValid(ragdoll.ConsRH) and not (reach and reach.RHold and not reach.RWeld) then
 					
 					--\\ Find Use Entity in ragdoll
 						local usetrace = util_TraceHull({
@@ -1150,6 +1156,7 @@ hook.Add("Think", "Fake", function()
 						tr.filter = ragdoll
 						trace = util_TraceLine(tr)
 					end
+					if reach and reach.RWeld and IsValid(reach.ent) then trace = { Hit = true, Entity = reach.ent, PhysicsBone = 0, HitNormal = vector_up } end
 					
 					if IsValid(choking) or (trace.Hit and not trace.HitSky) then
 						ent = IsValid(choking) and choking or trace.Entity

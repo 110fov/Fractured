@@ -159,6 +159,9 @@ end
 
 local function onCollide(rag, data)
 	if not data.HitEntity:IsWorld() then return end
+	-- (nearly every touch is far too slow for it: no need to find out which part it was)
+	local fast, need = data.OurOldVelocity, cvSpeed:GetFloat()
+	if fast and fast:LengthSqr() < need * need then return end
 
 	local phys = data.PhysObj1
 	if not (IsValid(phys) and phys:GetEntity() == rag) then

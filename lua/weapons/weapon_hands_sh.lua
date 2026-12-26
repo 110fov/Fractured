@@ -622,8 +622,7 @@ function SWEP:SetHandPos(noset)
 	-- ragdolled: put on the body itself (homigrad/fake/cl_fakefists.lua)
 	if IsValid(ply.FakeRagdoll) and self:GetFists() then self.rhandik, self.lhandik = false, false return end
 	ply:SetupBones()
-	if hg.WalkBody and not IsValid(ply.FakeRagdoll) then hg.WalkBody(ply, ply) end -- (cl_walk_pose.lua)
-	if hg.MoveBody and not IsValid(ply.FakeRagdoll) then pcall(hg.MoveBody, ply, ply, self) end
+	if hg.WholeBody and not IsValid(ply.FakeRagdoll) then hg.WholeBody(ply, ply, self) end -- (cl_move_pose.lua)
 
 	local ent = ply:GetNWEntity("carryent")
 	local twohands = (ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15
@@ -2273,8 +2272,11 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 		-- punching into a raised guard: parry / strong / weak block (melee_combat)
 		-- (someone on the floor or stumbling with the fists up can do that too)
 		local guard = Ent:IsPlayer() and not RagdollOwner(Ent) and Ent or not Ent:IsPlayer() and RagdollOwner(Ent) or nil
+		local blocked = false
 		if hg.MeleeCombat and hg.MeleeCombat.BlockFromFront and IsValid(guard) and guard:IsPlayer() and guard:Alive() and (guard == Ent or hg.FakeFists(guard)) then
-			Mul = Mul * hg.MeleeCombat.BlockFromFront(owner, self, guard, HitPos)
+			local through = hg.MeleeCombat.BlockFromFront(owner, self, guard, HitPos)
+			Mul = Mul * through
+			blocked = through < 1
 
 			-- parried: the punch never landed
 			if Mul <= 0 then
@@ -2326,7 +2328,10 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 			end
 		end
 		
+		-- (a charged one that no guard has stopped: modes/beatdown/sv_beatdown.lua)
+		owner.hgChargedHit = special_attack and not blocked and pow or nil
 		Ent:TakeDamageInfo(Dam)
+		owner.hgChargedHit = nil
 
 		-- melee impact feedback: blood, crunch sounds, stagger, knockdown
 		if hg.MeleeImpactFeedback and IsValid(Ent) then

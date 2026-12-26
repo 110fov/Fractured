@@ -138,10 +138,15 @@ function HGAddView(ply, origin, angles, velLen)
 
 		-- view sway ported from meleecity v1: temperature / adrenaline
 		-- shaking, the breathing eye sway and the recoil view punch
-		local tmpmul = math.max(36.6 - temp, 0)
-		ang[1] = ang[1] + math.Rand(-tmpmul, tmpmul) / 155 * sway
-		ang[2] = ang[2] + math.Rand(-tmpmul, tmpmul) / 155 * sway
-		ang[3] = ang[3] + math.Rand(-adrenaline, adrenaline) / 15 * sway
+		-- fractured: this was a new random angle on every frame, for everybody a little cold or a little
+		-- excited. The cold has its own shudder (organism/sh_shiver.lua); adrenaline has to be high for
+		-- it, and it is a tremor that comes and goes
+		local high = math.Clamp((adrenaline - 1.2) / 2.5, 0, 1)
+		if high > 0 then
+			local now = CurTime()
+			local wave = math.max(math.sin(now * 0.9) * math.sin(now * 0.37 + 1), 0)
+			ang[3] = ang[3] + (math.sin(now * 37) * 0.6 + math.sin(now * 51 + 2) * 0.4) * 0.11 * high * wave * sway
+		end
 
 		-- Do NOT add the sway to the real eye angles. Every frame used to do
 		-- ply:SetEyeAngles(ply:EyeAngles() + lerped_ang / 2), which integrated
@@ -538,7 +543,9 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		return view
 	end--]]
 	if hg.LensOn and hg.LensOn() then -- (the GoPro, or the body cam of the police: cl_gopro.lua)
-		if not hg_allow_gopro:GetBool() and not hg.GoPro.Worn(ply) then
+		-- (this file can be loaded before the setting exists: looked up here, or the police see nothing)
+		hg_allow_gopro = hg_allow_gopro or GetConVar("hg_allow_gopro")
+		if not hg.GoPro.Worn(ply) and not (hg_allow_gopro and hg_allow_gopro:GetBool()) then
 			RunConsoleCommand("hg_gopro", 0) -- i ain't gonna make over 9999 exceptions for hg_allow_gopro convar
 			return
 		end
@@ -749,6 +756,10 @@ local function renderscene(pos, angle, fov)
 	if mapswithfog[map] then
 		renderView.zfar = zfar
 	end
+	-- the black start of a round: the HUD has to be drawn, the world behind it does not
+	local black = hg.WorldBlack and hg.WorldBlack()
+	if black then renderView.zfar = 16
+	elseif not mapswithfog[map] then renderView.zfar = nil end
 	//local cur = hg.GetCurrentCharacter(lply)
 	//if cur == lply then hg.renderOverride(cur, lply) end
 

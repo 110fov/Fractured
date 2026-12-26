@@ -141,9 +141,9 @@ function V.Struck(wep, soft, thrown)
 end
 
 -- 0..2 through the attack, 1 is on what it hits
+-- (not even in time: drawn back, a moment of rest, then faster and faster, cl_melee_body.lua)
 local function Phase(act)
-	if act.t < act.hit then return act.t / act.hit end
-	return 1 + (act.t - act.hit) / (act.len - act.hit)
+	return hg.MeleeBody.Warp(act.t < act.hit and act.t / act.hit or 1 + (act.t - act.hit) / (act.len - act.hit), act.full)
 end
 
 local function Advance(act, dt)
@@ -174,6 +174,8 @@ local function Charge(wep)
 	return math.Clamp((CurTime() - start) / wep.MeleeCharge.wind, 0, 1)
 end
 
+-- what the body does in it: the short one from below comes up from the left hip
+local function BodyKind(dir, full) return not full and dir == V.LOW and hg.MeleeBody.LOWLEFT or dir end
 local sum = {}
 -- the pose is left in sum; w, a name for what is going on, how long it takes to come over to it
 local function Target(wep, ply, st, dt, own)
@@ -182,6 +184,7 @@ local function Target(wep, ply, st, dt, own)
 		local set = SETS[wep.HeavyGeo.lead or "R"]
 		local t = V.Test
 		K.Along((t.full and set.full or set.short)[t.dir], t.t, sum)
+		hg.MeleeBody.Follow(st, BodyKind(t.dir, t.full), t.full and t.t < 1 and 0.5 + 0.5 * t.t or t.t, t.full and 1.05 or 0.72, 1)
 		return 1, "test", 0.15
 	end
 	local act = st.act
@@ -192,6 +195,8 @@ local function Target(wep, ply, st, dt, own)
 	if act then
 		local ph = Phase(act)
 		K.Along(act.keys, ph, sum)
+		hg.MeleeBody.Whip(K.Along, act.keys, ph, sum, 4, 5, 6, EX, EY, EZ)
+		hg.MeleeBody.Follow(st, BodyKind(act.dir, act.full), act.full and ph < 1 and 0.5 + 0.5 * ph or ph, act.full and 1.05 or 0.72, dt)
 		if own and act.own then
 			local k = 1 - Smooth(ph / 0.7)
 			for j = 1, 3 do sum[j] = sum[j] + act.own[j] * k end
@@ -215,11 +220,12 @@ local function Target(wep, ply, st, dt, own)
 		for j = 4, 6 do sum[j] = sum[j] + (math.sin(now * (31 + j * 3)) + math.sin(now * (23 + j * 5) + j)) * sh end
 		sum[2] = sum[2] + math.sin(now * 37) * sh * 4
 		-- the body goes further round the longer it is held
-		sum[9], sum[10], sum[11] = sum[9] * (1 + 0.35 * k), sum[10] * (1 + 0.25 * k), sum[11] + 1.1 * k
+		hg.MeleeBody.Follow(st, dir, 0.5 * Smooth(math.min(x * 1.35, 1)), 0.9 + 0.3 * k, dt)
 		-- most of the way at once, the last of it slowly
 		return Smooth(math.min(x * 1.35, 1)) * 0.92 + 0.08 * k, "wind" .. dir, 0.28
 	end
 	-- nothing: back into the hands
+	hg.MeleeBody.Follow(st, nil, 0, 0, dt)
 	if st.shown then for j = 1, N do sum[j] = st.shown[j] end end
 	return 0, "none", 0.26
 end
@@ -266,10 +272,8 @@ end
 -- lean, twist, drop, roll, step, nod for hg.BodyDip (cl_item_hands.lua)
 function V.Body(wep)
 	local st = wep.hvSt
-	local s = st and st.shown
-	if not s then return end
-	local w = st.w
-	return s[10] * w, s[9] * w, s[11] * w, s[K.RL] * w, s[K.ST] * w, -0.25 * s[10] * w
+	if not st or not st.shown or not st.body then return end
+	return hg.MeleeBody.Give(st.body, 1)
 end
 
 ---------------------------------------------------------------------------

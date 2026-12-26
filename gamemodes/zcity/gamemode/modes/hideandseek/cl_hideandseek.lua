@@ -2,7 +2,8 @@ local MODE = MODE
 
 -- (cl_ loads before sh_ in a mode folder: keep these literal, read MODE.* only at runtime)
 local ROLE_HIDER, ROLE_SEEKER, ROLE_LEAD = 0, 1, 2
-local INTRO_LEN = 9
+local INTRO_LEN = 9 -- the seekers' own, before they pick a weapon
+local HIDER_LEN = 6 -- the hiders': at most this, it ends as soon as the round starts
 
 local meleeCvar = CreateClientConVar("hg_hns_melee", "1", true, false, "Hide and Seek: seeker melee choice (1 Buck 120, 2 Fire Axe, 3 Hatchet, 4 Machete, 5 Crowbar, 6 Bat)", 1, 8)
 local leadMeleeCvar = CreateClientConVar("hg_hns_lead_melee", "1", true, false, "Hide and Seek: lead seeker weapon choice (1 Hammer, 2 Drill, 3 Tri-Dagger, 4 Machete, 5 Katana, 6 Crowbar)", 1, 8)
@@ -192,9 +193,9 @@ hook.Add("Think", "HNS_Music", function()
 	elseif pre then
 		local v
 		if IsSeeker() then v = VOL.introSeeker
-		elseif now - introAt < INTRO_LEN then v = VOL.intro
+		elseif now - introAt < HIDER_LEN then v = VOL.intro
 		else v = VOL.introQuiet end
-		Want("intro", v, (not IsSeeker() and now - introAt >= INTRO_LEN) and 4 or 1)
+		Want("intro", v, (not IsSeeker() and now - introAt >= HIDER_LEN) and 4 or 1)
 		Want("ongoing", 0, 2) Want("pursuit", 0, 2)
 	elseif pursuit then
 		Want("pursuit", VOL.pursuit, 1.5) Want("intro", 0, 2) Want("ongoing", 0, 2)
@@ -382,7 +383,7 @@ local function OpenWait()
 		K.Sheet(0, h - sh, w, sh, 0, 0, 0, 235 * a, 3)
 		local lines = {}
 		if role == ROLE_LEAD then lines[1] = "You also carry a sledgehammer, a grenade, a smoke grenade, a plate vest, a helmet and a mask." end
-		lines[#lines + 1] = "Every seeker carries bandages, painkillers and a tourniquet."
+		lines[#lines + 1] = "Every seeker carries bandages, painkillers and a tourniquet, never tires and is hard to bring down."
 		lines[#lines + 1] = "Alt + E behind a hider, or over one on the floor, executes them. All hiders are shown every " .. (MODE.HNS_PING_EVERY or 45) .. " seconds."
 		for k, text in ipairs(lines) do
 			draw.SimpleText(text, "FracK_Small", w / 2, h - sh + U(34) + k * U(28), Color(165, 160, 155, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
@@ -589,20 +590,11 @@ end)
 -- Intro (everyone) and hider HUD
 -- ============================================================================
 
--- once the camera intro has played, the title's black never comes back
-local cineSeen = false
-hook.Add("Think", "HNS_IntroCine", function()
-	if InCine() then cineSeen = true elseif CurTime() - introAt < 1 then cineSeen = false end
-end)
-
--- seconds into the title (nil when it isn't up), and how long it holds after it:
--- for hiders the picture stays black until the camera intro (it starts with the
--- round) takes over
+-- seconds into the intro, nil when it isn't up
 local function IntroTime()
 	local e = CurTime() - introAt
-	local hold = not IsSeeker() and MODE.HNSCineCvar and MODE.HNSCineCvar:GetBool() and 4 or 0
-	if e < 0 or e > INTRO_LEN + hold or InCine() or cineSeen then return nil, hold end
-	return e, hold
+	if e < 0 or e > (IsSeeker() and INTRO_LEN or HIDER_LEN) or releasedAt > introAt or InCine() then return end
+	return e
 end
 
 -- no chat over the title or the camera intro. An open chat box stays usable, and
@@ -623,156 +615,34 @@ hook.Add("Think", "HNS_IntroChat", function()
 	end
 end)
 
--- The hiders' own: you are already in the closet. Light falls through the slats
--- of the door. Somebody comes, stops, turns to face the door, and the light goes out.
-local COME, STOP, TURN = 1.2, 3.5, 4.4
-local shadow = {}
-local function DropShadow()
-	for _, k in ipairs({ "ent", "wep" }) do if IsValid(shadow[k]) then shadow[k]:Remove() end end
-	shadow = {}
-end
-local function DrawShadow(e, w, h, dt)
-	if not IsValid(shadow.ent) then
-		if shadow.tried then return end
-		shadow.tried = true
-		local mdl = LocalPlayer():GetModel()
-		for _, p in player.Iterator() do if p:GetNWBool("hns_lead") then mdl = p:GetModel() break end end
-		local ent = ClientsideModel(mdl or "models/player/group01/male_07.mdl", RENDERGROUP_OTHER)
-		if not IsValid(ent) then return end
-		ent:SetNoDraw(true)
-		ent:ResetSequence(ent:LookupSequence("walk_all"))
-		ent:SetPoseParameter("move_x", 0.75)
-		ent:SetPoseParameter("head_pitch", 8)
-		local wep = ClientsideModel("models/weapons/w_crowbar.mdl", RENDERGROUP_OTHER)
-		if IsValid(wep) then
-			wep:SetNoDraw(true)
-			wep:SetParent(ent)
-			wep:AddEffects(EF_BONEMERGE)
-		end
-		shadow.ent, shadow.wep = ent, wep
-	end
-	local ent = shadow.ent
-	local turn = Smooth((e - TURN) / 0.9)
-	if e > STOP and not shadow.still then
-		shadow.still = true
-		ent:ResetSequence(ent:LookupSequence("idle_all_01"))
-	end
-	-- faces the door in the end, and comes a step closer
-	ent:SetPos(Vector(26 * Smooth((e - TURN - 1) / 0.8), Lerp(math.Clamp((e - COME) / (STOP - COME), 0, 1), 120, 0), 0))
-	ent:SetAngles(Angle(0, Lerp(turn, -90, 0), 0))
-	-- the head goes first
-	ent:SetPoseParameter("head_yaw", 62 * Smooth((e - STOP - 0.2) / 0.5) * (1 - turn))
-	ent:FrameAdvance(dt)
-	ent:InvalidateBoneCache()
-	ent:SetupBones()
-	cam.Start3D(Vector(112, 0, 50), Angle(0, 180, 0), 56, 0, 0, w, h, 2, 600)
-		render.SuppressEngineLighting(true)
-		render.ResetModelLighting(0, 0, 0)
-		render.SetColorModulation(0, 0, 0)
-		ent:DrawModel()
-		if IsValid(shadow.wep) then shadow.wep:DrawModel() end
-		render.SetColorModulation(1, 1, 1)
-		render.SuppressEngineLighting(false)
-	cam.End3D()
-end
-
-local function HiderIntro(e, hold)
+-- The hiders' own: you open your eyes where you start, and are told the one thing that
+-- matters. Nothing moves but the black going away. The words leave when the round lets
+-- you go, and the clock at the top takes over.
+local letGo
+local function HiderIntro(e)
 	local K = hg.Kit
 	local w, h = ScrW(), ScrH()
-	local cine = hold > 0
-	-- without the camera intro the black has to be gone at INTRO_LEN
-	local out = cine and INTRO_LEN + 0.9 or INTRO_LEN - K.INTRO_OPEN
-	if e >= out and not cine then
-		if hg.IntroCamera then hg.IntroCamera(INTRO_LEN - e) end
-		K.Reveal(K.IntroOpen(e, INTRO_LEN))
-		return
-	end
-	surface.SetDrawColor(0, 0, 0, 255)
-	surface.DrawRect(0, 0, w, h)
-	if e > out then return end
-	local a = math.Clamp((out - e) / 0.4, 0, 1)
+	if e < 1 then letGo = nil end
+	K.Reveal((e - 0.4) / 1.8)
 
-	-- the light outside: flickers, then it is gone
-	local off = out - 1.1
-	local light = Smooth((e - 0.25) / 1.1) * a
-	if e > off then light = 0 elseif e > off - 0.5 then light = light * (math.sin(e * 71) > -0.2 and 1 or 0.25) end
-	if e > off and not shadow.off then
-		shadow.off = true
-		surface.PlaySound("buttons/lightswitch2.wav")
-	end
-	if light > 0 then
-		-- the room outside
-		surface.SetDrawColor(30 * light, 37 * light, 46 * light, 255)
-		surface.DrawRect(0, 0, w, h)
-		K.Glow(w * 0.5, h * 0.36, w * 0.52, h * 0.62, 176, 192, 210, 215 * light)
-		if e > COME then
-			DrawShadow(e, w, h, math.min(RealFrameTime(), 0.1))
-			local step = math.floor((e - COME) / 0.56)
-			if step ~= shadow.step and (e < STOP or e > TURN + 1 and e < TURN + 1.8) then
-				shadow.step = step
-				LocalPlayer():EmitSound("player/footsteps/wood" .. (step % 4 + 1) .. ".wav", 60, 88, 0.14 + 0.1 * math.min(step, 4))
-			end
-		end
-		-- the door: slats, each with the light lying on its upper edge
-		local step = math.floor(h / 17)
-		local wood = math.floor(step * 0.56)
-		for i = -1, 17 do
-			local y = i * step
-			surface.SetDrawColor(9, 8, 8, 255)
-			surface.DrawRect(0, y, w, wood)
-			K.Grad("d", 0, y + wood * 0.55, w, wood * 0.45, 58, 60, 62, 120 * light)
-			surface.SetDrawColor(120, 130, 142, 60 * light)
-			surface.DrawRect(0, y + wood - 1, w, 1)
-		end
-		-- its frame
-		surface.SetDrawColor(5, 5, 5, 255)
-		surface.DrawRect(0, 0, w * 0.13, h)
-		surface.DrawRect(w * 0.87, 0, w * 0.13, h)
-		K.Grad("l", w * 0.13, 0, w * 0.17, h, 5, 5, 5, 255)
-		K.Grad("r", w * 0.7, 0, w * 0.17, h, 5, 5, 5, 255)
-	end
-	K.Grad("d", 0, h * 0.4, w, h * 0.27, 0, 0, 0, 255)
-	surface.SetDrawColor(0, 0, 0, 255)
-	surface.DrawRect(0, h * 0.67 - 1, w, h * 0.33 + 2)
+	if not letGo and e > 2 and Active() then letGo = e end
+	local a = math.Clamp((HIDER_LEN - e) / 0.5, 0, 1)
+	if letGo then a = math.min(a, math.Clamp(1 - (e - letGo) / 0.5, 0, 1)) end
+	if a <= 0 then return end
 
-	-- the words, under the door
 	local mid = TEXT_ALIGN_CENTER
-	local cap = K.Out((e - 0.3) / 0.6) * a
-	K.Text("Hide and Seek", "FracK_Head", w / 2, h * 0.672, Color(150, 166, 188, 255 * cap), mid, mid, 0.6)
-	if e > 0.9 then
-		K.Text(K.Say("hns_hider_role", "You are a hider", 0, 0.9), "FracK_Title", w / 2, h * 0.745, Color(238, 235, 228, 255 * a * K.Out((e - 0.9) / 0.4)), mid, mid, 0.6)
-	end
-	local with, against = 0, 0
-	for _, p in player.Iterator() do
-		if p ~= LocalPlayer() and p:Alive() then
-			if p:Team() == 0 then against = against + 1 elseif p:Team() == 1 then with = with + 1 end
-		end
-	end
-	local gk = K.Out((e - 2) / 0.7) * a
-	draw.SimpleText("The seekers come in " .. hideTime .. " seconds. Barricade, heal, stay quiet.", "FracK_Large", w / 2, h * 0.822, Color(206, 202, 194, 255 * gk), mid, mid)
-	local nk = K.Out((e - 2.7) / 0.7) * a
-	if against > 0 then
-		local who = (with == 0 and "You hide alone" or (with == 1 and "One other hides" or with .. " others hide") .. " with you")
-			.. (against == 1 and ", one seeker is looking" or ", " .. against .. " seekers are looking")
-		draw.SimpleText(who, "FracK_Text", w / 2, h * 0.87, Color(140, 150, 166, 255 * nk), mid, mid)
-	end
-	K.Grain(0, 0, w, h, 4 * a)
+	local word, line = K.Out((e - 0.5) / 0.7) * a, K.Out((e - 1.3) / 0.7) * a
+	K.Glow(w / 2, h * 0.71, w * 0.3, h * 0.17, 0, 0, 0, 190 * word)
+	K.Text("Hide", "FracK_Huge", w / 2, h * 0.68, Color(238, 235, 228, 255 * word), mid, mid, 0.6)
+	K.Text("The seekers come in " .. hideTime .. " seconds", "FracK_Large", w / 2, h * 0.765, Color(200, 197, 190, 255 * line), mid, mid, 0.6)
 end
-hook.Add("Think", "HNS_IntroShadow", function()
-	if IsValid(shadow.ent) and not IntroTime() then DropShadow() end
-	if shadow.tried and not IntroTime() then shadow = {} end
-end)
 
 local function DrawIntro()
-	local e, hold = IntroTime()
+	local e = IntroTime()
 	if not e then return end
-	if IsSeeker() then
-		-- theirs is part of the waiting screen; this is only for when that is not up
-		if not IsValid(waitPanel) then MODE.HNSSeekerIntro(e) end
-		return
-	end
-	local ok, err = pcall(HiderIntro, e, hold)
-	if not ok and not shadow.err then shadow.err = true ErrorNoHalt("[hideandseek] hider intro: " .. tostring(err) .. "\n") end
+	if not IsSeeker() then HiderIntro(e) return end
+	-- theirs is part of the waiting screen; this is only for when that is not up
+	if not IsValid(waitPanel) then MODE.HNSSeekerIntro(e) end
 end
 
 function MODE.HNSSeekerIntro(e)

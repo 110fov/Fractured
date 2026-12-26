@@ -84,6 +84,9 @@ local function Think(ply)
 	local now = CurTime()
 	local dt = clamp(now - st.seen, 0, 0.1)
 	st.seen = now
+	-- (the first look at somebody: nothing is worked out yet, and the arms and feet ask for these)
+	st.way, st.stride, st.speed = st.way or 0, st.stride or 30, st.speed or 0
+	st.ahead, st.aside = st.ahead or 0, st.aside or 0
 	if dt <= 0 then return st end
 
 	local vel = ply:GetVelocity()

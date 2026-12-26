@@ -74,6 +74,7 @@ if SERVER then
 		self.CDEating = self.CDEating or 0
 		if self.CDEating > CurTime() then return end
 		org.satiety = org.satiety + 0.5
+		hg.organism.FeedStamina(org, 2)
 		local ply = self:GetOwner()
 		ply:ViewPunch(Angle(3,0,0))
 		ent:EmitSound("snd_jack_hmcd_eat4.wav", 60, math.random(95, 105))

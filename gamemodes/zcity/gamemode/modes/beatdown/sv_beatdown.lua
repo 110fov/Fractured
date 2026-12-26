@@ -45,7 +45,7 @@ local function ShowBeat(ply)
 end
 local function SetSafe(ply, t) Set(ply, "bdSafe", "bd_safe", t, true) end
 local function Fists(ply)
-	return MODE.BD_FIST * ((ply.bdFury or ply.bdCharge) and 2 or 1) * (ply.bdLast and MODE.BD_LAST or 1)
+	return MODE.BD_FIST * ((ply.bdFury or ply.bdCharge) and MODE.BD_FURY_POWER or 1) * (ply.bdLast and MODE.BD_LAST or 1)
 end
 -- what: 1 the last one of a team (n: the team)   2 the last minute   3 first one down   4 somebody was helped up
 local function Say(what, who, n, to)
@@ -274,7 +274,7 @@ end
 function MODE:GiveEquipment() end
 
 function MODE:RoundStart()
-	MODE.Began, MODE.NextDrop = CurTime(), CurTime() + 35
+	MODE.Began, MODE.NextDrop, MODE.NextClean = CurTime(), CurTime() + 35, nil
 	for _, ply in ipairs(Players()) do
 		if not ply:Alive() then ply:Spawn() Kit(ply) if ply.bdSpot then hg.tpPlayer(ply.bdSpot, ply, math.random(4), 0) end end
 		if ply.bdFrozen then ply.bdFrozen = nil ply:Freeze(false) end
@@ -304,9 +304,48 @@ hook.Add("EntityTakeDamage", "Beatdown_Mates", function(target, dmg)
 	if a and a ~= v and a.bdTeam == v.bdTeam then return true end
 	-- the punch as it was thrown: bones soak up most of it before Beatdown_Hits hears of it
 	v.bdRaw, v.bdRawAt = dmg:GetDamage(), CurTime()
+	-- a fury takes five times as much to bring down (a body on the floor is asked once more for its own)
+	if v.bdFury and not (target:IsPlayer() and IsValid(target.FakeRagdoll)) then dmg:ScaleDamage(1 / MODE.BD_FURY_LIFE) end
 	-- whoever hits is no longer new here
 	if a and a ~= v and a.bdSafe then SetSafe(a, nil) end
 end, HOOK_HIGH) -- (before the others: some of them end it for everybody after them)
+
+-- somebody hit by a fury: five times as far. hard: a charged blow or a kick, off their feet
+local function Thrown(v, dir, hard)
+	local flat = Vector(dir.x, dir.y, 0)
+	if flat:LengthSqr() < 0.01 then return end
+	flat:Normalize()
+	-- (after the blow itself, and after whatever a kick does to them: sh_kick_charge.lua)
+	timer.Simple(hard and 0.05 or 0, function()
+		if not IsValid(v) or not v:Alive() then return end
+		if not IsValid(v.FakeRagdoll) then
+			if not hard then
+				v:SetGroundEntity(NULL)
+				v:SetVelocity(flat * 260 + Vector(0, 0, 190))
+				return
+			end
+			v.hgNoStumble = CurTime() + 1.5 -- (hg_stumble.lua) nobody keeps their feet after that
+			hg.Fake(v, nil, nil, true)
+		end
+		local body = v.FakeRagdoll
+		if not IsValid(body) or not hard then return end
+		if hg.IsStumbling and hg.IsStumbling(v) and hg.StopRagdollStumble then hg.StopRagdollStumble(body, "thrown") end
+		local go = flat * 720 + Vector(0, 0, 250)
+		for i = 0, body:GetPhysicsObjectCount() - 1 do
+			local phys = body:GetPhysicsObjectNum(i)
+			if IsValid(phys) then phys:Wake() phys:SetVelocity(go) end
+		end
+	end)
+end
+
+-- the head is met: by the hitgroup, or close enough to it (a chin, a body on the floor)
+local function AtHead(v, ent, dmg, hitgroup)
+	if hitgroup == HITGROUP_HEAD then return true end
+	ent = IsValid(v.FakeRagdoll) and v.FakeRagdoll or IsValid(ent) and ent or v
+	local b = ent:LookupBone("ValveBiped.Bip01_Head1")
+	local at = b and ent:GetBonePosition(b)
+	return at ~= nil and at:DistToSqr(dmg:GetDamagePosition()) < 81
+end
 
 local function Frames(to, k, dir)
 	net.Start("hg_impactframes")
@@ -325,15 +364,39 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	if IsValid(with) and with:IsRagdoll() or hit < 0.5 then return end
 	v.bdHit = { by = a, at = now }
 	local ko
+	if a.bdFury and (a.bdThrew ~= now or a.bdThrewWho ~= v) then
+		a.bdThrew, a.bdThrewWho = now, v
+		local way = dmg:GetDamageForce():GetNormalized()
+		-- (set by whatever landed: weapon_hands_sh.lua, sh_kick_charge.lua)
+		local hard = a.hgChargedHit
+		if hard and (a.hgChargedHead or AtHead(v, victim, dmg, hitgroup)) then
+			-- a charged one to the head: there is no head any more
+			if not IsValid(v.FakeRagdoll) then v:SetVelocity(Vector(way.x, way.y, 0):GetNormalized() * 420 + Vector(0, 0, 180)) end
+			timer.Simple(0, function()
+				if not IsValid(v) or not v:Alive() then return end
+				hg.ExplodeHead(IsValid(v.FakeRagdoll) and v.FakeRagdoll or v, way)
+			end)
+		else Thrown(v, way, hard) end
+	end
+	if v.bdFury then
+		-- nothing short of a whole beating puts a fury out
+		local o = v.organism
+		local out, need = o and o.unconUntil, o and o.needotrub
+		timer.Simple(0, function()
+			if not o or not IsValid(v) or not v:Alive() or not v.bdFury or v.bdBeaten == now then return end
+			o.unconUntil, o.needotrub = out, need
+		end)
+	end
 	-- a beating adds up: about five to the head, nine to the body or twelve that go
 	-- through a raised guard and they are out cold. Less of it gets through a fury or a pain killer
 	local vo = v.organism
 	if vo and not vo.otrub then
 		local k = hitgroup == HITGROUP_HEAD and 2.6 or (hitgroup == HITGROUP_CHEST or hitgroup == HITGROUP_STOMACH) and 1.5 or 1.15
-		if v.bdFury then k = k * 0.5 elseif (vo.analgesia or 0) > 0.2 then k = k * 0.75 end
+		if v.bdFury then k = k / MODE.BD_FURY_LIFE elseif (vo.analgesia or 0) > 0.2 then k = k * 0.75 end
 		v.bdBeat = (v.bdBeat or 0) + hit * k * MODE.BD_TOUGH
 		if v.bdBeat >= 100 then
 			v.bdBeat, ko = 0, true
+			v.bdBeaten = now
 			vo.unconUntil = now + MODE.BD_OUT + 3
 		end
 		ShowBeat(v)
@@ -647,9 +710,69 @@ local function Watch(ply)
 	ply.bdWatchTill = CurTime() + 7.5
 end
 
+---------------------------------------------------------------------------
+-- bodies: three lives each make a lot of them, and every one costs the server physics.
+-- One goes after a while, as soon as nobody looks at it (or after twice the time);
+-- when there are too many the oldest goes right away
+---------------------------------------------------------------------------
+local cvBodyTime = CreateConVar("hg_beatdown_body_time", "10", FCVAR_ARCHIVE, "Beatdown: seconds a dead body stays (0 = the whole round)", 0, 300)
+local cvBodies = CreateConVar("hg_beatdown_bodies", "6", FCVAR_ARCHIVE, "Beatdown: most dead bodies at once, the oldest go first (0 = no limit)", 0, 60)
+local BODY_LEAST = 4 -- (whoever has died looks at their own for three seconds)
+
+local function Seen(rag, live)
+	local at = rag:WorldSpaceCenter()
+	for _, ply in ipairs(live) do
+		local d = at - ply:EyePos()
+		local l = d:Length()
+		if l < 60 or l < 1800 and d:Dot(ply:GetAimVector()) > l * 0.5 and ply:VisibleVec(at) then return true end
+	end
+	return false
+end
+
+local function CleanBodies(now)
+	local time, most = cvBodyTime:GetFloat(), cvBodies:GetInt()
+	if time <= 0 and most <= 0 then return end
+	local live, used = {}, {}
+	for _, ply in player.Iterator() do
+		if ply:Alive() then
+			live[#live + 1] = ply
+			-- somebody's body right now, or what they drag along
+			for _, e in ipairs({ ply.FakeRagdoll or NULL, ply.OldRagdoll or NULL, ply:GetNWEntity("carryent") }) do
+				if IsValid(e) then used[e] = true end
+			end
+		end
+	end
+	local dead = {}
+	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+		-- (only people, and the halves of them: a ragdoll that belongs to the map stays)
+		if (rag.organism or IsValid(rag.ply) or rag.hgRipped) and not rag:CreatedByMap() then
+			if used[rag] or IsValid(rag.Strangler) or rag.StrangleLocked or rag:IsPlayerHolding() then
+				rag.bdDeadAt = nil
+			else
+				-- (it may have been lying there alive before: the time counts from now)
+				rag.bdDeadAt = rag.bdDeadAt or now
+				dead[#dead + 1] = rag
+			end
+		end
+	end
+	table.sort(dead, function(a, b)
+		if a.bdDeadAt ~= b.bdDeadAt then return a.bdDeadAt < b.bdDeadAt end
+		return a:EntIndex() < b:EntIndex()
+	end)
+	local over = most > 0 and #dead - most or 0
+	for i, rag in ipairs(dead) do
+		local age = now - rag.bdDeadAt
+		if age >= BODY_LEAST and (i <= over or time > 0 and age >= time and (age >= time * 2 or not Seen(rag, live))) then rag:Remove() end
+	end
+end
+
 function MODE:BeatTick()
 	if not InPlay() then timer.Remove("Beatdown_Tick") return end
 	local now = CurTime()
+	if (MODE.NextClean or 0) <= now then
+		MODE.NextClean = now + 1
+		CleanBodies(now)
+	end
 	for _, ply in player.Iterator() do
 		-- somebody who joined after it began: where they are fewest, with one life less
 		if (ply.bdTeam or 0) == 0 and ply:Team() ~= TEAM_SPECTATOR and ply:Team() ~= TEAM_CONNECTING and ply:Team() ~= TEAM_UNASSIGNED then
@@ -692,6 +815,12 @@ function MODE:BeatTick()
 				-- owed a fury: as soon as they stand
 				if ply.bdOwed and now >= ply.bdOwed and not org.otrub and not IsValid(ply.FakeRagdoll) and ply:OnGround() then StartCharge(ply) end
 				if ply.bdCharge and now - ply.bdCharge >= MODE.BD_CHARGE then LetGo(ply) end
+				-- a real dose of Fury 13 does the same
+				if not ply.bdFury and not ply.bdCharge and (org.berserk or 0) > 1.5 and not org.otrub then
+					SetFury(ply, now + MODE.BD_FURY)
+					ply.MeleeDamageMul = Fists(ply)
+					LetGo(ply)
+				end
 				if ply.bdFury then
 					org.berserk = math.Clamp(org.berserk or 0, 0.9, 2)
 					if now >= ply.bdFury then EndFury(ply) end

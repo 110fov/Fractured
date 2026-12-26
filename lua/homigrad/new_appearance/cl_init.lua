@@ -39,7 +39,7 @@ net.Receive("Get_Appearance", function()
         net.WriteBool(not tbl)
     net.SendToServer()
 
-	if not tbl and not forced_random and reason then lply:ChatPrint("[Appearance] file load failed - " .. reason) end
+	if not tbl and not forced_random and reason and IsValid(LocalPlayer()) then LocalPlayer():ChatPrint("[Appearance] file load failed - " .. reason) end
 end)
 
 local function OnlyGetAppearance()
@@ -55,7 +55,7 @@ local function OnlyGetAppearance()
 
     net.SendToServer()
 
-	if not tbl and not forced_random and reason then lply:ChatPrint("[Appearance] file load failed - " .. reason) end
+	if not tbl and not forced_random and reason and IsValid(LocalPlayer()) then LocalPlayer():ChatPrint("[Appearance] file load failed - " .. reason) end
 end
 
 net.Receive("OnlyGet_Appearance", OnlyGetAppearance)
@@ -467,6 +467,7 @@ function DrawAppearance(ent, ply, setup)
 			flash:SetLinearAttenuation(50)
 			flash:SetPos(ply.flmodel:GetPos() + ply.flmodel:GetAngles():Forward() * (ply:GetVelocity():Length() / 10 + 15))
 			flash:SetAngles(ply.flmodel:GetAngles())
+			if hg.Perf and hg.Perf.Light then hg.Perf.Light(flash, ply, ply.flmodel:GetPos()) end
 			flash:Update()
 		end
 

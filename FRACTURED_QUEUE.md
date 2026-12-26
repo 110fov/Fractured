@@ -1112,3 +1112,79 @@ Testing was stopped by the user ("stop testing. let me paly its fine"), so what 
 - [T] 196 Scissors as their own melee weapon; tourniquet without scissors is torn by hand and teeth
 - [x] Logos are back in Fractured-main (GitHub ignores /materials)
 - [T] A spectated bot's head is hidden in first person (fake/sh_render.lua)
+
+### After the fifth list (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+- [x] Police saw nothing: cl_camera.lua:541 crashed on hg_allow_gopro (nil) whenever the body cam was on. NOT TESTED
+- [x] Pigeon screams that never ended: lurker_scream.wav has a loop in it, taken off the list; every cry is stopped when the flock ends (gib/sv_pigeons.lua). NOT TESTED
+- Seen in the same log, not fixed: cl_walk_pose.lua:435 (way nil), cl_professions_abilities.lua:40, cl_xp_admin.lua:236, weapon_spawnmenu_pda.lua:423
+- Backup: claude_handoff/backup_2026-12-26_police_pigeon
+
+### F6 for admins and operators, and the lag (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "Allow admins and operators to also have the F6 menu, which is limit what they can do within the F6 menu. Lag is insane, so that needs to be worked on." ("Do not test." still applies)
+- [x] F6 opens for admins and operators with what their rank may do. The lists are at the top of lua/autorun/sh_zc_abuse_ranks.lua, the server checks every request. Rank rules run offline with stand-ins, menu NOT TESTED in the game
+- [x] The world is not drawn behind the black start of a round (hg.WorldBlack in aa_frac_uikit.lua, far plane 16 in cl_camera.lua; hg_menu_skip_world 0 turns it off). NOT TESTED
+- [x] Flashlights: only your own and the 3 nearest others throw shadows, the rest reach 500 units; lights of people who are out of range are removed (hg_perf_light_shadows). NOT TESTED
+- [x] The triangles of a body are read once for stumps and blood instead of twice (cl_bodymesh.lua). NOT TESTED
+- [x] Server: map item and player models are loaded with the map, the vote list is worked out over several ticks. NOT TESTED
+- [x] cl_walk_pose.lua:435 way nil. NOT TESTED
+- [x] When it lags for 5 seconds (under 40 fps) the lag test runs by itself for superadmins (zc_lag_watch, at most 5 times a map) and writes garrysmod/data/zc_roundstart_profile_cl.txt. READ THAT FILE NEXT: most of a slow frame (35-45 of 50 ms) is not in anything timed so far
+- Not solved: the server stands still up to 0.6 s while the map is cleaned up between rounds (zb-think)
+- Backup: claude_handoff/backup_2026-12-26_f6_lag. New file: lua/autorun/sh_zc_abuse_ranks.lua
+
+### Beatdown bodies (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "On Beatdown, add a cleaning up system for bodies. Yeah, I know. It's lagging because it's hosted from my fucking computer and it's ass."
+- [x] Bodies in Beatdown go after 10 s when nobody looks at them (20 s at the latest), never more than 6 at once, the oldest first (CleanBodies in beatdown/sv_beatdown.lua; hg_beatdown_body_time, hg_beatdown_bodies, both under Settings > Server performance in sh_perf_server.lua). Run outside the game with stand-ins, NOT TESTED in the game
+- Backup: claude_handoff/backup_2026-12-26_beatdown_bodies
+
+### Melee, look direction, stumbling, eating, shivering, physics, grabbing in fake, Fury 13 (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "The melee animations, the custom ones that we made, suck booty. Make them use the entire body and make them better. / Also make it so the animation variations depend on where you're looking, not depending on where you're working. Please. / I think stumbling is causing lag, so you gotta make it better. / Add new consumable models and animations for eating. Improve the shivering and shaking thing because it's kind of stupid and it happens too much right now. / The physics-based things are causing immense lag."
+Then: "Make it easier to grab items while in fake. with your hands, continue"
+Then: "On the beatdown game mode, make Fury 13, make them have 5 times more health and power. So when they hit someone, they go 5 times as further. And if they do a charged hit to the head will explode. Fury 13 in beatdown should be buffed. continue"
+("Do not test." still applies: everything here compiles, NOTHING was run in the game, no gain in fps was measured)
+- [x] cl_tpik.lua error of the screenshot. NOT TESTED
+- [x] Melee: hips, back, shoulders, head and legs go with every swing (melee_combat/cl_melee_body.lua, cl_heavy_swing.lua, cl_mace_pose.lua, cl_melee_swap.lua; hg_melee_view 0-2, console melee_body_test). NOT TESTED
+- [x] Which swing it is depends on where you look, not on where you walk (sh_heavy_swing.lua, sh_melee_charge.lua). NOT TESTED
+- [x] Stumbling costs less (hg_stumble.lua, sv_stumble_trip.lua). NOT TESTED
+- [x] Shivering starts later (under 34.6), comes in short shudders with long pauses, softer (organism/sh_shiver.lua, cl_camera.lua, cl_frac_temperature_fx.lua, cl_tpik.lua, sv_body_motor.lua). NOT TESTED
+- [x] Physics: fewer hidden targets, limits, bodies come to rest, clothes materials reused (sv_tier_0.lua, sv_util.lua, sv_scrape.lua, sh_perf_server.lua hg_physics_rest, cl_fractured_dynamic_fabric.lua). NOT TESTED
+- [x] 9 new foods: burger, sandwich, apple, banana, chocolate, beans with a spoon, water, coffee, energy can; they get smaller with every bite. Eating and drinking with the whole body, hold attack for the next bite (homigrad/sh_meal.lua, weapon_bigconsumable.lua, weapon_smallconsumable.lua). In fake, in cars and with one arm it is the old way. Scene run outside the game with stand-ins, NOT TESTED in the game
+- [x] Fake: look at a thing and hold Shift (left hand) or Alt (right hand), the arm goes there and takes it; mouse buttons steer the arm to it; name and keys on the screen (fake/sh_fake_reach.lua, sv_control.lua, cl_frac_weapon_callout.lua). NOT TESTED
+- [x] Fury 13 in Beatdown: 5x health, 5x power, people are thrown, a charged punch or kick to the head blows it off, not through a guard (punches); numbers BD_FURY_LIFE and BD_FURY_POWER in sh_beatdown.lua. NOT TESTED
+- Backup: claude_handoff/backup_2026-12-26_melee_eat_physics
+- NEW FILES: lua/homigrad/sh_meal.lua, lua/homigrad/fake/sh_fake_reach.lua, lua/homigrad/melee_combat/cl_melee_body.lua
+- WHEN COPYING: models/fractured/food_* and materials/models/fractured/food_* go to the addon "fractured content 2", NOT to Fractured-main (Lua only). Friends need that addon uploaded again or the new foods are ERROR signs for them. The server only hands them out if it has the files
+- How the food models are made: claude_handoff/tools_2/food_models (make.ps1 -Write)- [x] "Make melee belt in the lootpool a little more common.": 1.5 times the weight in both loot tables (4 to 6, 0.32 to 0.48, sv_homicide.lua). ONLY IN GITHUB, NOT TESTED
+- [x] Screenshot: cl_tpik.lua:1307 (fixed above, not copied yet) and "SetBoneMatrix: Bone is unwriteable" x1122 (cl_shadow_twin.lua: only writes bones the engine has set up). ONLY IN GITHUB, NOT TESTED
+
+### Hide and Seek (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "Okay, so don't copy yet, but improve hide-and-seek game mode by giving seekers more endurance and health. And give the hiders less damage."
+- [x] Health: seekers take 60% of a hit, the lead seeker 45% (was 100% and 70%). NOT TESTED
+- [x] Endurance: stamina was endless already; now new pain, shock and dizziness count 60% (lead 40%), bleeding 60% (45%), knocked out half as long (40%). NOT TESTED
+- [x] Hiders do 65% of their damage to seekers, whatever they use. NOT TESTED
+- [x] A hit on somebody on the floor counted the lead seeker's numbers twice. NOT TESTED
+- All numbers: HNS_SEEKER, HNS_LEAD and HNS_HIDER_DEALT in hideandseek/sh_hideandseek.lua
+### Hide and Seek hider intro (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "I don't like the hider intro and hide and seek. It's too much. There's too much shit for it. So please fully remake the hider intro."
+- [x] Removed: the closet with the figure at the door, all its text, the running film (3 camera shots, "Run", "Do not let them find you", heartbeat, bars). Old files are in claude_handoff/backup_2026-12-26_melee_eat_physics. NOT TESTED
+- [x] New: about 5 seconds, black lifts off your own eyes where you start, "Hide", "The seekers come in 60 seconds" (the real number), then you can move. NOT TESTED
+- [x] start_time 9.5 -> 5. The seekers' own intro and film are unchanged. NOT TESTED
+- [x] Hiders still start together on maps without placed spawns (MODE.HNSFindStart, HNSPlace). NOT TESTED
+### Bodies disappearing (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "bodies disappear if you look at them from a different angle."
+- [x] A body on the ground was only drawn while the unseen player inside it was in range; now it goes by the body itself (sh_utility.lua, hg.renderOverride). NOT TESTED
+- [x] A body whose bones were not set up was left out; now they get set up (hg.BodyPosed). NOT TESTED
+- [x] The box the engine culls by is big enough for a whole person (cl_fake.lua, hg_body_room). NOT TESTED
+- Found by reading the code, not seen happening. If it still happens: ask which mode, dead or alive, and whether it comes back
+### Stamina from food, faster animations (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "Make consumables regain stamina. / I think all of the new animations are maybe causing lag. I think you should optimize them too without changing how they look."
+- [x] Food and drink give stamina with every bite or sip: 100 of 180 for a big one, 50 for a small one, never above the maximum (hg.organism.FeedStamina in sv_stamina.lua; SWEP.Breath in weapon_bigconsumable.lua and weapon_smallconsumable.lua). NOT TESTED
+- [x] Body poses (walking, limping, looking, mood, shivering, being hit, vaulting, gestures, overdose, melee body, kicks): the bones are fetched once and written once for each step instead of for every turn (hg.BonePass in cl_bones.lua). Compared offline on 1500 made-up bodies: identical. A 14-turn pose: 411 reads and 397 writes before, 53 and 53 now. NOT TESTED IN GAME, no fps measured
+- [x] Melee body curves: about 5 times less work, identical at 37830 points (cl_melee_body.lua). NOT TESTED IN GAME
+- To compare or switch off: hg_perf_bone_pass 0 in the console
+- Not changed: gun and item hands (cl_tpik.lua), fists, mace arms, the eating scene
+### Round music errors (26 Dec): ONLY IN GITHUB, copy to Fractured-main when the user says so
+User's words: "check all new music for these errors" (screenshot: "[round music] fractured/music/brawl.mp3: BASS_ERROR_FILEOPEN", over and over)
+- [x] Checked every track against the disk and the published addons. The workshop upload of "Fractured content 2" (3859101170, 26 Dec 11:48) is older than four files put in at 13:38: sound/framed.mp3, sound/fractured/music/brawl.mp3, gungame.mp3, beatdown_end.mp3. All four are in the local "fractured content 2"
+- [ ] THE USER has to upload "fractured content 2" again; nobody else has those four until then
+- [x] cl_round_music.lua: a song that is not there is tried once a minute and told once, instead of 4 times a second. Checked offline, NOT TESTED in game
+- Older ones that are nowhere on this PC: fractured/bhop.mp3, fractured/music/gangwarintro.mp3, gangwarend.mp3, goodbye.mp3, overstimulated/overstimroundstart.mp3, overstimthreatwon.mp3, overstimthreatlost.mp3

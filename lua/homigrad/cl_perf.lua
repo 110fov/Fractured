@@ -46,6 +46,36 @@ function P.Shadow(ent)
 	return ent == lp or ent:GetPos():DistToSqr(hg.viewAt or EyePos()) < d * d
 end
 
+-- Flashlights. One that throws shadows makes the game draw everything in its beam once more,
+-- the people in it with it. Your own and the ones nearest to you do; the others shine less far
+-- instead (without shadows light goes through walls)
+local cvLights = CreateClientConVar("hg_perf_light_shadows", "3", true, false, "Flashlights of others that throw shadows, the nearest ones first", 0, 16)
+local lights = {}
+P.lights = lights
+-- before light:Update(). who: whoever or whatever holds it
+function P.Light(light, who, pos)
+	local l = lights[light]
+	if not l then l = { shadow = true } lights[light] = l end
+	l.who, l.pos = who, pos
+	light:SetEnableShadows(l.shadow)
+	if not l.shadow then light:SetFarZ(500) end
+end
+timer.Create("hg_perf_lights", 0.25, 0, function()
+	if not next(lights) then return end
+	local at, own, list = hg.viewAt or EyePos(), LocalPlayer(), {}
+	for light, l in pairs(lights) do
+		if not IsValid(light) then lights[light] = nil
+		elseif not IsValid(l.who) or l.who:IsDormant() then
+			-- they are gone, their light was still standing there
+			light:Remove()
+			lights[light] = nil
+		elseif l.who == own then l.shadow = true
+		else list[#list + 1] = { l, l.pos:DistToSqr(at) } end
+	end
+	table.sort(list, function(a, b) return a[2] < b[2] end)
+	for i, e in ipairs(list) do e[1].shadow = i <= cvLights:GetInt() end
+end)
+
 -- corpses beyond the limit are not drawn (the living, faked or not, always are)
 timer.Create("hg_perf_corpses", 0.5, 0, function()
 	local max = cvMax:GetInt()

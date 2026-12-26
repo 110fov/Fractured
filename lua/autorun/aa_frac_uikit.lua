@@ -613,6 +613,11 @@ function hg.WorldCovered()
 	return yes and not swap and cvWorld:GetBool()
 end
 
+-- the start of a round is still all black (K.Intro)
+function hg.WorldBlack()
+	return K.blackAt ~= nil and FrameNumber() - K.blackAt <= 1 and cvWorld:GetBool()
+end
+
 local function SwapRun(s)
 	if s.ran then return end
 	s.ran = SysTime()
@@ -991,6 +996,9 @@ function K.Intro(t, o)
 	if open > 0 then
 		K.Reveal(open)
 	else
+		-- nothing of the world can be seen: cl_camera.lua leaves it out. It is drawn again a
+		-- moment before the black lifts, so whatever has to be loaded for it is there by then
+		if t < o.len - K.INTRO_OPEN - 1.2 then K.blackAt = FrameNumber() end
 		surface.SetDrawColor(0, 0, 0, 255)
 		surface.DrawRect(0, 0, w, h)
 	end

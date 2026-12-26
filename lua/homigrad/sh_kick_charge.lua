@@ -294,7 +294,10 @@ local function Land(self, tr, dir, dmg, k, spin, kind, much)
 	PenetrationGlobal, MaxPenLenGlobal = 1, 1
 	local ply = ent:IsPlayer() and ent or flesh and hg.RagdollOwner(ent) or nil
 	if flesh and hg.NoteHitKind then hg.NoteHitKind(ply, "kick", 1) end
+	-- (who asks: modes/beatdown/sv_beatdown.lua)
+	self.hgChargedHit, self.hgChargedHead = kind ~= "sweep" and max(k, 0.01) or nil, where == "head" and kind ~= "sweep"
 	ent:TakeDamageInfo(info)
+	self.hgChargedHit, self.hgChargedHead = nil, nil
 	if not IsValid(ent) then return end
 	if flesh then
 		hg.HitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", tr.HitPos, 68, math.random(85, 105), 0.8)

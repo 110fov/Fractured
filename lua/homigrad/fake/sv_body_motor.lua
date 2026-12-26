@@ -339,7 +339,7 @@ local function HoldStep(m, now, dt)
 
 	local tones = data.tones
 	local tone = (data.tone or 0.6) * m.fade
-	local shiver = data.corpse and 0 or (data.tremor or 1.4)
+	local shiver = data.corpse and 0 or (data.tremor or 0.6)
 	for key, part in pairs(m.parts) do
 		if tones and part.rel then
 			-- a dead joint (sv_rigor.lua): sets in the place it has, lets go for good when it is forced

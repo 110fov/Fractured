@@ -356,7 +356,9 @@ hook.Add("HUDPaint", "FracWeaponCallout", function()
 	render.SetScissorRect(0, 0, 0, 0, false)
 
 	-- how to take it, under the plate (armour says so itself)
-	if not IsArmorEnt(cur) then
+	hg.CalloutOf, hg.CalloutAt = cur, FrameNumber()
+	-- (on the floor the hands have their own keys: fake/sh_fake_reach.lua)
+	if not IsArmorEnt(cur) and not IsValid(LocalPlayer():GetNWEntity("FakeRagdoll")) then
 		local use = string.upper(input.LookupBinding("+use") or "E")
 		local word = T("Pick up")
 		local lx = bx + U(6)

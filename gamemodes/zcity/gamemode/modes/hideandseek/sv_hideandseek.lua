@@ -234,14 +234,21 @@ local function TeamBlocked(ent, dmg)
 	return SameSide(attacker, victim)
 end
 
--- the lead seeker takes less and deals more. Only on the hook that turns damage
--- into injuries, so a hit is never counted twice
+-- seekers take less (the lead seeker least of all, who deals more as well), hiders deal
+-- less. Only on the hook that turns damage into injuries, so a hit is never counted twice
 local MELEE_DMG = bit.bor(DMG_CLUB, DMG_SLASH, DMG_CRUSH)
-local function LeadDamage(ent, dmg)
+local function SideDamage(ent, dmg)
 	if not MODE.HNSActive() or not dmg then return end
-	local victim, attacker = OwnerOf(ent), OwnerOf(dmg:GetAttacker())
+	-- somebody on the floor: the hit is handed on to their body and comes by here again
+	if ent:IsPlayer() and IsValid(ent.FakeRagdoll) and (ent:GetRenderMode() == RENDERMODE_NONE or ent:GetMoveType() == MOVETYPE_NOCLIP) then return end
+	local atk = dmg:GetAttacker()
+	local victim, attacker = OwnerOf(ent), OwnerOf(atk)
 	if not IsValid(victim) or not victim:IsPlayer() then return end
-	if victim.hnsLead then dmg:ScaleDamage(MODE.HNS_LEAD.taken) end
+	if not IsValid(attacker) and IsValid(atk) and atk.GetOwner then attacker = OwnerOf(atk:GetOwner()) end
+	if victim.hnsSeeker then
+		dmg:ScaleDamage((victim.hnsLead and MODE.HNS_LEAD or MODE.HNS_SEEKER).taken)
+		if IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim and not attacker.hnsSeeker then dmg:ScaleDamage(MODE.HNS_HIDER_DEALT) end
+	end
 	if IsValid(attacker) and attacker ~= victim and attacker.hnsLead and dmg:IsDamageType(MELEE_DMG) then dmg:ScaleDamage(MODE.HNS_LEAD.dealt) end
 end
 
@@ -260,7 +267,7 @@ local function WrapDamageHooks()
 				dmg:ScaleDamage(0)
 				return true
 			end
-			if name == "homigrad-damage" then LeadDamage(ent, dmg) end
+			if name == "homigrad-damage" then SideDamage(ent, dmg) end
 			return fn(ent, dmg, ...)
 		end
 		MODE.HNSWrapped[wrapped] = true
@@ -348,6 +355,9 @@ function MODE:Intermission()
 		pool[1], pool[2] = pool[2], pool[1]
 	end
 
+	-- the hiders start together (see HNSPlace)
+	MODE.HNSStart = MODE.HNSFindStart(#pool - count)
+
 	for i, ply in ipairs(pool) do
 		ply.hnsWant = nil
 		local seeker = i <= count
@@ -411,20 +421,8 @@ function MODE:RoundStart()
 		end
 	end
 
-	-- they start together, walking, while the camera comes down on them
-	-- (its few seconds are added on top of the hiding time)
-	local intro = 0
-	local group = Hiders()
-	for i = #group, 1, -1 do if not group[i]:Alive() then table.remove(group, i) end end
-	for i = #group, 2, -1 do
-		local j = math.random(i)
-		group[i], group[j] = group[j], group[i]
-	end
-	local ok, res = pcall(MODE.StageCine, MODE, MODE.HNS_CINE_HIDER, group)
-	if ok then intro = res else ErrorNoHalt("[hideandseek] hider intro failed: " .. tostring(res) .. "\n") end
-
-	local t = hidetime:GetInt() + intro
-	MODE.HNSRoundStartAt = CurTime() + intro
+	local t = hidetime:GetInt()
+	MODE.HNSRoundStartAt = CurTime()
 	MODE.HNSReleaseAt = CurTime() + t
 	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 	timer.Create("HNS_ReleaseSeekers", t, 1, function() MODE:ReleaseSeekers() end)
@@ -459,6 +457,7 @@ local function WearVest(ply)
 end
 
 local function GiveSeekerKit(ply)
+	ply.hnsWas = nil -- (what they had to bear in the last round)
 	ply:SetSuppressPickupNotices(true)
 	ply.noSound = true
 	ply:SetPlayerClass()
@@ -540,7 +539,7 @@ function MODE:ReleaseSeekers()
 
 	-- into formation, and the camera falls (before hns_released, so the
 	-- waiting screen gives way straight to it)
-	local ok, err = pcall(MODE.StageCine, MODE, MODE.HNS_CINE_SEEKER, group)
+	local ok, err = pcall(MODE.StageCine, MODE, group)
 	if not ok then ErrorNoHalt("[hideandseek] seeker intro failed: " .. tostring(err) .. "\n") end
 
 	net.Start("hns_released")
@@ -850,22 +849,43 @@ hook.Add("MH_CanExecute", "HNS_SeekerExecutions", function(ply, target)
 end)
 
 -- seekers never tire: topped up every tick, so no sprint, jump or swing costs them
+local BORNE = { "painadd", "shock", "disorientation", "immobilization" }
 hook.Add("PlayerPostThink", "HNS_SeekerStamina", function(ply)
 	if not ply.hnsSeeker or not ply:Alive() or not MODE.HNSActive() then return end
 	local st = ply.organism and ply.organism.stamina
 	if not istable(st) then return end
 	st[1] = st.max or st[1]
 	st.sub, st.subadd = 0, 0
-	-- the lead seeker shrugs off part of every new pain
-	if ply.hnsLead then
-		local org = ply.organism
-		local now, was = org.painadd or 0, ply.hnsPainWas or 0
-		if now > was then
-			now = was + (now - was) * MODE.HNS_LEAD.pain
-			org.painadd = now
+	-- they shrug off part of everything new that would slow them down or put them out
+	local org, tough = ply.organism, ply.hnsLead and MODE.HNS_LEAD or MODE.HNS_SEEKER
+	local was = ply.hnsWas
+	if not was then was = {} ply.hnsWas = was end
+	for i = 1, #BORNE do
+		local key = BORNE[i]
+		local now = org[key]
+		if isnumber(now) then
+			local old = was[key] or 0
+			if now > old then
+				now = old + (now - old) * tough.pain
+				org[key] = now
+			end
+			was[key] = now
 		end
-		ply.hnsPainWas = now
 	end
+	local blood = org.blood
+	if isnumber(blood) then
+		if was.blood and blood < was.blood then
+			blood = was.blood - (was.blood - blood) * tough.blood
+			org.blood = blood
+		end
+		was.blood = blood
+	end
+	local wake, time = org.unconUntil or 0, CurTime()
+	if wake > time and wake > (was.wake or 0) + 0.05 then
+		wake = time + (wake - time) * tough.out
+		org.unconUntil = wake
+	end
+	was.wake = wake
 end)
 
 -- which execution it would be: decided while they stand there, so the prompt can

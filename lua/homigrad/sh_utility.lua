@@ -437,10 +437,21 @@ end
 	local hg_movement_ladderclimbspeed = CreateConVar("hg_movement_ladderclimbspeed", 100, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes leader climb speed, new default - 100 old - 150", 0, 9999)
 	local hg_movement_crouchwalkspeed = CreateConVar("hg_movement_crouchwalkspeed", 60, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes crouch walk speed, default 60", 0, 9999)
 
+	-- are its bones where they belong? Until something sets them up they all sit on its feet.
+	-- (It used to be left out of the picture until something else did, so it was gone from some
+	-- sides and there from others.) Only a brand new one waits for its first pose
+	function hg.BodyPosed(ent)
+		local p = ent:GetBonePosition(1)
+		if p and not p:IsEqualTol(ent:GetPos(), 0.01) then return true end
+		ent:SetupBones()
+		p = ent:GetBonePosition(1)
+		if p and not p:IsEqualTol(ent:GetPos(), 0.01) then return true end
+		return CurTime() - ent:GetCreationTime() > 0.3 and ent:GetBoneMatrix(0) ~= nil
+	end
+
 	local function DrawBody(self, flags)
 		if not IsValid(self) or self:IsDormant() then return end
-		local p,a = self:GetBonePosition(1)
-		if not p or p:IsEqualTol(self:GetPos(), 0.01) then return end
+		if not hg.BodyPosed(self) then return end
 		local ent = self.FakeRagdoll
 		if IsValid(ent) then return end
 
@@ -562,35 +573,39 @@ end
 		--hg.addbonecallback(ply)
 
 		if IsValid(ply) and ply:Alive() and not IsValid(ply.bull) and SERVER then
-			timer.Simple(1, function()
-				if not IsValid(ply) or not ply:Alive() then return end
-				ply.bull = ents.Create("npc_bullseye")
-				local bull = ply.bull
-				local bon = ply:LookupBone("ValveBiped.Bip01_Head1")
-				local mat = bon and ply:GetBoneMatrix(bon)
-				local pos = mat and mat:GetTranslation() or ply:EyePos()
-				local ang = mat and mat:GetAngles() or ply:EyeAngles()
-				bull:SetPos(pos)
-				bull:SetAngles(ang)
-				bull:SetMoveType(MOVETYPE_OBSERVER)
-				bull:SetKeyValue("targetname", "Bullseye")
-				bull:SetParent(ply, ply:LookupBone("ValveBiped.Bip01_Head1"))
-				bull:SetKeyValue("health", "9999")
-				bull:SetKeyValue("spawnflags", "256")
-				bull:Spawn()
-				bull:Activate()
-				bull:SetNotSolid(true)
-				--bull:SetSolidFlags(FSOLID_TRIGGER)
-				--bull:SetCollisionGroup(COLLISION_GROUP_PLAYER)
-
-				bull.ply = ply
-				for i, ent in ipairs(ents.FindByClass("npc_*")) do
-					if not IsValid(ent) or not ent.AddEntityRelationship then continue end
-					ent:AddEntityRelationship(bull, ent:Disposition(ply))
-				end
-			end)
+			-- (only with NPCs on the map, fake/sv_tier_0.lua)
+			timer.Simple(1, function() if hg.NPCsAbout then hg.GiveBull(ply) end end)
 		end
 	end)
+--//
+--\\ what NPCs shoot at while somebody stands
+	function hg.GiveBull(ply)
+		if not IsValid(ply) or not ply:Alive() or IsValid(ply.bull) then return end
+		ply.bull = ents.Create("npc_bullseye")
+		local bull = ply.bull
+		local bon = ply:LookupBone("ValveBiped.Bip01_Head1")
+		local mat = bon and ply:GetBoneMatrix(bon)
+		local pos = mat and mat:GetTranslation() or ply:EyePos()
+		local ang = mat and mat:GetAngles() or ply:EyeAngles()
+		bull:SetPos(pos)
+		bull:SetAngles(ang)
+		bull:SetMoveType(MOVETYPE_OBSERVER)
+		bull:SetKeyValue("targetname", "Bullseye")
+		bull:SetParent(ply, ply:LookupBone("ValveBiped.Bip01_Head1"))
+		bull:SetKeyValue("health", "9999")
+		bull:SetKeyValue("spawnflags", "256")
+		bull:Spawn()
+		bull:Activate()
+		bull:SetNotSolid(true)
+		--bull:SetSolidFlags(FSOLID_TRIGGER)
+		--bull:SetCollisionGroup(COLLISION_GROUP_PLAYER)
+
+		bull.ply = ply
+		for i, ent in ipairs(ents.FindByClass("npc_*")) do
+			if not IsValid(ent) or not ent.AddEntityRelationship then continue end
+			ent:AddEntityRelationship(bull, ent:Disposition(ply))
+		end
+	end
 --//
 --\\ addbonecallback
 	function hg.addbonecallback(ent)
@@ -679,6 +694,13 @@ local IsValid = IsValid
 --\\ Render Override
 	local hg_shadow_debug = CLIENT and CreateClientConVar("hg_shadow_debug", "0", false, false, "Print which render passes reach the player body", 0, 1)
 	local shadowDebugSeen, shadowDebugNext = {}, 0
+	-- A body on the ground is there when the body is. The player it belongs to stands unseen
+	-- inside it, a single point that can be behind a wall from where you are: asking for them
+	-- made the body disappear from that side
+	local function Here(self, ent)
+		if IsValid(ent) and ent:IsRagdoll() then return not ent:IsDormant() end
+		return self.shouldTransmit
+	end
 	hg.renderOverride = function(self, ent, flags)
 		if hg.KillCam and hg.KillCam.Hides and hg.KillCam.Hides() then return end
 		if hg_shadow_debug and hg_shadow_debug:GetBool() and self == LocalPlayer() then
@@ -698,7 +720,7 @@ local IsValid = IsValid
 			-- the raw animation pose: no TPIK arms, no melee swing, no weapon.
 			-- Pose and draw the body here too so the shadow matches what is on
 			-- screen. hg.InShadowPass keeps the first-person head hide off.
-			if !self.shouldTransmit then return end
+			if not Here(self, ent) then return end
 			ent = IsValid(ent) and ent or self
 			if ent:GetMaterial() == "NULL" then return end
 			-- too far off to see the pose in it: the plain one
@@ -716,7 +738,7 @@ local IsValid = IsValid
 		end
 		--if self == lply and !selfdraw then return end
 		--debug.Trace()
-		if !self.shouldTransmit then return end
+		if not Here(self, ent) then return end
 
 		ent = IsValid(ent) and ent or self
 		if ent:GetMaterial() == "NULL" then ent:DrawShadow( false ) return end

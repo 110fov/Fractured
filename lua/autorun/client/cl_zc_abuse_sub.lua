@@ -158,10 +158,13 @@ function Sub.Ban(target)
 	local pick = 1440
 	local lenRow = Row(box, 22)
 	local lenButtons = {}
-	for i, def in ipairs(LENGTHS) do
+	local all = hg.F6Level(LocalPlayer()) >= 3
+	for _, def in ipairs(LENGTHS) do
+		-- (the server says no to longer ones)
+		if not all and (def[2] == 0 or def[2] > hg.F6MaxBan) then continue end
 		local b = Btn(lenRow, def[1], function() pick = def[2] end)
 		b.Think = function(s) s.Highlight = pick == def[2] end
-		lenButtons[i] = b
+		lenButtons[#lenButtons + 1] = b
 	end
 	lenRow.PerformLayout = function(_, w)
 		local bw = (w - 4 * (#lenButtons - 1)) / #lenButtons

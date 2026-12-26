@@ -1,10 +1,13 @@
 -- The big ones, held in both hands: sledgehammer, pickaxe, fubar, crowbar, shovels, bats, axes.
 -- They are carried the way their own model has it, but every blow with them is posed
--- (cl_heavy_swing.lua). Which way it goes is up to the one who swings:
+-- (cl_heavy_swing.lua). Which way it goes is up to where the one who swings looks (V.Look), not
+-- to where they walk:
 --
---   LMB        right with D, left with A, overhead with S, or each in turn
---   LMB held   wound up overhead, with D from the right, with A from the left, with S from the
---              hip: an uppercut that hits hardest of all and takes them off their feet
+--   LMB        turning to the left it goes from the right to the left, turning to the right the other
+--              way, looking down it comes from above, looking up it comes from below. Looking
+--              straight ahead: each in turn
+--   LMB held   wound up overhead, or by the same rule. From below: an uppercut that hits hardest of
+--              all and takes them off their feet
 --
 -- Here: the way of the blow, what it does to who is hit, and hg.HeavyMelee(SWEP, ...), called at
 -- the end of each of those weapon files. The mace (weapon_hg_mace.lua) uses the same ways.
@@ -32,15 +35,44 @@ V.WHOOSH = {
 }
 V.UPPERCUT = 1.35 -- times the damage of any other charged blow
 
--- the way the keys ask for; nil: none of them
-function V.Asked(ply, charging)
-	if not ply:IsPlayer() then return end
-	local l, r = hg.KeyDown(ply, IN_MOVELEFT), hg.KeyDown(ply, IN_MOVERIGHT)
-	if hg.KeyDown(ply, IN_BACK) and not hg.KeyDown(ply, IN_FORWARD) then return charging and LOW or OVER end
-	if r and not l then return RIGHT end
-	if l and not r then return LEFT end
-	if charging and hg.KeyDown(ply, IN_FORWARD) then return OVER end
+-- Where the eyes have been going, counted in commands and not in seconds: the server and the client
+-- that swings run the same commands, so both come to the same way.
+local FADE = 0.93 -- how much of a turn is left one command later
+local TURNED = 6 -- degrees that count as looking to a side
+local KEPT = 34 -- commands (half a second) it is remembered for
+local UP, DOWN = -17, 24 -- degrees
+hook.Add("SetupMove", "hg_swing_look", function(ply, _, cmd)
+	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) or not (wep.hgLookSwing or V.KNIVES[wep:GetClass()]) then return end
+	local k = ply.hgSwingLook
+	if not k then k = { n = 0, sum = 0, left = 0, side = 0 } ply.hgSwingLook = k end
+	-- (run again to correct a prediction: it has been counted)
+	local n = cmd:CommandNumber()
+	if n ~= 0 and n <= k.n and k.n - n < 1000 then return end
+	k.n = n
+	local a = cmd:GetViewAngles()
+	local d = k.yaw and math.AngleDifference(a.y, k.yaw) or 0
+	k.yaw, k.pitch = a.y, math.NormalizeAngle(a.p)
+	k.sum = k.sum * FADE + math.Clamp(d, -30, 30)
+	if math.abs(k.sum) > TURNED then k.side, k.left = k.sum > 0 and RIGHT or LEFT, KEPT
+	elseif k.left > 0 then k.left = k.left - 1 end
+end)
+
+-- (knives have two ways to be held: every way with each of them, cl_melee_swap.lua)
+V.KNIVES = {
+	weapon_melee = true, weapon_kabar = true, weapon_bayonet = true, weapon_buck200knife = true, weapon_sogknife = true,
+	weapon_kitchenknife = true, weapon_pocketknife = true, weapon_scalpel = true, weapon_tridagger = true, weapon_hg_scissors = true,
+}
+
+-- the way the eyes ask for; nil: they look straight ahead
+function V.Look(ply)
+	local k = ply.hgSwingLook
+	if not k or not k.pitch then return end
+	if k.pitch > DOWN then return OVER end
+	if k.pitch < UP then return LOW end
+	if k.left > 0 then return k.side end
 end
+function V.Asked(ply) return ply:IsPlayer() and V.Look(ply) or nil end
 
 -- one after the other; after a pause from the right again
 local NEXT = { [RIGHT] = LEFT, [LEFT] = CHOP, [CHOP] = LOW, [LOW] = OVER, [OVER] = RIGHT }
@@ -48,12 +80,31 @@ function V.Pick(wep, full)
 	local last = wep.GetSwingDir and wep:GetSwingDir() or 0
 	if full then return last >= RIGHT and last <= LOW and last or OVER end
 	local ply = wep:GetOwner()
-	local dir = IsValid(ply) and V.Asked(ply, false)
-	-- (the same key twice running: the other blow from that side)
+	local dir = IsValid(ply) and V.Asked(ply)
+	-- (the same side twice running: the other blow from that side)
 	if dir == RIGHT and last == RIGHT then return CHOP end
 	if dir == LEFT and last == LEFT then return LOW end
 	if dir then return dir end
 	return CurTime() - wep:GetLastAttack() < 3 and NEXT[last] or RIGHT
+end
+
+-- a knife, looking straight ahead: slashes to and fro, stabs from above
+function V.Usual(wep, slash)
+	if not slash then return OVER end
+	local first = wep.ChargeCross and LEFT or RIGHT
+	if CurTime() - wep:GetLastAttack() < 1.4 and wep:GetSwingDir() == first then return first == LEFT and RIGHT or LEFT end
+	return first
+end
+-- a blow with one starts (weapon_melee.lua, on the server and on the client that swings it): which way,
+-- and that it is looked for where the blade goes
+local CUT, POINT = { -12, -168, -68, 66 }, { -25, -155, -90, 50 }
+function V.Knife(wep, slash, charged)
+	if not V.KNIVES[wep:GetClass()] or not wep.SetSwingDir then return end
+	local ply = wep:GetOwner()
+	local dir = wep:GetSwingDir()
+	if not charged or dir < RIGHT or dir > LOW then dir = IsValid(ply) and V.Asked(ply) or V.Usual(wep, slash) end
+	wep:SetSwingDir(dir)
+	if slash then wep.SwingAng2 = CUT[dir] else wep.SwingAng = POINT[dir] end
 end
 
 -- winding up, it can still be brought over to another side (SWEP:ThinkAdd)
@@ -61,7 +112,7 @@ function V.Choose(wep)
 	local charge, ply = wep.hgCharge, wep:GetOwner()
 	if not charge or not charge.wound or not IsValid(ply) or not wep.SetSwingDir then return end
 	if CLIENT and ply ~= LocalPlayer() then return end
-	charge.dir = V.Asked(ply, true) or charge.dir or OVER
+	charge.dir = V.Asked(ply) or charge.dir or V.KNIVES[wep:GetClass()] and V.Usual(wep, charge.kind == 2) or OVER
 	if wep:GetSwingDir() ~= charge.dir then wep:SetSwingDir(charge.dir) end
 end
 
@@ -133,7 +184,7 @@ end
 -- for the weapon files. geo: the thing in the right hand (cl_heavy_swing.lua), wind: seconds to
 -- wind it up all the way, hit: seconds from letting go until it lands
 ---------------------------------------------------------------------------
-local TEXT = "\n\nLMB: swing. Right with D, left with A, overhead with S, or each in turn.\nHold LMB: wind up. Overhead, or with D from the right, with A from the left, with S an uppercut that sends them up in the air."
+local TEXT = "\n\nLMB: swing. It goes the way you look: turn left or right for a swing to that side, look down for one from above, up for one from below.\nHold LMB: wind up, the same way. Looking up it is an uppercut that sends them up in the air."
 
 function hg.HeavyMelee(SWEP, o)
 	-- What this weapon file itself is built on. Never self.BaseClass here: for a weapon built on
@@ -143,16 +194,12 @@ function hg.HeavyMelee(SWEP, o)
 	local function Under() return baseclass.Get(under) end
 
 	SWEP.HeavyGeo = o.geo
+	SWEP.hgLookSwing = true
 	SWEP.MeleeCharge = {
 		delay = 0.15, wind = o.wind, min = 0.45, hold = 0, slow = 1.1, hit = o.hit / (SWEP.AnimTime1 * 1.1),
 		dmg = o.dmg or 2, pen = o.pen or 1.8, stam = o.stam or 2,
 	}
 	SWEP.Instructions = string.gsub(string.gsub(SWEP.Instructions or "", "\n*LMB to attack%.", ""), "\n*RMB to block%.", "") .. TEXT .. "\nRMB: block."
-
-	function SWEP:SetupDataTables()
-		Under().SetupDataTables(self)
-		self:NetworkVar("Int", 11, "SwingDir")
-	end
 
 	function SWEP:ThinkAdd() V.Choose(self) end
 

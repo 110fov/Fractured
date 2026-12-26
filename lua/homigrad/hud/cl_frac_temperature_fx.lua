@@ -269,7 +269,6 @@ end
 -- main
 ---------------------------------------------------------------------------
 local lastT = RealTime()
-local shiverAt, shiverUntil = 0, 0
 
 hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 	local now = RealTime()
@@ -319,13 +318,10 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 		})
 	end
 
-	-- shivering: the picture jolts in bursts when it's bad
-	if coldK > 0.35 and alive then
-		if now >= shiverAt then
-			shiverAt = now + math.Rand(1.5, 4) * (1.4 - coldK)
-			shiverUntil = now + math.Rand(0.4, 0.9)
-		end
-		local amt = (now < shiverUntil and 1 or 0.15) * (coldK - 0.3) * U(4)
+	-- shivering: the picture shakes with the body, only in the worst of a shudder (organism/sh_shiver.lua)
+	local shudder = lply.hgShiver and lply.hgShiver.k or 0
+	if coldK > 0.5 and alive and shudder > 0.5 then
+		local amt = (shudder - 0.5) * 2 * (coldK - 0.3) * U(2)
 		if amt > 0.2 then
 			render.UpdateScreenEffectTexture()
 			local dx, dy = math.sin(now * 61) * amt, math.cos(now * 53) * amt * 0.6

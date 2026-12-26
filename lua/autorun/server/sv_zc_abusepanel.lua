@@ -1,6 +1,7 @@
 -- ============================================================================
 -- F6 admin abuse panel, server side. Every request is checked again here:
--- only superadmins (or groups that inherit from superadmin) can use it.
+-- superadmins can do everything, admins and operators what their rank is given in
+-- autorun/sh_zc_abuse_ranks.lua.
 -- ============================================================================
 
 util.AddNetworkString("zc_abuse_action")
@@ -48,20 +49,9 @@ hook.Add("Initialize", "FracAnnounce_WrapCsay", WrapCsay)
 hook.Add("InitPostEntity", "FracAnnounce_WrapCsay", WrapCsay)
 timer.Simple(5, WrapCsay)
 
-local EXTRA_GROUPS = {owner = true, founder = true, developer = true, superadmin = true}
-
-local function HasAccess(ply)
-	if not IsValid(ply) then return false end
-	if ply:IsSuperAdmin() then return true end
-
-	local group = ply:GetUserGroup()
-	if EXTRA_GROUPS[group] then return true end
-	if CAMI and CAMI.UsergroupInherits then
-		local ok, inherits = pcall(CAMI.UsergroupInherits, group, "superadmin")
-		if ok and inherits then return true end
-	end
-	return false
-end
+if not hg.F6Level then include("autorun/sh_zc_abuse_ranks.lua") end
+-- the ones who can do everything; they are told what the others do
+local function HasAccess(ply) return hg.F6Level(ply) >= 3 end
 
 local function Log(ply, text, group, action, target)
 	local msg = string.format("[abuse] %s (%s) %s", ply:Nick(), ply:SteamID(), text)
@@ -546,8 +536,8 @@ local TARGET = {
 	-- arg = reason (from the kick dialog)
 	kick = function(ply, t, arg)
 		if t == ply then return end
-		if t ~= ply and HasAccess(t) and not t:IsBot() then
-			ply:ChatPrint("[abuse] " .. t:Nick() .. " is an admin with panel access - use the console / ulx for them")
+		if not t:IsBot() and hg.F6Level(t) >= hg.F6Level(ply) then
+			ply:ChatPrint("[abuse] " .. t:Nick() .. " has the same rank as you or a higher one - use the console / ulx for them")
 			return
 		end
 		local reason = string.sub(string.Trim(arg or ""), 1, 120)
@@ -563,12 +553,16 @@ local TARGET = {
 	-- arg = "<minutes>|<reason>" from the ban dialog, 0 minutes = permanent
 	ban = function(ply, t, arg)
 		if t == ply or t:IsBot() then return end
-		if HasAccess(t) then
-			ply:ChatPrint("[abuse] " .. t:Nick() .. " is an admin with panel access - use the console / ulx for them")
+		if hg.F6Level(t) >= hg.F6Level(ply) then
+			ply:ChatPrint("[abuse] " .. t:Nick() .. " has the same rank as you or a higher one - use the console / ulx for them")
 			return
 		end
 		local mins, reason = string.match(arg or "", "^(%d+)|(.*)$")
 		mins = math.Clamp(math.floor(tonumber(mins) or 0), 0, 525600)
+		if not HasAccess(ply) and (mins == 0 or mins > hg.F6MaxBan) then
+			ply:ChatPrint("[abuse] the longest ban you can give is " .. math.floor(hg.F6MaxBan / 1440) .. " days")
+			return
+		end
 		reason = string.sub(string.Trim(reason or ""), 1, 120)
 		if reason == "" then reason = "Banned by an admin" end
 		local name, sid = t:Nick(), t:SteamID()
@@ -873,12 +867,21 @@ hook.Add("HG_PlayerCanHearPlayersVoice", "zc_abuse_mute", function(listener, tal
 end)
 
 net.Receive("zc_abuse_action", function(len, ply)
-	if not HasAccess(ply) then return end
+	if hg.F6Level(ply) < 1 then return end
 
 	local group = net.ReadString()
 	local action = net.ReadString()
 	local target = net.ReadEntity()
 	local arg = net.ReadString()
+
+	if not hg.F6Can(ply, group, action) then
+		ply:ChatPrint("[abuse] your rank can't do that")
+		return
+	end
+	if group == "target" and IsValid(target) and target:IsPlayer() and not hg.F6CanTouch(ply, target, action) then
+		ply:ChatPrint("[abuse] " .. target:Nick() .. " has the same rank as you or a higher one")
+		return
+	end
 
 	local result
 	if group == "self" and SELF[action] then
@@ -915,7 +918,7 @@ end)
 
 -- the panel asks for the list of round types for its "next round" picker
 net.Receive("zc_abuse_modes", function(len, ply)
-	if not HasAccess(ply) or not zb or not zb.modes then return end
+	if not hg.F6Can(ply, "round", "nextround") or not zb or not zb.modes then return end
 
 	local seen, list = {}, {}
 	local function add(name)

@@ -115,6 +115,13 @@ module[2] = function(owner, org, timeValue)
 	end
 end
 
+-- something to eat or drink gives breath back (a full one is 180), never more than there is room for
+function hg.organism.FeedStamina(org, amount)
+	local st = org and org.stamina
+	if not istable(st) or not st[1] then return end
+	st[1] = max(st[1], min(st[1] + amount, st.max or st.range))
+end
+
 function hg.organism.AddNaturalAdrenaline(org, fAmount)
 	if org.adrenalineStorage == 0 then return end
 	if fAmount < 0 then return end

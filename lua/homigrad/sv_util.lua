@@ -1154,6 +1154,14 @@ end
 hook.Add("InitPostEntity", "ffuckk", function()
 	local perf = physenv.GetPerformanceSettings()
 	perf.MaxVelocity = 100000 -- default 2000
+	-- fractured: how much one step of the physics may cost. Several bodies in a heap touch each other
+	-- in hundreds of places, and the game worked all of it out however long it took: this is the
+	-- limit of the engine it is built on
+	perf.MaxCollisionsPerObjectPerTimestep = math.min(perf.MaxCollisionsPerObjectPerTimestep or 6, 6)
+	perf.MaxCollisionChecksPerTimestep = math.min(perf.MaxCollisionChecksPerTimestep or 5000, 5000)
+	-- (looking ahead for a whole second made pairs of things that never met)
+	perf.LookAheadTimeObjectsVsObject = math.min(perf.LookAheadTimeObjectsVsObject or 0.25, 0.25)
+	perf.LookAheadTimeObjectsVsWorld = math.min(perf.LookAheadTimeObjectsVsWorld or 0.5, 0.5)
 	physenv.SetPerformanceSettings(perf)
 end)
 
@@ -1263,6 +1271,27 @@ TrackedEntsNpc["weapon_crowbar"] = {"weapon_bat"}
 TrackedEntsNpc["weapon_stunstick"] = {"weapon_hg_stunstick"}
 TrackedEntsNpc["weapon_shotgun"] = {"weapon_spas12"}
 TrackedEntsNpc["npc_grenade_frag"] = {"ent_hg_grenade_hl2grenade"}
+
+-- fractured: what the things on a map are replaced with is loaded with the map. The first of
+-- each kind was read from the disk in the middle of a round: up to 126 ms of standing still
+hook.Add("InitPostEntity", "hg_replace_load", function()
+	local done = {}
+	local function Load(class)
+		if done[class] or class == "*ammo*" then return end
+		done[class] = true
+		local wep, ent = weapons.GetStored(class), scripted_ents.GetStored(class)
+		local t = wep or ent and ent.t
+		if not t then return end
+		for _, mdl in ipairs({ t.WorldModel or false, t.WorldModelReal or false, t.WorldModelExchange or false, t.Model or false }) do
+			if isstring(mdl) and string.EndsWith(string.lower(mdl), ".mdl") and file.Exists(mdl, "GAME") then util.PrecacheModel(mdl) end
+		end
+	end
+	for _, list in ipairs({ TrackedEnts, TrackedEntsHalfLife, TrackedEntsNpc }) do
+		for _, into in pairs(list) do for _, class in ipairs(into) do Load(class) end end
+	end
+	for _, class in pairs(TrackedModels) do Load(class) end
+	for _, a in pairs(hg.ammotypeshuy or {}) do if istable(a) and a.name then Load("ent_ammo_" .. a.name) end end
+end)
 
 local fuckingwait = 0
 hook.Add("PreCleanupMap","ReplaceEntCD",function()

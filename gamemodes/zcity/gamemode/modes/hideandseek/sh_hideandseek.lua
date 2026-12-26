@@ -4,7 +4,7 @@ local MODE = MODE
 	Hiders (team 1, blue plaid or striped clothes) start together with nothing
 	but their hands and have hg_hns_hidetime seconds (60) to hide; the loot pool is
 	heals, hammers, nails and duct tape. Then the seekers (team 0, red formal
-	clothes, endless stamina, a quarter of the players, at least 1) spawn with the melee weapon they
+	clothes, endless stamina, harder to bring down, a quarter of the players, at least 1) spawn with the melee weapon they
 	picked in the waiting screen, a random armour mask and some medicine. One
 	of them is the lead seeker: sledgehammer in hand, the picked weapon (hammer, drill,
 	tri-dagger, machete, katana or crowbar) in the inventory, RGD-5 + smoke grenade, plate vest, police helmet and a
@@ -20,7 +20,7 @@ MODE.GuiltDisabled = true
 MODE.ForBigMaps = false
 MODE.Chance = 0.04
 MODE.ROUND_TIME = 600
-MODE.start_time = 9.5 -- intro length before the round starts
+MODE.start_time = 5 -- the hiders' intro; the seekers' own runs on in their waiting screen
 
 MODE.HNS_MELEE = {
 	{ class = "weapon_buck200knife", name = "Buck 120" },
@@ -41,13 +41,24 @@ MODE.HNS_LEAD_MELEE = {
 	{ class = "weapon_hg_crowbar", name = "Crowbar" },
 }
 
--- the lead seeker is tougher and hits harder than the others
+-- seekers take more to bring down than anybody else (their stamina is endless anyway)
+MODE.HNS_SEEKER = {
+	taken = 0.6,   -- how much of a hit gets through to them
+	pain = 0.6,    -- how much they feel of new pain, shock and dizziness
+	blood = 0.6,   -- how fast they bleed out
+	out = 0.5,     -- how long they stay knocked out
+}
+-- the lead seeker is tougher still, and hits harder than the others
 MODE.HNS_LEAD = {
 	speed = 1.05,  -- how fast they move
-	taken = 0.7,   -- how much of a hit gets through to them
 	dealt = 1.25,  -- melee and kicks
-	pain = 0.55,   -- how much of new pain they feel
+	taken = 0.45,
+	pain = 0.4,
+	blood = 0.45,
+	out = 0.4,
 }
+-- how much of their own damage hiders do to a seeker, whatever they use
+MODE.HNS_HIDER_DEALT = 0.65
 hook.Add("HG_MovementCalc_2", "HNS_LeadSpeed", function(mul, ply)
 	if ply:GetNWBool("hns_lead", false) and MODE.HNSActive() then mul[1] = mul[1] * MODE.HNS_LEAD.speed end
 end)

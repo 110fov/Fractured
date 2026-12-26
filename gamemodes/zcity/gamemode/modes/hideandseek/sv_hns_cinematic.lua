@@ -1,6 +1,6 @@
 local MODE = MODE
 
-util.AddNetworkString("hns_cine") -- s->c: kind, start, length, walk end, yaw, leader, focus point, rows, grouped
+util.AddNetworkString("hns_cine") -- s->c: start, length, yaw, leader, focus point, rows, camera yaw, lead seeker
 
 local HULL_MIN, HULL_MAX = Vector(-16, -16, 0), Vector(16, 16, 72)
 local ROW, SIDE = 62, 56 -- between the rows / between shoulders
@@ -93,6 +93,8 @@ end
 function MODE.HNSPlace(ply, kind)
 	local points = EditorPoints(kind, ply.hnsLead)
 	if #points == 0 and ply.hnsLead then points = EditorPoints(kind) end
+	local placed = #points > 0
+	if not placed and kind == MODE.HNS_CINE_HIDER and MODE.HNSStart then points = { MODE.HNSStart } end
 	if #points == 0 then
 		if ply.GetRandomSpawn then ply:GetRandomSpawn() end
 		return
@@ -113,7 +115,9 @@ function MODE.HNSPlace(ply, kind)
 		end
 	end
 
-	-- every point is full or too tight: on the point itself all the same
+	-- every point is full or too tight: on the point itself all the same (or anywhere,
+	-- when nobody placed one)
+	if not placed and ply.GetRandomSpawn then ply:GetRandomSpawn() return end
 	ply:SetPos(points[1].pos + Vector(0, 0, 1))
 end
 
@@ -151,14 +155,22 @@ local function Spots()
 	return list
 end
 
--- players: alive and already spawned; the first one leads. Returns how long it
--- takes (0 = intros are off, everybody simply stays where they are).
-function MODE:StageCine(kind, players)
+-- where the hiders start together on a map without spawns placed for them: the roomiest
+-- of a few of its usual ones (HNSPlace puts them there). Nil when they have their own
+function MODE.HNSFindStart(count)
+	if count < 1 or #EditorPoints(MODE.HNS_CINE_HIDER) > 0 then return end
+	local best = FindPlace(Spots(), count)
+	return best and { pos = best.slots[1], ang = Angle(0, best.yaw, 0) } or nil
+end
+
+-- the seekers' camera intro. players: alive and already spawned; the first one leads.
+-- Returns how long it takes (0 = intros are off, everybody simply stays where they are).
+function MODE:StageCine(players)
 	if not MODE.HNSCineCvar:GetBool() or #players == 0 then return 0 end
-	local K = MODE.HNS_CINE[kind]
+	local K, kind = MODE.HNS_CINE, MODE.HNS_CINE_SEEKER
 	-- the lead seeker (first in the list) has a spot of their own on this map:
 	-- they get their own camera, the others form up without them
-	local solo = kind == MODE.HNS_CINE_SEEKER and FindPlacedSpot(EditorPoints(kind, true), 1) or nil
+	local solo = FindPlacedSpot(EditorPoints(kind, true), 1)
 	local skip = solo and 1 or 0
 	local count = #players - skip
 
@@ -171,37 +183,29 @@ function MODE:StageCine(kind, players)
 	local leader = players[1 + skip]
 
 	-- all seekers watch the lead seeker, wherever they stand themselves
-	local star = kind == MODE.HNS_CINE_SEEKER and (solo or (place and place.slots[1] and place)) or nil
+	local star = solo or (place and place.slots[1] and place) or nil
 
 	for i, ply in ipairs(players) do
 		local slot = place and place.slots[i - skip]
-		local yaw, ahead, rows, focus, lead = 0, 0, 0, nil, leader
+		local yaw, rows, focus, lead = 0, 0, nil, leader
 		if solo and i == 1 then
-			yaw, ahead, rows = solo.yaw, solo.ahead, solo.rows
+			yaw, rows = solo.yaw, solo.rows
 			focus, lead = solo.slots[1], ply
 			ply:SetPos(focus)
 		elseif slot then
-			yaw, ahead, rows = place.yaw, place.ahead, place.rows
+			yaw, rows = place.yaw, place.rows
 			ply:SetPos(slot)
 			focus = place.slots[1]
 		else
 			-- no room in the group: this one keeps their own spawn, and their
 			-- camera comes down on them alone
 			local own = FindPlace({ ply:GetPos() }, 1)
-			if own then
-				yaw, ahead = own.yaw, own.ahead
-			else
-				yaw = ply:EyeAngles().y
-			end
+			yaw = own and own.yaw or ply:EyeAngles().y
 			focus, lead = ply:GetPos(), ply
 		end
 		ply:SetLocalVelocity(vector_origin)
 		ply:SetEyeAngles(Angle(0, yaw, 0))
 
-		local walk = 0
-		if kind == MODE.HNS_CINE_HIDER then
-			walk = now + math.min(K.len, ahead / math.max(ply:GetRunSpeed(), 100))
-		end
 		local camYaw = yaw
 		if star then
 			camYaw, lead, focus = star.yaw, players[1], star.slots[1]
@@ -210,25 +214,22 @@ function MODE:StageCine(kind, players)
 		ply.hnsCineUntil = now + K.len
 		ply.hnsCineFocus = focus
 		ply:SetNWFloat("hns_cine_yaw", yaw)
-		ply:SetNWFloat("hns_cine_walk", walk)
 		ply:SetNWFloat("hns_cine_until", now + K.len)
 
 		if not ply:IsBot() then
 			net.Start("hns_cine")
-				net.WriteUInt(kind, 1)
 				net.WriteFloat(now)
 				net.WriteFloat(K.len)
-				net.WriteFloat(walk)
 				net.WriteFloat(yaw)
 				net.WriteEntity(lead)
 				net.WriteVector(focus)
 				net.WriteUInt(rows, 4)
 				net.WriteFloat(camYaw)
-				net.WriteUInt(kind == MODE.HNS_CINE_HIDER and 0 or (i == 1 and 2 or 1), 2) -- hider, seeker, lead seeker
+				net.WriteBool(i == 1)
 			net.Send(ply)
 		end
 	end
-	print(string.format("[hideandseek] camera intro: %s, %d player(s), %d in formation", kind == MODE.HNS_CINE_SEEKER and "seekers" or "hiders", #players, place and #place.slots or 0))
+	print(string.format("[hideandseek] seekers' camera intro: %d player(s), %d in formation", #players, place and #place.slots or 0))
 	return K.len
 end
 
@@ -246,9 +247,9 @@ function MODE:StopCine()
 	end
 end
 
--- hns_cine_test [seeker|hider]: play it now for everyone alive, you in front
+-- hns_cine_test: play the seekers' now for everyone alive, you in front
 -- (moves people into the formation; works in any mode, with bots too)
-concommand.Add("hns_cine_test", function(ply, _, args)
+concommand.Add("hns_cine_test", function(ply)
 	if IsValid(ply) and not ply:IsAdmin() then return end
 	local list = {}
 	if IsValid(ply) and ply:Alive() then list[1] = ply end
@@ -256,7 +257,7 @@ concommand.Add("hns_cine_test", function(ply, _, args)
 		if p ~= ply and p:Alive() then list[#list + 1] = p end
 	end
 	if #list == 0 then print("[hideandseek] nobody is alive") return end
-	if MODE:StageCine(args[1] == "hider" and MODE.HNS_CINE_HIDER or MODE.HNS_CINE_SEEKER, list) == 0 then
+	if MODE:StageCine(list) == 0 then
 		print("[hideandseek] camera intros are off (hg_hns_cinematics 0)")
 	end
 end)

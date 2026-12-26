@@ -385,9 +385,9 @@ function M.Struck(wep, soft, thrown)
 end
 
 -- 0..2 through the attack
+-- (not even in time: drawn back, a moment of rest, then faster and faster, cl_melee_body.lua)
 local function Phase(act)
-	if act.t < act.hit then return act.t / act.hit end
-	return 1 + (act.t - act.hit) / (act.len - act.hit)
+	return hg.MeleeBody.Warp(act.t < act.hit and act.t / act.hit or 1 + (act.t - act.hit) / (act.len - act.hit), act.full)
 end
 
 local function Advance(act, dt)
@@ -549,6 +549,10 @@ local function Target(wep, ply, st, dt)
 		st.calm = now
 		local ph = Phase(act)
 		local pose = Along(act.keys, ph, sum)
+		local MB = hg.MeleeBody
+		if act.kind == "swing" then MB.Whip(Along, act.keys, ph, pose, 4, 5, 6) end
+		local kind = act.kind == "bash" and MB.STAB or not act.full and act.dir == M.LOW and MB.LOWLEFT or act.dir
+		st.bodyTo = { kind, act.full and ph < 1 and 0.5 + 0.5 * ph or ph, act.full and 1.05 or 0.74 }
 		local w = 1
 		if not act.full then w = Smooth(ph / 0.3) end
 		w = w * (1 - Smooth((ph - 1.5) / 0.5))
@@ -576,6 +580,7 @@ local function Target(wep, ply, st, dt)
 		pose[2] = pose[2] + math.sin(now * 37) * sh * 4
 		-- most of the way at once, the last of it slowly
 		local w = Smooth(math.min(x * 1.35, 1)) * 0.9 + 0.1 * k
+		st.bodyTo = { dir, 0.5 * w, 0.9 + 0.3 * k }
 		return Mix(held, pose, w, out), "wind" .. dir, 0.3
 	end
 
@@ -639,7 +644,10 @@ local function Show(wep, ply)
 	if st.shown and st.frame == frame then return st.shown, st end
 	local dt = math.Clamp(now - st.at, 0, 0.1)
 	st.at, st.frame = now, frame
+	st.bodyTo = nil
 	local pose, token, over = Target(wep, ply, st, dt)
+	local bt = st.bodyTo
+	hg.MeleeBody.Follow(st, bt and bt[1], bt and bt[2], bt and bt[3], dt)
 	if token ~= st.token then
 		if st.shown and st.token ~= nil then
 			st.off, st.offAt, st.offLen = {}, now, over
@@ -677,7 +685,11 @@ function M.Body(wep)
 	local st = wep.mcSt
 	local s = st and st.shown
 	if not s or CurTime() - st.at > 0.2 then return end
-	return s[10], s[9], s[11], s[RL], s[ST], 0
+	-- (how it is held, and the blow over that)
+	local q = 1 - (st.bw or 0)
+	if not st.body then return s[10], s[9], s[11], s[RL], s[ST], 0 end
+	local l, t, d, r, f, n, x = hg.MeleeBody.Give(st.body, 1)
+	return l + s[10] * q, t + s[9] * q, d + s[11] * q, r + s[RL] * q, f + s[ST] * q, n, x
 end
 
 ---------------------------------------------------------------------------

@@ -659,7 +659,7 @@ function hg.MainTPIKFunction(ent, ply, wpn)
         end
 
         -- bending down to something, or giving at the knees (cl_item_hands.lua)
-        if hg.BodyDip then hg.BodyDip(ply, ent, wpn) end
+        if hg.BodyDip and ent == ply then hg.BonePass(ply, hg.BodyDip, ply, ent, wpn) end
 
         //print("sethandpos: ", SysTime() - systime)
         
@@ -796,14 +796,17 @@ function hg.MainTPIKFunction(ent, ply, wpn)
     end
 
     if ent ~= ply and ent.organism and ent.organism.stamina and ent.organism.stamina[1] then
-        local stammul = math_Clamp(1 - ent.organism.stamina[1] / 90, 0, 1)
+        -- (hanging on with the last of their strength: a tremor in the hand, not a new place on every frame)
+        local stammul = math_Clamp(1 - ent.organism.stamina[1] / 60, 0, 1)
+        local now = CurTime()
+        local jit = Vector(math.sin(now * 41), math.sin(now * 47 + 1), math.sin(now * 53 + 2)) * (0.1 * stammul * stammul)
 
         local holdingrh = ent:GetManipulateBoneAngles(ent:LookupBone("ValveBiped.Bip01_R_Finger11"))[2] < 0
         if holdingrh then
             local rh = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             local rhmat = ent:GetBoneMatrix(rh)
 
-            rhmat:SetTranslation(rhmat:GetTranslation() + VectorRand(-0.2, 0.2) * stammul)
+            rhmat:SetTranslation(rhmat:GetTranslation() + jit)
 
             hg.bone_apply_matrix(ent, rh, rhmat)
         end
@@ -813,7 +816,7 @@ function hg.MainTPIKFunction(ent, ply, wpn)
             local lh = ent:LookupBone("ValveBiped.Bip01_L_Hand")
             local lhmat = ent:GetBoneMatrix(lh)
 
-            lhmat:SetTranslation(lhmat:GetTranslation() + VectorRand(-0.2, 0.2) * stammul)
+            lhmat:SetTranslation(lhmat:GetTranslation() + jit)
 
             hg.bone_apply_matrix(ent, lh, lhmat)
         end
@@ -1160,7 +1163,7 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = segments[3] or {Pos = hand, Len = limblength}
                 segments[3].Pos = LerpVector(ply.leftClicking, segments[3].Pos + (-vector_up * 0.8 + eyeang:Forward() * 0.4 + ent:GetVelocity() / 400) * 0.5, hand)
             else
-                segments[3] = {Pos = Lerp(1 - lerp_rh, ply.last_rh and ply.last_rh:GetTranslation() or segments[3].Pos, ply_r_hand_matrix_old and ply_r_hand_matrix_old:GetTranslation() or hand), Len = 12}
+                segments[3] = {Pos = Lerp(1 - lerp_rh, ply.last_rh and ply.last_rh:GetTranslation() or segments[3] and segments[3].Pos or hand, ply_r_hand_matrix_old and ply_r_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
             if cvDeveloper:GetBool() and lply:IsSuperAdmin() then
@@ -1304,7 +1307,7 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = segments[3] or {Pos = hand, Len = limblength}
                 segments[3].Pos = LerpVector(!(ishgweapon(self) and self:IsPistolHoldType()) and 0.05 or 0.01, segments[3].Pos + (-vector_up * 0.6 + eyeang:Forward() * 0.4 + ((ishgweapon(self) and !self:IsPistolHoldType()) and eyeang:Right() * 0.7 or vector_origin) + ent:GetVelocity() / 400) * 0.5, hand)
             else
-                segments[3] = {Pos = Lerp(1 - lerp_lh, ply.last_lh and ply.last_lh:GetTranslation() or segments[3].Pos, ply_l_hand_matrix_old and ply_l_hand_matrix_old:GetTranslation() or hand), Len = 12}
+                segments[3] = {Pos = Lerp(1 - lerp_lh, ply.last_lh and ply.last_lh:GetTranslation() or segments[3] and segments[3].Pos or hand, ply_l_hand_matrix_old and ply_l_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
             if cvDeveloper:GetBool() and lply:IsSuperAdmin() then

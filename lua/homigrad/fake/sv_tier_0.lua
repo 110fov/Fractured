@@ -10,10 +10,25 @@ function PLAYER:CreateRagdoll()
 end
 
 local hook_Run = hook.Run
+-- fractured: the invisible targets for NPCs are NPCs themselves, and every knockdown made a new one.
+-- Without an NPC on the map nobody needs them: they come with the first one (hg.NPCsAbout)
+hook.Add("PreCleanupMap", "bull_add", function() hg.NPCsAbout = nil end)
 hook.Add("OnEntityCreated", "bull_add", function(npc)
 	timer.Simple(0, function()
 		if IsValid(npc) then
-			if npc:IsNPC() or string.Explode( "_" , npc:GetClass() ) == "terminator" then
+			local class = npc:GetClass()
+			if class == "npc_bullseye" then return end
+			if npc:IsNPC() or string.StartsWith(class, "npc_") or string.StartsWith(class, "terminator_") then
+				if not hg.NPCsAbout then
+					hg.NPCsAbout = true
+					for _, ply in player.Iterator() do
+						if ply:Alive() then
+							local rag = ply.FakeRagdoll
+							if IsValid(rag) then hg.RagdollBull(ply, rag) elseif hg.GiveBull then hg.GiveBull(ply) end
+						end
+					end
+				end
+				if not npc.AddEntityRelationship or not npc.Disposition then return end
 				for i, ent in pairs(ents.FindByClass("npc_bullseye")) do
 					if IsValid(ent) and IsValid(ent.ply) then npc:AddEntityRelationship(ent, npc:Disposition(ent.ply)) end
 				end
@@ -90,6 +105,41 @@ local fixbones = {
 	["ValveBiped.Bip01_L_Calf"] = true,
 	//["ValveBiped.Bip01_L_Hand"] = true,
 }
+
+-- what NPCs shoot at while somebody is down
+function hg.RagdollBull(ply, ragdoll)
+	if IsValid(ragdoll.bull) then return end
+	ragdoll.bull = ents.Create("npc_bullseye")
+	local bull = ragdoll.bull
+	bull.ply = ply
+	bull.rag = ragdoll
+	-- Resolve the head physics object by bone name. Hardcoded index 10 breaks
+	-- on custom models with fewer/different physics objects, and returning here
+	-- after the ragdoll was spawned left hg.Fake hiding the player with no body.
+	local headBone = ragdoll:LookupBone("ValveBiped.Bip01_Head1")
+	local headPhysNum = headBone and ragdoll:TranslateBoneToPhysBone(headBone) or -1
+	local bodyphy = (headPhysNum and headPhysNum >= 0) and ragdoll:GetPhysicsObjectNum(headPhysNum) or nil
+	if not IsValid(bodyphy) then bodyphy = ragdoll:GetPhysicsObject() end
+	if IsValid(bodyphy) then
+		bull:SetPos(bodyphy:GetPos()+bodyphy:GetAngles():Right()*7)
+	else
+		bull:SetPos(ragdoll:GetPos())
+	end
+	bull:SetAngles( ragdoll:GetAngles() )
+	bull:SetMoveType(MOVETYPE_OBSERVER)
+	bull:SetKeyValue( "targetname", "Bullseye" )
+	bull:SetKeyValue( "health","9999" )
+	bull:SetKeyValue( "spawnflags","256" )
+	bull:Spawn()
+	bull:Activate()
+	bull:SetNotSolid(true)
+
+	for _, class in ipairs({ "npc_*", "terminator_*" }) do
+		for _, ent in ipairs(ents.FindByClass(class)) do
+			if IsValid(ent) and ent.AddEntityRelationship then ent:AddEntityRelationship(bull, ent:Disposition(ply)) end
+		end
+	end
+end
 
 function hg.Ragdoll_Create(ply)
 	local Data = duplicator.CopyEntTable( ply )
@@ -169,56 +219,7 @@ function hg.Ragdoll_Create(ply)
 	hg.queue_ragdolls[ragdoll] = {}
 
 	if IsValid(ply.bull) then ply.bull:Remove() ply.bull = nil end
-	ragdoll.bull = ents.Create("npc_bullseye")
-	local bull = ragdoll.bull
-	bull.ply = ply
-	bull.rag = ragdoll
-	local eyeatt = ragdoll:GetAttachment(ragdoll:LookupAttachment("eyes"))
-	-- Resolve the head physics object by bone name. Hardcoded index 10 breaks
-	-- on custom models with fewer/different physics objects, and returning here
-	-- after the ragdoll was spawned left hg.Fake hiding the player with no body.
-	local headBone = ragdoll:LookupBone("ValveBiped.Bip01_Head1")
-	local headPhysNum = headBone and ragdoll:TranslateBoneToPhysBone(headBone) or -1
-	local bodyphy = (headPhysNum and headPhysNum >= 0) and ragdoll:GetPhysicsObjectNum(headPhysNum) or nil
-	if not IsValid(bodyphy) then bodyphy = ragdoll:GetPhysicsObject() end
-	if IsValid(bodyphy) then
-		bull:SetPos(bodyphy:GetPos()+bodyphy:GetAngles():Right()*7)
-	else
-		bull:SetPos(ragdoll:GetPos())
-	end
-	--bull:SetPos( eyeatt.Pos + eyeatt.Ang:Up() * 3.5 )
-	bull:SetAngles( ragdoll:GetAngles() )
-	bull:SetMoveType(MOVETYPE_OBSERVER)
-	--bull:SetCollisionGroup(COLLISION_GROUP_BREAKABLE_GLASS)
-	bull:SetKeyValue( "targetname", "Bullseye" )
-	--bull:SetParent(ragdoll, ragdoll:LookupAttachment("eyes"))
-	bull:SetKeyValue( "health","9999" )
-	bull:SetKeyValue( "spawnflags","256" )
-	bull:Spawn()
-	bull:Activate()
-	bull:SetNotSolid(true)
-	
-	--bull:SetCollisionBoundsWS(-Vector(5,5,5),Vector(5,5,5))
-	--bull:SetSurroundingBounds(-Vector(50,50,50),Vector(50,50,50))
-	--[[local enta = ents.Create("prop_dynamic")
-	enta:SetPos(bull:GetPos())
-	enta:SetAngles(bull:GetAngles())
-	enta:SetModel("models/props_junk/metal_paintcan001a.mdl")
-	enta:SetParent(bull)
-	enta:Spawn()
-	enta:SetNotSolid(true)
-	bull:CallOnRemove("asdsad",function() enta:Remove() end)--]]
-	
-	for i, ent in ipairs(ents.FindByClass("npc_*")) do
-		if not IsValid(ent) or not ent.AddEntityRelationship then continue end
-		ent:AddEntityRelationship(bull, ent:Disposition(ply))
-	end
-
-
-	for i, ent in ipairs(ents.FindByClass("terminator_*")) do
-		if not IsValid(ent) or not ent.AddEntityRelationship then continue end
-		ent:AddEntityRelationship(bull, ent:Disposition(ply))
-	end
+	if hg.NPCsAbout then hg.RagdollBull(ply, ragdoll) end
 
 	ragdoll:CallOnRemove("removeBull", function()
 		hg.queue_ragdolls[ragdoll] = nil
@@ -232,12 +233,12 @@ function hg.Ragdoll_Create(ply)
 		-- other, so a tumbling body landed with a tiny delta and took no fall
 		-- damage. Time it from the last contact with anything else, with the
 		-- same 1 second cap the engine uses (damage scales with it).
-		if data.HitEntity ~= ragdoll then
-			local now = CurTime()
-			local last = ragdoll.hgLastExtCollide
-			ragdoll.hgLastExtCollide = now
-			data.DeltaTime = last and math.min(now - last, 1) or 1
-		end
+		-- (their own limbs on each other are most of it, many times a tick, and nobody wants to know)
+		if data.HitEntity == ragdoll then return end
+		local now = CurTime()
+		local last = ragdoll.hgLastExtCollide
+		ragdoll.hgLastExtCollide = now
+		data.DeltaTime = last and math.min(now - last, 1) or 1
 		hook_Run("Ragdoll Collide", ragdoll, data)
 	end)
 	local velocity = ply:GetVelocity()

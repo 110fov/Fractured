@@ -43,7 +43,14 @@ SWEP.FoodModels = {
 	"models/jordfood/prongleclosedfilledgreen.mdl",
 }
 
+-- the new ones, with bites in them (homigrad/sh_meal.lua)
+if hg.Eating and hg.Eating.Add then hg.Eating.Add(SWEP.FoodModels, { "burger", "sandwich", "tin", "water", "coffee", "burger", "sandwich" }) end
+SWEP.Feeds = 30 -- all of it together
+SWEP.Breath = 100 -- stamina, all of it together (hg.organism.FeedStamina)
+
 SWEP.DoNotDropModels = {
+	["models/fractured/food_burger.mdl"] = true,
+	["models/fractured/food_sandwich.mdl"] = true,
 	["models/foodnhouseholditems/bagette.mdl"] = true,
 }
 
@@ -52,6 +59,8 @@ SWEP.WaterModel = {
 	["models/foodnhouseholditems/cola.mdl"] = true,
 	["models/foodnhouseholditems/milk.mdl"] = true,
 	["models/jorddrink/the_bottle_of_water.mdl"] = true,
+	["models/fractured/food_water.mdl"] = true,
+	["models/fractured/food_coffee.mdl"] = true,
 }
 
 SWEP.FallSnd = "snd_jack_hmcd_foodbounce.wav"
@@ -62,18 +71,38 @@ SWEP.CDEating = 0
 function SWEP:SetupDataTables()
 	self:NetworkVar( "String", "CurModel" ) 
 	self:NetworkVar( "Float", 0, "Holding" )
+	self:NetworkVar( "Int", 0, "Bites" )
+end
+
+-- eaten with the whole body; what cannot do that goes on to Heal
+function SWEP:PrimaryAttack()
+	if SERVER and hg.Eating and hg.Eating.Begin and hg.Eating.Begin(self) then return end
+	return weapons.GetStored("weapon_bandage_sh").PrimaryAttack(self)
+end
+
+function SWEP:FoodModel()
+	local mdl = self:GetCurModel()
+	if mdl == "" then return end
+	if IsValid(self.model) and self.model:GetModel() ~= mdl then self.model:Remove() end
+	if not IsValid(self.model) then
+		self.model = ClientsideModel(mdl)
+		if not IsValid(self.model) then return end
+		self.model:SetNoDraw(true)
+	end
+	self.model:SetModelScale(self.ModelScale or 1)
+	return self.model
 end
 
 function SWEP:DrawWorldModel2()
-	self.model = IsValid(self.model) and self.model or ClientsideModel( self:GetCurModel() )
-	self.model:SetNoDraw(true)
-	local WorldModel = self.model
 	local owner = self:GetOwner()
-	if WorldModel:GetModel() ~= self:GetCurModel() then WorldModel:Remove() return end
+	local EA = hg.Eating
+	if EA and EA.Draws and IsValid(owner) and EA.Draws(owner) then return end
+	local WorldModel = self:FoodModel()
 	if not IsValid(WorldModel) then return end
+	local it = EA and EA.Of and EA.Of(self)
+	if it and EA.Show and self.GetBites then EA.Show(WorldModel, it, self:GetBites(), self:GetBites() == 0) end
+	WorldModel:SetRenderOrigin() WorldModel:SetRenderAngles()
 
-	WorldModel:SetModelScale(self.ModelScale or 1)
-	
 	if IsValid(owner) then
 		local ent = hg.GetCurrentCharacter(owner)
 		local offsetVec = self.offsetVec
@@ -82,7 +111,9 @@ function SWEP:DrawWorldModel2()
 		if not boneid then return end
 		local matrix = ent:GetBoneMatrix(boneid)
 		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
+		local newPos, newAng
+		if it and EA.Place then newPos, newAng = EA.Place(self, it, matrix:GetTranslation(), matrix:GetAngles())
+		else newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles()) end
 		WorldModel:SetPos(newPos)
 		WorldModel:SetAngles(newAng)
 		WorldModel:SetupBones()
@@ -104,6 +135,7 @@ function SWEP:InitializeAdd()
 	self.WorldModel = model
 	if SERVER then
 		timer.Simple(0, function() 
+			if not IsValid(self) then return end
 			self:PhysicsInit(SOLID_VPHYSICS)
 
 			if IsValid(self:GetPhysicsObject()) then
@@ -117,6 +149,10 @@ function SWEP:SecondaryAttack()
 end
 
 local hg_healanims = ConVarExists("hg_healanims") and GetConVar("hg_healanims") or CreateConVar("hg_healanims", 1, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
+
+function SWEP:OnRemove()
+	if CLIENT and IsValid(self.model) then self.model:Remove() end
+end
 
 function SWEP:Think()
 	if (not self:GetOwner():KeyDown(IN_ATTACK) or self.CDEating > CurTime()) and hg_healanims:GetBool() then
@@ -170,16 +206,19 @@ if SERVER then
 		end
 
 		org.satiety = org.satiety + 25/5
+		hg.organism.FeedStamina(org, self.Breath / 6)
 		owner:ViewPunch(ang_eat)
 		
 		ent:EmitSound( self.WaterModel[self.WorldModel] and "snd_jack_hmcd_drink"..math.random(3)..".wav" or "snd_jack_hmcd_eat"..math.random(4)..".wav", 60, math.random(95, 105))
 		self.CDEating = CurTime() + 0.5
+		if hg.Eating then hg.Eating.Before(self) end
 		self.Eating = self.Eating + 1
+		local left = hg.Eating and hg.Eating.After(self) or nil
 
 		if self.Eating > 5 then
 			owner:SelectWeapon("weapon_hands_sh")
 			if not self.DoNotDropModels[self:GetCurModel()] then
-				self:SpawnGarbage(self:GetCurModel() or nil)
+				self:SpawnGarbage(self:GetCurModel() or nil, nil, nil, nil, left)
 			end
 			self:Remove()
 		end

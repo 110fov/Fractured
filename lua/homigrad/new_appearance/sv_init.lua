@@ -158,8 +158,7 @@ function ApplyAppearance(Client,tAppearance,bRandom,bResponeIsValid,bUseCahsed)
         return
     end
     if bUseCahsed then
-        tAppearance = APmodule.GetRandomAppearance()
-        tAppearance = Client.CachedAppearance or tAppearance
+        tAppearance = Client.CachedAppearance or APmodule.GetRandomAppearance()
         --Client:ChatPrint(tAppearance.AModel)
         if !APmodule.AppearanceValidater(tAppearance) then tAppearance = APmodule.GetRandomAppearance() end
         net.Start("OnlyGet_Appearance")
@@ -258,6 +257,17 @@ hook.Add("PlayerInitialSpawn", "Appearance_Precache", function(ply)
 end)
 
 APmodule.ApplyAppearance = ApplyAppearance
+
+-- every body somebody can choose is loaded with the map: the first one to wear it held the
+-- whole server up for 30 ms in the middle of the game
+hook.Add("InitPostEntity", "Appearance_LoadBodies", function()
+    for sex = 1, 2 do
+        for _, t in pairs(APmodule.PlayerModels[sex] or {}) do
+            local mdl = istable(t) and t.mdl or t
+            if isstring(mdl) and file.Exists(mdl, "GAME") then util.PrecacheModel(mdl) end
+        end
+    end
+end)
 
 -- Ragdoll apply
 function ApplyAppearanceRagdoll(ent, ply)

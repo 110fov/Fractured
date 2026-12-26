@@ -1,5 +1,6 @@
 -- ============================================================================
--- F6 admin abuse panel (superadmin and up).
+-- F6 admin abuse panel. Superadmins see all of it, admins and operators only what
+-- their rank may do (autorun/sh_zc_abuse_ranks.lua).
 -- The controls are a Derma port of the SkeetUI WinForms kit (addons/skeet):
 -- skeetForm (layered dark frame + 3 colour gradient line), skeetGroupBox,
 -- skeetButton, skeetCheckbox and skeetSlider, with the same colours.
@@ -375,17 +376,8 @@ vgui.Register("SkeetCombo", COMBO, "DComboBox")
 -- the panel
 -- ============================================================================
 
-local function HasAccess(ply)
-	if not IsValid(ply) then return false end
-	if ply:IsSuperAdmin() then return true end
-	local group = ply:GetUserGroup()
-	if group == "owner" or group == "founder" or group == "developer" then return true end
-	if CAMI and CAMI.UsergroupInherits then
-		local ok, inherits = pcall(CAMI.UsergroupInherits, group, "superadmin")
-		if ok and inherits then return true end
-	end
-	return false
-end
+local function HasAccess(ply) return hg.F6Level(ply) >= 1 end
+local function ICan(group, action) return hg.F6Can(LocalPlayer(), group, action) end
 
 local function Send(group, action, target, arg)
 	net.Start("zc_abuse_action")
@@ -396,7 +388,7 @@ local function Send(group, action, target, arg)
 	net.SendToServer()
 
 	-- refresh the "now / next" line once the server has handled a round change
-	if group == "round" then
+	if group == "round" and ICan("round", "nextround") then
 		timer.Simple(0.3, function()
 			net.Start("zc_abuse_modes")
 			net.SendToServer()
@@ -446,6 +438,8 @@ end
 -- search are both built from this list.
 --   kind: nil = button, "check", "slider", "custom"
 --   need: only works with a player selected
+--   act:  what it asks the server for, {group, action}; who may not do that does not see it
+--         (SelfDo, T, L, R and Slider say so themselves)
 --   desc: shown in the line at the bottom while the mouse is over it
 -- ----------------------------------------------------------------------------
 local CATEGORIES = {
@@ -464,15 +458,17 @@ local LIMBS = {{"Left arm", "larm"}, {"Right arm", "rarm"}, {"Left leg", "lleg"}
 
 local function TellMe(text) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, text) end
 
-local function SelfDo(action) return function() Send("self", action) end end
-local function T(action) return function() if IsValid(selected) then Send("target", action, selected) end end end
-local function L(action) return function() if IsValid(selected) then Send("target", action, selected, limb) end end end
-local function R(action) return function() Send("round", action) end end
+local ACTS = {} -- function -> {group, action}
+local function Act(group, action, fn) ACTS[fn] = {group, action} return fn end
+local function SelfDo(action) return Act("self", action, function() Send("self", action) end) end
+local function T(action) return Act("target", action, function() if IsValid(selected) then Send("target", action, selected) end end) end
+local function L(action) return Act("target", action, function() if IsValid(selected) then Send("target", action, selected, limb) end end) end
+local function R(action) return Act("round", action, function() Send("round", action) end) end
 local function MyFlag(name) return function() local p = LocalPlayer() return IsValid(p) and p:GetNWBool(name, false) end end
 local function Flag(name) return function() return IsValid(selected) and selected:GetNWBool(name, false) end end
 
 local function Slider(cat, section, label, group, action, min, max, value, decimals, suffix, desc)
-	return {cat, section, label, nil, desc, kind = "slider", need = group == "target", min = min, max = max, value = value,
+	return {cat, section, label, nil, desc, kind = "slider", act = {group, action}, need = group == "target", min = min, max = max, value = value,
 		decimals = decimals, suffix = suffix, release = function(v)
 			if group == "target" then
 				if IsValid(selected) then Send("target", action, selected, v) end
@@ -524,12 +520,12 @@ local ENTRIES = {
 	{"heal", "Everyone", "Respawn dead", R("respawnall"), "Spawns every dead player who is not a spectator.", words = "revive"},
 
 	-- injuries
-	{"hurt", "Limb", "Limb", nil, "The limb the three buttons below work on.", kind = "custom", build = "limbs", tall = 48, words = "arm leg hand foot"},
+	{"hurt", "Limb", "Limb", nil, "The limb the three buttons below work on.", kind = "custom", act = {"target", "breaklimb"}, build = "limbs", tall = 48, words = "arm leg hand foot"},
 	{"hurt", "Limb", "Break limb", L("breaklimb"), "Breaks the chosen limb.", need = true, words = "bone fracture"},
 	{"hurt", "Limb", "Dislocate", L("dislocate"), "Pops the chosen joint out.", need = true},
 	{"hurt", "Limb", "Amputate", L("amputate"), "Takes the chosen limb off.", need = true, words = "cut"},
 	{"hurt", "Limb", "Break all limbs", T("breakall"), "Both arms and both legs.", need = true},
-	{"hurt", "Limb", "Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end, "Both arms and both legs come off.", need = true},
+	{"hurt", "Limb", "Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end, "Both arms and both legs come off.", need = true, act = {"target", "amputate"}},
 	{"hurt", "Limb", "Break spine", T("spine"), "One part of the spine per press, three in total.", need = true},
 	{"hurt", "Head", "Concuss", T("concuss"), "A hard knock to the head: flash, ringing, stumbling.", need = true},
 	{"hurt", "Head", "Lobotomize", T("lobotomize"), "10% brain damage per press.", need = true, words = "brain damage"},
@@ -565,8 +561,8 @@ local ENTRIES = {
 	{"tele", "Everyone", "Bring everyone", R("bringall"), "Puts all living players around you.", words = "tp"},
 
 	-- items
-	{"items", "Give", "Give to", nil, "Who gets the item you press below.", kind = "custom", build = "giveto", tall = 22, words = "weapon"},
-	{"items", "Give", "Find an item", nil, "Type a name or class, then press the item to give it.", kind = "custom", build = "items", tall = 322, words = "weapon give class"},
+	{"items", "Give", "Give to", nil, "Who gets the item you press below.", kind = "custom", act = {"target", "give"}, build = "giveto", tall = 22, words = "weapon"},
+	{"items", "Give", "Find an item", nil, "Type a name or class, then press the item to give it.", kind = "custom", act = {"target", "give"}, build = "items", tall = 322, words = "weapon give class"},
 	{"items", "Ammo and weapons", "Refill their ammo", T("ammo"), "Full magazines and spare ammo.", need = true},
 	{"items", "Ammo and weapons", "Refill my ammo", SelfDo("ammo"), "Full magazines and spare ammo."},
 	{"items", "Ammo and weapons", "Strip weapons", T("strip"), "Leaves them with bare hands.", need = true},
@@ -575,14 +571,14 @@ local ENTRIES = {
 	{"mod", "Selected player", "Mute voice", T("mute"), "Nobody hears their microphone.", need = true, on = Flag("zc_muted")},
 	{"mod", "Selected player", "Gag chat", T("gag"), "Their chat messages reach nobody.", need = true, on = Flag("zc_gagged")},
 	{"mod", "Selected player", "Copy SteamID", function() if IsValid(selected) then SetClipboardText(selected:SteamID()) TellMe("copied " .. selected:SteamID()) end end, "Puts it on your clipboard.", need = true},
-	{"mod", "Selected player", "Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end, "Asks for a reason first.", need = true},
-	{"mod", "Selected player", "Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end, "Asks for a reason and a length first.", need = true},
+	{"mod", "Selected player", "Kick...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Kick(selected) end end, "Asks for a reason first.", need = true, act = {"target", "kick"}},
+	{"mod", "Selected player", "Ban...", function() if IsValid(selected) and ZC_AbuseSub then ZC_AbuseSub.Ban(selected) end end, "Asks for a reason and a length first.", need = true, act = {"target", "ban"}},
 	{"mod", "Everyone", "Unmute all", R("unmuteall"), "Ends every voice mute and chat gag."},
-	{"mod", "Everyone", "Player stats...", function() if ZC_AbuseSub then ZC_AbuseSub.Stats() end end, "XP, level, money, karma and kills of every player.", words = "xp level karma"},
+	{"mod", "Everyone", "Player stats...", function() if ZC_AbuseSub then ZC_AbuseSub.Stats() end end, "XP, level, money, karma and kills of every player.", words = "xp level karma", act = {"menu", "stats"}},
 
 	-- rounds
-	{"round", "Next round", "Next round", nil, "Pick a mode, then set it as next or start it now.", kind = "custom", build = "modes", tall = 44, words = "mode gamemode play now set next"},
-	{"round", "Next round", "Mode queue...", function() if ZC_AbuseSub then ZC_AbuseSub.Queue() end end, "Reorder, add and remove the coming modes.", words = "gamemode"},
+	{"round", "Next round", "Next round", nil, "Pick a mode, then set it as next or start it now.", kind = "custom", act = {"round", "nextround"}, build = "modes", tall = 44, words = "mode gamemode play now set next"},
+	{"round", "Next round", "Mode queue...", function() if ZC_AbuseSub then ZC_AbuseSub.Queue() end end, "Reorder, add and remove the coming modes.", words = "gamemode", act = {"menu", "queue"}},
 	{"round", "Next round", "Reroll queue", R("rerollqueue"), "A new random list of modes.", words = "gamemode"},
 	{"round", "This round", "End round", R("endround"), "Ends the running round now."},
 	{"round", "This round", "Respawn dead", R("respawnall"), "Spawns every dead player who is not a spectator."},
@@ -596,16 +592,21 @@ local ENTRIES = {
 	{"world", "Everyone", "Unfreeze all", R("unfreezeall"), "Lets everyone move again."},
 	{"world", "Everyone", "Strip everyone", R("stripall"), "Everyone except you is left with bare hands."},
 	Slider("world", "Time", "Time scale", "round", "timescale", 0.1, 2, function() return game.GetTimeScale() end, 2, "x", "Slow motion below 1, fast above."),
-	{"world", "Announcement", "Announce", nil, "A banner on everyone's screen.", kind = "custom", build = "announce", tall = 22, words = "message banner"},
+	{"world", "Announcement", "Announce", nil, "A banner on everyone's screen.", kind = "custom", act = {"round", "announce"}, build = "announce", tall = 22, words = "message banner"},
 }
 
 -- the test commands join the list (cl_zc_abuse_sub.lua keeps them)
-local allEntries
+local allEntries, entriesFor
 local function AllEntries()
-	if allEntries then return allEntries end
-	allEntries = {}
-	for i, e in ipairs(ENTRIES) do allEntries[i] = e end
-	for _, group in ipairs(ZC_AbuseSub and ZC_AbuseSub.CommandGroups or {}) do
+	-- (a rank can change while you play)
+	local level = hg.F6Level(LocalPlayer())
+	if allEntries and entriesFor == level then return allEntries end
+	allEntries, entriesFor = {}, level
+	for _, e in ipairs(ENTRIES) do
+		local act = e.act or ACTS[e[4]]
+		if not act or ICan(act[1], act[2]) then allEntries[#allEntries + 1] = e end
+	end
+	for _, group in ipairs(ICan("menu", "test") and ZC_AbuseSub and ZC_AbuseSub.CommandGroups or {}) do
 		for _, cmd in ipairs(group[2]) do
 			allEntries[#allEntries + 1] = {"test", group[1], cmd, function()
 				RunConsoleCommand(cmd)
@@ -841,6 +842,10 @@ local function BuildPage(frame, needle)
 	for w in string.gmatch(needle, "%S+") do words[#words + 1] = w end
 	local searching = #words > 0
 	local counts, sections, order, total = {}, {}, {}, 0
+	-- the page you had open last may be one your rank does not have
+	local there
+	for _, e in ipairs(AllEntries()) do if e[1] == page then there = true break end end
+	if not there and AllEntries()[1] then page = AllEntries()[1][1] end
 	for _, e in ipairs(AllEntries()) do
 		local hit = true
 		for _, w in ipairs(words) do
@@ -869,7 +874,7 @@ local function BuildPage(frame, needle)
 	frame.Found = total
 
 	-- items can be found from the main search as well
-	if searching and #needle >= 3 then
+	if searching and #needle >= 3 and ICan("target", "give") then
 		local box, n
 		for _, it in ipairs(Items()) do
 			if string.find(it.find, needle, 1, true) then
@@ -904,7 +909,8 @@ local function OpenPanel()
 
 	local frame = vgui.Create("SkeetForm")
 	Panel = frame
-	frame.Title = "abuse"
+	local level = hg.F6Level(LocalPlayer())
+	frame.Title = level >= 3 and "abuse" or level == 2 and "admin" or "operator"
 	frame:SetSize(math.min(960, ScrW() - 20), math.min(680, ScrH() - 40))
 	frame:Center()
 	frame:FracPopup()
@@ -918,7 +924,7 @@ local function OpenPanel()
 	search:Dock(TOP)
 	search:DockMargin(0, 0, 0, 8)
 	search:SetTall(24)
-	search.Hint = "search everything: jump, heal, ammo, a weapon, a test command..."
+	search.Hint = level >= 3 and "search everything: jump, heal, ammo, a weapon, a test command..." or "search: bring, freeze, mute, kick..."
 	search:SetUpdateOnType(true)
 
 	-- what the entry under the mouse does
@@ -981,14 +987,18 @@ local function OpenPanel()
 	rail:Dock(LEFT)
 	rail:SetWide(160)
 	rail:DockMargin(0, 0, 8, 0)
-	for i, c in ipairs(CATEGORIES) do
+	local has, first = {}, true
+	for _, e in ipairs(AllEntries()) do has[e[1]] = true end
+	for _, c in ipairs(CATEGORIES) do
+		if not has[c[1]] then continue end
 		local b = Button(rail, c[2], function()
 			page = c[1]
 			search:SetText("")
 			BuildPage(frame, "")
 		end)
 		b:Dock(TOP)
-		b:DockMargin(0, i == 1 and 4 or 0, 0, 4)
+		b:DockMargin(0, first and 4 or 0, 0, 4)
+		first = false
 		b:SetTall(26)
 		b.Think = function(s)
 			s.Highlight = not frame.Searching and page == c[1]
@@ -1050,7 +1060,7 @@ net.Receive("zc_abuse_modes", function()
 	end
 end)
 
--- F6, replacing zcity's admin menu for superadmins (cl_modeselect_menu.lua checks this)
+-- F6, replacing zcity's admin menu for everybody who has this one (cl_modeselect_menu.lua checks this)
 ZC_AbuseHasAccess = HasAccess
 ZC_OpenAbusePanel = OpenPanel
 ZC_AbuseMainPanel = function() return Panel end -- sub-windows open beside it

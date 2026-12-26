@@ -444,6 +444,7 @@ local function TryStart(rag, ply, hit, force, duration, o)
 		end
 	end
 	stumbling[rag] = st
+	st.odd = rag:EntIndex() % 2
 	rag.stumbleCD = time + Cfg.Duration[2] + Cfg.Cooldown
 
 	-- hands off whatever they were holding on to: the legs are busy enough
@@ -1593,17 +1594,30 @@ local function EndReason(rag, st, time)
 	end
 end
 
-local broken = 0
+-- One stumble is worked out on every tick. From the second one on, or when the server is behind
+-- anyway, they take turns: each on every other tick, over the time of both. The body keeps the speed
+-- it was given in between, so nothing of it is seen
+local broken, late, lastThink, turn = 0, 0, 0, 0
 hook.Add("Think", "hg_ragdollreactions_stumble", function()
+	local sys = SysTime()
+	local took = sys - lastThink
+	lastThink = sys
 	if next(stumbling) == nil then return end
-	local time, dt = CurTime(), min(FrameTime(), 0.05)
-	if dt <= 0 then return end
+	local time, tick = CurTime(), FrameTime()
+	if tick <= 0 then return end
+	if took < 1 then late = late + (took / tick - late) * 0.1 end
+	turn = turn + 1
+	local halves = late > 1.25 or next(stumbling, (next(stumbling))) ~= nil
 
 	for rag, st in pairs(stumbling) do
 		if not IsValid(rag) then
 			stumbling[rag] = nil
 			if hg.StumbleArm then hg.StumbleArm.Set(st.ply, 0) end
+		elseif halves and (st.owed or 0) == 0 and (st.odd or 0) ~= turn % 2 then
+			st.owed = tick
 		else
+			local dt = min(tick + (st.owed or 0), 0.05)
+			st.owed = 0
 			local why = EndReason(rag, st, time)
 			if not why then
 				local ok, result = pcall(Update, rag, st, time, dt)

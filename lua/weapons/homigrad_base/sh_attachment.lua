@@ -542,7 +542,7 @@ if CLIENT then
 		--]]
 
 		if (self.lasertoggle == 2 or self.lasertoggle == 3) and attachmentData.supportFlashlight and (not attachmentData.nvgFlashlight or (lply.NVGEnabled)) then
-			self.flashlight = self.flashlight or ProjectedTexture()
+			self.flashlight = IsValid(self.flashlight) and self.flashlight or ProjectedTexture()
 			local tr = util.TraceLine({
 				start = pos + ang:Forward() * 10,
 				endpos = pos + ang:Forward() * 400 ,
@@ -578,6 +578,7 @@ if CLIENT then
 				self.flashlight:SetAngles(ang)
 				if (self.flashlightupdate or 0) < CurTime() then 
 					self.flashlightupdate = CurTime() + 0.01
+					if hg.Perf and hg.Perf.Light then hg.Perf.Light(self.flashlight, IsValid(self:GetOwner()) and self:GetOwner() or self, pos) end
 					self.flashlight:Update()
 				end
 				local view = render.GetViewSetup(true)

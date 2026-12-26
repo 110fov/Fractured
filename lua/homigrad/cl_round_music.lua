@@ -13,6 +13,11 @@ hg.RoundMusic = M
 local clamp, IsValid, RealTime = math.Clamp, IsValid, RealTime
 local slider = GetConVar("snd_musicvolume")
 
+-- A song somebody does not have (the content addon is older than the game mode): the modes ask
+-- again every moment, so it is tried once a minute and told once. path = when to try again
+local AGAIN = 60
+local missing, told = {}, {}
+
 local function Kill(s) if s and IsValid(s.ch) then s.ch:Stop() end end
 
 function M.Stop(fade)
@@ -31,16 +36,23 @@ function M.Playing(path) local s = M.now return s ~= nil and s.out == nil and (p
 function M.Play(path, o)
 	o = o or {}
 	if M.Playing(path) then return end
+	if (missing[path] or 0) > RealTime() then return end
 	Kill(M.now)
 	local s = { path = path, vol = o.vol or 0.5, on = o.on, inn = o.fade or 0.6, at = RealTime(), lv = 0 }
 	M.now, M.rate = s, 1
 	sound.PlayFile("sound/" .. path, "noplay", function(ch, code, err)
 		if not IsValid(ch) then
-			print("[round music] " .. path .. ": " .. tostring(err or code))
+			missing[path] = RealTime() + AGAIN
+			if not told[path] then
+				told[path] = true
+				local here = file.Exists("sound/" .. path, "GAME")
+				print("[round music] " .. path .. ": " .. tostring(err or code) .. (here and "" or " (you do not have this file: the Fractured content addon is not up to date)"))
+			end
 			if M.now == s then M.now = nil end
 			return
 		end
 		if M.now ~= s or s.out then ch:Stop() return end
+		missing[path], told[path] = nil, nil
 		s.ch, s.at = ch, RealTime()
 		ch:SetVolume(0)
 		ch:EnableLooping(true)

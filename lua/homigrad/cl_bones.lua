@@ -100,6 +100,145 @@
 			ent:SetBoneMatrix(bone, new_matrix)
 		end
 
+		--[[ Posing a body is one turn after another: hips, back, chest, neck, arms. Every one of them
+			fetched all the bones below it from the engine and put them back, some hundreds of
+			times for one person in one frame, and only the last of it is ever seen. While a
+			hg.BonePass runs, the bones of that body are kept here: fetched once, turned here, and
+			put back once at the end. What comes out is the same to the last digit.
+
+			hg.BonePass(ent, fn, ...)   fn(...), with the bones of ent kept. Inside another one: just fn(...) ]]
+		local cvKeep = CreateClientConVar("hg_perf_bone_pass", "1", true, false, "Keep the bones of a body at hand while it is posed instead of going through the engine for every turn", 0, 1)
+		local held -- whose
+		local mats, dirty, got, n = {}, {}, {}, 0
+		local names -- bone names of its model
+		local known_names = {}
+		local rawGet, rawSet, rawLook
+		local RAW = { "GetBonePosition", "GetAttachment", "SetupBones", "InvalidateBoneCache", "DrawModel" }
+		local raw = {}
+
+		local function Fetch(id)
+			local m = mats[id]
+			if m == nil then
+				m = rawGet(held, id) or false
+				mats[id] = m
+				n = n + 1
+				got[n] = id
+			end
+			return m
+		end
+		local function Get(e, id)
+			if e ~= held or not id then return rawGet(e, id) end
+			local m = Fetch(id)
+			-- (a copy, as the engine gives one: whoever asks may change it)
+			if m then return Matrix(m) end
+		end
+		local function Set(e, id, m)
+			if e ~= held or not id or not m then return rawSet(e, id, m) end
+			if not Fetch(id) then return rawSet(e, id, m) end
+			mats[id], dirty[id] = Matrix(m), true
+		end
+		local function Look(e, name)
+			if e ~= held or not names or not name then return rawLook(e, name) end
+			local id = names[name]
+			if id == nil then
+				id = rawLook(e, name)
+				if id then names[name] = id end
+			end
+			return id
+		end
+		local function Forget()
+			for i = 1, n do
+				local id = got[i]
+				mats[id], dirty[id], got[i] = nil, nil, nil
+			end
+			n = 0
+		end
+		-- onto the body
+		local function Put(ent)
+			for i = 1, n do
+				local id = got[i]
+				if dirty[id] then
+					dirty[id] = nil
+					rawSet(ent, id, mats[id])
+				end
+			end
+		end
+		-- these look at the body itself: it has to be up to date for them
+		local through = {}
+		local busy -- the body of the pass that runs; held is empty while the engine works on it
+		local function Back(body, ...)
+			held = body
+			return ...
+		end
+		for _, what in ipairs(RAW) do
+			through[what] = function(e, ...)
+				-- (something hanging on the body looks at the bones of the body as well)
+				local body = held
+				if body == nil then return raw[what](e, ...) end
+				Put(body)
+				if e == body and (what == "SetupBones" or what == "InvalidateBoneCache") then Forget() end
+				-- (bone callbacks of it work on the real bones)
+				held = nil
+				return Back(body, raw[what](e, ...))
+			end
+		end
+
+		-- bone_apply_matrix on what is kept
+		local function Apply(ent, bone, new_matrix, endbone)
+			local matrix = Fetch(bone)
+			if not matrix then return end
+			local inv_matrix = matrix:GetInverse()
+			if not inv_matrix then return end
+			local children = hg.get_children(ent, bone, endbone)
+			local translate = new_matrix * inv_matrix
+			for i = 1, #children do
+				local id = children[i]
+				local m = Fetch(id)
+				if m then mats[id], dirty[id] = translate * m, true end
+			end
+			mats[bone], dirty[bone] = Matrix(new_matrix), true
+		end
+		local plain = hg.bone_apply_matrix
+		function hg.bone_apply_matrix(ent, bone, new_matrix, endbone)
+			if held == nil or ent ~= held then return plain(ent, bone, new_matrix, endbone) end
+			bone = isstring(bone) and ent:LookupBone(bone) or bone
+			if not bone or isstring(bone) or bone == -1 then return end
+			return Apply(ent, bone, new_matrix, endbone)
+		end
+
+		local function Close()
+			local ent = busy
+			held, busy = nil, nil
+			entmeta.GetBoneMatrix, entmeta.SetBoneMatrix, entmeta.LookupBone = rawGet, rawSet, rawLook
+			for i = 1, #RAW do entmeta[RAW[i]] = raw[RAW[i]] end
+			-- (whatever goes wrong in here, the next body starts with nothing of this one)
+			local ok, err = pcall(Put, ent)
+			-- (a bone the engine does not let go of: the others still get their place)
+			local again, tries = ok, 0
+			while not again and tries < 200 do again, tries = pcall(Put, ent), tries + 1 end
+			Forget()
+			return ok, err
+		end
+
+		function hg.BonePass(ent, fn, ...)
+			if busy ~= nil or not cvKeep:GetBool() then return fn(...) end
+			local model = ent:GetModel()
+			names = nil
+			if model and (ent.setmodeltimer or -9) + 1 < CurTime() then
+				names = known_names[model]
+				if not names then names = {} known_names[model] = names end
+			end
+			rawGet, rawSet, rawLook = entmeta.GetBoneMatrix, entmeta.SetBoneMatrix, entmeta.LookupBone
+			for i = 1, #RAW do local what = RAW[i] raw[what] = entmeta[what] entmeta[what] = through[what] end
+			entmeta.GetBoneMatrix, entmeta.SetBoneMatrix, entmeta.LookupBone = Get, Set, Look
+			held, busy = ent, ent
+			local ok, a, b = pcall(fn, ...)
+			local put, err = Close()
+			if not ok then error(a, 0) end
+			if not put then error(err, 0) end
+			return a, b
+		end
+
 		local hand_poses = {
 			["ak_hold"] = {
 				['ValveBiped.Anim_Attachment_LH'] = Matrix({

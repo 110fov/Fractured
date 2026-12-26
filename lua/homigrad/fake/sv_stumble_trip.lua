@@ -83,7 +83,7 @@ end
 
 function T.Find(st, time)
 	if time < (st.nextTrip or 0) or time - st.startTime < 0.12 or st.teeter or not cvTrip:GetBool() then return end
-	st.nextTrip = time + 0.04
+	st.nextTrip = time + 0.08
 	local v = st.V:Length()
 	if v < 22 then return end
 	local dir = st.V / v

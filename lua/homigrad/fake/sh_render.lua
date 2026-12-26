@@ -201,8 +201,7 @@ end
 		-- weapon_hands_sh.lua: once is enough)
 		local again = CLIENT and ent == ply and IsValid(wep) and wep.GetFists and wep.HasClaws and not wep:HasClaws() and not IsValid(ply.FakeRagdoll)
 			and ply.shouldTransmit and not ply.NotSeen and not skipArmPose and ply.InVehicle and hg.ShouldTPIK and hg.ShouldTPIK(ply)
-		if CLIENT and hg.WalkBody and not inGetup and not again then hg.WalkBody(ent, ply) end
-		if CLIENT and hg.MoveBody and not inGetup and not again then pcall(hg.MoveBody, ent, ply, wep) end
+		if CLIENT and hg.WholeBody and not inGetup and not again then hg.WholeBody(ent, ply, wep) end
 		if (not inGetup or gunUp) and not skipArmPose then
 			hg.MainTPIKFunction(ent, ply, wep)
 			-- The wrapper in cl_fakefists also calls this; RunPostTPIK
@@ -236,10 +235,10 @@ end
 			or (ply.GetNWEntity and ply:GetNWEntity("FakeRagdoll"))
 		local ownsKickBody = ent == ply or (IsValid(fakeBody) and ent == fakeBody)
 		if CLIENT and ownsKickBody and not inGetup and not legControl and hg.ApplyKickPose then
-			pcall(hg.ApplyKickPose, ent, ply, wep)
+			pcall(hg.BonePass, ent, hg.ApplyKickPose, ent, ply, wep)
 		end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
-		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.MoveArms, ent, ply, wep) end
+		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.BonePass, ent, hg.MoveArms, ent, ply, wep) end
 		-- both hands on what is being pulled out of them (cl_pullout_pose.lua)
 		if CLIENT and hg.Pullout and hg.Pullout.VictimHands then pcall(hg.Pullout.VictimHands, ent, ply) end
 		-- what somebody on an overdose makes of other people's faces (cl_overdose_pose.lua)

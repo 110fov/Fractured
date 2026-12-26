@@ -208,6 +208,9 @@ function CH.Think(wep, ply)
 		charge.wound = true
 		publish(wep, charge.kind, charge.start)
 	end
+	-- (the two-handed ones ask for this themselves)
+	local V = hg.HeavySwing
+	if V and V.KNIVES[wep:GetClass()] then V.Choose(wep) end
 end
 
 -- ── the swing ───────────────────────────────────────────────────────────────────

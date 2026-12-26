@@ -465,6 +465,11 @@ function hg.BodyDip(ply, ent, wpn)
 	if not swing and IsValid(wpn) and wpn.deploy and wpn.DeployLen and hg.GunDraw and hg.GunDraw.State(wpn, ply) then swing = hg.GunDraw end -- (cl_gun_draw.lua)
 	-- a weapon that moves the body itself (the mace: melee_combat/cl_mace_pose.lua)
 	if IsValid(wpn) and wpn.FracBody and wpn:FracBody() then swing = OWN_BODY end
+	-- any other melee weapon, swung by a clip of its own model (melee_combat/cl_melee_body.lua)
+	local MB = hg.MeleeBody
+	if MB and IsValid(wpn) and wpn.ismelee then
+		if MB.Test and ply == LocalPlayer() then swing = MB.TEST elseif not swing and MB.Clip(wpn) then swing = MB.CLIP end
+	end
 	-- wiping the face with the palm (autorun/client/cl_screen_blood.lua)
 	if not swing and IsValid(wpn) and wpn:GetOwner() == ply and hg.FaceWipeBody and hg.FaceWipeBody(ply) then swing = WIPE_BODY end
 	local making = ply.hgCraft or ply.hgDress or ply.hgGive -- (sh_craft_hands.lua, sh_dress.lua, sh_medscenes.lua)
@@ -494,6 +499,8 @@ function hg.BodyDip(ply, ent, wpn)
 	local hips, most, eyes, twist = 0, 48, 0, 0
 	local shift, stepF, stepU = 0, 0, 0
 	local lifts
+	local hip, stepR, stepUR, heelL, heelR = 0, 0, 0, 0, 0 -- (a blow: melee_combat/cl_melee_body.lua)
+	local own_x
 	local roll, across, nod, look = 0, 0, 0, 0 -- (hands at work: sh_craft_hands.lua)
 
 	if a and not a.toss then
@@ -552,8 +559,19 @@ function hg.BodyDip(ply, ent, wpn)
 		end
 	end
 	if swing then
-		local l, tw, dr, ro, sf, hd = swing.Body(wpn)
-		if l then drop, lean, twist, roll, stepF, nod = drop + dr, lean + l, twist + tw, roll + (ro or 0), stepF + (sf or 0), nod + (hd or 0) end
+		local l, tw, dr, ro, sf, hd, x = swing.Body(wpn)
+		if l then
+			-- on the move the legs are busy
+			local still = x and math.Clamp(1.6 - ply:GetVelocity():Length2D() / 70, 0, 1) or 1
+			drop, lean, twist, roll, stepF, nod = drop + dr, lean + l, twist + tw, roll + (ro or 0), stepF + (sf or 0) * still, nod + (hd or 0)
+			if x then
+				local w = x.w or 1
+				own_x, hip = x, x[7] * w
+				shift, across = shift + x[8] * w, across + x[9] * w
+				stepR, heelR, heelL = x[10] * w * still, x[11] * w * still, x[12] * w * still
+				if (sf or 0) >= x[10] * w then stepU = stepU + x.up * w * still else stepUR = x.up * w * still end
+			end
+		end
 	end
 	if trip then
 		-- thrown back at once, caught again slowly, a little past the middle
@@ -603,13 +621,14 @@ function hg.BodyDip(ply, ent, wpn)
 	if not a or a.toss then st.need, st.empty = nil, nil end
 	if ply:Crouching() then drop = math.min(drop, lifts and 20 or 6) end
 	drop, lean = drop * st.floor, math.min(lean, most) * st.floor
-	if drop < 0.15 and math.abs(lean) < 0.4 and math.abs(twist) < 0.4 then
+	if drop < 0.15 and math.abs(lean) < 0.4 and math.abs(twist) < 0.4 and math.abs(hip) < 0.4 then
 		-- (kept while anything goes on: thrown away on the first frame it never got off the ground)
 		if not neck and not a and not loot and not trip and not swing and not help and not sick and not sneeze and not pull and not making and st.neck < 0.02 then ply.fracDip = nil end
 		return
 	end
 	local own
 	if OwnEyes(ply) then
+		if own_x then MB.Own(lean, twist, drop, roll, own_x) end
 		-- your camera sits on this body: only bend for something you pick up with
 		-- bare hands, and less, or the view would dive
 		if lifts then eyes = math.max(eyes, lifts) end
@@ -635,6 +654,12 @@ function hg.BodyDip(ply, ent, wpn)
 	-- (not down into the floor)
 	if lifts then drop = math.min(drop, math.max(mp:GetTranslation().z - ply:GetPos().z - 12.5, 0)) end
 	mp:SetTranslation(mp:GetTranslation() - Vector(0, 0, drop) + fwd * ((hips > 0 and hips or -lean * 0.11) + shift) + right * across)
+	if hip ~= 0 then
+		local ang, scale = mp:GetAngles(), mp:GetScale()
+		ang:RotateAroundAxis(vector_up, hip)
+		mp:SetAngles(ang)
+		mp:SetScale(scale)
+	end
 	hg.bone_apply_matrix(ply, pelvis, mp)
 	Turn(ply, "ValveBiped.Bip01_Spine", right, -lean * 0.42)
 	Turn(ply, "ValveBiped.Bip01_Spine1", right, -lean * 0.33)
@@ -645,6 +670,8 @@ function hg.BodyDip(ply, ent, wpn)
 		Turn(ply, "ValveBiped.Bip01_Spine2", vector_up, twist * 0.33)
 		Turn(ply, "ValveBiped.Bip01_Neck1", vector_up, -twist * 0.7)
 	end
+	-- (the face stays on them whatever the hips do)
+	if hip ~= 0 then Turn(ply, "ValveBiped.Bip01_Neck1", vector_up, -hip * 0.9) end
 	-- the camera is where the bent head is: in front of the collar, not over it
 	if own then
 		local m = ply:GetBoneMatrix(own)
@@ -674,11 +701,26 @@ function hg.BodyDip(ply, ent, wpn)
 		if foot and foot[2] then
 			local to = foot[2]:GetTranslation()
 			if side == "L" and (stepF ~= 0 or stepU ~= 0) then to = to + fwd * stepF + Vector(0, 0, stepU) end
-			hg.ReachLeg(ply, side, to, fwd + right * (side == "R" and 0.22 or -0.22))
+			if side == "R" and (stepR ~= 0 or stepUR ~= 0) then to = to + fwd * stepR + Vector(0, 0, stepUR) end
+			-- up on the ball of the foot, which turns with the hips
+			local heel = side == "L" and heelL or heelR
+			local knee, pivot = fwd + right * (side == "R" and 0.22 or -0.22), 0
+			if heel > 0.5 then
+				local h = math.rad(heel)
+				to = to + fwd * (6 * (1 - math.cos(h))) + Vector(0, 0, 6 * math.sin(h))
+				pivot = hip * 0.75 * math.min(heel / 25, 1)
+			end
+			if hip ~= 0 then knee:Rotate(Angle(0, math.max(math.abs(pivot), math.abs(hip) * 0.35) * (hip < 0 and -1 or 1), 0)) end
+			hg.ReachLeg(ply, side, to, knee)
 			local m = ply:GetBoneMatrix(foot[1])
 			if m then
 				local scale = m:GetScale()
-				m:SetAngles(foot[2]:GetAngles())
+				local ang = foot[2]:GetAngles()
+				if heel > 0.5 then
+					ang:RotateAroundAxis(right, -heel)
+					ang:RotateAroundAxis(vector_up, pivot)
+				end
+				m:SetAngles(ang)
 				m:SetScale(scale)
 				hg.bone_apply_matrix(ply, foot[1], m)
 			end

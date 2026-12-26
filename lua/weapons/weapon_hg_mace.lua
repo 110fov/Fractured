@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Mace"
-SWEP.Instructions = "A blunt medieval weapon built for crushing armor, the mace features a solid metal head mounted on a reinforced shaft. Designed to deliver high-impact strikes, it was favored by foot soldiers and knights for its reliability against plate and chainmail.\n\nLMB: swing. Right with D, left with A, overhead with S, or each in turn.\nHold LMB: wind up. Overhead, or with D from the right, with A from the left, with S an uppercut.\nRMB: block. RMB + LMB: drive the head into them."
+SWEP.Instructions = "A blunt medieval weapon built for crushing armor, the mace features a solid metal head mounted on a reinforced shaft. Designed to deliver high-impact strikes, it was favored by foot soldiers and knights for its reliability against plate and chainmail.\n\nLMB: swing. It goes the way you look: turn left or right for a swing to that side, look down for one from above, up for one from below.\nHold LMB: wind up, the same way. Looking up it is an uppercut.\nRMB: block. RMB + LMB: drive the head into them."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -249,10 +249,7 @@ if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") en
 local V = hg.HeavySwing
 SWEP.AttackSwing = V.WHOOSH.short[1]
 
-function SWEP:SetupDataTables()
-	self.BaseClass.SetupDataTables(self)
-	self:NetworkVar("Int", 11, "SwingDir")
-end
+SWEP.hgLookSwing = true
 
 -- winding up, it can still be brought over to another side
 function SWEP:ThinkAdd() V.Choose(self) end

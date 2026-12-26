@@ -86,6 +86,7 @@ if SERVER then
 		if self.CDEating > CurTime() then return end
 
 		org.satiety = org.satiety + 10/5
+		hg.organism.FeedStamina(org, 50 / 6)
 		local ply = self:GetOwner()
 		ply:ViewPunch(Angle(3,0,0))
 		

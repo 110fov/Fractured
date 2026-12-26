@@ -31,17 +31,28 @@ if SERVER then
 		if not zb or not zb.GetAvailableModes then return end
 		local ok, list = pcall(zb.GetAvailableModes)
 		if not ok or not istable(list) then return end
-		table.Empty(modes)
-		for _, key in ipairs(list) do
-			-- never drawn at random = not in the queue
-			local good, chance = pcall(zb.GetChance, key)
-			if zb.CanQueueMode(key) and good and (tonumber(chance) or 0) > 0 then modes[#modes + 1] = key end
+		-- (all of them at once held the server up for 30 ms right after a round had started: a few
+		-- ms of every tick)
+		local found, i = {}, 0
+		local function Next()
+			local stop = SysTime() + 0.003
+			while i < #list do
+				if SysTime() > stop then timer.Simple(0, Next) return end
+				i = i + 1
+				local key = list[i]
+				-- never drawn at random = not in the queue
+				local good, chance = pcall(zb.GetChance, key)
+				if zb.CanQueueMode(key) and good and (tonumber(chance) or 0) > 0 then found[#found + 1] = key end
+			end
+			table.Empty(modes)
+			for k, key in ipairs(found) do modes[k] = key end
+			table.sort(modes)
+			net.Start("frac_votable_modes")
+			net.WriteUInt(math.min(#modes, 127), 7)
+			for k = 1, math.min(#modes, 127) do net.WriteString(modes[k]) end
+			if IsValid(ply) then net.Send(ply) else net.Broadcast() end
 		end
-		table.sort(modes)
-		net.Start("frac_votable_modes")
-		net.WriteUInt(math.min(#modes, 127), 7)
-		for i = 1, math.min(#modes, 127) do net.WriteString(modes[i]) end
-		if IsValid(ply) then net.Send(ply) else net.Broadcast() end
+		timer.Simple(0, Next)
 	end
 	hook.Add("ZB_StartRound", "frac_votable_modes", function() timer.Simple(1, Refresh) end)
 	hook.Add("InitPostEntity", "frac_votable_modes", function() timer.Simple(5, Refresh) end)

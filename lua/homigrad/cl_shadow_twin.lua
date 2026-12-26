@@ -37,13 +37,41 @@ local function Used(e)
 	return list
 end
 
+-- The engine does not always set up all of them (only those with attachments, or those of a
+-- coarser shadow), and writing one it has left out is an error. Bones with the same uses are
+-- set up together or not at all, so asking for one of each kind is enough.
+local GROUPS = {}
+local function Groups(e)
+	local model = e:GetModel()
+	local groups = GROUPS[model]
+	if groups then return groups end
+	local by, list = {}, Used(e)
+	groups = {}
+	for i = 1, #list do
+		local uses = 0
+		for f = 8, 18 do -- BONE_USED_BY_HITBOX to BONE_USED_BY_BONE_MERGE
+			if e:BoneHasFlag(list[i], 2 ^ f) then uses = uses + 2 ^ f end
+		end
+		local g = by[uses]
+		if not g then g = {} by[uses] = g groups[#groups + 1] = g end
+		g[#g + 1] = list[i]
+	end
+	if #groups > 0 then GROUPS[model] = groups end
+	return groups
+end
+
 local function Wear(self)
 	local m = self.hgBones
 	if not m then return end
-	local list = Used(self)
-	for i = 1, #list do
-		local b = m[list[i]]
-		if b then self:SetBoneMatrix(list[i], b) end
+	local groups = Groups(self)
+	for i = 1, #groups do
+		local g = groups[i]
+		if self:GetBoneMatrix(g[1]) then
+			for j = 1, #g do
+				local b = m[g[j]]
+				if b then self:SetBoneMatrix(g[j], b) end
+			end
+		end
 	end
 end
 

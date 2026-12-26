@@ -86,6 +86,7 @@ function P.Start(reason)
 	if P.on then P.untilT = now + PROF_LEN return end
 	P.on, P.untilT, P.reason, P.t0, P.count = true, now + PROF_LEN, reason, now, 0
 	P.acc, P.calls, P.peak, P.frames, P.lastFrame = {}, {}, {}, {}, now
+	P.away, P.garbage, P.mem = 0, 0, collectgarbage("count")
 
 	-- timers made during the window (ZCity sets up a lot of a round in them)
 	rawSimple = rawSimple or timer.Simple
@@ -182,7 +183,18 @@ function P.DeepStart()
 			end
 		end
 	end
-	for _, d in ipairs(DEEP_FUNCS) do
+	local funcs = {}
+	for i, d in ipairs(DEEP_FUNCS) do funcs[i] = d end
+	if CLIENT then
+		-- (these come from files that load later than this one)
+		for _, name in ipairs({ "DrawAppearance", "RenderAccessoriesCool" }) do funcs[#funcs + 1] = { _G, name } end
+		for _, name in ipairs({ "WalkBody", "MoveBody", "MoveArms", "RunPostTPIK", "ApplyKickPose", "FallPose", "RenderProsthetics" }) do funcs[#funcs + 1] = { hg, name } end
+		if hg and hg.ShadowTwin then
+			funcs[#funcs + 1] = { hg.ShadowTwin, "Begin" }
+			funcs[#funcs + 1] = { hg.ShadowTwin, "End" }
+		end
+	end
+	for _, d in ipairs(funcs) do
 		local tbl, name = d[1], d[2]
 		local orig = tbl and tbl[name]
 		if isfunction(orig) then
@@ -217,6 +229,17 @@ function P.Finish()
 	out[#out + 1] = string.format("-- %d players, %d entities, %.1f %s a second (average %.2f ms)%s",
 		player.GetCount(), ents.GetCount(), (P.count or 0) / span, SERVER and "ticks" or "frames",
 		span / math.max(P.count or 1, 1) * 1000, SERVER and string.format(", a tick is allowed %.2f ms", engine.TickInterval() * 1000) or "")
+	out[#out + 1] = string.format("-- %.1f MB of Lua garbage a second, %.0f MB in use", (P.garbage or 0) / 1024 / span, collectgarbage("count") / 1024)
+	if CLIENT then
+		-- (in the background the game slows itself down to 20 frames: that is no lag)
+		out[#out + 1] = string.format("-- %d of %d frames with the game in the background; bodies on screen %d, ragdolls %d, flashlights %d",
+			P.away or 0, P.count or 0, hg and hg.seenents and #hg.seenents or 0, #ents.FindByClass("prop_ragdoll"),
+			hg and hg.Perf and hg.Perf.lights and table.Count(hg.Perf.lights) or 0)
+		if P.draws and (P.count or 0) > 0 then
+			out[#out + 1] = string.format("-- drawing took %.2f ms of a frame (world, people, effects and HUD), the rest %.2f ms",
+				P.draws / P.count * 1000, (span - P.draws) / P.count * 1000)
+		end
+	end
 	out[#out + 1] = "-- slowest frames/ticks (time since the previous one):"
 	table.sort(P.frames, function(a, b) return a.d > b.d end)
 	for i = 1, math.min(8, #P.frames) do
@@ -230,14 +253,14 @@ function P.Finish()
 	local text = table.concat(out, "\n") .. "\n"
 	if (file.Size(PROF_LOG, "DATA") or 0) > 300000 then file.Write(PROF_LOG, "") end
 	file.Append(PROF_LOG, text)
-	if deep then
+	if deep and not P.quiet then
 		-- line by line: a console message has a length limit
 		local to = P.tester
 		for _, line in ipairs(out) do
 			if SERVER and IsValid(to) then to:PrintMessage(HUD_PRINTCONSOLE, line) else print(line) end
 		end
 	end
-	P.tester = nil
+	P.tester, P.quiet, P.draws = nil, nil, nil
 	P.acc, P.calls, P.peak, P.frames = nil, nil, nil, nil
 end
 
@@ -248,6 +271,10 @@ hook.Add("Think", "zc_profiler", function()
 	local d = now - (P.lastFrame or now)
 	P.lastFrame = now
 	P.count = (P.count or 0) + 1
+	local mem = collectgarbage("count")
+	if mem > (P.mem or mem) then P.garbage = (P.garbage or 0) + mem - P.mem end
+	P.mem = mem
+	if CLIENT and not system.HasFocus() then P.away = (P.away or 0) + 1 end
 	if d > 0.025 then P.frames[#P.frames + 1] = { d = d, at = now - P.t0 } end
 	if now > P.untilT then P.Finish() end
 end)
@@ -282,6 +309,35 @@ concommand.Add(SERVER and "zc_lagtest_sv" or "zc_lagtest", function(ply)
 	P.Start("lag test")
 	P.DeepStart()
 end)
+
+if CLIENT then
+	-- how much of a frame is drawing
+	local from
+	hook.Add("PreRender", "zc_profiler", function() from = P.on and SysTime() or nil end)
+	hook.Add("PostRender", "zc_profiler", function()
+		if from and P.on then P.draws = (P.draws or 0) + SysTime() - from end
+		from = nil
+	end)
+
+	-- When it lags for a while the lag test runs by itself, so there is something to go by
+	-- afterwards. Only for superadmins, a few times a map, and never in the background.
+	local cvWatch = CreateClientConVar("zc_lag_watch", "1", true, false, "Superadmins: write down what takes the time when the game lags", 0, 1)
+	local slow, again, times, lastN, lastT = 0, 0, 0, 0, SysTime()
+	timer.Create("zc_lag_watch", 1, 0, function()
+		local n, now = FrameNumber(), SysTime()
+		local fps = (n - lastN) / math.max(now - lastT, 0.001)
+		lastN, lastT = n, now
+		local lp = LocalPlayer()
+		if P.on or times >= 5 or now < again or not cvWatch:GetBool() or not IsValid(lp) or not lp:IsSuperAdmin()
+			or not lp:Alive() or not system.HasFocus() or gui.IsGameUIVisible() then slow = 0 return end
+		slow = fps < 40 and slow + 1 or 0
+		if slow < 5 then return end
+		slow, again, times = 0, now + 180, times + 1
+		P.Start("it lagged by itself")
+		P.quiet = true
+		P.DeepStart()
+	end)
+end
 
 -- No table per call: {xpcall(...)} + unpack allocated garbage on every hook
 -- call (every Think hook, every tick), which the garbage collector then had

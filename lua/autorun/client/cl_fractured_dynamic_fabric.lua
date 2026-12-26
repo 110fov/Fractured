@@ -189,7 +189,30 @@ local function CopyMaterialKeyValues(source)
     return data
 end
 
-local function BuildFabricMaterial(ent, sourcePath)
+-- A material that was made once stays in the game until it is closed, and making one takes long
+-- enough to be felt. Every body that fell over got a new one. Now a body that is gone leaves its
+-- material here for the next one in the same shirt
+local spare = {}
+local function GiveBack(data)
+    if not data or not data.material then return end
+    local list = spare[data.made or data.source or ""]
+    if not list then list = {} spare[data.made or data.source or ""] = list end
+    list[#list + 1] = { data.material, data.materialName, data.tinted }
+    data.material, data.materialName = nil, nil
+end
+
+local function BuildFabricMaterial(ent, sourcePath, forLater)
+    local list = not forLater and spare[sourcePath]
+    if list and list[1] then
+        local last = list[#list]
+        local col = last[3] and GetEntityColor(ent)
+        if last[3] and not col then return nil end
+        list[#list] = nil
+        if col then last[1]:SetVector("$color2", Vector(math.Clamp(col.x, 0.01, 1.25), math.Clamp(col.y, 0.01, 1.25), math.Clamp(col.z, 0.01, 1.25))) end
+        last[1]:SetFloat("$detailblendfactor", 0)
+        return last[1], last[2], last[3]
+    end
+
     local source = Material(sourcePath)
     if not source or source:IsError() then return nil end
 
@@ -245,6 +268,7 @@ local function RestoreEntity(ent)
     if not data then return end
 
     ClearFabricMaterial(ent, data, true)
+    GiveBack(data)
     tracked[ent] = nil
 end
 
@@ -327,6 +351,7 @@ end
 
 local function RefreshEntity(ent)
     if not IsValid(ent) then
+        GiveBack(tracked[ent])
         tracked[ent] = nil
         return
     end
@@ -346,6 +371,7 @@ local function RefreshEntity(ent)
         -- on a skin change, restore the real clothing before rebuilding.
         local modelChanged = data.model ~= model
         ClearFabricMaterial(ent, data, not modelChanged)
+        GiveBack(data)
         tracked[ent] = nil
         data = nil
     end
@@ -378,6 +404,7 @@ local function RefreshEntity(ent)
 
     if data.slot ~= chosen.slot then
         ClearFabricMaterial(ent, data, true)
+        GiveBack(data)
         data.slot = chosen.slot
         data.source = nil
         data.material = nil
@@ -437,6 +464,8 @@ local function RefreshEntity(ent)
         end
         if not mat then return end
 
+        GiveBack(data)
+        data.made = sourcePath
         data.source = sourcePath
         data.restore = restore
         data.material = mat
@@ -511,6 +540,7 @@ hook.Add("Think", "HG_DynamicFabric_Animate", function()
 
     for ent, data in pairs(tracked) do
         if not IsValid(ent) then
+            GiveBack(data)
             tracked[ent] = nil
         elseif data.material and not ent.NotSeen and not ent:IsDormant() then
             local target = GetSpineBend(ent)
@@ -550,6 +580,20 @@ timer.Create("HG_DynamicFabric_Maintenance", 1, 0, function()
     DisableLegacyFabric()
     if cvEnabled:GetBool() then
         RefreshAll()
+        -- one for everybody who may fall over, made ahead of time: one a second, never in a fight
+        for _, ply in player.Iterator() do
+            local data = tracked[ply]
+            local src = data and data.material and data.made
+            if src and not (spare[src] and spare[src][1]) then
+                local worn = 0
+                for ent, d in pairs(tracked) do if d.made == src and IsValid(ent) and ent:IsRagdoll() then worn = worn + 1 end end
+                if worn == 0 then
+                    local mat, name, tinted = BuildFabricMaterial(ply, src, true)
+                    if mat then GiveBack({ material = mat, materialName = name, tinted = tinted, made = src }) end
+                    break
+                end
+            end
+        end
     end
 end)
 

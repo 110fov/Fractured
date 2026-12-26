@@ -9,6 +9,8 @@ hg.PerfServer = {
 	{ "hg_gib_amount", "Body pieces per hit", "1 is normal, 0.5 half as many, 0 none at all.", "float", 0, 2, "Bodies and gore" },
 	{ "hg_corpse_max", "Most corpses", "The oldest corpse goes first. 0 never removes any.", "int", 0, 60, "Bodies and gore" },
 	{ "hg_corpse_time", "Corpses stay for (s)", "0 keeps them for the whole round.", "int", 0, 1800, "Bodies and gore" },
+	{ "hg_beatdown_bodies", "Most corpses in Beatdown", "The oldest corpse goes first. 0 = no limit of its own.", "int", 0, 60, "Bodies and gore" },
+	{ "hg_beatdown_body_time", "Corpses stay in Beatdown for (s)", "They go when nobody is looking, or after twice the time. 0 keeps them.", "int", 0, 300, "Bodies and gore" },
 	{ "hg_bloodimpacts", "Extra blood on every hit", "More blood sent to everybody with each hit.", "bool", nil, nil, "Bodies and gore" },
 	{ "hg_drop_max", "Most weapons on the ground", "Dropped weapons on the map, the oldest go first. 0 never removes any.", "int", 0, 200, "Left on the map" },
 	{ "hg_drop_time", "Dropped weapons stay for (s)", "0 keeps them for the whole round.", "int", 0, 1800, "Left on the map" },
@@ -16,6 +18,7 @@ hg.PerfServer = {
 	{ "stumbling_enabled", "Stumbling", "People reel and trip after hits instead of dropping on the spot.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_edge_slip", "Slipping off edges", "Checks the ground under everybody's feet.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_wound_hold", "Holding wounds", "Hands of people on the floor go to their wounds.", "bool", nil, nil, "Movement and physics" },
+	{ "hg_physics_rest", "Still things come to rest", "Bodies, weapons and props that hardly move any more stop being worked out until something touches them.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_ragdollcombat", "Ragdoll combat", "Everybody is a physics body all the time. Very heavy.", "bool", nil, nil, "Movement and physics" },
 	{ "vfire_enable_decals", "Burn marks from fire", "Scorch marks left by spreading fire.", "bool", nil, nil, "Fire" },
 	{ "vfire_decal_probability", "How often fire leaves marks", "Lower is lighter.", "float", 0, 1, "Fire" },
@@ -45,6 +48,50 @@ local cvCorpses = CreateConVar("hg_corpse_max", "20", FCVAR_ARCHIVE, "Most corps
 local cvCorpseTime = CreateConVar("hg_corpse_time", "0", FCVAR_ARCHIVE, "Seconds a corpse stays (0 = the whole round)", 0, 1800)
 local cvDrops = CreateConVar("hg_drop_max", "60", FCVAR_ARCHIVE, "Most dropped weapons on the map, the oldest go first (0 = no limit)", 0, 200)
 local cvDropTime = CreateConVar("hg_drop_time", "0", FCVAR_ARCHIVE, "Seconds a dropped weapon stays (0 = the whole round)", 0, 1800)
+
+-- Dead bodies, dropped weapons and pieces that lie still, but not still enough for the engine: they
+-- rock a hair on a step or on each other for the whole round, and all of it is worked out on every
+-- tick. After a few seconds of that they are put to rest. Anything that touches them wakes them up
+local cvRest = CreateConVar("hg_physics_rest", "1", FCVAR_ARCHIVE, "Bodies and things that hardly move any more come to rest", 0, 1)
+local Used
+local still = setmetatable({}, { __mode = "k" })
+local function Rest(ent, n)
+	local awake = false
+	for i = 0, n - 1 do
+		local phys = ent:GetPhysicsObjectNum(i)
+		if IsValid(phys) and not phys:IsAsleep() then
+			awake = true
+			if phys:GetVelocity():LengthSqr() > 100 or phys:GetAngleVelocity():LengthSqr() > 900 then still[ent] = nil return end
+		end
+	end
+	if not awake then still[ent] = nil return end
+	local at = ent:GetPos()
+	local s = still[ent]
+	-- (slowly slipping down a slope is not lying still)
+	if not s or s.at:DistToSqr(at) > 1 then still[ent] = { at = at, n = 0 } return end
+	s.n = s.n + 1
+	if s.n < 3 then return end
+	still[ent] = nil
+	for i = 0, n - 1 do
+		local phys = ent:GetPhysicsObjectNum(i)
+		if IsValid(phys) and phys:IsMotionEnabled() then phys:Sleep() end
+	end
+end
+timer.Create("hg_physics_rest", 1, 0, function()
+	if not cvRest:GetBool() then return end
+	for _, class in ipairs({ "prop_ragdoll", "prop_physics", "weapon_*", "ent_*" }) do
+		local body = class == "prop_ragdoll"
+		for _, ent in ipairs(ents.FindByClass(class)) do
+			local n = ent:GetPhysicsObjectCount()
+			if n > 0 and ent:GetMoveType() == MOVETYPE_VPHYSICS and not IsValid(ent:GetParent()) and not ent:IsPlayerHolding()
+				and not (body and (Used(ent) or ent:WaterLevel() > 0 or hg.Motor and hg.Motor.Get(ent) and not hg.Motor.Get(ent).idle)) and not (not body and ent:WaterLevel() > 0) then
+				Rest(ent, n)
+			else
+				still[ent] = nil
+			end
+		end
+	end
+end)
 
 local function Send(ply)
 	local list = {}
@@ -84,7 +131,7 @@ local function Oldest(list, max, time)
 end
 
 -- somebody's body right now, held, or in the middle of something
-local function Used(rag)
+function Used(rag)
 	local ply = rag.ply
 	if not IsValid(ply) then ply = rag:GetNWEntity("ply") end
 	if IsValid(ply) and ply:IsPlayer() then

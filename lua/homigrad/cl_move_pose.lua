@@ -20,6 +20,13 @@ function hg.MoveBody(ent, ply, wep)
 	if hg.BeatdownBody then hg.BeatdownBody(ent, ply, wep) end
 end
 
+-- walking and all of that in one go, with the bones written once (hg.BonePass, cl_bones.lua)
+local function Whole(ent, ply, wep)
+	if hg.WalkBody then hg.WalkBody(ent, ply) end
+	pcall(hg.MoveBody, ent, ply, wep)
+end
+function hg.WholeBody(ent, ply, wep) return hg.BonePass(ent, Whole, ent, ply, wep) end
+
 function hg.MoveArms(ent, ply, wep)
 	if ply.hgODPose and hg.OverdoseArms then hg.OverdoseArms(ent, ply, wep) end
 	if hg.LimpArms then hg.LimpArms(ent, ply, wep) end
