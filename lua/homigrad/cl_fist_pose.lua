@@ -389,7 +389,7 @@ function F.Eval(st, s)
 		st.froms = { L = st.fromL, R = st.fromR }
 		st.off = { L = { 0, 0, 0 }, R = { 0, 0, 0 } }
 		st.part = { L = 1, R = 1 }
-		st.block, st.wind, st.up = 0, 0, 0
+		st.block, st.wind, st.up = 0, 0, st.ready or 0
 	end
 	local dt = s.dt
 	st.up = math.min(st.up + dt / 0.28, 1)
@@ -716,17 +716,9 @@ local function Shoulder(wep, ply, side, wrist, eye, ang, straight, firm)
 	local was = m:GetTranslation()
 	local pos
 	if OwnEyes(wep) then
-		local flat = Angle(ang.p * 0.35, ang.y, 0)
-		-- in the guard they sit low and in front, so that the forearms stand up before the face
-		-- instead of running in from the corners; behind a blow they are where they belong
-		pos = eye + flat:Forward() * Lerp(firm, 1.4, -2.4) + flat:Right() * (side == "R" and 8.2 or -8.2) - flat:Up() * Lerp(firm, 13, 12)
-		-- looking down you see your own chest: there they stay where the body has them
-		local down = math.max(Smooth((ang.p - 12) / 30), 0.85 * (1 - firm))
-		if down > 0 then
-			local body = Vector(was)
-			body.z = math.min(body.z, math.max(eye.z - 7, body.z - 3))
-			pos = LerpVector(down, pos, body)
-		end
+		-- fixed to the view, not to the body: the arms come in from the lower corners in the very
+		-- same way whether you look up, down or straight ahead. Behind a blow they drop
+		pos = eye + ang:Forward() * Lerp(firm, -5.8, -2.4) + ang:Right() * (side == "R" and 1 or -1) * Lerp(firm, 6, 8.2) - ang:Up() * Lerp(firm, 6.1, 12)
 	else
 		pos = Vector(was)
 		pos.z = math.min(pos.z, math.max(eye.z - 6, pos.z - 3))
@@ -738,9 +730,9 @@ local function Shoulder(wep, ply, side, wrist, eye, ang, straight, firm)
 	elseif far > 18 then pos = pos - d * (math.min(arm2 - far, 1.8) * straight / far) end
 	local by = pos - was
 	-- (kept within reach, never let go of: that was a twitch)
-	local by2 = by:LengthSqr()
-	if by2 > 200 then
-		by:Mul(math.sqrt(200 / by2))
+	local by2, most = by:LengthSqr(), OwnEyes(wep) and 1600 or 200
+	if by2 > most then
+		by:Mul(math.sqrt(most / by2))
 		pos = was + by
 	end
 	-- (most clothes hang on small bones round the shoulder, the bicep and the elbow as well:
@@ -786,23 +778,15 @@ local function PutHand(wep, ply, side, pose, open, hard, firm, straight, eye, an
 	local s = side == "R" and 1 or -1
 	local f, r, u = ang:Forward(), ang:Right() * s, ang:Up()
 	local out, own = pose[1], OwnEyes(wep)
-	-- the camera moves well forward as you look down (hg.viewAt): the hands go with it, or
-	-- they would be cut off at the lens
 	local from = eye
-	if own and ang.p > 10 and isvector(hg.viewAt) then
-		local off = hg.viewAt - eye
-		local long = off:Length()
-		if long > 12 then off:Mul(12 / long) end
-		from = eye + off * Smooth((ang.p - 10) / 25)
-	end
+
 	-- (seen from behind, a fist at the end of a whole arm is hardly there: a bit short of it)
 	if own and out > 14 then out = 14 + (out - 14) * 0.56 end
 	local pos = from + f * out + r * pose[2] + u * pose[3]
 	local point = (f * pose[4] + r * pose[5] + u * pose[6]):GetNormalized()
 	local thumb = f * pose[7] + r * pose[8] + u * pose[9]
 	local ref = fist[side]
-	-- looking down the elbows stay out at the sides
-	local pole = eye + f * pose[10] + r * (pose[11] + (own and 9 * Smooth((ang.p - 15) / 45) or 0)) + u * pose[12]
+	local pole = eye + f * pose[10] + r * pose[11] + u * pose[12]
 	local shoulder = Shoulder(wep, ply, side, pos, eye, ang, straight, firm)
 	if shoulder then point = Straight(ply, side, shoulder, pos, pole, point, open * 50 + (own and 4 * (1 - firm) or 0) - 9 * firm) end
 	local _, handAng = LocalToWorld(vector_origin, ref.turn, vector_origin, point:AngleEx(thumb))
@@ -1031,7 +1015,9 @@ function F.View(ply, view)
 	local ang = view.angles
 	local f, r = ang:Forward(), ang:Right()
 	f.z = f.z * 0.4
-	view.origin = view.origin + (f * V[1] + r * V[2] + UP * V[3]) * math.min(k, 1.3)
+	local shift = (f * V[1] + r * V[2] + UP * V[3]) * math.min(k, 1.3)
+	view.origin = view.origin + shift
+	st.shift, st.shiftAt = shift, FrameNumber()
 	local p, y, ro = V[4] * k, V[5] * k, V[6] * k
 	if late < 0.5 then
 		-- the knock that comes back through the arm: a jolt, then a rattle that dies away
@@ -1055,6 +1041,23 @@ hook.Add("RenderScreenspaceEffects", "hg_fist_land", function()
 	local k = math.min(kick.much, 2.2) * 0.42 * (1 - Smooth(late / 0.2)) * (0.55 + 0.45 * heat)
 	if k > 0.03 then hg.BhopFX.Blur(math.min(k, 0.9)) end
 end)
+
+-- What is carried from frame to frame, one for each pair of eyes. A mirror or the water draws you
+-- a second time in the same frame, the way others see you: with one state for both, your own
+-- hands took over that pose and jumped as soon as you looked down.
+function F.State(wep)
+	local key = hg.OtherEye and wep:IsLocal() and "fistMirror" or "fistState"
+	local st, now = wep[key], CurTime()
+	-- fists that were not up a moment ago come up from below
+	if not st or now - (st.seen or 0) > 0.25 or now < st.seen then
+		st = {}
+		wep[key] = st
+		-- (in a mirror they are where they are)
+		local main = key == "fistMirror" and wep.fistState
+		if main and now - (main.seen or 0) < 0.25 then st.ready = main.up end
+	end
+	return st
+end
 
 local input = {}
 -- once a frame: what the hands are doing. body: the ragdoll, for someone who is down
@@ -1087,7 +1090,7 @@ function F.Step(wep, ply, st, own, body)
 	st.held = s.held
 	if wep.poundAt and wep.poundAt > (s.at or 0) then s.act, s.at, s.kind = "pound", wep.poundAt, wep.poundKind end
 	pWep, pPly = wep, ply
-	s.probe, s.onLand = Probe, OnLand
+	s.probe, s.onLand = Probe, not hg.OtherEye and OnLand or nil
 	-- they drop as you land and float as you fall
 	local vz = ground and 0 or vel.z
 	s.fall = math.Clamp((st.vz or 0) < -120 and ground and -st.vz * 0.05 or -vz * 0.012, -5, 14)
@@ -1182,13 +1185,7 @@ function F.TwistOn(ent, st, eye, ang, w)
 end
 
 function F.Apply(wep, ply)
-	local st = wep.fistState
-	local now = CurTime()
-	-- fists that were not up a moment ago come up from below
-	if not st or now - (st.seen or 0) > 0.25 or now < st.seen then
-		st = {}
-		wep.fistState = st
-	end
+	local st = F.State(wep)
 
 	local eye = hg.eye(ply)
 	if not eye then return end
@@ -1201,6 +1198,13 @@ function F.Apply(wep, ply)
 	if not own then ang.p = ang.p * (1 - 0.75 * Smooth(st.run or 0) * (1 - st.block)) end
 
 	Body(wep, ply, st)
+	-- Out of your own eyes everything is measured from the camera. It is somewhere else than the
+	-- eyes as soon as you look up or down, and the fists have to look the same at every angle
+	-- (what a punch does to the view is left out: the fist goes there on its own)
+	if own and isvector(hg.viewAt) then
+		eye = hg.viewAt
+		if st.shift and st.shiftAt >= FrameNumber() - 1 then eye = eye - st.shift end
+	end
 	eye = eye + ang:Right() * st.sx + ang:Up() * st.sz
 	if wep.rhandik then PutHand(wep, ply, "R", st.R, math.max(st.open, st.openR), st.squeezeR, st.firmR, st.longR, eye, ang) end
 	if wep.lhandik then PutHand(wep, ply, "L", st.L, math.max(st.open, st.openL), st.squeezeL, st.firmL, st.longL, eye, ang) end

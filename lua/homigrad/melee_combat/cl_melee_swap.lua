@@ -52,6 +52,7 @@ end
 local KNIFE = {
 	weapon_melee = true, weapon_kabar = true, weapon_bayonet = true, weapon_buck200knife = true, weapon_sogknife = true,
 	weapon_kitchenknife = true, weapon_pocketknife = true, weapon_scalpel = true, weapon_tridagger = true, weapon_hg_scissors = true,
+	weapon_hg_boxcutter = true, weapon_hg_swissknife = true,
 }
 local downward = {} -- class -> the model is made blade down
 local function Down(wep)

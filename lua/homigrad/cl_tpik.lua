@@ -830,7 +830,7 @@ end)--]]
 function hg.CoolGloves(ent, ply)
     if not hg_coolgloves:GetBool() then return end
 
-    local huy = (GetViewEntity() == ply) or (not lply:Alive() and lply:GetNWEntity("spect") == ply and lply:GetNWInt("viewmode",0) == 1)
+    local huy = (GetViewEntity() == ply) or (not lply:Alive() and lply:GetNWEntity("spect") == ply and lply:GetNWInt("viewmode",0) == 1 and (hg.spectOutside or 0) < FrameNumber() - 2)
     
     if ply.GetPlayerClass and ply:GetPlayerClass() and ply:GetPlayerClass().NoGloves or ThatPlyIsFemale(ply) then return end
 
@@ -1058,7 +1058,9 @@ function hg.DoTPIK(ply, ent)
     local rhik2 = ((IsValid(self) and self.rhandik) or ply:InVehicle()) and hg.CanUseRightHand(ply)
     
     local shouldrebuild = false
-    if (ply.nextrebuild or 0) < CurTime() then
+    -- (a mirror or the water shows other arms than your own eyes, in the same moment)
+    if (ply.nextrebuild or 0) < CurTime() or ply.rebuiltOther ~= hg.OtherEye then
+        ply.rebuiltOther = hg.OtherEye
         ply.nextrebuild = CurTime() + 0.0
 
         shouldrebuild = true

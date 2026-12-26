@@ -24,8 +24,10 @@ local CFG = {
     HOLD_RELEASE      = 0.7,
     FINGER_EASE       = 2.0,
     FIST_EASE         = 0.5,
-    HOLD_ARM_SECONDS  = 9.0,
-    HOLD_ARM_COOLDOWN = 20.0,
+    -- a grab at the wrist, then the arm comes down again: held for a whole
+    -- round it only looked odd
+    HOLD_ARM_SECONDS  = 6.0,
+    HOLD_ARM_COOLDOWN = 30.0,
 
     THOUGHT_MIN       = 4.0,
     THOUGHT_MAX       = 7.0,
@@ -1603,12 +1605,10 @@ local function UpdatePlayer(ply, st, now, dt)
 
     -- a damaged but NOT cut-open arm is only held for a while: after
     -- HOLD_ARM_SECONDS the player lowers it again and won't raise it back up
-    -- for HOLD_ARM_COOLDOWN seconds. An open artery keeps being held.
-    if st.arterial then
-        st.armHoldSince = nil
-    elseif st.hold then
+    -- for HOLD_ARM_COOLDOWN seconds. An open artery is held a little longer.
+    if st.hold then
         st.armHoldSince = st.armHoldSince or now
-        if now - st.armHoldSince >= CFG.HOLD_ARM_SECONDS then
+        if now - st.armHoldSince >= CFG.HOLD_ARM_SECONDS * (st.arterial and 1.5 or 1) then
             wantHold = false
             st.armHoldCooldown = now + CFG.HOLD_ARM_COOLDOWN
         end
@@ -1878,9 +1878,9 @@ end
 -- glass shards open a wrist through this (homigrad/fake/sv_glass_shards.lua)
 if SERVER and hg then hg.SeverWristArtery = SeverArm end
 
-local armMeleeChance = CreateConVar("hg_armartery_melee_chance", "8",
+local armMeleeChance = CreateConVar("hg_armartery_melee_chance2", "4",
     FCVAR_ARCHIVE + FCVAR_NOTIFY,
-    "Percent chance a glancing sharp melee hit near the wrist opens its artery. A direct wrist hit always opens it.")
+    "Percent chance a sharp melee hit near the wrist opens its artery. A cut right across the wrist has nine times this chance.")
 
 hook.Add("HomigradDamage", "ZC_ArmMeleeArtery", function(ent, dmgInfo, hitgroup)
     if not IsValid(ent) or not dmgInfo then return end
@@ -1920,14 +1920,13 @@ hook.Add("HomigradDamage", "ZC_ArmMeleeArtery", function(ent, dmgInfo, hitgroup)
         if type(org) ~= "table" then return end
         if HasArmArtery(org, side) then return end
 
-        -- A stab that actually lands on the wrist always opens it. The
-        -- percentage roll is only for glancing cuts near the wrist; otherwise
-        -- a deliberate wrist stab would do nothing ~92% of the time after the
-        -- organ trace was told to stop opening limb arteries for slashes.
-        local precise = wristDistSqr and wristDistSqr <= 8 * 8
+        -- Hands hang beside the hips and are raised in front of the chest, so
+        -- eight units was nearly every body slash: only the wrist itself counts.
+        local precise = wristDistSqr and wristDistSqr <= 3.5 * 3.5
 
         local chance = math.Clamp(armMeleeChance:GetFloat(), 0, 100)
-        if not precise and (chance <= 0 or math.Rand(0, 100) > chance) then return end
+        if precise then chance = math.min(chance * 9, 100) end
+        if chance <= 0 or math.Rand(0, 100) > chance then return end
 
         SeverArm(ply, side, hit)
     end)

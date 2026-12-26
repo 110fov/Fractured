@@ -288,11 +288,8 @@ end)
 
 concommand.Add("hg_kick",function(ply)
     if not IsValid(ply) then return end
-    -- on the ground: kick with the ragdoll's leg (homigrad/fake/sv_control.lua)
-    if IsValid(ply.FakeRagdoll) then
-        if hg.FakeLegAttack then hg.FakeLegAttack(ply) end
-        return
-    end
+    -- ragdolled there is only the charged kick, CTRL + LMB / RMB (homigrad/fake/sv_ragdoll_kicks.lua)
+    if IsValid(ply.FakeRagdoll) then return end
     if hg.KickCharge and hg.KickCharge.Stop then hg.KickCharge.Stop(ply) end
     ply:LegAttack()
 end)

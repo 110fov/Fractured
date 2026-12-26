@@ -51,6 +51,7 @@ local NATIVE = {
 	["models/weapons/tfa_nmrih/v_me_machete.mdl"] = native(0.8, 1.5, 0.2),
 	["models/weapons/tfa_nmrih/v_me_cleaver.mdl"] = native(0.7, 1.4, 0.21),
 	["models/weapons/tfa_nmrih/v_tool_extinguisher.mdl"] = native(0.85, 1.35, 0.13),
+	["models/weapons/tfa_nmrih/tool_extinguisher/v_tool_extinguisherwile.mdl"] = native(0.85, 1.35, 0.13), -- buckets
 }
 
 -- The wrench's own wind-up goes on until the arm is far behind the head, out of sight. It is held

@@ -148,13 +148,14 @@ util.PrecacheModel("models/gleb/zcity/headboom.mdl")
 -- head of whoever you look at]
 local STUMP_OLD = "models/gleb/zcity/headboom.mdl"
 local STUMPS, STUMP_CUT, STUMP_BLOWN = {}, { 1, 1, 1, 2, 4 }, { 2, 3, 3, 4, 4, 5, 5 }
+local STUMP_PULLED = { 1, 4 } -- (the bones went with the head: gib/sv_heads.lua)
 for i = 1, 5 do
 	STUMPS[i] = "models/fractured/headboom_" .. i .. ".mdl"
 	util.PrecacheModel(STUMPS[i])
 end
 local stumpForced
 local function StumpModel(rag)
-	local list = rag.hgHeadCut and STUMP_CUT or STUMP_BLOWN
+	local list = rag.hgNeckOut and STUMP_PULLED or rag.hgHeadCut and STUMP_CUT or STUMP_BLOWN
 	local mdl = STUMPS[stumpForced or list[math.random(#list)]]
 	return util.IsValidModel(mdl) and mdl or STUMP_OLD
 end

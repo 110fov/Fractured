@@ -26,7 +26,7 @@ P.Kind = Kind
 
 function P.Leak(ent, pos, normal, owner)
 	local t = Kind(ent)
-	if not t or ent.HasExploded then return end
+	if not t or ent.HasExploded or ent.hgGasEmpty then return end -- (nothing left in it: sh_prop_gas.lua)
 	local now = CurTime()
 	local s = live[ent]
 	if not s then
@@ -69,14 +69,23 @@ hook.Add("ExplosivesTakeDamage", "hg_propane", function(ent, dmg)
 	P.Leak(ent, pos, n, dmg:GetAttacker())
 end)
 
+-- there is a hole in it and it burns
+function P.Leaking(ent) return live[ent] ~= nil end
+
 local function Burst(ent, s)
-	if s.sound then s.sound:Stop() end
+	if s and s.sound then s.sound:Stop() end
 	live[ent] = nil
 	if not IsValid(ent) or ent.HasExploded then return end
 	local tbl = hg.expItems[ent:GetModel()] or hg.expItems[string.lower(ent:GetModel())]
 	local phys = ent:GetPhysicsObject()
 	ent.babahnut = true
 	hg.PropExplosion(ent, tbl and tbl.ExpType or "Sharpnel", (tbl and tbl.Force or 40) * 2, IsValid(phys) and phys:GetMass() or 40)
+end
+
+-- at once
+function P.Burst(ent, owner)
+	if IsValid(owner) then ent.owner = owner end
+	Burst(ent, live[ent])
 end
 
 local nextThink = 0

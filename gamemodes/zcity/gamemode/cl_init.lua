@@ -9,6 +9,11 @@ if not ConVarExists("hg_newspectate") then
     CreateClientConVar("hg_newspectate", "1", true, false, "Enables smooth spectator camera transitions", 0, 1)
 end
 
+-- Weapons of the old HMCD addons ask the gamemode for this; without it they threw an error in every frame.
+function GM:ShouldDrawWeaponWorldModel(wep)
+	return true
+end
+
 function CurrentRound()
 	return zb.modes[zb.CROUND]
 end

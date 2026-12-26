@@ -280,10 +280,18 @@ end
 -- client
 ---------------------------------------------------------------------------
 local cvOn = CreateClientConVar("hg_puke_effects", "1", true, false, "Vomit is drawn (0 = only heard)", 0, 1)
-local blobs = { Material("fractured/puke/blob1"), Material("fractured/puke/blob2") }
--- (one plain yellow splash for all of it: it used to be painted with every crumb in it)
-local floors = {}
-for i = 1, 3 do floors[i] = Material("fractured/puke/floor_yellow" .. i) end
+-- on the floor it is the small splats of the blood (lua/zcblood, the same shapes and sizes, no
+-- puddles), without their colour: that is put on when one is laid down
+local drops = {}
+-- (how big each shape is in its picture: sh_zcblood_decals.lua)
+for i, fit in pairs({ 0.1289, 0.1875, 0.1836, 0.2305, [6] = 0.1289, [7] = 0.3203, [8] = 0.1406, [9] = 0.1211, [10] = 0.1016, [11] = 0.1875, [12] = 0.17, [13] = 0.15 }) do
+	drops[#drops + 1] = { Material("fractured/puke/drop" .. i), fit }
+end
+local PAINT = {
+	[0] = { Color(206, 176, 58), Color(160, 126, 44) },
+	{ Color(158, 74, 30), Color(118, 24, 14) },
+	{ Color(206, 198, 84), Color(170, 160, 56) },
+}
 -- what it is made of, light and dark
 local TONE = {
 	[0] = { Color(214, 194, 62), Color(168, 146, 30) },
@@ -303,7 +311,7 @@ local function Own(ply) return ply == LocalPlayer() and hg.InOwnEyes and hg.InOw
 net.Receive("hg_puke", function()
 	local ply, kind, amount, heaves, masked = net.ReadEntity(), net.ReadUInt(2), net.ReadFloat(), net.ReadUInt(2), net.ReadBool()
 	if not IsValid(ply) or not TONE[kind] then return end
-	local o = { at = CurTime(), kind = kind, much = amount, heaves = max(heaves, 1), masked = masked, owed = 0, marks = 0, done = -1 }
+	local o = { at = CurTime(), kind = kind, much = amount, heaves = max(heaves, 1), masked = masked, owed = 0, marks = 0, spots = {}, skip = { ply, BodyOf(ply) }, done = -1 }
 	ply.hgPuke = o
 	ply.hgSickFace = CurTime() -- (what there is to wipe off is round the mouth: cl_screen_blood.lua)
 	going[ply] = o
@@ -314,7 +322,12 @@ local function Mouth(ply)
 	local body = BodyOf(ply)
 	if body == ply and Own(ply) then
 		local a = ply:EyeAngles()
-		return ply:EyePos() + a:Forward() * 3.4 - a:Up() * 4.6, (a:Forward() - a:Up() * 0.35):GetNormalized(), body
+		return (isvector(hg.viewAt) and hg.viewAt or ply:EyePos()) + a:Forward() * 5 - a:Up() * 3.6, (a:Forward() - a:Up() * 0.35):GetNormalized(), body
+	end
+	-- (where it was last drawn, bent over and all: that is put on after this)
+	local o = ply.hgPuke
+	if body == ply and o and o.mouth and FrameNumber() - o.mouthN < 4 then
+		return ply:LocalToWorld(o.mouth), o.mouthDir, body
 	end
 	local b = body:LookupBone(B .. "Head1")
 	local m = b and body:GetBoneMatrix(b)
@@ -323,50 +336,86 @@ local function Mouth(ply)
 	return m:GetTranslation() + a:Right() * 5.6 + a:Forward() * 0.8, (a:Right() - a:Forward() * 0.25):GetNormalized(), body
 end
 
-local function Mark(o, pos, normal, big)
-	if o.marks > 16 then return end
+-- (no more at once than the blood does)
+local laid, laidAt = 0, 0
+local function Mark(o, pos, normal)
+	local now = CurTime()
+	if laidAt < now or laidAt > now + 1 then laidAt, laid = now + 0.1, 0 end
+	if laid >= 4 or o.marks > 60 then return end
+	laid = laid + 1
 	o.marks = o.marks + 1
-	local ex = util.HG_RawDecalEx or util.DecalEx
-	local s = big and rand(0.6, 0.95) * (0.6 + 0.5 * o.much) or rand(0.14, 0.36)
-	pcall(ex, floors[random(3)], game.GetWorld(), pos, normal, o.kind == BLOOD and random(3) == 1 and Color(190, 70, 40) or color_white, s, s * rand(0.8, 1.1))
+	-- where it keeps falling on the same spot the drops get bigger, up to the fifth size
+	local key = math.Round(pos.x / 3) .. " " .. math.Round(pos.y / 3)
+	local n = (o.spots[key] or 0) + 1
+	o.spots[key] = n
+	if n > 5 then return end
+	local d = drops[random(#drops)]
+	local s = clamp(n + random(0, 2), 1, 5) * d[2]
+	local col = PAINT[o.kind][1]:Lerp(PAINT[o.kind][2], math.random())
+	pcall(util.HG_RawDecalEx or util.DecalEx, d[1], game.GetWorld(), pos, normal, col, s, s)
 end
 
--- (the engine's own light on particles leaves them nearly black)
+---------------------------------------------------------------------------
+-- in the air it is drawn the way the drops of blood are (zcblood/cl_zcblood_physics.lua): each a
+-- thin streak along the way it goes, strung together with the one before, and a wet shine on it
+---------------------------------------------------------------------------
+local core = Material("fractured/puke/blob1")
+local air, tr = {}, { mask = MASK_SOLID }
+local shade, shine = Color(0, 0, 0), Color(0, 0, 0)
+
 local function Light(pos)
-	local l = render.ComputeLighting(pos, vector_up) + render.GetLightColor(pos)
-	local k = clamp((l.x + l.y + l.z) / 3 * 0.75 + 0.12, 0.12, 1.05)
-	local top = max(l.x, l.y, l.z, 0.01)
-	return Vector(Lerp(0.35, 1, l.x / top), Lerp(0.35, 1, l.y / top), Lerp(0.35, 1, l.z / top)) * k
+	-- (of the mouth, one for the whole stream: a drop just over the floor would be black)
+	local l = render.GetLightColor(pos) + render.ComputeLighting(pos, vector_up) + render.ComputeDynamicLighting(pos, vector_up)
+	return Vector(clamp(l.x, 0.05, 1), clamp(l.y, 0.05, 1), clamp(l.z, 0.05, 1))
 end
 
-local function Drop(o, em, pos, vel, size)
-	local p = em:Add(blobs[random(2)], pos)
-	if not p then return end
-	local tone, k = TONE[o.kind], math.random()
-	local c = tone[1]:Lerp(tone[2], k)
-	local l = o.light or vector_origin
-	p:SetColor(min(c.r * l.x, 255), min(c.g * l.y, 255), min(c.b * l.z, 255))
-	p:SetVelocity(vel)
-	p:SetGravity(FALL)
-	p:SetAirResistance(12)
-	p:SetDieTime(1.7)
-	p:SetStartAlpha(o.kind == BILE and 190 or 245)
-	p:SetEndAlpha(160)
-	p:SetStartSize(size)
-	p:SetEndSize(size * 1.3)
-	p:SetStartLength(size * rand(2, 3.4))
-	p:SetEndLength(size * 1.6)
-	p:SetRoll(rand(0, 6))
-	p:SetCollide(true)
-	p:SetBounce(0)
-	p:SetCollideCallback(function(part, at, n)
-		if not o.big or at:DistToSqr(o.big) > 26 * 26 then
-			o.big = at
-			Mark(o, at, n, true)
-		elseif random(9) == 1 then Mark(o, at + VectorRand(-5, 5), n) end
-		part:SetDieTime(0)
-	end)
+local function Drop(o, pos, vel, size, linked)
+	if #air > 260 then return end
+	local tone = TONE[o.kind]
+	air[#air + 1] = { o = o, pos = pos, vel = vel, w = size, c = tone[1]:Lerp(tone[2], math.random()), t = CurTime(), link = linked }
 end
+
+local function Fly(dt)
+	local now, n = CurTime(), 0
+	for i = 1, #air do
+		local p = air[i]
+		local to = p.pos + p.vel * dt + FALL * (0.5 * dt * dt)
+		tr.start, tr.endpos, tr.filter = p.pos, to, p.o.skip
+		local hit = util.TraceLine(tr)
+		if hit.Hit then
+			if hit.HitWorld and not hit.HitSky then Mark(p.o, hit.HitPos, hit.HitNormal) end
+		elseif now - p.t < 4 and now >= p.t then
+			p.pos = to
+			p.vel = p.vel + FALL * dt
+			n = n + 1
+			air[n] = p
+		end
+	end
+	for i = #air, n + 1, -1 do air[i] = nil end
+end
+
+hook.Add("PostDrawTranslucentRenderables", "hg_puke", function(depth, sky, sky3)
+	if depth or sky or sky3 or #air == 0 then return end
+	render.SetMaterial(core)
+	local eye = EyePos()
+	local last
+	for i = 1, #air do
+		local p = air[i]
+		if p.pos:DistToSqr(eye) > 1800 * 1800 then last = nil continue end
+		local l, c = p.o.light, p.c
+		shade.r, shade.g, shade.b = min(c.r * l.x, 255), min(c.g * l.y, 255), min(c.b * l.z, 255)
+		shine.r, shine.g, shine.b, shine.a = min(255 * l.x, 255), min(246 * l.y, 255), min(170 * l.z, 255), 90
+		local streak = p.vel * 0.011
+		local tail, head = p.pos - streak, p.pos + streak
+		render.DrawBeam(tail, head, p.w, 0, 1, shade)
+		if last and last.o == p.o and p.link and last.pos:DistToSqr(p.pos) < 81 then
+			render.DrawBeam(last.pos, p.pos, (last.w + p.w) * 0.45, 0, 1, shade)
+			render.DrawBeam(last.pos, p.pos, (last.w + p.w) * 0.12, 0, 1, shine)
+		end
+		render.DrawBeam(tail, head, p.w * 0.3, 0, 1, shine)
+		last = p
+	end
+end)
 
 -- how hard it comes, 0..1, t seconds into it, and which heave it is
 local function Flow(o, t)
@@ -378,20 +427,20 @@ local function Flow(o, t)
 end
 
 hook.Add("Think", "hg_puke", function()
+	local dt = min(FrameTime(), 0.05)
+	if #air > 0 then Fly(dt) end
 	if next(going) == nil then return end
 	local now = CurTime()
-	local dt = min(FrameTime(), 0.05)
 	for ply, o in pairs(going) do
 		local t = now - o.at
 		if not IsValid(ply) or ply.hgPuke ~= o or t > FIRST + EVERY * o.heaves + 1.6 then
-			if IsValid(o.em) then o.em:Finish() end
 			going[ply] = nil
 			if IsValid(ply) and ply.hgPuke == o then ply.hgPuke = nil end
 			continue
 		end
 		local flow, i = Flow(o, t)
 		if flow > 0 and i > o.done then
-			o.done, o.big = i, nil
+			o.done = i
 			if ply == LocalPlayer() then
 				if ViewPunch then ViewPunch(Angle(9 * o.much, rand(-1.5, 1.5), 0)) end
 				if hg.ScreenPuke then hg.ScreenPuke(o.kind, (o.masked and 1 or 0.75) * o.much * (i == 0 and 1 or 0.55)) end
@@ -405,9 +454,6 @@ hook.Add("Think", "hg_puke", function()
 		if flow <= 0 and i >= 0 and t > FIRST then rate = 5 end
 		o.owed = min(o.owed + rate * dt, 16)
 		if o.owed < 1 then continue end
-		if not IsValid(o.em) then o.em = ParticleEmitter(pos) end
-		if not o.em then continue end
-		o.em:SetPos(pos)
 		o.light = Light(pos)
 		local carry = body:GetVelocity() * 0.8
 		while o.owed >= 1 do
@@ -415,7 +461,7 @@ hook.Add("Think", "hg_puke", function()
 			local v = dir * (flow > 0 and rand(70, 100) + 95 * flow * o.much or rand(4, 14)) + VectorRand(-7, 7) + carry
 			-- (spread over the whole frame: a stream, not a lump every time)
 			local ago = rand(0, max(dt, FrameTime()))
-			Drop(o, o.em, pos + v * ago + FALL * (0.5 * ago * ago) + VectorRand(-0.4, 0.4), v + FALL * ago, flow > 0 and rand(0.7, 1.9) or rand(0.25, 0.5))
+			Drop(o, pos + v * ago + FALL * (0.5 * ago * ago) + VectorRand(-0.4, 0.4), v + FALL * ago, flow > 0 and rand(0.6, 1.35) or rand(0.35, 0.6), flow > 0)
 		end
 	end
 end)
@@ -433,14 +479,26 @@ end
 function P.Body(ply)
 	local o, w, flow = Way(ply)
 	if not o then return end
-	o.jerk = Lerp(1 - math.exp(-FrameTime() * 13), o.jerk or 0, flow)
-	return (27 + 13 * o.jerk) * w, (3.5 + 2.5 * o.jerk) * w
+	local dt = FrameTime()
+	o.jerk = Lerp(1 - math.exp(-dt * 13), o.jerk or 0, flow)
+	-- (crouched they are most of the way down already)
+	local down = (ply:Crouching() or ply:GetNetVar("vomiting", 0) > CurTime()) and 1 or 0
+	o.low = math.Approach(o.low or down, down, dt * 4)
+	return Lerp(o.low, 27 + 13 * o.jerk, 11 + 11 * o.jerk) * w, Lerp(o.low, 3.5 + 2.5 * o.jerk, -2.5 + 1.5 * o.jerk) * w
 end
 
 -- one arm across the belly, the other hand on the knee (cl_tpik.lua)
 function P.Hands(ply, ent, wpn)
 	if ent ~= ply then return end
 	local o, w = Way(ply)
+	if o then
+		local m = ply:GetBoneMatrix(ply:LookupBone(B .. "Head1") or 0)
+		if m then
+			local a = m:GetAngles()
+			o.mouth = ply:WorldToLocal(m:GetTranslation() + a:Right() * 5.6 + a:Forward() * 0.8)
+			o.mouthDir, o.mouthN = (a:Right() - a:Forward() * 0.25):GetNormalized(), FrameNumber()
+		end
+	end
 	local H = hg.FracHands
 	local fr = o and w > 0.01 and H and H.Frame(ply)
 	if not fr then return end

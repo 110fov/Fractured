@@ -74,6 +74,8 @@ end
 
 local function Silenced(ply)
 	if not ply:Alive() then return true end
+	-- (whoever the pigeons have does not get to pass out of it quietly: homigrad/gib/sv_pigeons.lua)
+	if ply.hgPigeons then return false end
 	local org = ply.organism
 	if org and (org.otrub or org.alive == false) then return true end
 	return NeckSlashed(ply)
@@ -119,7 +121,7 @@ hook.Add("EntityEmitSound", "HG_VoiceCutoff", function(data)
 end)
 
 hook.Add("PlayerDeath", "HG_VoiceCutoff", StopAll)
-hook.Add("HG_OnOtrub", "HG_VoiceCutoff", StopAll)
+hook.Add("HG_OnOtrub", "HG_VoiceCutoff", function(ply) if IsValid(ply) and not ply.hgPigeons then StopAll(ply) end end)
 hook.Add("PlayerSpawn", "HG_VoiceCutoff", function(ply) playing[ply] = nil end)
 hook.Add("PlayerDisconnected", "HG_VoiceCutoff", function(ply) playing[ply] = nil end)
 

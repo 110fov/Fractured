@@ -4,12 +4,14 @@ local left = 0
 function EFFECT:Init(data)
 	local at, ang, push = data:GetOrigin(), data:GetAngles(), data:GetNormal()
 	local mid = at + Vector(0, 0, 11)
+	-- 1: only a blow, it holds
+	local few = data:GetFlags() == 1
 	-- (not more than two crates' worth at once)
 	if left < 40 then
-		for f = 0, 3 do
+		for f = 0, few and 1 or 3 do
 			local face = Angle(0, ang.y + f * 90, 0)
 			local out, side = face:Forward(), face:Right()
-			for i = 1, 4 do
+			for i = 1, few and 1 or 4 do
 				local e = ents.CreateClientProp(BOARDS[(i + f) % 2 + 1])
 				if IsValid(e) then
 					e:SetPos(at + out * 12 + side * math.Rand(-6, 6) + Vector(0, 0, 2 + i * 4.4))
@@ -34,7 +36,7 @@ function EFFECT:Init(data)
 	end
 	local em = ParticleEmitter(mid)
 	if not em then return end
-	for i = 1, 60 do
+	for i = 1, few and 16 or 60 do
 		local p = em:Add("effects/fleck_wood" .. math.random(1, 2), mid + VectorRand() * 11)
 		if p then
 			p:SetVelocity(VectorRand() * 190 + push * 70 + Vector(0, 0, math.Rand(40, 190)))

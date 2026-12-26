@@ -28,19 +28,8 @@ local PARTS = {
 	{ limb = "rleg", bone = "R_Foot", also = "R_Calf", at = Vector(19, 0, -30) },
 }
 
-local function Have(list)
-	local out = {}
-	for _, p in ipairs(list) do if file.Exists("sound/" .. p, "GAME") then out[#out + 1] = p end end
-	return out
-end
--- (no hallucination/lurker_scream.wav: that file has a loop in it and never ends by itself)
-local GHOSTS = Have({
-	"ambient/creatures/town_moan1.wav", "ambient/creatures/town_child_scream1.wav", "ambient/creatures/town_zombie_call1.wav",
-	"ambient/creatures/town_scared_sob1.wav", "ambient/creatures/town_scared_sob2.wav", "ambient/creatures/town_muffled_cry1.wav",
-	"npc/stalker/stalker_scream1.wav", "npc/stalker/stalker_scream2.wav", "npc/stalker/stalker_scream3.wav", "npc/stalker/go_alert2a.wav",
-	"ambient/levels/citadel/strange_talk3.wav", "ambient/levels/citadel/strange_talk8.wav", "hallucination/scream1.wav",
-	"ambient/voices/squeal1.wav", "npc/crow/pain1.wav", "npc/crow/die2.wav",
-})
+-- The only voice in this is theirs: the screams of a man or a woman being torn apart (Scream), and
+-- after that nobody screams any more. No moans, whispers or monsters.
 
 -- every cry is written down, so that none is left over when the flock is gone
 local function Cry(s, rag, snd, level, pitch, vol, chan)
@@ -121,7 +110,6 @@ local function Peck(s, rag, hard)
 	p:AddVelocity(dir * (hard and 260 or 130))
 	p:AddAngleVelocity(VectorRand() * (hard and 420 or 180))
 	Blood(p:GetPos() + dir * 4, dir, hard and 1.6 or 0.8)
-	Cry(s, rag, GHOSTS[math.random(#GHOSTS)], 78, math.random(65, 150), 0.65, CHAN_AUTO)
 	sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", p:GetPos(), 78, math.random(95, 130), 0.8)
 	local org = Org(s, rag)
 	if org and org.wounds and IsValid(org.owner) then
@@ -135,8 +123,15 @@ end
 local function Scream(s, rag, now)
 	local ply = s.ply
 	if s.newLife or not IsValid(ply) or not ply:Alive() or now < s.nextScream then return end
-	s.nextScream = now + math.Rand(1.1, 1.9)
-	Cry(s, rag, "zcitysnd/" .. (ThatPlyIsFemale(ply) and "female" or "male") .. "/burn/death_burn" .. math.random(10) .. ".mp3", 88, hg.VoicePitch and hg.VoicePitch(ply) or 100, 1, CHAN_VOICE)
+	-- one voice, one scream at a time: a limb that goes cuts it off and starts the next (Tear sets
+	-- nextScream to 0), otherwise it is let out to the end
+	if s.nextScream > 0 and (ply.hgVoiceBusy or 0) > now or now - (s.screamed or 0) < 0.9 then return end
+	if hg.StopVoice then hg.StopVoice(ply) end
+	s.nextScream, s.screamed = now + math.Rand(1.1, 1.9), now
+	local n = math.random(10)
+	if n == s.lastScream then n = n % 10 + 1 end
+	s.lastScream = n
+	Cry(s, rag, "zcitysnd/" .. (ThatPlyIsFemale(ply) and "female" or "male") .. "/burn/death_burn" .. n .. ".mp3", 88, hg.VoicePitch and hg.VoicePitch(ply) or 100, 1, CHAN_VOICE)
 end
 
 local function Tear(s, rag, n)
@@ -152,7 +147,6 @@ local function Tear(s, rag, n)
 	for i = 1, 5 do Blood(at + VectorRand() * 5, (out + VectorRand() * 0.5):GetNormalized(), math.Rand(1.2, 2.4)) end
 	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 95, math.random(80, 105), 1)
 	sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 90, math.random(80, 105), 1)
-	Cry(s, rag, GHOSTS[math.random(#GHOSTS)], 88, math.random(60, 85), 1, CHAN_AUTO)
 	-- what was pulling on it lets the rest swing away
 	local chest = Phys(rag, "Spine2")
 	if chest then chest:AddVelocity(out * -210) chest:AddAngleVelocity(VectorRand() * 350) end
@@ -189,7 +183,6 @@ local function Behead(s, rag)
 	for i = 1, 8 do Blood(at + VectorRand() * 4, (Vector(0, 0, 1) + VectorRand() * 0.6):GetNormalized(), math.Rand(1.4, 2.6)) end
 	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 95, 74, 1)
 	sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 95, 70, 1)
-	Cry(s, rag, GHOSTS[math.random(#GHOSTS)], 90, 60, 1, CHAN_AUTO)
 	local chest = Phys(rag, "Spine2")
 	if chest then chest:AddVelocity(Vector(0, 0, -160)) chest:AddAngleVelocity(VectorRand() * 420) end
 end
@@ -270,7 +263,6 @@ local function RipOff(s, rag, n)
 	end
 	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 95, math.random(70, 100), 1)
 	sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 92, math.random(75, 105), 1)
-	Cry(s, rag, GHOSTS[math.random(#GHOSTS)], 88, math.random(55, 90), 1, CHAN_AUTO)
 	local chest = Phys(rag, "Spine2")
 	if chest then chest:AddVelocity(VectorRand() * 420) chest:AddAngleVelocity(VectorRand() * 900) end
 end
@@ -387,7 +379,6 @@ local function Fly(s, now, dt)
 		if s.bites % 3 == 0 and hg.BloodMist then hg.BloodMist(NULL, from, VectorRand(), math.random(12, 20), false, 4) end
 		if s.bites % 11 == 0 then Rain(from, rag:GetVelocity(), 0, 1, 90) end
 		if s.bites % 7 == 0 then sound.Play("bones/bone" .. math.random(8) .. ".mp3", from, 82, math.random(85, 120), 0.8) end
-		if s.bites % 9 == 0 then Cry(s, rag, GHOSTS[math.random(#GHOSTS)], 82, math.random(60, 140), 0.8, CHAN_AUTO) end
 		Tell(s, "peck", 0)
 	end
 	return true

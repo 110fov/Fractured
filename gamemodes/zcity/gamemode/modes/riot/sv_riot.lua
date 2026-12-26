@@ -13,7 +13,8 @@ local riotWeapons = {
     "weapon_pocketknife",
     "weapon_pan",
     "weapon_hg_shovel",
-    "weapon_bat"
+    "weapon_bat",
+    "weapon_hg_rollingpin"
 }
 
 local riotConsumables = {

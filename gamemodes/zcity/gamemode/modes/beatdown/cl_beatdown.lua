@@ -373,7 +373,7 @@ local function DrawIntro(t, w, h)
 		local bw = K.TextW(name, big)
 		Slam(name, big, w * 0.06 + bw / 2, h * 0.34, s, Color(250, 245, 232), { deep = U(12), shake = 16, tilt = -4 })
 	end
-	local lines = { "Fists. Nothing else.", "Three lives each.", "Three kills in a row and you are furious.", "Unconscious for five seconds is dead.", "Hold E on your own to bring them round.", "The last team standing wins." }
+	local lines = { "Fists. Nothing else.", "Three lives each.", "Every kill buys a power. Hold G to pick one.", "Unconscious for five seconds is dead.", "Hold E on your own to bring them round.", "The last team standing wins." }
 	for i, l in ipairs(lines) do
 		local k = clamp((s - 0.7 - i * 0.26) / 0.25, 0, 1)
 		if k > 0 then
@@ -674,6 +674,7 @@ local function DrawPoster(w, h)
 end
 
 -- 1 the last one of a team   2 the last minute   3 first one down   4 helped up
+-- 5 somebody of your own shouted   6 no weapons here
 net.Receive("bd_say", function()
 	local what, who, n = net.ReadUInt(3), net.ReadEntity(), net.ReadUInt(3)
 	local lp, text, sub, c = LocalPlayer(), nil, nil, Color(196, 26, 18)
@@ -687,10 +688,11 @@ net.Receive("bd_say", function()
 	elseif what == 4 then
 		c, text = Paint(hg.BeatdownTeam(who)), T("BACK ON YOUR FEET")
 		if who ~= lp then text, sub = T("BROUGHT ROUND"), name end
-	end
+	elseif what == 5 then c, text, sub = Paint(hg.BeatdownTeam(who)), T("WAR CRY"), name
+	elseif what == 6 then text, sub = T("FISTS ONLY"), T("You drop it. This is settled by hand") end
 	if not text then return end
 	S.said = S.said or {}
-	table.insert(S.said, { text = text, sub = sub, c = c, ink = (what == 1 and n == 1 or (what == 3 or what == 4) and hg.BeatdownTeam(who) == 1) })
+	table.insert(S.said, { text = text, sub = sub, c = c, ink = (what == 1 and n == 1 or (what == 3 or what == 4 or what == 5) and hg.BeatdownTeam(who) == 1) })
 end)
 local function DrawSaid(w, h)
 	local o = S.said and S.said[1]
@@ -750,6 +752,11 @@ local function DrawMine(w, h)
 			local fs = s * (1.16 + 0.16 * jolt)
 			local jx, jy = math.Rand(-1, 1) * U(6) * jolt, math.Rand(-1, 1) * U(6) * jolt
 			Fist(fx + jx + U(3), y + jy + U(4), fs, 0, 0, 0, 190, -6)
+			-- what the bubble left you with stands round it
+			if S.beat < -1 then
+				local more = clamp(-S.beat / (MODE.BD_EXTRA or 60), 0, 1)
+				Fist(fx + jx, y + jy, fs * (1.12 + 0.12 * more), 170, 222, 255, 120 + 135 * more, -6)
+			end
 			Fist(fx + jx, y + jy, fs, Lerp(low, 74, 190), Lerp(low, 68, 26), Lerp(low, 64, 20), 255, -6)
 			local top = y + jy - fs * 0.5 + fs * 0.98 * clamp(S.beat / 100, 0, 1)
 			render.SetScissorRect(fx - fs, top, fx + fs, y + fs, true)
@@ -781,16 +788,22 @@ local function DrawMine(w, h)
 		draw.SimpleText(say, "BD_Mid", bx + U(8) + math.Rand(-j, j), by - U(27) + math.Rand(-j, j), Color(250, 245, 232), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		return
 	end
+	-- kills to spend, one mark each
 	S.streak = K.To(S.streak or 0, streak, 9)
-	for i = 1, MODE.BD_STREAK do
-		local px = bx + (i - 1) * (bw / 3 + U(4))
-		K.Stroke(px, by, bw / 3, bh * 1.4, 1, 16, 14, 13, 210)
+	local max5 = MODE.BD_STREAK
+	for i = 1, max5 do
+		local px = bx + (i - 1) * (bw / max5 + U(4))
+		K.Stroke(px, by, bw / max5, bh * 1.4, 1, 16, 14, 13, 210)
 		local k = clamp(S.streak - i + 1, 0, 1)
-		if k > 0 then K.Stroke(px, by, bw / 3, bh * 1.4, k, 220, 24, 14, 255) end
+		if k > 0 then K.Stroke(px, by, bw / max5, bh * 1.4, k, 220, 24, 14, 255) end
 	end
-	local say = streak == 0 and T("Three in a row for the fury") or (MODE.BD_STREAK - streak) .. " " .. T("more for the fury")
-	K.Stroke(bx - U(10), by - U(42), K.TextW(say, "BD_Small") + U(34), U(36), 1, 14, 12, 11, 215)
-	draw.SimpleText(say, "BD_Small", bx + U(4), by - U(24), Color(244, 238, 224), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	local say = streak == 0 and T("Every kill buys you a power") or T("Hold to use a power")
+	local key = streak > 0 and S.PowerKey and S.PowerKey()
+	local kw = key and U(44) or 0
+	K.Stroke(bx - U(10), by - U(42), K.TextW(say, "BD_Small") + U(34) + kw, U(36), 1, 14, 12, 11, 215)
+	if key then K.Key(bx + U(4), by - U(37), key, 255, true) end
+	draw.SimpleText(say, "BD_Small", bx + U(4) + kw, by - U(24), Color(244, 238, 224), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	if S.DrawLasting then S.DrawLasting(bx, by - U(54)) end
 end
 
 ---------------------------------------------------------------------------
@@ -975,6 +988,8 @@ local function DrawDead(w, h)
 	K.Sheet(0, h - bar, w, bar, 8, 7, 7, 255, 6, false, U(20))
 	if t < 3 then
 		local a = 255 * (1 - clamp((t - 2.5) / 0.4, 0, 1))
+		-- (your whole team goes out with you: that is written across the screen instead)
+		if S.big then a = a * (1 - clamp((RealTime() - S.big.at) / 0.12, 0, 1)) end
 		if d.name ~= "" then
 			local c = Paint(d.team)
 			-- whoever it was, on his feet over you
@@ -1074,6 +1089,7 @@ function MODE:HUDPaint()
 			return
 		end
 		if lp:Alive() then
+			if S.DrawRush then S.DrawRush(w, h) end
 			DrawDrops(w, h)
 			DrawFallen(w, h)
 			DrawCombo(w, h)
@@ -1084,6 +1100,7 @@ function MODE:HUDPaint()
 		DrawFeed(w, h)
 		DrawNote(w, h)
 		if lp:Alive() then DrawBack(w, h) end
+		if S.DrawWheel then S.DrawWheel(w, h) end
 	end
 	if t then
 		if t < INTRO then DrawIntro(t, w, h) else S.intro = nil end

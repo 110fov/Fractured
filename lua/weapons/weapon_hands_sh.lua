@@ -86,7 +86,7 @@ local function RagdollOwner(ent)
 end
 
 SWEP.Category = "ZCity Other"
-SWEP.Instructions = "LMB / Reload - raise / lower fists\n\nIn the raised state: LMB - strike, hold LMB - load a right hook, LMB + RMB - uppercut, RMB - block, E + LMB - push (hold it for a harder one)\nOn the floor: middle mouse button - push, hold CTRL - kick\n\nIn the lowered state: RMB - raise the object, R - check the pulse\n\nWhen holding the object: Reload - fix the object in air, E - spin the object in the air."
+SWEP.Instructions = "LMB / Reload - raise / lower fists\n\nIn the raised state: LMB - strike, hold LMB - load a right hook, LMB + RMB - uppercut, RMB - block, E + LMB - push (hold it for a harder one)\nOn the floor: middle mouse button - push, hold CTRL - kick\n\nIn the lowered state: RMB - raise the object, R - check the pulse, hold the middle mouse button on the chest of somebody on the ground - CPR\n\nWhen holding the object: Reload - fix the object in air, E - spin the object in the air."
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 SWEP.HoldType = "normal"
@@ -1275,15 +1275,7 @@ function SWEP:ApplyForce()
 					return -- skip throw while assimilating
 				end
 				
-				local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
-
-				local tr = {}
-				tr.start = TargetPos
-				tr.endpos = TargetPos - vector_up * 16
-				tr.mask = MASK_SOLID_BRUSHONLY
-				local trace = util.TraceLine(tr)
-
-				if bone != "ValveBiped.Bip01_Spine2" or not trace.Hit then
+				do
 					-- Adrenaline-based throwing force system
 					local baseForce = 10000
 					local maxForce = 16500
@@ -1326,48 +1318,10 @@ function SWEP:ApplyForce()
 					return
 				end
 
-				if org and bone == "ValveBiped.Bip01_Spine2" and trace.Hit then
-					if self.firstTimePrint then
-						if not ply2.noHead then
-							ply:ChatPrint("You are beginning to perform CPR.")
-						else
-							ply:ChatPrint("I dont think CPR would help here...")
-						end
-					end
-
-					self.firstTimePrint = false
-					if (self.CPRThink or 0) < CurTime() then
-						self.CPRThink = CurTime() + (1 / 120) * 60
-						if org.alive then
-							//org.o2[1] = math.min(org.o2[1] + hg.organism.OxygenateBlood(org) * 2 * (ply.Profession == "doctor" and 2 or 1), org.o2.range)
-							local cprMul = hg.occs and hg.occs.DoctorCPRMul(ply) or 1
-							org.pulse = math.min(org.pulse + 5 * cprMul,70)
-							org.CO = math.Approach(org.CO, 0, cprMul)
-							org.COregen = math.Approach(org.COregen, 0, cprMul)
-							
-							if math.random(3) == 1 then
-								org.lungsfunction = true
-							end
-
-							if math.random(50) == 1 and not (hg.occs and hg.occs.Active(ply, "doctor")) then
-								local dmginfo = DamageInfo()
-								dmginfo:SetDamageType(DMG_CRUSH)
-								dmginfo:SetInflictor(self)
-								hg.organism.input_list.chest(org, 1, 5, dmginfo)
-							end
-
-							if org.pulse > 15 then org.heartstop = false end
-						end
-
-						phys:ApplyForceCenter(-vector_up * 6000)
-
-						--self.CarryEnt:EmitSound("physics/body/body_medium_impact_soft" .. tostring(math.random(7)) .. ".wav")
-					end
-				end
-			else
-				self.firstTimePrint = true
-				self.firstTimePrint2 = true
 			end
+
+			-- CPR is the middle mouse button (homigrad/sh_cpr.lua)
+			if hg.CPR and hg.CPR(self, ply, phys, TargetPos) then return end
 
 			if ply:KeyDown(IN_ATTACK) and (ply.organism and ply.organism.superfighter)
 				and not (self.GetIsChoking and self:GetIsChoking()) then
@@ -1738,7 +1692,7 @@ function SWEP:Think()
 
 	-- fracLootHold: the loot screen is holding this (sv_inventory.lua LootGrab)
 	local lootHold = self.fracLootHold ~= nil and self.fracLootHold == self.CarryEnt
-	if IsValid(owner) and (owner:KeyDown(IN_ATTACK2) or lootHold) and not self:GetFists() then
+	if IsValid(owner) and (owner:KeyDown(IN_ATTACK2) or lootHold or hg.CPRHold and hg.CPRHold(self, owner)) and not self:GetFists() then
 		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
 	elseif self.CarryEnt then
 		self:SetCarrying()

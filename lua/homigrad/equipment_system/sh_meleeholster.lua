@@ -35,6 +35,7 @@ end
 local SEEN = { weapon_chair_leg = "hip", weapon_hg_metalpot = "hip", weapon_hg_crowbar_gordon = "back" }
 function hg.MeleeStowSpot(wep)
 	if not IsValid(wep) or not wep.ismelee2 then return end
+	if wep.NoBelt then return end -- a chair, a monitor: nobody has that on a belt
 	local class = wep:GetClass()
 	if SEEN[class] then return SEEN[class] end
 	-- (size: melee_combat/sh_melee_combat.lua. 1 and 2 are knives, hammers, bottles)
@@ -51,7 +52,7 @@ if SERVER then
 		if not hg_meleeholsters:GetBool() then return end
 		if oldWeapon == newWeapon then return end
 		if not IsValid(oldWeapon) or not hg.IsLargeMelee(oldWeapon) or oldWeapon.NoDrop then return end
-		if hg.HasMeleeHolster(ply) then return end
+		if hg.HasMeleeHolster(ply) and not oldWeapon.NoBelt then return end
 		if (ply.MH_HoldUntil or 0) > CurTime() then return end -- in an execution it stays in the hand
 
 		timer.Simple(0, function()
@@ -66,7 +67,7 @@ if SERVER then
 	-- stunned / can't hold it anymore: put it away instead of dropping it
 	function hg.MeleeHolsterSave(ply, wep)
 		if not IsValid(ply) or not ply:IsPlayer() or not IsValid(wep) then return false end
-		if not hg.HasMeleeHolster(ply) then return false end
+		if not hg.HasMeleeHolster(ply) or wep.NoBelt then return false end
 		if ply.organism and ply.organism.rarmamputated then return false end
 
 		local hands = ply:GetWeapon("weapon_hands_sh")

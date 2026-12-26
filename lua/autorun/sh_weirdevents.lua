@@ -547,131 +547,69 @@ if SERVER then
 	end
 	--//
 
-	local function SpawnFigure(ply, kind)
-		if not IsValid(ply) or not ply:Alive() then return end
-		if figures[ply] then return end -- one active figure per target
-		if not IsFracturedRound() then return end -- fake players only in Fractured
+	--\\ The people who are not there. What they do is up to the one machine that sees them
+	-- (homigrad/cl_frac_ghosts.lua); here it is only decided who sees which kind, and when.
+	-- The worse the kind, the later in the round it begins, and the more there is of it then
+	util.AddNetworkString("frac_ghost")
+	local GHOSTS = { -- name, from what decay on, how common
+		{ "pass", 0, 10 }, { "peek", 0, 9 }, { "follow", 0.1, 7 }, { "circle", 0.25, 7 },
+		{ "crowd", 0.42, 7 }, { "charge", 0.36, 9 }, { "behind", 0.5, 6 }, { "creep", 0.62, 9 },
+	}
+	local GHOST_N = {}
+	for i, k in ipairs(GHOSTS) do GHOST_N[k[1]] = i end
+	local MEAN = { charge = true, creep = true, behind = true, circle = true }
 
-		local now = CurTime()
-		local eyePos = ply:EyePos()
-		local fwd = ply:GetAimVector()
-		fwd.z = 0
-		if fwd:LengthSqr() < 1 then
-			fwd = ply:GetForward()
-			fwd.z = 0
-		end
-		fwd:Normalize()
-		local right = fwd:Angle():Right()
+	local function Decay() return hg.FracDecay and hg.FracDecay() or 0 end
 
-		if kind == "runpast" then
-			-- spawn off to one side ahead of the player, run across their view
-			local side = (math.random(2) == 1) and 1 or -1
-			local dist = math.Rand(600, 900)
-			local offset = (fwd * math.Rand(0.35, 0.8) + right * side) :GetNormalized() * dist
-			local spot = GroundSpot(ply:GetPos() + offset)
-			if not spot then return end
-			if spot:DistToSqr(ply:GetPos()) < 250 * 250 then return end
-
-			-- travel direction: across the view toward the other side
-			local goal = ply:GetPos() - right * side * math.Rand(180, 300) + fwd * math.Rand(-60, 160)
-			local dir = goal - spot
-			dir.z = 0
-			if dir:LengthSqr() < 1 then return end
-			dir:Normalize()
-
-			local ent = BaseFigure(ply, spot, dir:Angle(), 200)
-			if not ent then return end
-			local seq = SeqOr(ent, "run_all_01", "run_all", "walk_all")
-			if seq > 0 then
-				ent:SetSequence(seq)
-				ent:SetCycle(0)
-				pcall(ent.ResetSequenceInfo, ent)
-			end
-
-			figures[ply] = {
-				ent = ent, kind = "runpast", dir = dir, speed = math.Rand(190, 240),
-				lastMove = now, removeAt = now + math.Rand(3.5, 5), fadeAt = now + math.Rand(2.8, 4.2),
-				baseAlpha = 200,
-			}
-
-			-- faint footsteps on the figure as it passes
-			for _, delay in ipairs({0.7, 1.9}) do
-				timer.Simple(delay, function()
-					if IsValid(ent) and IsValid(ply) then
-						PlayFor(ply, PickSound(SND_STEPS), ent:GetPos(), 62, math.Rand(92, 106), 0.65)
-					end
-				end)
-			end
-
-		elseif kind == "stare" then
-			-- appear in front, face them, slowly fade away
-			local placed
-			for _ = 1, 4 do
-				local ang = math.Rand(-35, 35)
-				local dir = Angle(0, ply:GetAngles().y + ang, 0):Forward()
-				local dist = math.Rand(160, 330)
-				local spot = GroundSpot(eyePos + dir * dist)
-				if spot then
-					-- needs line of sight or it pops through a wall
-					local tr = util.TraceLine{start = eyePos, endpos = spot + Vector(0, 0, 50), mask = MASK_SOLID_BRUSHONLY}
-					if not tr.Hit or tr.Fraction > 0.85 then placed = spot break end
+	-- kind: nil = whichever suits how late it is. calm: nothing that jumps at you
+	function hg.FracGhost(ply, kind, calm)
+		if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or ply:IsBot() then return false end
+		if ply.organism and ply.organism.otrub then return false end
+		if figures[ply] or ply.hgPigeons or (ply.ZC_GhostUntil or 0) > CurTime() then return false end
+		local d = Decay()
+		if not GHOST_N[kind or ""] then
+			local total, pick = 0, {}
+			for _, k in ipairs(GHOSTS) do
+				if d >= k[2] and not (calm and MEAN[k[1]]) then
+					-- the harmless ones make room for the others
+					local w = k[3] * (k[2] > 0.3 and 0.5 + 1.6 * d or 1.2 - 0.75 * d)
+					total = total + w
+					pick[#pick + 1] = { k[1], total }
 				end
 			end
-			if not placed then return end
-
-			local faceAng = eyePos - placed
-			faceAng.z = 0
-			faceAng = faceAng:Angle()
-			local ent = BaseFigure(ply, placed, faceAng, 190)
-			if not ent then return end
-			local seq = SeqOr(ent, "idle_all_01", "lineidle01", "idle01")
-			if seq > 0 then
-				ent:SetSequence(seq)
-				ent:SetCycle(0)
-				pcall(ent.ResetSequenceInfo, ent)
-			end
-
-			figures[ply] = {
-				ent = ent, kind = "stare", removeAt = now + math.Rand(3.2, 4.6),
-				fadeAt = now + math.Rand(1.8, 2.8), baseAlpha = 190,
-			}
-
-			PlayFor(ply, PickSound(SND_WHISPER), placed, 72, math.Rand(85, 105), 0.9)
-
-		elseif kind == "scare" then
-			-- jumpscare: right in your face, fully opaque, then gone
-			local placed
-			for _ = 1, 4 do
-				local ang = math.Rand(-25, 25)
-				local dir = Angle(0, ply:GetAngles().y + ang, 0):Forward()
-				local dist = math.Rand(90, 140)
-				local spot = GroundSpot(eyePos + dir * dist)
-				if spot and spot:DistToSqr(ply:GetPos()) > 60 * 60 then
-					local tr = util.TraceLine{start = eyePos, endpos = spot + Vector(0, 0, 55), mask = MASK_SOLID_BRUSHONLY}
-					if not tr.Hit or tr.Fraction > 0.9 then placed = spot break end
-				end
-			end
-			if not placed then return end
-
-			local faceAng = eyePos - placed
-			faceAng.z = 0
-			faceAng = faceAng:Angle()
-			local ent = BaseFigure(ply, placed, faceAng, 255)
-			if not ent then return end
-			local seq = SeqOr(ent, "idle_all_01", "lineidle01", "idle01")
-			if seq > 0 then
-				ent:SetSequence(seq)
-				ent:SetCycle(0)
-				pcall(ent.ResetSequenceInfo, ent)
-			end
-
-			figures[ply] = {
-				ent = ent, kind = "scare", removeAt = now + math.Rand(1.1, 1.8),
-				fadeAt = now + math.Rand(0.8, 1.2), baseAlpha = 255,
-			}
+			local r = math.Rand(0, total)
+			for _, k in ipairs(pick) do if r <= k[2] then kind = k[1] break end end
 		end
+		if not kind then return false end
+		-- they wear the faces of the people in this round, the dead ones as well
+		local looks = {}
+		for _, p in player.Iterator() do if p ~= ply and p:Team() ~= TEAM_SPECTATOR and (p:GetModel() or "") ~= "" then looks[#looks + 1] = p end end
+		table.Shuffle(looks)
+		if #looks == 0 or math.random() < 0.08 + 0.12 * d then table.insert(looks, 1, ply) end -- sometimes it is you
+		local n = math.min(#looks, 7)
+		net.Start("frac_ghost")
+			net.WriteUInt(GHOST_N[kind], 4)
+			net.WriteUInt(n, 4)
+			for i = 1, n do net.WriteEntity(looks[i]) end
+		net.Send(ply)
+		ply.ZC_GhostUntil = CurTime() + 7
+		if MEAN[kind] then ply.ZC_GhostMean = CurTime() + 30 end
+		return true
 	end
 
+	-- one of them reached you
+	net.Receive("frac_ghost", function(_, ply)
+		local now = CurTime()
+		if not ply:Alive() or (ply.ZC_GhostMean or 0) < now or (ply.ZC_GhostHit or 0) > now then return end
+		ply.ZC_GhostMean, ply.ZC_GhostHit = 0, now + 6
+		local org = ply.organism
+		if org then
+			org.fearadd = (org.fearadd or 0) + 1.6
+			org.adrenalineAdd = math.min((org.adrenalineAdd or 0) + 0.5, 1.5)
+			org.disorientation = math.max(org.disorientation or 0, 1.2)
+		end
+		if hg.FracStartHallu then hg.FracStartHallu(ply, 25) end
+	end)
 	--\\ Noise bursts around a player
 	local function NoiseBurst(ply)
 		if not IsValid(ply) or not ply:Alive() then return end
@@ -740,11 +678,7 @@ if SERVER then
 	local function EventJumpscare(ply)
 		if not IsValid(ply) or not ply:Alive() then return end
 
-		SpawnFigure(ply, "scare")
-		if not figures[ply] then return end
-
-		PlayFor(ply, PickSound(SND_SCARE), ply:EyePos(), 100, math.Rand(85, 115), 1)
-		pcall(ply.ViewPunch, ply, Angle(math.Rand(-6, 6), math.Rand(-6, 6), math.Rand(-4, 4)))
+		hg.FracGhost(ply, math.random(2) == 1 and "behind" or "charge")
 	end
 
 	local function EventSnatch(ply)
@@ -804,26 +738,26 @@ if SERVER then
 		end
 	end
 
-	-- Jumpscares are rare, and only ever roll inside the Fractured round.
+	-- Only ever inside the Fractured round. from: how far it has to have come apart for that
 	local EVENTS = {
-		{weight = 1, fn = EventJumpscare, fractured = true},
-		{weight = 2, fn = EventSnatch},
-		{weight = 2, fn = EventDance},
-		{weight = 3, fn = NoiseBurst},
+		{weight = 3, fn = EventJumpscare, fractured = true, from = 0.45},
+		{weight = 2, fn = EventSnatch, from = 0.3},
+		{weight = 2, fn = EventDance, from = 0.08},
+		{weight = 3, fn = NoiseBurst, from = 0},
 	}
 
 	local function PickEvent()
 		local fractured = IsFracturedRound()
-		local total = 0
+		local total, d = 0, Decay()
 
 		for _, e in ipairs(EVENTS) do
-			if not e.fractured or fractured then total = total + e.weight end
+			if (not e.fractured or fractured) and d >= e.from then total = total + e.weight end
 		end
 		if total == 0 then return nil end
 
 		local r = math.Rand(0, total)
 		for _, e in ipairs(EVENTS) do
-			if not e.fractured or fractured then
+			if (not e.fractured or fractured) and d >= e.from then
 				r = r - e.weight
 				if r <= 0 then return e.fn end
 			end
@@ -834,6 +768,8 @@ if SERVER then
 
 	--\\ Director
 	local nextEvent = 0
+	-- how often: the further the round has come apart, the less time between two of anything
+	local function Gap(early, late) return Lerp(Decay(), early, late) end
 
 	hook.Add("Think", "ZC_WeirdDirector", function()
 		if not cvEnable:GetBool() then return end
@@ -862,6 +798,17 @@ if SERVER then
 		end
 
 		for _, ply in ipairs(player.GetAll()) do
+			-- the people who are not there: now and then to everybody, all the time to somebody
+			-- who is hallucinating
+			if ply:Alive() and Decay() > 0 then
+				if not ply.ZC_NextGhost or ply.ZC_NextGhost > now + 120 then ply.ZC_NextGhost = now + Gap(math.Rand(8, 40), math.Rand(4, 16)) end
+				if now >= ply.ZC_NextGhost then
+					ply.ZC_NextGhost = now + (hg.FracGhost(ply) and Gap(math.Rand(34, 62), math.Rand(13, 28)) * (ply.FracHallucinating and 0.6 or 1) or 3)
+				end
+			else
+				ply.ZC_NextGhost = nil
+			end
+
 			-- hallucination window upkeep
 			if ply.FracHallucinating then
 				if not ply:Alive() or now >= (ply.ZC_HalluUntil or 0) then
@@ -875,8 +822,8 @@ if SERVER then
 
 					-- fake figures while hallucinating
 					if now >= (ply.ZC_NextFig or 0) then
-						ply.ZC_NextFig = now + math.Rand(cvFigGapMin:GetFloat(), cvFigGapMax:GetFloat())
-						SpawnFigure(ply, math.Rand(0, 100) < 55 and "runpast" or "stare")
+						ply.ZC_NextFig = now + math.Rand(cvFigGapMin:GetFloat(), cvFigGapMax:GetFloat()) * Gap(1, 0.6)
+						hg.FracGhost(ply)
 					end
 
 					-- noises while hallucinating
@@ -901,36 +848,13 @@ if SERVER then
 					local ok, err = pcall(f.vision.think, ply, f, now, dt)
 					if not ok then ErrorNoHalt("[visions] " .. tostring(err) .. "\n") end
 					if not ok or now >= f.removeAt then ClearFigure(ply) end
-				elseif f.kind == "runpast" then
-					local dt = now - (f.lastMove or now)
-					f.lastMove = now
-					if dt > 0 and dt < 0.5 then
-						local nextPos = ent:GetPos() + f.dir * f.speed * dt
-						nextPos.z = ent:GetPos().z
-						ent:SetPos(nextPos)
-						ent:SetAngles(f.dir:Angle())
-					end
-					if now >= f.removeAt then
-						ClearFigure(ply)
-					elseif now >= f.fadeAt then
-						local frac = math.Clamp((f.removeAt - now) / math.max(0.1, f.removeAt - f.fadeAt), 0, 1)
-						ent:SetColor(Color(255, 255, 255, f.baseAlpha * frac))
-					end
-				else
-					-- stare + scare: fade near the end, then remove
-					if now >= f.removeAt then
-						ClearFigure(ply)
-					elseif now >= f.fadeAt then
-						local frac = math.Clamp((f.removeAt - now) / math.max(0.1, f.removeAt - f.fadeAt), 0, 1)
-						ent:SetColor(Color(255, 255, 255, f.baseAlpha * frac))
-					end
 				end
 			end
 		end
 
 		-- one-off event roll
 		if now < nextEvent then return end
-		nextEvent = now + math.Rand(0.6, 1.4) * math.max(5, cvInterval:GetFloat())
+		nextEvent = now + math.Rand(0.6, 1.4) * math.max(5, cvInterval:GetFloat()) * Gap(0.6, 0.28)
 
 		local pool = {}
 		for _, ply in ipairs(player.GetAll()) do
@@ -940,17 +864,21 @@ if SERVER then
 		end
 		if #pool == 0 then return end
 
-		local target = pool[math.random(#pool)]
-
-		if math.Rand(0, 100) < cvHalluChance:GetFloat() then
-			StartHallu(target)
-		else
-			local fn = PickEvent()
-			if fn then fn(target) end
+		-- (one of ten people would hardly ever have had a turn)
+		table.Shuffle(pool)
+		for i = 1, math.ceil(#pool * Gap(0.25, 0.7)) do
+			local target = pool[i]
+			if math.Rand(0, 100) < cvHalluChance:GetFloat() + 45 * Decay() then
+				StartHallu(target)
+			else
+				local fn = PickEvent()
+				if fn then fn(target) end
+			end
 		end
 	end)
 
-	-- hg_halluc hunter|guide|echo|stare|runpast|scare, or nothing for a whole spell of it
+	-- hg_halluc hunter|guide|echo, or pass|peek|follow|circle|crowd|charge|creep|behind (hg_ghost
+	-- shows those too), or nothing for a whole spell of it
 	concommand.Add("hg_halluc", function(ply, _, args)
 		if not IsValid(ply) or not (ply:IsAdmin() or game.SinglePlayer()) then return end
 		testUntil = CurTime() + 90
@@ -965,7 +893,8 @@ if SERVER then
 		if VISIONS[kind] then
 			if not StartVision(ply, kind) then ply:ChatPrint("[halluc] " .. kind .. ": nothing to show here (echo needs a killing nearby, guide a body or a gun further off)") end
 		else
-			SpawnFigure(ply, kind)
+			ply.ZC_GhostUntil = 0
+			hg.FracGhost(ply, kind)
 		end
 	end)
 end

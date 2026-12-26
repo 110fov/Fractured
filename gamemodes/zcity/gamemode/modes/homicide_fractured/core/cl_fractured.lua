@@ -46,6 +46,8 @@ function MODE:RenderScreenspaceEffects()
 	end
 
 	local now = CurTime()
+	-- the longer the round has gone on, the more of all of it
+	local decay = hg.FracDecay and hg.FracDecay() or 0
 
 	-- Stray thoughts nobody sent you. Hold everything for the first minute of
 	-- the round and re-arm the schedule whenever a new round starts.
@@ -56,18 +58,18 @@ function MODE:RenderScreenspaceEffects()
 	end
 
 	if now >= roundBegin + 60 and now > nextThought then
-		nextThought = now + math.Rand(50, 110)
+		nextThought = now + math.Rand(Lerp(decay, 50, 20), Lerp(decay, 110, 42))
 		hg.CreateNotification(table.Random(HALLUCINATION_THOUGHTS))
 	end
 
 	-- The world bending for a second or two.
 	if now > nextPulse then
-		nextPulse = now + math.Rand(28, 75)
-		pulseEnd = now + math.Rand(1.4, 3)
+		nextPulse = now + math.Rand(Lerp(decay, 28, 8), Lerp(decay, 75, 22))
+		pulseEnd = now + math.Rand(1.4, 3 + 2 * decay)
 	end
 
 	if now < pulseEnd then
-		local strength = math.Clamp(pulseEnd - now, 0, 1)
+		local strength = math.Clamp(pulseEnd - now, 0, 1) * (1 + 0.8 * decay)
 		local wob = math.sin(now * 9) * 0.5 + math.sin(now * 4.7) * 0.5
 
 		tab[ "$pp_colour_brightness" ] = strength * 0.06
@@ -76,6 +78,6 @@ function MODE:RenderScreenspaceEffects()
 		tab[ "$pp_colour_addr" ] = strength * (0.015 + wob * 0.01)
 
 		DrawColorModify(tab)
-		DrawMotionBlur(0.4, 0.55 + strength * 0.2, 0.01)
+		DrawMotionBlur(0.4, 0.55 + math.min(strength, 1.6) * 0.2, 0.01)
 	end
 end

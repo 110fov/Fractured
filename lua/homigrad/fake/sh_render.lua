@@ -237,6 +237,7 @@ end
 		if CLIENT and ownsKickBody and not inGetup and not legControl and hg.ApplyKickPose then
 			pcall(hg.BonePass, ent, hg.ApplyKickPose, ent, ply, wep)
 		end
+		if CLIENT and hg.DrunkPose and not inGetup and ply:GetNWFloat("hgDrunkTill", 0) > CurTime() then pcall(hg.BonePass, ent, hg.DrunkPose, ent, ply, wep) end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
 		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.BonePass, ent, hg.MoveArms, ent, ply, wep) end
 		-- both hands on what is being pulled out of them (cl_pullout_pose.lua)
@@ -286,7 +287,9 @@ end
 			or (hideOwnFakeHead and hg.OwnFakeCamOutside and hg.OwnFakeCamOutside())
 		-- a blood fountain alone (a headshot / neck wound) used to hide the head
 		-- too; only a body that really lost its head may be drawn headless
-		local wawanted = viewerIsOther and !(fountains[ent] and headGone) and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
+		-- you are dead and look out of their eyes (not: at them, with a camera of the mode)
+		local inEyes = !lply:Alive() and viewmode == 1 and lply:GetNWEntity("spect") == ply and (hg.spectOutside or 0) < FrameNumber() - 2
+		local wawanted = viewerIsOther and !(fountains[ent] and headGone) and (!inEyes and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
 		-- Previously the first-person hide scale stayed on the head bone and
 		-- was re-applied every frame, leaving an invisible head on the ragdoll.
@@ -306,7 +309,7 @@ end
 					-- Bots sometimes retained a stale collapsed head scale from a
 					-- previous fake/spectate pass; living bots should have a head.
 					-- (but not while you look out of it)
-					mat:SetScale(not lply:Alive() and viewmode == 1 and lply:GetNWEntity("spect") == ply and wawanted or Vector(1, 1, 1))
+					mat:SetScale(inEyes and wawanted or Vector(1, 1, 1))
 				elseif (!hg_thirdperson:GetBool() and !(hg.LensOn and hg.LensOn()) and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
 					mat:SetScale(wawanted)
 				end

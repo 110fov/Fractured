@@ -29,6 +29,8 @@ local function HeadPos(rag)
 	return pos + ang:Forward() * 4, bone
 end
 
+hg.StompHeadPos = HeadPos -- (the charged stomp: sh_kick_charge.lua)
+
 local function InReach(ply, head, slack)
 	local feet = ply:GetPos()
 	if head.z - feet.z > 26 or head.z - feet.z < -26 then return false end

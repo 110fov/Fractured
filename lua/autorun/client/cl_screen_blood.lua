@@ -117,7 +117,7 @@ function hg.ScreenBlood(severity, area, yellow)
     RefreshSplats()
 
     -- Direct blood spots, sized like the supplied mod's 225px shot images.
-    local shots = 2 + math.floor(severity * 3)
+    local shots = yellow and 0 or 2 + math.floor(severity * 3) -- (sick: only the small ones)
     for i = 1, shots do
         local size = sw * math.Rand(0.07, 0.14) * (i == 1 and 1.15 or 1)
 
@@ -155,7 +155,7 @@ function hg.ScreenBlood(severity, area, yellow)
     end
 
     -- A few smaller soft droplets for depth.
-    local drops = 2 + math.floor(severity * 4)
+    local drops = (2 + math.floor(severity * 4)) * (yellow and 2 or 1)
     for i = 1, drops do
         local size = base * math.Rand(0.022, 0.060)
         local x = math.Rand(0.02 * sw, 0.98 * sw)

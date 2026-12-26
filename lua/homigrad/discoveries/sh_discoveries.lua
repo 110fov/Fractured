@@ -99,6 +99,7 @@ if SERVER then
 		local gm = "gamemodes/zcity/gamemode/"
 		Folder(gm .. "modes", out, SKIP)
 		Read(gm .. "libraries/sv_lootspawn.lua", out)
+		Read("lua/homigrad/sh_prop_weapons.lua", out) -- what lies about on the maps
 		Folder("lua/homigrad/playerclass/classes", out)
 		Folder("lua/homigrad/occupations", out)
 		Read("lua/initpost/menu-n-derma/derma/cl_menu_traitor.lua", out)

@@ -84,6 +84,7 @@ XP.Loadouts = {
 			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},
 			["weapon_medkit_sh"] = {points = 5, price = 5000, level = 5},
 			["weapon_hg_razor"] = Unlock(2, true),
+			["weapon_hg_boxcutter"] = {points = 1, price = 1000, free = true},
 			["weapon_osapb"] = Unlock(3, true),
 			["weapon_traitor_ied"] = Unlock(5),
 			["weapon_traitor_ied_shitty"] = Unlock(2),

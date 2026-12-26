@@ -1,13 +1,13 @@
 if SERVER then AddCSLuaFile() end
-SWEP.Base = "weapon_melee"
+SWEP.Base = "weapon_hg_prop"
 SWEP.PrintName = "Cinderblock"
-SWEP.Instructions = "A Cinderblock, used for building and construction."
+SWEP.Instructions = "A Cinderblock, used for building and construction.\n\nLMB to attack, hold it for a heavy blow.\nRMB to block.\nRMB + LMB for a second blow, hold them to throw it."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 
-SWEP.Weight = 0
-SWEP.WorldModelExchange =  "models/props_junk/cinderblock01a.mdl"
+SWEP.weight = 3
+SWEP.WorldModel =  "models/props_junk/cinderblock01a.mdl"
 SWEP.WorldModelReal = "models/viper/mw/weapons/v_cinderblock.mdl"
 SWEP.WorldModelExchange =  "models/props_junk/cinderblock01a.mdl"
 SWEP.ViewModel = ""
@@ -93,61 +93,17 @@ SWEP.PainMultiplier = 1.5
 SWEP.SwingAng = -30
 SWEP.SwingAng2 = 0
 
-SWEP.holsteredBone = "ValveBiped.Bip01_Pelvis" -- Different attachment point
-SWEP.holsteredPos = Vector(-1.1, -9, -5.3) -- Adjust position
-SWEP.holsteredAng = Angle(195, 75, 230) -- Adjust rotation
-SWEP.Concealed = false -- wont show up on the body
-SWEP.HolsterIgnored = true -- the holster system will ignore
-SWEP.Ignorebelt = true
-
-
-
-function SWEP:SecondaryAttack()
-    self.AttackHit = self:GetRandomCinderHitSound()
-    self.BaseClass.SecondaryAttack(self)
-end
-
-function SWEP:PrimaryAttack()
-    self.AttackHit = self:GetRandomCinderHitSound()
-    self.BaseClass.PrimaryAttack(self)
-end
-
-
-
-SWEP.NoHolster = true
 SWEP.MinSensivity = 0.75
-SWEP.CinderHitSounds = {
-    "cinderblock/cinderhit1.ogg",
-    "cinderblock/cinderhit2.ogg",
-    "cinderblock/cinderhit3.ogg",
-    "cinderblock/cinderhit4.ogg",
-}
+SWEP.HoldToThrow = true
+SWEP.HolsterLarge = true
+SWEP.NoBelt = true
+SWEP.ThrowSpeed = 620
+SWEP.HitSounds = { "cinderblock/cinderhit1.ogg", "cinderblock/cinderhit2.ogg", "cinderblock/cinderhit3.ogg", "cinderblock/cinderhit4.ogg" }
 
-function SWEP:GetRandomCinderHitSound()
-    return self.CinderHitSounds[math.random(#self.CinderHitSounds)]
-end
-
-function SWEP:InitAdd()
-    util.PrecacheSound("cinderblock/cinderhit1.ogg")
-    util.PrecacheSound("cinderblock/cinderhit2.ogg")
-    util.PrecacheSound("cinderblock/cinderhit3.ogg")
-    util.PrecacheSound("cinderblock/cinderhit4.ogg")
-end
-
-function SWEP:PrimaryAttackAdd(ent, trace)
-    if SERVER and IsValid(ent) and self:IsEntSoft(ent) then
-        local owner = self:GetOwner()
-        if IsValid(owner) then
-            owner:EmitSound(self:GetRandomCinderHitSound(), 50, math.random(95,105))
-        end
-    end
-end
-
-function SWEP:SecondaryAttackAdd(ent, trace)
-    if SERVER and IsValid(ent) and self:IsEntSoft(ent) then
-        local owner = self:GetOwner()
-        if IsValid(owner) then
-            owner:EmitSound(self:GetRandomCinderHitSound(), 50, math.random(95,105))
-        end
-    end
+-- on somebody it is heard as well
+function SWEP:OnPropHit(ent, trace)
+	if IsValid(ent) and self:IsEntSoft(ent) then
+		self:GetOwner():EmitSound(self.HitSounds[math.random(#self.HitSounds)], 50, math.random(95, 105))
+	end
+	return true
 end

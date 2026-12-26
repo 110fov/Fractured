@@ -48,6 +48,9 @@ local CLASS = {
 	weapon_mpl50 = {shove = 0.32},
 	weapon_hg_tonfa = {shove = 0.33},
 	weapon_hg_cleaver = {shove = 0.31},
+	weapon_hg_sickle = {shove = 0.31},
+	weapon_hg_rollingpin = {shove = 0.32},
+	weapon_hg_hookedwrench = {shove = 0.32},
 	weapon_hg_taiga = {shove = 0.31},
 	weapon_hg_kukri = {shove = 0.31},
 }

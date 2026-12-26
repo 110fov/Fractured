@@ -322,6 +322,97 @@ local function GetLyingSeq(rag)
 	return GetLyingSeqBones(rag)
 end
 
+---------------------------------------------------------------------------
+-- which way up: the moves of sv_getup_moves.lua and the old clips, by how they lie and how they are
+---------------------------------------------------------------------------
+-- how somebody lies: "back" / "belly" / "side", and which of their sides is up (> 0: the left one)
+local function Lying(rag)
+	local BD = hg.BodyDrive
+	local body = BD and BD.Build(rag)
+	if not body then return end
+	local _, chest, cl = BD.SpineFrame(body)
+	local _, hips, hl = BD.PelvisFrame(body)
+	local up, left = chest.z * 0.6 + hips.z * 0.4, cl.z * 0.6 + hl.z * 0.4
+	if math.abs(up) < 0.55 and math.abs(left) > 0.45 then return "side", left end
+	return up > 0 and "back" or "belly", left
+end
+
+local function Bad(org, limb)
+	return (org[limb] or 0) >= 1 or org[limb .. "dislocation"] or org[limb .. "amputated"]
+end
+
+-- in a fight: hit somebody or been hit, or shooting, a moment ago
+local function Fought(ply) if IsValid(ply) and ply:IsPlayer() then ply.hgFightAt = CurTime() end end
+hook.Add("HomigradDamage", "HG-GetupFight", function(victim, dmginfo)
+	local att = dmginfo:GetAttacker()
+	if not IsValid(att) or not IsValid(victim) or not (att:IsPlayer() or att:IsNPC() or att:IsNextBot()) then return end
+	local ply = victim:IsPlayer() and victim or hg.RagdollOwner(victim)
+	if ply == att then return end
+	Fought(ply)
+	Fought(att)
+end)
+hook.Add("EntityFireBullets", "HG-GetupFight", function(ent) if ent:IsPlayer() then ent.hgFightAt = CurTime() end end)
+
+function hg.GetupState(ply)
+	local org = ply.organism or {}
+	local adr = math.Clamp((org.adrenaline or 0) / 1.5, 0, 1)
+	local fear = math.Clamp(org.fear or 0, 0, 1)
+	local fight = 1 - Frac(CurTime() - (ply.hgFightAt or -100), 6, 14)
+	local stamina = org.stamina and org.stamina[1] and math.Clamp(org.stamina[1] / math.max(org.stamina.max or 180, 1), 0, 1) or 1
+	local s = {
+		hurt = Frac(EffPain(org), 6, 70) * (1 - 0.5 * adr), fear = fear,
+		dizzy = math.max(Frac(org.disorientation or 0, 0.8, 4), (org.brain or 0) > BRAIN_DAMAGE_DIS and 0.8 or 0),
+		weak = math.max(1 - Frac(org.blood or 5000, 2600, 4200), 0.7 * (1 - Frac(stamina, 0.05, 0.4))),
+		legs = (Bad(org, "lleg") and 1 or 0) + (Bad(org, "rleg") and 1 or 0),
+		arms = (Bad(org, "larm") and 1 or 0) + (Bad(org, "rarm") and 1 or 0),
+	}
+	s.rush = math.max(adr, fear * 0.9, fight) * (1 - 0.45 * s.hurt) * (1 - 0.5 * s.dizzy)
+	return s
+end
+
+-- one of them by weight. name: that one and no other. Returns the move and whether it is mirrored; nil: a clip
+local function ChooseMove(ply, rag, s, name)
+	local GM = hg.GetupMoves
+	if not GM or not GM.List or #GM.List == 0 then return end
+	local how, left = Lying(rag)
+	if not how then return end
+	local org = ply.organism or {}
+	local badLeg = Bad(org, "lleg") and "L" or "R"
+	local badArm = Bad(org, "larm") and "L" or "R"
+	local list, sum = {}, 0
+	local function Try(from)
+		for _, def in ipairs(GM.List) do
+			if def.name == name or not name and def.from == from then
+				local flip
+				if def.leg and s.legs == 1 then flip = badLeg ~= def.leg
+				elseif def.arm and s.arms == 1 then flip = badArm ~= def.arm
+				elseif math.abs(left) > 0.2 then flip = left < 0
+				else flip = math.random(2) == 1 end
+				local w = name and 1 or math.max(def.w(s), 0)
+				-- the leg they would have to lie on for it is the other one
+				if not name and from == "side" and flip ~= (left < 0) then w = 0 end
+				-- not the same one over and over
+				if def.name == ply.hgLastGetup then w = w * 0.3 end
+				if w > 0.01 then
+					list[#list + 1] = { def, flip, w }
+					sum = sum + w
+				end
+			end
+		end
+	end
+	if s.arms < 2 or name then Try(how) end
+	if #list == 0 and how == "side" and s.legs == 1 then Try("belly") end
+	if #list == 0 then return end
+	-- the clips stay in the mix for somebody who is all right
+	local clip = (name or how == "side" or s.legs + s.arms > 0) and 0 or 0.7 * (1 - s.rush) * (1 - s.hurt)
+	local at = math.Rand(0, sum + clip)
+	for _, e in ipairs(list) do
+		at = at - e[3]
+		if at <= 0 then return e[1], e[2] end
+	end
+	if name then return list[1][1], list[1][2] end
+end
+
 local function IsOnGround(rag, ply)
 	local pelvis = rag:LookupBone(PELVIS_BONE)
 	local pos = pelvis and rag:GetBonePosition(pelvis)
@@ -479,11 +570,22 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	-- The fake fist IK would fight the getup animation's arm chain.
 	if hg.SetFakeFists then hg.SetFakeFists(ply, false) end
 
-	if seqOverride then
-		seq = seqOverride
-	elseif seq == SEQ_BACK and CanKipup(org) and math.random() < KIPUP_CHANCE then
-		seq = SEQ_KIPUP
-		DebugPrint("kipup roll")
+	local state = hg.GetupState(ply)
+	local moves = hg.GetupMoves and hg.GetupMoves.List or {}
+	local move, flip
+	if moves[seqOverride] then move, flip = ChooseMove(ply, rag, state, seqOverride)
+	elseif not seqOverride and seq and not (seq == SEQ_BACK and CanKipup(org) and math.random() < KIPUP_CHANCE * (1 + state.rush)) then
+		move, flip = ChooseMove(ply, rag, state)
+	elseif not seqOverride and seq == SEQ_BACK then
+		seqOverride = SEQ_KIPUP
+	end
+	local play = move and hg.GetupMoves.New(rag, move, { mirror = flip, hurt = state.hurt })
+	if play then ply.hgLastGetup = move.name else move = nil end
+
+	if move then
+		seq = move.name
+	elseif seqOverride then
+		seq = moves[seqOverride] and SEQ_BACK or seqOverride
 	end
 
 	if seq == SEQ_BACK and not noRaise and not ply:KeyDown(IN_USE) then
@@ -501,6 +603,12 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	-- the more it hurts, the slower: up to about half speed again
 	rate = rate * (1 - PAIN_SLOW_MAX * Frac(effPain, PAIN_SLOW_FROM, 100))
 	rate = rate * (1 - 0.18 * BadLegs(org))
+	if move then
+		-- the slow ones are slow already: the pain picked them
+		rate = (0.96 + 0.36 * state.rush) * (1 - 0.28 * Frac(effPain, 20, 100)) * (1 - 0.18 * state.weak) * math.Rand(0.94, 1.07)
+			* (1 - MAX_SLOWDOWN * math.Clamp((immob - IMMOB_MIN) / (IMMOB_MAX - IMMOB_MIN), 0, 1))
+		if state.legs > 1 then rate = rate * 0.8 end
+	end
 	local larmMissing = org and org.larmamputated
 	local rarmMissing = org and org.rarmamputated
 
@@ -533,7 +641,19 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	anm:SetPos(vector_origin)
 	anm:SetAngles(angle_zero)
 
-	local yaw, origin = PrepareGetup(anm, rag, seq)
+	local yaw, origin
+	if play then
+		-- along the way the body lies, with the hips where they are
+		local pelvis, head = rag:LookupBone(PELVIS_BONE), rag:LookupBone(HEAD_BONE)
+		local axis = pelvis and head and SampleBodyAxis(rag, pelvis, head)
+		local lies = axis and axis:Angle().yaw or ply:EyeAngles().y
+		yaw = math.NormalizeAngle(lies - hg.GetupMoves.Axis(play))
+		local hips = hg.GetupMoves.Hips(play)
+		hips:Rotate(Angle(0, yaw, 0))
+		origin = at - hips
+	else
+		yaw, origin = PrepareGetup(anm, rag, seq)
+	end
 	if not yaw then
 		DebugPrint("prep failed for " .. seq)
 		anm:Remove()
@@ -542,7 +662,7 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 
 	-- The clip's own ground is at its origin. Standing it on the real floor
 	-- (not on wherever the pelvis happens to lie) keeps the feet out of it.
-	if floor and math.abs(floor - origin.z) < 24 then origin.z = floor end
+	if floor and (play or math.abs(floor - origin.z) < 24) then origin.z = floor end
 
 	local setupOk = anm:Setup(rag, nil, seq, {
 		pos = origin,
@@ -551,6 +671,8 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 		align = false,
 		checkVoid = true,
 		rate = rate,
+		play = play,
+		hurry = state.rush,
 		wobble = (wobble + painWobble) > 0 and (wobble + painWobble) or nil,
 		wobbleFunc = (wobble + painWobble) > 0 and function()
 			local org = ply.organism
@@ -803,15 +925,17 @@ function hg.GetupAnimEnabled()
 	return cvGetup:GetBool()
 end
 
--- hg_getup_test [front|back|kipup] [player name]   (admin)
+-- hg_getup_test [front|back|kipup|a move of sv_getup_moves.lua] [player name]   (admin)
 -- Fakes the player if needed, waits for the body to settle, then plays the
 -- chosen stand-up with blockers ignored. No argument = automatic choice.
 concommand.Add("hg_getup_test", function(caller, _, args)
 	if IsValid(caller) and not caller:IsAdmin() then return end
 
-	local seq = args[1] and SEQ_BY_NAME[string.lower(args[1])]
+	local moves = hg.GetupMoves and hg.GetupMoves.List or {}
+	local seq = args[1] and (SEQ_BY_NAME[string.lower(args[1])] or moves[string.lower(args[1])] and string.lower(args[1]))
 	if args[1] and args[1] ~= "" and string.lower(args[1]) ~= "auto" and not seq then
 		print("[GetupAnim] usage: hg_getup_test [front|back|kipup|auto] [player]")
+		for _, def in ipairs(moves) do print("  " .. def.name) end
 		return
 	end
 

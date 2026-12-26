@@ -89,6 +89,9 @@ for _, c in ipairs({
 	"weapon_hg_stunstick", "weapon_hg_taiga", "weapon_hg_wrench", "weapon_hg_zweihander", "weapon_kabar",
 	"weapon_kitchenknife", "weapon_leadpipe", "weapon_pan", "weapon_pocketknife", "weapon_scalpel",
 	"weapon_screwdriver", "weapon_sogknife", "weapon_tomahawk", "weapon_tridagger", "weapon_ballistic_shield",
+	"weapon_hg_boxcutter", "weapon_hg_swissknife", "weapon_hg_sickle", "weapon_hg_hookedwrench", "weapon_hg_metalbucket", "weapon_hg_paintcan",
+	"weapon_hg_chairmetal", "weapon_hg_chairmetal2", "weapon_hg_chairmetal3", "weapon_hg_propanecanister", "weapon_hg_propanetank",
+	"weapon_hg_cash", "weapon_hg_teapot", "weapon_hg_floorlamp", "weapon_hg_wheelbarrow",
 }) do METAL_CLASS[c] = true end
 
 local METAL_PART = { "knife", "pipe", "crowbar", "machete", "axe", "hatchet", "sledge", "hammer", "blade",

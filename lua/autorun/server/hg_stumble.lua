@@ -17,6 +17,7 @@
 -- hg_stumble_trip 0/1        they fall over props and bodies in their way
 -- hg_trip_test [body|crate|low|tall] [front|back|left|right]                 admins
 -- hg_stumble_steer 0/1       the view turns them, W/S push on or hold back
+-- hg_stumble_balance 0/1     A and D keep the balance (homigrad/sh_balance.lua)
 -- hg_manual_stumble 0/1      pressing the fake key twice quickly stumbles
 if not SERVER then return end
 
@@ -118,7 +119,7 @@ local function BodyBusy(ply, rag, amputee)
 	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or ply.GetupRaising or (ply.WWE_HoldDownUntil or 0) > time then return "an animation has the body" end
 	if (ply.MH_HoldUntil or 0) > time then return "execution" end
 	if IsValid(rag.Strangler) or rag.StrangleLocked or rag.hgChoke then return "being choked" end
-	if rag.fakeLegKick or FloorKick(rag) or ply:GetNWFloat("InLegKick", 0) > time or ply:GetNWFloat("InDropkick", 0) > time then return "kicking" end
+	if FloorKick(rag) or ply:GetNWFloat("InLegKick", 0) > time or ply:GetNWFloat("InDropkick", 0) > time then return "kicking" end
 	if hg.RagdollCombatInUse and hg.RagdollCombatInUse(ply) then return "ragdoll combat" end
 	if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 4) then return "a reflex has the body" end
 
@@ -266,6 +267,7 @@ local function TakeHit(st, hit)
 		st.V = st.V + dir * shove
 	end
 	st.skill = clamp(st.skill - d * (hit.bullet and 0.0016 or 0.0024), 0.2, 1.15)
+	if hg.Balance then hg.Balance.Hit(st, dir, lean) end
 
 	-- (the hands go where it hurts by themselves: homigrad/fake/sv_wound_hold.lua)
 	-- and they look round for who it was, more often when it came from behind
@@ -472,6 +474,7 @@ local function EndStumble(rag, why)
 	local st = stumbling[rag]
 	if not st then return end
 	stumbling[rag] = nil
+	if hg.Balance then hg.Balance.Stop(st) end
 	if hg.StumbleArm then hg.StumbleArm.Set(st.ply, 0) end
 	if IsValid(rag) then rag.stumbleCD = CurTime() + Cfg.Cooldown end
 	SDebug(string.format("%s: stumble ended after %.1fs, %d steps: %s", IsValid(st.ply) and st.ply:Nick() or "?", CurTime() - st.startTime, st.steps or 0, why or "stopped"))
@@ -481,6 +484,7 @@ end
 -- trip: what they fell over (fake/sv_stumble_trip.lua)
 local function StartFall(st, time, why, trip)
 	if st.fall then return end
+	if hg.Balance then hg.Balance.Stop(st) end
 	-- hurt on the way down is one thing, standing still and then dropping another:
 	-- it goes where they are already going
 	local dir = st.V + st.lean * 110 + (st.go or ZERO) * 0.6
@@ -600,7 +604,7 @@ end
 
 -- the damage of the next hit is a kick, a dropkick, ...: call right before TakeDamage
 function hg.NoteHitKind(ply, kind, fall)
-	if not IsValid(ply) then return end
+	if not IsValid(ply) or not ply:IsPlayer() then return end
 	if ply:Crouching() and not IsValid(ply.FakeRagdoll) then fall = 1 end -- kicked over out of a crouch, always
 	ply.hgHitKind = {kind = kind, fall = fall, time = CurTime()}
 end
@@ -1263,6 +1267,7 @@ local function Update(rag, st, time, dt)
 		if st.neck then goal = goal + st.front * 0.2 end
 		goal = goal + st.front * (st.low * 0.6)
 		goal = goal + st.mv.lean * 1.5 + st.front * (st.mv.bend * 1.3 + downTo * 0.5) + st.left * (sideTo * 0.3)
+		if st.tip then goal = goal + st.tip * 0.34 end
 		if st.side and not st.fold then goal = goal + st.left * (st.side.s * 0.12) end
 		-- nobody stands like a post with their head ringing or their legs going
 		local sway = 0.03 + 0.18 * st.daze + 0.08 * (1.1 - st.skill) + st.mv.sway * 1.15 + 0.12 * st.worn
@@ -1317,6 +1322,9 @@ local function Update(rag, st, time, dt)
 	if not fall then
 		hg.StumbleMoves.Think(st, time, dt)
 		Gamble(st, time, dt)
+		-- the player keeps their balance, or does not (homigrad/sh_balance.lua)
+		local gone = not st.fall and not st.teeter and hg.Balance and hg.Balance.Think(st, time, dt)
+		if gone then StartFall(st, time, gone) end
 		fall = st.fall
 	end
 
@@ -1612,6 +1620,7 @@ hook.Add("Think", "hg_ragdollreactions_stumble", function()
 	for rag, st in pairs(stumbling) do
 		if not IsValid(rag) then
 			stumbling[rag] = nil
+			if hg.Balance then hg.Balance.Stop(st) end
 			if hg.StumbleArm then hg.StumbleArm.Set(st.ply, 0) end
 		elseif halves and (st.owed or 0) == 0 and (st.odd or 0) ~= turn % 2 then
 			st.owed = tick

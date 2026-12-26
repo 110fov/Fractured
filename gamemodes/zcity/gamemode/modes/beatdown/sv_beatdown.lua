@@ -9,6 +9,8 @@ util.AddNetworkString("bd_spawn") -- s->c: back in it
 util.AddNetworkString("bd_end")   -- s->c: how it ended
 util.AddNetworkString("bd_hit")   -- s->c: you have hit somebody (and how many times in a row)
 util.AddNetworkString("bd_say")   -- s->c: something everybody, or one of them, should know
+util.AddNetworkString("bd_power") -- c->s: use that one now. s->c: something about it to see and hear
+util.AddNetworkString("bd_look")  -- c->s: a dead one is turning the camera: stay with whoever it is
 
 local HEALS = { { 10, "weapon_painkillers" }, { 7, "weapon_morphine" }, { 5, "weapon_fentanyl" }, { 9, "weapon_bandage_sh" }, { 5, "weapon_bigbandage_sh" },
 	{ 4, "weapon_medkit_sh" }, { 4, "weapon_tourniquet" }, { 4, "weapon_betablock" }, { 5, "weapon_smallconsumable" }, { 3, "weapon_bloodbag" } }
@@ -40,12 +42,13 @@ local function SetFury(ply, t) Set(ply, "bdFury", "bd_fury", t, true) end
 local function SetCharge(ply, t) Set(ply, "bdCharge", "bd_charge", t, true) end
 -- how much of a beating somebody has had, 0..100 (for the bars on the screen)
 local function ShowBeat(ply)
-	local v = math.Clamp(math.ceil((ply.bdBeat or 0) / 2) * 2, 0, 100)
+	-- (below 0: what the bubble gave them on top)
+	local v = math.Clamp(math.ceil((ply.bdBeat or 0) / 2) * 2, -100, 100)
 	if v ~= ply.bdBeatShown then ply.bdBeatShown = v ply:SetNWInt("bd_beat", v) end
 end
 local function SetSafe(ply, t) Set(ply, "bdSafe", "bd_safe", t, true) end
 local function Fists(ply)
-	return MODE.BD_FIST * ((ply.bdFury or ply.bdCharge) and MODE.BD_FURY_POWER or 1) * (ply.bdLast and MODE.BD_LAST or 1)
+	return MODE.BD_FIST * ((ply.bdFury or ply.bdCharge) and MODE.BD_FURY_POWER or 1) * (ply.bdLast and MODE.BD_LAST or 1) * (ply.bdRally and 1.35 or 1)
 end
 -- what: 1 the last one of a team (n: the team)   2 the last minute   3 first one down   4 somebody was helped up
 local function Say(what, who, n, to)
@@ -65,13 +68,33 @@ local function EndFury(ply)
 	ply.bdOwed = nil
 end
 
+-- the ones that last: rush, iron, rally
+local LASTS = { rush = "bdRush", iron = "bdIron", rally = "bdRally" }
+local function Give(ply, id, secs)
+	Set(ply, LASTS[id], "bd_" .. id, secs and CurTime() + secs or nil, true)
+	if id == "rally" and ply.MeleeDamageMul then ply.MeleeDamageMul = Fists(ply) end
+end
+local function SetPower(ply, n)
+	ply.bdAct = n and { n = n, id = MODE.BD_POWERS[n].id, at = CurTime(), step = 0 } or nil
+	ply:SetNWInt("bd_power", n or 0)
+	ply:SetNWFloat("bd_powerat", n and CurTime() or 0)
+	ply:SetNWFloat("bd_powerz", ply:GetPos().z)
+	ply:SetNWFloat("bd_landed", 0)
+end
+local function NoPowers(ply)
+	if ply.bdAct then SetPower(ply, nil) end
+	for id, key in pairs(LASTS) do if ply[key] then Give(ply, id, nil) end end
+end
+
 local function Reset()
 	timer.Remove("Beatdown_Tick")
+	hook.Remove("Think", "Beatdown_Raise")
 	MODE.Places, MODE.Gone, MODE.NextDrop, MODE.Late, MODE.Blood = {}, {}, nil, nil, nil
 	for _, e in ipairs(ents.FindByClass("ent_hg_supplydrop")) do e:Remove() end
 	for _, ply in player.Iterator() do
 		if ply.bdTeam and ply.bdTeam > 0 then
 			EndFury(ply)
+			NoPowers(ply)
 			ply.MeleeDamageMul = nil
 		end
 		if ply.bdFrozen then ply.bdFrozen = nil ply:Freeze(false) end
@@ -305,13 +328,29 @@ hook.Add("EntityTakeDamage", "Beatdown_Mates", function(target, dmg)
 	-- the punch as it was thrown: bones soak up most of it before Beatdown_Hits hears of it
 	v.bdRaw, v.bdRawAt = dmg:GetDamage(), CurTime()
 	-- a fury takes five times as much to bring down (a body on the floor is asked once more for its own)
-	if v.bdFury and not (target:IsPlayer() and IsValid(target.FakeRagdoll)) then dmg:ScaleDamage(1 / MODE.BD_FURY_LIFE) end
+	local once = not (target:IsPlayer() and IsValid(target.FakeRagdoll))
+	if v.bdFury and once then dmg:ScaleDamage(1 / MODE.BD_FURY_LIFE) end
+	if v.bdIron and once then
+		dmg:ScaleDamage(0.2)
+		if (v.bdClang or 0) < CurTime() then
+			v.bdClang = CurTime() + 0.08
+			v:EmitSound("physics/metal/metal_solid_impact_hard" .. math.random(4, 5) .. ".wav", 78, math.random(118, 134), 0.8)
+			local fx = EffectData()
+			fx:SetOrigin(dmg:GetDamagePosition())
+			fx:SetNormal(-dmg:GetDamageForce():GetNormalized())
+			fx:SetMagnitude(2) fx:SetScale(1) fx:SetRadius(2)
+			util.Effect("Sparks", fx, true, true)
+		end
+	elseif (v.bdBeat or 0) < 0 and once then dmg:ScaleDamage(0.45) end
 	-- whoever hits is no longer new here
 	if a and a ~= v and a.bdSafe then SetSafe(a, nil) end
 end, HOOK_HIGH) -- (before the others: some of them end it for everybody after them)
 
 -- somebody hit by a fury: five times as far. hard: a charged blow or a kick, off their feet
-local function Thrown(v, dir, hard)
+-- k: how much of that (kicks and the earthshaker have less than a fury)
+local function Thrown(v, dir, hard, k)
+	if v.bdIron then return end
+	k = k or 1
 	local flat = Vector(dir.x, dir.y, 0)
 	if flat:LengthSqr() < 0.01 then return end
 	flat:Normalize()
@@ -321,7 +360,7 @@ local function Thrown(v, dir, hard)
 		if not IsValid(v.FakeRagdoll) then
 			if not hard then
 				v:SetGroundEntity(NULL)
-				v:SetVelocity(flat * 260 + Vector(0, 0, 190))
+				v:SetVelocity(flat * (260 * k) + Vector(0, 0, 190 * k))
 				return
 			end
 			v.hgNoStumble = CurTime() + 1.5 -- (hg_stumble.lua) nobody keeps their feet after that
@@ -330,11 +369,30 @@ local function Thrown(v, dir, hard)
 		local body = v.FakeRagdoll
 		if not IsValid(body) or not hard then return end
 		if hg.IsStumbling and hg.IsStumbling(v) and hg.StopRagdollStumble then hg.StopRagdollStumble(body, "thrown") end
-		local go = flat * 720 + Vector(0, 0, 250)
+		local go = flat * (720 * k) + Vector(0, 0, 250 * k)
 		for i = 0, body:GetPhysicsObjectCount() - 1 do
 			local phys = body:GetPhysicsObjectNum(i)
 			if IsValid(phys) then phys:Wake() phys:SetVelocity(go) end
 		end
+	end)
+end
+
+-- a kick sends them away from you, whoever kicks. charge: 0..1 for the held one, nil for the quick one
+local function Kicked(v, dir, charge, drop)
+	if v.bdIron then return end
+	if charge then return Thrown(v, dir, true, 0.62 + 0.34 * charge) end
+	if drop then return Thrown(v, dir, true, 0.72) end
+	local flat = Vector(dir.x, dir.y, 0)
+	if flat:LengthSqr() < 0.01 then return end
+	flat:Normalize()
+	-- three out of five fly, the others go stumbling backwards as fast as their feet can
+	if math.random() < 0.6 then return Thrown(v, dir, true, 0.56) end
+	if not IsValid(v.FakeRagdoll) then v:SetGroundEntity(NULL) v:SetVelocity(flat * 330 + Vector(0, 0, 130)) end
+	timer.Simple(0.05, function()
+		if not IsValid(v) or not v:Alive() then return end
+		local st = hg.GetStumbleState and hg.GetStumbleState(v)
+		if st then st.V = st.V + flat * 170
+		elseif IsValid(v.FakeRagdoll) then Thrown(v, dir, true, 0.5) end
 	end)
 end
 
@@ -377,6 +435,12 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 				hg.ExplodeHead(IsValid(v.FakeRagdoll) and v.FakeRagdoll or v, way)
 			end)
 		else Thrown(v, way, hard) end
+	elseif not a.bdFury and v.hgHitKind and v.hgHitKind.time == now and (v.bdKickAt ~= now) then
+		local kind = v.hgHitKind.kind
+		if kind == "kick" or kind == "drop" or kind == "legs" then
+			v.bdKickAt = now
+			Kicked(v, dmg:GetDamageForce():GetNormalized(), a.hgChargedHit, kind == "drop")
+		end
 	end
 	if v.bdFury then
 		-- nothing short of a whole beating puts a fury out
@@ -392,6 +456,7 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	local vo = v.organism
 	if vo and not vo.otrub then
 		local k = hitgroup == HITGROUP_HEAD and 2.6 or (hitgroup == HITGROUP_CHEST or hitgroup == HITGROUP_STOMACH) and 1.5 or 1.15
+		if v.bdIron then k = k * 0.2 end
 		if v.bdFury then k = k / MODE.BD_FURY_LIFE elseif (vo.analgesia or 0) > 0.2 then k = k * 0.75 end
 		v.bdBeat = (v.bdBeat or 0) + hit * k * MODE.BD_TOUGH
 		if v.bdBeat >= 100 then
@@ -454,6 +519,7 @@ hook.Add("PlayerDeath", "Beatdown_Death", function(ply, _, by)
 	if a and (a == ply or a.bdTeam == ply.bdTeam or (a.bdTeam or 0) == 0) then a = nil end
 	ply.bdHit = nil
 	EndFury(ply)
+	NoPowers(ply)
 	SetOut(ply, nil)
 	SetStreak(ply, 0)
 	ply.bdRow = 0
@@ -474,7 +540,6 @@ hook.Add("PlayerDeath", "Beatdown_Death", function(ply, _, by)
 		a:SetNWInt("bd_kills", a.bdKills)
 		if a:Alive() and not a.bdFury and not a.bdCharge then
 			SetStreak(a, math.min((a.bdStreak or 0) + 1, MODE.BD_STREAK))
-			if a.bdStreak >= MODE.BD_STREAK then a.bdOwed = CurTime() + 0.7 end
 		end
 	end
 	net.Start("bd_kill")
@@ -494,7 +559,7 @@ hook.Add("PlayerDeath", "Beatdown_Death", function(ply, _, by)
 end)
 
 ---------------------------------------------------------------------------
--- three in a row
+-- the fury
 ---------------------------------------------------------------------------
 local function Fury(ply, on)
 	net.Start("bd_fury")
@@ -506,7 +571,6 @@ end
 local function StartCharge(ply)
 	local org = ply.organism
 	ply.bdOwed = nil
-	SetStreak(ply, 0)
 	SetCharge(ply, CurTime())
 	-- whatever slowed them down
 	org.pain, org.painadd, org.disorientation = math.min(org.pain or 0, 5), 0, 0
@@ -552,6 +616,161 @@ local function LetGo(ply)
 		end
 	end
 end
+
+---------------------------------------------------------------------------
+-- the other powers: picked by hand (cl_beatdown_power.lua), and it is done when they say so
+---------------------------------------------------------------------------
+-- what: 1 rush  2 war cry  3 landed  4 iron  5 the bubble bursts  6 the ball leaves the hand
+local function Show(ply, what, at)
+	net.Start("bd_power")
+	net.WriteEntity(ply)
+	net.WriteUInt(what, 3)
+	net.WriteVector(at or ply:GetPos())
+	net.SendPVS(at or ply:GetPos())
+end
+
+local function Whole(ply)
+	-- all of it: wounds, bones, blood, breath, pain
+	if ply.organism and hg.organism.Clear then pcall(hg.organism.Clear, ply.organism) end
+	ply:SetHealth(ply:GetMaxHealth())
+	ply:Extinguish()
+end
+
+local function Awake(ply)
+	local org = ply.organism
+	if not org then return end
+	org.unconUntil, org.needotrub, org.otrub = nil, false, false
+	org.consciousness, org.shock, org.painadd, org.disorientation = 1, 0, 0, 0
+	org.pain = math.min(org.pain or 0, 25)
+	ply.bdAwake = nil
+	SetOut(ply, nil)
+end
+
+local STEPS = {}
+STEPS.rush = { { 0.5, function(ply) Give(ply, "rush", MODE.BD_POWERS[1].secs) Show(ply, 1) end } }
+STEPS.iron = { { 0.42, function(ply) Show(ply, 4) end }, { 0.62, function(ply) Give(ply, "iron", MODE.BD_POWERS[4].secs) Show(ply, 4) end } }
+STEPS.rally = { { 0.5, function(ply)
+	Roar(ply)
+	Show(ply, 2)
+	util.ScreenShake(ply:GetPos(), 6, 20, 0.7, 900)
+	for _, o in ipairs(Players(ply.bdTeam)) do
+		if o:Alive() and (o == ply or o:GetPos():DistToSqr(ply:GetPos()) < 1100 * 1100) then
+			local org = o.organism
+			local down = org and org.otrub
+			if org then
+				if down then Awake(o) end
+				org.pain, org.painadd, org.shock = (org.pain or 0) * 0.35, 0, (org.shock or 0) * 0.3
+				if org.stamina then org.stamina[1] = org.stamina.max or org.stamina[1] end
+			end
+			o.bdBeat = math.min(o.bdBeat or 0, math.max((o.bdBeat or 0) - 55, 0))
+			ShowBeat(o)
+			Give(o, "rally", MODE.BD_POWERS[2].secs)
+			if o ~= ply then Say(5, ply, 0, o) end
+			if down then timer.Simple(0.3, function() if IsValid(o) and o:Alive() and IsValid(o.FakeRagdoll) and hg.FakeUp then hg.FakeUp(o, true) end end) end
+		end
+	end
+end } }
+STEPS.bubble = {
+	{ 0.5, function(ply) Show(ply, 6) end },
+	{ 1.9, function(ply) ply:EmitSound("items/medshot4.wav", 66, 92, 0.6) end },
+	{ 2.6, function(ply)
+		Whole(ply)
+		ply.bdBeat = 0
+		ShowBeat(ply)
+	end },
+	{ 4.55, function(ply)
+		ply.bdBeat = -MODE.BD_EXTRA
+		ShowBeat(ply)
+		Show(ply, 5, ply:WorldSpaceCenter())
+		-- whoever waited for it to end is pushed off
+		for _, o in ipairs(Players()) do
+			if o.bdTeam ~= ply.bdTeam and o:Alive() and not IsValid(o.FakeRagdoll) then
+				local d = o:GetPos() - ply:GetPos()
+				if d:Length() < 170 then Thrown(o, d, false, 1.1) end
+			end
+		end
+	end },
+}
+
+-- down with both fists
+local function Quake(ply)
+	local at = ply:GetPos()
+	Show(ply, 3, at)
+	util.ScreenShake(at, 16, 30, 0.9, 1100)
+	local hands = ply:GetWeapon("weapon_hands_sh")
+	for _, o in ipairs(Players()) do
+		if o ~= ply and o.bdTeam ~= ply.bdTeam and o:Alive() then
+			local e = hg.GetCurrentCharacter(o)
+			local d = (IsValid(e) and e:WorldSpaceCenter() or o:WorldSpaceCenter()) - at
+			local l = d:Length()
+			if l < 310 and math.abs(d.z) < 120 and not util.TraceLine({ start = at + Vector(0, 0, 30), endpos = at + d, mask = MASK_SOLID_BRUSHONLY }).Hit then
+				local k = 1 - l / 310
+				local info = DamageInfo()
+				info:SetAttacker(ply)
+				info:SetInflictor(IsValid(hands) and hands or ply)
+				info:SetDamage(8 + 16 * k)
+				info:SetDamageType(DMG_CLUB)
+				info:SetDamageForce(d:GetNormalized() * 40)
+				info:SetDamagePosition(at + d)
+				o:TakeDamageInfo(info)
+				if o:Alive() then Thrown(o, d, true, 0.5 + 0.45 * k) end
+			end
+		end
+	end
+	for _, e in ipairs(ents.FindInSphere(at, 260)) do
+		local phys = not e:IsPlayer() and not e:IsRagdoll() and e:GetPhysicsObject()
+		if IsValid(phys) and phys:IsMotionEnabled() then
+			phys:Wake()
+			phys:AddVelocity(((e:WorldSpaceCenter() - at):GetNormalized() * 260 + Vector(0, 0, 180)))
+		end
+	end
+end
+
+local function May(ply, n)
+	local P = MODE.BD_POWERS[n]
+	if not P or not InPlay() or not ply:Alive() or (ply.bdTeam or 0) == 0 or (ply.bdStreak or 0) < P.cost then return end
+	if ply.bdAct or ply.bdCharge or ply.bdFury and P.id == "fury" or IsValid(ply.FakeRagdoll) or not ply:OnGround() or ply:InVehicle() then return end
+	if ply.organism and ply.organism.otrub or ply.hgHelp or IsValid(ply:GetNWEntity("bd_helps")) then return end
+	return P
+end
+local function UsePower(ply, n)
+	local P = May(ply, n)
+	if not P then return false end
+	SetStreak(ply, ply.bdStreak - P.cost)
+	if P.id == "fury" then StartCharge(ply) return true end
+	SetPower(ply, n)
+	ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, CurTime() + P.len + 0.2)
+	-- (nothing gets at them in the air or in the bubble)
+	if P.id == "bubble" or P.id == "slam" then SetSafe(ply, CurTime() + P.len + 0.5) end
+	ply:SetVelocity(-ply:GetVelocity())
+	return true
+end
+net.Receive("bd_power", function(_, ply) UsePower(ply, net.ReadUInt(3)) end)
+
+-- every frame, for whoever is busy with one
+hook.Add("Think", "Beatdown_Power", function()
+	for _, ply in player.Iterator() do
+		local a = ply.bdAct
+		if a then
+			local t, P = CurTime() - a.at, MODE.BD_POWERS[a.n]
+			if not InPlay() or not ply:Alive() or t >= P.len then SetPower(ply, nil)
+			else
+				local list = STEPS[a.id]
+				local s = list and list[a.step + 1]
+				if s and t >= s[1] then a.step = a.step + 1 s[2](ply) end
+				if a.id == "slam" and not a.landed and t > 0.75 and (ply:OnGround() or t > 1.9) then
+					a.landed = true
+					ply:SetNWFloat("bd_landed", CurTime())
+					ply:SetVelocity(-ply:GetVelocity())
+					Quake(ply)
+					-- a moment down there, then up again
+					a.at = CurTime() - (P.len - 0.75)
+					SetSafe(ply, CurTime() + 0.8)
+				end
+			end
+		end
+	end
+end)
 
 ---------------------------------------------------------------------------
 -- supply drops
@@ -625,16 +844,137 @@ end
 ---------------------------------------------------------------------------
 -- your own can bring you round: E on them, and the count stops meanwhile
 ---------------------------------------------------------------------------
+local StartRaise
 local function Helper(ply, e)
 	local at = e:WorldSpaceCenter()
 	for _, o in ipairs(Players(ply.bdTeam)) do
-		if o ~= ply and o:Alive() and not o.bdCharge and o:KeyDown(IN_USE) and not IsValid(o.FakeRagdoll) and not (o.organism and o.organism.otrub) then
+		if o ~= ply and o:Alive() and not o.bdCharge and not o.bdAct and not o.bdRaise and o:KeyDown(IN_USE) and not IsValid(o.FakeRagdoll) and not (o.organism and o.organism.otrub) then
 			local d = at - o:EyePos()
 			local l = d:Length()
 			if l < 105 and d:Dot(o:GetAimVector()) > l * 0.55 then return o end
 		end
 	end
 end
+-- what the one on the floor feels of it (the ways: BD_BEATS)
+local function Push(rag, bone, v, spin)
+	local b = rag:LookupBone("ValveBiped.Bip01_" .. bone)
+	local n = b and rag:TranslateBoneToPhysBone(b)
+	local phys = n and n >= 0 and rag:GetPhysicsObjectNum(n)
+	if IsValid(phys) then phys:Wake() phys:AddVelocity(v) if spin then phys:AddAngleVelocity(spin) end end
+end
+local function Felt(ply, o, now)
+	local rag = ply.FakeRagdoll
+	local way, t = o:GetNWInt("bd_helpway", 1), now - ply.bdHelp
+	local list, i = MODE.BD_BEATS[way] or MODE.BD_BEATS[1], (ply.bdHelpBeat or 0) + 1
+	if not IsValid(rag) or not list[i] or t < list[i] then return end
+	ply.bdHelpBeat = i
+	local r = Angle(0, o:EyeAngles().y, 0):Right() * (i % 2 == 0 and 1 or -1)
+	if way == 2 then
+		Push(rag, "Head1", r * 125 + Vector(0, 0, 35))
+		rag:EmitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", 66, math.random(150, 165), 0.6)
+	elseif way == 3 then
+		Push(rag, "Spine2", Vector(0, 0, -90))
+		Push(rag, "Head1", Vector(0, 0, 55))
+		rag:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 62, 84, 0.7)
+	else
+		Push(rag, "Spine2", Vector(0, 0, i % 2 == 1 and 85 or -40))
+		Push(rag, "Head1", r * 30 + Vector(0, 0, i % 2 == 1 and -30 or 40))
+		if i % 2 == 1 then rag:EmitSound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 62, 100, 0.8) end
+	end
+end
+
+-- by the hand and up: the body is a ragdoll until it stands, steered by fake/sv_body_drive.lua
+local raising = {}
+local function Ease(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+local function RaiseStep(r, now, dt)
+	local BD, o, v, rag = hg.BodyDrive, r.by, r.who, r.rag
+	if not BD or not IsValid(o) or not o:Alive() or IsValid(o.FakeRagdoll) or not IsValid(v) or not v:Alive() or not IsValid(rag) or v.FakeRagdoll ~= rag then return "gone" end
+	if v.organism and v.organism.otrub then return "gone" end
+	r.body = r.body or BD.Build(rag)
+	local body = r.body
+	if not body or not BD.Alive(body) or not body.parts.pelvis or not body.parts.spine then return "gone" end
+	local t = now - r.at
+	local k = Ease((t - 0.2) / (MODE.BD_RAISE - 0.25))
+	if t >= MODE.BD_RAISE then return "up" end
+	BD.Limp(body, now)
+	local WUP = Vector(0, 0, 1)
+	local op = o:GetPos()
+	r.from = r.from or body.parts.pelvis.phys:GetPos()
+	r.dir = r.dir or (Vector(r.from.x, r.from.y, op.z) - op):GetNormalized()
+	-- (dir: from the one who helps to the one on the floor; they come up facing each other)
+	local face = -r.dir
+	local left = WUP:Cross(face)
+	local floor = BD.Floor(r.from.x, r.from.y, r.from.z, 20, 60) or op.z
+	local stand = op + r.dir * 27
+	-- sitting up first, then over the feet, then the knees straighten
+	local back = 82 * (1 - Ease(k / 0.55)) - 20 * math.sin(math.Clamp(k, 0, 1) * math.pi)
+	local up = BD.Turn(WUP, left, -back)
+	local pup = BD.Turn(WUP, left, -back * 0.8)
+	local ang, w = {}, {}
+	ang.spine, ang.pelvis = BD.SpineAng(up, left:Cross(up)), BD.PelvisAng(pup, left:Cross(pup))
+	local rise = Ease((k - 0.25) / 0.75)
+	local root = LerpVector(Ease(k / 0.8), r.from, Vector(stand.x, stand.y, r.from.z))
+	root.z = Lerp(rise, math.max(r.from.z, floor + 6), floor + (body.hip or 38) * 0.97)
+	BD.Place(body, root, ang)
+	local pos = body.pos
+	ang.head = BD.HeadAng(BD.Turn(up, left, 14 * (1 - k)), left:Cross(up))
+	w.pelvis, w.spine, w.head = 0.6, 0.6, 0.4
+	-- their left hand in the right one of whoever pulls
+	local sh = pos.upL
+	if sh then
+		local want = op + r.dir * Lerp(k, 21, 14) + WUP * Lerp(k, 21, 41) + o:GetRight() * 5
+		BD.Arm(body, ang, "L", sh, want, left * 0.6 - WUP * 0.6, -left, (want - sh):GetNormalized())
+		w.upL, w.foL, w.haL = 0.7, 0.7, 0.7
+	end
+	-- the other one pushes off the floor
+	if pos.upR then
+		local want = LerpVector(Ease((k - 0.35) / 0.4), Vector(root.x, root.y, floor + 3) - left * 13 - face * 8, pos.upR - WUP * 20 + face * 5)
+		BD.Arm(body, ang, "R", pos.upR, want, -left * 0.6 - face * 0.6, left, (want - pos.upR):GetNormalized())
+		w.upR, w.foR, w.haR = 0.45, 0.45, 0.35
+	end
+	for _, side in ipairs({ "L", "R" }) do
+		local hip = pos["th" .. side]
+		if hip then
+			local s = side == "L" and 1 or -1
+			local foot = Vector(stand.x, stand.y, floor + (body.ankle or 3)) + left * (5.5 * s) + face * (side == "L" and 3 or -4)
+			-- (the soles are on the floor before the weight is)
+			local on = LerpVector(Ease((k - 0.05) / 0.35), Vector(root.x, root.y, floor + 4) + face * 26 + left * (6 * s), foot)
+			BD.Leg(body, ang, side, hip, on, (face + left * (0.3 * s)):GetNormalized(), left)
+			w["th" .. side], w["ca" .. side], w["ft" .. side] = 0.55, 0.55, 0.35
+		end
+	end
+	BD.Follow(body, root, ang, w, dt, { gain = 12, top = 320, spin = 760, push = 9500 })
+end
+local function EndRaise(r, why)
+	raising[r.who] = nil
+	if IsValid(r.by) and r.by.bdRaise == r then
+		r.by.bdRaise = nil
+		r.by:SetNWEntity("bd_helps", NULL)
+		r.by:SetNWFloat("bd_raise", 0)
+	end
+	local v = r.who
+	if IsValid(v) and v:Alive() and IsValid(v.FakeRagdoll) and hg.FakeUp then hg.FakeUp(v, true) end
+end
+function StartRaise(o, v)
+	local rag = v.FakeRagdoll
+	local r = { by = o, who = v, rag = rag, at = CurTime() }
+	if not IsValid(rag) then o:SetNWEntity("bd_helps", NULL) return end
+	o.bdRaise, raising[v] = r, r
+	o:SetNWEntity("bd_helps", v)
+	o:SetNWFloat("bd_raise", CurTime())
+	o:EmitSound("physics/flesh/flesh_impact_hard" .. math.random(3) .. ".wav", 62, 130, 0.5) -- hand in hand
+	hook.Add("Think", "Beatdown_Raise", function()
+		local now, dt = CurTime(), math.min(FrameTime(), 0.05)
+		if dt <= 0 then return end
+		for _, q in pairs(raising) do
+			local ok, why = pcall(RaiseStep, q, now, dt)
+			if not ok then ErrorNoHalt("[beatdown] " .. tostring(why) .. "\n") end
+			if not ok or why then EndRaise(q, why) end
+		end
+		if next(raising) == nil then hook.Remove("Think", "Beatdown_Raise") end
+	end)
+end
+
 local function Helping(ply, now)
 	local e = hg.GetCurrentCharacter(ply)
 	local o = IsValid(e) and Helper(ply, e)
@@ -642,30 +982,30 @@ local function Helping(ply, now)
 	if was ~= o then
 		if IsValid(was) and was:GetNWEntity("bd_helps") == ply then was:SetNWEntity("bd_helps", NULL) end
 		ply.bdHelper = o or nil
-		if o then o:SetNWEntity("bd_helps", ply) end
+		if o then
+			-- another way of it every time
+			o:SetNWInt("bd_helpway", o:GetNWInt("bd_helpway", math.random(3)) % 3 + 1)
+			o:SetNWEntity("bd_helps", ply)
+		end
 	end
 	if not o then
 		if ply.bdHelp then ply.bdHelp = nil ply:SetNWFloat("bd_help", 0) end
 		return
 	end
-	if not ply.bdHelp then ply.bdHelp = now ply:SetNWFloat("bd_help", now) end
+	if not ply.bdHelp then ply.bdHelp, ply.bdHelpBeat = now, 0 ply:SetNWFloat("bd_help", now) end
+	Felt(ply, o, now)
 	SetOut(ply, ply.bdOutAt + 0.1)
 	if now - ply.bdHelp < MODE.BD_HELP then return end
-	-- up you get
-	local org = ply.organism
-	org.unconUntil, org.needotrub, org.otrub = nil, false, false
-	org.consciousness, org.shock, org.painadd, org.disorientation = 1, 0, 0, 0
-	org.pain = math.min(org.pain or 0, 25)
-	ply.bdBeat, ply.bdAwake = 35, nil
+	-- they open their eyes, and are pulled onto their feet by the hand
+	Awake(ply)
+	ply.bdBeat = math.min(ply.bdBeat or 0, 35)
 	ShowBeat(ply)
-	SetOut(ply, nil)
-	SetSafe(ply, now + 1.2)
+	SetSafe(ply, now + 1.9)
 	ply.bdHelp, ply.bdHelper = nil, nil
 	ply:SetNWFloat("bd_help", 0)
-	o:SetNWEntity("bd_helps", NULL)
 	ply:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 70, 110)
 	Say(4, ply, 0, { ply, o })
-	timer.Simple(0.15, function() if IsValid(ply) and ply:Alive() and IsValid(ply.FakeRagdoll) and hg.FakeUp then hg.FakeUp(ply, true) end end)
+	StartRaise(o, ply)
 end
 
 -- one of a team left, on the last life
@@ -686,9 +1026,33 @@ local function LastOnes()
 	end
 end
 
--- nothing gets into the hands but fists and what heals
+-- nothing stays in the hands but fists and what heals. Whoever takes a weapon (E) has it in
+-- their hand for a moment, looks at it, and drops it
+local FUMBLE = 0.7
 hook.Add("PlayerCanPickupWeapon", "Beatdown_Fists", function(ply, wep)
-	if MODE.BDActive() and (ply.bdTeam or 0) > 0 and not MAY_CARRY[wep:GetClass()] then return false end
+	if not MODE.BDActive() or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
+	if not ply:KeyDown(IN_USE) or (ply.bdFumble or 0) > CurTime() or ply.bdAct or ply.bdCharge or ply.organism and ply.organism.otrub then return false end
+end)
+hook.Add("WeaponEquip", "Beatdown_Fists", function(wep, ply)
+	if not MODE.BDActive() or not IsValid(ply) or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
+	ply.bdFumble = CurTime() + FUMBLE + 0.6
+	ply:SetNWFloat("bd_fumble", CurTime() + FUMBLE)
+	timer.Simple(0, function() if IsValid(ply) and IsValid(wep) and wep:GetOwner() == ply then ply:SelectWeapon(wep:GetClass()) end end)
+	timer.Simple(FUMBLE, function()
+		if not IsValid(ply) or not IsValid(wep) or wep:GetOwner() ~= ply then return end
+		ply:DropWeapon(wep, nil, ply:GetAimVector() * 60 + ply:GetRight() * 45)
+		ply:EmitSound("physics/metal/weapon_impact_soft" .. math.random(3) .. ".wav", 68, 100, 0.8)
+		if ply:HasWeapon("weapon_hands_sh") then
+			ply:SelectWeapon("weapon_hands_sh")
+			local hands = ply:GetWeapon("weapon_hands_sh")
+			timer.Simple(0.25, function() if IsValid(hands) and hands.SetFists and IsValid(ply) and ply:Alive() then hands:SetFists(true) end end)
+		end
+		if (ply.bdFumbleSaid or 0) < CurTime() then ply.bdFumbleSaid = CurTime() + 12 Say(6, ply, 0, ply) end
+	end)
+end)
+-- (and not a shot out of it before that)
+hook.Add("StartCommand", "Beatdown_Fumble", function(ply, cmd)
+	if (ply.bdFumble or 0) > CurTime() then cmd:RemoveKey(bit.bor(IN_ATTACK, IN_ATTACK2, IN_RELOAD)) end
 end)
 
 ---------------------------------------------------------------------------
@@ -709,6 +1073,13 @@ local function Watch(ply)
 	ply.chosenspect = 1
 	ply.bdWatchTill = CurTime() + 7.5
 end
+
+-- somebody turns the camera themself: whoever they look at stays the same until they let go of it
+net.Receive("bd_look", function(_, ply)
+	if ply:Alive() or (ply.bdLookAt or 0) > CurTime() then return end
+	ply.bdLookAt = CurTime() + 0.4
+	ply.bdWatchTill = math.max(ply.bdWatchTill or 0, CurTime() + 4.5)
+end)
 
 ---------------------------------------------------------------------------
 -- bodies: three lives each make a lot of them, and every one costs the server physics.
@@ -812,6 +1183,11 @@ function MODE:BeatTick()
 					ply.bdAwake = ply.bdAwake or now
 					if now - ply.bdAwake > 0.25 then SetOut(ply, nil) ply.bdAwake = nil NoHelp(ply) end
 				end
+				for id, key in pairs(LASTS) do if ply[key] and now >= ply[key] then Give(ply, id, nil) end end
+				if ply.bdRush and org.stamina then org.stamina[1] = org.stamina.max or org.stamina[1] end
+				if ply.bdIron then ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, now + 0.3) end
+				-- (bots spend theirs as well)
+				if ply:IsBot() and (ply.bdStreak or 0) > 0 and math.random(60) == 1 then UsePower(ply, math.random(#MODE.BD_POWERS)) end
 				-- owed a fury: as soon as they stand
 				if ply.bdOwed and now >= ply.bdOwed and not org.otrub and not IsValid(ply.FakeRagdoll) and ply:OnGround() then StartCharge(ply) end
 				if ply.bdCharge and now - ply.bdCharge >= MODE.BD_CHARGE then LetGo(ply) end
@@ -911,6 +1287,16 @@ function MODE:EndRound()
 end
 
 local function Admin(ply) return not IsValid(ply) or ply:IsAdmin() end
+-- beatdown_power <1-6> [name]: that one, for nothing. beatdown_kills: as much to spend as there can be
+concommand.Add("beatdown_power", function(ply, _, args)
+	if not Admin(ply) or not InPlay() then return end
+	local who = ply
+	if args[2] then for _, p in player.Iterator() do if string.find(string.lower(p:Nick()), string.lower(args[2]), 1, true) then who = p end end end
+	if not IsValid(who) then return end
+	SetStreak(who, MODE.BD_STREAK)
+	if not UsePower(who, tonumber(args[1]) or 5) and IsValid(ply) then ply:ChatPrint("[beatdown] not now") end
+end)
+concommand.Add("beatdown_kills", function(ply) if Admin(ply) and InPlay() and IsValid(ply) then SetStreak(ply, MODE.BD_STREAK) end end)
 -- to look at things (admins): beatdown_drop, beatdown_fury
 concommand.Add("beatdown_drop", function(ply) if Admin(ply) and InPlay() then MODE:SupplyDrop() end end)
 concommand.Add("beatdown_fury", function(ply) if Admin(ply) and InPlay() and IsValid(ply) and ply:Alive() then ply.bdOwed = CurTime() end end)

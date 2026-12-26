@@ -5,6 +5,8 @@
 -- who has their side to you it hurts most), charged all the way a roundhouse to the head, and
 -- with A or D held and nothing in the hands a spinning hook kick. Where it lands decides how
 -- they go down. All of them sound like the ordinary kick.
+-- Looking down at the floor or at somebody who lies there it is a stomp: a jump, and both feet
+-- come down on it together. On a head it may take the head off, on a curb every second time.
 -- The bodies are posed in cl_kick_charge.lua, the ordinary kick is legkick/sv_legkick.lua.
 
 hg = hg or {}
@@ -15,7 +17,7 @@ KC.TAP = 0.18  -- shorter than this it was only pressed
 KC.LEAST = 0.2 -- charged less than this it is the ordinary kick
 KC.FULL = 0.97 -- charged this far it is the roundhouse
 
-local clamp, max, min = math.Clamp, math.max, math.min
+local clamp, max, min, abs = math.Clamp, math.max, math.min, math.abs
 
 -- 0..1, nil = not charging
 function KC.Of(ply)
@@ -29,10 +31,31 @@ function KC.CanSpin(ply)
 	return not IsValid(wep) or wep.GetFists ~= nil
 end
 
+-- Looking down far enough for a stomp: at the floor before the feet, or at a body lying there
+function KC.Stomping(ply)
+	local p = math.NormalizeAngle(ply:EyeAngles().p)
+	if p >= 56 then return true end
+	if p < 34 then return false end
+	local now = CurTime()
+	if (ply.hgStompLook or 0) > now and ply.hgStompLook < now + 0.2 then return ply.hgStompSees end
+	ply.hgStompLook, ply.hgStompSees = now + 0.12, false
+	local eye, aim = ply:EyePos(), ply:EyeAngles():Forward()
+	for _, rag in ipairs(ents.FindInSphere(ply:GetPos(), 80)) do
+		if rag:IsRagdoll() then
+			for _, name in ipairs({ "Head1", "Spine2", "Pelvis" }) do
+				local b = rag:LookupBone("ValveBiped.Bip01_" .. name)
+				local at = b and rag:GetBonePosition(b)
+				if at and (at - ply:GetPos()):Length2DSqr() < 4600 and util.DistanceToLine(eye, eye + aim * 130, at) < 15 then ply.hgStompSees = true return true end
+			end
+		end
+	end
+	return false
+end
+
 hook.Add("HG_MovementCalc_2", "hg_kick_charge", function(mul, ply, cmd, mv)
 	local c = KC.Of(ply)
 	if not c then return end
-	mul[1] = mul[1] * (0.5 - 0.22 * c)
+	mul[1] = mul[1] * (0.66 - 0.18 * c) -- (slower than this it was a shuffle, not a walk)
 	if cmd then cmd:RemoveKey(IN_JUMP) cmd:RemoveKey(IN_SPEED) end
 	if mv then mv:RemoveKey(IN_JUMP) mv:RemoveKey(IN_SPEED) end
 end)
@@ -116,6 +139,7 @@ function KC.Release(ply)
 	local k = clamp((CurTime() - at) / KC.TIME, 0, 1)
 	if k < KC.LEAST then return ply:LegAttack() end
 	if not CanKick(ply) then return end
+	if KC.Stomping(ply) then return ply:ChargedStomp(k) end
 	local side = ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT)
 	ply:ChargedKick(side and KC.CanSpin(ply) and "hook" or k >= KC.FULL and "round" or "side", k)
 end
@@ -452,6 +476,191 @@ function PLAYER:ChargedKick(kind, k)
 		end)
 	end
 end
+
+---------------------------------------------------------------------------
+-- the stomp: a jump and both feet at once
+---------------------------------------------------------------------------
+local cvOff = CreateConVar("hg_stomp_head_chance", "10", FCVAR_ARCHIVE, "One in how many charged stomps on a head takes it off (0 = never)", 0, 1000)
+local cvCurb = CreateConVar("hg_stomp_head_chance_curb", "2", FCVAR_ARCHIVE, "The same for a head that lies on a curb, a step, another body", 0, 1000)
+local REACH = 58 -- how far from the feet the spot may be
+
+-- the head that is meant (whether it lies on something or not), or the spot on a body or the floor
+local function StompSpot(self)
+	local feet, eye, aim = self:GetPos(), self:EyePos(), self:GetAimVector()
+	local best, at, near
+	for _, rag in ipairs(ents.FindInSphere(feet, REACH + 40)) do
+		local head = rag:IsRagdoll() and hg.StompHeadPos and hg.StompHeadPos(rag)
+		if head and (head - feet):Length2DSqr() <= REACH * REACH and abs(head.z - feet.z) < 28 then
+			local off = util.DistanceToLine(eye, eye + aim * 130, head)
+			if off < 14 and (not near or off < near) and not util.TraceLine({ start = eye, endpos = head, mask = MASK_SOLID_BRUSHONLY, filter = self }).Hit then best, at, near = rag, head, off end
+		end
+	end
+	if best then return at, best end
+	local tr = util.TraceHull({ start = eye, endpos = eye + aim * 130, mins = Vector(-4, -4, -4), maxs = Vector(4, 4, 4), filter = { self, hg.GetCurrentCharacter(self) }, mask = MASK_SHOT })
+	local off = tr.HitPos - feet
+	off.z = 0
+	if off:Length() > REACH then off = off:GetNormalized() * REACH end
+	at = feet + off
+	local down = util.TraceLine({ start = at + vector_up * 30, endpos = at - vector_up * 24, filter = { self, hg.GetCurrentCharacter(self) }, mask = MASK_SHOT_HULL })
+	at.z = down.Hit and not down.StartSolid and down.HitPos.z or feet.z
+	return at
+end
+
+local function StompDamage(self, ent, pos, dmg, pen)
+	local info = DamageInfo()
+	info:SetAttacker(self)
+	info:SetInflictor(IsValid(self:GetWeapon("weapon_hands_sh")) and self:GetWeapon("weapon_hands_sh") or self)
+	info:SetDamage(dmg)
+	info:SetDamageForce(vector_up * -60)
+	info:SetDamageType(DMG_CLUB)
+	info:SetDamagePosition(pos)
+	PenetrationGlobal, MaxPenLenGlobal = pen, pen
+	ent:TakeDamageInfo(info)
+	PenetrationGlobal, MaxPenLenGlobal = nil, nil
+end
+
+-- is it this stomp that takes the head off. curb: it lies on something
+local function TakesHead(self, curb)
+	if self.hgStompForce ~= nil then return self.hgStompForce end
+	local one = (curb and cvCurb or cvOff):GetInt()
+	return one > 0 and math.random(one) == 1
+end
+
+local function StompOnHead(self, rag, k, much)
+	local pos = hg.StompHeadPos(rag)
+	if not pos then return false end
+	local owner = hg.RagdollOwner(rag)
+	local org = IsValid(owner) and owner:Alive() and owner.organism or rag.organism
+	local god = org and org.godmode
+	local curb = hg.StompQuality(rag) ~= nil
+	local off = not god and TakesHead(self, curb)
+	if IsValid(owner) and hg.NoteHitKind then hg.NoteHitKind(owner, "kick", 1) end
+	self.hgChargedHit, self.hgChargedHead = max(k, 0.01), true
+	-- (on a curb it is the curb stomp there always was, teeth and all: sv_curbstomp.lua)
+	if not curb or not hg.TryStompHead(self, rag) then
+		StompDamage(self, rag, pos + vector_up * 5, (30 + 45 * k) * much, 3)
+		if hg.BloodMist then hg.BloodMist(IsValid(owner) and owner or rag, pos, vector_up, 5 + 6 * k) end
+		util.Decal("Blood", pos + vector_up * 4, pos - vector_up * 24, rag)
+	end
+	self.hgChargedHit, self.hgChargedHead = nil, nil
+	if IsValid(owner) and owner:Alive() and org and not god then
+		org.skull = min((org.skull or 0) + (0.2 + 0.35 * k) * min(much, 1.5), 1)
+		org.jaw = min((org.jaw or 0) + math.Rand(0.1, 0.4) * (0.5 + k), 1)
+		org.brain = min((org.brain or 0) + 0.02 + 0.05 * k, 1)
+		org.painadd = (org.painadd or 0) + 20 + 25 * k
+		org.disorientation = 8
+		if k > 0.5 then org.unconUntil = max(org.unconUntil or 0, CurTime() + math.Rand(5, 11)) org.needotrub = true end
+	end
+	sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", pos, 78, math.random(80, 95), 1)
+	sound.Play("physics/body/body_medium_break" .. math.random(2, 4) .. ".wav", pos, 75, math.random(85, 100), 0.9)
+	if off and IsValid(rag) then
+		-- the neck gives under the heels and the head goes off across the floor
+		local way = Angle(0, (self.hgKickYaw or self:EyeAngles().y) + math.random(-50, 50), 0):Forward()
+		hg.ExplodeHead(rag, way + vector_up * 0.25, true)
+	end
+	return true, off, curb
+end
+
+-- k: how far it was charged
+function PLAYER:ChargedStomp(k)
+	if not CanKick(self) then return end
+	local org = self.organism
+	local tired = 2 - org.stamina[1] / org.stamina.max
+	local much = Strength(self)
+	org.stamina.subadd = org.stamina.subadd + (24 + 18 * k) / (org.superfighter and 2 or 1)
+	self:SetNWFloat("hg_KickPower", k)
+	local spot, rag = StompSpot(self)
+	self:SetNWVector("hg_StompAt", spot)
+
+	Begin(self, "kick_pistol_base", 13, 1.95 * tired, 0.25, { 0.4, 0.82, 1, 1.5 }, function(me, at)
+		if at < 0.5 then
+			me:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 60, 115, 0.5)
+			-- (they may have rolled a little: it still goes for the head)
+			local head = IsValid(rag) and hg.StompHeadPos(rag)
+			if head and (head - me:GetPos()):Length2D() < REACH + 10 then spot = head me:SetNWVector("hg_StompAt", spot) end
+			-- the leap: until the spot is right before the feet
+			local way = spot - me:GetPos()
+			way.z = 0
+			local far = way:Length() - 12
+			if far > 2 then
+				way:Normalize()
+				local mid = me:WorldSpaceCenter() + vector_up * 6
+				local free = util.TraceHull({ start = mid, endpos = mid + way * far, mins = -BODY, maxs = BODY, filter = { me, hg.GetCurrentCharacter(me), rag }, mask = MASK_PLAYERSOLID }).Fraction
+				me:SetVelocity(way * min(far * free * 8 + 40, 420))
+			end
+			return
+		end
+		if at < 1 then return Whoosh(me) end
+		if at > 1 then return Rustle(me) end
+
+		if org.rleg == 1 or org.rlegdislocation then org.painadd = org.painadd + 25 end
+		if org.lleg == 1 or org.llegdislocation then org.painadd = org.painadd + 25 end
+		me:EmitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", 75, 78, 0.9)
+		me:EmitSound("weapons/melee/blunt_light" .. math.random(8) .. ".wav")
+		util.ScreenShake(spot, 4 + 6 * k, 24, 0.4, 220)
+
+		local head = IsValid(rag) and hg.StompHeadPos(rag)
+		if head and head:DistToSqr(spot) < 18 * 18 then
+			local on, off = StompOnHead(me, rag, k, much)
+			if on then
+				if IsValid(rag) then
+					local num = hg.HitPhysBone and hg.HitPhysBone(rag, head, HITGROUP_HEAD)
+					local phys = not off and num and rag:GetPhysicsObjectNum(num)
+					if IsValid(phys) then phys:AddVelocity(Vector(0, 0, -260)) end
+					if hg.StompStop then hg.StompStop(me, rag, head, 0.12 + 0.09 * k) end
+				end
+				return
+			end
+		end
+
+		-- whoever and whatever else is under it
+		local met
+		for _, ent in ipairs(ents.FindInSphere(spot + vector_up * 5, 17)) do
+			if ent == me or ent == me.FakeRagdoll or ent:IsWeapon() and IsValid(ent:GetOwner()) then continue end
+			if ent:IsPlayer() and (not ent:Alive() or IsValid(ent.FakeRagdoll)) then continue end
+			local flesh = ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll()
+			if not flesh and not IsValid(ent:GetPhysicsObject()) then continue end
+			local pos, phys, near = ent:NearestPoint(spot), ent:GetPhysicsObject(), nil
+			if ent:IsRagdoll() then
+				for i = 0, ent:GetPhysicsObjectCount() - 1 do
+					local p = ent:GetPhysicsObjectNum(i)
+					local d = IsValid(p) and p:GetPos():DistToSqr(spot)
+					if d and (not near or d < near) then near, phys, pos = d, p, p:GetPos() end
+				end
+				if not near or near > 20 * 20 then continue end
+			end
+			local whose = ent:IsRagdoll() and hg.RagdollOwner(ent) or ent
+			if flesh and hg.NoteHitKind and IsValid(whose) and whose:IsPlayer() then hg.NoteHitKind(whose, "kick", 1) end
+			me.hgChargedHit = max(k, 0.01)
+			StompDamage(me, ent, pos + vector_up * 4, (18 + 30 * k) * much, 2)
+			me.hgChargedHit = nil
+			if not IsValid(ent) then continue end
+			met = met or flesh and ent
+			if IsValid(phys) then phys:Wake() phys:AddVelocity(vector_up * -(flesh and 220 or 120)) end
+			if IsValid(whose) and whose:IsPlayer() and whose:Alive() and whose.organism and not whose.organism.godmode then
+				-- all of your weight at once: the air goes out of them
+				local o = whose.organism
+				o.painadd = (o.painadd or 0) + 10 + 16 * k
+				if o.o2 and o.o2[1] then o.o2[1] = max(o.o2[1] - 4 - 7 * k, 7) end
+				if ent:IsPlayer() then timer.Simple(0, function() if IsValid(ent) and IsValid(me) then KC.Down(me, ent, "body", Angle(0, me:EyeAngles().y, 0):Forward(), k * 0.4, 0) end end) end
+			end
+		end
+		if met then
+			hg.HitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", spot, 72, math.random(75, 90), 1)
+			if hg.StompStop then hg.StompStop(me, met, spot, 0.1 + 0.08 * k) end
+		else
+			me:EmitSound("physics/concrete/concrete_impact_soft" .. math.random(3) .. ".wav", 68, 80, 0.7)
+		end
+	end)
+end
+
+-- stomp_test [charge 0-1] [off / on]: a charged stomp where you look; off: the head comes off, on: it stays
+concommand.Add("stomp_test", function(ply, _, args)
+	if not IsValid(ply) or not (game.SinglePlayer() or ply:IsAdmin()) then return end
+	ply.hgStompForce = args[2] == "off" and true or args[2] == "on" and false or nil
+	ply:ChargedStomp(clamp(tonumber(args[1] or "") or 1, 0, 1))
+	timer.Simple(3, function() if IsValid(ply) then ply.hgStompForce = nil end end)
+end)
 
 -- out of a crouch: one hand on the floor and the leg swept round at the ankles
 function PLAYER:LegSweep()

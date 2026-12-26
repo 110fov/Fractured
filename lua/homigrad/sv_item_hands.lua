@@ -80,14 +80,15 @@ end
 
 -- where a thing was when somebody reached for it; if it is gone or in their
 -- inventory a moment later, that was a pickup
-hook.Add("PlayerUse", "frac_item_hands", function(ply, ent)
+function hg.NoteItemUse(ply, ent)
 	if not IsValid(ent) or ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsVehicle() then return end
 	local old = ent.fracUse
 	if old and old.by == ply and CurTime() - old.at < 0.05 then return end
 	if ent:GetMoveType() ~= MOVETYPE_VPHYSICS then return end -- doors, buttons, lifts
 	ent.fracUse = Record(ent, ply)
 	ply.fracUseRec = ent.fracUse
-end)
+end
+hook.Add("PlayerUse", "frac_item_hands", function(ply, ent) hg.NoteItemUse(ply, ent) end)
 
 hook.Add("EntityRemoved", "frac_item_hands", function(ent)
 	local rec = ent.fracUse
@@ -249,6 +250,7 @@ function hg.TossRelease(ply, ent, both, power, spin)
 			ply:EmitSound("weapons/slam/throw.wav", 50, math.random(105, 118), 0.35)
 		end
 		hg.TossSpin(ent, spin)
+		hook.Run("HG_ItemReleased", ent, ply)
 	end)
 end
 

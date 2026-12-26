@@ -232,11 +232,7 @@ timer.Create("hg_foam", 0.25, 0, function()
 			local body = BodyOf(ply)
 			local name = IsValid(body) and body:GetModel()
 			if name and st.name ~= name then st.name, st.face = name, faces[name] or Read(name) end
-			-- (bubbling)
-			if ends > now and ply:Alive() and IsValid(body) and not ply:IsDormant() and (st.noise or 0) < now and body:GetPos():DistToSqr(EyePos()) < 500 * 500 then
-				st.noise = now + rand(1.6, 2.7) * (1 - 0.45 * (st.talk or 0))
-				body:EmitSound("fractured/foam/gurgle" .. random(3) .. ".wav", 58, random(88, 112), 0.35 + 0.35 * st.k, CHAN_AUTO)
-			end
+			-- (foam makes no sound of its own: the strings of small pops were annoying)
 		end
 	end
 end)

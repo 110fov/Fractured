@@ -58,7 +58,7 @@ local function Free(ply, rag, now)
 	if (org.stun or 0) - now > 1.5 or ply.ZC_Neck or org.hgNeckSlashActive then return false end
 	if hg.IsStumbling and hg.IsStumbling(ply) then return false end
 	if IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or ply.GetupRaising or (ply.WWE_HoldDownUntil or 0) > now or (ply.MH_HoldUntil or 0) > now then return false end
-	if IsValid(rag.Strangler) or rag.StrangleLocked or rag.hgChoke or rag.fracKicking or rag.fakeLegKick or rag.hgFalling or rag.hgLedge or rag.hgTumble then return false end
+	if IsValid(rag.Strangler) or rag.StrangleLocked or rag.hgChoke or rag.fracKicking or rag.hgFalling or rag.hgLedge or rag.hgTumble then return false end
 	if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 1) then return false end
 	local E = hg.Euphoria
 	if E and (E.Stiffened and E.Stiffened[rag] or E.Get and E.Get(rag)) then return false end

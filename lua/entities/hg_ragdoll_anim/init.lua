@@ -151,14 +151,16 @@ function ENT:Setup(rag, ply, seq, opts)
 	opts = opts or {}
 	if not IsValid(rag) then return false end
 
-	local seqId = self:LookupSequence(seq)
+	-- a move worked out part by part (homigrad/fake/sv_getup_pose.lua) instead of a clip
+	local play = opts.play
+	local seqId = play and 0 or self:LookupSequence(seq)
 	if (not seqId or seqId < 0) and string.sub(seq, 1, 1) ~= "@" then
 		seqId = self:LookupSequence("@" .. seq)
 	end
 	if not seqId or seqId < 0 then return false end
 
-	local pelvisBone = self:LookupBone(PELVIS_BONE)
-	local headBone = self:LookupBone(HEAD_BONE)
+	local pelvisBone = play and 0 or self:LookupBone(PELVIS_BONE)
+	local headBone = play and 0 or self:LookupBone(HEAD_BONE)
 	if not pelvisBone or pelvisBone < 0 or not headBone or headBone < 0 then return false end
 
 	self.Rag = rag
@@ -168,7 +170,8 @@ function ENT:Setup(rag, ply, seq, opts)
 	self.Opts = opts
 	self.Disrupt = 0
 	self.Rate = math.max(tonumber(opts.rate) or 1, 0.05)
-	self.SeqDuration = SEQUENCE_DURATIONS[seq] or GetSequenceDuration(self, seqId)
+	self.Play = play
+	self.SeqDuration = play and play.def.len or SEQUENCE_DURATIONS[seq] or GetSequenceDuration(self, seqId)
 	if not self.SeqDuration or self.SeqDuration <= 0.05 then
 		self.SeqDuration = 1
 	end
@@ -187,7 +190,7 @@ function ENT:Setup(rag, ply, seq, opts)
 	self.PhysMap = {}
 	self.StartPose = {}
 
-	self:ResetSequence(seqId)
+	if not play then self:ResetSequence(seqId) end
 	self:SetCycle(0)
 	-- FrameAdvance must have a non-zero playback rate or the server can
 	-- reuse the same cached bone pose every tick. We still drive the cycle
@@ -201,7 +204,14 @@ function ENT:Setup(rag, ply, seq, opts)
 	self:SetNoDraw(true)
 	self:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
 
-	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+	if play then
+		for _, part in pairs(play.body.parts) do
+			self.PhysMap[#self.PhysMap + 1] = { phys = part.id }
+			self.StartPose[part.id] = { pos = part.phys:GetPos(), ang = part.phys:GetAngles() }
+			part.phys:Wake()
+		end
+	end
+	for i = 0, play and -1 or rag:GetPhysicsObjectCount() - 1 do
 		local phys = rag:GetPhysicsObjectNum(i)
 		local bone = rag:TranslatePhysBoneToBone(i)
 
@@ -291,8 +301,10 @@ function ENT:Setup(rag, ply, seq, opts)
 	-- takes to gather itself
 	pcall(self.SetupBones, self)
 	local off, count = 0, 0
+	local first = play and self:PlayPose(0, 0)
 	for _, entry in ipairs(self.PhysMap) do
-		local _, ang = GetBonePosAng(self, entry.ghost)
+		local ang
+		if play then ang = first[entry.phys] and first[entry.phys].ang else ang = select(2, GetBonePosAng(self, entry.ghost)) end
 		local start = self.StartPose[entry.phys]
 		if ang and start then
 			off = off + math.deg(math.acos(math.Clamp(ang:Forward():Dot(start.ang:Forward()), -1, 1)))
@@ -302,7 +314,7 @@ function ENT:Setup(rag, ply, seq, opts)
 	-- shorter or longer legs than the clip's: the hips ride that much lower or higher
 	self.LegScale = 1
 	local own, clip = 0, 0
-	for _, entry in ipairs(self.PhysMap) do
+	for _, entry in ipairs(play and {} or self.PhysMap) do
 		local name = rag:GetBoneName(rag:TranslatePhysBoneToBone(entry.phys)) or ""
 		local start = self.StartPose[entry.phys]
 		if start.off and (name:find("Calf", 1, true) or name:find("Foot", 1, true)) then
@@ -317,9 +329,12 @@ function ENT:Setup(rag, ply, seq, opts)
 	end
 	if own > 20 and clip > 20 then self.LegScale = math.Clamp(own / clip, 0.85, 1.15) end
 
-	self.BlendTime = Lerp(math.Clamp(off / math.max(count, 1) / 75, 0, 1), BLEND_MIN, BLEND_MAX)
+	-- (somebody in a hurry does not gather themselves for long)
+	local hurry = math.Clamp(opts.hurry or 0, 0, 1)
+	self.BlendTime = Lerp(math.Clamp(off / math.max(count, 1) / 75, 0, 1), BLEND_MIN, BLEND_MAX) * (1 - 0.45 * hurry)
+	self.Creep = BLEND_CREEP + 0.25 * hurry
 	-- the ramp from a creep to full speed costs this much
-	self.TotalTime = self.Duration + self.BlendTime * (1 - BLEND_CREEP) * 0.5
+	self.TotalTime = self.Duration + self.BlendTime * (1 - self.Creep) * 0.5
 	self.Clock = 0
 	self.Pull = 0
 	self.Lean = Vector(0, 0, 0)
@@ -349,6 +364,17 @@ function ENT:Setup(rag, ply, seq, opts)
 
 	self:NextThink(CurTime())
 	return true
+end
+
+-- the pose of a move t seconds into it: [phys] = { pos, ang }, where the hips and the head are
+function ENT:PlayPose(t, shake)
+	local play = self.Play
+	local pos, ang = hg.GetupMoves.Pose(play, t, self:GetPos() + (self.Shift or vector_zero), self:GetAngles().y, shake, true)
+	local pose = {}
+	for key, part in pairs(play.body.parts) do
+		if ang[key] then pose[part.id] = { pos = pos[key], ang = ang[key] } end
+	end
+	return pose, pos.pelvis, pos.head
 end
 
 -- Holding E with a gun out: the arms leave the animation and aim, the legs and
@@ -729,7 +755,7 @@ function ENT:Think()
 	if self.Finishing then
 		cycle = 1
 	else
-		self.Clock = self.Clock + dt * Lerp(Smooth((now - self.StartTime) / self.BlendTime), BLEND_CREEP, 1)
+		self.Clock = self.Clock + dt * Lerp(Smooth((now - self.StartTime) / self.BlendTime), self.Creep or BLEND_CREEP, 1)
 		cycle = math.Clamp(self.Clock / self.Duration, 0, 1)
 
 		if self.FailCycle and cycle >= self.FailCycle then
@@ -742,15 +768,20 @@ function ENT:Think()
 		end
 	end
 
-	self:SetCycle(math.min(cycle, 0.999))
+	local play = self.Play
+	if not play then self:SetCycle(math.min(cycle, 0.999)) end
 	self:SetNWFloat("GetupCycle", math.min(cycle, 0.999))
-	if self.FrameAdvance then pcall(self.FrameAdvance, self, 0.001) end
-	if self.InvalidateBoneCache then pcall(self.InvalidateBoneCache, self) end
-	if self.SetupBones then pcall(self.SetupBones, self) end
-
-	local pelvisPos = GetBonePosAng(self, self.PelvisBone)
-	local headPos = GetBonePosAng(self, self.HeadBone)
-	if not pelvisPos or not headPos or pelvisPos:DistToSqr(headPos) < 16 then
+	local pelvisPos, headPos
+	if play then
+		pelvisPos, headPos = self.LastHips or play.body.parts.pelvis.phys:GetPos() - self.Shift, self.LastHead or play.body.parts.head.phys:GetPos()
+	else
+		if self.FrameAdvance then pcall(self.FrameAdvance, self, 0.001) end
+		if self.InvalidateBoneCache then pcall(self.InvalidateBoneCache, self) end
+		if self.SetupBones then pcall(self.SetupBones, self) end
+		pelvisPos = GetBonePosAng(self, self.PelvisBone)
+		headPos = GetBonePosAng(self, self.HeadBone)
+	end
+	if not pelvisPos or not headPos or (not play and pelvisPos:DistToSqr(headPos) < 16) then
 		self:End(true)
 		return false
 	end
@@ -809,7 +840,14 @@ function ENT:Think()
 	local wobbleAng = angle_zero
 	local wobbleOffset = vector_zero
 
-	if wobble > 0 then
+	local pose = {}
+	if play then
+		-- (what shakes them is in the pose: the hands and feet that are down stay down)
+		local hips
+		pose, hips, self.LastHead = self:PlayPose(cycle * self.SeqDuration, wobble)
+		pelvisPos = hips - self.Shift
+		self.LastHips = pelvisPos
+	elseif wobble > 0 then
 		local t = now * 3.2
 		wobbleAng = Angle(
 			math.sin(t * 1.7 + 0.6) * wobble * WOBBLE_ROT,
@@ -836,9 +874,25 @@ function ENT:Think()
 	local blend = Smooth((now - self.StartTime) / self.BlendTime)
 
 	local hips = Vector(0, 0, (pelvisPos.z - root.z) * (self.LegScale - 1))
-	local pose = {}
 	for _, entry in ipairs(self.PhysMap) do
-		local ghostPos, ghostAng = GetBonePosAng(self, entry.ghost)
+		local ghostPos, ghostAng
+		if play then
+			-- only the pull is still to come
+			local p = pose[entry.phys]
+			local high = p and leanAxis and p.pos.z - pelvisPos.z - self.Shift.z or 0
+			if high > 0 then
+				local hips = pelvisPos + self.Shift
+				local turn = Angle(0, 0, 0)
+				local by = leanBy * PULL_LEAN * math.min(high / 20, 1)
+				turn:RotateAroundAxis(leanAxis, by)
+				local relative = p.pos - hips
+				relative:Rotate(turn)
+				p.pos, p.ang = hips + relative, Angle(p.ang)
+				p.ang:RotateAroundAxis(leanAxis, by)
+			end
+		else
+			ghostPos, ghostAng = GetBonePosAng(self, entry.ghost)
+		end
 		if ghostPos and ghostAng then
 			local relative = ghostPos - pelvisPos
 			relative:Rotate(wobbleAng)

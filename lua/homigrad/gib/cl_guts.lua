@@ -2,14 +2,17 @@
 -- out of a body torn in two (gib/sv_rip.lua). Ropes of gut: they slide out of the
 -- hole, swing, pile up on the ground, drag behind whoever crawls away and lie still
 -- once nothing moves them (then they cost next to nothing: one finished mesh).
--- Between the two halves of a torn body: two guts from one to the other and a dozen strings of
--- flesh. The strings get thinner and snap one by one, the guts hold until the server lets go
+-- What they hang on inside the body (a thin skin, shorter than they are) comes along: that is why
+-- they lie in loops and folds and not like a hose.
+-- Between the two halves of a torn body: a gut from one to the other, a thin one that goes soon, and
+-- strings of flesh. The strings get thinner and snap one by one, the guts hold until the server lets go
 -- (sv_rip.lua). Only a picture, every client has its own.
 
 hg = hg or {}
 local B = "ValveBiped.Bip01_"
 local UP = Vector(0, 0, 1)
 local ROPE, HOLE = Material("models/fractured/gut_rope"), Material("models/fractured/gut_hole")
+local WEB = Material("models/fractured/torn_web")
 local FAR = 2600 * 2600
 local MAX_AWAKE = 5 -- bodies that move at the same time, the nearest first
 local all = {}
@@ -17,18 +20,20 @@ hg.Guts = all
 
 -- nodes, how far apart, how thick; from/to: where on the hole the ends are (right, up),
 -- no `to`: that end hangs free; no `from` either: a piece that is thrown out
+-- fold: how short the skin holds it (1: not at all), it is different everywhere along it
 local ROPES = {
-	{ n = 44, len = 1.45, r = 1.02, from = { -0.9, -2.2 } },
+	{ n = 44, len = 1.45, r = 1.02, fold = 0.72, from = { -0.9, -2.2 } },
 	{ n = 26, len = 1.4, r = 0.92, from = { 1.9, -1.5 }, to = { -2.4, -1.2 } },
 	{ n = 17, len = 1.35, r = 0.86, from = { 0.9, -2.4 }, to = { 2.8, -0.4 } },
 	{ n = 15, len = 1.4, r = 0.95 },
 }
--- link: ends in the other half
+-- link: ends in the other half; low: hangs on the other half; tear: how far apart until it goes by itself
 local TORN = {
-	{ n = 34, len = 1.45, r = 1, from = { -0.6, -1 } },
-	{ n = 20, len = 1.35, r = 0.86, from = { 1.2, -1.6 }, to = { -1.4, 1.2 } },
-	{ n = 42, len = 1.5, r = 1.02, from = { -1.7, 0.9 }, link = { -0.9, 0.5 } },
-	{ n = 36, len = 1.5, r = 0.86, from = { 1.6, 0.2 }, link = { 1.5, -0.4 } },
+	{ n = 36, len = 1.4, r = 0.9, fold = 0.58, from = { -0.8, 1.6 } },
+	{ n = 15, len = 1.3, r = 0.72, fold = 0.8, from = { 1.9, 0.9 }, to = { 2.6, -0.6 } },
+	{ n = 44, len = 1.5, r = 0.82, fold = 0.6, from = { -1.9, 0.4 }, link = { -1.2, 0.9 } },
+	{ n = 22, len = 1.35, r = 0.4, fold = 0.95, from = { 0.6, -0.5 }, link = { 0.4, -0.6 }, tear = 27 },
+	{ n = 24, len = 1.4, r = 0.94, fold = 0.62, low = { 1.3, 1.5 } },
 }
 
 local floorTr = { mask = MASK_SOLID_BRUSHONLY }
@@ -40,17 +45,22 @@ local function PosOf(ent, name)
 	if m then return m:GetTranslation(), m:GetAngles() end
 end
 
+local Cut -- (further down)
 -- the hole: where it is, out of the body, up along it, to its right
 local function Anchor(S, ent)
 	local pos, ang = PosOf(ent, "Spine")
 	if not pos then return end
 	local up, out = ang:Forward(), ang:Right() * -1
-	if S.torn then return pos - up * 1.5 + out * 1, -up, out, ang:Up() end
+	if S.torn then
+		local at, u, l, f = Cut(ent)
+		if at then return at + u * 0.6, -u, f, l end
+		return pos - up * 1.5 + out * 1, -up, out, ang:Up()
+	end
 	return pos + up * 1 + out * (S.deep or 6), out, up, up:Cross(out)
 end
 
 -- the wound of a half, as it was drawn this frame: middle, up the body, to its left, forward
-local function Cut(ent)
+function Cut(ent)
 	if ent.hgCutAt and FrameNumber() - (ent.hgCutFrame or 0) < 3 then return ent.hgCutAt, ent.hgCutUp, ent.hgCutLeft, ent.hgCutFwd end
 	-- (out of sight: about there)
 	local pel, ang = PosOf(ent, "Pelvis")
@@ -75,27 +85,44 @@ local function Start(S, ent)
 	S.deep = hg.Belly and hg.Belly.Deep(ent) or ThatPlyIsFemale and ThatPlyIsFemale(ent) and 5.6 or 6.3
 	if hg.Belly then hg.Belly.Free(S) end
 	S.x, S.y, S.z, S.px, S.py, S.pz, S.r, S.fl, S.rope, S.pin = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+	S.fold, S.w1, S.w2 = {}, {}, {}
 	S.ropes, S.n, S.decals, S.awake, S.still = {}, 0, 0, true, 0
 	S.skin, S.fresh = nil, true
 	local other = Legs(S)
 	for k, R in ipairs(S.torn and TORN or ROPES) do
-		if not R.link or other then
+		if not R.link and not R.low or other then
 			local first = S.n + 1
+			local pos, out, up, right = pos, out, up, right
+			if R.low then
+				local at, u, l, f = Cut(other)
+				if at then pos, out, up, right = at, u, f, l end
+			end
+			-- wanders up and down along the way, never twice the same
+			local fat, fatTo, fold, foldTo, w1, w2 = 0, rand(-0.16, 0.16), 1, R.fold or 1, 0, 0
+			local pinch = math.random(4, 8)
 			for i = 1, R.n do
 				local n = S.n + 1
 				S.n = n
 				-- all of it is still inside, crumpled up behind the hole
 				local p = pos + right * rand(-1.6, 1.6) + up * rand(-1.6, 1.6) + out * rand(-0.5, 0.8)
 				S.x[n], S.y[n], S.z[n] = p.x, p.y, p.z
-				local v = R.from and vector_origin or out * rand(150, 210) + UP * 60 + right * rand(-50, 50)
+				local v = (R.from or R.low) and vector_origin or out * rand(150, 210) + UP * 60 + right * rand(-50, 50)
 				S.px[n], S.py[n], S.pz[n] = p.x - v.x / 60, p.y - v.y / 60, p.z - v.z / 60
 				-- thicker and thinner along the way
-				local thick = R.r * (1 + 0.13 * math.sin(i * 1.9 + k) + 0.07 * math.sin(i * 0.7 + k * 2))
-				if i == R.n and not R.to and not R.link or i == 1 and not R.from then thick = 0.06
-				elseif i == R.n - 1 and not R.to and not R.link or i == 2 and not R.from then thick = thick * 0.6 end
+				if math.random(3) == 1 then fatTo = rand(-0.17, 0.2) end
+				if math.random(5) == 1 then foldTo = math.min((R.fold or 1) * rand(0.75, 1.5), 1) end
+				fat, fold = fat + (fatTo - fat) * 0.45, fold + (foldTo - fold) * 0.4
+				w1, w2 = w1 * 0.55 + rand(-0.13, 0.13), w2 * 0.55 + rand(-0.13, 0.13)
+				local thick = R.r * (1 + fat)
+				pinch = pinch - 1
+				if pinch <= 0 then thick, pinch = thick * 0.8, math.random(4, 10) end
+				-- torn off: it draws together and stays a little open
+				if i == R.n and not R.to and not R.link or i == 1 and not R.from and not R.low then thick = R.r * 0.3
+				elseif i == R.n - 1 and not R.to and not R.link or i == 2 and not R.from and not R.low then thick = thick * 0.82 end
+				S.fold[n], S.w1[n], S.w2[n] = fold, w1, w2
 				S.r[n], S.rope[n], S.fl[n] = thick, k, -1e9
 			end
-			S.ropes[#S.ropes + 1] = { a = first, b = S.n, len = R.len, r = R.r, from = R.from, to = R.to, link = R.link, k = k }
+			S.ropes[#S.ropes + 1] = { a = first, b = S.n, len = R.len, r = R.r, from = R.from, to = R.to, link = R.link, low = R.low, tear = R.tear and R.tear * rand(0.8, 1.3), folds = R.fold, off = rand(0, 1), k = k }
 		end
 	end
 	return true
@@ -156,12 +183,13 @@ local function Step(S, pos, out, up, right, dt, now)
 			local d = lat and lat:Distance(pos) or 0
 			R.now = math.max(R.len * slide, d / (R.b - R.a) * 0.99)
 			R.thin = math.Clamp(math.sqrt(R.len / R.now), 0.55, 1)
-			if not lat or S.ent:GetNWBool("hgLinkCut", false) or d > (R.b - R.a) * R.len * 1.75 then R.now = nil Snap(S, R) end
+			R.tight = math.min(d / ((R.b - R.a) * R.now), 1)
+			if not lat or S.ent:GetNWBool("hgLinkCut", false) or R.tear and d > R.tear or d > (R.b - R.a) * R.len * 1.75 then R.now, R.tight = nil, nil Snap(S, R) end
 		end
 	end
 	for _ = 1, 7 do
 		for _, R in ipairs(S.ropes) do
-			local len = R.now or R.len * (R.from and slide or 1)
+			local len = R.now or R.len * ((R.from or R.low) and slide or 1)
 			local cut = R.cut
 			if R.link and lat then
 				local p = lat + lleft * R.link[1] + lfwd * R.link[2]
@@ -174,6 +202,12 @@ local function Step(S, pos, out, up, right, dt, now)
 				local a = R.a
 				X[a], Y[a], Z[a] = p.x - out.x, p.y - out.y, p.z - out.z
 				X[a + 1], Y[a + 1], Z[a + 1] = p.x + out.x * 0.7, p.y + out.y * 0.7, p.z + out.z * 0.7
+			end
+			if R.low and lat then
+				local p = lat + lleft * R.low[1] + lfwd * R.low[2]
+				local a = R.a
+				X[a], Y[a], Z[a] = p.x - lup.x, p.y - lup.y, p.z - lup.z
+				X[a + 1], Y[a + 1], Z[a + 1] = p.x + lup.x * 0.7, p.y + lup.y * 0.7, p.z + lup.z * 0.7
 			end
 			if R.to then
 				local p = pos + right * R.to[1] + up * R.to[2]
@@ -201,6 +235,25 @@ local function Step(S, pos, out, up, right, dt, now)
 					local k = (d - far) / d * 0.3
 					X[i], Y[i], Z[i] = X[i] + dx * k, Y[i] + dy * k, Z[i] + dz * k
 					X[j], Y[j], Z[j] = X[j] - dx * k, Y[j] - dy * k, Z[j] - dz * k
+				end
+			end
+			-- the skin it hangs on is shorter: it draws it into folds (and gives when it is pulled)
+			if R.folds then
+				local least = (R.tight or 0) * 1.12
+				for i = R.a, R.b - 5 do
+					local j = i + 5
+					if not cut or j <= cut or i > cut then
+						local f = S.fold[i + 2]
+						far = len * 5 * (f > least and f or least)
+						local dx, dy, dz = X[j] - X[i], Y[j] - Y[i], Z[j] - Z[i]
+						local d2 = dx * dx + dy * dy + dz * dz
+						if d2 > far * far then
+							local d = math.sqrt(d2)
+							local k = (d - far) / d * 0.14
+							X[i], Y[i], Z[i] = X[i] + dx * k, Y[i] + dy * k, Z[i] + dz * k
+							X[j], Y[j], Z[j] = X[j] - dx * k, Y[j] - dy * k, Z[j] - dz * k
+						end
+					end
 				end
 			end
 		end
@@ -255,7 +308,7 @@ local function Step(S, pos, out, up, right, dt, now)
 		if Z[i] < low then
 			Z[i] = low
 			PX[i], PY[i], PZ[i] = PX[i] + (X[i] - PX[i]) * 0.55, PY[i] + (Y[i] - PY[i]) * 0.55, low
-			if S.decals < 6 and i % 9 == 0 and not S.pin[i] then
+			if S.decals < (S.torn and 12 or 6) and i % 9 == 0 and not S.pin[i] then
 				S.pin[i], S.decals = true, S.decals + 1
 				-- (onto the ground itself: a decal that looks for something to land on found the legs)
 				local mat = util.DecalMaterial("Blood")
@@ -303,7 +356,7 @@ local function Round(S, sides)
 	local X, Y, Z, Rd = S.x, S.y, S.z, S.r
 	for _, R in ipairs(S.ropes) do
 		local sx, sy, sz
-		local thin, K = R.thin or 1, R.k
+		local thin = R.thin or 1
 		for i = R.a, R.b do
 			local a, b = i > R.a and i - 1 or i, i < R.b and i + 1 or i
 			local dx, dy, dz = X[b] - X[a], Y[b] - Y[a], Z[b] - Z[a]
@@ -325,11 +378,11 @@ local function Round(S, sides)
 			local ox, oy, oz = dy * sz - dz * sy, dz * sx - dx * sz, dx * sy - dy * sx
 			local r = Rd[i] * thin
 			-- never quite straight, not even when it is dragged along
-			local w1, w2 = sin(i * 1.27 + K) * 0.42 * r, cos(i * 0.86 + K * 2) * 0.34 * r
+			local w1, w2 = S.w1[i] * r, S.w2[i] * r
 			local cx, cy, cz = X[i] + sx * w1 + ox * w2, Y[i] + sy * w1 + oy * w2, Z[i] + sz * w1 + oz * w2 + 0.1
 			local D = S.dir[i]
 			D[1], D[2], D[3] = dx, dy, dz
-			S.along[i] = (i - R.a) * R.len / 10.5 + K * 0.37
+			S.along[i] = (i - R.a) * R.len / 10.5 + R.off
 			local at = i * 8 - 7
 			for s = 0, sides do
 				local c, n = C[s], N[s]
@@ -392,6 +445,52 @@ local function Skin(S, sides, target, ends)
 		end
 	end
 end
+-- the thin skin they hung on, still on one side of them: from the gut to the middle of its folds
+local webP, webN = {}, {}
+local function Web(S, target)
+	local X, Y, Z = S.x, S.y, S.z
+	local count = 0
+	for _, R in ipairs(S.ropes) do
+		if R.folds then count = count + R.b - R.a - (R.cut and 1 or 0) end
+	end
+	if count < 1 then return end
+	if target then mesh.Begin(target, MATERIAL_TRIANGLES, count * 2) else mesh.Begin(MATERIAL_TRIANGLES, count * 2) end
+	for _, R in ipairs(S.ropes) do
+		if R.folds then
+			for i = R.a, R.b do
+				local lo, hi = R.a, R.b
+				if R.cut then if i <= R.cut then hi = R.cut else lo = R.cut + 1 end end
+				local x, y, z, n = 0, 0, 0, 0
+				for j = i - 6, i + 6, 2 do
+					local q = j < lo and lo or j > hi and hi or j
+					x, y, z, n = x + X[q], y + Y[q], z + Z[q], n + 1
+				end
+				-- (torn off somewhere on the way)
+				local k = 0.62 + S.w1[i] * 1.6
+				webP[i] = Vector(X[i] + (x / n - X[i]) * k, Y[i] + (y / n - Y[i]) * k, Z[i] + (z / n - Z[i]) * k + 0.12)
+				local D = S.dir[i]
+				local nn = (webP[i] - Vector(X[i], Y[i], Z[i])):Cross(Vector(D[1], D[2], D[3]))
+				if nn:LengthSqr() < 0.001 then nn = Vector(UP) end
+				nn:Normalize()
+				if nn.z < 0 then nn:Mul(-1) end
+				webN[i] = nn
+			end
+			local function V(i, low)
+				local D = S.dir[i]
+				if low then mPos(webP[i]) else mPos(Vector(X[i], Y[i], Z[i])) end
+				mNor(webN[i]) mUV(0, (i - R.a) * R.len / 9 + R.off, low and 0.02 or 0.9) mUser(D[1], D[2], D[3], 1) mNext()
+			end
+			for i = R.a, R.b - 1 do
+				if i ~= R.cut then
+					V(i) V(i + 1) V(i + 1, true)
+					V(i) V(i + 1, true) V(i, true)
+				end
+			end
+		end
+	end
+	mesh.End()
+end
+
 local function Hole(S, pos, out, up, right)
 	local W, H, G = 5.6, 5, 6
 	mesh.Begin(MATERIAL_TRIANGLES, G * G * 2)
@@ -426,8 +525,8 @@ end
 -- ---------------------------------------------------------------------------
 -- the strings of flesh between two halves
 -- ---------------------------------------------------------------------------
-local STRING = CreateMaterial("hg_flesh_string", "UnlitGeneric", { ["$basetexture"] = "models/fractured/gut_rope", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$nocull"] = 1 })
-local STRINGS = 13
+local STRING = CreateMaterial("hg_flesh_strand", "UnlitGeneric", { ["$basetexture"] = "models/fractured/torn_strand", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$translucent"] = 1, ["$nocull"] = 1 })
+local STRINGS = 18
 local function Strings(S)
 	S.str = {}
 	for i = 1, STRINGS do
@@ -436,7 +535,8 @@ local function Strings(S)
 		S.str[i] = {
 			x = math.cos(a) * 4.6 * rim, y = math.sin(a) * 3.4 * rim,
 			x2 = math.cos(a + rand(-0.4, 0.4)) * 4.6 * rim, y2 = math.sin(a + rand(-0.4, 0.4)) * 3.4 * rim,
-			reach = 13 + 50 * (i % 5 + rand(0, 1)) / 5, w = rand(0.55, 1.25), stub = rand(2.5, 8), v = rand(0, 1),
+			-- (most of it goes at once, a few last a little longer)
+			reach = 7 + 24 * ((i % 6 + rand(0, 1)) / 6) ^ 2, w = i % 3 == 0 and rand(1.3, 2.3) or rand(0.35, 0.9), stub = rand(1.4, 4.5), v = rand(0, 1),
 		}
 	end
 end
@@ -478,8 +578,8 @@ local function DrawStrings(S, dt, now)
 	for i, s in ipairs(S.str) do
 		local A = at + left * (s.x * size) + fwd * (s.y * size)
 		local B = lat and lat + lleft * (s.x2 * size) + lfwd * (s.y2 * size)
-		local c = 0.62 + 0.38 * s.v
-		local col = Color(235 * lr * c, 150 * lg * c, 140 * lb * c, 255)
+		local c = 0.6 + 0.4 * s.v
+		local col = Color(255 * lr * c, 235 * lg * c, 230 * lb * c, 255)
 		local d = B and A:Distance(B) or 1e9
 		if not s.snap and (d > s.reach or not B) then
 			s.snap = now
@@ -490,7 +590,7 @@ local function DrawStrings(S, dt, now)
 		end
 		if not s.snap then
 			local k = math.min(d / s.reach, 1)
-			local sag = math.min(math.max(s.reach * 0.62 - d, 0) * 0.4, 7)
+			local sag = math.min(math.max(s.reach * 0.62 - d, 0) * 0.3, 2.5)
 			local mid = s.w * (1 - 0.72 * k)
 			render.StartBeam(8)
 			for n = 0, 7 do
@@ -498,7 +598,7 @@ local function DrawStrings(S, dt, now)
 				local e = math.abs(t * 2 - 1)
 				local p = LerpVector(t, A, B)
 				p.z = p.z - sag * 4 * t * (1 - t)
-				beam(p, Lerp(e * e, mid, s.w * 1.25), t * d / 9 + s.v, col)
+				beam(p, Lerp(e * e * e, mid, s.w * 1.35), t * math.max(d, 4) / 12 + s.v, col)
 			end
 			render.EndBeam()
 		else
@@ -511,7 +611,7 @@ local function DrawStrings(S, dt, now)
 					for n = 0, 3 do
 						local t = n / 3
 						local q = P + o * (len * 0.55)
-						beam(LerpVector(t, LerpVector(t, P, q), LerpVector(t, q, tip)), Lerp(t, s.w * 1.1, 0.2), t * 0.7 + s.v, col)
+						beam(LerpVector(t, LerpVector(t, P, q), LerpVector(t, q, tip)), Lerp(t * t, s.w * 1.1, 0.12), t * len / 8 + s.v, col)
 					end
 					render.EndBeam()
 				end
@@ -560,6 +660,7 @@ timer.Create("hg_guts", 1.5, 0, Find)
 
 local function Drop(id, S)
 	if S.mesh then S.mesh:Destroy() end
+	if S.web then S.web:Destroy() end
 	if hg.Belly then hg.Belly.Free(S) end
 	all[id] = nil
 end
@@ -616,6 +717,9 @@ local function DrawAll(now, frame)
 							if S.mesh then S.mesh:Destroy() end
 							S.mesh = Mesh(ROPE)
 							Skin(S, 7, S.mesh)
+							if S.web then S.web:Destroy() end
+							S.web = Mesh(WEB)
+							Web(S, S.web)
 						end
 					end
 				end
@@ -631,6 +735,11 @@ local function DrawAll(now, frame)
 				render.SetMaterial(ROPE)
 				local sides = S.d < 32000 and 7 or S.d < 160000 and 5 or 4
 				if S.awake or not S.mesh then Skin(S, sides) else S.mesh:Draw() end
+				if S.d < 250000 and S.dir then
+					render.SetMaterial(WEB)
+					if S.awake or not S.web then Web(S) else S.web:Draw() end
+					render.SetMaterial(ROPE)
+				end
 				if open and S.d < 360000 then -- (the part of them that is still in the hole)
 					hg.Belly.Inside(true)
 					if S.awake or not S.mesh then Skin(S, sides, nil, true) else S.mesh:Draw() end

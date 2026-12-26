@@ -474,7 +474,8 @@ function hg.LimpArms(ent, ply, wep)
 	local carry = ply.hgCradle or 0
 	if ply.hgCradleFrame ~= FrameNumber() then
 		ply.hgCradleFrame = FrameNumber()
-		local yes = canCarry and ply:GetVelocity():Length2D() < 205 and ply:IsOnGround()
+		-- (running as well: then it is pressed against the ribs)
+		local yes = canCarry and ply:GetVelocity():Length2D() < 420 and ply:IsOnGround()
 		if not yes then ply.hgCradleWait = now + 0.7 end
 		yes = yes and now > (ply.hgCradleWait or 0)
 		carry = clamp(carry + FrameTime() * (yes and 1 / 1.15 or -1 / 0.3), 0, 1)
@@ -486,6 +487,8 @@ function hg.LimpArms(ent, ply, wep)
 	local cr = carry > 0 and ply.hgCradleSide or nil
 	local breath = sin(now * 2.2 + ply:EntIndex())
 	local pang = ply.hgGuard and ply.hgGuard.pang or 0
+	local haste = Near(ply.hgCradleRun or 0, Smooth((ply:GetVelocity():Length2D() - 170) / 90), 5, FrameTime())
+	if carry > 0 then ply.hgCradleRun = haste end
 	local bob = ply.hgWalk and (ply.hgWalk.p or 0) * (ply.hgWalk.step or 0) or 0
 
 	for _, side in ipairs({ "R", "L" }) do
@@ -502,16 +505,18 @@ function hg.LimpArms(ent, ply, wep)
 				local swing = clamp((st.v - ply:GetVelocity()):Dot(f) / 120, -0.8, 0.8)
 				local bend = f * (-1 + swing) + r * (s * 0.55)
 				if cr == side and lift > 0 then
-					-- across the belly, the hand hanging limp over the other one. It trembles, goes
-					-- up and down with the breath and gives a little at every step
-					local up = own and 5.2 or 0
-					local want = shoulder + f * ((own and 14.5 or 9.4) + 0.3 * breath + 1.2 * pang) - r * (s * (6.2 - 0.7 * bob))
-						- UP * (14.6 - up - 0.45 * breath + 0.6 * abs(bob) - 1.6 * pang) + VectorRand() * (0.03 + 0.05 * pang)
-					local limp = H.PalmAngle(-r * s * 0.95 + f * 0.28 - UP * (0.42 + 0.05 * breath), -f * 0.75 - UP * 0.55 - r * (s * 0.1))
+					-- As in a sling: the elbow at the side, the forearm level across the belly, the hand
+					-- drooping off the end of it. It trembles, goes up and down with the breath, gives
+					-- a little at every step and is pulled in tight by a stab of pain or a run
+					local tight = max(pang, haste)
+					local up = own and 2 or 0
+					local want = shoulder + f * ((own and 14.5 or 9.3) + 0.3 * breath - (own and 0 or 1.1) * tight) - r * (s * (7.7 + 0.6 * tight - 0.5 * bob))
+						- UP * (11.6 - up - 0.4 * breath + (0.5 + 0.5 * haste) * abs(bob) - 1.5 * tight) + VectorRand() * (0.02 + 0.05 * pang)
+					local limp = H.PalmAngle(-r * s * 0.85 + f * 0.3 - UP * (0.55 + 0.05 * breath + 0.12 * abs(bob)), -f * 0.8 - UP * 0.45 - r * (s * 0.1))
 					-- on a curve, away from the body
 					p = LerpVector(lift, p, want) + f * (1.8 * sin(lift * math.pi))
 					ang = LerpAngle(lift, ang, limp)
-					bend = LerpVector(lift, bend, r * (s * 0.75) - UP - f * 0.35)
+					bend = LerpVector(lift, bend, r * (s * 0.35) - UP - f * 0.4)
 					-- (so that it falls from here when it is let go)
 					st.p, st.v = LerpVector(lift, st.p, p), LerpVector(lift, st.v, ply:GetVelocity())
 				end
@@ -558,12 +563,13 @@ function hg.LimpArms(ent, ply, wep)
 			local n = LerpVector(lift, -f * 0.9 + r * (s * 0.35), UP * 0.85 - f * 0.5)
 			n = n - arm * n:Dot(arm)
 			n:Normalize()
-			local along = LerpVector(lift, r * (s * 0.9) - UP * 0.35 + f * 0.1, f * 0.55 + r * (s * 0.62) + UP * 0.12)
+			local along = LerpVector(lift, r * (s * 0.9) - UP * 0.35 + f * 0.1, f * 0.35 + r * (s * 0.85) + UP * 0.05)
 			along = along - n * along:Dot(n)
 			along:Normalize()
 			local ang = H.PalmAngle(along, n)
-			local palm = LerpVector(Lerp(lift, 0.86, 0.74), elbow, wrist) - n * 2 - along * 1.1
-			PutArm(ent, helps, H.WristFor(palm, ang), ang, -UP * 1 - r * (s * 0.75) - f * 0.15, take)
+			-- (in the middle of it, the wrist would only bend the break)
+			local palm = LerpVector(Lerp(lift, 0.86, 0.62), elbow, wrist) - n * 2.1 - along * 0.9
+			PutArm(ent, helps, H.WristFor(palm, ang), ang, -UP * 1 - r * (s * 0.45) - f * 0.3, take)
 			if H.Curl then H.Curl(ent, helps, { -24 - 8 * pang, -36 - 8 * pang, -24, w = take }) end
 		end
 	end

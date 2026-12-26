@@ -2,7 +2,7 @@ AddCSLuaFile()
 -- A crate on a parachute with something that heals in it (Beatdown). It drops out of the plane
 -- (gamemode/modes/beatdown/cl_beatdown_drop.lua), the chute snaps open, it comes down swaying,
 -- hops once, and the canopy folds over beside it and loses its air. A lamp blinks on it and red
--- smoke stands over it until somebody has punched it to pieces or opened it (E).
+-- smoke stands over it until somebody has kicked or punched it to pieces: it does not open by itself.
 ENT.Type = "anim"
 ENT.Base = "base_anim"
 ENT.PrintName = "Supply drop"
@@ -111,13 +111,32 @@ if SERVER then
 		self:Remove()
 	end
 
-	function ENT:Use(by) if IsValid(by) and by:IsPlayer() then self:Open(by) end end
+	-- the lid is nailed shut
+	function ENT:Use(by)
+		if not self.Down or (self.NextUse or 0) > CurTime() then return end
+		self.NextUse = CurTime() + 0.6
+		self:SetNWFloat("knock", CurTime() - 0.12)
+		self:EmitSound("physics/wood/wood_box_impact_soft" .. math.random(1, 3) .. ".wav", 66, 88)
+		if IsValid(by) and by:IsPlayer() and by.Notify then by:Notify("It's nailed shut. I have to kick it open.", 6, "bd_crate", 0) end
+	end
 	function ENT:OnTakeDamage(dmg)
 		if not self.Down then return end
-		self.Hits = (self.Hits or 0) + 1
+		-- (one swing hits more than once)
+		if (self.LastHit or 0) > CurTime() - 0.12 then return end
+		self.LastHit = CurTime()
+		-- a kick does twice what a fist does; a charged one opens it
+		local by = dmg:GetAttacker()
+		local kick = IsValid(by) and by:IsPlayer() and (by:GetNWFloat("InLegKick", 0) > CurTime() - 0.3 or by.hgChargedHit)
+		self.Hits = (self.Hits or 0) + (kick and 2 or 1)
 		self:SetNWFloat("knock", CurTime())
 		self:EmitSound("physics/wood/wood_crate_impact_hard" .. math.random(2, 3) .. ".wav", 74, 104)
-		if self.Hits >= 2 or dmg:GetDamage() > 18 then self:Open(dmg:GetAttacker()) end
+		if self.Hits >= 4 or by == nil or IsValid(by) and by.bdFury or dmg:GetDamage() > 45 then self:Open(by) return end
+		-- boards come off it on the way there
+		local fx = EffectData()
+		fx:SetOrigin(dmg:GetDamagePosition())
+		fx:SetNormal(VectorRand())
+		fx:SetFlags(1)
+		util.Effect("hg_supply_open", fx, true, true)
 	end
 	return
 end

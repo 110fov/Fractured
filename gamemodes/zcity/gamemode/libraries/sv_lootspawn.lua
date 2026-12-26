@@ -245,24 +245,11 @@ function hg.GenerateLoot(ply,ent,func)
 	local tab
 	local pool -- the whole table the item comes from
 
-	-- Fractured owns a randomised per-round pool. Resolve it straight from
-	-- the running mode instead of going through the generic Type/Types
-	-- lookup: that lookup can fall through to zb.modes["hmcd"].LootTable
-	-- (the default homicide pool) depending on how the round type was
-	-- started, which made map-placed containers and freshly spawned ones
-	-- roll different tables. Every loot container now uses the same pool.
-	if curRound.name == "fractured" then
-		local fractured = curRound.Types and curRound.Types.fractured
-		local chances = fractured and fractured.LootTable
+	-- Fractured has no tables: any item in the game, whatever the container and the time
+	-- (homicide_fractured/core/sv_fractured.lua)
+	local any = (curRound.name == "fractured" or rtype == "fractured") and hg.FracturedItem and hg.FracturedItem() or nil
 
-		if chances then
-			local _, tier = hg.WeightedRandomSelect(chances, mul)
-			tab = tier
-			pool = chances
-		end
-	end
-
-	tab = tab or (curRound.GetLootTable and curRound:GetLootTable())
+	tab = any and { { 1, any } } or curRound.GetLootTable and curRound:GetLootTable()
 
 	if not tab then
 		local cur = curRound.Type and curRound.Types[rtype] or curRound
@@ -291,7 +278,7 @@ function hg.GenerateLoot(ply,ent,func)
 	if not isstring(entName) then return end
 
 	pool = pool or tab
-	if istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
+	if not any and istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then
 		entName = "weapon_pluviska"

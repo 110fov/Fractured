@@ -185,7 +185,7 @@ local function Steer(st, dt)
 		st.steer = {yaw = ply:EyeAngles().y, ctl = ctl}
 
 		local f = (ply:KeyDown(IN_FORWARD) and 1 or 0) - (ply:KeyDown(IN_BACK) and 1 or 0)
-		local l = (ply:KeyDown(IN_MOVELEFT) and 1 or 0) - (ply:KeyDown(IN_MOVERIGHT) and 1 or 0)
+		local l = st.bal and 0 or (ply:KeyDown(IN_MOVELEFT) and 1 or 0) - (ply:KeyDown(IN_MOVERIGHT) and 1 or 0) -- (they keep the balance: sh_balance.lua)
 		if f ~= 0 or l ~= 0 then
 			local keys = st.front * f + st.left * l
 			keys:Normalize()

@@ -69,7 +69,7 @@ function hg.TorsoCut(ent, legs)
 	-- (the strings and guts between the halves start here: gib/cl_guts.lua)
 	ent.hgCutAt, ent.hgCutUp, ent.hgCutLeft, ent.hgCutFwd, ent.hgCutFrame = at, up, left, fwd, FrameNumber()
 
-	local fold = at + up * (legs and -2.2 or 2.2)
+	local fold = at + up * (legs and -7.5 or 7.5) -- (deep: the skin that goes in there would fill the wound)
 	for i = 1, #p.hide do
 		local id = p.hide[i]
 		local m = ent:GetBoneMatrix(id)
@@ -92,10 +92,59 @@ function hg.TorsoCut(ent, legs)
 	cap:DrawModel()
 end
 
+---------------------------------------------------------------------------
+-- A body whose middle lies in the floor (half of one does, nearly always) was drawn pitch black: the
+-- game takes the light from under the ground. Then the light at the chest is used instead.
+---------------------------------------------------------------------------
+local SIDES = { [0] = Vector(1, 0, 0), Vector(-1, 0, 0), Vector(0, 1, 0), Vector(0, -1, 0), Vector(0, 0, 1), Vector(0, 0, -1) }
+local lift = Vector(0, 0, 8)
+local suppressed = false
+
+local function Dark(p)
+	local c = render.GetLightColor(p)
+	return c.x + c.y + c.z < 0.004
+end
+
+function hg.LightEnd()
+	if not suppressed then return end
+	suppressed = false
+	render.SuppressEngineLighting(false)
+end
+
+function hg.LightBegin(ent)
+	hg.LightEnd() -- (left on by something that broke off halfway)
+	if not ent:IsRagdoll() then return end
+	local now = CurTime()
+	local lit = ent.hgLit
+	if not lit or lit.at < now or lit.at > now + 1 then
+		lit = lit or {}
+		ent.hgLit = lit
+		lit.at = now + 0.25
+		lit.on = false
+		if Dark(ent:GetPos()) or Dark(ent:WorldSpaceCenter()) then
+			local id = ent:LookupBone(ent:GetNWBool("hgTorsoLower", false) and "ValveBiped.Bip01_Pelvis" or "ValveBiped.Bip01_Spine2")
+			local m = id and ent:GetBoneMatrix(id)
+			local p = m and m:GetTranslation() + lift
+			if p and not Dark(p) then
+				lit.on = true
+				for i = 0, 5 do lit[i] = render.ComputeLighting(p, SIDES[i]) + render.ComputeDynamicLighting(p, SIDES[i]) end
+				lit.p = p
+			end
+		end
+	end
+	if not lit.on then return end
+	suppressed = true
+	render.SuppressEngineLighting(true)
+	render.SetLightingOrigin(lit.p)
+	for i = 0, 5 do local c = lit[i] render.SetModelLighting(i, c.x, c.y, c.z) end
+end
+
 local function DrawLegs(self, flags)
 	self:SetupBones()
+	hg.LightBegin(self)
 	hg.TorsoCut(self, true)
 	self:DrawModel(flags)
+	hg.LightEnd()
 end
 
 local function Dress(ent)

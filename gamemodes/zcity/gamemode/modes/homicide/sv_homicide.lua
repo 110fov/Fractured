@@ -55,6 +55,9 @@ MODE.LootTable = {
 		{8,"ent_ammo_nails"}, -- for the hammer (barricading)
 		{6,"weapon_brick"},
 		{10,"weapon_pocketknife"},
+		{6,"weapon_hg_boxcutter"},
+		{4,"weapon_hg_rollingpin"},
+		{3,"weapon_hg_swissknife"},
 
 		{4,"weapon_bat"},
 		{4,"weapon_hg_treebranch"},
@@ -70,6 +73,8 @@ MODE.LootTable = {
 
 		{0.2,"hg_brassknuckles"},
 		{0.6,"weapon_hg_cleaver"},
+		{0.6,"weapon_hg_sickle"},
+		{0.45,"weapon_hg_hookedwrench"},
 		{0.45,"weapon_hg_fubar"},
 		{0.45,"weapon_hg_kukri"},
 		{0.4,"weapon_hg_spear"},
@@ -161,6 +166,9 @@ MODE.LootTableStandard = {
 		{0.7,"ent_ammo_nails"}, -- for the hammer (barricading)
 		{1,"weapon_brick"},
 		{1,"weapon_pocketknife"},
+		{0.6,"weapon_hg_boxcutter"},
+		{0.4,"weapon_hg_rollingpin"},
+		{0.3,"weapon_hg_swissknife"},
 		{0.32,"weapon_bat"},
 		{0.32,"weapon_hg_treebranch"},
 		{0.48,"hg_melee_belt"}, -- a little more common than the bat
@@ -174,6 +182,8 @@ MODE.LootTableStandard = {
 		{0.09,"weapon_hg_sledgehammer"},
 		{0.07,"weapon_hg_machete"},
 		{0.07,"weapon_hg_cleaver"},
+		{0.07,"weapon_hg_sickle"},
+		{0.05,"weapon_hg_hookedwrench"},
 		{0.05,"weapon_hg_fubar"},
 		{0.05,"weapon_hg_kukri"},
 		{0.05,"weapon_hg_spear"},
@@ -1090,6 +1100,7 @@ function MODE:RoundThink()
 				self.PoliceSpawned = true
 				PrintMessage(HUD_PRINTTALK, "Police have arrived.")
 				EmitSound("snd_jack_hmcd_policesiren.wav", vector_origin, 0, CHAN_AUTO, 1, 125, 0, 100)
+				if hg.PoliceSong then hg.PoliceSong() end
 			end
 		end
 	end

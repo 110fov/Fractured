@@ -596,8 +596,12 @@ function hg.ExplodeHead(ent, damage, slash, force)
 		local headBone = rag:LookupBone("ValveBiped.Bip01_Head1")
 		if not headBone then return end
 		rag.hgHeadCut = slash == true or nil -- (which stump is left, gib/init_sv.lua)
+		-- cut off: it stays in one piece (gib/sv_heads.lua)
+		local head = slash == true and hg.SpawnHead and hg.SpawnHead(rag, force, hg.HeadBonesForced)
+		hg.HeadBonesForced = nil
+		if IsValid(head) then rag.hgHeadWhole, rag.hgNeckOut = true, (head.hgBones or 0) > 0 or nil end
 		Gib_Input(rag, headBone, force)
-		if hg.SpawnExtraHeadGibs then hg.SpawnExtraHeadGibs(rag, headBone, force) end
+		if not IsValid(head) and hg.SpawnExtraHeadGibs then hg.SpawnExtraHeadGibs(rag, headBone, force) end
 		rag.headexploded = true
 
 		local org = rag.organism
@@ -1399,17 +1403,24 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	local gibbed = stack[1] > gib_damage
 	if hitgroup == HITGROUP_HEAD then
 		local headOff = gibbed and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER + DMG_BLAST)
+		local cut = dmgInfo:IsDamageType(DMG_SLASH)
+		-- (a blast tears it off as often as it takes it apart)
+		if headOff and blast and math.random(100) <= 45 then cut = true end
 
 		-- a heavy hit with an axe, a sledgehammer... has a small chance
 		if dmgInfo:IsDamageType(DMG_CLUB + DMG_SLASH) and rawDamage >= 15 and IsValid(inf)
 			and (inf.Base == "weapon_melee" or inf.ismelee2) and (inf.TwoHanded or (inf.weight or 0) >= 1.4)
-			and math.random(10) == 1 then
+			and math.random(cut and 6 or 10) == 1 then
 			headOff = true
+		end
+		-- a blade gets through the neck after a few blows, soon with somebody who lies there (gib/sv_heads.lua)
+		if cut and not headOff and dmgInfo:IsDamageType(DMG_SLASH) and hg.ChopNeck then
+			headOff = hg.ChopNeck(ent, org, rawDamage, inf, org.alive ~= false and not org.otrub)
 		end
 
 		if headOff and not ent.headexploded and not org.headamputated then
 			stack[1], stack[2] = nil, nil
-			hg.ExplodeHead(ent, rawDamage, dmgInfo:IsDamageType(DMG_SLASH), dirCool * len)
+			hg.ExplodeHead(ent, rawDamage, cut, dirCool * len)
 		end
 	elseif hitgrouptolimb[hitgroup] then
 		local slash = dmgInfo:IsDamageType(DMG_SLASH)

@@ -12,6 +12,8 @@
 -- after it nearly straight and hooks through with the heel.
 -- Sweep (9): wound up to the right, the left hand flat on the floor, the body hanging over it;
 -- the hips let go first, the right leg whips after them along the floor and carries them round.
+-- Stomp (13): down into both knees with the arms drawn back, up with the knees at the chest and the
+-- fists overhead, both feet driven down together, and all of the body folding over them.
 -- t = 1 is the moment it hits, as in cl_kick_pose.lua.
 hg = hg or {}
 hg.KickStyles = hg.KickStyles or {}
@@ -143,11 +145,28 @@ function hg.KickChargePose(ent, ply, wep)
 	if not s then return end
 	local w = T.Smooth(st.w)
 	local sink, knee, shake, breath = Stage(st, T)
-	-- on the move the legs walk: no stance, and nobody hops along on one leg
+	-- looking down it is wound up for the stomp instead
+	if st.downN ~= FrameNumber() then
+		st.downN = FrameNumber()
+		st.down = math.Approach(st.down or (hg.KickCharge.Stomping(ply) and 1 or 0), hg.KickCharge.Stomping(ply) and 1 or 0, FrameTime() * 3.5)
+	end
+	if st.down > 0.01 then
+		hg.StompChargePose(ent, ply, wep, st, s, w * T.Smooth(st.down), T)
+		if st.down > 0.99 then return end
+		w = w * (1 - T.Smooth(st.down))
+		s = Read(ent, T)
+		if not s then return end
+	end
+	-- On the move it is the walk of somebody who comes at you: upright on their own legs, the
+	-- right shoulder kept back and wound up further and further, the guard riding on the steps.
+	-- No crouch and no stance under it, that is only for standing
 	st.go = Lerp(math.min(FrameTime() * 9, 1), st.go or 0, clamp((ply:GetVelocity():Length2D() - 12) / 40, 0, 1))
 	local still = 1 - st.go
-	sink, knee, shake = sink * w, knee * w * still, shake * w
-	local set = sink * still
+	local move = sink * w * st.go
+	sink, knee, shake = sink * w * still, knee * w * still, shake * w * (0.35 + 0.65 * still)
+	local set = sink
+	local wound = move * T.Smooth(st.c / 0.85)
+	local gait = ply.hgWalk and (ply.hgWalk.p or 0) * (ply.hgWalk.step or 0) * move or 0
 
 	local yaw = ply:EyeAngles().y
 	local f, r = Dir(yaw), Dir(yaw - 90)
@@ -189,20 +208,24 @@ function hg.KickChargePose(ent, ply, wep)
 	local shift = LerpVector(knee, (f * (-2.6 + 1.5 * rock + 2 * gather) + r * (0.6 - 0.4 * rock)) * set - UP * ((4.2 + 0.45 * breath + 0.5 * abs(rock)) * sink), Over(s, f, r, by, lean * 0.6, tip * 0.6, 1.2 - 0.4 * breath))
 	shift = shift + r * (0.22 * shake)
 	local kept = not free and T.KeepHands(ent, own, wep) or nil
-	T.TurnBone(ent, B .. "Pelvis", s.pelvis, r, lean * 0.6, by, shift, nil, f, tip * 0.6)
+	T.TurnBone(ent, B .. "Pelvis", s.pelvis, r, lean * 0.6, by - (4 + 5 * wound) * move * much, shift - UP * (0.5 * move), nil, f, tip * 0.6)
 	local waist = T.PosOf(ent, B .. "Spine1") or s.pelvis
-	T.TurnBone(ent, B .. "Spine1", waist, r, lean * 0.2 - 4 * sink, -by * 0.2 - 3 * set * (1 - knee), ORIGIN, nil, f, -tip * 0.35 + 0.6 * shake)
+	T.TurnBone(ent, B .. "Spine1", waist, r, lean * 0.2 - 4 * sink - 2 * move, -by * 0.2 - 3 * set * (1 - knee) - (4 + 5 * wound) * move * much + 2 * gait, ORIGIN, nil, f, -tip * 0.35 + 0.6 * shake)
 	local chest = T.PosOf(ent, B .. "Spine2")
-	if chest then T.TurnBone(ent, B .. "Spine2", chest, r, -4 * sink, -by * 0.2 - 4 * set * (1 - knee), ORIGIN) end
+	if chest then T.TurnBone(ent, B .. "Spine2", chest, r, -4 * sink - 3 * move, -by * 0.2 - 4 * set * (1 - knee) - (5 + 6 * wound) * move * much + 3 * gait, ORIGIN, nil, f, (1.5 + 1.5 * wound) * move) end
 	local neck = T.PosOf(ent, B .. "Neck1")
 	-- the chin down, the eyes on them
-	if neck then T.TurnBone(ent, B .. "Neck1", neck, r, -lean * 0.7 + 4 * sink, -by * 0.6 + 7 * set * (1 - knee), ORIGIN, nil, f, -tip * 0.5) end
+	if neck then T.TurnBone(ent, B .. "Neck1", neck, r, -lean * 0.7 + 4 * sink + 1.5 * move, -by * 0.6 + 7 * set * (1 - knee) + ((13 + 16 * wound) * much - 5 * gait) * move, ORIGIN, nil, f, -tip * 0.5 - 1.5 * move) end
 	if own then HoldNeck(ent, T, s.neck, UP * (-3.6 * sink * (1 - 0.7 * knee)), w) end
 	if kept then
 		T.PutHands(ent, kept)
 	else
 		local hr, hl = Guard(ent, T, f, r)
 		if hr then
+			-- walking: the hands swing a little with the shoulders, the right one is drawn back and
+			-- down to the ribs as it is wound up, the left one stays out in front of the face
+			hr = hr + f * (1.6 * gait - 4.5 * wound) - UP * (1.2 * move + 4.5 * wound + 0.5 * abs(gait)) + r * (1.2 * wound)
+			hl = hl + f * ((1 + 1.5 * wound) * move - 1.6 * gait) - UP * (1.5 * move + 0.5 * abs(gait))
 			local fists = IsValid(wep) and wep.GetFists and wep:GetFists() and own
 			local a = fists and 0 or w
 			-- (the right arm goes out and down a little to balance the leg)
@@ -241,9 +264,11 @@ function hg.KickChargeView(ply, view, mul)
 	mul = (mul or 1) * (cv and cv:GetFloat() or 1) * T.Smooth(st.w)
 	if mul <= 0 then return end
 	local sink, knee, shake, breath = Stage(st, T)
-	knee = knee * (1 - (st.go or 0))
+	local down = T.Smooth(st.down or 0)
+	knee = knee * (1 - (st.go or 0)) * (1 - down)
+	sink = sink * (1 - 0.75 * (st.go or 0))
 	local r = Angle(0, ply:EyeAngles().y, 0):Right()
-	view.origin = view.origin + (UP * (-3.8 * sink * (1 - 0.7 * knee) + 0.3 * breath * sink + 0.12 * shake) + r * (1.4 * sink * (1 - knee) - 2.4 * knee)) * mul
+	view.origin = view.origin + (UP * (-5 * down * sink * (0.35 + 0.65 * st.c)) + UP * (-3.8 * sink * (1 - 0.7 * knee) + 0.3 * breath * sink + 0.12 * shake) + r * (1.4 * sink * (1 - knee) - 2.4 * knee)) * mul
 	view.angles = Angle(view.angles.p + (0.8 * sink + 0.25 * shake) * mul, view.angles.y + (1.4 * sink * (1 - knee) - 1.2 * knee) * mul,
 		view.angles.r + (1.4 * sink * (1 - knee) - 3.6 * knee + 0.35 * shake) * mul)
 	view.fov = (view.fov or 90) - (4 * sink + 6 * st.c) * mul
@@ -651,6 +676,179 @@ local function Fly(ent, ply, wep, style, t)
 end
 ST[10] = { pose = Fly, cam = FlyCam, last = 2.3 }
 
+---------------------------------------------------------------------------
+-- the stomp: a jump and both feet at once
+---------------------------------------------------------------------------
+-- { t, laid back, how high the hips are, how far they go to the spot (0-1), how round the back is }
+local SLAM = {
+	{ 0, 0, 0, 0, 0 }, { 0.27, -30, -14, 0, 8 }, { 0.42, -12, -3, 0.1, 2 }, { 0.62, 7, 17, 0.45, -8 }, { 0.8, 5, 25, 0.8, -3 }, { 0.92, -9, 17, 0.95, 10 },
+	{ 1, -20, 3, 1, 16 }, { 1.14, -34, -13, 1, 20 }, { 1.34, -31, -14.5, 0.95, 17 }, { 1.66, -15, -7, 0.55, 8 }, { 2, -4, -1.5, 0.12, 2 }, { 2.3, 0, 0, 0, 0 },
+}
+-- from the shoulder: { t, forward, outward, up }
+local SLAM_ARMS = {
+	R = { { 0, 1, 4, -20 }, { 0.26, -15, 6, -13 }, { 0.44, -1, 9, -14 }, { 0.62, 11, 7, 7 }, { 0.82, 8, 9, 14 }, { 0.93, 13, 8, 4 }, { 1.04, 9, 8, -13 }, { 1.2, 0, 14, -14 }, { 1.45, 2, 13, -14 }, { 1.8, 3, 8, -17 }, { 2.3, 1, 4, -20 } },
+	L = { { 0, 1, 4, -20 }, { 0.28, -14, 7, -13 }, { 0.46, 0, 10, -13 }, { 0.65, 12, 8, 5 }, { 0.84, 9, 10, 12 }, { 0.95, 13, 8, 2 }, { 1.06, 8, 9, -13 }, { 1.24, 1, 15, -13 }, { 1.5, 4, 13, -13 }, { 1.85, 4, 8, -16 }, { 2.3, 1, 4, -20 } },
+}
+
+-- higher the longer it was charged
+local function Lift(ply, high) return high > 0 and high * (0.6 + 0.4 * clamp(ply:GetNWFloat("hg_KickPower", 1), 0, 1)) or high end
+
+local function SlamCam(ply, style, t)
+	local lean, high, near = Keys(SLAM, t)
+	local much = FreeHands(ply:GetActiveWeapon()) and 1 or 0.55
+	local shock = t > 1 and math.exp(-8 * (t - 1)) * sin((t - 1) * 22) or 0
+	high = Lift(ply, high)
+	return (2.5 * near - 0.07 * lean) * much, 0.5 * shock, (high > 0 and high * 0.8 or high * 0.62) * much - 2.2 * shock,
+		(-0.1 * lean - 0.12 * max(high, 0)) * much + 4 * shock, 0.6 * shock, -1.8 * shock, 0.22 * high - 2 * shock
+end
+
+-- one leg of it: standing, drawn up, driven down on the spot, off it to its own side, and back
+local function SlamLeg(ent, T, side, s, t, f, r, spot, floor, w)
+	local o = side == "R" and 1 or -1
+	local leg = s[side]
+	local hip = T.PosOf(ent, B .. side .. "_Thigh")
+	if not hip then return end
+	-- (nothing on a body happens on both sides in the same moment)
+	local late = side == "R" and 0 or 0.018
+	local air = T.Ease((t - late - 0.4) / 0.24)
+	local d = clamp((t - late - 0.79) / 0.21, 0, 1)
+	local drive = d * d * (1.5 - 0.5 * d)
+	local slip = T.Ease((t - 1.08 - late) / 0.2)
+	local home = T.Ease((t - (side == "R" and 1.48 or 1.66)) / 0.42)
+	local push = T.Hump(t, 0.3, 0.12, 0.42, 0.1)
+
+	local stand = leg.foot + UP * (3.2 * push)
+	-- the heels at the seat, the knees before the chest
+	local tuck = hip + f * 8.5 + r * (o * 1.2) - UP * (leg.len * 0.36)
+	local hit = spot + r * (o * 3.6) + UP * 5
+	local beside = Vector(spot.x, spot.y, leg.foot.z) + r * (o * 8) - f * (side == "R" and 1 or 4)
+	local foot = LerpVector(air, stand, tuck)
+	foot = LerpVector(drive, foot, LerpVector(slip, hit, beside))
+	foot = LerpVector(home, foot, leg.foot) + UP * (5 * sin(home * math.pi))
+	foot.z = max(foot.z, floor + 3.4)
+	local up = air * (1 - drive)
+	Leg(ent, side, LerpVector(w, leg.foot, foot), (f + r * (o * (0.18 + 0.3 * drive * (1 - home))) + UP * (0.7 * up)):GetNormalized(), w, 80)
+	-- the toes hang on the way up, are pulled back for the heels, and slap down
+	local heel = T.Hump(t, 0.7, 0.18, 0.99, 0.08)
+	local toe = (f + r * (o * 0.22 * drive * (1 - home)) - UP * (0.55 * push + 0.6 * up * (1 - heel)) + UP * (0.45 * heel)):GetNormalized()
+	T.TurnFoot(ent, leg.bone, FootAngle(leg.ang, f, toe, (UP + f * (0.5 * up * (1 - heel)) - f * (0.4 * heel)):GetNormalized()))
+end
+
+local function SlamArms(ent, T, t, f, r, w, own, breath)
+	for _, side in ipairs({ "R", "L" }) do
+		local o = side == "R" and 1 or -1
+		local shoulder = T.PosOf(ent, B .. side .. "_UpperArm")
+		if shoulder then
+			local x, y, z = Keys(SLAM_ARMS[side], t)
+			-- (your own are kept where you see them while you look down)
+			if own then x, z = max(x, -6) + 3, min(z, -5) end
+			local high = clamp((z + 16) / 24, 0, 1)
+			Fist(ent, T, side, shoulder + f * x + r * (y * o) + UP * (z + (breath or 0)), r * (o * Lerp(high, 0.7, 1)) - f * Lerp(high, 0.9, 0.1) - UP * (0.5 * (1 - high)), w)
+		end
+	end
+end
+
+local function Slam(ent, ply, wep, style, t)
+	if t < 0 or t > 2.3 then return end
+	local T = hg.PoseTools
+	local s = Read(ent, T)
+	if not s then return end
+	local yaw = ply.hgKickYawNow or ply:EyeAngles().y
+	local f, r = Dir(yaw), Dir(yaw - 90)
+	local own, free = Own(ply), FreeHands(wep)
+	local lean, high, near, round = Keys(SLAM, t)
+	high = Lift(ply, high)
+	near = clamp(near, 0, 1)
+	local w = T.Hump(t, 0, 0.16, 1.85, 0.45)
+	local floor = ply:GetPos().z
+	local kept = not free and T.KeepHands(ent, own, wep) or nil
+	local calm = free and 1 or 0.6
+	-- (raised fists or a knife are a stance that is bowed already)
+	local d = s.neck - s.pelvis
+	local bow = own and 0 or clamp(math.deg(math.atan2(d:Dot(f), d.z)) - 7, 0, 65) * w * 0.8
+	local spot = ply:GetNWVector("hg_StompAt", ply:GetPos() + f * 18)
+	-- over the spot: the hips a little behind it
+	local over = spot - f * 7 - s.pelvis
+	over.z = 0
+	local far = over:Length()
+	if far > 26 then over:Mul(26 / far) end
+	-- the blow comes back up through both legs
+	local hit = ply.hgKickHitAt and CurTime() - ply.hgKickHitAt or t > 1 and (t - 1) * 0.6 or -1
+	local jolt = hit > 0 and hit < 0.6 and math.exp(-9 * hit) * sin(hit * 32) or 0
+
+	T.TurnBone(ent, B .. "Pelvis", s.pelvis, r, (lean * 0.4 - 0.35 * round) * calm + bow * 0.3, 2 * jolt, over * near + UP * (high - 1.4 * jolt), nil, f, 1.5 * jolt)
+	local waist = T.PosOf(ent, B .. "Spine1")
+	if waist then T.TurnBone(ent, B .. "Spine1", waist, r, (lean * 0.33 - round * 0.4 - 5 * jolt) * calm + bow * 0.42, 0, ORIGIN) end
+	local chest = T.PosOf(ent, B .. "Spine2")
+	if chest then T.TurnBone(ent, B .. "Spine2", chest, r, (lean * 0.27 - round * 0.5 - 6 * jolt) * calm + bow * 0.28, 0, ORIGIN) end
+	-- the eyes stay on what is under the feet
+	local neck = T.PosOf(ent, B .. "Neck1")
+	if neck then T.TurnBone(ent, B .. "Neck1", neck, r, (-lean * 0.4 + round * 0.35 + 9 * jolt) * calm - bow * 0.65, 0, ORIGIN) end
+	if own then
+		local x, y, z = SlamCam(ply, style, t)
+		HoldNeck(ent, T, s.neck, f * x + r * y + UP * z, w)
+	end
+
+	if kept then T.PutHands(ent, kept) else SlamArms(ent, T, t, f, r, w, own, -2.5 * jolt) end
+	SlamLeg(ent, T, "L", s, t, f, r, spot, floor, w)
+	SlamLeg(ent, T, "R", s, t, f, r, spot, floor, w)
+end
+ST[13] = { pose = Slam, cam = SlamCam, last = 2.3 }
+
+-- Wound up for it: side by side on both feet, lower and lower into the knees, the chest over them and
+-- the arms drawn back behind, the heels coming off the floor as it gets near the end
+function hg.StompChargePose(ent, ply, wep, st, s, w, T)
+	local yaw = ply:EyeAngles().y
+	local f, r = Dir(yaw), Dir(yaw - 90)
+	local own, free = Own(ply), FreeHands(wep)
+	local still = 1 - clamp((ply:GetVelocity():Length2D() - 12) / 40, 0, 1)
+	st.still = Lerp(math.min(FrameTime() * 9, 1), st.still or still, still)
+	still = 0.35 + 0.65 * st.still
+	local sink, _, shake, breath = Stage(st, T)
+	local deep = sink * (0.45 + 0.55 * T.Smooth(st.c)) * w * still
+	local sway = sin(CurTime() * 2.9) * deep
+	shake = shake * w
+	local kept = not free and T.KeepHands(ent, own, wep) or nil
+	local calm = free and 1 or 0.6
+	local down = 12.5 * deep + 0.6 * breath * deep
+
+	T.TurnBone(ent, B .. "Pelvis", s.pelvis, r, -13 * deep * calm, 0, UP * -down - f * (4.5 * deep) + r * (0.6 * sway + 0.18 * shake), nil, f, 0.8 * sway)
+	local waist = T.PosOf(ent, B .. "Spine1")
+	if waist then T.TurnBone(ent, B .. "Spine1", waist, r, (-11 * deep - 0.7 * shake) * calm, 0, ORIGIN, nil, f, -sway) end
+	local chest = T.PosOf(ent, B .. "Spine2")
+	if chest then T.TurnBone(ent, B .. "Spine2", chest, r, (-9 * deep + 1.2 * breath * deep) * calm, 0, ORIGIN, nil, f, 0.6 * shake) end
+	local neck = T.PosOf(ent, B .. "Neck1")
+	if neck then T.TurnBone(ent, B .. "Neck1", neck, r, 13 * deep * calm, 0, ORIGIN) end
+	if own then HoldNeck(ent, T, s.neck, UP * -(3.8 * sink + 5 * sink * (0.35 + 0.65 * st.c)), w) end
+
+	if kept then
+		T.PutHands(ent, kept)
+	else
+		for _, side in ipairs({ "R", "L" }) do
+			local o = side == "R" and 1 or -1
+			local shoulder = T.PosOf(ent, B .. side .. "_UpperArm")
+			if shoulder then
+				local back = own and 0.35 or 1
+				local to = shoulder + f * ((own and 7 or 2) - 15 * deep * back) + r * (o * (5 + 2.5 * deep)) - UP * (18 - 5 * deep + 0.4 * breath) + r * (0.25 * shake)
+				local up = IsValid(wep) and wep.GetFists and wep:GetFists() and own
+				Fist(ent, T, side, to, r * (o * 0.7) - f * 0.5, up and 0 or w)
+			end
+		end
+	end
+
+	local heel = 2.2 * T.Smooth((st.c - 0.6) / 0.4) * w * still + 0.3 * abs(shake)
+	for _, side in ipairs({ "L", "R" }) do
+		local o = side == "R" and 1 or -1
+		local leg = s[side]
+		local at = ply:GetPos() + r * (o * 6) + f * (side == "L" and 1.5 or -0.5)
+		at.z = leg.foot.z
+		local put = w * sink * st.still
+		local foot = LerpVector(put, leg.foot, at) + UP * (heel * st.still + 2.4 * sin(clamp(put, 0, 1) * math.pi))
+		hg.ReachLimb(ent, B .. side .. "_Thigh", B .. side .. "_Calf", B .. side .. "_Foot", foot, f + r * (o * 0.35), 0.998)
+		if st.still > 0.5 then T.TurnFoot(ent, leg.bone, FootAngle(leg.ang, f, (f + r * (o * 0.25 * put) - UP * (0.12 * heel)):GetNormalized(), UP)) end
+	end
+end
+
 -- { t, where the arm goes (left = above zero), how far, how high from the shoulder }: across the
 -- body while it is wound up, then thrown open to the other side of the leg
 local SWEEP_ARM = { { 0, 10, 11, -13 }, { 0.36, 44, 13, -7 }, { 0.68, 58, 14, -5 }, { 1, -30, 18, -5 }, { 1.22, -88, 20, 0 }, { 1.44, -92, 19, 1 }, { 1.76, -36, 14, -8 }, { 2.2, 0, 11, -13 } }
@@ -764,7 +962,7 @@ local function Sweep(ent, ply, wep, style, t)
 			-- flat on it, the fingers spread and away from the body
 			m:SetAngles(LerpAngle(down, m:GetAngles(), hg.FracHands.PalmAngle((-r * 0.8 + f * 0.6):GetNormalized(), -UP)))
 			hg.bone_apply_matrix(ent, b, m)
-			if hg.FracHands.Fingers and ent == ply then hg.FracHands.Fingers(ply, "L", { -5, -7, -4, w = down, spread = 9 }) end
+			if hg.FracHands.Fingers and ent == ply then hg.FracHands.Fingers(ply, "L", { -5, -7, -4, w = down, spread = { 9, 3, -4, -10 } }) end
 		end
 	end
 	-- the right arm goes against the leg: that is what turns the hips
@@ -823,7 +1021,7 @@ hook.Add("HUDPaint", "hg_kick_charge", function()
 	local U = K.U
 	local x, y, w = ScrW() / 2, ScrH() / 2 + U(96), U(190)
 	local spin = (ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT)) and KC.CanSpin(ply)
-	local now = c < KC.LEAST and "KICK" or spin and "SPINNING HOOK KICK" or c >= KC.FULL and "ROUNDHOUSE" or "SIDE KICK"
+	local now = c < KC.LEAST and "KICK" or KC.Stomping(ply) and "TWO-FOOT STOMP" or spin and "SPINNING HOOK KICK" or c >= KC.FULL and "ROUNDHOUSE" or "SIDE KICK"
 	if now ~= kind then kind = now word = K.Dec(now, 0, 0.28) end
 	local full = c >= 1
 	local jx = full and math.sin(CurTime() * 60) * U(1) or 0

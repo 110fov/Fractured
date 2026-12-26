@@ -248,7 +248,7 @@ local Boxes = {
 			{1, "weapon_remington870"},
 			 {1, "weapon_glock17"},
 			 {1, "weapon_px4beretta"},
-			 {10, "weapon_pocketknife"}, {10, "weapon_hg_scissors"},
+			 {10, "weapon_pocketknife"}, {10, "weapon_hg_scissors"}, {6, "weapon_hg_swissknife"},
 			 {1, "ent_armor_vest3"},
 			{40, "weapon_bigconsumable"},
 			 {40, "weapon_smallconsumable"},
@@ -270,7 +270,7 @@ local Boxes = {
 		EntTable = {
 			{1, "weapon_fn45"},
 			 {1, "weapon_px4beretta"},
-			 {20, "weapon_pocketknife"}, {15, "weapon_hg_scissors"},
+			 {20, "weapon_pocketknife"}, {15, "weapon_hg_scissors"}, {15, "weapon_hg_boxcutter"},
 			 {5, "weapon_revolver2"},
 			 {1, "weapon_revolver357"},
 			{1, "weapon_smallconsumable"},

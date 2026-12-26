@@ -126,7 +126,8 @@ hook.Add("OnPlayerHitGround","fallStun",function(ply,inwater,onfloater,speed)
 
 	tr = util.TraceHull(tr)
 
-	if ply:IsBerserk() then
+	-- (or somebody who jumped to land hard: modes/beatdown)
+	if ply:IsBerserk() or ply.bdAct then
 		return
 	end
 

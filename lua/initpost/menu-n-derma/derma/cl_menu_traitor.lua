@@ -359,6 +359,7 @@ local RoleConfigs = {
             ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
             ["weapon_medkit_sh"] = {cost = 5, price = 5000, requiredLevel = 5, name = "Medkit", desc = "Field medical kit."},
             ["weapon_hg_razor"] = {cost = 2, free = true, price = 0, name = "Razor", desc = "Concealable straight razor."},
+            ["weapon_hg_boxcutter"] = {cost = 1, free = true, price = 1000, name = "Box Cutter", desc = "A cheap plastic box cutter. Small, and just as good for throats."},
             ["weapon_osapb"] = {cost = 3, free = true, price = 0, name = "PB-4 Osa", desc = "Compact Soviet pistol."},
             ["weapon_traitor_ied"] = {cost = 5, name = "IED"},
             ["weapon_traitor_ied_shitty"] = {cost = 2, name = "Shitty IED"},

@@ -753,6 +753,7 @@ local IsValid = IsValid
 		hg.OtherEye = isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 or nil
 
 		local twin = hg.ShadowTwin and hg.ShadowTwin.Begin(ent)
+		if hg.LightBegin then hg.LightBegin(ent) end -- (cl_rip_halves.lua)
 		DrawPlayerRagdoll(ent, self)
 		if twin then hg.ShadowTwin.End(ent, self) end
 		RenderAccessoriesCool(ent, self)
@@ -776,6 +777,7 @@ local IsValid = IsValid
 		DrawAppearance(ent, self)
 		if hg.WriteWorn then hg.WriteWorn() end
 		hook_Run("PostDrawAppearance", ent, self)
+		if hg.LightEnd then hg.LightEnd() end
 		hg.OtherEye = nil
 	end
 --//

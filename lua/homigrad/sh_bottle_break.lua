@@ -15,6 +15,15 @@ local BOTTLES = {
 	["models/props_junk/garbage_glassbottle001a.mdl"] = true,
 	["models/props_junk/garbage_glassbottle002a.mdl"] = true,
 	["models/props_junk/garbage_glassbottle003a.mdl"] = true,
+	["models/props_junk/glassjug01.mdl"] = true,
+}
+-- what is left of them now and then: the neck, a weapon
+local NECKS = {
+	["models/props_junk/glassbottle01a.mdl"] = "models/props_junk/glassbottle01a_chunk01a.mdl",
+	["models/props_junk/garbage_glassbottle003a.mdl"] = "models/props_junk/garbage_glassbottle003a_chunk01.mdl",
+	["models/props_junk/garbage_glassbottle001a.mdl"] = "models/props_junk/garbage_glassbottle001a_chunk01.mdl",
+	["models/props_junk/garbage_glassbottle002a.mdl"] = "models/props_junk/garbage_glassbottle002a_chunk02.mdl",
+	["models/props_junk/glassjug01.mdl"] = "models/props_junk/glassjug01_chunk02.mdl",
 }
 hg.BOTTLES = BOTTLES
 
@@ -133,10 +142,10 @@ if SERVER then
 		sound.Play("physics/glass/glass_sheet_break" .. math.random(3) .. ".wav", pos, 66, math.random(118, 138), 0.5)
 
 		-- the neck, now and then in one piece
-		if math.random() < 0.45 and not person and (model == "models/props_junk/glassbottle01a.mdl" or model == "models/props_junk/garbage_glassbottle003a.mdl") then
+		if math.random() < 0.45 and not person and NECKS[model] then
 			local neck = ents.Create("prop_physics")
 			if IsValid(neck) then
-				neck:SetModel(model == "models/props_junk/glassbottle01a.mdl" and "models/props_junk/glassbottle01a_chunk01a.mdl" or "models/props_junk/garbage_glassbottle003a_chunk01.mdl")
+				neck:SetModel(NECKS[model])
 				neck:SetPos(pos - dir * 5)
 				neck:SetAngles(AngleRand())
 				neck:Spawn()

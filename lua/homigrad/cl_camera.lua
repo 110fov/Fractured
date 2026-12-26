@@ -328,6 +328,8 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		local round = CurrentRound and CurrentRound()
 		if round and round.SpectView then
 			local own = round:SpectView(lply, origin, angles, fov)
+			-- (seen from outside: whoever is watched keeps head, hat and gloves)
+			hg.spectOutside = own and FrameNumber() or nil
 			if own then return own end
 		end
 	end

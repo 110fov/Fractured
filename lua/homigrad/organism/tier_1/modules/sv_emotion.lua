@@ -372,6 +372,7 @@ local DIZZY_AMOUNT = 5
 -- spot and moves it). The client reports back how it ended, once per figure.
 -- by: the admin who sent it, or nil
 local function SendFigure(ply, charge, by)
+	if ply.hgPigeons and not by then return end -- (nothing else screams while the birds have them: gib/sv_pigeons.lua)
 	ply.hgEmoFigure = { charge = charge, by = by, untilT = CurTime() + 60 }
 	net.Start("hg_emo_halluc")
 		net.WriteBool(charge)

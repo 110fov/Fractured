@@ -51,6 +51,7 @@ local GRIP_BOUNCE_KNIVES = {
 	weapon_bayonet = true,
 	weapon_scalpel = true,
 	weapon_pocketknife = true,
+	weapon_hg_boxcutter = true, weapon_hg_swissknife = true,
 	weapon_kitchenknife = true,
 	weapon_sogknife = true,
 	weapon_screwdriver = true, weapon_hg_scissors = true,

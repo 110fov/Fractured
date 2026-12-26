@@ -364,7 +364,7 @@ local function CanThrash(ply, rag)
 	if rag:WaterLevel() >= 2 or ply.ZC_Neck or org.seizureActive then return false end
 	if hg.IsStumbling and hg.IsStumbling(ply) then return false end
 	if hg.Motor and hg.Motor.Busy(rag, 2) or hg.Euphoria and hg.Euphoria.Get and hg.Euphoria.Get(rag) then return false end
-	if rag.hgChoke or IsValid(rag.AnimModule) or rag.fakeLegKick or rag.fracKicking then return false end
+	if rag.hgChoke or IsValid(rag.AnimModule) or rag.fracKicking then return false end
 	if hg.RagdollCombatInUse and hg.RagdollCombatInUse(ply) then return false end
 	return true
 end

@@ -416,7 +416,8 @@ local function headOff(scene)
 	local kb = IsValid(scene.kbody) and scene.kbody:LookupBone("ValveBiped.Bip01_R_Hand")
 	local hand = kb and scene.kbody:GetBonePosition(kb)
 	local at = spot(scene, "Head1")
-	hg.ExplodeHead(body, hand and (at - hand) or nil)
+	-- (always with something sharp: the head stays whole, gib/sv_heads.lua)
+	hg.ExplodeHead(body, hand and (at - hand) or nil, true)
 	return true
 end
 

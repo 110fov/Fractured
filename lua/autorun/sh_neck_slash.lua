@@ -202,7 +202,8 @@ local CFG = {
     THOUGHT_MAX     = 6.0,
 
     -- exact zcity melee classes (category lists win over the stat estimate)
-    SMALL_CLASSES = { "weapon_pocketknife", "weapon_hg_scissors", "weapon_hammer", "weapon_hg_bottlebroken" },
+    SMALL_CLASSES = { "weapon_pocketknife", "weapon_hg_scissors", "weapon_hammer", "weapon_hg_bottlebroken",
+        "weapon_hg_bottlebroken2", "weapon_hg_bottlebroken3", "weapon_hg_bottlebroken4", "weapon_hg_boxcutter", "weapon_hg_swissknife" },
     NORMAL_CLASSES = { "weapon_buck200knife", "weapon_sogknife", "weapon_hg_glassshard",
         "weapon_hg_glassshard_taped", "weapon_melee" },
     LARGE_CLASSES = { "weapon_crowbar", "weapon_hg_crowbar", "weapon_hg_crowbar_gordon", "weapon_tomahawk", "weapon_hg_machete",
@@ -4368,7 +4369,7 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     -- the collapse; the bleeding is slowed while they are still on their feet
     local classLower = string.lower(tostring(weaponClass or ""))
     local pocketArtery = profile.name == "small" and ArteryCut(org)
-        and (classLower == "weapon_pocketknife"
+        and (classLower == "weapon_pocketknife" or classLower == "weapon_hg_boxcutter" or classLower == "weapon_hg_swissknife"
             or string.find(classLower, "pocketknife", 1, true) ~= nil)
     local pocketStand = pocketArtery and
         math.Rand(CFG.POCKET_ARTERY_MIN, CFG.POCKET_ARTERY_MAX) or nil

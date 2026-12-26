@@ -88,6 +88,7 @@ end
 
 local function Down(ply)
 	local org = ply.organism
+	if ply:Alive() and ply.hgPigeons then return false end
 	return not ply:Alive() or (org and (org.otrub or org.incapacitated or org.alive == false))
 end
 

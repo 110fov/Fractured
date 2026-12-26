@@ -103,12 +103,18 @@ local function Fists(ent, ply)
 		at = at + SA.Shift(ply, ang) * 0.7
 	end
 
-	F.Step(wep, ply, st, own, ent)
-	if not own then F.TwistOn(ent, st, at, ang, w) end
-	if wep:HasClaws() then st.open = math.max(st.open, 0.45) end
-	at = at + ang:Right() * st.sx + ang:Up() * st.sz
-	if hg.CanUseRightHand(ply) then F.PutOn(ent, st, "R", at, ang, w * (1 - st.awayR)) end
-	if hg.CanUseLeftHand(ply) then F.PutOn(ent, st, "L", at, ang, w * (1 - st.awayL)) end
+	-- (a mirror sees other hands than you do, in the same frame: F.State in cl_fist_pose.lua)
+	local hands = st
+	if hg.OtherEye and wep:IsLocal() then
+		st.other = st.other or { ready = 1 }
+		hands = st.other
+	end
+	F.Step(wep, ply, hands, own, ent)
+	if not own then F.TwistOn(ent, hands, at, ang, w) end
+	if wep:HasClaws() then hands.open = math.max(hands.open, 0.45) end
+	at = at + ang:Right() * hands.sx + ang:Up() * hands.sz
+	if hg.CanUseRightHand(ply) then F.PutOn(ent, hands, "R", at, ang, w * (1 - st.awayR)) end
+	if hg.CanUseLeftHand(ply) then F.PutOn(ent, hands, "L", at, ang, w * (1 - st.awayL)) end
 	Knuckles(ent, wep)
 end
 
@@ -118,8 +124,8 @@ end
 -- stopped fake fists and wound grabbing from ever running.
 function hg.RunPostTPIK(ent, ply, wpn)
 	local now = CurTime()
-	if ent.zc_lastposttpik == now then return end
-	ent.zc_lastposttpik = now
+	if ent.zc_lastposttpik == now and ent.zc_lastpostother == hg.OtherEye then return end
+	ent.zc_lastposttpik, ent.zc_lastpostother = now, hg.OtherEye
 	hook.Run("ZC_PostTPIK", ent, ply, wpn)
 end
 

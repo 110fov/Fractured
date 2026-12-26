@@ -1973,7 +1973,8 @@ function SWEP:SecondaryAttack(override, forceThrow)
     local mul = 1 / math.Clamp((180 - ply.organism.stamina[1]) / 90, 1, 2)
     local windup = swing and swing.time or tonumber(self.Attack2Time) or 0.3
     local attackWindow = tonumber(self.Attack2TimeLength) or 0.1
-    local hatchetThrowAnim = forceThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
+    -- (ArmThrow: the things that lie about, weapon_hg_prop.lua)
+    local hatchetThrowAnim = forceThrow or self.ArmThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
     -- Always-throw weapons (hatchet/tomahawk/spears/bottles/...) throw on
     -- attack2; the melee-throwable knives/pipes need LMB held with it.
     -- forceThrow is the traitor knife slash mode, never a throw.
@@ -1989,15 +1990,15 @@ function SWEP:SecondaryAttack(override, forceThrow)
         self.hgThrowForceUntil = CurTime() + windup + attackWindow + 0.5
     end
     -- standing, the arm itself throws it, each time a little different (homigrad/sv_item_hands.lua)
-    local mayArm = forceThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
+    local mayArm = forceThrow or self.ArmThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
     local armThrow = mayArm and hg.TossFrom and not IsValid(ply.FakeRagdoll) and not ply:InVehicle()
     if CLIENT and mayArm and hg.ItemMoves and not IsValid(ply.FakeRagdoll) and not ply:InVehicle() then armThrow = true end
     if armThrow then
-        windup = hg.ItemMoves.WINDUP
+        windup = self.HoldToThrow and hg.ItemMoves.WINDUP_BOTH or hg.ItemMoves.WINDUP
         if not forceThrow then self.fracThrownAt = CurTime() end
         if SERVER then hg.WeaponToss(ply, self, mul) end
     end
-    local mainThrow = not forceThrow and MAIN_NATIVE_THROW[self:GetClass()] == true
+    local mainThrow = not forceThrow and (self.ArmThrow or MAIN_NATIVE_THROW[self:GetClass()] == true)
     self.hgThrowWindup = (throwing and not mainThrow) and true or nil
 
     self.HitEnts = nil
@@ -2549,6 +2550,10 @@ local THROWABLE_MELEE = {
 	weapon_bayonet = true,
 	weapon_scalpel = true,
 	weapon_pocketknife = true,
+	weapon_hg_boxcutter = true,
+	weapon_hg_swissknife = true,
+	weapon_hg_hookedwrench = true,
+	weapon_hg_rollingpin = true,
 	weapon_kitchenknife = true,
 	weapon_melee = true,
 	weapon_sogknife = true,
@@ -2558,6 +2563,8 @@ local THROWABLE_MELEE = {
 }
 
 local BLUNT_THROWABLE = {
+	weapon_hg_rollingpin = true,
+	weapon_hg_hookedwrench = true,
 	weapon_leadpipe = true,
 	weapon_hammer = true,
 }
@@ -2568,6 +2575,8 @@ local THROW_POSE = {
 	weapon_hammer = function(aim, right, up) return right:AngleEx(-aim) end, -- handle along Y, face along -Z
 	weapon_leadpipe = function(aim, right, up) return aim:AngleEx(up) end, -- long along Z
 }
+THROW_POSE.weapon_hg_rollingpin = THROW_POSE.weapon_leadpipe
+THROW_POSE.weapon_hg_hookedwrench = THROW_POSE.weapon_leadpipe
 local TUMBLE = 760 -- degrees a second
 
 function SWEP:IsThrowableWeapon()

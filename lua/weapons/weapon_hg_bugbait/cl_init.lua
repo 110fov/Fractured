@@ -7,8 +7,9 @@ SWEP.Instructions = "A warm handful of poop. Throw it at people."
 SWEP.Category = "Weapons - Other"
 SWEP.WorldModelReal = "models/mmod/weapons/c_bugbait.mdl"
 SWEP.setlh = false
-SWEP.WepSelectIcon = Material("entities/zcity/bugbait.png")
-SWEP.IconOverride = "entities/zcity/bugbait.png"
+-- (its own picture; the old one was the bugbait it is made from)
+SWEP.WepSelectIcon = Material("entities/zcity/poop.png")
+SWEP.IconOverride = "entities/zcity/poop.png"
 SWEP.BounceWeaponIcon = false
 
 -- The bugbait only lends its hand bone (39); what is drawn is a brown lump

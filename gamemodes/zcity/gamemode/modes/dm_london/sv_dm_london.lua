@@ -314,6 +314,7 @@ local LONDON_BLADES = {
 	"weapon_pocketknife", "weapon_kitchenknife", "weapon_buck200knife", "weapon_sogknife",
 	"weapon_melee", "weapon_bayonet", "weapon_tridagger", "weapon_scalpel", "weapon_hg_razor",
 	"weapon_hg_cleaver", "weapon_hg_machete", "weapon_hg_kukri", "weapon_hg_taiga",
+	"weapon_hg_boxcutter", "weapon_hg_sickle",
 	"weapon_hg_katana", "weapon_hg_zweihander", "weapon_hg_glassshard_taped",
 }
 

@@ -11,6 +11,7 @@ hg.Belly = hg.Belly or {}
 local L = hg.Belly
 local B = "ValveBiped.Bip01_"
 local IN, RIM, ROPE = Material("models/fractured/belly_in"), Material("models/fractured/belly_rim"), Material("models/fractured/gut_rope")
+local STAIN = Material("models/fractured/belly_stain")
 local WHITE = CreateMaterial("hg_belly_mask", "UnlitGeneric", { ["$basetexture"] = "color/white", ["$nocull"] = 1 })
 local sin, cos, pi, max, min, abs, floor, sqrt = math.sin, math.cos, math.pi, math.max, math.min, math.abs, math.floor, math.sqrt
 
@@ -172,7 +173,7 @@ local function Shape(S, ent)
 		return math.Clamp(Height(fit, x, y + MID) or z - 0.3, z - 0.5, z + 0.7)
 	end
 	local mid = F(0, 0)
-	local W = { small = small, mid = mid, rim = {}, flaps = {} }
+	local W = { small = small, mid = mid, rim = {}, flaps = {}, F = F, C = C }
 	local at = {}
 	for i = 0, N - 1 do
 		local a = i / N * pi * 2
@@ -347,6 +348,31 @@ local function Build(W)
 		for _, v in ipairs({ a, b, d, a, d, c, c, d, e }) do V(v[1], v[2], v[3], ox * 0.4, oy * 0.4, 1, v[4], v[5]) end
 	end
 	W.lip = Done(RIM)
+
+	-- the clothes round it, soaked, with the blood running down them: laid on the body like a cloth
+	if STAIN:IsError() then return end
+	tris = {}
+	local G, WIDE = 16, 17 * W.small
+	local pts = {}
+	for i = 0, G do
+		pts[i] = {}
+		for j = 0, G do
+			local x, y = (i / G - 0.5) * WIDE, (0.5 - j / G) * WIDE - 1
+			pts[i][j] = { x, y, W.F(x, y) + 0.26, -2 * W.C[3] * x, -W.C[2] }
+		end
+	end
+	local function Dot(i, j)
+		local p = pts[i][j]
+		V(p[1], p[2], p[3], p[4], p[5], 1, i / G, j / G, 1, 0)
+	end
+	for i = 0, G - 1 do
+		for j = 0, G - 1 do
+			Dot(i, j) Dot(i, j + 1) Dot(i + 1, j + 1)
+			Dot(i, j) Dot(i + 1, j + 1) Dot(i + 1, j)
+		end
+	end
+	W.stain = Done(STAIN)
+	W.F = nil
 end
 
 function L.Free(S)
@@ -354,6 +380,7 @@ function L.Free(S)
 	S.shape = nil
 	if not W or not W.hole then return end
 	W.hole:Destroy() W.walls:Destroy() W.lip:Destroy()
+	if W.stain then W.stain:Destroy() end
 end
 
 local M, H = Matrix(), Matrix()
@@ -370,6 +397,29 @@ function L.Draw(S, ent, pos, out, up, right, near)
 	M:SetRight(up * -1)
 	M:SetUp(out)
 	M:SetTranslation(pos - out * (S.deep or 6))
+
+	-- 0  the blood in the clothes. It runs down them for a quarter of a minute
+	if W.stain then
+		local age = CurTime() - (S.at or 0)
+		local clip = age < 15
+		local was
+		if clip then
+			local k = age / 15
+			was = render.EnableClipping(true)
+			render.PushCustomClipPlane(up, up:Dot(pos) - (1.5 + 8.5 * (1 - (1 - k) * (1 - k))))
+		end
+		-- (a hair in front of the cloth it lies on)
+		render.DepthRange(0, 0.9999)
+		render.SetMaterial(STAIN)
+		cam.PushModelMatrix(M)
+		W.stain:Draw()
+		cam.PopModelMatrix()
+		render.DepthRange(0, 1)
+		if clip then
+			render.PopCustomClipPlane()
+			render.EnableClipping(was)
+		end
+	end
 
 	-- 1  where the hole can be seen
 	render.ClearStencil()

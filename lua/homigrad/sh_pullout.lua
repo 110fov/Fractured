@@ -33,6 +33,7 @@ PO.STICK = {
 	weapon_hatchet = AXE, weapon_hatchethmcd = AXE, weapon_tomahawk = AXE,
 	weapon_hg_axe = BIGAXE, weapon_hg_fireaxe = BIGAXE, weapon_hg_pickaxe = BIGAXE,
 	weapon_hg_cleaver = { chance = 0.06, need = 5, chop = true },
+	weapon_hg_sickle = { chance = 0.06, need = 5, chop = true },
 	weapon_hg_machete = { chance = 0.06, need = 5, chop = true },
 	weapon_hg_kukri = { chance = 0.05, need = 4, chop = true },
 	weapon_hg_taiga = { chance = 0.06, need = 5, chop = true },

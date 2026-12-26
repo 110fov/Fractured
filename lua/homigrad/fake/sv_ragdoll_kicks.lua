@@ -11,8 +11,8 @@
 --   CTRL + LMB + RMB      in the air or at speed: both legs out, the body slides
 --
 -- sv_control.lua calls hg.RagdollKicks.Think every tick for each body under
--- control and leaves the legs and arms alone while it returns true. hg_kick
--- (hg.FakeLegAttack) is Remorse's own kick and has priority over these.
+-- control and leaves the legs and arms alone while it returns true. The kick key
+-- (hg_kick) does nothing while ragdolled.
 -- The charge is shown by autorun/client/cl_frac_kick_charge.lua.
 
 hg = hg or {}
@@ -332,7 +332,7 @@ local function Extend(ply, ragdoll, side, angles, time, both)
 	if held >= 0.12 then TryHit(ply, ragdoll, side, both and 1 or KC.ONE, both and 1 or KC.ONE) end
 end
 
--- busy: something else moves the body (standing up, hg_kick)
+-- busy: something else moves the body (standing up)
 -- a loaded gun in the hands: CTRL and the mouse belong to the gun, no kicks. Empty (nothing
 -- in the magazine, nothing in the chamber), it is only something in the way and you may kick
 function Kicks.GunInHand(ply)

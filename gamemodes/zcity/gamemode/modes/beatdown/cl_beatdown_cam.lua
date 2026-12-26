@@ -84,6 +84,9 @@ function MODE:SpectView(ply, pos, ang, fov)
 	end
 	local who = ply:GetNWEntity("spect")
 	if not IsValid(who) or who == ply or not who:Alive() then return C and C.view end
+	-- your own hand on the camera: four seconds after you let go of it, it goes round by itself again
+	local own = S.look
+	if own and own.k <= 0 and now - own.at > 4 then own, S.look = nil, nil end
 	ply:SetPos(who:GetPos())
 	local e = hg.GetCurrentCharacter(who)
 	if not IsValid(e) then return C and C.view end
@@ -108,9 +111,42 @@ function MODE:SpectView(ply, pos, ang, fov)
 	local p = C.chest + off * max(C.pull * 0.96, 0.12) + breathe
 	local a = (C.chest + UP * 5 - p):Angle()
 	a.r = sin(now * 0.7) * 1.2 + (C.i == 2 and 5 * C.way or 0)
+	if own then
+		if now - own.at < 4 then own.k = min(own.k + dt * 5, 1) else own.k = max(own.k - dt * 0.9, 0) end
+		-- (no cut while you are looking)
+		C.at = C.at + dt
+		-- it starts from where it is
+		if not own.yaw then own.yaw, own.pitch = a.y, clamp(math.NormalizeAngle(a.p), -70, 70) end
+		own.yaw, own.pitch = own.yaw + own.dx, clamp(own.pitch + own.dy, -70, 80)
+		own.dx, own.dy = 0, 0
+		own.sy = LerpAngle(1 - exp(-dt * 20), Angle(own.sp or own.pitch, own.sy or own.yaw, 0), Angle(own.pitch, own.yaw, 0))
+		own.sp, own.sy = own.sy.p, own.sy.y
+		local dir = Angle(own.sp, own.sy, 0):Forward()
+		local fr2 = Free(C.chest + UP * 6, C.chest + UP * 6 - dir * 96)
+		own.pull = own.pull and Lerp(1 - exp(-dt * (fr2 < own.pull and 22 or 4)), own.pull, fr2) or fr2
+		local e2 = own.k * own.k * (3 - 2 * own.k)
+		p = LerpVector(e2, p, C.chest + UP * 6 - dir * (96 * max(own.pull * 0.96, 0.14)))
+		a = LerpAngle(e2, a, Angle(own.sp, own.sy, 0))
+		fv = Lerp(e2, fv, 66)
+	end
 	C.view = { origin = p, angles = a, fov = fv, drawviewer = true }
 	return C.view
 end
+hook.Add("HG.InputMouseApply", "Beatdown_Look", function(tbl)
+	local lp = LocalPlayer()
+	if not IsValid(lp) or lp:Alive() or not C or not IsValid(S.watch) or not MODE.BDActive() then return end
+	local x, y = tbl.x or 0, tbl.y or 0
+	if math.abs(x) + math.abs(y) < 1 then return end
+	local now = RealTime()
+	local o = S.look or { k = 0, dx = 0, dy = 0 }
+	-- (picked up again on its way back: from where the picture is)
+	if S.look and now - o.at > 4 then o.yaw, o.sy, o.sp = nil, nil, nil o.k = 0 end
+	S.look, o.at = o, now
+	local s = GetConVar("m_yaw"):GetFloat()
+	o.dx, o.dy = o.dx - x * s, o.dy + y * s
+	-- whoever it is stays the same meanwhile
+	if (S.lookSent or 0) < now then S.lookSent = now + 0.5 net.Start("bd_look") net.SendToServer() end
+end)
 
 -- one picture to the next: ink wiped over the cut
 function S.CutPaint(w, h)
@@ -209,14 +245,14 @@ hook.Add("Think", "Beatdown_Aura", function()
 					for _ = 1, 2 + math.floor(k * 4) do
 						local a = math.Rand(0, math.pi * 2)
 						local out = Vector(cos(a), sin(a), 0)
-						local q = em:Add("particle/particle_smokegrenade", p:GetPos() + out * math.Rand(50, 90) + UP * 3)
+						local q = em:Add("particle/smokesprites_000" .. math.random(9), p:GetPos() + out * math.Rand(50, 90) + UP * 3)
 						if q then
 							q:SetVelocity(out * -math.Rand(120, 210) + Vector(-out.y, out.x, 0) * 90)
 							q:SetDieTime(0.45) q:SetStartAlpha(0) q:SetEndAlpha(110 * k + 30)
 							q:SetStartSize(12) q:SetEndSize(4) q:SetRoll(math.Rand(0, 360))
 							q:SetColor(120, 104, 88)
 						end
-						local z = em:Add("particle/particle_smokegrenade", p:GetPos() + out * 15 + UP * math.Rand(0, 20))
+						local z = em:Add("particle/smokesprites_000" .. math.random(9), p:GetPos() + out * 15 + UP * math.Rand(0, 20))
 						if z then
 							z:SetVelocity(UP * math.Rand(60, 130 + 120 * k) + out * 8)
 							z:SetDieTime(math.Rand(0.35, 0.7)) z:SetStartAlpha(20 + 70 * k) z:SetEndAlpha(0)
@@ -227,7 +263,7 @@ hook.Add("Think", "Beatdown_Aura", function()
 				elseif not own then
 					local e = hg.GetCurrentCharacter(p)
 					local at = IsValid(e) and e:WorldSpaceCenter() or p:WorldSpaceCenter()
-					local q = em:Add("particle/particle_smokegrenade", at + VectorRand() * 10)
+					local q = em:Add("particle/smokesprites_000" .. math.random(9), at + VectorRand() * 10)
 					if q then
 						q:SetVelocity(UP * math.Rand(40, 90) + p:GetVelocity() * 0.4)
 						q:SetDieTime(math.Rand(0.3, 0.6)) q:SetStartAlpha(80) q:SetEndAlpha(0)
@@ -277,6 +313,124 @@ local function At(keys, t)
 	return keys[#keys], keys[#keys], 0
 end
 
+-- the powers (cl_beatdown_power.lua). Columns as above, then: tuck (feet drawn up), dangle (legs hang)
+local ACTS = {
+	-- both hands on the cheeks, once hard, and off
+	rush = { keys = {
+		{ 0.00,  0,   0,  0, 0,   0, 0,   0,   0 },
+		{ 0.18,  3, -10,  5, 0, -10, 0,   0.4, 0.2 },
+		{ 0.32,  7,  20, -4, 0,  22, 0,   0.6, 0.7 },
+		{ 0.48,  6,  14,  3, 0,  12, 0,   0.6, 0.5 },
+		{ 0.70, 13,  34,  0, 0, -20, 0.2, 0.9, 0.3 },
+		{ 0.95,  0,   0,  0, 0,   0, 0,   0,   0 } },
+		hands = { { 0, "sides", "sides" }, { 0.18, "open", "open" }, { 0.3, "cheek", "cheek" }, { 0.46, "cheek", "cheek" }, { 0.66, "sides", "sides" }, { 0.95, "sides", "sides" } } },
+	-- a deep breath, then all of it comes out, the fist up
+	rally = { keys = {
+		{ 0.00,  0,   0,   0,  0,   0, 0, 0,   0 },
+		{ 0.34, 12,  34,  16,  4,  28, 0, 0.7, 0.4 },
+		{ 0.50,  1, -22, -14, -5, -30, 0, 1.1, 1.3 },
+		{ 0.80,  4, -15, -10, -3, -24, 0, 1.1, 1.0 },
+		{ 1.15,  2, -20, -14, -5, -28, 0, 1.1, 0.9 },
+		{ 1.45,  0,   0,   0,  0,   0, 0, 0,   0 } },
+		hands = { { 0, "sides", "sides" }, { 0.32, "cross", "cross" }, { 0.5, "high", "open" }, { 0.8, "raised", "open" }, { 1.02, "high", "open" }, { 1.2, "high", "flex" }, { 1.45, "sides", "sides" } } },
+	-- the fists meet in front of the chest, twice; then every muscle
+	iron = { keys = {
+		{ 0.00, 0,   0,  0, 0,   0, 0, 0,   0 },
+		{ 0.26, 2, -16,  0, 0, -12, 0, 0.7, 0.2 },
+		{ 0.42, 8,  18,  0, 0,  16, 0, 0.9, 0.9 },
+		{ 0.52, 5,   4,  0, 0,   6, 0, 0.9, 0.5 },
+		{ 0.62, 9,  20,  0, 0,  16, 0, 1.0, 1.1 },
+		{ 0.86, 6,  -9,  0, 0,  -6, 0, 1.1, 1.4 },
+		{ 1.25, 0,   0,  0, 0,   0, 0, 0,   0 } },
+		hands = { { 0, "sides", "sides" }, { 0.26, "wide", "wide" }, { 0.42, "clash", "clash" }, { 0.52, "wide", "wide" }, { 0.62, "clash", "clash" }, { 0.86, "flex", "flex" }, { 1.02, "flex", "flex" }, { 1.25, "sides", "sides" } } },
+	-- down to jump, stretched out at the top with both fists behind the head, folding on the way down
+	slam = { keys = {
+		{ 0.00,  0,   0,  0, 0,   0, 0, 0,   0,   0 },
+		{ 0.34, 20,  40,  0, 0,  -8, 0, 0.6, 0.3, 0 },
+		{ 0.50,  0, -12,  0, 0, -18, 0, 0.3, 0.2, 0 },
+		{ 0.92,  0, -34,  0, 0, -14, 0, 0.6, 0.5, 13 },
+		{ 1.12,  0,  -6,  0, 0,  10, 0, 0.7, 0.6, 15 },
+		{ 1.30,  2,  30,  0, 0,  10, 0, 0.9, 0.5, 9 },
+		{ 9.00,  2,  30,  0, 0,  10, 0, 0.9, 0.5, 9 } },
+		hands = { { 0, "sides", "sides" }, { 0.34, "back", "back" }, { 0.6, "raised", "raised" }, { 0.9, "over", "over" }, { 1.08, "over", "over" }, { 1.32, "front", "front" }, { 9, "front", "front" } },
+		len = 9 },
+	-- (once the fists are in the ground, counted from there)
+	slammed = { keys = {
+		{ 0.00, 20,  46, 0, 0, 12, 0.7, 0.9, 1.6 },
+		{ 0.07, 23,  56, 0, 0, 30, 1,   1,   1.2 },
+		{ 0.34, 22,  50, 0, 0, 22, 1,   1,   0.4 },
+		{ 0.75,  0,   0, 0, 0,  0, 0,   0,   0 } },
+		hands = { { 0, "ground", "ground" }, { 0.36, "ground", "ground" }, { 0.75, "sides", "sides" } } },
+	-- the hand goes up and the ball leaves it; then there is no weight left
+	bubble = { keys = {
+		{ 0.00,  0,   0,   0,  0,   0, 0, 0,   0,   0,  0 },
+		{ 0.24, 11,  24,  22,  5,  10, 0, 0.5, 0,   0,  0 },
+		{ 0.46,  0, -15, -20, -6, -30, 0, 0.6, 0.2, 0,  0 },
+		{ 0.95,  1, -13, -15, -4, -32, 0, 0.6, 0.1, 0,  0 },
+		{ 1.35,  0, -12,  -5,  0, -16, 0, 0.4, 0,   2,  0.8 },
+		{ 1.90,  0, -20,   0,  0, -30, 0, 0.3, 0,   3,  1 },
+		{ 3.90,  0, -16,   0,  0, -26, 0, 0.3, 0,   3,  1 },
+		{ 4.45,  0,   8,   0,  0,   8, 0, 0.4, 0.3, 5,  1 },
+		{ 4.60,  0, -10,   0,  0, -14, 0, 0.6, 0.6, 4,  0.7 },
+		{ 4.92,  3,  12,   0,  0,  10, 0, 0.8, 0.2, 0,  0.1 },
+		{ 5.02, 15,  34,   0,  0,  18, 0, 0.9, 0.4, 0,  0 },
+		{ 5.20,  0,   0,   0,  0,   0, 0, 0,   0,   0,  0 } },
+		hands = { { 0, "sides", "sides" }, { 0.22, "back", "sides" }, { 0.44, "throw", "low" }, { 0.98, "throw", "low" }, { 1.6, "float", "float" }, { 4.1, "float", "float" }, { 4.42, "cross", "cross" }, { 4.58, "open", "open" }, { 4.9, "low", "low" }, { 5.2, "sides", "sides" } } },
+}
+
+-- how a mate is brought round: three ways, on the beats the server pushes the body with
+local function Beat(list, t, before, after)
+	for i, b in ipairs(list) do if t > b - before and t < b + after then return i, (t - b) end end
+end
+local SLAP = { { 0, 9 }, { 0.36, 19 }, { 0.48, 3 }, { 0.6, -13 }, { 0.78, -18 }, { 0.9, -3 }, { 1.02, 13 }, { 1.2, 20 }, { 1.32, 3 }, { 1.46, -13 }, { 1.7, 2 } }
+local function Curve(keys, t)
+	for i = 1, #keys - 1 do if t < keys[i + 1][1] then return Lerp(Ease((t - keys[i][1]) / (keys[i + 1][1] - keys[i][1])), keys[i][2], keys[i + 1][2]) end end
+	return keys[#keys][2]
+end
+local function HelpState(ply, h)
+	local mate = ply.bdHelpWho
+	local now = CurTime()
+	local up = ply:GetNWFloat("bd_raise", 0)
+	local st = { help = true, on = h, drop = 20, fold = 56, twist = 0, roll = 0, head = 8, kneel = 1, wide = 0.9, shake = 0, way = ply:GetNWInt("bd_helpway", 1) }
+	if up > 0 then
+		-- the hand taken, and pulled: back onto the feet with the whole weight, then upright
+		local t = now - up
+		local k = Ease((t - 0.18) / 0.62)
+		local pull = sin(clamp((t - 0.15) / 0.75, 0, 1) * math.pi)
+		st.raise = clamp(t / 0.14, 0, 1)
+		st.drop, st.kneel = Lerp(k, 20, 0) + 6 * pull * k, 1 - Ease((t - 0.15) / 0.4)
+		st.fold = Lerp(k, 56, 0) - 26 * pull * k
+		st.twist, st.head, st.wide, st.shake = -14 * pull, Lerp(k, 6, 0) - 6 * pull, 0.9 + 0.5 * pull, 0.35 * pull
+		return st
+	end
+	local from = IsValid(mate) and mate:GetNWFloat("bd_help", 0) or 0
+	local t = from > 0 and now - from or 0
+	st.ht = t
+	local list = MODE.BD_BEATS[st.way] or MODE.BD_BEATS[1]
+	if st.way == 2 then
+		local x = Curve(SLAP, t)
+		st.x = x
+		st.twist, st.roll, st.head = x * 0.85, x * 0.22, 12
+		st.fold = 53 + 4 * sin(t * 7)
+	elseif st.way == 3 then
+		local p = 0
+		local i, d = Beat(list, t, 0.16, 0.16)
+		if i then p = 0.5 + 0.5 * cos(clamp(d / 0.16, -1, 1) * math.pi) end
+		st.pump = p
+		st.drop, st.fold, st.head, st.shake = 17 + 4 * p, 58 + 11 * p, 4 + 14 * p, 0.25 * p
+	else
+		-- pulled up by the shoulders and let down again, harder each time
+		local p = 0.5
+		for i = 1, #list do
+			local a, b = list[i - 1] or 0, list[i]
+			if t >= a and t < b then p = Lerp(Ease((t - a) / (b - a)), i % 2 == 1 and 0 or 1, i % 2 == 1 and 1 or 0) break elseif i == #list then p = 0 end
+		end
+		st.pull = p
+		st.fold, st.drop, st.head, st.twist, st.shake = 62 - 16 * p, 20 - 2.5 * p, 12 - 10 * p, 5 * sin(t * 12), 0.5
+	end
+	return st
+end
+
 -- the one on their knees over somebody of their own: how far down they are
 local function HelpK(ply)
 	local on = IsValid(ply:GetNWEntity("bd_helps"))
@@ -303,11 +457,28 @@ local function State(ply)
 		local heave = Ease((t - 1.8) / 0.3) * (1 - Ease((t - 3) / 0.4)) * sin((t - 1.8) * 6.4)
 		return { t = t, on = Ease(t / 0.18) * (1 - Ease((t - 5.05) / 0.4)), drop = v[2] - heave * 0.8, fold = v[3] - heave * 5, twist = v[4], roll = v[5], head = v[6] + heave * 6, kneel = v[7], wide = v[8], shake = v[9] }
 	end
-	local h = HelpK(ply)
-	if h > 0.01 then
-		local s = sin(CurTime() * 8.5)
-		return { help = true, on = h, drop = 20, fold = 58 + 4 * s, twist = 3 * s, roll = 0, head = 10, kneel = 1, wide = 0.9, shake = 0 }
+	local _, pt, P = hg.BeatdownPower(ply)
+	local A = P and ACTS[P.id]
+	if A then
+		if P.id == "slam" then
+			local down = ply:GetNWFloat("bd_landed", 0)
+			if down > 0 then A, pt = ACTS.slammed, CurTime() - down end
+		end
+		local keys = A.keys
+		local a, b, k = At(keys, pt)
+		local v = {}
+		for i = 2, 11 do v[i] = Lerp(k, a[i] or 0, b[i] or 0) end
+		local len = A.len or keys[#keys][1]
+		local st = { t = pt, hands = A.hands, on = (A == ACTS.slammed and 1 or Ease(pt / 0.14)) * (1 - Ease((pt - len + 0.16) / 0.18)), drop = v[2], fold = v[3], twist = v[4], roll = v[5], head = v[6], kneel = v[7], wide = v[8], shake = v[9], tuck = v[10], dangle = v[11] }
+		if st.dangle > 0 then
+			-- rocked by nothing at all
+			local s = CurTime()
+			st.fold, st.twist, st.roll, st.head = st.fold + 4 * sin(s * 1.3) * st.dangle, st.twist + 9 * sin(s * 0.83 + 1) * st.dangle, st.roll + 9 * sin(s * 1.05) * st.dangle, st.head + 5 * sin(s * 1.6 + 2) * st.dangle
+		end
+		return st
 	end
+	local h = HelpK(ply)
+	if h > 0.01 then return HelpState(ply, h) end
 end
 
 function hg.BeatdownBody(ent, ply)
@@ -343,6 +514,16 @@ function hg.BeatdownBody(ent, ply)
 		local kn = st.kneel * w
 		local to = was[1] + r * (s * 5 * st.wide * w)
 		local pole = f + r * (s * 0.5)
+		local hang = (st.dangle or 0) * w
+		if (st.tuck or 0) > 0 and hang <= 0 then to = to + UP * (st.tuck * w) - f * (st.tuck * 0.7 * w * (side == "R" and 1 or 0.45)) end
+		if hang > 0 then
+			-- the legs hang from the hips, one bent a little more, each swinging in its own time
+			local hip = T.PosOf(ent, B .. side .. "_Thigh")
+			local sw = sin(now * 1.25 + (s == 1 and 0 or 1.9))
+			if hip then
+				to = LerpVector(hang, to, hip - UP * ((s == 1 and 33 or 37) + 1.5 * sw) - f * ((s == 1 and 13 or 5) + 4 * sw) + r * (s * 2.6))
+			end
+		end
 		if side == "R" then
 			to = to - f * (15 * kn) + UP * (2.6 * kn)
 			pole = LerpVector(kn, pole, f * 0.55 - UP + r * 0.15)
@@ -352,6 +533,8 @@ function hg.BeatdownBody(ent, ply)
 		if m then
 			local a = Angle(was[2])
 			if side == "R" and kn > 0.01 then a:RotateAroundAxis(r, -58 * kn) end
+			-- (toes down)
+			if hang > 0 then a:RotateAroundAxis(r, -46 * hang) end
 			m:SetAngles(a)
 			hg.bone_apply_matrix(ent, b, m)
 		end
@@ -363,6 +546,8 @@ local NONE = { 0, 0, 0, 0 }
 local CLAW = { -20, -44, -34, w = 1, spread = { 9, 3, -3, -10 } }
 local FLAT = { -10, -20, -14, w = 1, spread = { 7, 2, -3, -8 } }
 local GRIP = { -34, -44, -26, w = 1 }
+local OPEN = { 6, -8, -6, w = 1, spread = { 11, 4, -4, -12 } }
+local LOOSE = { -16, -26, -18, w = 1, spread = { 4, 1, -2, -5 } }
 local function Spot(kind, c)
 	local s, f, r = c.s, c.f, c.r
 	if kind == "head" then
@@ -380,6 +565,35 @@ local function Spot(kind, c)
 		return c.sh - UP * 10.5 + r * (s * 7) + f * 10, c.H.PalmAngle(f * 0.75 - r * (s * 0.8) + UP * 0.25, UP * 0.9 - f * 0.2), r * s - UP * 0.35 - f * 0.2, FIST
 	elseif kind == "cross" then
 		return c.chest + c.cf * (8 + s * 1.3) + c.cu * 3 - r * (s * 3.6), c.H.PalmAngle(c.cu * 0.8 - r * (s * 0.75), c.cf * -1), UP * -1 + r * (s * 0.8), FIST
+	end
+	if kind == "cheek" then
+		return c.head + c.hr * (s * 4.6) - c.hu * 3.6 + c.hf * 3, c.H.PalmAngle(c.hu * 0.8 - c.hf * 0.35, c.hr * -s), f * 0.4 + r * (s * 0.8) - UP * 0.7, FLAT
+	elseif kind == "high" then
+		-- a fist, as high as it goes
+		return c.sh + UP * 23 + r * (s * 3) + f * 3, c.H.PalmAngle(UP + f * 0.1, r * -s), r * (s * 0.8) + f * 0.3, FIST
+	elseif kind == "raised" then
+		return c.sh + UP * 15 + r * (s * 8) + f * 6, c.H.PalmAngle(UP * 0.9 - f * 0.2, r * -s + f * 0.2), r * s - UP * 0.4, FIST
+	elseif kind == "over" then
+		-- both together, behind the head
+		return c.head + c.hu * 7 - c.hf * 7 + r * (s * 2.4), c.H.PalmAngle(UP * 0.2 - f * 0.9 - r * (s * 0.3), r * -s), r * (s * 0.7) + UP * 0.6 + f * 0.3, FIST
+	elseif kind == "front" then
+		return c.chest + f * 20 - UP * 6 + r * (s * 3), c.H.PalmAngle(f * 0.8 - UP * 0.7, r * -s), r * s - UP * 0.4, FIST
+	elseif kind == "back" then
+		return c.sh - UP * 17 - f * 11 + r * (s * 6), c.H.PalmAngle(UP * -0.8 - f * 0.4, r * -s), f * -0.8 + r * (s * 0.6), CLAW
+	elseif kind == "clash" then
+		return c.chest + c.cf * 12 - c.cu * 2 + r * (s * 3.4), c.H.PalmAngle(r * -s + f * 0.1, c.cu * -1), r * s + UP * 0.1, FIST
+	elseif kind == "wide" then
+		return c.sh + r * (s * 15) + f * 8 - UP * 4, c.H.PalmAngle(f * 0.7 + r * (s * 0.25) + UP * 0.2, r * -s), r * s - UP * 0.5 - f * 0.4, FIST
+	elseif kind == "throw" then
+		-- thrown up, the palm open to the sky
+		return c.sh + UP * 22.5 + r * (s * 2) + f * 5, c.H.PalmAngle(UP * 0.75 + r * (s * 0.25) - f * 0.5, UP * 0.7 + f * 0.6), r * (s * 0.8) + f * 0.2, OPEN
+	elseif kind == "low" then
+		return c.sh - UP * 17 + r * (s * 12) - f * 5, c.H.PalmAngle(UP * -0.8 + r * (s * 0.4), f * 0.6 - r * (s * 0.6)), f * -1 + r * (s * 0.5), CLAW
+	elseif kind == "float" then
+		-- they rise by themselves, loose from the shoulder to the fingertips
+		local n = CurTime()
+		local q = sin(n * 1.15 + s * 1.1)
+		return c.sh + r * (s * (17 + q)) + UP * (-1 + 4.5 * q) - f * (2 + 2.5 * sin(n * 0.9 + s)), c.H.PalmAngle(r * s - UP * (0.35 + 0.35 * sin(n * 1.15 + s * 1.1 - 0.9)) + f * 0.2, UP * -1 + f * 0.3), UP * -0.7 - f * 0.7 + r * (s * 0.2), LOOSE
 	end
 	-- open
 	return c.sh + r * (s * 16) - UP * 8.5 - f * 4, c.H.PalmAngle(r * (s * 0.75) - UP * 0.6 + f * 0.15, f + UP * 0.35), f * -1 + r * (s * 0.4) - UP * 0.4, CLAW
@@ -406,7 +620,7 @@ function hg.BeatdownArms(ent, ply, wep)
 	if c.cf:Dot(f) < -0.3 then c.cf = -c.cf end
 	c.hr = c.hf:Cross(c.hu)
 	local ka, kb, k
-	if not st.help then ka, kb, k = At(HANDS, st.t) end
+	if not st.help then ka, kb, k = At(st.hands or HANDS, st.t) end
 	local mate = st.help and ply.bdHelpWho
 	local me = IsValid(mate) and hg.GetCurrentCharacter(mate)
 	for i, side in ipairs({ "R", "L" }) do
@@ -418,6 +632,38 @@ function hg.BeatdownArms(ent, ply, wep)
 			c.knee = km and km:GetTranslation() or c.floor
 			local pos, ang, pole, curl
 			if st.help then
+				local hd, sp = IsValid(me) and BoneAt(me, B .. "Head1"), IsValid(me) and BoneAt(me, B .. "Spine2")
+				local lh = st.raise and IsValid(me) and BoneAt(me, B .. "L_Hand")
+				if lh and side == "R" then
+					-- hand in hand
+					pos = lh:GetTranslation() - f * 1.5
+					local to = pos - c.sh
+					ang, pole, curl = H.PalmAngle(to:GetNormalized(), r * -1 - UP * 0.2), r - UP * 0.6, GRIP
+				elseif st.raise then
+					-- the other one leaves the knee and goes back for the balance
+					local k2 = Ease((CurTime() - ply:GetNWFloat("bd_raise", 0) - 0.12) / 0.3)
+					local p1, a1, o1, c1 = Spot("knee", c)
+					local p2, a2, o2, c2 = Spot("low", c)
+					pos, ang, pole, curl = LerpVector(k2, p1, p2), LerpAngle(k2, a1, a2), LerpVector(k2, o1, o2), Mix(c1, c2, k2)
+				elseif st.way == 2 and hd and side == "R" then
+					-- the flat of the hand one way, the back of it the other
+					local at = hd:GetTranslation() + hd:GetForward() * 3.5
+					local x = st.x or 0
+					local lift = max(math.abs(x) - 3, 0) * 0.55
+					local vel = Curve(SLAP, (st.ht or 0) + 0.04) - Curve(SLAP, (st.ht or 0) - 0.04)
+					pos = at + r * x - f * 2 + UP * (3 + lift)
+					ang = H.PalmAngle(f * 0.75 + UP * 0.45, r * (x > 0 and -1 or -0.9) - UP * 0.15)
+					if vel > 0 then ang = H.PalmAngle(f * 0.75 + UP * 0.45, r * -1 + UP * 0.1) end
+					pole, curl = r - UP * 0.3, FLAT
+				elseif st.way == 2 and sp then
+					-- the other hand has them by the collar
+					pos = sp:GetTranslation() + UP * 5 - f * 3
+					ang, pole, curl = H.PalmAngle(f * 0.8 - UP * 0.6, UP * -1), r * -0.8 - UP * 0.2, FIST
+				elseif st.way == 3 and sp then
+					-- one on the other, the arms straight
+					pos = sp:GetTranslation() + UP * ((side == "R" and 7.4 or 5.6) - 2.6 * (st.pump or 0)) - f * 1.5 + r * (s * 0.7)
+					ang, pole, curl = H.PalmAngle(f * 0.35 - r * (s * 0.95), UP * -1), r * s + f * -0.2, FLAT
+				else
 				-- both hands on their shoulders, shaking them
 				local um = IsValid(me) and BoneAt(me, B .. side .. "_UpperArm")
 				local um2 = IsValid(me) and BoneAt(me, B .. (side == "R" and "L" or "R") .. "_UpperArm")
@@ -425,9 +671,10 @@ function hg.BeatdownArms(ent, ply, wep)
 					-- (whichever shoulder lies on that side)
 					local a, b = um:GetTranslation(), um2:GetTranslation()
 					if (b - a):Dot(r) * s > 0 then a = b end
-					pos = a + UP * (4.2 + sin(now * 17) * 0.8) - f * 2.5
+					pos = a + UP * 4.2 - f * 2.5
 				else pos = c.floor + f * 24 + r * (s * 7) + UP * 8 end
 				ang, pole, curl = H.PalmAngle(f * 0.85 - UP * 0.5 - r * (s * 0.2), UP * -1), r * s - f * 0.2 + UP * 0.2, GRIP
+				end
 			else
 				local p1, a1, o1, c1 = Spot(ka[i + 1], c)
 				pos, ang, pole, curl = p1, a1, o1, c1
@@ -446,7 +693,17 @@ end
 -- the face that goes with it (autorun/client/hg_pain_face_cl.lua)
 function hg.BeatdownFace(ply)
 	local t = ply:GetNWFloat("bd_charge", 0) > 0 and hg.BeatdownCharge(ply)
-	if not t then return end
+	if not t then
+		local _, p, P = hg.BeatdownPower(ply)
+		if not P then return end
+		local function In(a, b) return Ease((p - a) / 0.12) * (1 - Ease((p - b) / 0.2)) end
+		if P.id == "rally" then local k = In(0.46, 1.2) return { scream = k }, k, 0.3 * k
+		elseif P.id == "slam" then local k = In(0.8, 2) return { scream = k * 0.8, grimace = k * 0.4 }, k * 0.8, 0.2 * k
+		elseif P.id == "iron" or P.id == "rush" then local k = In(0.2, P.len - 0.25) return { grimace = k }, 0.12 * k, 0.4 * k
+		-- (asleep, nearly)
+		elseif P.id == "bubble" then local k = In(1.3, 4.2) return { grimace = 0 }, 0.14 * k, 0.9 * k end
+		return
+	end
 	local on = Ease(t / 0.2) * (1 - Ease((t - 5) / 0.4))
 	local roar = Ease((t - 3.9) / 0.1) * (1 - Ease((t - 4.85) / 0.35))
 	local down = Ease((t - 1.5) / 0.2) * (1 - Ease((t - 2.9) / 0.5))

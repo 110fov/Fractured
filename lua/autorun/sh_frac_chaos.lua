@@ -3,6 +3,8 @@
 -- Every minute or so the round rolls. Each event has its own chance, the events are
 -- asked in a random order and the first one whose number comes up runs, so some rolls
 -- bring nothing. Each chance is a convar (hg_chaos_dark 14 and so on; 0 = never).
+-- The rolls come closer together as the round falls apart (hg.FracDecay), and the worse
+-- an event is, the later it can come at all (from: 0 the start .. 1 the end).
 --
 -- hg_chaos <event>   starts one now (admin). hg_chaos alone lists them.
 
@@ -10,18 +12,18 @@ local TAG = "frac_chaos"
 
 -- id, the words on the screen, how long it lasts, chance in percent
 local EVENTS = {
-	{ id = "dark",   say = "The lights went out",            secs = 32, chance = 14 },
-	{ id = "still",  say = "Do not move",                    secs = 9,  chance = 11 },
-	{ id = "swap",   say = "You were standing somewhere else", secs = 4, chance = 9 },
+	{ id = "dark",   say = "The lights went out",            secs = 32, chance = 14, from = 0.1 },
+	{ id = "still",  say = "Do not move",                    secs = 9,  chance = 11, from = 0.35 },
+	{ id = "swap",   say = "You were standing somewhere else", secs = 4, chance = 9, from = 0.15 },
 	{ id = "float",  say = "The ground is letting go",       secs = 24, chance = 11 },
-	{ id = "dead",   say = "The dead are not finished",      secs = 16, chance = 14 },
-	{ id = "doors",  say = "Every door just locked",         secs = 22, chance = 14 },
+	{ id = "dead",   say = "The dead are not finished",      secs = 8,  chance = 24, was = 14, from = 0.4 },
+	{ id = "doors",  say = "Every door just locked",         secs = 22, chance = 14, from = 0.1 },
 	{ id = "rain",   say = "Something is falling",           secs = 12, chance = 12 },
-	{ id = "hearts", say = "You can hear every heart",       secs = 18, chance = 12 },
+	{ id = "hearts", say = "You can hear every heart",       secs = 18, chance = 12, from = 0.25 },
 	{ id = "slow",   say = "Time is thick",                  secs = 7,  chance = 8 },
 	{ id = "gift",   say = "Somebody has been given a gun",  secs = 6,  chance = 10 },
-	{ id = "pull",   say = "Metal wants somebody",           secs = 7,  chance = 11 },
-	{ id = "pigeons", say = "They are hungry",               secs = 26, chance = 11 },
+	{ id = "pull",   say = "Metal wants somebody",           secs = 7,  chance = 11, from = 0.2 },
+	{ id = "pigeons", say = "They are hungry",               secs = 26, chance = 24, was = 11, from = 0.05 },
 }
 local BY = {}
 for i, e in ipairs(EVENTS) do e.n = i BY[e.id] = e end
@@ -33,6 +35,8 @@ if SERVER then
 	local cvGap = CreateConVar("hg_chaos_gap", "70", FCVAR_ARCHIVE, "Average seconds between two chaos rolls", 15, 600)
 	for _, e in ipairs(EVENTS) do
 		e.cv = CreateConVar("hg_chaos_" .. e.id, tostring(e.chance), FCVAR_ARCHIVE, "Chance in percent that a roll brings: " .. e.say, 0, 100)
+		-- (saved by the server with what it was before)
+		if e.was and e.cv:GetFloat() == e.was then e.cv:SetFloat(e.chance) end
 	end
 
 	local active -- { e, ends, state }
@@ -135,64 +139,46 @@ if SERVER then
 		end,
 	}
 
-	-- bodies drag themselves towards whoever is nearest
-	RUN.dead = {
-		start = function(s)
-			s.bodies = {}
-			local people = Living()
-			for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
-				if rag.hgEmoCorpse and #s.bodies < 8 then
-					for _, p in ipairs(people) do
-						if p:GetPos():DistToSqr(rag:GetPos()) < 1800 * 1800 then s.bodies[#s.bodies + 1] = rag break end
-					end
-				end
-			end
-			if #s.bodies == 0 then return false end
-			s.touched, s.nextMoan = {}, 0
-		end,
-		think = function(s, now)
-			local people = Living()
-			for i, rag in ipairs(s.bodies) do
-				if not IsValid(rag) then continue end
-				local pos, near, best = rag:WorldSpaceCenter(), nil, 1800 * 1800
-				for _, p in ipairs(people) do
-					local d = p:GetPos():DistToSqr(pos)
-					if d < best then near, best = p, d end
-				end
-				if not near then continue end
-				local to = near:GetPos() - pos
-				to.z = 0
-				to:Normalize()
-				-- one arm, then the other, and the chest after them
-				local arm = math.floor(now * 1.3 + i * 0.5) % 2 == 0
-				for _, b in ipairs({ { arm and "ValveBiped.Bip01_R_Hand" or "ValveBiped.Bip01_L_Hand", 210, 46 }, { "ValveBiped.Bip01_Spine2", 72, 14 }, { "ValveBiped.Bip01_Head1", 60, 40 } }) do
-					local bone = rag:LookupBone(b[1])
-					local n = bone and rag:TranslateBoneToPhysBone(bone)
-					local ph = n and n >= 0 and rag:GetPhysicsObjectNum(n)
-					if IsValid(ph) then
-						ph:Wake()
-						local v = ph:GetVelocity()
-						ph:SetVelocity(Vector(Lerp(0.35, v.x, to.x * b[2]), Lerp(0.35, v.y, to.y * b[2]), math.max(v.z, b[3])))
-					end
-				end
-				if now > s.nextMoan then
-					s.nextMoan = now + math.Rand(0.9, 2)
-					rag:EmitSound("npc/zombie/zombie_voice_idle" .. math.random(1, 14) .. ".wav", 72, math.random(70, 90), 0.7)
-				end
-				if best < 60 * 60 and not s.touched[near] then
-					s.touched[near] = true
-					near:EmitSound("npc/zombie/claw_strike" .. math.random(1, 3) .. ".wav", 70, 90, 0.8)
-					near:ViewPunch(Angle(8, math.Rand(-6, 6), 0))
-					if near.organism then
-						near.organism.painadd = (near.organism.painadd or 0) + 10
-						near.organism.fearadd = (near.organism.fearadd or 0) + 1
-					end
-					Tell(near, "It has my leg.")
-				end
-			end
-		end,
-	}
-
+	-- every dead player gets up again where they fell, drunk
+	local function Room(pos, ply)
+		local tr = util.TraceHull({ start = pos + Vector(0, 0, 40), endpos = pos - Vector(0, 0, 40), mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 4), mask = MASK_PLAYERSOLID_BRUSHONLY })
+		if tr.StartSolid or not tr.Hit then return end
+		local at = tr.HitPos + Vector(0, 0, 2)
+		local up = util.TraceHull({ start = at, endpos = at, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72), mask = MASK_PLAYERSOLID, filter = function(e) return not e:IsRagdoll() and e ~= ply end })
+		if not up.StartSolid and not up.Hit then return at end
+	end
+	local function Rise(ply)
+		if not IsValid(ply) or ply:Alive() or not InRound() then return end
+		local rag = IsValid(ply.RagdollDeath) and ply.RagdollDeath or ply:GetNWEntity("RagdollDeath", NULL)
+		local at = IsValid(rag) and not rag:IsPlayerHolding() and Room(rag:WorldSpaceCenter(), ply) or nil
+		ply.isPolice = false
+		if ApplyAppearance then pcall(ApplyAppearance, ply, nil, nil, nil, true) end
+		ply.gottarespawn = true
+		ply:Spawn()
+		if not ply:Alive() then return end
+		if at then
+			ply:SetPos(at)
+			rag:Remove() -- that was them
+		elseif ply.GetRandomSpawn then
+			ply:GetRandomSpawn()
+		end
+		local hands = ply:Give("weapon_hands_sh")
+		if IsValid(hands) then ply:SetActiveWeapon(hands) end
+		ply:SetNetVar("flashlight", false)
+		ply:ScreenFade(SCREENFADE.IN, Color(18, 4, 3, 255), 1.6, 0.4)
+		ply:EmitSound("npc/zombie/zombie_voice_idle" .. math.random(1, 14) .. ".wav", 74, math.random(82, 96), 0.7)
+		if hg.MakeDrunk then hg.MakeDrunk(ply, 110) end
+		timer.Simple(2.2, function() Tell(ply, "I was dead. Why do I taste vodka?") end)
+	end
+	RUN.dead = { start = function()
+		local list = {}
+		for _, p in player.Iterator() do
+			if not p:Alive() and p:Team() ~= TEAM_SPECTATOR then list[#list + 1] = p end
+		end
+		if #list == 0 then return false end
+		-- one after the other
+		for i, p in ipairs(Shuffle(list)) do timer.Simple(0.6 + i * 0.3, function() Rise(p) end) end
+	end }
 	local DOORS = { prop_door_rotating = true, func_door = true, func_door_rotating = true }
 	RUN.doors = {
 		start = function(s)
@@ -373,12 +359,13 @@ if SERVER then
 			return
 		end
 		if now < nextRoll then return end
-		nextRoll = now + cvGap:GetFloat() * math.Rand(0.75, 1.3)
+		local decay = hg.FracDecay and hg.FracDecay() or 1
+		nextRoll = now + cvGap:GetFloat() * math.Rand(0.75, 1.3) * Lerp(decay, 0.9, 0.5)
 		local order = {}
 		for i, e in ipairs(EVENTS) do order[i] = e end
 		for _, e in ipairs(Shuffle(order)) do
 			-- never the same one twice running
-			if e.id ~= last and math.Rand(0, 100) < e.cv:GetFloat() and Start(e.id) then
+			if e.id ~= last and decay >= (e.from or 0) and math.Rand(0, 100) < e.cv:GetFloat() and Start(e.id) then
 				last = e.id
 				nextRoll = nextRoll + e.secs
 				break

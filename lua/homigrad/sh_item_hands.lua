@@ -89,11 +89,13 @@ M.TOSS = {
 }
 -- every hard throw lets go after this long
 M.WINDUP = 0.38
+M.WINDUP_BOTH = 0.43 -- something big, with both hands (the two "both" ones above)
 local SIDE = { weapon_brick = true, weapon_leadpipe = true, weapon_hg_mug = true }
 local SPEAR = { weapon_hg_spear = true, weapon_hg_spear_pro = true, weapon_hg_spear_knife = true }
 function M.PickThrow(ply, wep)
 	local class = wep:GetClass()
 	if SPEAR[class] then return 8 end
+	if wep.HoldToThrow then return math.random(4, 5) end
 	-- mostly its own way, now and then the other one
 	local own = SIDE[class] and 7 or 6
 	local kind = ply.fracThrowLast == own and math.random(3) == 1 and 13 - own or own

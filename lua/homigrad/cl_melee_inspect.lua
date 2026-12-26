@@ -64,7 +64,7 @@ for _, class in ipairs(KIND.cue) do SPEAR[class] = true end
 local BACKWARDS = { weapon_hg_fubar = true }
 
 function MI.Kind(wep)
-	local kind = kindOf[wep:GetClass()]
+	local kind = kindOf[wep:GetClass()] or wep.InspectKind
 	if kind then return kind end
 	-- anything added later: both hands on it, or by its length
 	if wep.setlh then return "head" end

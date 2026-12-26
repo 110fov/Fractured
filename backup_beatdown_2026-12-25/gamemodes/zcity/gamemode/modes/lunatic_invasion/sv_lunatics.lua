@@ -6,7 +6,7 @@ util.AddNetworkString("lun_end")   -- s->c: who won and how it went
 
 if resource and resource.AddSingleFile then resource.AddSingleFile("sound/indianwar/indian_war.mp3") end
 
-local SANE, LUNATIC = 1, 2
+local SANE, POOPJEET = 1, 2
 local KNIVES = { "weapon_kitchenknife", "weapon_pocketknife", "weapon_buck200knife", "weapon_sogknife", "weapon_hg_cleaver", "weapon_hg_machete" }
 local BOMBS = { "weapon_hg_pipebomb_tpik", "weapon_hg_molotov_tpik", "weapon_hg_rgd_tpik", "weapon_hg_f1_tpik", "weapon_hg_hl2nade_tpik", "weapon_hg_slam", "weapon_claymore", "weapon_traitor_ied_shitty" }
 local VESTS = { "vest1", "vest2", "vest3", "vest4", "vest5", "vest6", "vest7", "vest8" }

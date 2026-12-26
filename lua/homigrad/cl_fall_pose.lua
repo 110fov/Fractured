@@ -20,7 +20,7 @@ function hg.FallPose(ent, ply, wep)
 	local now = CurTime()
 	local vz = ply:GetVelocity().z
 	local falls = ply:Alive() and not ply:IsOnGround() and vz < -230 and ply:GetMoveType() == MOVETYPE_WALK
-		and ply:WaterLevel() < 1 and not ply:InVehicle()
+		and ply:WaterLevel() < 1 and not ply:InVehicle() and ply:GetNWInt("bd_power", 0) <= 0
 	local w = ply.hgFallW or 0
 	if not falls and w <= 0 then return end
 	-- once per frame, however often they are drawn
