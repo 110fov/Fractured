@@ -14,7 +14,7 @@
 
 local EVENTS = {
 	"HUDPaint", "HUDPaintBackground", "PreDrawHUD", "PostDrawHUD", "DrawOverlay",
-	"PostRenderVGUI", "RenderScreenspaceEffects", "HUDShouldDraw",
+	"PostRenderVGUI", "RenderScreenspaceEffects", -- (not HUDShouldDraw: 40 questions a frame, times every hook)
 	"PlayerBindPress", "CreateMove", "Think", "CalcView",
 }
 

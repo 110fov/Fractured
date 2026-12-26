@@ -12,11 +12,34 @@ local cvReuse = CreateClientConVar("hg_perf_pose_reuse", "1", true, false, "Work
 local cvShadow = CreateClientConVar("hg_perf_shadow_dist", "700", true, false, "Players further away than this get no detailed shadow (0 = nobody does)", 0, 4096)
 local cvMax = CreateClientConVar("hg_perf_max_corpses", "0", true, false, "Draw only this many corpses, the nearest ones (0 = all of them)", 0, 40)
 
+local cvFar = CreateClientConVar("hg_perf_far_pose", "800", true, false, "Players further away than this get a new pose every third frame and glide in between (0 = every frame for everybody)", 0, 8192)
+
 local FrameNumber = FrameNumber
+
+-- somebody far off: the pose of a frame or two ago, moved along with them
+local SLIDE = Matrix()
+local function Far(ent, ply)
+	local d = cvFar:GetFloat()
+	if d <= 0 or ent ~= ply or ply.hgPoseEnt ~= ent or not ply.hgPosePos or ply == LocalPlayer() or hg.OtherEye then return false end
+	local old = FrameNumber() - (ply.hgPoseFrame or 0)
+	if old < 1 or old > 2 or not cvReuse:GetBool() then return false end
+	local pos = ent:GetPos()
+	if pos:DistToSqr(hg.viewAt or EyePos()) < d * d then return false end
+	local move = pos - ply.hgPosePos
+	if move:LengthSqr() > 900 or math.abs(math.AngleDifference(ent:GetRenderAngles().y, ply.hgPoseYaw)) > 3 then return false end
+	SLIDE:SetTranslation(move)
+	local bones = ply.hgPoseBones
+	for i = 0, ply.hgPoseCount do
+		local m = bones[i]
+		if m then ent:SetBoneMatrix(i, SLIDE * m) end
+	end
+	return true
+end
 
 -- true: the pose of this frame is on the body again
 function P.Reuse(ent, ply)
-	if ply.hgPoseFrame ~= FrameNumber() or ply.hgPoseEnt ~= ent or not cvReuse:GetBool() then return false end
+	if ply.hgPoseFrame ~= FrameNumber() then return Far(ent, ply) end
+	if ply.hgPoseEnt ~= ent or not cvReuse:GetBool() then return false end
 	if ply.hgPoseShadow ~= nil and ply.hgPoseShadow ~= hg.InShadowPass and ply == LocalPlayer() then return false end
 	-- (in a mirror your own body moves the way the others see it)
 	if ply.hgPoseOther ~= hg.OtherEye and ply == LocalPlayer() then return false end
@@ -36,6 +59,7 @@ function P.Store(ent, ply)
 	for i = 0, n do bones[i] = ent:GetBoneMatrix(i) end
 	ply.hgPoseFrame, ply.hgPoseEnt, ply.hgPoseCount = FrameNumber(), ent, n
 	ply.hgPoseShadow, ply.hgPoseOther = hg.InShadowPass, hg.OtherEye
+	if ent == ply and ply:IsPlayer() then ply.hgPosePos, ply.hgPoseYaw = ent:GetPos(), ent:GetRenderAngles().y end
 end
 
 -- is this body worth its own detailed shadow?

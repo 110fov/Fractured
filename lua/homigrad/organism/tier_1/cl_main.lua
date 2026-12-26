@@ -852,7 +852,14 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	ply.pulse_breathe = ply.pulse_breathe or {}
 	ent.pulse_breathe = ply.pulse_breathe
 	
-	hg.LerpVariables(FrameTime() * 10, organism, new_organism)
+	-- (a hundred values: every frame for your own body and whoever you watch, ten times a
+			-- second for everybody else, whose numbers nobody reads)
+			local own = ply == lply or ply == lply:GetNWEntity("spect")
+			local step = own and FrameTime() or CurTime() - (ply.hgLerpAt or 0)
+			if own or step > 0.1 or step < 0 then
+				ply.hgLerpAt = CurTime()
+				hg.LerpVariables(math.Clamp(step * 10, 0, 1), organism, new_organism)
+			end
 	
 	local org = ent.organism or {}
 	local owner = ent
