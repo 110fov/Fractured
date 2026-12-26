@@ -71,6 +71,8 @@ local KIND_OTHER, KIND_BULLET, KIND_SLASH, KIND_BLUNT = 0, 1, 2, 3
 
 if CLIENT then
 	local JOLT_LEN = 1.3
+	-- a bullet snaps through, a blade is drawn away from, something heavy pushes slowly
+	local RATE = { [KIND_BULLET] = 1.12, [KIND_SLASH] = 0.95, [KIND_BLUNT] = 0.84 }
 
 	net.Receive(NET, function()
 		local ply = net.ReadEntity()
@@ -94,7 +96,7 @@ if CLIENT then
 		local list = ply.hgJolts or {}
 		ply.hgJolts = list
 		list[#list + 1] = { at = CurTime(), dir = dir, k = 0.35 + 0.85 * power, group = group,
-			side = math.random(2) == 1 and 1 or -1 }
+			side = math.random(2) == 1 and 1 or -1, kind = kind, rate = RATE[kind] or 1 }
 		if #list > 4 then table.remove(list, 1) end
 	end)
 
@@ -130,7 +132,7 @@ if CLIENT then
 		if ent ~= ply or not hg.bone_apply_matrix or not hg.PoseTools then ply.hgJolts = nil return end
 		for i = #list, 1, -1 do
 			local j = list[i]
-			local t = CurTime() - j.at
+			local t = (CurTime() - j.at) * (j.rate or 1)
 			if t > JOLT_LEN or t < -1 then
 				table.remove(list, i)
 			elseif t > 0 then
@@ -154,6 +156,18 @@ if CLIENT then
 	local function Lean(part, axis, deg)
 		if math.abs(deg) < 0.03 then return end
 		sum[part] = (sum[part] or NONE) + axis * deg
+	end
+
+	-- a hit that shifts the weight is caught with a short step of the foot on that side
+	-- (s 1 left, -1 right), which comes back when the body does
+	local function Step(j, t, s, way)
+		if j.k < 0.55 then return end
+		local out = Give(t - 0.07, 0.16, 0.24)
+		if t > 0.23 then out = t < 0.62 and 1 or 1 - math.ease.InOutSine(math.min((t - 0.62) / 0.26, 1)) end
+		local up = t < 0.23 and math.sin(math.Clamp((t - 0.07) / 0.16, 0, 1) * math.pi) or math.sin(math.Clamp((t - 0.62) / 0.26, 0, 1) * math.pi) * 0.7
+		if t <= 0.07 then return end
+		local key = s > 0 and "stepL" or "stepR"
+		sum[key] = (sum[key] or NONE) + way * (8 * out * j.k) + UP * (2.6 * up * j.k)
 	end
 
 	local function Gather(j, t, ent, ply)
@@ -184,11 +198,19 @@ if CLIENT then
 			local turn = -flat:Dot(fwd) * s
 			if math.abs(turn) < 0.35 then turn = 0.35 * (turn < 0 and -1 or 1) end
 			local a, late = Ring(t, 2, 0.4) * k, Ring(t - 0.07, 1.8, 0.45) * k
-			Lean("Spine2", UP, 19 * turn * a)
-			Lean("Spine1", UP, 11 * turn * late)
+			-- and the whole body goes to the side it was hit on: the hips first, over that leg
+			local go = Give(t, 0.15, 0.75) * k
+			Lean("Spine2", UP, 21 * turn * a)
+			Lean("Spine1", UP, 12 * turn * late)
+			Lean("Pelvis", UP, 7 * turn * late)
 			Lean("Spine2", bend, 5 * a)
-			Lean("Spine1", fwd, 3 * s * late) -- and drops
-			Lean("Head1", UP, -15 * turn * late)
+			Lean("Spine1", fwd, -7 * s * go) -- that shoulder drops
+			Lean("Spine2", fwd, -5 * s * go)
+			Lean("Head1", fwd, 8 * s * Give(t - 0.05, 0.18, 0.7) * k) -- the head stays up
+			Lean("Head1", UP, -12 * turn * late + 10 * s * Give(t - 0.16, 0.2, 0.7) * k) -- then looks at the arm
+			sum.move = (sum.move or NONE) - right * (3.4 * s * go) + flat * (1.6 * late)
+			sum.drop = (sum.drop or 0) + 1.5 * go * k
+			Step(j, t, s, flat * 0.8 - right * (0.6 * s))
 		elseif g == HITGROUP_STOMACH then
 			-- folds over it, whichever way it came; the hips go with the blow
 			local fold = Give(t, 0.13, 0.85) * k
@@ -199,6 +221,7 @@ if CLIENT then
 			Lean("Spine1", bend, 3 * a)
 			sum.move = (sum.move or NONE) + flat * (3 * a)
 			sum.drop = (sum.drop or 0) + 2.8 * fold * k
+			Step(j, t, j.side, flat)
 		elseif g == HITGROUP_LEFTLEG or g == HITGROUP_RIGHTLEG then
 			-- that knee gives and the body goes down over it
 			local s = g == HITGROUP_LEFTLEG and 1 or -1
@@ -220,6 +243,7 @@ if CLIENT then
 			Lean("Head1", bend, -6 * a + 7 * late)
 			sum.move = (sum.move or NONE) + flat * (2.4 * late)
 			sum.drop = (sum.drop or 0) + 1.6 * Give(t - 0.06, 0.15, 0.55) * k * k
+			Step(j, t, j.side, flat)
 		end
 	end
 
@@ -254,7 +278,8 @@ if CLIENT then
 		local pelvis = ent:LookupBone(B .. "Pelvis")
 		local mp = pelvis and ent:GetBoneMatrix(pelvis)
 		local drop, move = math.min(sum.drop or 0, 8), sum.move or NONE
-		if mp and ply:IsOnGround() and (drop > 0.1 or move:LengthSqr() > 0.05) then
+		if ply:GetVelocity():Length2DSqr() > 1600 then sum.stepL, sum.stepR = nil, nil end -- (walking: the legs are busy)
+		if mp and ply:IsOnGround() and (drop > 0.1 or move:LengthSqr() > 0.05 or sum.stepL or sum.stepR) then
 			local got = true
 			for i = 1, 2 do
 				local b = ent:LookupBone(B .. (i == 1 and "R" or "L") .. "_Foot")
@@ -264,13 +289,17 @@ if CLIENT then
 			end
 			if got then
 				local len = move:Length()
-				if len > 5 then move = move * (5 / len) end
+				if len > 6 then move = move * (6 / len) end
+				local both = ((sum.stepL or NONE) + (sum.stepR or NONE)) * 0.4
+				move = move + Vector(both.x, both.y, 0)
 				mp:SetTranslation(mp:GetTranslation() + move - UP * drop)
 				hg.bone_apply_matrix(ent, pelvis, mp)
 				Bend(ent, "Pelvis", 14)
 				local flat = Angle(0, ply:EyeAngles().y, 0)
 				local fwd, right = flat:Forward(), flat:Right()
 				for i = 1, 2 do
+					local step = i == 1 and sum.stepR or i == 2 and sum.stepL
+					if step then feet[i].pos = feet[i].pos + step end
 					hg.ReachLeg(ent, i == 1 and "R" or "L", feet[i].pos, fwd + right * (i == 1 and 0.25 or -0.25))
 					local m = ent:GetBoneMatrix(feet[i].b)
 					if m then
@@ -285,7 +314,7 @@ if CLIENT then
 
 	-- the arms, after they have been put on what they hold: one that holds nothing is
 	-- flung with the blow and swings out, the other lags behind the body
-	local function Fling(j, t, ent, ply, side, mul)
+	local function Fling(j, t, ent, ply, side, mul, tuck)
 		local mine = LIMB[j.group] == side and (j.group == HITGROUP_LEFTARM or j.group == HITGROUP_RIGHTARM)
 		local up = mine and 26 * Ring(t, 2, 0.34) or -7 * Ring(t - 0.05, 1.6, 0.4)
 		local low = mine and 20 * Ring(t - 0.05, 2.3, 0.32) or -6 * Ring(t - 0.09, 1.9, 0.38)
@@ -301,6 +330,31 @@ if CLIENT then
 				hg.bone_apply_matrix(ent, b, m)
 			end
 		end
+		-- the arm that was hit is drawn in against the body for a moment
+		if mine and tuck then
+			local n = Give(t - 0.2, 0.22, 0.75) * math.min(j.k * 1.1, 1) * tuck
+			if n > 0.01 then
+				local yaw = Angle(0, ply:EyeAngles().y, 0)
+				local s = side == "L" and 1 or -1
+				local fore = ent:LookupBone(B .. side .. "_Forearm")
+				local up2 = ent:LookupBone(B .. side .. "_UpperArm")
+				for i, b in ipairs({ up2, fore }) do
+					local m = b and ent:GetBoneMatrix(b)
+					if m then
+						local ang = m:GetAngles()
+						ang:RotateAroundAxis(yaw:Right(), (i == 1 and -10 or 62) * n)
+						if i == 2 then ang:RotateAroundAxis(UP, -38 * s * n) end
+						m:SetAngles(ang)
+						hg.bone_apply_matrix(ent, b, m)
+					end
+				end
+			end
+		end
+	end
+
+	local function Off(j, t, ent, ply, side, mul)
+		if j.group ~= HITGROUP_LEFTARM or j.k < 0.5 then return end
+		Fling(j, math.min(t, 0.9), ent, ply, side, mul * math.Clamp((0.8 - t) / 0.35, 0, 1))
 	end
 
 	function hg.HurtArms(ent, ply, wep)
@@ -309,8 +363,14 @@ if CLIENT then
 		local own = ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes()
 		-- raised fists give less than arms that hang
 		local mul = own and 0.45 or bare and IsValid(wep) and wep.GetFists and wep:GetFists() and 0.65 or 1
-		if bare then Each(ent, ply, Fling, "R", mul) end
-		if bare or wep.ismelee and not wep.lhandik then Each(ent, ply, Fling, "L", mul) end
+		local tuck = bare and not own and not (IsValid(wep) and wep.GetFists and wep:GetFists()) and 1 or nil
+		if bare then Each(ent, ply, Fling, "R", mul, tuck) end
+		if bare or wep.ismelee and not wep.lhandik then
+			Each(ent, ply, Fling, "L", mul, tuck)
+		else
+			-- both hands are on it: a hard hit on the left arm throws that hand off for a moment
+			Each(ent, ply, Off, "L", own and 0.6 or 1)
+		end
 	end
 
 	-- through your own eyes: a knock on the head tilts what you see and rocks it out
@@ -320,7 +380,7 @@ if CLIENT then
 		if hg.ThroughOwnEyes and not hg.ThroughOwnEyes() then return end
 		local yaw = Angle(0, view.angles.y, 0)
 		local fwd, right = yaw:Forward(), yaw:Right()
-		local p, r = 0, 0
+		local p, r, y, dip, aside = 0, 0, 0, 0, 0
 		for i = #list, 1, -1 do
 			local j = list[i]
 			local t = CurTime() - j.at
@@ -332,11 +392,39 @@ if CLIENT then
 				local a = Ring(t, head and 2.1 or 1.9, head and 0.28 or 0.45) * j.k * (head and 3.4 or 1.1)
 				p = p - j.dir:Dot(fwd) * -a * 0.7
 				r = r + (j.dir:Dot(right) + j.side * 0.25) * a
+				-- the body goes to the side it was hit on and turns there, the eyes with it
+				local g = j.group
+				if g == HITGROUP_LEFTARM or g == HITGROUP_RIGHTARM then
+					local s = g == HITGROUP_LEFTARM and 1 or -1
+					local tt = t * (j.rate or 1)
+					local go = Give(tt, 0.13, 0.7) * j.k
+					y = y + 4.4 * s * Ring(tt, 1.7, 0.5) * j.k
+					r = r - 3.2 * s * go
+					aside = aside - 2.4 * s * go
+					dip = dip + 0.9 * go
+				elseif g == HITGROUP_LEFTLEG or g == HITGROUP_RIGHTLEG then
+					local s = g == HITGROUP_LEFTLEG and 1 or -1
+					local go = Give(t, 0.12, 0.6) * j.k
+					dip = dip + 3.4 * go
+					r = r - 2.6 * s * go
+					aside = aside - 1.4 * s * go
+				elseif g == HITGROUP_STOMACH then
+					local go = Give(t, 0.13, 0.75) * j.k
+					dip = dip + 2.6 * go
+					p = p + 4 * go
+				elseif not head then
+					y = y - 2.2 * j.dir:Dot(right) * Ring(t, 1.8, 0.45) * j.k
+					dip = dip + 0.8 * Give(t - 0.05, 0.14, 0.5) * j.k
+				end
 			end
 		end
 		if #list == 0 then ply.hgJolts = nil end
 		view.angles.p = view.angles.p + math.Clamp(p, -5, 5)
-		view.angles.r = view.angles.r + math.Clamp(r, -6, 6)
+		view.angles.r = view.angles.r + math.Clamp(r, -7, 7)
+		view.angles.y = view.angles.y + math.Clamp(y, -7, 7)
+		if view.origin and ply:IsOnGround() then
+			view.origin = view.origin + right * math.Clamp(aside, -4, 4) - UP * math.Clamp(dip, 0, 5)
+		end
 	end)
 
 	hg = hg or {}
@@ -435,6 +523,8 @@ hook.Add("HomigradDamage", "HG_HurtFlinch", function(victim, dmgInfo, hitgroup, 
 	local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
 	dmg = tonumber(dmg) or 0
 	if dmg < 0.5 or dmgInfo:GetDamageType() == 0 then return end
+	-- by calibre (sv_penetration.lua)
+	if hg.BulletBlow and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) then dmg = dmg * hg.BulletBlow(victim) end
 
 	local dir = dmgInfo:GetDamageForce()
 	if dir:LengthSqr() < 1 then

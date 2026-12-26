@@ -89,15 +89,31 @@ local function SourceOwner(ent)
 end
 
 hook.Add("EntityEmitSound", "zc_muffle", function(data)
-	if rerouting or filtered or not hg_muffle:GetBool() then return end
+	if rerouting or filtered then return end
+	-- somebody full of TZP squeaks (homigrad/sh_tzp.lua)
+	local squeak
+	local T = hg.TZP
+	if T and T.on and next(T.on) ~= nil then
+		local who = SourceOwner(data.Entity)
+		local k = IsValid(who) and T.on[who] and T.VoicePitch(who)
+		local what = k and hg.SoundKind(data.SoundName, data.Channel, data.Entity)
+		if what == "voice" or what == "breath" or what == "talk" then
+			data.Pitch = math.Clamp((data.Pitch or 100) * k, 1, 255)
+			squeak = true
+		end
+	end
+	-- who has this kind of sound turned down (sh_frac_audio.lua)
+	local gains = hg.SoundGains
+	local kind = gains and next(gains) and (hg.SoundKind(data.SoundName, data.Channel, data.Entity) or "all")
+	local walls = hg_muffle:GetBool() and (data.SoundLevel or 75) > 0
+	if not kind and not walls then return squeak end
 	if not data.SoundName or data.SoundName == "" then return end
-	if (data.SoundLevel or 75) <= 0 then return end -- 2D / UI sounds
 	if bit.band(data.Flags or 0, skipFlags) ~= 0 then return end
 	if string.sub(data.SoundName, 1, 1) == "!" then return end -- sentences
 
 	local ent = data.Entity
 	-- entity origins sit on the floor, use the middle of the thing making the noise
-	local pos = (IsValid(ent) and ent:WorldSpaceCenter()) or data.Pos
+	local pos = (IsValid(ent) and ent:WorldSpaceCenter()) or data.Pos or not walls and vector_origin
 	if not pos then return end
 
 	local owner = SourceOwner(ent)
@@ -108,8 +124,8 @@ hook.Add("EntityEmitSound", "zc_muffle", function(data)
 	local maxdist = math.Clamp((data.SoundLevel or 75) * 40, 600, 6000)
 	maxdist = maxdist * maxdist
 
-	local clear, muffled, thick = RecipientFilter(), RecipientFilter(), RecipientFilter()
-	local anyMuffled = false
+	-- everyone who hears it the same way gets it in one go
+	local groups, odd = {}, false
 	local filter = {}
 	if IsValid(ent) then filter[#filter + 1] = ent end
 	if IsValid(owner) then
@@ -118,48 +134,43 @@ hook.Add("EntityEmitSound", "zc_muffle", function(data)
 	end
 
 	for _, ply in player.Iterator() do
-		if ply == owner then
-			clear:AddPlayer(ply)
-			continue
+		local occ, gain = 0, 1
+		if walls and ply ~= owner and ply ~= predicted then
+			local ear = EarPos(ply)
+			if ear:DistToSqr(pos) <= maxdist then occ = hg.SoundOcclusion(ear, pos, filter) end
 		end
-		if ply == predicted then
-			clear:AddPlayer(ply)
-			continue
+		if kind and ply ~= predicted then
+			local g = gains[ply]
+			gain = g and (g[kind] or g.all) or 1
 		end
-
-		local ear = EarPos(ply)
-		if ear:DistToSqr(pos) > maxdist then
-			clear:AddPlayer(ply)
-			continue
-		end
-
-		local occ = hg.SoundOcclusion(ear, pos, filter)
-		if occ == 0 then
-			clear:AddPlayer(ply)
-		elseif occ == 1 then
-			muffled:AddPlayer(ply)
-			anyMuffled = true
-		else
-			thick:AddPlayer(ply)
-			anyMuffled = true
+		if occ > 0 or gain < 1 then odd = true end
+		if gain > 0 then
+			local key = occ * 1000 + gain * 100
+			local gr = groups[key]
+			if not gr then
+				gr = {occ = occ, gain = gain, to = RecipientFilter()}
+				groups[key] = gr
+			end
+			gr.to:AddPlayer(ply)
 		end
 	end
 
-	if not anyMuffled then return end
+	if not odd then return squeak end
 
 	local entIndex = IsValid(ent) and ent:EntIndex() or 0
 	local name, chan, vol, lvl, flags, pitch = data.SoundName, data.Channel or CHAN_AUTO, data.Volume or 1, data.SoundLevel or 75, data.Flags or 0, data.Pitch or 100
 	local dsp = hg_muffle_dsp:GetInt()
 
 	rerouting = true
-	if clear:GetCount() > 0 then
-		RawEmit(name, pos, entIndex, chan, vol, lvl, flags, pitch, data.DSP or 0, clear)
-	end
-	if muffled:GetCount() > 0 then
-		RawEmit(name, pos, entIndex, chan, vol * 0.55, lvl, flags, math.max(pitch - 6, 1), dsp, muffled)
-	end
-	if thick:GetCount() > 0 then
-		RawEmit(name, pos, entIndex, chan, vol * 0.3, math.max(lvl - 6, 40), flags, math.max(pitch - 10, 1), dsp, thick)
+	for _, gr in pairs(groups) do
+		local v = vol * gr.gain
+		if gr.occ == 0 then
+			RawEmit(name, pos, entIndex, chan, v, lvl, flags, pitch, data.DSP or 0, gr.to)
+		elseif gr.occ == 1 then
+			RawEmit(name, pos, entIndex, chan, v * 0.55, lvl, flags, math.max(pitch - 6, 1), dsp, gr.to)
+		else
+			RawEmit(name, pos, entIndex, chan, v * 0.3, math.max(lvl - 6, 40), flags, math.max(pitch - 10, 1), dsp, gr.to)
+		end
 	end
 	rerouting = false
 

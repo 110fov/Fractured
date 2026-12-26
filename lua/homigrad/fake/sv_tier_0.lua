@@ -139,6 +139,7 @@ function hg.Ragdoll_Create(ply)
 	for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
 		if ply:GetNWBool("HG_Amputated_" .. limb, false) then
 			ragdoll:SetNWBool("HG_Amputated_" .. limb, true)
+			ragdoll:SetNWInt("HG_Stump_" .. limb, ply:GetNWInt("HG_Stump_" .. limb, 0))
 		end
 	end
 	if ply:GetNWBool("HG_HeadAmputated", false) then
@@ -291,7 +292,7 @@ function hg.Ragdoll_Create(ply)
 		local bonename = ragdoll:GetBoneName(bone)
 		local hitgroup = hg.bonetohitgroup[bonename]--( ent:IsPlayer() and tr.HitGroup or hg.bonetohitgroup[bonename])
 		
-		if hg.amputeetable[bonename] and ply.organism[hg.amputeetable[bonename].."amputated"] then
+		if hg.BoneLost(ply.organism, bonename) then
 			--phys:SetContents(CONTENTS_EMPTY)
 			Gib_RemoveBone(ragdoll, bone, physNum, true)
 			--phys:SetCollisionGroup(COLLISION_GROUP_WORLD)
@@ -507,6 +508,7 @@ hook.Add("PlayerSpawn", "HG_ClearAmputationNW", function(ply)
 	-- fresh organism, so clear the visual flags as well.
 	if OverrideSpawn then return end
 	for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
+		ply:SetNWInt("HG_Stump_" .. limb, 0)
 		ply:SetNWBool("HG_Amputated_" .. limb, false)
 	end
 	ply:SetNWBool("HG_HeadAmputated", false)
@@ -1321,6 +1323,7 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 	
 	if not noDuck then
 		ply:ConCommand("+duck")
+		ply.hgUpDuckUntil = CurTime() + 0.6 -- bots have no console to press it with
 		timer.Simple(0.5,function()
 			if IsValid(ply) then
 				ply:ConCommand("-duck")
@@ -1473,6 +1476,23 @@ function hg.FakeUp(ply, forced, instant, noDuck)
 
 	return true
 end
+
+hook.Add("StartCommand", "HG_BotGetupDuck", function(ply, cmd)
+	local till = ply.hgUpDuckUntil
+	if not till or not ply:IsBot() then return end
+	if till < CurTime() then
+		-- up again, unless something is right above them
+		local pos, _, tall = ply:GetPos(), ply:GetHull()
+		if util.TraceHull({start = pos, endpos = pos, mins = Vector(-10, -10, 1), maxs = Vector(10, 10, tall.z),
+			mask = MASK_PLAYERSOLID, filter = {ply, ply.FakeRagdollOld}}).Hit then ply.hgUpDuckUntil = CurTime() + 0.5 return end
+		ply.hgUpDuckUntil = nil
+		ply:RemoveFlags(FL_DUCKING + FL_ANIMDUCKING)
+		return
+	end
+	cmd:AddKey(IN_DUCK)
+	-- the key alone does not bring a bot down
+	if not ply:IsFlagSet(FL_DUCKING) then ply:AddFlags(FL_DUCKING + FL_ANIMDUCKING) end
+end)
 
 function hg.GetCurrentCharacter(ply)
 	if not IsValid(ply) then return false end

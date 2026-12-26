@@ -23,6 +23,9 @@ local function Near(dt, rate) return 1 - math.exp(-dt * rate) end
 -- kerb is not either
 function S.Ahead(x, y, z, dir)
 	local Floor = hg.BodyDrive.Floor
+	-- still level where the last step would be: no stairs, and the rest is not looked at
+	local far, slant = Floor(x + dir.x * 54, y + dir.y * 54, z, 8, 5)
+	if far and far > z - 5 and slant.z > 0.92 then return end
 	local last, steps, first = nil, 0, nil
 	for i = 0, 6 do
 		local d = i * 9

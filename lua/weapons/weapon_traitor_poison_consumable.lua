@@ -208,7 +208,7 @@ if(SERVER)then
 		
 		local poison = org.Poison_KCN
 		local poison_start_time = poison.StartTime
-		local poison_potency = poison.Potency
+		local poison_potency = poison.Potency or 1
 		
 		if((poison_start_time + (20 / poison_potency)) < CurTime() and (!poison.NextNotification1 or poison.NextNotification1 <= CurTime()))then
 			poison.NextNotification1 = CurTime() + math.max(5 / poison_potency, 1)

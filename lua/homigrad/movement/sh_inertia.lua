@@ -84,7 +84,8 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			cmd:RemoveKey(IN_JUMP)
 			mv:RemoveKey(IN_JUMP)
 
-			cmd:AddKey(IN_DUCK)
+			-- (a bot keeps its command from one tick to the next: it would stay crouched for good)
+			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 
 			if ply.MovementInertia then
@@ -180,7 +181,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		end
 
 		if ply:GetNetVar("vomiting", 0) > CurTime() then
-			cmd:AddKey(IN_DUCK)
+			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 			if ply == lply then ViewPunch(vomitVPAng) end
 		end

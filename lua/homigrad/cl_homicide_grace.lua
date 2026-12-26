@@ -134,12 +134,12 @@ if CLIENT then
     GraceFonts()
     hook.Add("OnScreenSizeChanged", "FracGrace_Fonts", GraceFonts)
 
-    local INTRO_END = 8.5 -- cl_round_intro.lua: the intro covers the screen until then
+    local INTRO_END = 10 -- cl_round_intro.lua: the intro covers the screen until then
 
     hook.Add("HUDPaint", "FracGraceCountdown", function()
         local left = graceUntil - CurTime()
         if left <= 0 then return end
-        if zb and zb.CROUND == "indian_war" then return end -- has its own intro
+        if zb and (zb.CROUND == "indian_war" or zb.CROUND == "lunatics" or zb.CROUND == "vip" or zb.CROUND == "beatdown") then return end -- has its own intro
         local start = zb and zb.ROUND_START
         if not start or CurTime() < start + INTRO_END then return end
         local ply = LocalPlayer()

@@ -56,7 +56,7 @@ local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 		mdl.matseted1 = false
 	end
 
-	local gp = hg_gopro:GetBool()
+	local gp = hg.LensOn and hg.LensOn()
 	local view = render.GetViewSetup()
 	-- (the GoPro camera sits outside the helmet and keeps the full view)
 	local overlayFov = math.max((gp and view.fov or hg.HelmetOverlayFov(view)) + fFov, 5)

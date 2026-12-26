@@ -2,8 +2,10 @@
 --
 -- Atlas Chat / other custom chatboxes intercept the client-side OnPlayerChat
 -- path used by cl_chat.lua. Handling the roleplay commands on PlayerSay lets
--- them still reach the server, and chat.AddText is understood by both the
--- stock chatbox and custom chatboxes.
+-- them still reach the server. The line goes to everybody who may read this player's
+-- chat (autorun/client/cl_chat_bridge.lua puts it in the box with chat.AddText, which
+-- both the stock chatbox and custom chatboxes understand).
+util.AddNetworkString("hg_rp_line")
 
 local RP_COMMANDS = {
 	["/me"] = function(ply, msg)
@@ -58,6 +60,13 @@ hook.Add("PlayerSay", "HG_RPChatBridge", function(ply, text)
 	if not fn then return end
 
 	local clr, message = fn(ply, rest or "")
-	chat.AddText(clr, message)
+	local to = {}
+	for _, p in player.Iterator() do
+		if p == ply or hook.Run("PlayerCanSeePlayersChat", text, false, p, ply) ~= false then to[#to + 1] = p end
+	end
+	net.Start("hg_rp_line")
+	net.WriteColor(clr, false)
+	net.WriteString(message)
+	net.Send(to)
 	return ""
 end)

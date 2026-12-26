@@ -92,6 +92,8 @@ local function StopAll(ply)
 	ply.hgVoiceBusy = nil
 end
 
+function hg.StopVoice(ply) StopAll(ply) end
+
 hook.Add("EntityEmitSound", "HG_VoiceCutoff", function(data)
 	local ply = OwnerOf(data.Entity)
 	if not ply then return end

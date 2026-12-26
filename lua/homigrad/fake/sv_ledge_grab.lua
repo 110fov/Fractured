@@ -1,7 +1,10 @@
 -- Falling past a ledge: the arms go for it by themselves. The faster the fall, the less
 -- often the hands hold; mostly they are torn off again and it only turns the body.
--- Someone who hangs there pulls themselves up (jump or forward, or by themselves when
--- they do nothing), lets go (duck), or slips when the strength runs out.
+-- Only when it is a long way down from there (hg_ledge_drop).
+-- Someone who hangs there is steered by the player: hold forward or jump and they pull
+-- themselves up for as long as it is held (let go of it and they sink back), left and
+-- right moves along the edge hand over hand, duck lets go. They slip when the strength
+-- runs out, and only pull themselves up if nothing is pressed for a long time.
 --
 -- hg_ledge_grab 0/1         on or off
 -- hg_ledge_chance 0-2       how often it works, 1 = normal
@@ -14,6 +17,8 @@ local run = LG.run -- [rag] = state
 
 local cvOn = CreateConVar("hg_ledge_grab", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "Falling people grab at ledges", 0, 1)
 local cvChance = CreateConVar("hg_ledge_chance", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "How often a falling hand holds on to a ledge (1 = normal)", 0, 2)
+
+local cvDrop = CreateConVar("hg_ledge_drop", "230", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "How far down it has to go below someone before they grab at a ledge (a person is 72 tall)", 80, 2000)
 
 local IsValid, CurTime = IsValid, CurTime
 local sin, cos, min, max, abs, clamp, rand, random = math.sin, math.cos, math.min, math.max, math.abs, math.Clamp, math.Rand, math.random
@@ -50,6 +55,15 @@ local function LedgeAt(c, dir, speed)
 			end
 		end
 	end
+end
+
+-- how deep it is under them, and under the place where they would hang
+local function Deep(c, L)
+	local d = cvDrop:GetFloat() + 40 -- c is the chest
+	if Line(c, c - WUP * d).Hit then return false end
+	local at = L.lip + L.n * 16
+	at.z = math.min(c.z, L.lip.z)
+	return not Line(at, at - WUP * (d + 20)).Hit
 end
 
 local function Find(c, vel, state)
@@ -89,7 +103,7 @@ local function Fit(ply)
 end
 
 local function Busy(ply, rag)
-	return IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or rag.hgChoke or rag.hgTumble or rag:IsPlayerHolding() or rag:WaterLevel() > 0
+	return IsValid(rag.AnimModule) or IsValid(ply.GetupAnim) or rag.hgChoke or rag.hgHelped or rag.hgTumble or rag:IsPlayerHolding() or rag:WaterLevel() > 0
 		or IsValid(rag.ConsLH) or IsValid(rag.ConsRH) or hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 4) or hg.IsStumbling and hg.IsStumbling(ply)
 end
 
@@ -130,7 +144,7 @@ local function Try(rag, G, speed)
 		G.climbAt = CurTime() + rand(1.2, 2.6)
 		org.painadd = (org.painadd or 0) + speed / 90
 		Sound(rag, "grab")
-		if ply.Notify and not ply:IsBot() then ply:Notify("I'm hanging by my hands. I have to pull myself up.", 20, "ledge_hang", 0, nil, Color(200, 90, 60)) end
+		if ply.Notify and not ply:IsBot() then ply:Notify("I'm hanging by my hands. Hold FORWARD to pull myself up, LEFT and RIGHT to move along, DUCK to let go.", 20, "ledge_hang", 0, nil, Color(200, 90, 60)) end
 		return
 	end
 	-- torn off: the arms are thrown up, the body swings round a little and goes on
@@ -157,7 +171,7 @@ local CLIMB = { gain = 9, top = 230, spin = 520, push = 7000 }
 local function HandSpot(G, side)
 	local _, front = nil, -G.n
 	local s = G.along:Dot(front:Cross(WUP)) > 0 and 1 or -1 -- along, seen from the front: to the right
-	return G.lip + G.along * (s * (side == "R" and 7 or -7)) + WUP * 0.8 + G.n * 0.6
+	return G.lip + G.along * (s * (side == "R" and 7 or -7) + (G.off and G.off[side] or 0)) + WUP * 0.8 + G.n * 0.6
 end
 
 local function ArmsTo(G, ang, k, w, now)
@@ -183,19 +197,56 @@ local function Fasten(rag, G, dt)
 	for side in pairs(G.hold) do
 		local hand = G.body.parts["ha" .. side]
 		if hand and not IsValid(G.weld[side]) then
+			local at = G.moved and G.moved[side] or G.at
 			local off = HandSpot(G, side) + G.n * 3 + WUP * 0.8 - hand.phys:GetPos()
 			local d = off:Length()
-			if d < 6 or CurTime() - G.at > 0.3 and d < 13 then
+			local late = at ~= G.at
+			if d < 6 or CurTime() - at > (late and 0.12 or 0.3) and d < 13 then
 				local ent = IsValid(G.ent) and G.ent or game.GetWorld()
 				G.weld[side] = constraint.Weld(rag, ent, hand.id, IsValid(G.ent) and G.bone or 0, 0, false, false)
 				if not IsValid(G.weld[side]) then Drop(G, side) end
-			elseif CurTime() - G.at > 0.5 then
+			elseif CurTime() - at > (late and 1.2 or 0.5) then
 				Drop(G, side)
 			else
 				hand.phys:SetVelocity(off * min(26, 0.8 / dt))
 			end
 		end
 	end
+end
+
+-- one hand lets go, moves along, holds on; then the other one
+local function Along(rag, G, now, way)
+	if not (G.hold.R and G.hold.L and IsValid(G.weld.R) and IsValid(G.weld.L)) or now < (G.nextAlong or 0) then return end
+	G.off = G.off or { R = 0, L = 0 }
+	local s = G.along:Dot((-G.n):Cross(WUP)) > 0 and 1 or -1
+	local lead, rear = way > 0 and "R" or "L", way > 0 and "L" or "R"
+	local side = G.off[lead] ~= 0 and rear or lead
+	if side == lead then
+		-- is there still an edge over there
+		local at = G.lip + G.along * (s * way * 20)
+		local top = Line(at - G.n * 5 + WUP * 12, at - G.n * 5 - WUP * 8)
+		local free = Line(at + G.n * 9 + WUP * 2, at + G.n * 9 - WUP * 30)
+		if not top.Hit or top.StartSolid or top.HitNormal.z < 0.75 or abs(top.HitPos.z - G.lip.z) > 7 or free.Hit then
+			G.nextAlong = now + 0.5
+			return
+		end
+		G.newZ = top.HitPos.z
+	end
+	local weld = G.weld[side]
+	G.weld[side] = nil
+	if IsValid(weld) then weld:Remove() end
+	G.moved = G.moved or {}
+	G.moved[side], G.off[side] = now, s * way * 11
+	if side == rear then
+		-- both there: that is where they hang now
+		G.lip = G.lip + G.along * (s * way * 11)
+		G.lip.z = G.newZ or G.lip.z
+		G.off.R, G.off.L = 0, 0
+		local org = G.ply.organism
+		if org.stamina then org.stamina.subadd = (org.stamina.subadd or 0) + 2 end
+	end
+	G.nextAlong = now + 0.32
+	rag:EmitSound("player/clothes_generic_foley_0" .. random(1, 5) .. ".wav", 60)
 end
 
 local function Step(rag, G, now, dt)
@@ -251,6 +302,17 @@ local function Step(rag, G, now, dt)
 			Sound(rag, "grab")
 		end
 		if left <= 0 then return "slipped" end
+		-- the hand that hangs down goes for the edge again
+		if left > 1.6 and t > 0.8 and now >= (G.regrab or 0) then
+			for side in pairs(G.can) do
+				if not G.hold[side] then
+					G.regrab = now + 1.6
+					G.moved, G.off = G.moved or {}, { R = 0, L = 0 }
+					G.hold[side], G.moved[side] = true, now
+					break
+				end
+			end
+		end
 		-- legs look for something to stand on, less and less
 		local pup, pf, pl = BD.PelvisFrame(body)
 		local on = 0.2 * Smooth(t / 0.5) * clamp(left / 4, 0.25, 1)
@@ -269,13 +331,22 @@ local function Step(rag, G, now, dt)
 		BD.Follow(body, nil, ang, k, dt, REACH)
 
 		local both = G.hold.R and G.hold.L
-		local wants = ply:KeyDown(IN_JUMP) or ply:KeyDown(IN_FORWARD) or now >= G.climbAt
+		-- their own keys; whoever does nothing at all pulls up by themselves in the end
+		local mine = not ply:IsBot()
+		local up = ply:KeyDown(IN_JUMP) or ply:KeyDown(IN_FORWARD)
+		local way = mine and (ply:KeyDown(IN_MOVERIGHT) and 1 or 0) - (ply:KeyDown(IN_MOVELEFT) and 1 or 0) or 0
+		if way ~= 0 and not up then
+			G.climbAt = now + 4
+			if t > 0.7 then Along(rag, G, now, way) end
+		end
+		local wants = up or now >= G.climbAt
 		if wants and t > 0.7 and now >= (G.nextClimb or 0) then
 			G.nextClimb = now + 0.6
 			local room = not Line(G.lip - G.n * 14 + WUP * 3, G.lip - G.n * 14 + WUP * 34).Hit
-			local power = clamp((org.stamina and org.stamina[1] or 100) / 70, 0, 1) * (both and 1 or 0.35) * (1 - 0.5 * clamp((org.pain or 0) / 80, 0, 1))
+			local power = (up and mine and 1.6 or 1) * clamp((org.stamina and org.stamina[1] or 100) / 70, 0, 1) * (both and 1 or 0.35) * (1 - 0.5 * clamp((org.pain or 0) / 80, 0, 1))
 			if room and random() < power then
-				G.stage, G.climbFrom, G.at = "climb", P.pelvis.phys:GetPos(), now
+				G.stage, G.climbFrom, G.at, G.u, G.over = "climb", P.pelvis.phys:GetPos(), now, 0, nil
+				G.steer = up and mine
 				if org.stamina then org.stamina.subadd = (org.stamina.subadd or 0) + 14 end
 				ply:EmitSound("player/clothes_generic_foley_0" .. random(1, 5) .. ".wav", 65)
 			elseif not room then G.nextClimb = now + 3 end
@@ -285,7 +356,20 @@ local function Step(rag, G, now, dt)
 
 	-- up on the arms, chest over the edge, a knee after it
 	local len = 1.7
-	local u = clamp(t / len, 0, 1)
+	-- as far as they pull: let go of the key and they sink back. Once the chest is over the
+	-- edge the rest goes by itself
+	local pulling = not G.steer or ply:KeyDown(IN_JUMP) or ply:KeyDown(IN_FORWARD) or G.u > 0.62
+	local might = clamp((org.stamina and org.stamina[1] or 100) / 60, 0.55, 1) * (1 - 0.35 * clamp((org.pain or 0) / 80, 0, 1))
+	G.u = clamp(G.u + dt / len * (pulling and might or -1.3), 0, 1)
+	if G.u <= 0 and not pulling then
+		G.stage, G.at, G.nextClimb = "hang", now - 0.5, now + 0.25
+		G.climbAt = now + 5
+		return
+	end
+	if not ply:IsBot() and ply:KeyDown(IN_DUCK) and G.u < 0.5 then return "let go by choice" end
+	local u = G.u
+	if u >= 1 then G.over = G.over or now end
+	local since = G.over and now - G.over or 0
 	if u < 0.72 then Fasten(rag, G, dt) end
 	local rise, over = Smooth(u / 0.62), Smooth((u - 0.45) / 0.55)
 	local goal = Vector(G.lip.x, G.lip.y, 0) + G.n * Lerp(over, 9.5, -36) + WUP * (Lerp(rise, G.climbFrom.z, G.lip.z + 4) + 4.5 * sin(over * math.pi))
@@ -320,11 +404,11 @@ local function Step(rag, G, now, dt)
 	local z = P.pelvis.phys:GetPos().z
 	if u >= 1 then
 		if z < G.lip.z - 6 then
-			if t < len + 0.5 then return end
+			if since < 0.5 then return end
 			return "slipped off"
 		end
 		-- on it, but the legs would pull them down again
-		if (P.pelvis.phys:GetPos() - G.lip):Dot(G.n) > -13 and t < len + 0.9 then return end
+		if (P.pelvis.phys:GetPos() - G.lip):Dot(G.n) > -13 and since < 0.9 then return end
 		ply.hgLedgeNext = now + 2.5
 		return "up"
 	end
@@ -363,14 +447,15 @@ hook.Add("Think", "hg_ledge_grab", function()
 							local spine = rag:LookupBone("ValveBiped.Bip01_Spine2")
 							local c = spine and rag:GetBonePosition(spine) or rag:GetPos()
 							local L = Find(c, vel, ply)
-							if L then Begin(ply, rag, L) end
+							if L and Deep(c, L) then Begin(ply, rag, L) end
 						end
 					elseif ply:GetMoveType() == MOVETYPE_WALK and not ply:OnGround() then
 						-- on their feet in the air: only when it is a long way down
 						local vel = ply:GetVelocity()
 						if vel.z < -320 and ply:WaterLevel() < 1 and Fit(ply) and not (ply.IsVaulting and ply:IsVaulting()) then
 							local at = ply:GetPos()
-							if not Line(at, at - WUP * 170).Hit and Find(at + WUP * 50, vel, ply) then
+							local L = not Line(at, at - WUP * cvDrop:GetFloat()).Hit and Find(at + WUP * 50, vel, ply)
+							if L and Deep(at + WUP * 50, L) then
 								ply.hgVoluntaryFakeAt = now -- a grab, not a stumble
 								hg.Fake(ply, nil, nil, true)
 							end
@@ -393,6 +478,13 @@ hook.Add("Think", "hg_ledge_grab", function()
 		end
 	end
 end)
+
+-- somebody above has their hands (movement/sh_help_up.lua)
+function LG.Release(ply)
+	local rag = IsValid(ply) and ply.FakeRagdoll
+	local G = IsValid(rag) and run[rag]
+	if G then Stop(rag, G) end
+end
 
 function LG.State(ply)
 	local G = IsValid(ply) and IsValid(ply.FakeRagdoll) and run[ply.FakeRagdoll]

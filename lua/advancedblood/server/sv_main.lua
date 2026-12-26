@@ -193,6 +193,11 @@ local function Continued(ply, ent, bone, hitgroup)
 	return false
 end
 
+-- (fractured) blades that open more than a knife does: 1 = long as an arm, 2 = a sword, 3 = larger still
+local BIG_BLADES = {
+	weapon_hg_machete = 1, weapon_hg_kukri = 1, weapon_hg_fireaxe = 1, weapon_hg_axe = 1,
+	weapon_hg_katana = 2, weapon_hg_zweihander = 3, weapon_hg_dragonslayer = 3,
+}
 hook.Add("PreHomigradDamageBulletBleedAdd", "ABL_WoundHit", function(ply, org, dmgInfo, hitgroup, harm, hitBoxs, inputHole, hookInfo)
 	if not ABL.Enabled() or not C.sv.netHits:GetBool() then return end
 	if not istable(hookInfo) or not istable(org) then return end
@@ -220,12 +225,17 @@ hook.Add("PreHomigradDamageBulletBleedAdd", "ABL_WoundHit", function(ply, org, d
 	-- the inflictor in this very call: how deep it goes and how wide (its Penetration and
 	-- PenetrationSize; a knife's thrust is 10 and 1, an axe's blow 5 and 3). They travel in the
 	-- two fields that are a projectile's energy and diameter: a blade has neither.
-	local bladeDepth, bladeWidth = 0, 0
+	local bladeDepth, bladeWidth, bladeLong = 0, 0, 0
 	if dmgClass == N.DMG_SLASH or dmgClass == N.DMG_CLUB then
 		local inf = dmgInfo:GetInflictor()
 		local pen, size = IsValid(inf) and tonumber(inf.Penetration) or nil, IsValid(inf) and tonumber(inf.PenetrationSize) or nil
 		if pen and pen > 0 and pen == pen then bladeDepth = math.Clamp(math.Round(pen / 1.5), 1, 7) end
 		if size and size > 0 and size == size then bladeWidth = math.Clamp(math.Round(size * 4), 1, 15) end
+		-- (fractured: how long the blade is, in the field that is a projectile's speed. Only read by
+		-- somebody with the blood detail at maximum: a longer gash)
+		if dmgClass == N.DMG_SLASH and IsValid(inf) and BIG_BLADES[inf:GetClass()] and not (inf.GetAttackType and inf:GetAttackType() == 2) then
+			bladeLong = BIG_BLADES[inf:GetClass()]
+		end
 	end
 
 	local tr = trails[org]
@@ -237,7 +247,7 @@ hook.Add("PreHomigradDamageBulletBleedAdd", "ABL_WoundHit", function(ply, org, d
 	if armorFirst then flags = bor(flags, WD.F.ARMOR) end
 
 	local isBullet = dmgClass == N.DMG_BULLET or dmgClass == N.DMG_BUCKSHOT
-	local energy, velocity, diameter, range = bladeDepth, 0, bladeWidth, WD.RANGE_DISTANT
+	local energy, velocity, diameter, range = bladeDepth, bladeLong, bladeWidth, WD.RANGE_DISTANT
 	if isBullet then
 		-- the projectile (Z-City weapons describe it; a plain engine bullet has only its damage)
 		local inf, att = dmgInfo:GetInflictor(), dmgInfo:GetAttacker()

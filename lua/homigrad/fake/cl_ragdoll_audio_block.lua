@@ -33,6 +33,7 @@ hook.Add("EntityEmitSound", "HG_BlockRagdollPhysicsAudio", function(data)
         and NearRagdoll(data.Pos)
 
     if not IsRagdollEntity(ent) and not nearWorldPhysics then return end
+    if snd:find("fractured/scrapeloop", 1, true) then return end -- our own loop (sv_scrape.lua)
 
     if snd:find("physics/", 1, true) then return false end
     if snd:find("scrape", 1, true) then return false end

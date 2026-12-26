@@ -38,7 +38,7 @@ end
 
 function MODE:HUDPaint()
     local w, h = ScrW(), ScrH()
-    if zb and zb.ROUND_START and (zb.ROUND_START + 8.5 > CurTime()) then
+    if zb and zb.ROUND_START and (zb.ROUND_START + 10 > CurTime()) then
         local ply = LocalPlayer()
         local isHomer = IsValid(ply) and (ply:EntIndex() == homer_entindex)
         local fade = math.Clamp(zb.ROUND_START + 8.0 - CurTime(), 0, 1)

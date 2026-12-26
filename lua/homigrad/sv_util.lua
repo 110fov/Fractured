@@ -333,14 +333,14 @@ hook.Add("OnEntityCreated", "PropMassFix", function(v)
 end )
 
 -- Looking Away 
-local MaxLookX,MinLookX = 55,-55
-local MaxLookY,MinLookY = 45,-45
+local MaxLookX,MinLookX = 105,-105
+local MaxLookY,MinLookY = 55,-55
 
 util.AddNetworkString("LookAway")
 net.Receive("LookAway",function(len,ply)
 	if len > 64 or !IsValid(ply) then return end
 	if (ply.cooldown_lookaway or 0) > CurTime() then return end
-	ply.cooldown_lookaway = CurTime() + 0.1
+	ply.cooldown_lookaway = CurTime() + 0.045
 
 	local rf = RecipientFilter()
 	rf:AddPVS(ply:GetPos())
@@ -1122,8 +1122,18 @@ if util.IsBinaryModuleInstalled("eightbit") then
 		print("If the eightbit module doesn't work, you should update the 32-bit glibc library (and C/C++ related 32-bit libraries in general)")
 	end
 
-	require("eightbit")
+	-- fractured: a module the game cannot load must not stop the rest of this file
+	local ok, err = pcall(require, "eightbit")
+	if not ok or not eightbit then
+		MsgC(Color(255, 0, 0), "Eightbit module could not be loaded: " .. tostring(err) .. "\n")
+	elseif eightbit.Working == false then
+		MsgC(Color(255, 0, 0), "Eightbit module does not know this version of the game: voices stay as they are\n")
+	elseif not eightbit.SetHears then
+		MsgC(Color(255, 160, 0), "Old eightbit module: copy the new one from the lua/bin of Fractured to garrysmod/lua/bin, or gas mask, water, radio and TZP voices do not work\n")
+	end
+end
 
+if eightbit then
 	if eightbit.SetDamp1 then
 		eightbit.SetDamp1(0.85)
 	end
@@ -1137,6 +1147,8 @@ if util.IsBinaryModuleInstalled("eightbit") then
 	end
 else
 	MsgC(Color(255, 0, 0), "Eightbit module is not found! You are furry!\n")
+	-- fractured: the game does not look into the lua/bin of an addon
+	MsgC(Color(255, 160, 0), "For gas mask, water, radio and TZP voices the server needs the gmsv_eightbit file from the lua/bin of Fractured in garrysmod/lua/bin (players need nothing)\n")
 end
 
 hook.Add("InitPostEntity", "ffuckk", function()
@@ -1257,11 +1269,38 @@ hook.Add("PreCleanupMap","ReplaceEntCD",function()
 	fuckingwait = CurTime() + 5
 end)
 
+-- fractured: after a map cleanup everything on the map used to be looked at in one tick five
+-- seconds later, and every item replaced in it: the game stood still for 150 to 200 ms. They
+-- wait in a line now, a few ms of every tick
+local late, lateFrom = {}, 1
+local LATE_MS = 0.003
+
+local Replace
 hook.Add( "OnEntityCreated", "ReplaceEnt", function( ent )
 	hook.Run("ZB_OnEntCreated",ent)
 	if OverrideWeaponSpawn then return end
-	
-	timer.Simple(fuckingwait > CurTime() and 5 or 0,function()
+	if fuckingwait > CurTime() then
+		late[#late + 1] = { ent, CurTime() + 5 }
+	else
+		timer.Simple(0, function() Replace(ent) end)
+	end
+end )
+hook.Add( "Think", "hg_replace_late", function()
+	local e = late[lateFrom]
+	if not e then return end
+	local now, stop = CurTime(), SysTime() + LATE_MS
+	while e and e[2] <= now do
+		late[lateFrom] = false
+		lateFrom = lateFrom + 1
+		ProtectedCall(function() Replace(e[1]) end)
+		OverrideWeaponSpawn = false -- (also when it broke halfway)
+		if SysTime() > stop then return end
+		e = late[lateFrom]
+	end
+	if not e then late, lateFrom = {}, 1 end
+end )
+
+function Replace(ent)
 		if ( not IsValid(ent) or (not TrackedEnts[ ent:GetClass() ] and not TrackedEntsHalfLife[ ent:GetClass() ] and not TrackedModels[ent:GetModel()]) ) then return end
 		if TrackedModels[string.lower(ent:GetModel())] and not (string.find(ent:GetClass(),"prop_") and not (game.GetMap() == "ttt_clue_2022" and string.lower(ent:GetModel()) == "models/props_canal/mattpipe.mdl") and not ent.notprop) then
 			return
@@ -1331,8 +1370,7 @@ hook.Add( "OnEntityCreated", "ReplaceEnt", function( ent )
 		end
 
 		OverrideWeaponSpawn = false
-	end)
-end )
+end
 
 -- https://www.youtube.com/watch?v=HvtIwUgJgjA
 --\\ Kick on death
@@ -1422,7 +1460,12 @@ end
 
 local entMeta = FindMetaTable( "Entity" )
 
-function entMeta:StealthOpenDoor(user)
+-- slowly and without a sound, for hg.EaseDoor (sh_door_ease.lua), which does the rest
+function entMeta:QuietDoor()
+	if self:GetInternalVariable("m_angRotationOpenBack") and self.openang then
+		self:SetSaveValue("m_angRotationOpenBack", self.openang)
+		self:SetSaveValue("m_angRotationOpenForward", self.openang2)
+	end
 	self.oldspeed = self.oldspeed or self:GetInternalVariable("Speed")
 	self.oldsnd = self.oldsnd or self:GetInternalVariable("noise1")
 	self.oldsnd2 = self.oldsnd2 or self:GetInternalVariable("noise2")
@@ -1431,44 +1474,8 @@ function entMeta:StealthOpenDoor(user)
 	self.oldsnd5 = self.oldsnd5 or self:GetInternalVariable("soundmoveoverride")
 	self.oldsnd6 = self.oldsnd6 or self:GetInternalVariable("soundopenoverride")
 	self.oldsnd7 = self.oldsnd7 or self:GetInternalVariable("soundunlockedoverride")
-	
-	self.firstOpen = 0--((self.firstOpen or -1) + 1)
-	--print(self.firstOpen)
-	local amt = 1 - math.min(math.abs(user:EyeAngles().p) / 60, 1)
-	
-	--local dist = self:GetInternalVariable("distance")
-	--self.distar = dist
-	
-	--[[if self.firstOpen and dist == 90 then
-		self:SetSaveValue( "distance", 10 )
-	else
-		self:SetSaveValue( "distance", self.distar )
-	end--]]
-	
-	--["m_angRotationOpenBack"]	   =	   0.000000 90.000000 0.000000
-	--["m_angRotationOpenForward"]	=	   0.000000 -90.000000 0.000000
-	
-	--["m_vecAngle1"] =	   0.000000 0.000000 0.000000
-	--["m_vecAngle2"] =	   0.000000 -90.000000 0.000000
 
-	self.openang = self.openang or self:GetInternalVariable("m_angRotationOpenBack")
-	self.openang2 = self.openang2 or self:GetInternalVariable("m_angRotationOpenForward")
-	self.openang3 = self.openang3 or self:GetInternalVariable("m_vecAngle1")
-	self.openang4 = self.openang4 or self:GetInternalVariable("m_vecAngle2")
-	
-	if self.openang then
-		self:SetSaveValue("m_angRotationOpenBack", (self.firstOpen == 0) and self.openang * amt or self.openang)
-		self:SetSaveValue("m_angRotationOpenForward", (self.firstOpen == 0) and self.openang2 * amt or self.openang2)
-	end
-
-	if self.openang3 then
-		self:SetSaveValue("m_vecAngle1", (self.firstOpen == 0) and self.openang3 * amt or self.openang3)
-		self:SetSaveValue("m_vecAngle2", (self.firstOpen == 0) and self.openang4 * amt or self.openang4)
-	end
-
-	--self:SetSaveValue( "distance", 10 )
-
-	self:SetSaveValue("Speed", self.oldspeed / 2)
+	self:SetSaveValue("Speed", 26)
 	self:SetSaveValue("noise1", "")
 	self:SetSaveValue("noise2", "")
 	self:SetSaveValue("soundcloseoverride", "")
@@ -1476,10 +1483,26 @@ function entMeta:StealthOpenDoor(user)
 	self:SetSaveValue("soundmoveoverride", "")
 	self:SetSaveValue("soundopenoverride", "")
 	self:SetSaveValue("soundunlockedoverride", "")
-
-	hg.RunZManipAnim(user, !DoorIsOpen2(self) and "door_open_forward" or "door_open_back", nil, 2, {self})
 end
 
+function entMeta:RestoreDoor()
+	if self.oldspeed then self:SetSaveValue("Speed", self.oldspeed) end
+	if self.oldsnd or self.oldsnd3 then
+		self:SetSaveValue("noise1", self.oldsnd)
+		self:SetSaveValue("noise2", self.oldsnd2)
+		self:SetSaveValue("soundcloseoverride", self.oldsnd3)
+		self:SetSaveValue("soundlockedoverride", self.oldsnd4)
+		self:SetSaveValue("soundmoveoverride", self.oldsnd5)
+		self:SetSaveValue("soundopenoverride", self.oldsnd6)
+		self:SetSaveValue("soundunlockedoverride", self.oldsnd7)
+	end
+end
+
+function entMeta:StealthOpenDoor(user)
+	if hg.DoorEased(self) then return end
+	self:QuietDoor()
+	hg.EaseDoor(user, self)
+end
 hook.Add("StartCommand", "kolesiko", function(ply, cmd)
 	local whl = cmd:GetMouseWheel()
 	if ply:KeyDown(IN_WALK) and math.abs(whl) > 0 then
@@ -1585,15 +1608,23 @@ end )
 
 hook.Add("PlayerUse", "DoorClose", function(ply, ent)
 	local getdoor = ply:GetUseEntity()
+	if IsValid(getdoor) and getdoor:SDOIsDoor() then
+		if hg.DoorEased(getdoor) then
+			if ply:KeyPressed(IN_USE) then hg.DoorRegrab(ply, getdoor) end
+			return false
+		end
+		-- eased shut (sh_door_ease.lua)
+		if ply:KeyDown(IN_WALK) and not ply:KeyDown(IN_SPEED) and ply:KeyPressed(IN_USE) and hg.EaseDoorShut(ply, getdoor) then return false end
+	end
 	if string_find(tostring(getdoor), "prop_door_rotating") and getdoor:GetInternalVariable("m_eDoorState") == 2 then
 		if getdoor:GetInternalVariable("m_hMaster") != NULL then
 			getdoor:GetInternalVariable("m_hMaster"):Fire("close")
-			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {self})
+			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {getdoor})
 
 			return false
 		else
 			getdoor:Fire("close")
-			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {self})
+			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {getdoor})
 
 			return false
 		end
@@ -1756,7 +1787,7 @@ hook.Add("Org Think", "BodyTemperature", function(owner, org, timeValue) -- пе
 			owner:Notify(hg.get_phraselist(owner, "heatvomit"), 1, "phrase", 1, nil, Color(255, 85, 85, 255))
 			
 			timer.Simple(3, function()
-				hg.organism.Vomit(org.owner)
+				hg.Puke(org.owner, hg.PUKE_FOOD, math.Rand(0.5, 0.8))
 			end)
 		end
 	end

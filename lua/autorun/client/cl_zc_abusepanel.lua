@@ -459,7 +459,8 @@ for _, c in ipairs(CATEGORIES) do CATEGORY_NAME[c[1]] = c[2] end
 local page = "me" -- remembered while you play
 local limb = "rarm"
 local giveTo = "me"
-local LIMBS = {{"Left arm", "larm"}, {"Right arm", "rarm"}, {"Left leg", "lleg"}, {"Right leg", "rleg"}}
+local LIMBS = {{"Left arm", "larm"}, {"Right arm", "rarm"}, {"Left leg", "lleg"}, {"Right leg", "rleg"},
+	{"Left hand", "lhand"}, {"Right hand", "rhand"}, {"Left foot", "lfoot"}, {"Right foot", "rfoot"}}
 
 local function TellMe(text) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, text) end
 
@@ -523,7 +524,7 @@ local ENTRIES = {
 	{"heal", "Everyone", "Respawn dead", R("respawnall"), "Spawns every dead player who is not a spectator.", words = "revive"},
 
 	-- injuries
-	{"hurt", "Limb", "Limb", nil, "The limb the three buttons below work on.", kind = "custom", build = "limbs", tall = 22, words = "arm leg"},
+	{"hurt", "Limb", "Limb", nil, "The limb the three buttons below work on.", kind = "custom", build = "limbs", tall = 48, words = "arm leg hand foot"},
 	{"hurt", "Limb", "Break limb", L("breaklimb"), "Breaks the chosen limb.", need = true, words = "bone fracture"},
 	{"hurt", "Limb", "Dislocate", L("dislocate"), "Pops the chosen joint out.", need = true},
 	{"hurt", "Limb", "Amputate", L("amputate"), "Takes the chosen limb off.", need = true, words = "cut"},
@@ -553,6 +554,7 @@ local ENTRIES = {
 	{"punish", "Deadly", "Explode", T("explode"), "Blows them up. Hurts people nearby.", need = true, words = "kill bomb"},
 	{"punish", "Deadly", "Rocket", T("rocket"), "Shoots them up, then blows them up.", need = true, words = "kill"},
 	{"punish", "Deadly", "Implode", T("implode"), "Crushes them from the inside.", need = true, words = "kill"},
+	{"punish", "Deadly", "Pigeons", T("pigeons"), "A flock carries them up and tears them apart.", need = true, words = "kill birds limbs"},
 
 	-- teleport
 	{"tele", "Me", "Teleport to aim", SelfDo("tpaim"), "Puts you where you are looking.", words = "tp"},
@@ -667,7 +669,7 @@ function CUSTOM.limbs(row)
 	row.PerformLayout = function(r, w, h)
 		local kids = r:GetChildren()
 		local bw = (w - 12) / 4
-		for i, b in ipairs(kids) do b:SetPos(math.floor((i - 1) * (bw + 4)), 0) b:SetSize(math.floor(bw), 22) end
+		for i, b in ipairs(kids) do b:SetPos(math.floor((i - 1) % 4 * (bw + 4)), math.floor((i - 1) / 4) * 26) b:SetSize(math.floor(bw), 22) end
 	end
 end
 

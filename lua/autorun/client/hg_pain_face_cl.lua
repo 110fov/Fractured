@@ -15,7 +15,7 @@
 --   * between sounds: a held grimace scaled by pain, fear (raised brows,
 --     panting) scaled by blood loss, tremor when it is bad
 --   * blinking (faster in pain), eyes shut while unconscious
---   * voice chat still moves the jaw
+--   * voice chat and voice lines shape the whole mouth, sound by sound (aa_hg_lips_cl.lua)
 -- DEAD (Think hook on the corpse):
 --   agony (Artagdoll's death face) with tremor, agonal gasps, darting
 --   eyes, fluttering lids, eyes rolling up -> slow relax into a dead face:
@@ -24,6 +24,7 @@
 
 hg = hg or {}
 hg.Face = hg.Face or {}
+local WRIST = { Face = function(ply) return hg.WristFace(ply) end } -- (homigrad/cl_frac_hands.lua)
 local Face = hg.Face
 
 local KIND_PAIN, KIND_SCREAM, KIND_MOAN, KIND_COUGH, KIND_BREATH, KIND_SPEECH, KIND_CHOKE = 1, 2, 3, 4, 5, 6, 7
@@ -36,7 +37,7 @@ local EXPR = {
 	pain    = { lowerer = 0.95, lid_tightener = 0.9, cheek_raiser = 0.75, wrinkler = 0.65,
 		upper_raiser = 0.65, stretcher = 0.75, corner_depressor = 0.3, part = 0.4 },
 	scream  = { inner_raiser = 1, lowerer = 0.7, lid_tightener = 0.9, cheek_raiser = 0.8, wrinkler = 0.75,
-		upper_raiser = 0.85, stretcher = 1, corner_depressor = 0.55, part = 0.7 },
+		upper_raiser = 0.85, stretcher = 0.7, corner_depressor = 0.4, part = 0.8, mouth_drop = 0.75, lower_lip = 0.45 },
 	moan    = { inner_raiser = 0.95, lowerer = 0.3, corner_depressor = 0.85, chin_raiser = 0.5,
 		lid_droop = 0.4, part = 0.25, puckerer = 0.15 },
 	cough   = { lid_closer = 0.8, lid_tightener = 0.9, wrinkler = 0.8, lowerer = 0.8, cheek_raiser = 0.65,
@@ -48,15 +49,28 @@ local EXPR = {
 	fear    = { inner_raiser = 0.9, outer_raiser = 0.55, lid_raiser = 0.55, stretcher = 0.4,
 		corner_depressor = 0.25, part = 0.2, dilator = 0.5 },
 	-- Artagdoll's death face, plus a little more anguish
+	-- pushing at a loose tooth with the tongue, and spitting it out (homigrad/cl_toothspit.lua)
+	probe   = { lowerer = 0.5, lid_tightener = 0.45, tightener = 0.55, puckerer = 0.35, chin_raiser = 0.45, corner_depressor = 0.25 },
+	spit    = { puckerer = 1, funneler = 0.6, lowerer = 0.55, lid_tightener = 0.6, chin_raiser = 0.35 },
 	agony   = { inner_raiser = 1, mouth_drop = 0.65, chin_raiser = 0.23, lowerer = 0.35,
 		lid_tightener = 0.35, corner_depressor = 0.45, stretcher = 0.3 },
 	startle = { inner_raiser = 0.85, outer_raiser = 0.8, lid_raiser = 0.75, part = 0.45, mouth_drop = 0.35 },
 	dead    = { lid_droop = 0.3, corner_depressor = 0.12, part = 0.2 },
+	-- how somebody feels (homigrad/sh_mood_show.lua)
+	sad     = { inner_raiser = 0.95, lowerer = 0.3, corner_depressor = 0.85, chin_raiser = 0.5, lid_droop = 0.35 },
+	furious = { lowerer = 1, lid_tightener = 0.65, wrinkler = 0.55, upper_raiser = 0.4, tightener = 0.5, jaw_clencher = 0.7, lid_raiser = 0.2 },
+	glad    = { corner_puller = 0.9, smile = 0.55, cheek_raiser = 0.6, part = 0.2, outer_raiser = 0.2 },
+	wary    = { lowerer = 0.4, inner_raiser = 0.4, lid_raiser = 0.55, tightener = 0.4, presser = 0.3, stretcher = 0.2 },
+	resolve = { lowerer = 0.6, lid_tightener = 0.45, tightener = 0.45, chin_raiser = 0.35, jaw_clencher = 0.4 },
+	wired   = { lid_raiser = 0.9, outer_raiser = 0.35, dilator = 0.8, part = 0.35, stretcher = 0.25 },
 	squint  = { lid_tightener = 1, cheek_raiser = 0.5, lowerer = 0.55, wrinkler = 0.3 },
 	-- holding breath: eyes narrowed, lips pressed shut, jaw set
 	holdbreath = { lid_tightener = 0.85, cheek_raiser = 0.45, lowerer = 0.4, wrinkler = 0.2,
 		tightener = 0.7, chin_raiser = 0.4, jaw_clencher = 0.6, puckerer = 0.15 },
 }
+
+-- the shapes a mouth makes when it talks
+for name, tbl in pairs(hg.Lips and hg.Lips.SHAPES or {}) do EXPR["lip_" .. name] = tbl end
 
 local JAW = { jaw_drop = 1, part = 0.5, mouth_drop = 0.45, lower_lip = 0.3 }
 local MOUTH = { jaw_drop = 1, mouth_drop = 1, jaw_sideways = 1 }
@@ -71,7 +85,7 @@ local ALIAS = {
 	inner_raiser = "au1", outer_raiser = "au2", lowerer = "au4", lid_raiser = "au5",
 	cheek_raiser = "au6", lid_tightener = "au7", wrinkler = "au9", upper_raiser = "au10",
 	corner_depressor = "au15", chin_raiser = "au17", puckerer = "au18", stretcher = "au20",
-	funneler = "au22", tightener = "au23", part = "au25", jaw_drop = "au26", mouth_drop = "au27",
+	funneler = "au22", tightener = "au23", presser = "au24", bite = "au32", corner_puller = "au12", part = "au25", jaw_drop = "au26", mouth_drop = "au27",
 }
 
 local KIND_EXPR = { "pain", "scream", "moan", "cough", "breath", "speech", "choke" }
@@ -391,6 +405,13 @@ function Face.AttachChannel(ply, ch, kind)
 	events[ply] = { kind = kind or KIND_CHOKE, start = CurTime(), dur = 0, inten = 1, seed = math.Rand(0, 100), ch = ch }
 end
 
+-- the shapes that are on just now
+local function Shapes(info, m, k, now)
+	for name, w in pairs(m.w) do
+		if w > 0.02 then Max(info, "lip_" .. name, w * k, 0, now) end
+	end
+end
+
 local function Blink(fs, now, rate)
 	if now >= fs.nextBlink then
 		fs.blinkStart = now
@@ -426,7 +447,7 @@ function Face.Apply(ply, ent, voice)
 	local fear = ply:GetNWFloat("HG_FaceFear", 0)
 	if ply == LocalPlayer() and org then
 		pain = math.Clamp((org.pain or 0) / 100, 0, 1)
-		fear = math.Clamp((4500 - (org.blood or 5000)) / 2000, 0, 1)
+		fear = math.max(fear, math.Clamp((4500 - (org.blood or 5000)) / 2000, 0, 1))
 	end
 	if ply == LocalPlayer() and Face.testPain then pain = Face.testPain end
 
@@ -444,7 +465,75 @@ function Face.Apply(ply, ent, voice)
 	end
 
 	local jaw, blinkHold = 0, 0
+	local talking = false
 	local blinkRate = 40
+	if ply.hgTooth and hg.ToothFace and not out then
+		local name, k, open = hg.ToothFace(ply)
+		if name then
+			Max(info, name, k, 0, now)
+			AddJaw(info, open)
+		end
+	end
+	-- making something, or a needle going in (homigrad/sh_craft_hands.lua, sh_inject.lua)
+	local busy = not out and (ply.hgCraft and hg.Craft or ply.hgDress and hg.Dress or ply.hgGive and hg.Give or (ply.ZC_AA_Ease or 0) > 0.01 and hg.WristFace and WRIST)
+	if busy and busy.Face then
+		local list, open, shut = busy.Face(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = shut or 0
+		end
+	end
+
+	-- a weapon being pulled out: both of them (homigrad/cl_pullout_pose.lua)
+	if not out and hg.Pullout and hg.Pullout.Face then
+		local list, open, shut = hg.Pullout.Face(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
+
+	-- how they feel (homigrad/sh_mood_show.lua)
+	if not out and hg.MoodFace then
+		local list, open, shut = hg.MoodFace(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.05 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
+
+	-- sneezing (homigrad/sh_sneeze.lua)
+	if not out and ply.hgSneeze and hg.Sneezing then
+		local list, open, shut = hg.Sneezing.Face(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
+
+	-- breathing in TZP (weapons/weapon_tzp.lua)
+	if not out and hg.TZP and hg.TZP.Face then
+		local list, open, shut = hg.TZP.Face(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
+
+	-- a fury coming on (modes/beatdown/cl_beatdown_cam.lua)
+	if not out and hg.BeatdownFace then
+		local list, open, shut = hg.BeatdownFace(ply)
+		if list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
 
 	if out then
 		events[ply] = nil
@@ -538,7 +627,16 @@ function Face.Apply(ply, ent, voice)
 			Max(info, "squint", 0.9 * strain * (1 - alarm) * inn, 0.06, now)
 			local gulp = math.max(math.sin(now * (2.2 + 3 * v) + seed * 2), 0) ^ 1.4
 			jaw = math.max(jaw, (0.16 + 0.5 * gulp * (0.4 + 0.6 * v)) * inn)
-			blinkHold = math.max(blinkHold, 0.55 * strain * (1 - alarm), (1 - v) * 0.75 * (1 - alarm))
+			-- they have understood that they are not getting out: eyes torn open, darting mouth
+			local lost = ply:GetNWFloat("ChokePanic", 0)
+			mood.chokeP = Lerp(math.min(1, dt * 5), mood.chokeP or 0, lost)
+			lost = mood.chokeP * (0.35 + 0.65 * v)
+			if lost > 0.02 then
+				Max(info, "startle", lost, 0.12, now)
+				Max(info, "fear", lost, 0.16, now)
+				jaw = math.max(jaw, lost * (0.22 + 0.3 * math.abs(math.sin(now * 7.3 + seed))))
+			end
+			blinkHold = math.max(blinkHold, 0.55 * strain * (1 - alarm) * (1 - lost), (1 - v) * 0.75 * (1 - alarm))
 		else
 			mood.chokeT = nil
 		end
@@ -577,18 +675,96 @@ function Face.Apply(ply, ent, voice)
 				if now - ev.endAt > 0.5 then events[ply] = nil end
 			end
 			Max(info, KIND_EXPR[ev.kind], w * ev.inten, 0.12, now)
+			-- what is being said, off the real sound. Close by only
+			local ch = ev.ach or ev.ch
+			if hg.Lips and ch and IsValid(ch) and lip > 0 and not ev.endAt and ent:GetPos():DistToSqr(EyePos()) < 700 * 700 then
+				ev.lips = ev.lips or hg.Lips.New()
+				local open = hg.Lips.FromSound(ev.lips, ch, lip, now, dt)
+				local k = ev.kind == KIND_SPEECH and 1 or (ev.kind == KIND_SCREAM or ev.kind == KIND_CHOKE) and 0.4 or 0.65
+				Shapes(info, ev.lips, k, now)
+				lip = Lerp(k, lip, open * 1.25)
+				talking = true
+			end
 			-- how wide: emitted loudness when the server sent it, else intensity
 			jaw = jaw + lip * KIND_JAW[ev.kind] * (ev.loud and (0.3 + 0.85 * ev.loud) or ev.inten)
 			mood.voiced = now
+			-- (homigrad/sh_foam.lua: words bubble)
+			if ev.kind ~= KIND_BREATH then ply.hgVoiced, ply.hgVoicedAt = lip, now end
 			if ev.kind ~= KIND_SPEECH and ev.kind ~= KIND_BREATH and ev.kind ~= KIND_MOAN then
 				blinkHold = math.max(blinkHold, (ev.kind == KIND_COUGH and 0.75 or 0.3) * w * ev.inten)
 			end
 		end
 
 		if ply.suiciding then blinkHold = 1 end
+		-- gas or worse in the eyes (homigrad/sh_eyes_hurt.lua)
+		local eyesK = hg.EyesHurt and hg.EyesHurt.K(ply) or 0
+		if eyesK > 0.03 then
+			blinkHold = math.max(blinkHold, math.min(eyesK * 2, 1))
+			Max(info, "agony", math.min(eyesK * 1.3, 1), 0.14, now)
+			jaw = math.max(jaw, eyesK * (0.3 + 0.12 * math.sin(now * 5 + ply:EntIndex())))
+		end
 	end
 
-	jaw = math.max(jaw, math.min(voice or 0, 1))
+	-- an overdose (homigrad/sh_overdose.lua): nothing in the face is held up any more, one side
+	-- even less than the other; the lids come down with the head, the eyes roll up under them
+	local od = ply:GetNWFloat("hgOD", 0)
+	if od > 0.04 and hg.Overdose and hg.Overdose.Nod then
+		local nod, caught = hg.Overdose.Nod(ply, now)
+		local seedO = ply:EntIndex() * 1.9
+		mood.od = Lerp(math.min(1, dt * 2), mood.od or 0, od)
+		local k = mood.od
+		Max(info, "moan", math.min(k * 1.3, 0.85), 0.05, now)
+		Max(info, "startle", 0.7 * caught * k, 0, now)
+		Max(info, "agony", 0.45 * k * Smooth(math.sin(now * 0.7 + seedO) * 2 - 0.6), 0.12, now)
+		jaw = math.max(jaw, k * (0.24 + 0.2 * nod + 0.08 * math.sin(now * 1.1 + seedO)))
+		JawSkew(info, ply:EntIndex() % 2 + 1, 1.3 * k, now, seedO)
+		local flutter = 0.12 * math.max(math.sin(now * 19 + seedO), 0) * Smooth(math.sin(now * 0.9 + seedO) * 3)
+		if out then
+			-- out of it, the lids do not close all the way
+			blinkHold, blinkRate = 0.62 + flutter, 5
+		else
+			blinkHold = math.max(blinkHold, k * (0.42 + 0.45 * nod) + flutter * k - 0.5 * caught * k)
+		end
+		if k > 0.12 and ent.SetEyeTarget then
+			local a = ent:EyeAngles()
+			local up = Smooth(math.sin(now * 0.55 + seedO) * 1.6 + 1.2 * k - 0.5) * k
+			local side = math.sin(now * 0.8 + seedO) * 22 * k
+			if ent:IsRagdoll() then
+				ent:SetEyeTarget(Vector(100, side, 130 * up))
+			else
+				ent:SetEyeTarget(ply:EyePos() + a:Forward() * 60 + a:Right() * side + Vector(0, 0, 95 * up))
+			end
+		end
+	else
+		mood.od = nil
+	end
+
+	-- microphones
+	if (voice or 0) > 0 or mood.lips then
+		local lips = hg.Lips
+		if lips then
+			mood.lips = mood.lips or lips.New()
+			local on = ply:IsSpeaking()
+			local vol = on and ply:VoiceVolume() or 0
+			if on and vol <= 0 and ply == LocalPlayer() then vol = lips.Pretend(now, 1) end
+			local open, yell = lips.FromMic(mood.lips, vol, now, dt)
+			local can = out and 0 or 1
+			Shapes(info, mood.lips, can * (1 - 0.7 * yell), now)
+			Max(info, "scream", yell * can, 0.1, now)
+			Max(info, "lip_brow", 0.6 * math.Clamp((mood.lips.slow or 0) * 3, 0, 1) * can, 0, now)
+			blinkHold = math.max(blinkHold, 0.35 * yell)
+			jaw, talking = math.max(jaw, math.min(open * can, 1)), true
+			if on then mood.spoke = now elseif now - (mood.spoke or 0) > 1 then mood.lips = nil end
+		else
+			jaw = math.max(jaw, math.min(voice or 0, 1))
+		end
+	elseif ply == LocalPlayer() and ply:IsSpeaking() then
+		mood.lips = hg.Lips and hg.Lips.New()
+	end
+	if hg.Lips and hg.Lips.test and ply == hg.Lips.testOn then
+		Max(info, "lip_" .. hg.Lips.test, 1, 0, now)
+		jaw = hg.Lips.JAW[hg.Lips.test]
+	end
 
 	-- broken jaw: it hangs open and crooked; talking only works it a little
 	local broken = JawBrokenOf(ply)
@@ -619,9 +795,10 @@ function Face.Apply(ply, ent, voice)
 
 	local blink = 0
 	if info.blink then
-		blink = out and 1 or math.max(Blink(fs, now, 1 + pain * 1.5), blinkHold)
+		blink = out and (mood.od and blinkHold or 1) or math.max(Blink(fs, now, 1 + pain * 1.5), blinkHold)
 	end
-	Write(ent, fs, info, dt, 16, 7, info.blink and blink, blinkRate)
+	-- (a mouth that talks has to be quick)
+	Write(ent, fs, info, dt, talking and 34 or 16, talking and 26 or 7, info.blink and blink, blinkRate)
 	return true
 end
 

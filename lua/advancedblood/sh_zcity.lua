@@ -165,7 +165,10 @@ function Z.LimbMissing(ent, org, boneName)
 	if not boneName then return false end
 	local limb = Z.BoneLimb(boneName)
 	if not limb then return false end
-	if org and org[limb .. "amputated"] then return true end
+	if org and org[limb .. "amputated"] then
+		-- only the hand or the foot came off: the rest of the limb is still there
+		return not (org[limb .. "cut"] and (string.find(boneName, "Forearm", 1, true) or string.find(boneName, "Calf", 1, true)))
+	end
 	if limb == "head" and IsValid(ent) and ent.headexploded then return true end
 	return false
 end

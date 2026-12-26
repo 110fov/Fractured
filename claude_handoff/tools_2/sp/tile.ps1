@@ -1,0 +1,3 @@
+Add-Type -AssemblyName System.Drawing
+$gd='D:\SteamLibrary\steamapps\common\GarrysMod\garrysmod\data\claude_test'
+function Tile($names,$out,$cols=2,$w=640,$h=360){ $rows=[Math]::Ceiling($names.Count/$cols); $b=New-Object Drawing.Bitmap ($cols*$w),($rows*$h); $gr=[Drawing.Graphics]::FromImage($b); $gr.InterpolationMode='HighQualityBicubic'; $i=0; foreach($n in $names){ if(Test-Path "$gd\fp_$n.jpg"){ $im=[Drawing.Image]::FromFile("$gd\fp_$n.jpg"); $gr.DrawImage($im,($i%$cols)*$w,[Math]::Floor($i/$cols)*$h,$w,$h); $im.Dispose() }; $i++ }; $b.Save($out,[Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose() }

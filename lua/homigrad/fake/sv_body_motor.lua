@@ -241,7 +241,7 @@ local function ApplyPose(m, v, dt)
 	local o = m.drive
 	o.gain, o.top, o.spin = m.gain or 11, 420, m.top or 620
 	hg.BodyDrive.Follow(m.body, nil, m.ang, m.k, dt, o)
-	if hg.BodyDrive.Settle then hg.BodyDrive.Settle(m.body, dt) end
+	if hg.BodyDrive.Settle and not m.falling then hg.BodyDrive.Settle(m.body, dt) end
 end
 
 ---------------------------------------------------------------------------
@@ -337,10 +337,36 @@ local function HoldStep(m, now, dt)
 		end
 	end
 
+	local tones = data.tones
 	local tone = (data.tone or 0.6) * m.fade
 	local shiver = data.corpse and 0 or (data.tremor or 1.4)
 	for key, part in pairs(m.parts) do
-		if part.rel and (not data.bones or data.bones[part.bone]) then
+		if tones and part.rel then
+			-- a dead joint (sv_rigor.lua): sets in the place it has, lets go for good when it is forced
+			local set = (tones[key] or 0) * m.fade
+			if set < 0.04 or part.limp then
+				local _, is = WorldToLocal(ZERO, part.phys:GetAngles(), ZERO, part.up.phys:GetAngles())
+				part.rel, part.forced = is, nil
+			else
+				local _, ang = LocalToWorld(ZERO, part.rel, ZERO, part.up.phys:GetAngles())
+				local far = AngTo(part, ang, 13, 420, 0.05 + 0.78 * set)
+				local most = 16 + 26 * set
+				if far > most then
+					part.forced = (part.forced or 0) + dt
+					if part.forced > 0.3 then
+						part.forced = nil
+						if data.broke then data.broke(m.rag, key) end
+					end
+				elseif part.forced then
+					part.forced = part.forced > dt and part.forced - dt or nil
+				end
+				-- not set yet: it creeps along with the weight that pulls on it
+				if set < 0.75 then
+					local _, is = WorldToLocal(ZERO, part.phys:GetAngles(), ZERO, part.up.phys:GetAngles())
+					part.rel = LerpAngle(Near(dt, 2.2 * (1 - set / 0.75)), part.rel, is)
+				end
+			end
+		elseif part.rel and (not data.bones or data.bones[part.bone]) then
 			-- no muscle pulls evenly: each one swells and slackens at its own pace
 			local k = tone * (HOLD_MUL[key] or 1) * (0.84 + 0.16 * sin(now * 0.9 + part.seed))
 			local rel = part.rel
@@ -759,19 +785,19 @@ INIT.fold = function(m)
 	m.go = v:Length() > 110 and v:GetNormalized() * 110 or v
 	local c = m.data.crumple
 	m.pitch, m.fold = c and rand(6, 16) or rand(42, 56), c and rand(8, 22) or rand(34, 48)
-	m.stay = c and rand(0.04, 0.12) or rand(0.36, 0.48)
+	m.stay = c and rand(0.03, 0.08) or rand(0.2, 0.3)
 	m.lean, m.first = rand(-9, 9), random(2) == 1 and "R" or "L"
-	m.dur = c and rand(0.55, 0.75) or rand(0.95, 1.25)
+	m.dur = c and rand(0.4, 0.52) or rand(0.6, 0.78)
 	m.ends = m.start + m.dur + 0.3
 	m.own = true -- moves the body itself
 end
-local FOLD = { gain = 13, top = 380, spin = 700, push = 6500 }
+local FOLD = { gain = 19, top = 560, spin = 1000, push = 10500 }
 PROG.fold = function(m, t, now, dt)
 	local BD, body = hg.BodyDrive, m.body
 	local P, x = m.parts, t / m.dur
 	Fist(m, false)
 	if x >= 1 then return end
-	local bow = Smooth(x / (m.stay + 0.16))
+	local bow = Smooth(x / (m.stay + 0.2))
 	local knees = Smooth((x - m.stay) / (0.96 - m.stay)) ^ 1.3
 	local hold = 1 - Smooth((x - 0.8) / 0.2)
 
@@ -943,6 +969,15 @@ local function NeckCutOwns(rag)
 end
 
 function M.Get(rag) return list[rag] end
+M.RotAbout = RotAbout
+
+-- falling, burning, being shocked or cut need no brain. Everything else does
+-- (hg.Posture.Gone, sv_posture_motor.lua)
+local NO_BRAIN = { fold = true, kneel = true, behead = true, implode = true, electro = true, tased = true }
+local function Lifeless(rag, name, data)
+	if NO_BRAIN[name] or data and data.corpse then return false end
+	return hg.Posture ~= nil and hg.Posture.RagGone(rag)
+end
 
 function M.Busy(rag, prio)
 	local m = list[rag]
@@ -962,6 +997,7 @@ function M.Start(rag, name, data)
 	if not IsValid(rag) or not rag:IsRagdoll() or NeckCutOwns(rag) then return false end
 	if name ~= "hold" and not PROG[name] then return false end
 	data = data or {}
+	if Lifeless(rag, name, data) then return false end
 	local prio = data.prio or PRIO[name] or 1
 	local old = list[rag]
 	if old and old.prio > prio then
@@ -1025,6 +1061,10 @@ local function Step(rag, m, now, dt)
 		m.nextLimp = now + 0.4
 		if hg.IsFloppyPhys then
 			for _, part in pairs(m.parts) do part.limp = hg.IsFloppyPhys(rag, part.id, true) end
+		end
+		if not m.dying and Lifeless(rag, m.name, m.data) then
+			m.dying, m.next, m.fadeOut = true, nil, 0.7
+			m.ends = math.min(m.ends, now + 0.7)
 		end
 	end
 	m.fade = Smooth((now - m.start) / (m.data.ease or 0.18)) * Smooth((m.ends - now) / (m.fadeOut or 0.45))
@@ -1091,6 +1131,10 @@ local function HeadshotFall(rag, org)
 	if org.headamputated or rag.noHead then return end
 	rag.hgFellFrom = "headshot"
 	local r = random()
+	if r < 0.3 then
+		-- the knees give and they fold forward over them (sv_posture_motor.lua)
+		if M.Start(rag, "kneel", {}) then return end
+	end
 	if r < cvFold:GetFloat() then
 		M.Start(rag, "fold", {})
 	elseif r < cvFold:GetFloat() + (1 - cvFold:GetFloat()) * 0.6 then

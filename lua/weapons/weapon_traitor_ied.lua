@@ -34,6 +34,7 @@ SWEP.offsetVec = Vector(3, -3, 0)
 SWEP.offsetAng = Angle(0, 0, 0)
 SWEP.ModelScale = 0.4
 SWEP.CanWallAttach = true
+SWEP.IEDKind = "basic" -- how it looks and is put down: homigrad/sh_ied.lua
 
 SWEP.traceLen = 5
 
@@ -57,39 +58,24 @@ function SWEP:DrawWorldModel()
 	end
 end
 
+-- (how it is held, wrapped, put down and dialled: homigrad/sh_ied.lua)
 function SWEP:DrawWorldModel2()
-	if not IsValid(self.model) then
-		self.model = ClientsideModel(self.WorldModel or "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl")
-		-- ClientsideModel returns nil when the clientside model limit is hit
-		-- or the model fails to load; retry next frame instead of erroring.
-		if not IsValid(self.model) then return end
-	end
-	local WorldModel = self.model
-	local owner = self:GetOwner()
-	WorldModel:SetNoDraw(true)
-	WorldModel:SetModelScale(self.ModelScale or 1)
-	local renderGuy = hg.GetCurrentCharacter(owner)
-	if IsValid(owner) then
-		local offsetVec = self.offsetVec
-		local offsetAng = self.offsetAng
-
-		local boneid = renderGuy:LookupBone("ValveBiped.Bip01_R_Hand")
-		if not boneid then return end
-		local matrix = renderGuy:GetBoneMatrix(boneid)
-		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-
-		WorldModel:SetPos(newPos)
-		WorldModel:SetAngles(newAng)
-		WorldModel:SetupBones()
-	else
-		WorldModel:SetPos(self:GetPos())
-		WorldModel:SetAngles(self:GetAngles())
-	end
-
-	WorldModel:DrawModel()
+	hg.IED.Draw(self)
 end
 
+if CLIENT then
+	function SWEP:FracHold(ply, ent)
+		hg.IED.Hands(self, ply, ent)
+	end
+
+	function SWEP:FracBody()
+		return hg.IED.Body(self)
+	end
+
+	function SWEP:OnRemove()
+		hg.IED.Clean(self)
+	end
+end
 function SWEP:SetHold(value)
 	self:SetWeaponHoldType(value)
 	self:SetHoldType(value)
@@ -396,27 +382,25 @@ function SWEP:SecondaryAttack(calledFrom)
 			end
 		end
 		if not self.Planted then
-			local Owner = self:GetOwner()
-			local Tr = self:GetEyeTrace()
-
-			local bomb = hg.SpawnIEDBomb(Owner, Tr, self.CanWallAttach)
-
-			self.Planted = true
-			self.HaveTheBomb = bomb
-
-			self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-
-			net.Start("ied_have_the_bomb")
-			net.WriteEntity(self)
-			net.Broadcast()
-
-			Owner:EmitSound("snd_jack_hmcd_bombrig.wav",60,100,1,CHAN_AUTO)
-			self.nextattackhuy = CurTime() + 2
-			self:SetPlanted(true)
+			-- both hands on it and down with it; from the floor it just goes where you look
+			if not calledFrom and hg.IED.Begin(self) then return end
+			self:PlantBomb(self:GetEyeTrace())
 		end
 	end
 end
 
+if SERVER then
+	function SWEP:PlantBomb(tr)
+		local Owner = self:GetOwner()
+		if self.Planted or not IsValid(Owner) then return end
+		self.HaveTheBomb = hg.SpawnIEDBomb(Owner, tr, self.CanWallAttach, self)
+		self.Planted = true
+		self.WorldModel = hg.IED.PHONE
+		Owner:EmitSound("snd_jack_hmcd_bombrig.wav",60,100,1,CHAN_AUTO)
+		self.nextattackhuy = CurTime() + 2
+		self:SetPlanted(true)
+	end
+end
 function SWEP:Initialize()
 	self:SetHold(self.HoldType)
 	self.Planted = false
@@ -425,52 +409,12 @@ function SWEP:Initialize()
 end
 
 if CLIENT then
-	local IED_PHONE_MODEL = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-	local IED_BOX_MODEL = "models/props_junk/cardboard_jox004a.mdl"
-
-	-- ClientsideModel can return nil (clientside model limit reached, or the
-	-- model failed to load). Fall back to the cardboard body so the IED still
-	-- renders instead of throwing "attempt to index field 'model'".
-	local function MakeIEDModel(wep)
-		local path = wep.WorldModel or IED_PHONE_MODEL
-		local mdl = ClientsideModel(path)
-		if IsValid(mdl) then return mdl, path == IED_PHONE_MODEL end
-
-		mdl = ClientsideModel(IED_BOX_MODEL)
-		if IsValid(mdl) then
-			wep.WorldModel = IED_BOX_MODEL
-			return mdl, false
-		end
-	end
-
-	net.Receive("ied_have_the_bomb",function(len)
-		local self = net.ReadEntity()
-		if not IsValid(self) then return end
-
-		if IsValid(self.model) then
-			self.model:Remove()
-		end
-		self.model = nil
-
-		self.WorldModel = IED_PHONE_MODEL
-
-		local mdl, isPhone = MakeIEDModel(self)
-		if not IsValid(mdl) then return end
-		if isPhone then mdl:SetSkin(1) end
-		self.model = mdl
-
-		self.offsetVec = Vector(5, 0.5, -15)
-		self.offsetAng = Angle(0, 70, 180)
-		self.ModelScale = 1
-	end)
-
 	function SWEP:PrimaryAttack()
 	end
 end
 
 if SERVER then
 	util.AddNetworkString("ied_primary_attack")
-	util.AddNetworkString("ied_have_the_bomb")
 	SWEP.nextattackhuy = 0
 	SWEP.PlantedOnSelf = false
 
@@ -481,6 +425,7 @@ if SERVER then
 		if not (self.Planted or self.HaveTheBomb or self.PlantedOnSelf) then
 			local Owner = self:GetOwner()
 			local Tr = self:GetEyeTrace()
+			if self.iedGo then Tr.Entity = self.iedGo.object end
 
 			if IsValid(Tr.Entity) and IsValid(Tr.Entity:GetPhysicsObject()) and Tr.Entity:GetPhysicsObject():GetMass() < 500 then
 				local min, max = Tr.Entity:GetModelBounds()
@@ -488,6 +433,8 @@ if SERVER then
 				local size = minmaxs[1] + minmaxs[2] + minmaxs[3]
 				if size <= 15 then return end
 
+				-- with both hands, first (homigrad/sh_ied.lua)
+				if not self.iedGo and hg.IED.Begin(self, Tr.Entity) then return end
 				local bomb = Tr.Entity
 				--bomb:GetPhysicsObject():SetMass(bomb:GetPhysicsObject():GetMass()+20)
 
@@ -501,10 +448,6 @@ if SERVER then
 
 				self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
 
-				net.Start("ied_have_the_bomb")
-				net.WriteEntity(self)
-				net.Broadcast()
-
 				Owner:EmitSound("snd_jack_hmcd_bombrig.wav",50,100,1,CHAN_AUTO)
 				self:SetNextPrimaryFire(CurTime()+2)
 				self.nextattackhuy = CurTime() + 2
@@ -517,6 +460,7 @@ if SERVER then
 		end
 
 		if (self.nextattackhuy or 0) <= CurTime() and (self.Planted or self.HaveTheBomb or self.PlantedOnSelf) and not self.KABOOM then
+			hg.IED.Press(self)
 			if self.PlantedOnSelf then
 				ExplodeTheItem(self, self:GetOwner())
 			else

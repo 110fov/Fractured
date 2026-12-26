@@ -111,13 +111,18 @@ local function hasNewThoughts(org)
 	return org.isPly and IsValid(org.owner) and org.owner:GetInfoNum("hg_newthoughts", 0) > 0
 end
 
+-- crushed: the whole limb, or below the joint often only the hand or the foot
+local function CrushOff(org, key, segment)
+	hg.organism.AmputateLimb(org, segment == "down" and math.random(2) == 1 and hg.EndOfLimb[key] or key, "blast")
+end
+
 local function legs(org, bone, dmg, dmgInfo, key, segment, boneindex, dir, hit, ricochet)
 	local oldDmg = org[key]
 	local dmg = dmg * 4
 	local amputateThreshold = org.isPly and player_crush_amputation_threshold or 4
 
 	if dmgInfo:IsDamageType(DMG_CRUSH) and dmg > amputateThreshold and !org[key.."amputated"] then
-		hg.organism.AmputateLimb(org, key)
+		CrushOff(org, key, segment)
 
 		return 0
 	end
@@ -182,7 +187,7 @@ local function arms(org, bone, dmg, dmgInfo, key, segment, boneindex, dir, hit, 
 	local amputateThreshold = org.isPly and player_crush_amputation_threshold or 4
 	
 	if dmgInfo:IsDamageType(DMG_CRUSH) and dmg > amputateThreshold and !org[key.."amputated"] then
-		hg.organism.AmputateLimb(org, key)
+		CrushOff(org, key, segment)
 
 		return 0
 	end
@@ -388,6 +393,7 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 end
 
 hook.Add("CanListenOthers", "CantHaveShitInDetroit", function(output, input, isChat, teamonly, text)
+	if hg.VoiceFx and hg.VoiceFx.asking then return end -- fractured: asked more often there, it must not hurt more
 	if IsValid(output) and output.organism and (output.organism.jaw == 1 or output.organism.jawdislocation) and output:Alive() and (output:IsSpeaking() or isChat) then
 		-- and !isChat and output:IsSpeaking()
 		output.organism.painadd = output.organism.painadd + 2 * (output:IsSpeaking() and 1 or (isChat and 5 or 0))

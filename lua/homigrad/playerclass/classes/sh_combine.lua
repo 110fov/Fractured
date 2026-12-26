@@ -214,10 +214,6 @@ local rebels = {
 function CLASS.Off(self)
     if CLIENT then return end
 
-	if eightbit and eightbit.EnableEffect and self.UserID then
-		eightbit.EnableEffect(self:UserID(), 0)
-	end
-
     RemoveCombineFromSquad(self)
 
     for k,v in ipairs(ents.FindByClass("npc_*")) do
@@ -271,10 +267,6 @@ end
 
 function CLASS.On(self, data)
     if CLIENT then return end
-
-	if eightbit and eightbit.EnableEffect and self.UserID then
-		eightbit.EnableEffect(self:UserID(), eightbit.EFF_PROOT) --!! placeholder
-	end
 
     if IsValid(self.FakeRagdoll) then
         hg.FakeUp(self, nil, nil, true)
@@ -775,6 +767,12 @@ if SERVER then
 
     hook.Add("HG_PlayerCanHearPlayersVoice","CombineRadio",function(listener,talker)
         if talker.PlayerClassName == "Combine" and listener.PlayerClassName == "Combine" and talker:Alive() then
+            -- fractured: the helmet radio, unless they stand together (homigrad/sv_voice_fx.lua)
+            local V = hg.VoiceFx
+            if V and listener ~= talker and listener:Alive() then
+                if V.Near(talker, listener) then return end
+                V.route = V.Signal(talker, listener)
+            end
             return true,false
         end
     end)

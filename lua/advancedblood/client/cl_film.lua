@@ -764,11 +764,24 @@ function FM.Feed(src, wd, vol)
 	-- (the wound's own opening, as wide as it is seen to be: a wound gets its mark a moment after
 	-- it is there, and its opening is known from then)
 	local r = OpenRadius(wd)
-	if c == nil or wd.fstate ~= s or wd.ftri ~= wd.tri or wd.fopenR ~= r then
+	-- (fractured: a long cut bleeds along all of its length, cl_woundfx.lua mk.line)
+	local line = wd.mark and wd.mark.line
+	if c == nil or wd.fstate ~= s or wd.ftri ~= wd.tri or wd.fopenR ~= r or wd.fline ~= line then
 		local mp, x, y = CH.CellOf(ch, wd.tri, wd.u, wd.v)
 		c = mp and CellAt(s, mp, x, y) or false
 		wd.fcell, wd.fstate, wd.ftri, wd.fopenR = c, s, wd.tri, r
 		wd.fopen = c and Opening(s, c, r) or nil
+		wd.fline = line
+		if c and line then
+			local seen, list = { [c] = true }, wd.fopen
+			for i = 1, #list do seen[list[i]] = true end
+			for i = 1, #line do
+				local at = line[i]
+				local mp2, x2, y2 = CH.CellOf(ch, at[1], at[2], at[3])
+				local q = mp2 and CellAt(s, mp2, x2, y2)
+				if q and not seen[q] then seen[q] = true list[#list + 1] = q end
+			end
+		end
 		-- (the wound's mark is told where in the film its opening lies: what is seen in the
 		-- opening is the blood that lies over it, cl_woundfx.lua)
 		local mk = wd.mark
@@ -1792,7 +1805,7 @@ local function Advance(s, now, maxSteps)
 end
 FM.Advance = Advance
 
-local order = {}
+local order, purse = {}, 0
 local function MoreUrgent(a, b) return a.fmPrio > b.fmPrio end
 
 -- All bodies, once per frame. The most important is stepped first; the others while there is time
@@ -1815,14 +1828,23 @@ function FM.Step()
 	end
 	for i = n + 1, #order do order[i] = nil end
 	if n == 0 then return end
+	-- (fractured: with K.share all films together may take that share of the time that passes, however
+	-- many bodies bleed and however much of them is wet. What they took too much of is waited for:
+	-- the blood on them then runs a little slower, the game does not.)
+	local share = K.share
+	if share then
+		purse = min(purse + min(RealFrameTime(), 0.1) * share, 0.004)
+		if purse <= 0 then return end
+	end
 	if n > 1 then table.sort(order, MoreUrgent) end
 	local t0 = SysTime()
-	local budget = C.cl.budget:GetFloat() * K.stepShare / 1000
+	local budget = share and purse or C.cl.budget:GetFloat() * K.stepShare / 1000
 	for i = 1, n do
-		local src = order[i]
-		prof.steps = prof.steps + Advance(src.film, now, K.maxSteps)
+		local film = order[i].film
+		prof.steps = prof.steps + Advance(film, now, share and film.na > 700 and 1 or K.maxSteps)
 		if SysTime() - t0 > budget then break end
 	end
+	if share then purse = purse - (SysTime() - t0) end
 	prof.step = prof.step + (SysTime() - t0) * 1000
 end
 

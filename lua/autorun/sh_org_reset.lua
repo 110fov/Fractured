@@ -55,6 +55,7 @@ if SERVER then
         for _, key in ipairs({ "larm", "rarm", "lleg", "rleg", "head" }) do
             org[key .. "artery"] = 0
             org[key .. "amputated"] = false
+            org[key .. "cut"] = false
         end
         org.larmartery = 0
         org.rarmartery = 0

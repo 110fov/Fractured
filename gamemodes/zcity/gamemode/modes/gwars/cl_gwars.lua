@@ -170,7 +170,7 @@ function MODE:HUDPaint()
 		end
 	end
 
-	if zb.ROUND_START + 8.5 < CurTime() then return end
+	if zb.ROUND_START + 10 < CurTime() then return end
 
 	if not lply:Alive() then return end
 	zb.RemoveFade()
@@ -181,7 +181,7 @@ function MODE:HUDPaint()
 
 	-- the words jump with the kick drum of the intro song
 	hg.Kit.Intro(t, {
-		len = 8.5,
+		len = 10,
 		title = "Gang Wars",
 		role = string.gsub(mine.name, "^an? ", ""),
 		col = mine.color1,

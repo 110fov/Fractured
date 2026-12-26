@@ -62,7 +62,7 @@ function MODE:HUDPaint()
 		surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
 	end
 
-	if zb.ROUND_START + 8.5 > CurTime() then
+	if zb.ROUND_START + 10 > CurTime() then
 		if not lply:Alive() and not lply:Team() == 0 then return end
 		local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
 		local team_ = lply:Team()

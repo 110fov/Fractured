@@ -266,7 +266,9 @@ function K.Paper(x, y, w, h, r, g, b, a, seed, lift)
 	K.Sheet(x, y, w, half, r, g, b, a, seed, false, e)
 	-- not evenly lit: a little darker towards the bottom
 	surface.SetDrawColor(r, g, b, a)
-	surface.DrawRect(x, y + half, w, h - half - e)
+	-- (a pixel over the seam: turned a little, it showed as a line)
+	local over = a > 240 and 1 or 0
+	surface.DrawRect(x, y + half - over, w, h - half - e + over * 2)
 	K.Grad("d", x, y + h * 0.35, w, h * 0.65 - e, 0, 0, 0, a * 0.13)
 	K.Sheet(x, y + h - e, w, e, r * 0.87, g * 0.87, b * 0.87, a, seed + 1, true, e)
 end
@@ -494,7 +496,7 @@ end
 ---------------------------------------------------------------------------
 -- weapon (or any) models on the screen: flat side to the viewer, longest side
 -- level, sized to the box. x, y, w, h are screen positions.
--- o: yaw, tilt (degrees), light (0..1), alpha (0..1), skin
+-- o: yaw, tilt (degrees), light (0..1), alpha (0..1), skin, mat (material over it)
 ---------------------------------------------------------------------------
 local models = {}
 local function ModelOf(path)
@@ -543,6 +545,7 @@ function K.Model(path, x, y, w, h, o)
 	local eye = m.mid - a:Forward() * dist
 	local light, alpha = o.light or 1, o.alpha or 1
 	if o.skin then m.ent:SetSkin(o.skin) end
+	if (o.mat or "") ~= m.ent:GetMaterial() then m.ent:SetMaterial(o.mat or "") end
 
 	cam.Start3D(eye, a, fov, x, y, w, h, 2, dist + m.long * 2 + 200)
 		render.SuppressEngineLighting(true)
@@ -765,40 +768,60 @@ end
 --    eyes with it), shift (pixels sideways), mod (Color laid over it), blend,
 --    still (drawn again in the same frame: do not move on)
 ---------------------------------------------------------------------------
-local person, personKey, personAt = nil, nil, 0
-local function PersonEnt(ply)
-	local mdl = ply:GetModel()
+-- (one for everybody who is on the screen: two people next to each other must not take turns)
+local persons = {}
+local function PersonEnt(ply, plain)
+	local mdl = plain or ply:GetModel()
 	if not mdl or mdl == "" then return end
+	local key = plain or ply
+	local person = persons[key]
 	if IsValid(person) and person.fracModel ~= mdl then person:Remove() person = nil end
 	if not IsValid(person) then
-		if not util.IsValidModel(mdl) then return end
+		-- (IsValidModel says no to anything that was not loaded yet)
+		if not util.IsValidModel(mdl) and not file.Exists(mdl, "GAME") then return end
 		person = ClientsideModel(mdl, RENDERGROUP_OTHER)
 		if not IsValid(person) then return end
 		person:SetNoDraw(true)
 		person:SetPos(vector_origin)
 		person.fracModel = mdl
-		personAt = 0
+		person.fracAt = 0
+		persons[key] = person
 		local seq = person:LookupSequence("idle_all_01")
 		if seq and seq >= 0 then person:ResetSequence(seq) end
 	end
 	-- clothes can arrive a moment after the model
-	if RealTime() - personAt > 0.4 then
-		personAt = RealTime()
+	if not plain and RealTime() - person.fracAt > 0.4 then
+		person.fracAt = RealTime()
 		person:SetSkin(ply:GetSkin() or 0)
 		for i = 0, ply:GetNumBodyGroups() - 1 do person:SetBodygroup(i, ply:GetBodygroup(i)) end
 		for i = 0, 31 do person:SetSubMaterial(i, ply:GetSubMaterial(i) or "") end
 		local col = ply:GetPlayerColor()
 		person.GetPlayerColor = function() return col end
+		-- (cl_fake.lua gives every entity a GetPlayerColor that reads this one, and it wins)
+		person:SetNWVector("PlayerColor", col)
 	end
 	person.fracUsed = RealTime()
 	return person
 end
 timer.Create("FracKitPerson", 5, 0, function()
-	if IsValid(person) and RealTime() - (person.fracUsed or 0) > 5 then person:Remove() person = nil end
+	for key, e in pairs(persons) do
+		if not IsValid(e) then persons[key] = nil
+		elseif RealTime() - (e.fracUsed or 0) > 5 then e:Remove() persons[key] = nil end
+	end
 end)
 
-local function PersonDraw(ply, ent)
+local SHADE = Color(3, 3, 4)
+local BLACK = CreateMaterial("frack_shade", "UnlitGeneric", { ["$basetexture"] = "vgui/white", ["$model"] = 1 })
+local function PersonDraw(ply, ent, o)
+	if o.dark then
+		-- only a shape: nothing to tell who it is
+		render.MaterialOverride(BLACK)
+		ent:DrawModel()
+		render.MaterialOverride()
+		return
+	end
 	ent:DrawModel()
+	if o.model then return end
 	local acc = ply.GetNetVar and ply:GetNetVar("Accessories")
 	if not acc or not hg.Accessories or not DrawAccesories then return end
 	if not istable(acc) then acc = { acc } end
@@ -809,11 +832,11 @@ local function PersonDraw(ply, ent)
 end
 
 function K.Person(x, y, w, h, o)
-	local ply = LocalPlayer()
+	local ply = o and IsValid(o.ply) and o.ply or LocalPlayer()
 	if not IsValid(ply) or w < 2 or h < 2 then return false end
-	local ent = PersonEnt(ply)
-	if not ent then return false end
 	o = o or {}
+	local ent = PersonEnt(ply, o.model)
+	if not ent then return false end
 	local light = o.light or 1
 	if light <= 0.01 then return true end
 	local fov = 26
@@ -823,7 +846,7 @@ function K.Person(x, y, w, h, o)
 		ent:SetAngles(Angle(0, o.yaw or 0, 0))
 		ent:FrameAdvance(math.min(RealFrameTime(), 0.1))
 		local far = o.look and 72 or 50
-		ent:SetPoseParameter("head_yaw", math.Clamp(-(o.yaw or 0), -far, far))
+		ent:SetPoseParameter("head_yaw", o.head or math.Clamp(-(o.yaw or 0), -far, far))
 		if o.look then
 			ent:SetPoseParameter("head_pitch", o.nod or 0)
 			ent:SetEyeTarget(Vector(dist, 0, 64))
@@ -841,11 +864,11 @@ function K.Person(x, y, w, h, o)
 		render.SetModelLighting(BOX_FRONT, 0.13 * light, 0.13 * light, 0.13 * light)
 		render.SetModelLighting(BOX_RIGHT, 1.05 * light, 1.0 * light, 0.94 * light)
 		render.SetModelLighting(BOX_LEFT, 0.5 * light * tint.r / 255, 0.5 * light * tint.g / 255, 0.5 * light * tint.b / 255)
-		local mod = o.mod or color_white
+		local mod = o.mod or o.dark and SHADE or color_white
 		render.SetColorModulation(mod.r / 255, mod.g / 255, mod.b / 255)
 		render.SetBlend(o.blend or 1)
 		-- a broken hat must not leave the 3D view open
-		local ok, err = pcall(PersonDraw, ply, ent)
+		local ok, err = pcall(PersonDraw, ply, ent, o)
 		render.SetBlend(1)
 		render.SetColorModulation(1, 1, 1)
 		render.SuppressEngineLighting(false)
@@ -886,6 +909,9 @@ function K.PersonIn(t, x, y, w, h, o)
 			if i % 4 == step % 4 then
 				o.shift, o.still, o.blend = off + U(16) * (i % 2 == 0 and 1 or -1), true, 0.35
 				o.mod = GHOST[i % 2 + 1]
+				-- (the 3D view of the one before took the strip away)
+				render.SetScissorRect(0, 0, 0, 0, false)
+				render.SetScissorRect(0, top, ScrW(), bottom, true)
 				K.Person(x, y, w, h, o)
 				o.mod, o.blend = nil, blend
 			end
@@ -902,14 +928,14 @@ end
 --
 -- Black. The mode is written top left, you stand in the light on the right,
 -- and who you are gets painted across the middle. Then the black lifts off softly,
--- darkest at the edges, and you are standing there in the game itself: the camera
--- goes round you and into your own eyes (homigrad/hud/cl_intro_camera.lua).
+-- darkest at the edges, and you are looking out of your own eyes in the game itself.
 --
 -- t = seconds in. o:
 --   len        when it is completely gone
 --   title      the mode; kind = the variant ("Wild west")
 --   role, col  who you are, and its colour
 --   lines      { { text = , col = , small = } ... } under the role
+--   behind     function(k, w, h), draws what stands behind you
 --   goal       what you have to do
 --   beat       0..1, bumps the role with the music
 --   text       function(text, font, x, y, col, k, id) draws text its own way
@@ -948,6 +974,8 @@ local function Painted(text, font, x, y, col, k)
 	return w, h
 end
 
+K.PaintIn = Painted
+
 function K.Intro(t, o)
 	local w, h = ScrW(), ScrH()
 	if o.keep and t > o.len then return end
@@ -961,7 +989,6 @@ function K.Intro(t, o)
 
 	local old = DisableClipping(true)
 	if open > 0 then
-		if hg.IntroCamera then hg.IntroCamera(o.len - t) end
 		K.Reveal(open)
 	else
 		surface.SetDrawColor(0, 0, 0, 255)
@@ -975,6 +1002,7 @@ function K.Intro(t, o)
 		local pk = K.InOut((t - 0.5) / 1.6) * a
 		if pk > 0 then
 			K.Glow(w * 0.76, h * 0.5, w * 0.34, h * 0.75, cr, cg, cb, 46 * pk)
+			if o.behind then o.behind(pk, w, h) end
 			K.Person(w * 0.52, 0, w * 0.48, h, { light = pk, yaw = 20 - t * 1.2, look = true, nod = 2, span = 60, z = 46, tint = col })
 			K.Grad("d", w * 0.45, h * 0.62, w * 0.55, h * 0.38, 0, 0, 0, 255)
 			K.Grad("l", w * 0.45, 0, w * 0.2, h, 0, 0, 0, 220)

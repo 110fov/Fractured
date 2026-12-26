@@ -122,6 +122,9 @@ local ang2 = Angle()
 
 hook.Add("HUDShouldDraw", "hg.HUDShouldDraw", function(id)
 	if (fakeTimer and fakeTimer - 2 > CurTime()) then
+		-- (a mode with a death screen of its own draws it on the HUD)
+		local round = CurrentRound and CurrentRound()
+		if round and round.NoDeathScreen then return end
 		return false
 	end
 end)
@@ -667,7 +670,7 @@ hook.Add("OnNetVarSet","wounds_netvar2",function(index, key, var)
 		--local ent = hg.RagdollOwner(ent) or ent
 		
 		if IsValid(ent) then
-			if ent.arterialwounds then
+			if ent.arterialwounds and var then
 				for i = 1, #ent.arterialwounds do
 					if not var[i] then continue end
 					var[i][5] = ent.arterialwounds[i][5]
@@ -949,7 +952,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 					local size = math.random(0, 1) * math.max(math.min(wound[1], 1), 0.5)
 					if seen and ent:LookupBone(wound[4]) then
 						local bone = wound[4]
-						local should = !(hg.amputatedlimbs2[bone] and org[hg.amputatedlimbs2[bone].."amputated"])
+						local should = bone == "ValveBiped.Bip01_Head1" and !org.headamputated or bone ~= "ValveBiped.Bip01_Head1" and !hg.BoneLost(org, bone)
 
 						if !should then continue end
 
@@ -1019,7 +1022,7 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 					if seen and ent:LookupBone(wound[4]) then
 						local bone = wound[4]
 
-						local should = !(hg.amputatedlimbs2[bone] and org[hg.amputatedlimbs2[bone].."amputated"])
+						local should = bone == "ValveBiped.Bip01_Head1" and !org.headamputated or bone ~= "ValveBiped.Bip01_Head1" and !hg.BoneLost(org, bone)
 
 						if !should then continue end
 
@@ -1199,6 +1202,10 @@ function hg.HeadGone(ent, ply)
 end
 
 function hg.GoreCalc(ent, ply)
+	-- torn in half: the wound covers it, there are no legs with stumps of their own
+	local halved = ent:IsRagdoll() and hg.TorsoGone and hg.TorsoGone(ent)
+	if halved then hg.TorsoCut(ent) end
+
 	local org = ent.new_organism or ent.organism
 
 	-- Bone indices are constant for a model. Looking all five up on every
@@ -1210,6 +1217,8 @@ function hg.GoreCalc(ent, ply)
 		for bone, nam in pairs(limbs) do
 			goreBones[bone] = ent:LookupBone(nam)
 		end
+		goreBones.ends = {}
+		for limb, nam in pairs(hg.LimbEndBone) do goreBones.ends[limb] = ent:LookupBone(nam) end
 		ent.hgGoreBones = goreBones
 		ent.hgGoreBoneModel = goreModel
 	end
@@ -1239,6 +1248,7 @@ function hg.GoreCalc(ent, ply)
 	end
 
 	for bone, nam in pairs(limbs) do
+		if halved and (bone == "lleg" or bone == "rleg") then continue end
 		local amputated = org[bone.."amputated"]
 		local broken = org[bone] == 1
 
@@ -1297,8 +1307,20 @@ function hg.GoreCalc(ent, ply)
 			continue
 		end
 		
-		local bon = goreBones[bone]
+		-- only the hand or the foot came off: everything above it stays
+		local code = bone ~= "head" and hg.StumpCode(ent, ply, bone) or 0
+		local cut = code >= 200
+		local bon = cut and goreBones.ends[bone] or goreBones[bone]
+		if cut then
+			nam = hg.LimbEndBone[bone]
+			local whole = goreBones[bone]
+			if whole and !ent:GetManipulateBoneScale(whole):IsEqualTol(vecFull, 0.01) then ent:ManipulateBoneScale(whole, vecFull) end
+		end
 		if !bon then continue end
+
+		-- the stump: what is gone folds away inside the limb, the wound closes the end (cl_stumps.lua)
+		if hg.TornOff and hg.TornOff(ent, bone) then continue end
+		if bone ~= "head" and hg.DrawStump(ent, ply, bone, bon, code) then continue end
 
 		local mat = ent:GetBoneMatrix(bon)
 		local mat2 = ent:GetBoneMatrix(bon - 1)

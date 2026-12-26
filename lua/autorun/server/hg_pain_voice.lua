@@ -169,6 +169,8 @@ timer.Create("HG_FacePainNW", 0.4, 0, function()
 			out = (org.otrub or org.incapacitated) and true or false
 			local blood = org.blood or 5000
 			fear = math.Clamp((4500 - blood) / 2000, 0, 1)
+			-- scared out of their mind (homigrad/fake/sv_physgun_panic.lua)
+			if (ply.hgTerror or 0) > CurTime() then fear = 1 end
 		end
 		pain = math.Round(pain, 2)
 		fear = math.Round(fear, 2)

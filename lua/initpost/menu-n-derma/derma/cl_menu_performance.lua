@@ -12,6 +12,13 @@ local PRESET = {
 	hg_artery_decals            = { 0, 1, 1, 1 },
 	hg_perf_pose_reuse          = { 1, 1, 1, 1 },
 	hg_perf_shadow_dist         = { 0, 250, 500, 700 },
+	hg_shadow_max_exact         = { 0, 4, 10, 16 },
+	hg_shadow_fps               = { 15, 24, 40, 0 },
+	hg_shadow_weapons           = { 0, 1, 2, 2 },
+	hg_shadow_people_dist       = { 600, 1500, 3000, 0 },
+	hg_shadow_corpses           = { 0, 1, 1, 1 },
+	hg_shadow_things            = { 0, 1, 1, 1 },
+	hg_shadow_things_dist       = { 400, 800, 2000, 0 },
 	hg_perf_max_corpses         = { 6, 12, 0, 0 },
 	hg_tpik_autoscale           = { 1, 1, 1, 1 },
 	hg_tpik_distance            = { 300, 500, 800, 1024 },
@@ -23,6 +30,8 @@ local PRESET = {
 	hg_burn_smoke_max           = { 1, 3, 5, 6 },
 	hg_dynamic_fabric           = { 0, 0, 1, 1 },
 	hg_potatopc                 = { 1, 0, 0, 0 },
+	hg_oil_quality              = { 0, 1, 2, 3 },
+	hg_boom_fx                  = { 0, 1, 2, 2 },
 	r_decals                    = { 200, 500, 1024, 2048 },
 	r_shadows                   = { 0, 1, 1, 1 },
 	r_WaterDrawReflection       = { 0, 0, 1, 1 },
@@ -59,7 +68,6 @@ Add(G, "gmod_mcore_test", "Use several processor cores", "Usually a clear gain. 
 
 G = "Players"
 Add(G, "hg_perf_pose_reuse", "Pose everybody once per frame", "Shadows and water reuse the pose instead of working it out again. Looks the same.", "bool")
-Add(G, "hg_perf_shadow_dist", "Detailed player shadows up to", "Players further away get none. 0 turns them off, 40 units are about a metre.", "int", 0, 3000)
 Add(G, "hg_tpik_distance", "Hands on weapons up to", "Beyond this, arms use the plain animation. 0 has no limit and is heavy.", "int", 0, 2048)
 Add(G, "hg_tpik_autoscale", "Shorten that in a crowd", "The more people you see, the sooner far away arms are simplified.", "bool")
 Add(G, "hg_anims_draw_distance", "Extra body movement up to", "Leaning, turning heads and the like. 0 has no limit.", "int", 0, 4096)
@@ -84,13 +92,29 @@ Add(G, "hg_perf_max_corpses", "Corpses drawn at once", "Only the nearest ones. 0
 
 G = "Fire, smoke and guns"
 Add(G, "hg_maxsmoketrails", "Smoke from barrels", "Most smoke trails at the same time.", "int", 0, 20)
+Add(G, "hg_boom_fx", "Explosion effects", "Dust, sparks, smoke and the pressure wave of explosions. 0 is off, 1 light, 2 full.", "int", 0, 2)
+Add(G, "hg_oil_quality", "Burning oil", "How many flames burning oil shows at once. 0 is few, 3 is many.", "int", 0, 3)
 Add(G, "cl_ejectbrass", "Flying cartridges", "Empty cases thrown out by guns.", "bool")
 Add(G, "hg_optimise_scopes", "Lighter scopes", "1 lowers detail around you while you scope in, 2 even more.", "int", 0, 2)
 Add(G, "hg_burn_decal_max", "Burns per body", "Most burn marks on one person.", "int", 0, 40)
 Add(G, "hg_burn_smoke_max", "Smoking bodies", "Most burned bodies that smoke at once.", "int", 0, 20)
 
+G = "Shadows"
+Add(G, "r_shadows", "Shadows", "Shadows of people and objects. Off, nothing below matters.", "bool")
+Add(G, "hg_perf_shadow_dist", "Exact poses up to", "Swings, aiming and missing limbs show in the shadow. Further away it is the plain walking pose. 40 units are about a metre, 0 is never.", "int", 0, 3000)
+Add(G, "hg_shadow_max_exact", "Exact poses at once", "The nearest people come first.", "int", 0, 64)
+Add(G, "hg_shadow_fps", "Shadow movement rate", "How often per second the shadows of people move. 0 is as often as the picture, up to 60.", "int", 0, 60)
+Add(G, "hg_shadow_weapons", "Weapons in shadows", "0 is none, 1 what somebody holds, 2 what hangs on the back as well.", "int", 0, 2)
+Add(G, "hg_shadow_people_dist", "Shadows of people up to", "Further away people have none at all. 0 has no limit.", "int", 0, 6000)
+Add(G, "hg_shadow_own", "Your own shadow", "The one you see at your feet.", "bool")
+Add(G, "hg_shadow_corpses", "Shadows of corpses", "Bodies on the ground.", "bool")
+Add(G, "hg_shadow_things", "Shadows of objects", "Furniture, boxes, weapons on the floor.", "bool")
+Add(G, "hg_shadow_things_dist", "Shadows of objects up to", "0 has no limit.", "int", 0, 6000)
+Add(G, "hg_shadow_sun", "Shadows follow the sun", "Off, they fall the way the map wants. That comes back after a reconnect.", "bool")
+Add(G, "hg_shadow_length", "Shadow reach", "How far away from somebody their shadow can still land: jumping, falling, on a roof, on a wall.", "int", 40, 400)
+Add(G, "hg_shadow_dark", "Shadow darkness", "In percent.", "int", 0, 100)
+
 G = "World"
-Add(G, "r_shadows", "Shadows", "Shadows of players and objects.", "bool")
 Add(G, "r_WaterDrawReflection", "Reflections on water", "Draws the world a second time wherever there is water.", "bool")
 Add(G, "r_WaterDrawRefraction", "Seeing through water", "Draws what is below the surface again.", "bool")
 Add(G, "r_3dsky", "Distant scenery", "Buildings and hills outside the map.", "bool")

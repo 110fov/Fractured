@@ -121,7 +121,9 @@ local function decalBlood(pos, normal, trace, artery, owner, quiet, hitVel)
 		end
 	end
 
-	local allowDecal = allowDropDecal()
+	-- a body has its own mark (hg.BodyBloodHit); a floor decal there turns into a flat rectangle
+	local on = trace and trace.Entity
+	local allowDecal = not (IsValid(on) and (on:IsPlayer() or on:IsRagdoll() or on:IsNPC())) and allowDropDecal()
 
 	if quiet then
 		if allowDecal then
@@ -375,8 +377,7 @@ local function physics(mul)
 			local ph = ent:TranslatePhysBoneToBone(result.PhysicsBone)
 			ph = ph ~= -1 and ph or 0
 			local nam = ent:GetBoneName(ph)
-			local limb = hg.amputatedlimbs2 and hg.amputatedlimbs2[nam]
-			shouldhit = not (ent.organism and limb and ent.organism[limb .. "amputated"])
+			shouldhit = not hg.BoneLost(ent.organism, nam)
 
 			if result.StartSolid or ent:IsVehicle() then
 				part.ignore = ent

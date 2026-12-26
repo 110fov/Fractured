@@ -548,7 +548,7 @@ local function BodySig(p, n)
 	for i = 1, n do
 		local b = bodyList[i]
 		local c = b:WorldSpaceCenter()
-		local m = b:GetBoneMatrix(0)
+		local m = ABL.BoneMatrix(b, 0)
 		local t = m and m:GetTranslation() or c
 		sig = sig + floor(c.x * 2 + 0.5) * 3 + floor(c.y * 2 + 0.5) * 5 + floor(c.z * 2 + 0.5) * 7
 			+ floor(t.x * 2 + 0.5) * 11 + floor(t.y * 2 + 0.5) * 13 + floor(t.z * 2 + 0.5) * 17 + i * 101
@@ -570,7 +570,7 @@ local function BodyMask(p, n)
 		local hbs = BM_.Hitboxes(body)
 		for hi = 1, hbs and #hbs or 0 do
 			local hb = hbs[hi]
-			local M = body:GetBoneMatrix(hb.bone)
+			local M = ABL.BoneMatrix(body, hb.bone)
 			if M then
 				local r11, r12, r13, t1, r21, r22, r23, t2, r31, r32, r33, t3 = M:Unpack()
 				-- (a bone scaled away, an amputated limb or a head hidden for the camera, covers nothing)

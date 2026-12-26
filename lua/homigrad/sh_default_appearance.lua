@@ -18,6 +18,7 @@ local DEFAULT_APPEARANCE_MODES = {
     framed = true,
     hitman = true,
     undercover = true,
+    rivals = true,
     seenoevil = true, -- its shared look comes from MODE:PlayerAppearance
 
     brawl = true,

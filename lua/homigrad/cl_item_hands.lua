@@ -13,11 +13,11 @@ local LOW = { reach = 0.36, close = 0.45, bring = 0.47, away = 1, len = 1.36, up
 local HIGH = { reach = 0.24, close = 0.31, bring = 0.33, away = 0.74, len = 1.04 }
 
 
-local cvThird, cvGopro
+local cvThird
 local function OwnEyes(ply)
 	if ply ~= LocalPlayer() or GetViewEntity() ~= ply then return false end
-	cvThird, cvGopro = cvThird or GetConVar("hg_thirdperson"), cvGopro or GetConVar("hg_gopro")
-	return not (cvThird and cvThird:GetBool()) and not (cvGopro and cvGopro:GetBool())
+	cvThird = cvThird or GetConVar("hg_thirdperson")
+	return not (cvThird and cvThird:GetBool()) and not (hg.LensOn and hg.LensOn())
 end
 
 hg = hg or {}
@@ -33,7 +33,7 @@ end
 
 net.Receive("FracItemHands", function()
 	local ply = net.ReadEntity()
-	local toss, big = net.ReadUInt(3), net.ReadBool()
+	local toss, big = net.ReadUInt(4), net.ReadBool()
 	local pos, ang = net.ReadVector(), net.ReadAngle()
 	local model = net.ReadString()
 	local org = net.ReadBool() and net.ReadVector() or nil
@@ -91,7 +91,7 @@ local function Ghost(ply, a)
 	a.axis = s.x >= s.y and s.x >= s.z and Vector(1, 0, 0) or s.y >= s.z and Vector(0, 1, 0) or Vector(0, 0, 1)
 	a.half = math.min(math.max(s.x, s.y, s.z) * a.scale * 0.28, 9)
 	-- whatever happens to the player, it doesn't stay behind
-	SafeRemoveEntityDelayed(g, a.toss and 1 or a.T.len)
+	SafeRemoveEntityDelayed(g, a.toss and 1 or a.T.len + 1)
 	return g
 end
 
@@ -125,12 +125,17 @@ local function Grab(ply, wpn, a, t)
 	local s = side == "R" and 1 or -1
 	local carry = E((t - T.bring - 0.07) / (AWAY - T.bring - 0.07))
 	local lift = E((t - T.bring) / 0.24) * (1 - carry)
+	-- it is live (cl_electrocution.lua): the hand can't open, the arm folds up with it, shaking
+	local shock, buzz, surge = nil, 0, 0
+	if ply.hgShock and hg.ShockHold then shock, buzz, surge = hg.ShockHold(ply) end
+	if shock then w, carry, lift = 1, shock, 0 end
 
 	-- a weapon comes up in front of the chest, anything else goes to the pocket
 	-- (your own eyes are bent over it: not right in front of them)
 	local near = OwnEyes(ply) and empty
 	local rest = isGun and (fr.mid + fwd * (near and 19 or 12) - up * (near and 12 or 8) + right * (4 * s)) or (fr.mid + fwd * 5 - up * 19 + right * (8.5 * s))
 	if stow > 0 then rest = Mix(stow, rest, a.big and fr.mid + up * 9 - fwd * 2 + right * (9 * s) or fr.mid + fwd * 3 - up * 18 + right * (9 * s)) end
+	if shock then rest = fr.mid + fwd * (13 + 0.7 * buzz) - up * (8 - 4 * surge + 0.6 * buzz) + right * ((a.big and 1 or 5) * s + 0.9 * buzz) end
 	-- over it first, then down onto it
 	local hover = 1 - E((t - T.reach * 0.35) / (T.reach * 0.65))
 	local at = Mix(carry, a.pos, rest) + (up * 2 + fwd * 3) * math.sin(carry * math.pi) + up * (6 * lift + 7 * hover)
@@ -170,7 +175,8 @@ local function Grab(ply, wpn, a, t)
 	H.Pole(ply, side, pole, w)
 	H.Place(ply, wpn, side, wrist, ang, w)
 	local shut = E((t - T.reach + 0.04) / (T.close - T.reach + 0.04)) * (1 - E((t - AWAY - late) / 0.12))
-	local curl = a.big and 1 or 1.15
+	if shock then shut = 1 end
+	local curl = shock and 1.45 or a.big and 1 or 1.15
 	-- on the way there the hand opens, further for something thick
 	local open = math.sin(math.Clamp(t / T.reach, 0, 1) * math.pi) * (a.big and 1 or 0.55)
 	H.Fingers(ply, side, { Lerp(shut, 2, -34 * curl) + 9 * open, Lerp(shut, -6, -42 * curl) + 6 * open, Lerp(shut, -4, -26 * curl) + 4 * open, w = w, thumb = Angle(0, -10 * (1 - shut) - 14 * open, 0) })
@@ -184,6 +190,13 @@ local function Grab(ply, wpn, a, t)
 		H.ElbowOut(ply, fr, "L", 11, 11, -4)
 		H.Place(ply, wpn, "L", H.Reach(fr, "L", H.WristFor(other, la), 21), la, w2)
 		H.Fingers(ply, "L", { Lerp(shut, -5, -30), Lerp(shut, -9, -38), Lerp(shut, -6, -24), w = w2 })
+	elseif shock and empty and side == "R" and hg.CanUseLeftHand(ply) then
+		-- the free arm is drawn up against the chest, a fist
+		local la = H.PalmAngle(right * 0.55 + up * 0.7 + fwd * 0.25, -fwd * 0.85 + right * 0.2)
+		ply.lerp_lh = 1
+		H.ElbowOut(ply, fr, "L", 8, 4 + 5 * surge, 2)
+		H.Place(ply, wpn, "L", H.Reach(fr, "L", H.WristFor(fr.mid + fwd * (7 + 0.6 * buzz) - right * (7 + 3 * surge) - up * (6 - 5 * surge - 0.7 * buzz), la), 21), la, shock)
+		H.Fingers(ply, "L", { -44, -58, -38, w = shock })
 	elseif a.low and empty and side == "R" and hg.CanUseLeftHand(ply) then
 		-- the other hand leans on the knee
 		local w2 = E((t - 0.1) / 0.3) * (1 - E((t - T.up - 0.1) / 0.4))
@@ -203,7 +216,7 @@ local function Grab(ply, wpn, a, t)
 		return
 	end
 	-- from where it lay into the hand as the fingers close
-	local k = E((t - T.reach) / (T.close - T.reach + 0.06))
+	local k = shock and 1 or E((t - T.reach) / (T.close - T.reach + 0.06))
 	local level = Angle(0, fwd:Angle().y, 0)
 	level.y = a.ang.y + math.AngleDifference(level.y, a.ang.y) * carry
 	local ga = held or LerpAngle(carry, a.ang, level)
@@ -281,6 +294,17 @@ local function Toss(ply, wpn, a, t)
 	elseif not rightHand and hg.CanUseLeftHand(ply) then
 		wrist, ang, palm = Arm("L")
 	end
+	-- the free hand points at them, then the elbow is pulled in as the other arm comes round
+	if K.off and rightHand and hg.CanUseLeftHand(ply) then
+		local ox, oy, oz = M.At(K.off, t)
+		local aim = E(t / 0.14) * (1 - E((t - 0.3) / 0.16))
+		local la = H.PalmAngle(V(fr, Lerp(aim, 0.55, 0.95), -0.15, Lerp(aim, -0.6, 0.15), -1), V(fr, 0.1, -0.55, -0.8, -1))
+		ply.lerp_lh = 1
+		local lw = H.Reach(fr, "L", H.WristFor(fr.mid + V(fr, ox, oy, oz, -1), la), 22)
+		H.ElbowOut(ply, fr, "L", 11, 10, Lerp(aim, -7, 2), w)
+		H.Place(ply, wpn, "L", lw, la, w)
+		H.Fingers(ply, "L", { Lerp(aim, -34, -10), Lerp(aim, -44, -14), Lerp(aim, -30, -8), w = w })
+	end
 	if not g then return end
 	if not palm then g:Remove() return end
 
@@ -330,7 +354,7 @@ end
 local function BackDraw(ply, wpn)
 	local d = wpn.deploy
 	if not d or not wpn.FromBack or not wpn:FromBack() or not hg.CanUseRightHand(ply) then return end
-	local len = (wpn.CooldownDeploy or 1) / math.max(wpn.Ergonomics or 1, 0.1)
+	local len = wpn:DeployLen()
 	local t = 1 - (d - CurTime()) / math.max(len, 0.1)
 	if t <= 0 or t >= 0.85 then return end
 	H = H or hg.FracHands
@@ -360,11 +384,15 @@ end
 
 function hg.ItemHands(ply, ent, wpn)
 	local a = ply.fracItem
-	if ent == ply and IsValid(wpn) and wpn.deploy and not (a and not a.toss) then BackDraw(ply, wpn) end
+	-- (hgOneHand: it is out, the other hand is on its way to it)
+	if ent == ply and IsValid(wpn) and (wpn.deploy or ply.hgOneHand) and wpn.DeployLen and not (a and not a.toss) then
+		if not (hg.GunDraw and hg.GunDraw.Hands(ply, wpn)) then BackDraw(ply, wpn) end
+	end
 	if not a then return end
 	H = H or hg.FracHands
 	local t = (CurTime() - a.at) * (a.rate or 1)
 	local throw = a.toss and (hg.ItemMoves.TOSS[a.toss] or hg.ItemMoves.TOSS[1])
+	if not a.toss and ply.hgShock and hg.ShockHold and hg.ShockHold(ply) then t = math.min(t, a.T.close) end
 	-- another weapon in hand before it was thrown: nothing is thrown
 	if a.held and t < throw.release - 0.08 and IsValid(wpn) and wpn:EntIndex() ~= a.wep then t = 99 end
 	if ent ~= ply or not IsValid(wpn) or not H or t < 0 or t > (throw and throw.len or a.T.len) or not ply:Alive()
@@ -414,8 +442,14 @@ local function BendFor(ply, a, side, low, fwd, right)
 	return 60
 end
 
+local OWN_BODY = { Body = function(wpn) return wpn:FracBody() end }
+local WIPE_BODY = { Body = function(wpn)
+	local l, t, d = hg.FaceWipeBody(wpn:GetOwner())
+	return l or 0, t or 0, d or 0
+end }
 function hg.BodyDip(ply, ent, wpn)
 	if ent ~= ply then return end
+	if ply.hgTooth and hg.ToothHead then hg.ToothHead(ply) end -- spitting out a tooth (cl_toothspit.lua)
 	local neck = ply:GetNWBool("ZC_NeckStagger", false)
 	local a = ply.fracItem
 	local st = ply.fracDip
@@ -424,9 +458,23 @@ function hg.BodyDip(ply, ent, wpn)
 	if trip and CurTime() - trip.at > 0.85 then ply.fracStumble, trip = nil, nil end
 	-- a knife drawn back for a charged blow (melee_combat/sh_melee_charge.lua)
 	local swing = IsValid(wpn) and wpn.hgArm and hg.MeleeCharge or nil
+	-- any blow with a knife (melee_combat/cl_melee_swap.lua)
+	if not swing and IsValid(wpn) and wpn.hgStance and hg.MeleeSwap.Moving(wpn) then swing = hg.MeleeSwap end
 	-- a weapon coming out of the pocket or off the back (cl_melee_draw.lua)
 	if not swing and IsValid(wpn) and wpn.hgDraw and hg.MeleeDraw then swing = hg.MeleeDraw end
-	if not neck and not a and not st and not loot and not trip and not swing then return end
+	if not swing and IsValid(wpn) and wpn.deploy and wpn.DeployLen and hg.GunDraw and hg.GunDraw.State(wpn, ply) then swing = hg.GunDraw end -- (cl_gun_draw.lua)
+	-- a weapon that moves the body itself (the mace: melee_combat/cl_mace_pose.lua)
+	if IsValid(wpn) and wpn.FracBody and wpn:FracBody() then swing = OWN_BODY end
+	-- wiping the face with the palm (autorun/client/cl_screen_blood.lua)
+	if not swing and IsValid(wpn) and wpn:GetOwner() == ply and hg.FaceWipeBody and hg.FaceWipeBody(ply) then swing = WIPE_BODY end
+	local making = ply.hgCraft or ply.hgDress or ply.hgGive -- (sh_craft_hands.lua, sh_dress.lua, sh_medscenes.lua)
+	local help = (ply.hgHelp or ply.hgHelpOut) and hg.HelpUp and hg.HelpUp.Body -- (movement/sh_help_up.lua)
+	local sick = ply.hgPuke and hg.PukePose -- (sh_puke.lua)
+	local sneeze = ply.hgSneeze and hg.Sneezing -- (sh_sneeze.lua)
+	local wrist = not making and (ply.ZC_AA_Ease or 0) > 0.01 and hg.WristBody -- holding an opened wrist (cl_frac_hands.lua)
+	-- a weapon out of somebody, or out of oneself (sh_pullout.lua, cl_pullout_pose.lua)
+	local pull = hg.Pullout and hg.Pullout.Body and (ply.hgPull or ply:GetNWInt("hg_pull_id", 0) ~= 0) and hg.Pullout
+	if not neck and not a and not st and not loot and not trip and not swing and not making and not pull and not help and not sick and not sneeze and not wrist then return end
 	if not hg.ReachLeg or not hg.bone_apply_matrix then return end
 	H = H or hg.FracHands
 
@@ -444,10 +492,16 @@ function hg.BodyDip(ply, ent, wpn)
 	local yaw = Angle(0, ply:EyeAngles().y, 0)
 	local fwd, right = yaw:Forward(), yaw:Right()
 	local hips, most, eyes, twist = 0, 48, 0, 0
+	local shift, stepF, stepU = 0, 0, 0
+	local lifts
+	local roll, across, nod, look = 0, 0, 0, 0 -- (hands at work: sh_craft_hands.lua)
 
 	if a and not a.toss then
 		local t = now - a.at
 		local T = a.T
+		local shock, buzz, surge
+		if ply.hgShock and hg.ShockHold then shock, buzz, surge = hg.ShockHold(ply) end
+		if shock then t = math.min(t, T.close) end
 		if t >= 0 and t < T.len then
 			local down = H.Ease(t / T.reach) * (1 - H.Ease((t - T.bring - 0.1) / (T.len - T.bring - 0.2)))
 			-- (the crouch itself is a real one: hook "frac_item_crouch" below)
@@ -472,6 +526,13 @@ function hg.BodyDip(ply, ent, wpn)
 			drop = drop + (KneeOf(st.need, st.low) + 1.2) * kl
 			lean = lean + (st.need + 3) * k
 			hips, most = st.need * HIPS * k, 60
+			-- current in it: up as straight as a post, the back hollow, thrown about by the surges
+			if shock then
+				local r = 1 - shock
+				drop, eyes, hips = drop * r, eyes * r, hips * r
+				lean = lean * r - (8 + 8 * surge + 1.4 * buzz) * shock
+				twist = twist * r + (4 * buzz * surge + 1.2 * buzz) * shock
+			end
 		end
 	elseif a and a.toss then
 		local t = (now - a.at) * (a.rate or 1)
@@ -479,12 +540,20 @@ function hg.BodyDip(ply, ent, wpn)
 		local K = hg.ItemMoves.TOSS[a.toss] or hg.ItemMoves.TOSS[1]
 		if t >= 0 and t < K.len then
 			local l, tw = hg.ItemMoves.At(K.lean, t)
+			if K.hips then
+				-- standing still the front foot steps into it; on the move the legs are busy
+				local still = math.Clamp(1.5 - ply:GetVelocity():Length2D() / 60, 0, 1)
+				local f, d = hg.ItemMoves.At(K.hips, t)
+				shift, drop = shift + f * still, drop + d * Lerp(still, 0.5, 1)
+				local sf, su = hg.ItemMoves.At(K.step, t)
+				if still > 0 then stepF, stepU = sf * still, su * still end
+			end
 			lean, twist = lean + l, (K.both or a.held or H.EMPTY[IsValid(wpn) and wpn:GetClass() or ""]) and tw or -tw
 		end
 	end
 	if swing then
-		local l, tw, dr = swing.Body(wpn)
-		if l then drop, lean, twist = drop + dr, lean + l, twist + tw end
+		local l, tw, dr, ro, sf, hd = swing.Body(wpn)
+		if l then drop, lean, twist, roll, stepF, nod = drop + dr, lean + l, twist + tw, roll + (ro or 0), stepF + (sf or 0), nod + (hd or 0) end
 	end
 	if trip then
 		-- thrown back at once, caught again slowly, a little past the middle
@@ -493,23 +562,59 @@ function hg.BodyDip(ply, ent, wpn)
 		local over = math.sin(math.Clamp((t - 0.5) / 0.35, 0, 1) * math.pi)
 		drop, lean, twist = drop + 3.2 * k, lean - 17 * k + 5 * over, twist + 13 * trip.side * k
 	end
+	if pull then
+		local l, dr, tw, ro, sh, hd, hl, sf, su, bk = pull.Body(ply)
+		if l then
+			lean, drop, twist, roll, across, nod, look = lean + l, drop + dr, twist + tw, roll + ro, across + sh, nod + hd, look + hl
+			stepF, stepU, shift = stepF + sf, stepU + su, shift + (bk or 0)
+		end
+	end
+	if sick then
+		local l, dr = sick.Body(ply)
+		if l then lean, drop = lean + l, drop + dr end
+	end
+	if sneeze then
+		local l, dr, tw, ro, hd, sf = sneeze.Body(ply)
+		if l then lean, drop, twist, roll, nod, stepF = lean + l, drop + dr, twist + tw, roll + ro, nod + hd, stepF + sf end
+	end
+	if help then
+		local l, dr, tw, ro, sh, hd, own, sf = help(ply)
+		if l then lean, drop = lean + l, drop + dr end
+		-- (the proper lift: the whole back works, and your own eyes go down with it)
+		if tw then
+			twist, roll, across, nod = twist + tw, roll + ro, across + sh, nod + hd
+			most, lifts, stepF = 68, own, stepF + sf
+		end
+	end
+	if making then
+		local l, dr, tw, ro, sh, hd, hl, sf, su = (ply.hgDress and hg.Dress or ply.hgCraft and hg.Craft or hg.Give).Body(ply)
+		if l then lean, drop = lean + l, drop + (dr or 0) end
+		if tw then twist, roll, across, nod, look = twist + tw, ro, sh, hd, hl end
+		if sf then stepF, stepU = stepF + sf, stepU + su end
+	end
+	if wrist and not neck then
+		local l, dr, tw, ro, sh, hd, hl = wrist(ply)
+		if l then lean, drop, twist, roll, across, nod, look = lean + l, drop + dr, twist + tw, roll + ro, across + sh, nod + hd, look + hl end
+	end
 	if loot and IsValid(loot.ent) then
 		local down = math.Clamp((ply:GetPos().z + 40 - loot.ent:WorldSpaceCenter().z) / 30, 0, 1)
 		lean = lean + 30 * down * H.Ease(loot.w or 0)
 	end
 	if not a or a.toss then st.need, st.empty = nil, nil end
-	if ply:Crouching() then drop = math.min(drop, 6) end
+	if ply:Crouching() then drop = math.min(drop, lifts and 20 or 6) end
 	drop, lean = drop * st.floor, math.min(lean, most) * st.floor
 	if drop < 0.15 and math.abs(lean) < 0.4 and math.abs(twist) < 0.4 then
-		if not neck and not a and not loot and not trip and not swing and st.neck < 0.02 then ply.fracDip = nil end
+		-- (kept while anything goes on: thrown away on the first frame it never got off the ground)
+		if not neck and not a and not loot and not trip and not swing and not help and not sick and not sneeze and not pull and not making and st.neck < 0.02 then ply.fracDip = nil end
 		return
 	end
 	local own
 	if OwnEyes(ply) then
 		-- your camera sits on this body: only bend for something you pick up with
 		-- bare hands, and less, or the view would dive
+		if lifts then eyes = math.max(eyes, lifts) end
 		if eyes <= 0 then return end
-		local bare = H.Ease(st.empty)
+		local bare = lifts and 1 or H.Ease(st.empty)
 		drop, lean, hips = drop * 0.9 * bare, lean * 0.7 * bare, hips * 0.9 * bare
 		own = ply:LookupBone("ValveBiped.Bip01_Neck1")
 	end
@@ -527,7 +632,9 @@ function hg.BodyDip(ply, ent, wpn)
 		end
 	end
 
-	mp:SetTranslation(mp:GetTranslation() - Vector(0, 0, drop) + fwd * (hips > 0 and hips or -lean * 0.11))
+	-- (not down into the floor)
+	if lifts then drop = math.min(drop, math.max(mp:GetTranslation().z - ply:GetPos().z - 12.5, 0)) end
+	mp:SetTranslation(mp:GetTranslation() - Vector(0, 0, drop) + fwd * ((hips > 0 and hips or -lean * 0.11) + shift) + right * across)
 	hg.bone_apply_matrix(ply, pelvis, mp)
 	Turn(ply, "ValveBiped.Bip01_Spine", right, -lean * 0.42)
 	Turn(ply, "ValveBiped.Bip01_Spine1", right, -lean * 0.33)
@@ -547,6 +654,17 @@ function hg.BodyDip(ply, ent, wpn)
 			hg.dipHow, hg.dipViewAt = eyes, FrameNumber()
 		end
 	end
+	if roll ~= 0 then
+		Turn(ply, "ValveBiped.Bip01_Spine1", fwd, roll * 0.5)
+		Turn(ply, "ValveBiped.Bip01_Spine2", fwd, roll * 0.5)
+		Turn(ply, "ValveBiped.Bip01_Neck1", fwd, -roll * 0.6)
+	end
+	if nod ~= 0 or look ~= 0 then
+		Turn(ply, "ValveBiped.Bip01_Neck1", right, -nod * 0.45)
+		Turn(ply, "ValveBiped.Bip01_Head1", right, -nod * 0.55)
+		Turn(ply, "ValveBiped.Bip01_Neck1", vector_up, look * 0.45)
+		Turn(ply, "ValveBiped.Bip01_Head1", vector_up, look * 0.55)
+	end
 	-- the eyes stay on what they were on
 	Turn(ply, "ValveBiped.Bip01_Neck1", right, lean * 0.25)
 	Turn(ply, "ValveBiped.Bip01_Head1", right, lean * 0.3)
@@ -554,7 +672,9 @@ function hg.BodyDip(ply, ent, wpn)
 	for _, side in ipairs({ "R", "L" }) do
 		local foot = keep[side .. "_Foot"]
 		if foot and foot[2] then
-			hg.ReachLeg(ply, side, foot[2]:GetTranslation(), fwd + right * (side == "R" and 0.22 or -0.22))
+			local to = foot[2]:GetTranslation()
+			if side == "L" and (stepF ~= 0 or stepU ~= 0) then to = to + fwd * stepF + Vector(0, 0, stepU) end
+			hg.ReachLeg(ply, side, to, fwd + right * (side == "R" and 0.22 or -0.22))
 			local m = ply:GetBoneMatrix(foot[1])
 			if m then
 				local scale = m:GetScale()
@@ -570,11 +690,38 @@ function hg.BodyDip(ply, ent, wpn)
 	end
 end
 
+-- The model a weapon has in the hands is another one than on the floor. Read from the disk
+-- when it is picked up, it stops the game in the middle of the movement: fetched one at a
+-- time as soon as such a weapon is on the map instead.
+local wanted, loaded = {}, {}
+hook.Add("OnEntityCreated", "frac_item_models", function(ent)
+	if not ent:IsWeapon() then return end
+	timer.Simple(0.5, function()
+		if not IsValid(ent) then return end
+		for _, mdl in ipairs({ ent.WorldModelFake or false, ent.WorldModelReal or false, ent.WorldModelExchange or false, ent.WorldModel or false }) do
+			if isstring(mdl) and mdl ~= "" and not loaded[mdl] then
+				loaded[mdl] = true
+				wanted[#wanted + 1] = mdl
+			end
+		end
+	end)
+end)
+timer.Create("frac_item_models", 0.4, 0, function()
+	local mdl = table.remove(wanted, 1)
+	if not mdl or not util.IsValidModel(mdl) then return end
+	-- (precaching alone does not read it: something has to have it once)
+	local m = ClientsideModel(mdl, RENDERGROUP_OTHER)
+	if not IsValid(m) then return end
+	m:SetNoDraw(true)
+	m:SetupBones()
+	m:Remove()
+end)
+
 -- down on your knees for what lies on the floor, and up again as it comes off it
 hook.Add("CreateMove", "frac_item_crouch", function(cmd)
 	local ply = LocalPlayer()
 	local a = IsValid(ply) and ply.fracItem
-	if not a or a.toss or not a.low then return end
+	if not a or a.toss or not a.low or ply.hgShock then return end
 	local t = CurTime() - a.at
 	if t < 0 or t > a.T.up or not ply:Alive() or not ply:OnGround() or ply:InVehicle() then return end
 	cmd:SetButtons(bit.bor(cmd:GetButtons(), IN_DUCK))

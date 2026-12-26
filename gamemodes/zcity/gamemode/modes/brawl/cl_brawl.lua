@@ -13,14 +13,24 @@ local lastMinutePlayed = false
 
 local endPanel
 local lastStageStation
-local lastStageBannerUntil = 0
-local lastStageName = ""
 
 local function IsBrawlRound()
     local rnd = CurrentRound and CurrentRound() or nil
     return rnd and rnd.name == "brawl" or false
 end
 
+-- The song of the round: quiet, under everything. Whatever else this mode plays (the
+-- start, the last stage, the last minute, the win) comes instead of it.
+local SONG = "fractured/music/brawl.mp3"
+local startStation, minuteStation
+local function Loud(s) return IsValid(s) and s:GetState() == GMOD_CHANNEL_PLAYING end
+local function SongOn() return IsBrawlRound() and zb.ROUND_STATE == 1 and not (Loud(startStation) or Loud(minuteStation) or Loud(lastStageStation)) end
+timer.Create("brawl_song", 0.25, 0, function()
+    local M = hg.RoundMusic
+    if not M then return end
+    if M.Playing(SONG) then return end -- (it stops by itself: "on")
+    if SongOn() then M.Play(SONG, { vol = 0.2, fade = 3, on = SongOn }) end
+end)
 local function CreateEndPanel(winner, list)
     if IsValid(endPanel) then endPanel:Remove() end
     endPanel = vgui.Create("DFrame")
@@ -61,7 +71,8 @@ net.Receive("brawl_start", function()
     flash = 1
     vignette = false
     lastMinutePlayed = false
-    chat.AddText(Color(235, 235, 235), "Get kills to unlock next weapon.")
+    if hg.RoundKills then hg.RoundKills.Clear() end
+    chat.AddText(Color(235, 235, 235), "Every kill gets you the next weapon. A kill with the musket wins.")
     surface.PlaySound("buttons/button15.wav")
 end)
 
@@ -80,6 +91,7 @@ net.Receive("brawl_music", function()
                 station:SetVolume(1)
                 station:EnableLooping(false)
                 station:Play()
+                startStation = station
             else
                 surface.PlaySound(file)
             end
@@ -102,10 +114,8 @@ net.Receive("brawl_final", function()
     if not IsBrawlRound() then return end
     local ply = net.ReadEntity()
     local finalW = net.ReadString()
-    chat.AddText(Color(255, 255, 255), string.format("[BRAWL] %s reached the FINAL STAGE", IsValid(ply) and ply:Nick() or ""))
     vignette = false
-    lastStageName = IsValid(ply) and ply:Nick() or ""
-    lastStageBannerUntil = CurTime() + 5
+    if IsValid(ply) and hg.RoundKills then hg.RoundKills.Final(ply:Nick(), finalW) end
     surface.PlaySound("buttons/button15.wav")
 end)
 
@@ -187,6 +197,7 @@ function MODE:HUDPaint()
                     station:SetVolume(0.35)
                     station:EnableLooping(false)
                     station:Play()
+                    minuteStation = station
                 else
                     surface.PlaySound("lastminute.mp3")
                 end
@@ -194,20 +205,19 @@ function MODE:HUDPaint()
             lastMinutePlayed = true
         end
         -- (not over the round intro)
-        if CurTime() > roundStart + 8.5 then
+        if CurTime() > roundStart + 10 then
             hudY = hg.RoundTimer("Brawl", "Brawl", roundStart + roundSeconds, roundSeconds)
         end
     end
     -- (not over the round intro)
-    if CurTime() < graceEnd and graceEnd > 0 and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+    if CurTime() < graceEnd and graceEnd > 0 and CurTime() > ((zb and zb.ROUND_START) or 0) + 10 then
         hg.ReadyCount("Prepare to brawl", graceEnd)
     end
-    if currentStage and stageTotal and currentWeapon ~= nil and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+    if currentStage and stageTotal and currentWeapon ~= nil and CurTime() > ((zb and zb.ROUND_START) or 0) + 10 then
         hudY = hg.StagePlate("brawl", { title = "Stage", stage = currentStage, total = stageTotal, y = hudY,
-            weapon = currentWeapon or "", kills = kills, next = currentStage >= stageTotal and "Final stage" or "" })
-    end
-    if (lastStageBannerUntil or 0) > CurTime() and lastStageName ~= "" then
-        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, hudY + ScreenScale(8), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            weapon = hg.RoundKills and hg.RoundKills.WeaponName(currentWeapon) or currentWeapon, class = currentWeapon, kills = kills,
+            next = currentStage >= stageTotal and "One kill with it wins" or currentStage == stageTotal - 1 and "The musket is next" or "A kill gets you another one" })
+        if hg.RoundKills then hg.RoundKills.Draw(stageTotal, hudY) end
     end
 end
 
@@ -270,10 +280,6 @@ hook.Add("Think", "brawl_client_mode_cleanup", function()
     vignette = false
     graceEnd = 0
     lastMinutePlayed = false
-    lastStageBannerUntil = 0
-    lastStageName = ""
-    feed = {}
-    deathInfo = nil
 end)
 
 print("[brawl] client HUD gated to live rounds v2 loaded")

@@ -247,16 +247,18 @@ local function Exempt(org)
 end
 
 -- parts near the glass catch most of it; armour and missing limbs catch none
-local function PickBone(body, org, from)
+local function PickBone(body, org, from, only)
+	if istable(only) then only = only.bone end
 	local owner = org.owner
 	local armors = IsValid(owner) and owner.armors or body.armors or {}
 	local pool, total = {}, 0
 
 	for _, info in ipairs(BONES) do
 		local bone = body:LookupBone(info.name)
-		local gone = info.limb and org[info.limb .. "amputated"]
+		local gone = info.limb and org[info.limb .. "amputated"] and (not org[info.limb .. "cut"] or hg.BoneLost(org, info.name))
 			or (info.group == HITGROUP_HEAD and (org.headamputated or body.headexploded or body.noHead))
 		local matrix = bone and not gone and body:GetBoneMatrix(bone)
+		if only and info.name ~= only then matrix = nil end
 		if matrix then
 			local weight = info[2]
 			local worn = info.slot and armors[info.slot]
@@ -319,8 +321,9 @@ local function RollCount(org, speed)
 end
 
 -- body: the entity with the bones; org: its organism; speed: how fast it hit;
--- from: a point on the glass (optional); count: fixed number (tests)
-function hg.CutGlassShards(body, org, speed, from, count)
+-- from: a point on the glass (optional); count: fixed number; only: this bone and no other
+-- (a bottle in the face, homigrad/sh_bottle_break.lua), or { bone =, pos =, ang =, scale = }: just there
+function hg.CutGlassShards(body, org, speed, from, count, only)
 	if not IsValid(body) or not org or not (hg.organism and hg.organism.AddWoundManual) then return 0 end
 	if Exempt(org) then return 0 end
 
@@ -336,13 +339,15 @@ function hg.CutGlassShards(body, org, speed, from, count)
 
 	local done, pain, wrist = 0, 0, nil
 	for _ = 1, count do
-		local bone, info, matrix = PickBone(body, org, from)
+		local bone, info, matrix = PickBone(body, org, from, only)
 		if not bone then break end
 		local lPos, lDir, out = SkinPoint(body, bone, matrix, from)
 
 		-- pointing into the body, turned at random round its own length
 		local _, lAng = WorldToLocal(vector_origin, (-out):Angle(), vector_origin, matrix:GetAngles())
 		lAng:RotateAroundAxis(lAng:Forward(), math.Rand(-180, 180))
+		local place = istable(only) and only or nil
+		if place then lPos, lAng = place.pos + VectorRand() * (done > 0 and 1.2 or 0), done > 0 and place.ang + AngleRand() * 0.12 or place.ang end
 
 		local severity = math.Rand(2, 5) + 5 * hard * math.random()
 		AddWound(org, severity, lPos, lDir:Angle(), info.name)
@@ -354,9 +359,11 @@ function hg.CutGlassShards(body, org, speed, from, count)
 			OffsetPos = lPos,
 			OffsetAng = lAng,
 			model = SHARD_MODEL,
-			scale = SHARD_SCALE,
+			scale = place and place.scale * math.Rand(0.8, 1.15) or SHARD_SCALE,
 			takeent = SHARD_WEAPON,
 			GlassShard = true,
+			Bottle = place and true or nil,
+			OutDir = place and place.out or nil,
 		}
 		done = done + 1
 
@@ -629,11 +636,8 @@ hook.Add("Player Think", "HG_GlassShards", function(ply, now)
 	if IsValid(ply.FakeRagdoll) or not CanUseHands(ply) then return end
 	local body = LookedAtBody(ply)
 	if not body or not InReach(ply, body) or not LastShard(body.organism) then return end
-	if hg.IsStandingBody and hg.IsStandingBody(body) then return end
+	if body:IsPlayer() or hg.Pullout and hg.Pullout.pulls[ply] then return end
 	if hg.BestArrowToTake and hg.BestArrowToTake(body) then return end
-	for _, entry in ipairs(body.organism.LodgedEntities) do
-		if istable(entry) and entry.StuckMelee then return end
-	end
 
 	ply.hgShardTakeTime = now + TAKE_COOLDOWN
 	hg.RemoveGlassShard(ply, body, false)

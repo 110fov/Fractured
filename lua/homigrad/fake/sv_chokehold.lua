@@ -55,7 +55,8 @@ function C.Begin(by, rag, kind, stand)
 		by = by, rag = rag, ply = ply, kind = kind or "arm", at = now,
 		yaw = by:EyeAngles().y, energy = 1, meter = 0, squeeze = 0, phase = rand(0, 6), roll = rand(0, 6),
 		stand = stand and true or false, vigor = 1,
-		act = "thrash", actUntil = now + rand(0.6, 1.1), w = { claw = 0.6, backL = 0, backR = 0, heave = 0, thrash = 0.4, elbow = 0, plead = 0 },
+		act = "thrash", actUntil = now + rand(0.6, 1.1), w = { claw = 0.6, backL = 0, backR = 0, heave = 0, thrash = 0.4, elbow = 0, plead = 0, slap = 0, eyes = 0, search = 0, tuck = 0, frenzy = 0, rigid = 0, twistout = 0 },
+		doom = 0, burst = 0, bend = 1,
 	}
 	held[rag] = S
 	rag.hgChoke = S
@@ -72,6 +73,7 @@ function C.Begin(by, rag, kind, stand)
 		end
 		ply:SetNWBool("BeingChoked", true)
 		ply:SetNWFloat("ChokeMeter", 0)
+		ply:SetNWFloat("ChokePanic", 0)
 		ply:SetNWEntity("ChokedBy", by)
 	end
 	if by:IsPlayer() then
@@ -132,25 +134,35 @@ end
 
 local PULL = { gain = 9, top = 230, spin = 420, push = 2600 }
 local HOLD = { gain = 13, top = 340, spin = 720, push = 5200 }
-local GRIP = { "claw", "backL", "backR", "heave", "thrash", "elbow", "plead" }
+local GRIP = { "claw", "backL", "backR", "heave", "thrash", "elbow", "plead", "slap", "eyes", "search", "tuck", "frenzy", "rigid", "twistout" }
+
+-- What they try next, and how likely each is: while there is strength and hope, once they
+-- have understood that the arm will not come off, and when next to nothing is left
+local FRESH = { claw = 20, heave = 16, thrash = 20, elbow = 15, backL = 9, backR = 9, eyes = 9, twistout = 14, tuck = 6, slap = 5 }
+local DOOMED = { claw = 16, slap = 20, eyes = 13, frenzy = 16, search = 13, tuck = 11, twistout = 9, rigid = 9, plead = 8, heave = 5 }
+local SPENT = { claw = 24, plead = 30, slap = 16, search = 20, rigid = 8 }
+
+local function Pick(list, not_this)
+	local all = 0
+	for k, n in pairs(list) do if k ~= not_this then all = all + n end end
+	local at = rand(0, all)
+	for k, n in pairs(list) do
+		if k ~= not_this then
+			at = at - n
+			if at <= 0 then return k end
+		end
+	end
+	return "claw"
+end
 
 local function NextAct(S, now, heat)
-	-- fresh: throws itself about. Later: claws. Near the end: paws at the arm, a hand
-	-- held out to nobody
 	local v = S.vigor or 1
-	local last = S.act
-	for _ = 1, 3 do
-		local n = math.random()
-		if v < 0.38 then S.act = n < 0.4 and "plead" or "claw"
-		elseif n < 0.16 + 0.12 * heat then S.act = "heave"
-		elseif n < 0.42 then S.act = "thrash"
-		elseif n < 0.58 then S.act = "elbow"
-		elseif n < 0.8 then S.act = math.random(2) == 1 and "backL" or "backR"
-		else S.act = "claw" end
-		if S.act ~= last then break end
-	end
+	S.act = S.burst > 0.55 and S.act ~= "frenzy" and "frenzy" or Pick(v < 0.34 and SPENT or S.doom > 0.45 and DOOMED or FRESH, S.act)
 	S.side = math.random(2) == 1 and "L" or "R"
+	S.bend = math.random(2) == 1 and 1 or -1
 	S.actUntil = now + rand(0.6, 1.4) * (1.9 - 0.7 * heat - 0.5 * v)
+	if S.act == "frenzy" then S.actUntil = now + rand(0.8, 1.3)
+	elseif S.act == "rigid" then S.actUntil = now + rand(0.7, 1.1) end
 end
 
 -- how tall the holder's shoulders are right now
@@ -202,32 +214,35 @@ local function Drive(S, now, dt)
 		energy = max(energy, 0.06)
 	end
 	S.vigor = S.vigor + (energy - S.vigor) * BD.Near(dt, out and 6 or 2.5)
-	energy = S.vigor
-	S.energy = energy
+	S.energy = S.vigor
+	-- slower and slower as the hope goes; a rush of panic brings all of it back for a moment
+	local burst = S.burst
+	energy = clamp(S.vigor * (1 - 0.5 * S.doom) + 0.55 * burst * min(S.vigor * 1.6, 1), 0, 1)
 	-- the first moment is pure panic
 	local shock = clamp(1.25 - (now - S.at) / 2.2, 0, 1)
-	local heat = clamp(max(S.heat or 0, 0.42, shock), 0, 1) * energy -- nobody just sits there
-	local rate = (0.75 + 1.35 * heat) * (0.16 + 0.84 * energy)
+	local heat = clamp(max(S.heat or 0, 0.42 - 0.2 * S.doom, shock, burst), 0, 1) * energy -- nobody just sits there
+	local rate = (0.75 + 1.35 * heat + 0.7 * burst) * (0.16 + 0.84 * energy)
 	S.phase = (S.phase + dt * rate * pi * 2) % (pi * 200)
-	S.roll = (S.roll + dt * (1.6 + 3 * heat) * (0.3 + 0.7 * energy)) % (pi * 200)
+	S.roll = (S.roll + dt * (1.6 + 3 * heat + 3.2 * burst) * (0.3 + 0.7 * energy)) % (pi * 200)
 	if now >= S.actUntil then NextAct(S, now, heat) end
 	local w = S.w
 	for i = 1, #GRIP do
 		local k = GRIP[i]
 		w[k] = w[k] + ((k == S.act and not out and 1 or 0) - w[k]) * BD.Near(dt, 3 + 4 * energy)
 	end
-	local heave = w.heave * energy
-	local thrash = w.thrash * energy
+	local heave = (w.heave + 0.4 * w.twistout) * energy
+	local thrash = min(w.thrash + 0.8 * w.frenzy, 1) * energy
+	local tuck, rigid, wring = w.tuck * energy, w.rigid * energy, w.twistout * energy * (S.bend or 1)
 
 	-- the seat: hips on the floor, back against the holder's chest. Standing up
 	-- (the wire) the same pose just hangs higher, with the heels on the floor.
 	local e = BD.Smooth((now - S.at) / (S.kind == "wire" and 0.45 or 0.85))
 	local base = by:GetPos()
 	local squeeze = S.squeeze
-	local lean = math.rad((S.kind == "wire" and 5 or 17) + 5 * sin(S.roll * 0.7) * energy + 9 * heave + 3 * squeeze)
+	local lean = math.rad((S.kind == "wire" and 5 or 17) + 5 * sin(S.roll * 0.7) * energy + 9 * heave + 3 * squeeze - 22 * tuck + 8 * rigid)
 	local torso = 23
-	local wag = sin(S.roll) * (3 + 11 * heat + 9 * thrash) * energy     -- side to side
-	local twist = sin(S.roll * 0.61 + 1) * (4 + 13 * heat) * energy + sin(S.roll * 1.45) * 24 * thrash
+	local wag = sin(S.roll) * (3 + 11 * heat + 9 * thrash) * energy * (1 - rigid) + 21 * wring     -- side to side
+	local twist = sin(S.roll * 0.61 + 1) * (4 + 13 * heat) * energy + sin(S.roll * 1.45) * 24 * thrash + 46 * wring
 	if S.punch then
 		-- winds up away from the fist and comes round with it
 		local t = (now - S.punch.at) / C.PUNCH
@@ -278,7 +293,7 @@ local function Drive(S, now, dt)
 
 	-- the arm under the chin tips the head back; out cold it hangs over the arm
 	local nod = out and 34 or -10 - 6 * squeeze + 5 * sin(S.roll * 1.7) * energy
-	local shake = out and 0 or sin(S.roll * 1.3) * (6 + 12 * heat) * energy
+	local shake = out and 0 or sin(S.roll * 1.3) * (6 + 12 * heat) * energy + sin(S.roll * 2.2) * 15 * burst - 14 * wring
 	local hup = BD.Turn(BD.Turn(chest, cleft, nod), chest, shake)
 	local hfront = BD.Turn(BD.Turn(chestFront, cleft, nod), chest, shake)
 	ang.head = BD.HeadAng(hup, BD.Flat(hfront, hup):GetNormalized())
@@ -299,7 +314,9 @@ local function Drive(S, now, dt)
 				-- out along the floor with the heel down, back with the knee up
 				local far = Lerp(heave, 0.5 + (0.3 + 0.14 * heat) * push, 0.6)
 				if S.stand then far = Lerp(heave, 0.05 + (0.12 + 0.22 * heat) * push, 0.42) + 0.3 * (1 - clamp(energy * 1.6, 0, 1)) end
-				local up = (2 + (5 + 9 * heat) * lift) * (1 - heave) * (0.4 + 0.6 * energy)
+				far = Lerp(tuck, far, 0.36)
+				far = Lerp(rigid, far, 0.93)
+				local up = (2 + (5 + 9 * heat) * lift + 7 * tuck) * (1 - heave) * (0.4 + 0.6 * energy)
 				local way = BD.Turn(BD.Flat(pf, WUP):GetNormalized(), WUP, s * (7 + 5 * heat * sin(S.roll * 0.83 + i)))
 				local ankle = hip + way * (body.leg * far) + pleft * (s * 1.5)
 				local ground = BD.Floor(ankle.x, ankle.y, base.z, 26, 40) or seat
@@ -333,7 +350,7 @@ local function Drive(S, now, dt)
 				local claw = throat + cleft * (s * (3.6 + pry * 0.7)) + chestFront * (1.2 + pry) - chest * (1.4 + (1 - energy) * 7)
 				local back = shoulder + chest * (body.arm * 0.66) - chestFront * (body.arm * (0.3 + 0.08 * sin(S.roll * 2.6)))
 					+ cleft * (s * (1 + 3 * sin(S.roll * 1.9)))
-				local r = w["back" .. side] * energy
+				local r = max(w["back" .. side], w.eyes * (0.72 + 0.28 * sin(S.roll * 2.3 + i * 1.7))) * energy
 				-- the fingers slip off and find the arm again
 				if energy < 0.5 then claw = claw - chest * (max(sin(S.roll * 1.1 + i * 2), 0) * 9 * (0.5 - energy) * 2) end
 				local wrist = LerpVector(r, claw, back)
@@ -344,20 +361,43 @@ local function Drive(S, now, dt)
 						local at = shoulder + chestFront * Lerp(b * b, 11, 1) - chest * Lerp(b * b, 5, 10) + cleft * (s * 3)
 						wrist = LerpVector(w.elbow * min(energy * 2, 1), wrist, at)
 					end
+					if w.slap > 0.02 then
+						-- slapping at the arm with the flat of the hand, harder and harder, for them to stop
+						local b = max(sin(S.roll * 2.9), 0) ^ 0.7
+						local at = throat + chestFront * (2.5 + 9 * b) + cleft * (s * (3 + 6 * b)) - chest * (2 + 3 * b)
+						wrist = LerpVector(w.slap * min(energy * 2.2, 1), wrist, at)
+					end
+					if w.search > 0.02 then
+						-- a hand goes over the floor beside them for something, anything
+						local at = shoulder + cleft * (s * (body.arm * 0.5 + 4 * sin(S.roll * 1.3))) + chestFront * (body.arm * (0.32 + 0.3 * sin(S.roll * 0.8)))
+						at.z = max(shoulder.z - body.arm * 0.86, seat + 1.6 + 3 * max(sin(S.roll * 2.1), 0))
+						wrist = LerpVector(w.search * min(energy * 2.5, 1), wrist, at)
+					end
 					if w.plead > 0.02 then
 						local at = shoulder + chestFront * (body.arm * 0.78) + chest * (2 + 3 * sin(S.roll * 1.7)) + cleft * (s * (2 + 3 * sin(S.roll)))
 						wrist = LerpVector(w.plead * 0.9, wrist, at)
 					end
 				end
-				local palm, fingers = nil, nil
-				if S.punch and S.punch.side == side then
+				if w.frenzy > 0.02 then
+					-- no plan any more: both arms at once, at the arm, the air, the face behind them
+					local a, b = sin(S.roll * 2.7 + i * 2.1), sin(S.roll * 1.9 + i * 1.3)
+					local at = shoulder + chestFront * (body.arm * (0.42 + 0.3 * a)) + chest * (body.arm * (0.18 + 0.42 * b)) + cleft * (s * (3 + 7 * a * b))
+					wrist = LerpVector(w.frenzy * min(energy * 1.7, 1) * 0.85, wrist, at)
+				end
+				if rigid > 0.02 then
+					-- everything locks: arms out in front of them, shaking
+					local q = VectorRand(-0.7, 0.7)
+					local at = shoulder + chestFront * (body.arm * 0.74) + cleft * (s * body.arm * 0.3) + chest * 1.5 + q
+					wrist = LerpVector(rigid, wrist, at)
+				end
+				local palm, fingers = nil, nil				if S.punch and S.punch.side == side then
 					-- drawn in front of the chest, then over the shoulder into the face
 					local t = (now - S.punch.at) / C.PUNCH
 					local cock = shoulder + chestFront * 12 - chest * 5 - cleft * (s * 4)
 					local face = S.punch.face or back
 					if t < 0.52 then wrist = LerpVector(BD.Smooth(t / 0.42), wrist, cock)
 					else wrist = LerpVector(BD.Smooth((t - 0.52) / 0.3), cock, face) end
-				elseif r < 0.5 then
+				elseif r < 0.5 and w.frenzy < 0.4 and rigid < 0.4 and (S.side ~= side or w.search < 0.4) then
 					palm = throat - wrist
 					fingers = (cleft * -s + chest * 0.5):GetNormalized()
 				end
@@ -469,6 +509,46 @@ local function Out(S)
 	end
 end
 
+-- It dawns on them that they are not getting out: quicker with somebody strong behind them (a
+-- brawler holds them on their feet), quicker the less all their pulling does. From then on it
+-- comes over them in waves, each weaker than the last, and they get slower in between
+local DAWN = { "The arm won't move.", "I can't get out.", "It's not moving. It's not moving!", "No. No, no, no." }
+local WAVE = { "I can't get out. I can't get out.", "Let go. Please let go.", "Not like this.", "Somebody. Anybody.", "Air. I need air." }
+local LAST = { "I can't feel my hands.", "It's getting quiet.", "So tired.", "Everything is going dark." }
+local function Say(S, list, len)
+	local ply = S.ply
+	if not ply.Notify or ply:IsBot() then return end
+	ply:Notify(list[math.random(#list)], len or 2.6, "choke_panic", 0, nil, Color(255, 90, 90))
+end
+
+function C.Doom(S, now, dt)
+	local strong = clamp(Fitness(S.by) / Fitness(S.ply), 0.7, 1.8)
+	local grow = (S.stand and 0.14 or 0.085) * strong * (1 + 0.6 * S.squeeze)
+	-- it is working after all: some of it goes again
+	S.doom = clamp(S.doom + dt * (S.meter > 0.72 and -0.12 or grow), 0, 1)
+
+	if S.doom > 0.45 and now >= (S.waveAt or 0) then
+		S.waves = (S.waves or 0) + 1
+		S.waveAt = now + rand(3.2, 4.8) + S.waves * 0.5
+		S.waveEnd = now + max(2.4 - S.waves * 0.3, 1)
+		S.act, S.actUntil = "frenzy", now + 0.9
+		if S.vigor > 0.22 then
+			Say(S, S.waves == 1 and DAWN or WAVE)
+			local her = ThatPlyIsFemale and ThatPlyIsFemale(S.ply)
+			S.rag:EmitSound(her and "breathing/inhale/female/inhale_0" .. math.random(5) .. ".wav" or "breathing/inhale/male/inhale_0" .. math.random(4) .. ".wav", 62, math.random(108, 118))
+			S.gasp = now + 1
+		end
+	end
+	local want = S.waveEnd and now < S.waveEnd and max(1 - (S.waves - 1) * 0.16, 0.35) or 0
+	S.burst = math.Approach(S.burst, want, dt * (want > S.burst and 5 or 1.1))
+	if S.vigor < 0.22 and not S.fading then
+		S.fading = true
+		Say(S, LAST, 3)
+	end
+	local p = math.Round(max(S.burst, S.doom * 0.6), 1)
+	if S.panicSent ~= p then S.panicSent = p S.ply:SetNWFloat("ChokePanic", p) end
+end
+
 local function Step(S, now, dt)
 	local rag, by, ply = S.rag, S.by, S.ply
 	if not IsValid(by) or rag.StrangleLocked ~= true or rag.Strangler ~= by then C.End(rag) return end
@@ -517,6 +597,7 @@ local function Step(S, now, dt)
 				Press(S, now)
 			end
 			S.meter = max(S.meter - dt * (0.13 + 0.07 * S.squeeze), 0)
+			C.Doom(S, now, dt)
 			-- fighting for air
 			if now >= (S.gasp or S.at + 1.2) then
 				S.gasp = now + rand(1.6, 3)
@@ -643,12 +724,29 @@ hook.Add("EntityRemoved", "hg_chokehold", function(ent)
 	if held[ent] then C.End(ent) end
 end)
 
-local MUTE = { "I can't breathe... I can't speak...", "No sound comes out.", "Can't... make... a sound...", "Only a choke comes out." }
+-- Voice: the windpipe is shut, so there is none. They are told why, and whoever is near hears
+-- what comes out instead
+local MUTE = {
+	"Your windpipe is pressed shut. Nothing comes out.",
+	"You push for a word and the arm crushes it back down your throat.",
+	"No air gets past the arm. You can't make a sound.",
+	"Your mouth moves. Your throat doesn't let anything through.",
+}
+util.AddNetworkString("hg_choke_voice")
 local function Mute(ply)
 	if (ply.hgChokeMute or 0) > CurTime() then return end
-	ply.hgChokeMute = CurTime() + 2
-	ply:Notify(MUTE[math.random(#MUTE)], 2, "choke_no_voice", 0, nil, Color(255, 90, 90))
+	ply.hgChokeMute = CurTime() + 2.2
+	ply:Notify(MUTE[math.random(#MUTE)], 3, "choke_no_voice", 0, nil, Color(255, 90, 90))
+	local rag = ply.FakeRagdoll
+	local S = IsValid(rag) and held[rag]
+	if not S or ply.organism and ply.organism.otrub then return end
+	S.heat = min((S.heat or 0) + 0.25, 1)
+	S.gasp = CurTime() + 1.4
+	rag:EmitSound("breathing/agonalbreathing_" .. math.random(13) .. ".wav", 60, math.random(100, 112), 0.8)
 end
+net.Receive("hg_choke_voice", function(_, ply)
+	if ply:GetNWBool("BeingChoked", false) then Mute(ply) end
+end)
 hook.Add("HG_PlayerCanHearPlayersVoice", "hg_chokehold", function(_, speaker)
 	if IsValid(speaker) and speaker:GetNWBool("BeingChoked", false) then return false end
 end)
@@ -657,6 +755,64 @@ hook.Add("PlayerStartVoice", "hg_chokehold", function(ply)
 end)
 hook.Add("HG_CanDoPhrase", "hg_chokehold", function(ply)
 	if IsValid(ply) and ply:GetNWBool("BeingChoked", false) then Mute(ply) return true end
+end)
+
+-- Typed chat goes through, but as what a squeezed throat makes of it. k: 0 fresh in the hold,
+-- 1 about to pass out
+local GAG = { "hhk", "gkh", "kkh", "hrk", "ghk", "khh", "hck", "gh" }
+function hg.ChokedSpeech(txt, k)
+	if not isstring(txt) or txt == "" then return txt end
+	k = clamp(k or 0.4, 0, 1)
+	local r = math.random
+	local out = {}
+	for word in string.gmatch(utf8.force(txt), "%S+") do
+		if r() < 0.12 + 0.3 * k then out[#out + 1] = GAG[r(#GAG)] .. (r() < 0.5 and "-" or "..") end
+		if r() < 0.3 * k then
+			out[#out + 1] = GAG[r(#GAG)] -- this one does not make it at all
+		else
+			local chars = {}
+			for _, c in utf8.codes(word) do chars[#chars + 1] = utf8.char(c) end
+			local n = #chars
+			-- it breaks off somewhere
+			local stop = n > 2 and r() < 0.2 + 0.45 * k and r(math.ceil(n * 0.5), n) or n
+			local w = {}
+			for i = 1, stop do
+				local c = chars[i]
+				if i == 1 and r() < 0.22 + 0.3 * k then
+					for _ = 1, r(1, 2) do w[#w + 1] = c .. "-" end
+				end
+				local vowel = string.find("aeiouAEIOU", c, 1, true)
+				if vowel and r() < 0.25 + 0.4 * k then
+					w[#w + 1] = r() < 0.5 and "h" or ""
+				elseif i > 1 and r() < 0.06 + 0.16 * k then
+					w[#w + 1] = r() < 0.5 and "k" or "g"
+				else
+					w[#w + 1] = c
+				end
+			end
+			out[#out + 1] = table.concat(w) .. (stop < n and (r() < 0.5 and "-" or "...") or "")
+		end
+	end
+	local s = table.concat(out, " ")
+	if r() < 0.35 + 0.5 * k then s = s .. ".. " .. GAG[r(#GAG)] end
+	return s
+end
+
+hook.Add("HG_PlayerSay", "hg_chokehold", function(ply, tbl, text)
+	if not IsValid(ply) or not ply:Alive() or ply.ZC_Neck or not ply:GetNWBool("BeingChoked", false) then return end
+	if not istable(tbl) or not isstring(text) or text == "" or string.find(text, "^[!/]") then return end
+	local rag = ply.FakeRagdoll
+	local S = IsValid(rag) and held[rag]
+	local line = hg.ChokedSpeech(text, 1 - (S and S.vigor or 0.5))
+	-- (the lack of air makes "..." of it otherwise: whatever is written here later is ignored)
+	tbl[1] = nil
+	setmetatable(tbl, { __index = function() return line end, __newindex = function() end })
+end)
+-- and it is still read by whoever is near, however little air is left
+hook.Add("HG_PlayerCanSeePlayersChat", "hg_chokehold", function(listener, speaker)
+	if not IsValid(speaker) or not IsValid(listener) or not speaker:Alive() or not speaker:GetNWBool("BeingChoked", false) then return end
+	if speaker.organism and speaker.organism.otrub then return end
+	if listener == speaker or listener:GetPos():DistToSqr(speaker:GetPos()) < 900 * 900 and listener:TestPVS(speaker) then return true end
 end)
 
 ---------------------------------------------------------------------------

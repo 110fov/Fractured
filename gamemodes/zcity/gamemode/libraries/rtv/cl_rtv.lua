@@ -1,4 +1,4 @@
--- Rock the Vote: the map vote, in the Fractured style. Every map is a card
+-- Rock the Vote: the map vote, in the Fractured style. Every map is a strip
 -- with its picture, its share of the votes and the faces of everyone who
 -- picked it (click a face for their Steam profile).
 
@@ -20,7 +20,8 @@ local function Fonts()
     local function mk(name, size, weight, italic)
         surface.CreateFont(name, { font = "Georgia", size = U(size), weight = weight or 500, italic = italic or false, extended = true, antialias = true })
     end
-    mk("FracRTV_Title", 46, 700)
+    mk("FracRTV_Title", 42, 700)
+    mk("FracRTV_Big", 66, 700)
     mk("FracRTV_Sub", 16, 500)
     mk("FracRTV_Timer", 52, 500)
     mk("FracRTV_Winner", 40, 700, true)
@@ -252,21 +253,6 @@ local function MapSlides(map)
     return wsSlides[wsid]
 end
 
--- draw a picture filling the box, cropped to keep its proportions; zoom > 1 pushes in
-local function DrawCover(mat, x, y, w, h, zoom, r, g, b, a)
-    local mw, mh = mat:Width(), mat:Height()
-    if mw <= 0 or mh <= 0 then mw, mh = 1, 1 end
-    local boxR, imgR = w / h, mw / mh
-    local uw, vh = 1, 1
-    if imgR > boxR then uw = boxR / imgR else vh = imgR / boxR end
-    uw, vh = uw / zoom, vh / zoom
-    local u0, v0 = (1 - uw) / 2, (1 - vh) / 2
-    surface.SetMaterial(mat)
-    surface.SetDrawColor(r, g, b, a or 255)
-    surface.DrawTexturedRectUV(x, y, w, h, u0, v0, u0 + uw, v0 + vh)
-    draw.NoTexture()
-end
-
 ---------------------------------------------------------------------------
 -- Vote state helpers
 ---------------------------------------------------------------------------
@@ -307,11 +293,11 @@ local function Leading()
 end
 
 ---------------------------------------------------------------------------
--- A map card
+-- The faces of who picked a map
 ---------------------------------------------------------------------------
 
-local function MakeAvatar(card, ply, size)
-    local b = vgui.Create("DButton", card)
+local function MakeAvatar(parent, ply, size)
+    local b = vgui.Create("DButton", parent)
     b:SetText("")
     b:SetSize(size, size)
     b.ply = ply
@@ -327,9 +313,6 @@ local function MakeAvatar(card, ply, size)
         surface.SetDrawColor(255, 255, 255, s:IsHovered() and 255 or 110)
         surface.DrawOutlinedRect(0, 0, w, h, 1)
     end
-    b.Think = function(s)
-        s:SetAlpha(255 * EOut((RealTime() - s.born) / 0.25))
-    end
     b.DoClick = function(s)
         if IsValid(s.ply) then
             PlaySnd("vote")
@@ -340,240 +323,304 @@ local function MakeAvatar(card, ply, size)
     return b
 end
 
-local function MakeCard(parent, map, order)
-    local c = vgui.Create("DButton", parent)
-    c:SetText("")
-    c.map = map
-    c.name = DisplayName(map)
-    c.kind = Kind(map)
-    c.icon = MapIcon(map)
-    c.order = order
+---------------------------------------------------------------------------
+-- The maps: slanted strips side by side over the whole screen. The one under
+-- the cursor opens up, the others close in; with the cursor elsewhere they
+-- take turns. When the vote is in, the map that won opens over everything.
+---------------------------------------------------------------------------
+
+local HOLD, FADE = 4.5, 1.2 -- how long a picture stays, and the fade into the next
+local FACES = 14            -- most faces shown on one strip
+
+local function MakeStrip(map, order)
     MapSlides(map) -- start the download now
-    c.born = RealTime() + 0.15 + order * 0.04
-    c.hov = 0
-    c.pct = 0
-    c.dim = 0
-    c.avatars = {}
-    c.sig = nil
-    c:SetAlpha(0)
+    return {
+        map = map, name = DisplayName(map), kind = Kind(map), icon = MapIcon(map), order = order,
+        w = 1, open = 0, pct = 0, lit = 0, faces = {}, born = RealTime() + 0.1 + order * 0.045,
+    }
+end
 
-    function c:Layout()
-        local w, h = self:GetWide(), self:GetTall()
-        local P, AV, gap = U(14), U(26), U(5)
-        surface.SetFont("FracRTV_Pct")
-        local pw = surface.GetTextSize("100%")
-        surface.SetFont("FracRTV_Cap")
-        local vw = surface.GetTextSize("99 VOTES")
-        local avail = w - P * 2 - pw - vw - U(22)
-        local fit = math.max(1, math.floor((avail + gap) / (AV + gap)))
-        local list = self.list or {}
-        local shown = #list > fit and fit - 1 or #list
-        self.more = #list - shown
-        for i, b in ipairs(self.avatars) do
-            b:SetPos(P + (i - 1) * (AV + gap), h - U(3) - U(12) - AV)
+-- the side of a strip leans: how far it is off at a height
+local function Lean(y, h, slant) return slant * (0.5 - y / h) end
+
+local quad = { {}, {}, {}, {} }
+local function Quad(l, r, h, slant, inset)
+    local k = slant / 2
+    local a, b, c, d = quad[1], quad[2], quad[3], quad[4]
+    a.x, a.y = l + k + inset, 0
+    b.x, b.y = r + k - inset, 0
+    c.x, c.y = r - k - inset, h
+    d.x, d.y = l - k + inset, h
+    return quad
+end
+
+local function DrawStripPic(mat, l, r, h, slant, zoom, lit, alpha)
+    local mw, mh = mat:Width(), mat:Height()
+    if mw <= 0 or mh <= 0 then mw, mh = 1, 1 end
+    -- the picture covers the box the leaning strip fits in
+    local x0, bw = l - slant / 2, r - l + slant
+    local boxR, imgR = bw / h, mw / mh
+    local uw, vh = 1, 1
+    if imgR > boxR then uw = boxR / imgR else vh = imgR / boxR end
+    uw, vh = uw / zoom, vh / zoom
+    local u0, v0 = (1 - uw) / 2, (1 - vh) / 2
+    local q = Quad(l, r, h, slant, 1)
+    for i = 1, 4 do
+        q[i].u = u0 + (q[i].x - x0) / bw * uw
+        q[i].v = v0 + q[i].y / h * vh
+    end
+    surface.SetMaterial(mat)
+    surface.SetDrawColor(lit, lit, lit, alpha or 255)
+    surface.DrawPoly(q)
+    draw.NoTexture()
+end
+
+-- text running up along a strip
+local vmat, vpos = Matrix(), Vector()
+local function DrawUp(pnl, text, font, x, y, col, tilt)
+    local sx, sy = pnl:LocalToScreen(x, y)
+    vpos:SetUnpacked(sx, sy, 0)
+    vmat:Identity()
+    vmat:Translate(vpos)
+    vmat:Rotate(Angle(0, -90 + (tilt or 0), 0))
+    vmat:Translate(-vpos)
+    cam.PushModelMatrix(vmat, true)
+    draw.SimpleText(text, font, x, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    cam.PopModelMatrix()
+end
+
+local tint = Color(255, 255, 255)
+local function White(v, a)
+    tint.r, tint.g, tint.b, tint.a = v, v, v, a
+    return tint
+end
+
+local function MakeStrips(parent)
+    local g = vgui.Create("DButton", parent)
+    g:SetText("")
+    g:SetCursor("hand")
+    g.strips = {}
+    for i, m in ipairs(maps) do g.strips[i] = MakeStrip(m, i) end
+
+    function g:Under()
+        local x, y = self:CursorPos()
+        local w, h = self:GetSize()
+        if x < 0 or y < 0 or x > w or y > h then return end
+        -- (a face, or the close button, is not the strip behind it)
+        local over = vgui.GetHoveredPanel()
+        if over ~= self and not (IsValid(over) and over:GetParent() == self) then return end
+        x = x - Lean(y, h, self.slant or 0)
+        for i, s in ipairs(self.strips) do
+            if x >= (s.l or 0) and x < (s.r or 0) then return i end
         end
-        self.moreX = P + shown * (AV + gap)
-        self.avY, self.avSize = h - U(3) - U(12) - AV, AV
-        self.shownCount = shown
     end
 
-    function c:Think()
-        local now = RealTime()
-        self:SetAlpha(255 * EOut((now - self.born) / 0.35))
-        local dt = math.min(FrameTime(), 0.1)
-        local hovered = winmap == "" and (self:IsHovered() or self:IsChildHovered())
-        self.hov = self.hov + ((hovered and 1 or 0) - self.hov) * (1 - math.exp(-dt * 12))
-        local total = TotalVotes()
-        local target = total > 0 and math.max(0, votes[self.map] or 0) / total or 0
-        self.pct = self.pct + (target - self.pct) * (1 - math.exp(-dt * 7))
-        local d = (winmap ~= "" and not IsWinner(self.map)) and EOut((now - winAt) / 0.6) or 0
-        self.dim = d
-
-        -- the faces of who picked this map
-        local list = VotersOf(self.map)
-        local sig = {}
-        for i, p in ipairs(list) do sig[i] = p:EntIndex() end
-        sig = table.concat(sig, ",")
-        if sig ~= self.sig then
-            self.sig = sig
-            self.list = list
-            local old = {}
-            for _, b in ipairs(self.avatars) do if IsValid(b) then old[b.ply] = b end end
-            self.avatars = {}
-            self:Layout()
-            for i = 1, self.shownCount do
-                local p = list[i]
-                self.avatars[i] = old[p] or MakeAvatar(self, p, U(26))
-                old[p] = nil
+    function g:Faces(s, P, base)
+        local AV, gap = U(30), U(5)
+        local list = VotersOf(s.map)
+        for ply, b in pairs(s.faces) do
+            local still = IsValid(b) and IsValid(ply) and table.HasValue(list, ply)
+            if not still then
+                if IsValid(b) then b:Remove() end
+                s.faces[ply] = nil
             end
-            for _, b in pairs(old) do if IsValid(b) then b:Remove() end end
-            self:Layout()
+        end
+        local h = self:GetTall()
+        local room = s.r - s.l - P * 2
+        local perRow = math.max(1, math.floor((room + gap) / (AV + gap)))
+        local rows = s.open > 0.5 and 2 or 4
+        local shown = math.min(#list, FACES, perRow * rows)
+        for i, ply in ipairs(list) do
+            local b = s.faces[ply]
+            if i <= shown and room > AV and winmap == "" then
+                if not IsValid(b) then b = MakeAvatar(self, ply, AV) s.faces[ply] = b end
+                local row, col = math.floor((i - 1) / perRow), (i - 1) % perRow
+                local y = base - AV - row * (AV + gap)
+                b:SetVisible(true)
+                b:SetPos(s.l + P + col * (AV + gap) + Lean(y + AV / 2, h, self.slant), y)
+                b:SetAlpha(255 * EOut((RealTime() - b.born) / 0.25))
+            elseif IsValid(b) then
+                b:SetVisible(false)
+            end
+        end
+        s.more = #list - shown
+        s.faceTop = shown > 0 and base - math.ceil(shown / perRow) * (AV + gap) or base
+    end
+
+    function g:Think()
+        local w, h = self:GetSize()
+        local now, dt = RealTime(), math.min(FrameTime(), 0.05)
+        self.slant = U(110)
+        local under = winmap == "" and self:Under() or nil
+        if under ~= self.under then
+            self.under = under
+            if under then PlaySnd("hover") end
+        end
+        -- nobody pointing: your own pick stays open, or they take turns
+        local focus = under
+        if not focus then
+            local mine = MyVote()
+            for i, s in ipairs(self.strips) do if s.map == mine then focus = i end end
+            focus = focus or math.floor((now - (parent.opened or 0)) / 3.2) % #self.strips + 1
+        end
+        local total, sum = TotalVotes(), 0
+        for i, s in ipairs(self.strips) do
+            local win = IsWinner(s.map)
+            local on = winmap ~= "" and win or winmap == "" and i == focus
+            s.open = s.open + ((on and 1 or 0) - s.open) * (1 - math.exp(-dt * 9))
+            s.gone = winmap ~= "" and not win and EOut((now - winAt - 0.25) / 0.9) or 0
+            local target = total > 0 and math.max(0, votes[s.map] or 0) / total or 0
+            s.pct = s.pct + (target - s.pct) * (1 - math.exp(-dt * 7))
+            s.w = (1 + s.open * math.Clamp(#self.strips * 0.42, 1.6, 4.2)) * (1 - s.gone) * EOut((now - s.born) / 0.6 + 0.02)
+            sum = sum + s.w
+        end
+        -- laid out so that the words at the foot of the first and the last are on the
+        -- screen; their pictures run on past the edges, or the lean would leave a gap
+        local x, span = self.slant * 0.38, w + U(4)
+        local x0, x1 = x + 3, x + span - 3
+        for _, s in ipairs(self.strips) do
+            s.l = x
+            x = x + s.w / math.max(sum, 0.01) * span
+            s.r = x
+            s.pl = s.l <= x0 and s.l - self.slant or s.l
+            s.pr = s.r >= x1 and s.r + self.slant or s.r
+            self:Faces(s, U(16), h - U(150))
         end
     end
 
-    function c:PerformLayout() self.sig = nil self:Layout() end -- resized: refit the faces
-
-    function c:Paint(w, h)
-        local now = RealTime()
-        local P = U(14)
-        local hov = self.hov
-        local mine = MyVote() == self.map
-        local win = IsWinner(self.map)
-
-        -- the picture, pushing in a little on hover
-        surface.SetDrawColor(14, 14, 14, 255)
+    function g:Paint(w, h)
+        local now, slant = RealTime(), self.slant or 0
+        surface.SetDrawColor(6, 6, 6, 255)
         surface.DrawRect(0, 0, w, h)
-        local slides = MapSlides(self.map)
-        local lit = 150 + 105 * math.max(hov, win and 1 or 0)
-        if slides and #slides > 0 then
-            -- each picture holds, then fades into the next while slowly pushing in.
-            -- the cards are offset so they don't all change at once.
-            local HOLD, FADE = 4.5, 1.2
-            local period = HOLD + FADE
-            local tt = now + (self.order or 0) * 1.3
-            local idx = math.floor(tt / period)
-            local into = tt - idx * period
-            local cur = slides[idx % #slides + 1]
-            local zoom = 1.02 + 0.06 * (into / period) + 0.05 * hov
-            DrawCover(cur, 0, 0, w, h, zoom, lit, lit, lit)
-            if #slides > 1 and into > HOLD then
-                local k = (into - HOLD) / FADE
-                k = k * k * (3 - 2 * k)
-                local nxt = slides[(idx + 1) % #slides + 1]
-                DrawCover(nxt, 0, 0, w, h, 1.02 + 0.05 * hov, lit, lit, lit, 255 * k)
+
+        for _, s in ipairs(self.strips) do
+            if not s.r or s.r - s.l < 3 then continue end
+            local win, open = IsWinner(s.map), s.open
+            local lit = 70 + 170 * open
+            local slides = MapSlides(s.map)
+            if slides and #slides > 0 then
+                -- each picture holds, then fades into the next while slowly pushing in.
+                -- they are offset so the strips don't all change at once
+                local period = HOLD + FADE
+                local tt = now + s.order * 1.3
+                local idx = math.floor(tt / period)
+                local into = tt - idx * period
+                DrawStripPic(slides[idx % #slides + 1], s.pl, s.pr, h, slant, 1.02 + 0.06 * (into / period), lit)
+                s.pic, s.pics = idx % #slides + 1, #slides
+                if #slides > 1 and into > HOLD then
+                    local k = (into - HOLD) / FADE
+                    k = k * k * (3 - 2 * k)
+                    DrawStripPic(slides[(idx + 1) % #slides + 1], s.pl, s.pr, h, slant, 1.02, lit, 255 * k)
+                    if k > 0.5 then s.pic = (idx + 1) % #slides + 1 end
+                end
+            elseif s.icon then
+                DrawStripPic(s.icon, s.pl, s.pr, h, slant, 1.02, lit)
+            else
+                surface.SetDrawColor(17 + 10 * open, 17 + 10 * open, 17 + 10 * open, 255)
+                draw.NoTexture()
+                surface.DrawPoly(Quad(s.pl, s.pr, h, slant, 1))
+                local big = s.map == "random" and "?" or string.sub(s.name, 1, 1)
+                draw.SimpleText(big, "FracRTV_Q", (s.l + s.r) / 2, h * 0.42, White(255, 24 + 30 * open + 8 * math.sin(now * 1.6)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
             end
-        elseif self.icon then
-            DrawCover(self.icon, 0, 0, w, h, 1 + 0.06 * hov, lit, lit, lit)
-        elseif self.map == "random" then
-            -- the question mark, slowly breathing
-            local a = 22 + 10 * math.sin(now * 1.6) + 20 * hov
-            draw.SimpleText("?", "FracRTV_Q", w / 2, h * 0.4, Color(255, 255, 255, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        else
-            -- no picture: the name huge and faint behind
-            draw.SimpleText(string.sub(self.name, 1, 1), "FracRTV_Q", w / 2, h * 0.4, Color(255, 255, 255, 14 + 10 * hov), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            if s.flash and now - s.flash < 0.5 then
+                surface.SetDrawColor(255, 255, 255, 110 * (1 - (now - s.flash) / 0.5) ^ 2)
+                draw.NoTexture()
+                surface.DrawPoly(Quad(s.pl, s.pr, h, slant, 1))
+            end
         end
-        -- dark at the bottom so the words read
-        surface.SetMaterial(GradD)
-        surface.SetDrawColor(0, 0, 0, 250)
-        surface.DrawTexturedRect(0, h * 0.25, w, h * 0.75 + 1)
+
+        -- dark at the top and the bottom so the words read
         surface.SetMaterial(GradU)
-        surface.SetDrawColor(0, 0, 0, 140)
-        surface.DrawTexturedRect(0, 0, w, h * 0.35)
+        surface.SetDrawColor(0, 0, 0, 235)
+        surface.DrawTexturedRect(0, 0, w, h * 0.3)
+        surface.SetMaterial(GradD)
+        surface.SetDrawColor(0, 0, 0, 255)
+        surface.DrawTexturedRect(0, h * 0.45, w, h * 0.55 + 1)
         draw.NoTexture()
 
-        -- top left: what kind of map
-        surface.SetFont("FracRTV_Tag")
-        local kw, kh = surface.GetTextSize(self.kind)
-        surface.SetDrawColor(0, 0, 0, 200)
-        surface.DrawRect(P, P, kw + U(14), kh + U(8))
-        surface.SetDrawColor(255, 255, 255, 40)
-        surface.DrawOutlinedRect(P, P, kw + U(14), kh + U(8), 1)
-        draw.SimpleText(self.kind, "FracRTV_Tag", P + U(7), P + U(4), Color(200, 200, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-
-        -- top right: your vote / the winner
-        local badge = win and "NEXT MAP" or (mine and "YOUR VOTE" or nil)
-        if badge then
-            local bw = surface.GetTextSize(badge)
-            local bx = w - P - bw - U(14)
-            surface.SetDrawColor(win and Color(255, 255, 255) or Color(235, 235, 235))
-            surface.DrawRect(bx, P, bw + U(14), kh + U(8))
-            draw.SimpleText(badge, "FracRTV_Tag", bx + U(7), P + U(4), Color(0, 0, 0), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-        end
-
-        -- bottom right: the share of the votes
-        local count = math.max(0, votes[self.map] or 0)
-        local pctText = math.Round(self.pct * 100) .. "%"
-        local baseY = h - U(3) - U(10)
-        surface.SetFont("FracRTV_Pct")
-        local pw = surface.GetTextSize(pctText)
-        local leading = count > 0 and count == Leading()
-        draw.SimpleText(pctText, "FracRTV_Pct", w - P, baseY + U(4), Color(255, 255, 255, (count > 0 or win) and 255 or 90), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-
-        -- next to it: the vote count, or whose face is under the cursor
-        local who
-        for _, b in ipairs(self.avatars) do
-            if IsValid(b) and b:IsHovered() and IsValid(b.ply) then who = b.ply end
-        end
-        local capRight = w - P - pw - U(10)
-        if who then
-            local nick = Fit(string.upper(who:Nick()), "FracRTV_Cap", math.max(U(40), capRight - (self.moreX or P) - U(8)))
-            draw.SimpleText(nick, "FracRTV_Cap", capRight, baseY - U(4), Color(255, 255, 255), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-            draw.SimpleText("STEAM PROFILE", "FracRTV_Tag", capRight, baseY - U(4) - U(15), Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-        elseif count > 0 then
-            draw.SimpleText(count .. (count == 1 and " VOTE" or " VOTES"), "FracRTV_Cap", capRight, baseY - U(4), Color(170, 170, 170), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-        end
-
-        -- bottom left: the faces, or a prompt when there are none
-        if (self.more or 0) > 0 then
-            local s = self.avSize
-            surface.SetDrawColor(0, 0, 0, 220)
-            surface.DrawRect(self.moreX, self.avY, s, s)
-            surface.SetDrawColor(255, 255, 255, 110)
-            surface.DrawOutlinedRect(self.moreX, self.avY, s, s, 1)
-            draw.SimpleText("+" .. self.more, "FracRTV_Tag", self.moreX + s / 2, self.avY + s / 2, Color(230, 230, 230), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        elseif #(self.list or {}) == 0 and winmap == "" then
-            local prompt = hov > 0.5 and "CLICK TO VOTE" or "NO VOTES YET"
-            draw.SimpleText(prompt, "FracRTV_Cap", P, (self.avY or h) + (self.avSize or 0) / 2, Color(255, 255, 255, 70 + 150 * hov), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        end
-
-        -- the name, scrambling in, shrinking to fit
-        local nameY = (self.avY or h) - U(8)
-        local font = "FracRTV_Map"
-        surface.SetFont(font)
-        if surface.GetTextSize(self.name) > w - P * 2 then font = "FracRTV_MapSmall" end
-        local name = Fit(Scramble(self.name, (now - self.born) / 0.5), font, w - P * 2)
-        draw.SimpleText(name, font, P + 1, nameY + 1, Color(0, 0, 0, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-        draw.SimpleText(name, font, P, nameY, Color(255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-
-        -- the bar along the bottom edge
-        local bh = U(3)
-        surface.SetDrawColor(255, 255, 255, 28)
-        surface.DrawRect(0, h - bh, w, bh)
-        surface.SetDrawColor(255, 255, 255, leading and 255 or 170)
-        surface.DrawRect(0, h - bh, math.Round(w * self.pct), bh)
-
-        -- the frame: brighter on hover, solid for your vote, pulsing for the winner
-        local fa = 30 + 120 * hov
-        if mine then fa = math.max(fa, 200) end
-        if win then fa = 180 + 75 * math.sin(now * 5) end
-        surface.SetDrawColor(255, 255, 255, fa)
-        surface.DrawOutlinedRect(0, 0, w, h, (mine or win) and 2 or 1)
-
-        -- everything that lost goes dark
-        if self.dim > 0 then
-            surface.SetDrawColor(0, 0, 0, 200 * self.dim)
-            surface.DrawRect(0, 0, w, h)
-        end
+        for _, s in ipairs(self.strips) do self:Words(s, h, slant, now) end
     end
 
-    function c:PaintOver(w, h)
-        -- keep the losers' faces dark too
-        if self.dim > 0 then
-            surface.SetDrawColor(0, 0, 0, 200 * self.dim)
-            for _, b in ipairs(self.avatars) do
-                if IsValid(b) then
-                    local x, y = b:GetPos()
-                    surface.DrawRect(x, y, b:GetWide(), b:GetTall())
-                end
+    function g:Words(s, h, slant, now)
+        local wide = (s.r or 0) - (s.l or 0)
+        if wide < U(20) then return end
+        local P = U(16)
+        local open = math.Clamp((s.open - 0.35) / 0.5, 0, 1)
+        local shut = (1 - math.Clamp(s.open / 0.35, 0, 1)) * (1 - (s.gone or 0))
+        local mine, win = MyVote() == s.map, IsWinner(s.map)
+        local count = math.max(0, votes[s.map] or 0)
+        local pct = math.Round(s.pct * 100) .. "%"
+        local prog = (now - s.born) / 0.6
+
+        -- how much of the vote it has: a line along its foot, on the lean
+        local by = h - U(104)
+        local bx = s.l + Lean(by, h, slant)
+        surface.SetDrawColor(255, 255, 255, 40)
+        surface.DrawRect(bx + 2, by, wide - 4, U(3))
+        surface.SetDrawColor(255, 255, 255, count > 0 and count == Leading() and 255 or 180)
+        surface.DrawRect(bx + 2, by, math.Round((wide - 4) * s.pct), U(3))
+
+        local y = by - U(12)
+        local x = s.l + P + Lean(y, h, slant)
+        if shut > 0.01 then
+            -- closed: the name runs up along it
+            draw.SimpleText(pct, "FracRTV_Map", x, y, White(255, (count > 0 and 255 or 90) * shut), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+            local ty = math.min(s.faceTop or y, y - U(36)) - U(10)
+            local cx = (s.l + s.r) / 2 + Lean(ty, h, slant)
+            local tilt = math.deg(math.atan2(slant, h))
+            if wide > U(34) then
+                DrawUp(self, Fit(Scramble(s.name, prog), "FracRTV_Map", h * 0.5), "FracRTV_Map", cx, ty, White(255, 235 * shut), tilt)
+            end
+            if mine and wide > U(50) then
+                draw.SimpleText("YOURS", "FracRTV_Tag", x, by + U(8), White(255, 255 * shut), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
             end
         end
+        if open > 0.01 then
+            local a = 255 * open
+            local room = wide - P * 2
+            local slide = U(24) * (1 - open)
+            local ny = math.min(s.faceTop or y, by - U(46)) - U(14)
+            local nx = s.l + P + slide + Lean(ny, h, slant)
+            -- the pictures it has, and which one you are looking at
+            if (s.pics or 0) > 1 and winmap == "" then
+                local pw = math.min(U(26), room / s.pics - U(4))
+                for i = 1, s.pics do
+                    surface.SetDrawColor(255, 255, 255, (i == s.pic and 230 or 60) * open)
+                    surface.DrawRect(nx + (i - 1) * (pw + U(4)), ny, pw, U(2))
+                end
+                ny = ny - U(12)
+            end
+            local font = "FracRTV_Big"
+            surface.SetFont(font)
+            if surface.GetTextSize(s.name) > room - U(20) then font = "FracRTV_Title" end
+            local name = Fit(s.name, font, room - U(20))
+            draw.SimpleText(name, font, nx + 2, ny + 2, Color(0, 0, 0, 200 * open), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+            local _, th = draw.SimpleText(name, font, nx, ny, White(255, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+            draw.SimpleText(win and "NEXT MAP" or s.kind, "FracRTV_Sub", nx + U(2) + Lean(0, h, slant) - Lean(th or 0, h, slant), ny - (th or U(60)) + U(4), White(190, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+
+            draw.SimpleText(pct, "FracRTV_Pct", x + room, y + U(4), White(255, (count > 0 and 1 or 0.4) * a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+            local who
+            for ply, b in pairs(s.faces) do if IsValid(b) and b:IsHovered() and IsValid(ply) then who = ply end end
+            local line = who and Fit(string.upper(who:Nick()), "FracRTV_Cap", room * 0.5) .. "   STEAM PROFILE"
+                or mine and "YOUR VOTE" or winmap == "" and "CLICK TO VOTE" or ""
+            draw.SimpleText(line, "FracRTV_Cap", s.l + P + Lean(by + U(8), h, slant), by + U(10), White(who and 255 or 200, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            local cnt = count .. (count == 1 and " VOTE" or " VOTES") .. ((s.more or 0) > 0 and ("   +" .. s.more .. " MORE") or "")
+            draw.SimpleText(cnt, "FracRTV_Cap", s.l + wide - P + Lean(by + U(8), h, slant), by + U(10), White(170, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        end
     end
 
-    c.OnCursorEntered = function(s)
-        if winmap == "" and s.hov < 0.3 then PlaySnd("hover") end
-    end
-
-    c.DoClick = function(s)
-        if winmap ~= "" or VoteCD > CurTime() then return end
-        if MyVote() == s.map then return end
+    g.DoClick = function(self)
+        local s = self.strips[self:Under() or 0]
+        if not s or winmap ~= "" or VoteCD > CurTime() or MyVote() == s.map then return end
         VoteCD = CurTime() + 0.6
+        s.flash = RealTime()
         PlaySnd("vote")
         net.Start("ZB_RockTheVote_vote")
             net.WriteString(s.map)
         net.SendToServer()
     end
 
-    return c
+    return g
 end
 
 ---------------------------------------------------------------------------
@@ -600,10 +647,6 @@ function zb.RTVMenu()
     fr.lastTick = -1
     fr:SetAlpha(0)
 
-    local M = U(64)
-    local headH = U(118)
-    local footH = U(70)
-
     fr.Think = function(s)
         s:SetAlpha(255 * EOut((RealTime() - s.opened) / 0.3))
         -- a tick for each of the last five seconds
@@ -616,82 +659,49 @@ function zb.RTVMenu()
         end
     end
 
-    fr.Paint = function(s, w, h)
-        local now = RealTime()
-        local age = now - s.opened
-        if hg and hg.DrawBlur then hg.DrawBlur(s, 6) end
-        surface.SetDrawColor(6, 6, 6, 228)
-        surface.DrawRect(0, 0, w, h)
-        -- dark closing in from the sides
-        local vw = math.Round(w * 0.22)
-        surface.SetMaterial(GradL)
-        surface.SetDrawColor(0, 0, 0, 200)
-        surface.DrawTexturedRect(0, 0, vw, h)
-        surface.DrawTexturedRectUV(w - vw, 0, vw, h, 1, 0, 0, 1)
-        draw.NoTexture()
+    local strips = MakeStrips(fr)
+    strips:SetSize(ScrW(), ScrH())
+    fr.strips = strips
 
-        -- the logo, then the title beside it
-        local lh = U(58)
+    -- the words over it: they never catch the mouse
+    local top = vgui.Create("Panel", fr)
+    top:SetSize(ScrW(), ScrH())
+    top:SetMouseInputEnabled(false)
+    local M = U(48)
+    top.Paint = function(_, w, h)
+        local s, now = fr, RealTime()
+        local age = now - s.opened
+
+        local lh = U(46)
         local lw = lh * 4
-        local lx, ly = M, M
         if LogoMat and not LogoMat:IsError() then
             surface.SetMaterial(LogoMat)
             surface.SetDrawColor(255, 255, 255, 255)
-            surface.DrawTexturedRect(lx, ly, lw, lh)
+            surface.DrawTexturedRect(M, M, lw, lh)
             draw.NoTexture()
         else
-            draw.SimpleText("FRACTURED", "FracRTV_Logo", lx, ly + lh / 2, Color(255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-            surface.SetFont("FracRTV_Logo")
-            lw = surface.GetTextSize("FRACTURED")
+            draw.SimpleText("FRACTURED", "FracRTV_Logo", M, M + lh / 2, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         end
-        local tx = lx + lw + U(28)
-        surface.SetDrawColor(255, 255, 255, 60)
-        surface.DrawRect(tx - U(14), ly + U(4), 1, lh - U(8))
         local title = winmap ~= "" and "THE VOTE IS IN" or "ROCK THE VOTE"
         if title ~= s.title then s.title = title s.titleAt = now end
-        local tp = (now - (s.titleAt or s.opened)) / 0.6
-        draw.SimpleText(Scramble(title, tp), "FracRTV_Title", tx, ly + lh / 2 + U(10), Color(255, 255, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+        draw.SimpleText(Scramble(title, (now - (s.titleAt or s.opened)) / 0.6), "FracRTV_Title", w / 2, M - U(4), color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
         local sub = winmap ~= "" and "THE SERVER IS CHANGING MAP" or "PICK WHERE THE NEXT ROUND IS PLAYED"
-        draw.SimpleText(Scramble(sub, (age - 0.2) / 0.7), "FracRTV_Sub", tx + U(2), ly + lh / 2 + U(14), Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        draw.SimpleText(Scramble(sub, (age - 0.2) / 0.7), "FracRTV_Sub", w / 2, M + U(46), White(170, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 
-        -- right: time left, or the map that won
-        local rx = w - M
         if winmap == "" then
-            local rem = math.max(0, endTime - CurTime())
-            local r = math.ceil(rem)
-            local urgent = r <= 5
-            local col = urgent and Color(255, 255, 255, 170 + 85 * math.abs(math.sin(now * 4))) or Color(255, 255, 255)
-            draw.SimpleText(string.format("%d:%02d", math.floor(r / 60), r % 60), "FracRTV_Timer", rx, ly + lh + U(6), col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-            draw.SimpleText("TIME LEFT", "FracRTV_Cap", rx, ly - U(2), Color(140, 140, 140), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-        else
-            local wa = EOut((now - winAt) / 0.5)
-            local wname = Fit(Scramble(DisplayName(winmap), (now - winAt) / 0.8), "FracRTV_Winner", w * 0.38)
-            draw.SimpleText(wname, "FracRTV_Winner", rx, ly + lh + U(6), Color(255, 255, 255, 255 * wa), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-            draw.SimpleText("NEXT MAP", "FracRTV_Cap", rx, ly - U(2), Color(140, 140, 140, 255 * wa), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+            local r = math.ceil(math.max(0, endTime - CurTime()))
+            local a = r <= 5 and 150 + 105 * math.abs(math.sin(now * 4)) or 255
+            draw.SimpleText(string.format("%d:%02d", math.floor(r / 60), r % 60), "FracRTV_Timer", w - M, M - U(8), White(255, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+            -- the time that's left, closing in on the middle along the very top
+            local frac = math.Clamp((endTime - CurTime()) / math.max(1, endTime - startTime), 0, 1)
+            surface.SetDrawColor(255, 255, 255, 230)
+            surface.DrawRect(w / 2 * (1 - frac), 0, w * frac, U(3))
         end
 
-        -- the rule under the header; the bright part is the time that's left
-        local ry = M + headH - U(22)
-        local grow = EOut(age / 0.7)
-        surface.SetDrawColor(255, 255, 255, 40)
-        surface.DrawRect(M, ry, (w - M * 2) * grow, 1)
-        local frac = 1
-        if winmap == "" then
-            frac = math.Clamp((endTime - CurTime()) / math.max(1, endTime - startTime), 0, 1)
-        end
-        surface.SetDrawColor(255, 255, 255, 220)
-        surface.DrawRect(M, ry - 1, (w - M * 2) * grow * frac, 2)
-
-        -- footer
-        local fy = h - M - footH / 2 + U(18)
-        surface.SetDrawColor(255, 255, 255, 40)
-        surface.DrawRect(M, h - M - footH + U(18), (w - M * 2) * grow, 1)
         local voted = 0
         for _, e in ipairs(voters) do if IsValid(e.ply) then voted = voted + 1 end end
         local players = math.max(player.GetCount(), 1)
-        draw.SimpleText(voted .. " OF " .. players .. (players == 1 and " PLAYER HAS VOTED" or " PLAYERS HAVE VOTED"), "FracRTV_Sub", M, fy, Color(200, 200, 200), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        local hint = winmap ~= "" and "SEE YOU THERE" or "CLICK A MAP TO VOTE   /   CLICK A FACE FOR THEIR STEAM PROFILE"
-        draw.SimpleText(hint, "FracRTV_Cap", w / 2, fy, Color(130, 130, 130), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        draw.SimpleText(voted .. " OF " .. players .. (players == 1 and " PLAYER HAS VOTED" or " PLAYERS HAVE VOTED"), "FracRTV_Sub", M, h - M + U(8), White(200, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
     end
 
     -- close; !rtv brings it back while the vote is running
@@ -702,56 +712,23 @@ function zb.RTVMenu()
     surface.SetFont("FracRTV_Tag")
     local cw2 = surface.GetTextSize("!RTV TO REOPEN")
     close:SetSize(math.max(cw, cw2) + U(4), U(40))
-    close:SetPos(ScrW() - M - close:GetWide(), ScrH() - M - footH / 2 + U(18) - U(20))
+    close:SetPos(ScrW() - M - close:GetWide(), ScrH() - M + U(8) - U(40))
     close.hov = 0
     close.Paint = function(s, w, h)
         s.hov = Lerp(math.min(FrameTime() * 12, 1), s.hov, s:IsHovered() and 1 or 0)
         local c = 160 + 95 * s.hov
-        draw.SimpleText("CLOSE", "FracRTV_Sub", w, U(4), Color(c, c, c), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+        draw.SimpleText("CLOSE", "FracRTV_Sub", w, U(4), White(c, 255), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
         surface.SetFont("FracRTV_Sub")
         local tw, th = surface.GetTextSize("CLOSE")
         surface.SetDrawColor(255, 255, 255, 255 * s.hov)
         surface.DrawRect(w - tw * s.hov, U(4) + th, tw * s.hov, 1)
-        draw.SimpleText("!RTV TO REOPEN", "FracRTV_Tag", w, h, Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+        draw.SimpleText("!RTV TO REOPEN", "FracRTV_Tag", w, h, White(140, 255), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
     end
     close.OnCursorEntered = function() PlaySnd("hover") end
     close.DoClick = function()
         PlaySnd("vote")
         if IsValid(Menu) then Menu:Remove() end
     end
-
-    -- the grid of cards, as big as the space allows
-    local grid = vgui.Create("Panel", fr)
-    grid:SetPos(M, M + headH)
-    grid:SetSize(ScrW() - M * 2, ScrH() - M * 2 - headH - footH)
-    local cards = {}
-    for i, m in ipairs(maps) do cards[i] = MakeCard(grid, m, i) end
-    grid.PerformLayout = function(s, W, H)
-        local n = #cards
-        if n == 0 then return end
-        local gap = U(16)
-        local best
-        for cols = 2, 7 do
-            local rows = math.ceil(n / cols)
-            local cwid = (W - (cols - 1) * gap) / cols
-            local chei = (H - (rows - 1) * gap) / rows
-            local cardW = math.min(cwid, chei / 0.62)
-            if not best or cardW > best.w then best = { cols = cols, rows = rows, w = cardW } end
-        end
-        local cw, ch = math.floor(best.w), math.floor(best.w * 0.62)
-        local totalH = best.rows * ch + (best.rows - 1) * gap
-        local y0 = math.floor((H - totalH) / 2)
-        for i, card in ipairs(cards) do
-            local row = math.floor((i - 1) / best.cols)
-            local col = (i - 1) % best.cols
-            local inRow = math.min(best.cols, n - row * best.cols)
-            local rowW = inRow * cw + (inRow - 1) * gap
-            local x0 = math.floor((W - rowW) / 2)
-            card:SetPos(x0 + col * (cw + gap), y0 + row * (ch + gap))
-            card:SetSize(cw, ch)
-        end
-    end
-    grid:InvalidateLayout(true)
 end
 
 ---------------------------------------------------------------------------

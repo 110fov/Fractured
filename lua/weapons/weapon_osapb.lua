@@ -217,22 +217,4 @@ SWEP.InspectAnimWepAng = {
 	Angle(0,0,0)
 }
 
-if CLIENT then
-	hook.Add("PostEntityFireBullets","osapbflash",function(self, bullet)
-		if bullet.AmmoType ~= "18x45mm Flash Defense" then return end
-		if not lply:Alive() then return end
-		if lply.organism and lply.organism.otrub then return end
-
-		local tr = bullet.Trace
-
-		local view = render.GetViewSetup(true)
-
-		local dot = view.angles:Forward():Dot(tr.Normal)
-		
-		local pos = tr.StartPos:ToScreen()
-		
-		if dot < -0.5 and pos.x > 0 and pos.x < ScrW() and pos.y > 0 and pos.y < ScrH() and hg.isVisible(lply:EyePos(), tr.StartPos, {lply, self}, MASK_VISIBLE) then
-			hg.AddFlash(view.origin, dot, tr.StartPos, 30, 3000)
-		end
-	end)
-end
+-- (what the flash round does: homigrad/sh_eyes_hurt.lua)

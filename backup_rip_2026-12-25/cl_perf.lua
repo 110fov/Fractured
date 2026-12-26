@@ -1,0 +1,88 @@
+-- Drawing players, cheaper.
+-- One picture is made of several passes: the world, the shadows, water and mirrors. Every
+-- one of them used to work out the whole pose of every player again (walking, arms on the
+-- weapon, traces and all), about three times a frame. The pose is worked out once now and
+-- put back for the other passes.
+if SERVER then return end
+
+local P = hg.Perf or {}
+hg.Perf = P
+
+local cvReuse = CreateClientConVar("hg_perf_pose_reuse", "1", true, false, "Work out each player's pose once a frame instead of once per render pass", 0, 1)
+local cvShadow = CreateClientConVar("hg_perf_shadow_dist", "700", true, false, "Players further away than this get no detailed shadow (0 = nobody does)", 0, 4096)
+local cvMax = CreateClientConVar("hg_perf_max_corpses", "0", true, false, "Draw only this many corpses, the nearest ones (0 = all of them)", 0, 40)
+
+local FrameNumber = FrameNumber
+
+-- true: the pose of this frame is on the body again
+function P.Reuse(ent, ply)
+	if ply.hgPoseFrame ~= FrameNumber() or ply.hgPoseEnt ~= ent or not cvReuse:GetBool() then return false end
+	if ply.hgPoseShadow ~= nil and ply.hgPoseShadow ~= hg.InShadowPass and ply == LocalPlayer() then return false end
+	local bones = ply.hgPoseBones
+	for i = 0, ply.hgPoseCount do
+		local m = bones[i]
+		if m then ent:SetBoneMatrix(i, m) end
+	end
+	return true
+end
+
+function P.Store(ent, ply)
+	if not cvReuse:GetBool() then return end
+	local bones = ply.hgPoseBones or {}
+	ply.hgPoseBones = bones
+	local n = ent:GetBoneCount() - 1
+	for i = 0, n do bones[i] = ent:GetBoneMatrix(i) end
+	ply.hgPoseFrame, ply.hgPoseEnt, ply.hgPoseCount = FrameNumber(), ent, n
+	ply.hgPoseShadow = hg.InShadowPass
+end
+
+-- is this body worth its own detailed shadow?
+function P.Shadow(ent)
+	local d = cvShadow:GetFloat()
+	if d <= 0 then return false end
+	local lp = LocalPlayer()
+	return ent == lp or ent:GetPos():DistToSqr(hg.viewAt or EyePos()) < d * d
+end
+
+-- corpses beyond the limit are not drawn (the living, faked or not, always are)
+timer.Create("hg_perf_corpses", 0.5, 0, function()
+	local max = cvMax:GetInt()
+	if max <= 0 and not P.hiding then return end
+	local at, list = EyePos(), {}
+	for _, rag in ipairs(hg.ragdolls or {}) do
+		if IsValid(rag) then
+			local ply = rag:GetNWEntity("ply")
+			if not (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == rag) then
+				list[#list + 1] = { rag, rag:GetPos():DistToSqr(at) }
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a[2] < b[2] end)
+	P.hiding = false
+	for i, e in ipairs(list) do
+		local hide = max > 0 and i > max
+		if hide then P.hiding = true end
+		if hide and not e[1].hgPerfHid then
+			e[1].hgPerfHid = true
+			e[1]:SetNoDraw(true)
+		elseif not hide and e[1].hgPerfHid then
+			e[1].hgPerfHid = nil
+			e[1]:SetNoDraw(false)
+		end
+	end
+end)
+
+-- What only turns up in the middle of a fight is loaded beforehand, one piece at a time:
+-- the first head to come apart used to freeze the picture.
+hook.Add("InitPostEntity", "hg_perf_preload", function()
+	local dir = "models/mosi/fnv/props/gore/"
+	local list = { "models/gleb/zcity/headboom.mdl", dir .. "meatbit01.mdl", dir .. "meatbit02.mdl", dir .. "meatbit03.mdl" }
+	for i = 1, 5 do list[#list + 1] = "models/fractured/headboom_" .. i .. ".mdl" end
+	for i = 1, 6 do list[#list + 1] = dir .. "gorehead0" .. i .. ".mdl" end
+	for i, mdl in ipairs(list) do
+		timer.Simple(5 + i * 0.4, function()
+			local e = ClientsideModel(mdl, RENDERGROUP_OTHER)
+			if IsValid(e) then e:SetNoDraw(true) SafeRemoveEntityDelayed(e, 1) end
+		end)
+	end
+end)

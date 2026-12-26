@@ -295,7 +295,7 @@ properties.Add( "ragdollize", {
 			hg.LightStunPlayer(ent, 5)
 		else
 			print(tostring(ply:Nick() or ply) .." has unstunned ".. tostring(ent:Nick() or ent))
-			hg.FakeUp(ent)
+			hg.StandUp(ent)
 		end
 	end 
 } )
@@ -565,6 +565,10 @@ properties.Add( "amputate_limb", {
 		rleg:SetChecked(ent.organism.rleg > 0)
 		rleg:SetIsCheckable(true)
 		rleg.OnChecked = function(s, checked) self:AmputateLimb(ent, 4) end
+
+		for i, name in ipairs({ "Left Hand", "Right Hand", "Left Foot", "Right Foot" }) do
+			submenu:AddOption(name, function() self:AmputateLimb(ent, 4 + i) end)
+		end
 	end,
 
 	AmputateLimb = function( self, ent, id )
@@ -594,6 +598,8 @@ properties.Add( "amputate_limb", {
 			hg.organism.AmputateLimb(ent.organism, "lleg")
 		elseif limb == 4 then
 			hg.organism.AmputateLimb(ent.organism, "rleg")
+		elseif limb >= 5 and limb <= 8 then
+			hg.organism.AmputateLimb(ent.organism, ({ "lhand", "rhand", "lfoot", "rfoot" })[limb - 4])
 		end
 	end
 } )

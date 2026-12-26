@@ -285,6 +285,9 @@ local function Start()
 	-- the death report (style 2) replaces these screens
 	if styleCvar:GetInt() == 2 then S = nil return end
 	if not cvar:GetBool() then S = nil return end
+	-- a mode with a death screen of its own
+	local mode = CurrentRound and CurrentRound()
+	if mode and mode.NoDeathScreen then S = nil return end
 	local lp = LocalPlayer()
 	local name = lp.GetPlayerName and lp:GetPlayerName() or ""
 	if name == "" then name = lp:Nick() end

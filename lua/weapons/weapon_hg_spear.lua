@@ -186,27 +186,54 @@ local function tape()
     RunConsoleCommand("hg_tape_knife_spear")
 end
 
+-- A knife and a spear share a slot, nobody carries both: one of them may lie within reach.
+-- Returns true, and the one that lies there (if any)
+local REACH = 95
+local function Parts(ply)
+    if not ply:HasWeapon("weapon_ducttape") then return end
+    local spear, knife = ply:HasWeapon("weapon_hg_spear"), ply:HasWeapon("weapon_pocketknife")
+    if spear and knife then return true end
+    if not spear and not knife then return end
+    local want = spear and "weapon_pocketknife" or "weapon_hg_spear"
+    local best, near
+    for _, ent in ipairs(ents.FindInSphere(ply:GetPos() + Vector(0, 0, 20), REACH)) do
+        if ent:GetClass() ~= want or IsValid(ent:GetOwner()) or IsValid(ent:GetParent()) or ent:GetNoDraw() then continue end
+        if util.TraceLine({ start = ply:EyePos(), endpos = ent:WorldSpaceCenter(), filter = { ply, ent }, mask = MASK_SOLID_BRUSHONLY }).Hit then continue end
+        local d = ent:GetPos():DistToSqr(ply:GetPos())
+        if not near or d < near then best, near = ent, d end
+    end
+    if best then return true, best end
+end
+
 if SERVER then
     concommand.Add("hg_tape_knife_spear",function(ply)
+        if not IsValid(ply) or not ply:Alive() then return end
         local organism = ply.organism
-        if not organism.otrub and ply:HasWeapon("weapon_hg_spear") and ply:HasWeapon("weapon_ducttape") and ply:HasWeapon("weapon_pocketknife") then
-            ply:GetWeapon("weapon_hg_spear"):Remove()
-            ply:GetWeapon("weapon_ducttape"):Remove()
-            ply:GetWeapon("weapon_pocketknife"):Remove()
-            ply:Give("weapon_hg_spear_knife")
-            ply:EmitSound("physics/wood/wood_plank_impact_soft1.wav")
-            ply:ViewPunch(Angle(-2,4,0))
-            timer.Simple(0.2,function()
-                if not IsValid(ply) then return end
-                ply:EmitSound("physics/metal/weapon_impact_soft1.wav")
-                ply:ViewPunch(Angle(-3,-4,-2))
-            end)
-            timer.Simple(0.4,function()
-                if not IsValid(ply) then return end
-                ply:EmitSound("snd_jack_hmcd_ducttape.wav")
-                ply:ViewPunch(Angle(5,6,3))
-            end)
+        if not organism or organism.otrub then return end
+        local ok, loose = Parts(ply)
+        if not ok then return end
+
+        local take = { "weapon_ducttape" }
+        for _, class in ipairs({ "weapon_hg_spear", "weapon_pocketknife" }) do
+            if ply:HasWeapon(class) then take[#take + 1] = class end
         end
+        local class, pos, ang
+        if IsValid(loose) then class, pos, ang = loose:GetClass(), loose:GetPos(), loose:GetAngles() end
+
+        local made = hg.Craft.Make(ply, "spear", {
+            take = take,
+            give = function(p) hg.Craft.Give(p, "weapon_hg_spear_knife") end,
+            -- (called off: it goes back to where it lay)
+            off = class and function()
+                local ent = ents.Create(class)
+                if not IsValid(ent) then return end
+                ent:SetPos(pos + Vector(0, 0, 3))
+                ent:SetAngles(ang)
+                ent.IsSpawned = true
+                ent:Spawn()
+            end or nil,
+        })
+        if made and IsValid(loose) then loose:Remove() end
     end)
 end
 
@@ -214,7 +241,7 @@ hook.Add("radialOptions","spear",function()
     local ply = LocalPlayer()
     local organism = ply.organism or {}
 
-    if not organism.otrub and ply:HasWeapon("weapon_hg_spear") and ply:HasWeapon("weapon_ducttape") and ply:HasWeapon("weapon_pocketknife") then
+    if not organism.otrub and Parts(ply) then
         local tbl = {tape, "Tape a knife to a spear"}
         hg.radialOptions[#hg.radialOptions + 1] = tbl
     end

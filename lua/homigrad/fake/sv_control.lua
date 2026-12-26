@@ -399,6 +399,7 @@ function hg.FakeLegAttack(ply)
 	if not ply:Alive() or not IsValid(ragdoll) or not org or not org.canmove or org.rlegamputated then return end
 	if ply.InLegKick and ply.InLegKick > CurTime() then return end
 	if ply:GetNWFloat("InLegKick", 0) > CurTime() then return end
+	if hg.RagdollKicks and hg.RagdollKicks.GunInHand(ply) then return end
 	if hook.Run("PlayerCanLegAttack", ply) == false then return end
 
 	ply:EmitSound("player/clothes_generic_foley_0" .. math.random(1,5) .. ".wav", 65)

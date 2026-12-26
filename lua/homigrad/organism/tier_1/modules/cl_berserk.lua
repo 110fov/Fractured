@@ -108,6 +108,19 @@ hook.Add("RenderScreenspaceEffects", "berserkEffect", function()
 
 	if hg.underberserk then
 		local intensity = (SysTime() - hg.berserkStartTime)
+		-- Beatdown shows you from outside while it builds up: dark and red instead of
+		-- white, so that there is something to see
+		if hg.BeatdownCharge and hg.BeatdownCharge(lply) then
+			local k = math.Clamp(intensity / 3.95, 0, 1)
+			tab[ "$pp_colour_contrast" ] = 1 + 0.18 * k
+			tab[ "$pp_colour_addr" ] = 0.05 * k * k
+			tab[ "$pp_colour_brightness" ] = -0.26 * k
+			tab[ "$pp_colour_colour" ] = 1 - 0.75 * k
+			tab[ "$pp_colour_mulr" ] = 1.4 * k
+			DrawColorModify(tab)
+			tab[ "$pp_colour_colour" ], tab[ "$pp_colour_mulr" ] = 1, 0
+			return
+		end
 		tab[ "$pp_colour_contrast" ] = intensity / 2
 		tab[ "$pp_colour_addr" ] = intensity / 10
 		tab[ "$pp_colour_brightness" ] = intensity / 10

@@ -65,6 +65,9 @@ function PLAYER:LegAttack()
     local anim = "kick_pistol_base"
     anim = (self:KeyDown(IN_DUCK) or self:Crouching()) and "kick_pistol_base_crouch" or (self:EyeAngles()[1] > 60 or stompRag) and "curbstomp_base" or self:EyeAngles()[1] > 35 and "kick_pistol_25_base" or self:EyeAngles()[1] > 20 and "kick_pistol_45_base" or anim
 
+    -- crouched: the leg sweep (homigrad/sh_kick_charge.lua)
+    if anim == "kick_pistol_base_crouch" and not stompRag and self.LegSweep then return self:LegSweep() end
+
     self:EmitSound("player/clothes_generic_foley_0" .. math.random(1,5) .. ".wav",65)
 
     local org = self.organism
@@ -290,5 +293,6 @@ concommand.Add("hg_kick",function(ply)
         if hg.FakeLegAttack then hg.FakeLegAttack(ply) end
         return
     end
+    if hg.KickCharge and hg.KickCharge.Stop then hg.KickCharge.Stop(ply) end
     ply:LegAttack()
 end)

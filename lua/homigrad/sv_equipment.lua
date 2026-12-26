@@ -106,12 +106,6 @@ function hg.AddArmor(ply, equipment, ent)
         hg.armor[placement][equipment].AfterPickup(ply)
     end
 
-    if hg.armor[placement][equipment].voice_change then
-        if eightbit and eightbit.EnableEffect and ply.UserID then
-            eightbit.EnableEffect(ply:UserID(), eightbit.EFF_MASKVOICE)
-        end
-    end
-
 	if ent then
 		ent:ApplyData(ply,equipment)
 	else
@@ -159,12 +153,6 @@ function hg.DropArmorForce(ent, equipment)
 
         if IsValid(equipmentEnt) then table.RemoveByValue(ent.armors, equipment) end
         
-        if hg.armor[placement][equipment].voice_change then
-            if eightbit and eightbit.EnableEffect and ent.UserID then
-                eightbit.EnableEffect(ent:UserID(), ent.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-            end
-        end
-
         ent:SyncArmor()
         
         return equipmentEnt
@@ -208,12 +196,6 @@ function hg.DropArmor(ply, equipment)
         hg.TossItem(ply, equipmentEnt, not (placement == "head" or placement == "ears" or placement == "face"))
         if IsValid(equipmentEnt) then table.RemoveByValue(ply.armors, equipment) end
         
-        if hg.armor[placement][equipment].voice_change then
-            if eightbit and eightbit.EnableEffect and ply.UserID then
-                eightbit.EnableEffect(ply:UserID(), ply.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-            end
-        end
-
         ply:SyncArmor()
         --end)
         return true

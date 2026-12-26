@@ -120,7 +120,7 @@ local whitelist = {
 	["weapon_kabar"] = true,
 	["weapon_kitchenknife"] = true,
 	["weapon_scalpel"] = true,
-	["weapon_screwdriver"] = true,
+	["weapon_screwdriver"] = true, ["weapon_hg_scissors"] = true,
 	["weapon_tridagger"] = true,
 	["weapon_drill"] = true,
 	["weapon_hatchethmcd"] = true,

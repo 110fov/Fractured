@@ -109,6 +109,16 @@ local function LegPenalty(org)
 	return mul
 end
 
+-- The way over goes through what is in it, and the physics body of a player is stopped by that:
+-- the game then puts them back in front of it while the animation carries on. So it takes no
+-- part while they are taken over.
+local function Ghost(ply, on)
+	if CLIENT or (ply.zcVaultGhost or false) == on then return end
+	ply.zcVaultGhost = on
+	local phys = ply:GetPhysicsObject()
+	if IsValid(phys) then phys:EnableCollisions(not on) end
+end
+
 function Vault.CanVault(ply)
 	if not hg_vault:GetBool() then return false end
 	if not ply:Alive() or ply:InVehicle() then return false end
@@ -142,15 +152,19 @@ end
 
 local up = Vector(0, 0, 1)
 local probeMins, probeMaxs = Vector(-6, -6, 0), Vector(6, 6, 6)
+local topMins, topMaxs = Vector(-4, -4, 0), Vector(4, 4, 2)
+local PROBES = { 10, 20, 34, 48 }  -- heights it is felt for in front
+local DEEPER = { 18, 27, 36 }      -- how far in the top is looked for
+local BEHIND = { 30, 46, 62 }      -- where the floor behind it is looked for
 
 -- returns vault type, where we end up, how high the obstacle is, its top, how far away its front is
 function Vault.Find(ply, origin, fwd, onground)
 	local mins, maxs = ply:GetHull()
 	local dmins, dmaxs = ply:GetHullDuck()
 
-	-- 1. something in front at knee / waist / chest height
+	-- 1. something in front at shin / knee / waist / chest height
 	local hit
-	for _, h in ipairs({20, 34, 48}) do
+	for _, h in ipairs(PROBES) do
 		local tr = util.TraceHull({
 			start = origin + up * h,
 			endpos = origin + up * h + fwd * REACH,
@@ -166,18 +180,61 @@ function Vault.Find(ply, origin, fwd, onground)
 
 	local dist = hit.Fraction * REACH
 
-	-- 2. its top, just past the front face
-	local topProbe = origin + fwd * (dist + 10)
-	local down = util.TraceLine({
-		start = topProbe + up * (MANTLE_MAX + 12),
-		endpos = topProbe + up * 4,
-		filter = ply, mask = MASK_PLAYERSOLID,
-	})
-	if not down.Hit or down.StartSolid or down.HitNormal.z < 0.7 then return end
-	if IsBlockingEnt(down.Entity) then return end
+	-- 2. its top, just past the front face. Felt for with a small box in a few places: the
+	-- middle of an open crate is its floor, and the seat of a bench is not the top of it
+	local function Top(at)
+		local p = origin + fwd * (dist + at)
+		local tr = util.TraceHull({
+			start = p + up * (MANTLE_MAX + 12),
+			endpos = p + up * 4,
+			mins = topMins, maxs = topMaxs,
+			filter = ply, mask = MASK_PLAYERSOLID,
+		})
+		if tr.StartSolid then return nil, true end
+		if tr.Hit and tr.HitNormal.z >= 0.7 and not IsBlockingEnt(tr.Entity) then return tr end
+	end
+	local down = Top(10)
+	local edge = Top(5)
+	if edge and (not down or edge.HitPos.z > down.HitPos.z) then down = edge end
+	if not down then return end
 
 	local height = down.HitPos.z - origin.z
-	if height < OVER_MIN or height > MANTLE_MAX then return end
+	if height > MANTLE_MAX then return end
+
+	-- 3. thin enough to go over? the floor drops again behind it
+	local crest = down.HitPos.z
+	for _, at in ipairs(DEEPER) do
+		local tr, wall = Top(at)
+		if wall then crest = math.huge break end
+		if tr then crest = math.max(crest, tr.HitPos.z) end
+	end
+	local peak = crest - origin.z
+	if peak >= OVER_MIN and peak <= OVER_MAX then
+		for _, extra in ipairs(BEHIND) do
+			if extra > 46 and peak > 42 then break end
+			local far = origin + fwd * (dist + 10 + extra)
+			local land = util.TraceLine({
+				start = far + up * (peak + 8),
+				endpos = far - up * 72,
+				filter = ply, mask = MASK_PLAYERSOLID,
+			})
+			if land.Hit and not land.StartSolid and land.HitPos.z < crest - 12 and land.HitNormal.z > 0.7 then
+				local landpos = land.HitPos + up * 1
+				local clear = util.TraceHull({start = landpos, endpos = landpos, mins = mins, maxs = maxs, filter = ply, mask = MASK_PLAYERSOLID})
+				local over = util.TraceHull({
+					start = origin + up * (peak + 2) + fwd * 4,
+					endpos = landpos + up * (peak + 2 - (landpos.z - origin.z)),
+					mins = dmins, maxs = dmaxs, filter = ply, mask = MASK_PLAYERSOLID,
+				})
+				if not clear.Hit and not over.Hit then
+					return VAULT_OVER, landpos, peak + 4, crest, dist + 6
+				end
+			end
+		end
+	end
+
+	-- (what a step takes in its stride is no climb)
+	if height < math.max(OVER_MIN, ply:GetStepSize() + 1) then return end
 
 	local headroom = util.TraceHull({
 		start = down.HitPos + up * 2, endpos = down.HitPos + up * 2,
@@ -185,35 +242,10 @@ function Vault.Find(ply, origin, fwd, onground)
 	})
 	if headroom.Hit then return end
 
-	-- 3. thin enough to go over? the floor drops again behind it
-	if height <= OVER_MAX then
-		for _, extra in ipairs({30, 46}) do
-			local far = origin + fwd * (dist + 10 + extra)
-			local land = util.TraceLine({
-				start = far + up * (height + 8),
-				endpos = far - up * 72,
-				filter = ply, mask = MASK_PLAYERSOLID,
-			})
-			if land.Hit and not land.StartSolid and land.HitPos.z < down.HitPos.z - 12 and land.HitNormal.z > 0.7 then
-				local landpos = land.HitPos + up * 1
-				local clear = util.TraceHull({start = landpos, endpos = landpos, mins = mins, maxs = maxs, filter = ply, mask = MASK_PLAYERSOLID})
-				local over = util.TraceHull({
-					start = origin + up * (height + 2) + fwd * 4,
-					endpos = landpos + up * (height + 2 - (landpos.z - origin.z)),
-					mins = dmins, maxs = dmaxs, filter = ply, mask = MASK_PLAYERSOLID,
-				})
-				if not clear.Hit and not over.Hit then
-					return VAULT_OVER, landpos, height + 4, down.HitPos.z, dist + 6
-				end
-			end
-		end
-	end
-
 	-- 4. otherwise climb up onto it
 	local stand = down.HitPos + up * 1 + fwd * 6
 	local room = util.TraceHull({start = stand, endpos = stand, mins = mins, maxs = maxs, filter = ply, mask = MASK_PLAYERSOLID})
 	if room.Hit then return end
-	if onground and height < 40 then return end
 
 	return VAULT_MANTLE, stand, height, down.HitPos.z, dist + 6
 end
@@ -262,6 +294,7 @@ local function StartVault(ply, mv, vaulttype, from, to, arc, top, dist)
 	mv:SetOldButtons(bit.bor(mv:GetOldButtons(), IN_JUMP))
 
 	if not SERVER then return end
+	Ghost(ply, true)
 
 	-- stamina, pain, sounds
 	local org = ply.organism
@@ -312,6 +345,7 @@ hook.Add("SetupMove", "zc_vault", function(ply, mv, cmd)
 	if ply:ZCVaultState() ~= VAULT_NONE then
 		if not ply:Alive() or (hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) ~= ply) then
 			ply:ZCSetVaultState(VAULT_NONE)
+			Ghost(ply, false)
 		end
 		return
 	end
@@ -339,6 +373,14 @@ hook.Add("SetupMove", "zc_vault", function(ply, mv, cmd)
 	StartVault(ply, mv, vaulttype, origin, to, arc, top, dist)
 end)
 
+-- low arc over the obstacle at constant speed
+local function OverPos(ply, from, to, frac)
+	local pos = LerpVector(frac, from, to)
+	local lift = math.Clamp(ply:ZCVaultArc() * 0.5 - (pos.z - from.z), 0, 26)
+	pos.z = pos.z + math.sin(frac * math.pi) * lift
+	return pos
+end
+
 hook.Add("Move", "zc_vault", function(ply, mv)
 	local state = ply:ZCVaultState()
 	if state == VAULT_NONE then return end
@@ -347,8 +389,17 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 	local frac = Vault.Progress(ply)
 
 	-- vault over: let go in the air past the obstacle so we keep our speed and land like after a jump
-	if state == VAULT_OVER and frac >= RELEASE_AT then
-		if frac >= 1 then
+	-- (not before we are really past it)
+	local free = ply:ZCVaultReleased()
+	if state == VAULT_OVER and frac >= RELEASE_AT and not free then
+		local at = OverPos(ply, from, to, math.min(frac, 1))
+		local mins, maxs = ply:GetHull()
+		free = frac >= 1 or not util.TraceHull({start = at, endpos = at, filter = ply, mask = MASK_PLAYERSOLID, mins = mins, maxs = maxs}).Hit
+		if free then mv:SetOrigin(frac >= 1 and to or at) end
+	end
+	if free then
+		Ghost(ply, false)
+		if frac >= 1 and ply:ZCVaultReleased() then
 			ply:ZCSetVaultState(VAULT_NONE)
 			ply:ZCSetVaultReleased(false)
 			return
@@ -365,11 +416,6 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 
 		local speed = math.max(ply:ZCVaultSpeed(), 150) * 1.05
 		local outvel = flat * speed + Vector(0, 0, 25)
-
-		local mins, maxs = ply:GetHull()
-		local cur = mv:GetOrigin()
-		local hull = util.TraceHull({start = cur, endpos = cur, filter = ply, mask = MASK_PLAYERSOLID, mins = mins, maxs = maxs})
-		if hull.Hit then mv:SetOrigin(to + Vector(0, 0, 2)) end
 
 		mv:SetVelocity(outvel)
 		ply:SetGroundEntity(NULL)
@@ -389,10 +435,7 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 		pos = LerpVector(kxy, from, to)
 		pos.z = Lerp(kz, from.z, to.z)
 	else
-		-- low arc over the obstacle at constant speed
-		pos = LerpVector(frac, from, to)
-		local lift = math.Clamp(ply:ZCVaultArc() * 0.5 - (pos.z - from.z), 0, 26)
-		pos.z = pos.z + math.sin(frac * math.pi) * lift
+		pos = OverPos(ply, from, to, frac)
 	end
 
 	mv:SetOrigin(pos)
@@ -400,6 +443,7 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 
 	if frac >= 1 then
 		ply:ZCSetVaultState(VAULT_NONE)
+		Ghost(ply, false)
 
 		local fwd = Angle(0, mv:GetAngles().y, 0):Forward()
 		local outvel = fwd * ply:ZCVaultSpeed() * 0.7
@@ -411,7 +455,6 @@ hook.Add("Move", "zc_vault", function(ply, mv)
 		local mins, maxs = ply:GetHull()
 		local hull = util.TraceHull({start = mv:GetOrigin(), endpos = mv:GetOrigin(), filter = ply, mask = MASK_PLAYERSOLID, mins = mins, maxs = maxs})
 		if hull.Hit then mv:SetOrigin(to) end
-		if SERVER and not ply:IsInWorld() then mv:SetOrigin(from) end
 	end
 
 	return true
@@ -429,6 +472,7 @@ end)
 hook.Add("PlayerSpawn", "zc_vault_reset", function(ply)
 	ply:ZCSetVaultState(VAULT_NONE)
 	ply:ZCSetVaultReleased(false)
+	if SERVER then ply.zcVaultGhost = nil end
 end)
 
 if SERVER then

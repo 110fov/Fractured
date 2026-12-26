@@ -4,7 +4,7 @@
 -- The feet and the fall are the stumble's (autorun/server/hg_stumble.lua, kind
 -- "stump"), what happens on the floor is sv_floor_pain.lua.
 --
--- hg_amputate_test <larm|rarm|lleg|rleg>    whoever you look at, or you. admins
+-- hg_amputate_test <larm|rarm|lleg|rleg|lhand|rhand|lfoot|rfoot>    whoever you look at, or you. admins
 
 hg = hg or {}
 hg.Amputee = hg.Amputee or {}
@@ -12,6 +12,9 @@ local AM = hg.Amputee
 
 local rand = math.Rand
 local STUMP = { larm = "upL", rarm = "upR", lleg = "thL", rleg = "thR" }
+-- only the hand or the foot
+local STUMP_CUT = { larm = "foL", rarm = "foR", lleg = "caL", rleg = "caR" }
+local BELOW_CUT = { larm = { "haL" }, rarm = { "haR" }, lleg = { "ftL" }, rleg = { "ftR" } }
 local BELOW = { larm = { "foL", "haL" }, rarm = { "foR", "haR" }, lleg = { "caL", "ftL" }, rleg = { "caR", "ftR" } }
 
 local function Owner(org)
@@ -37,7 +40,7 @@ function AM.Fall(ply, rag)
 	})
 end
 
-hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb)
+hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb, cut)
 	if not STUMP[limb] then return end
 	local ply = Owner(org)
 	if not ply or not ply:Alive() then return end
@@ -47,10 +50,10 @@ hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb)
 	local list = ply.hgHoldWounds
 	if list then -- nothing to hold on a limb that lies over there
 		for i = #list, 1, -1 do
-			if table.HasValue(BELOW[limb], list[i].key) then table.remove(list, i) end
+			if table.HasValue(cut and BELOW_CUT[limb] or BELOW[limb], list[i].key) then table.remove(list, i) end
 		end
 	end
-	if hg.WoundHold then hg.WoundHold.Note(ply, STUMP[limb], Vector(16, -1, 0), 1.6, { stump = true, secs = 900 }) end
+	if hg.WoundHold then hg.WoundHold.Note(ply, cut and STUMP_CUT[limb] or STUMP[limb], cut and Vector((limb == "larm" or limb == "rarm") and 10 or 15, 0, 0) or Vector(16, -1, 0), 1.6, { stump = true, secs = 900 }) end
 
 	timer.Simple(0, function()
 		if not IsValid(ply) or not ply:Alive() or ply.organism ~= org or org.otrub then return end
@@ -69,9 +72,9 @@ end)
 concommand.Add("hg_amputate_test", function(ply, _, args)
 	if not IsValid(ply) or not ply:IsAdmin() then return end
 	local limb = string.lower(args[1] or "larm")
-	if not STUMP[limb] then return end
+	if not STUMP[limb] and not hg.LimbOfEnd[limb] then return end
 	local who = ply:GetEyeTrace().Entity
 	if IsValid(who) and who:IsRagdoll() and hg.RagdollOwner then who = hg.RagdollOwner(who) end
 	if not IsValid(who) or not who:IsPlayer() then who = ply end
-	if who:Alive() and who.organism then hg.organism.AmputateLimb(who.organism, limb) end
+	if who:Alive() and who.organism then hg.organism.AmputateLimb(who.organism, limb, args[2]) end
 end)

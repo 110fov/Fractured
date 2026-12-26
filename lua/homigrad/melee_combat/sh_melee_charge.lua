@@ -81,7 +81,6 @@ end
 local CLASSES = {
 	weapon_golfclub = heavy(0.7, 1.9),
 	weapon_hg_katana = heavy(0.65, 1.7),
-	weapon_hg_mace = heavy(0.9, 1.8),
 	weapon_hg_zweihander = heavy(1.1, 1.7),
 	weapon_hg_dragonslayer = heavy(1.2, 1.35),
 	weapon_hg_crowbar_gordon = heavy(0.6, 1.8),
@@ -296,6 +295,8 @@ local function read(wep)
 	return kind, start
 end
 
+CH.Read = read
+
 -- another animation starts on the weapon: the wind-up is over
 function CH.AnimStarted(wep, forceSeq, anim)
 	-- let go: from where the arm is now, through the blow (cancelled: it only sinks back)
@@ -397,6 +398,8 @@ local function Phase(wep)
 end
 
 local function ArmPose(wep, kind, start, pos, ang)
+	-- knives move by themselves (cl_melee_swap.lua)
+	if wep.hgStance then wep.hgArm = nil return pos, ang end
 	local prof = kind ~= 0 and CH.GetProfile(wep)
 	if prof and prof.slash then
 		local arm = wep.hgArm

@@ -37,6 +37,11 @@ for _, i in ipairs(ADD_SPLATTERS) do
     addMats[#addMats + 1] = Material("screendamage/addsplatter" .. i .. ".png", "smooth")
 end
 
+-- being sick shows the same way, in yellow (the same pictures: claude_handoff/tools_2/mk_puke.ps1)
+local shotYellow, addYellow = {}, {}
+for i = 1, 24 do shotYellow[i] = Material("fractured/puke/shot" .. i .. ".png", "smooth") end
+for i = 1, 11 do addYellow[i] = Material("fractured/puke/add" .. i .. ".png", "smooth") end
+
 local function Pick(list)
     return list[math.random(#list)]
 end
@@ -95,8 +100,9 @@ local function InArea(area, sw, sh)
     return sw * (0.5 + spread * 0.13), sh * math.Rand(0.52, 0.76)
 end
 
-function hg.ScreenBlood(severity, area)
+function hg.ScreenBlood(severity, area, yellow)
     if area == 0 then area = nil end
+    local first = #splats + 1
     if not cvEnabled:GetBool() then return end
     local lp = LocalPlayer()
     if IsValid(lp) and not lp:Alive() then return end
@@ -140,7 +146,7 @@ function hg.ScreenBlood(severity, area)
         end
 
         MakeSplat(
-            Pick(shotMats),
+            Pick(yellow and shotYellow or shotMats),
             x, y, size, size,
             math.random(0, 360),
             140 + severity * 80,
@@ -156,13 +162,32 @@ function hg.ScreenBlood(severity, area)
         local y = math.Rand(0.02 * sh, 0.98 * sh)
         if area then x, y = InArea(area, sw, sh) end
         MakeSplat(
-            Pick(addMats),
+            Pick(yellow and addYellow or addMats),
             x, y, size, size * 0.56,
             math.random(0, 360),
             80 + severity * 60,
             math.Rand(4, 7) + severity * 2
         )
     end
+    if yellow then
+        -- (it is wiped off with the hand, so it waits a little longer for that)
+        for i = math.min(first, #splats), #splats do
+            splats[i].puke = true
+            splats[i].duration = splats[i].duration * 2
+        end
+    end
+end
+
+-- Sick over your own chin: it lands on the screen just as blood does, only yellow
+-- (homigrad/sh_puke.lua). kind: 0 food, 1 with blood in it, 2 bile
+local pukeBlur = 0
+function hg.ScreenPuke(kind, severity)
+    if not cvEnabled:GetBool() then return end
+    severity = math.Clamp(severity or 0.7, 0.1, 1)
+    hg.ScreenBlood(severity, 1, true)
+    hg.ScreenBlood(severity * 0.8, 1, true)
+    if kind == 1 then hg.ScreenBlood(severity * 0.6, 1) end
+    if severity > 0.5 then hg.ScreenBlood(severity * 0.5, nil, true) end
 end
 
 if not hg._HGBloodScreenReceiver then
@@ -201,19 +226,27 @@ local function FaceStroke(f)
     return Ease((f - 0.16) / 0.24), Ease((f - 0.44) / 0.22), Ease((f - 0.12) / 0.06) * (1 - Ease((f - 0.66) / 0.06))
 end
 
+-- been sick: it is the mouth and the chin that want wiping, not the brow
+local function Sick(ply, at)
+    return ply.hgSickFace and at > ply.hgSickFace and at - ply.hgSickFace < 40
+end
+
 -- place of the hand on the screen (0..1), its reach, and how hard it wipes
 local function WipeHand(ply, now)
     local f = (now - ply:GetNWFloat("hg_facewipe_at", 0)) / FACE_LEN
     if f >= 0 and f < 1 then
         local a, b, press = FaceStroke(f)
         if press <= 0 then return end
+        if Sick(ply, ply:GetNWFloat("hg_facewipe_at", 0)) then
+            return Lerp(b, Lerp(a, 0.95, 0.05), 0.95), Lerp(b, Lerp(a, 0.8, 0.86), 0.94), 0.25, 0.42, press
+        end
         return Lerp(b, Lerp(a, 0.95, 0.05), 0.92), Lerp(b, Lerp(a, 0.26, 0.4), 0.76), 0.2, 0.36, press
     end
     f = (now - ply:GetNWFloat("hg_nosewipe_at", 0)) / NOSE_LEN
-    if f > 0.18 and f < 0.58 then
-        -- the same two passes as hg.NoseHands
-        local pass = f < 0.2 and 0 or f < 0.38 and Ease((f - 0.2) / 0.18) or f < 0.45 and 1 - Ease((f - 0.38) / 0.07) or Ease((f - 0.45) / 0.12)
-        return Lerp(pass, 0.7, 0.24), 0.68, 0.13, 0.22, 0.85
+    if f > 0.17 and f < 0.32 then
+        -- the fist across under the nose, as in hg.NoseHands
+        local pass = math.Clamp((f - 0.19) / 0.11, 0, 1)
+        return Lerp(pass * pass * (2.2 - 1.2 * pass), 0.72, 0.1), 0.68, 0.15, 0.24, 1
     end
 end
 
@@ -245,8 +278,31 @@ local function WipeSplats(now, dt)
             s.x, s.y = s.x + mx * near * 0.3, s.y + my * near * 0.3
             s.sx = Lerp(near * 0.3, s.sx or mx, mx)
             s.sy = Lerp(near * 0.3, s.sy or my, my)
+            if s.puke then pukeBlur = math.min(pukeBlur + near * dt * 5, 1) end
         end
     end
+end
+
+-- it is on your eyes: nothing of it with them shut (out cold), and it does not come along
+-- to somebody else's view once you are dead
+local eyes = 1
+local function EyesOpen()
+    local lp = LocalPlayer()
+    if not IsValid(lp) then return 0 end
+    local org = lp.organism
+    local shut = false
+    if lp:Alive() then
+        shut = org and org.otrub or false
+    else
+        local round = CurrentRound and CurrentRound()
+        if round and round.NoDeathScreen or IsValid(lp:GetNWEntity("spect")) then shut = true end
+    end
+    eyes = math.Approach(eyes, shut and 0 or 1, FrameTime() * (shut and 3 or 1.5))
+    if eyes <= 0 and not lp:Alive() then
+        for i = #splats, 1, -1 do splats[i] = nil end
+        pukeBlur = 0
+    end
+    return eyes
 end
 
 -- how much of the screen is under blood right now (about 0.02 for one spot)
@@ -265,10 +321,14 @@ local WIPE_FROM = 0.13
 local heavySince
 timer.Create("HG_FaceWipeAsk", 0.3, 0, function()
     local lp = LocalPlayer()
-    if not IsValid(lp) or not lp:Alive() or #splats < 6 then heavySince = nil return end
+    if not IsValid(lp) or not lp:Alive() or not splats[1] then heavySince = nil return end
     local now = CurTime()
     local much, n = BloodAmount(now)
-    if much < WIPE_FROM or n < 6 then heavySince = nil return end
+    local sick
+    for i = 1, #splats do if splats[i].puke and (splats[i].left or 1) > 0.25 then sick = true break end end
+    -- (still coming up)
+    if sick and lp.hgPuke then heavySince = nil return end
+    if (much < WIPE_FROM or n < 6) and not sick then heavySince = nil return end
     heavySince = heavySince or now
     -- it takes a moment to raise a hand
     if now - heavySince < 0.9 or now - lp:GetNWFloat("hg_facewipe_at", 0) < 7 then return end
@@ -298,23 +358,39 @@ function hg.FaceWipeHands(ply, ent, wpn)
 
     local a, b, press = FaceStroke(f)
     -- over the brow from right to left, back lower down over the nose and mouth
-    local side = Lerp(b, Lerp(a, 5.2, -4.6), 4.2)
-    local high = Lerp(b, Lerp(a, 0.9, -0.4), -4.6)
-    local round = 1 - math.min(math.abs(side) / 5.2, 1) ^ 2 -- round the curve of the face
-    local face = eyes.Pos + up * high + right * side + fwd * (1.4 + 1.9 * round + 1.2 * (1 - press))
-    -- then it is flicked off, down and away
-    local off = E((f - 0.68) / 0.16)
-    local away = fr.mid - fr.right * 11 + fr.fwd * (8 - 3 * E((f - 0.8) / 0.12)) - up * 15
-    local palm = LerpVector(off, face, away)
-    local fingers = LerpVector(off, right * 0.85 + up * Lerp(b, 0.5, 0.15), -up * 0.7 + fr.fwd * 0.6)
-    local normal = LerpVector(off, -fwd - up * 0.15, fr.right)
+    local side = Lerp(b, Lerp(a, 5.2, -4.2), 3.4)
+    local high = Lerp(b, Lerp(a, -0.6, -1.8), -4.8)
+    if Sick(ply, at) then high = Lerp(b, Lerp(a, -3.4, -4.2), -5.6) end
+    -- the flat of the hand is on it all the time: the palm looks straight back into the
+    -- eyes, fingers up, and it leans over the way it is going
+    local look = eyes.Ang:Forward()
+    local out = eyes.Pos + up * high + right * side + look * (4.4 + 1.6 * (1 - press))
+    local lean = Lerp(b, Lerp(a, -0.1, 0.45), 0.75)
+    -- then it is shaken off, down and away
+    local off = E((f - 0.7) / 0.18)
+    local away = fr.mid - fr.right * 11 + fr.fwd * (10 - 3 * E((f - 0.84) / 0.12)) - up * 13
+    local palm = LerpVector(off, out, away)
+    local fingers = LerpVector(off, right * lean + up * (1 - 0.35 * b), fr.fwd * 0.9 - up * 0.35)
+    local normal = LerpVector(off, -look, fr.right * 0.8 - up * 0.5)
     local ang = H.PalmAngle(fingers, normal)
     local w = E(f / 0.14) * (1 - E((f - 0.86) / 0.14))
 
     ply.lerp_lh = 1
-    H.ElbowOut(ply, fr, "L", 13, 9, 0)
+    -- (elbow under the hand, so that the wrist can stand like that)
+    H.ElbowOut(ply, fr, "L", Lerp(off, 5, 12), Lerp(off, 14, 10), Lerp(off, 9, 0))
     H.Place(ply, wpn, "L", H.Reach(fr, "L", H.WristFor(palm, ang), 21), ang, w)
-    H.Fingers(ply, "L", { Lerp(off, -8, -22), Lerp(off, -12, -26), Lerp(off, -6, -14), w = w, amp = 0.05, rate = 9 })
+    H.Fingers(ply, "L", { Lerp(off, -4, -22), Lerp(off, -7, -26), Lerp(off, -4, -14), w = w, amp = 0.05, rate = 9, spread = { 5, 1, -3, -7 } })
+end
+
+-- the shoulders and the head go with the hand (hg.BodyDip in cl_item_hands.lua)
+function hg.FaceWipeBody(ply)
+    local at = ply:GetNWFloat("hg_facewipe_at", 0)
+    if at <= 0 then return end
+    local f = (CurTime() - at) / FACE_LEN
+    if f < 0 or f >= 1 or not ply:Alive() then return end
+    local a, b, press = FaceStroke(f)
+    local k = Ease(f / 0.16) * (1 - Ease((f - 0.8) / 0.2))
+    return (3 + 5 * press) * k, (Lerp(b, Lerp(a, -7, 7), -5)) * k, 0.8 * k
 end
 
 timer.Simple(0, function()
@@ -345,7 +421,24 @@ local function DrawSplat(s, x, y, grow, alpha)
     surface.DrawTexturedRectRotated(x, y, s.w * grow, s.h * grow, s.rot)
 end
 
+local blurMat = Material("pp/blurscreen")
 hook.Add("HUDPaint", "HG_ScreenBlood", function()
+    if not splats[1] and pukeBlur <= 0.01 then return end
+    local open = EyesOpen()
+    if open <= 0 then return end
+    -- rubbed over the eyes with it: a little out of focus for a moment
+    if pukeBlur > 0.01 then
+        pukeBlur = math.max(pukeBlur - FrameTime() * 0.32, 0)
+        local k = pukeBlur * pukeBlur * (3 - 2 * pukeBlur)
+        surface.SetMaterial(blurMat)
+        surface.SetDrawColor(255, 255, 255, 230 * math.min(k * 1.6, 1))
+        for i = 1, 2 do
+            blurMat:SetFloat("$blur", i * 1.7 * k)
+            blurMat:Recompute()
+            render.UpdateScreenEffectTexture()
+            surface.DrawTexturedRect(0, 0, ScrW(), ScrH())
+        end
+    end
     if not splats[1] then return end
     local now = CurTime()
     WipeSplats(now, math.min(FrameTime(), 0.05))
@@ -357,7 +450,7 @@ hook.Add("HUDPaint", "HG_ScreenBlood", function()
         else
             -- Hold briefly, then fade out.
             local fade = math.Clamp((t - 0.12) / 0.88, 0, 1)
-            local alpha = s.alpha * (1 - fade) ^ 1.5 * (s.left or 1)
+            local alpha = s.alpha * (1 - fade) ^ 1.5 * (s.left or 1) * open
             local smear = s.smear
             if alpha > 0.5 then
                 surface.SetMaterial(s.mat)
@@ -372,7 +465,7 @@ hook.Add("HUDPaint", "HG_ScreenBlood", function()
                 else
                     DrawSplat(s, s.x, s.y, 1, alpha)
                 end
-            elseif smear then
+            elseif smear and open >= 1 then
                 s.duration = 0.01 -- wiped off
             end
         end

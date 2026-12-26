@@ -192,12 +192,24 @@ function H.Bend(fore, ang, flexLim, sideLim)
 	return out, by
 end
 
+-- the wrist, the bent hand and the elbow for a palm that has to end up exactly at `palm`:
+-- a hand that is bent afterwards slides off the thing, so they are found together
+function H.Settle(ply, fr, side, palm, want, len)
+	local ang, wrist, pole = want, nil, nil
+	for _ = 1, 3 do
+		wrist = H.Reach(fr, side, H.WristFor(palm, ang), len)
+		pole = H.ElbowFor(fr, side, wrist, ang)
+		ang = H.Bend((wrist - H.Elbow(ply, fr[side], pole, wrist)):GetNormalized(), want)
+	end
+	return H.Reach(fr, side, H.WristFor(palm, ang), len), ang, pole
+end
+
 ---------------------------------------------------------------------------
 -- fingers, after the arm IK. y1..y3: how far each joint bends (negative closes)
 ---------------------------------------------------------------------------
 local JOINTS = { "", "1", "2" }
 
--- o: { y1, y2, y3, w =, amp =, rate =, lag =, thumb = Angle }
+-- o: { y1, y2, y3, w =, amp =, rate =, lag =, thumb = Angle, tuck = 0..1: the thumb over the closed fingers }
 function H.Fingers(ply, side, o)
 	local t = ply.fracFingers
 	if not t then t = {} ply.fracFingers = t end
@@ -234,7 +246,9 @@ local function Curl(ent, side, o)
 		Chain(ent, prefix .. f, hand, function(la, j)
 			la.p = Lerp(w, la.p, math.Clamp(la.p, -12, 12))
 			la.r = Lerp(w, la.r, math.Clamp(la.r, -20, 20))
-			la.y = Lerp(w, la.y, o[j] * k)
+			la.y = Lerp(w, la.y, (o.each and o.each[f] or o)[j] * k)
+			-- (away from the middle finger: to the thumb's side is above zero)
+			if j == 1 and o.spread then la.p = la.p + (side == "R" and 1 or -1) * o.spread[f] * w end
 		end)
 	end
 	if o.thumb then
@@ -243,6 +257,66 @@ local function Curl(ent, side, o)
 			la.y = la.y + o.thumb.y * w
 			la.r = la.r + o.thumb.r * w
 		end)
+	end
+	-- the thumb at a place of its own: along the fingers, out of the palm, to its own side
+	if o.localw and o.localw * w > 0.01 then
+		local hp, ha, v = hand:GetTranslation(), hand:GetAngles(), o.local_
+		H.ThumbTo(ent, side, hp + ha:Forward() * v.x + ha:Right() * v.y + ha:Up() * (side == "R" and -v.z or v.z), w * o.localw, 0.9)
+	end
+	-- on a fingertip (1.5: between the first two)
+	if o.pinchw and o.pinchw * w > 0.01 then
+		local lo = math.Clamp(math.floor(o.pinch), 1, 4)
+		local a, b = BoneMat(ent, prefix .. lo .. "2"), BoneMat(ent, prefix .. math.min(lo + 1, 4) .. "2")
+		if a and b then
+			local tip = LerpVector(o.pinch - lo, a:GetTranslation() + a:GetAngles():Forward() * 0.8, b:GetTranslation() + b:GetAngles():Forward() * 0.8)
+			H.ThumbTo(ent, side, tip + hand:GetAngles():Right() * 0.3, w * o.pinchw, 0.8)
+		end
+	end
+	-- the thumb on a button
+	if o.at then H.ThumbTo(ent, side, o.at, w * (o.atw or 1), o.tip or 0.9) end
+	if o.tuck and o.tuck * w > 0.01 then
+		local b, d = BoneMat(ent, prefix .. "12"), BoneMat(ent, prefix .. "22")
+		if not b or not d then return end
+		local at = (b:GetTranslation() + d:GetTranslation() * 2) / 3
+		H.ThumbTo(ent, side, at + hand:GetAngles():Right() * 0.6, w * o.tuck, 0.9)
+	end
+end
+
+H.Curl = Curl
+
+-- the thumb's tip goes to a point (after the arm IK), w of the way
+local THUMB = { "0", "01", "02" }
+function H.ThumbTo(ent, side, target, w, tipLen)
+	if w <= 0.01 then return end
+	local P, A, M, I = {}, {}, {}, {}
+	for j = 1, 3 do
+		local m, id = BoneMat(ent, "ValveBiped.Bip01_" .. side .. "_Finger" .. THUMB[j])
+		if not m then return end
+		P[j], A[j], M[j], I[j] = m:GetTranslation(), m:GetAngles(), m, id
+	end
+	P[4] = P[3] + A[3]:Forward() * (tipLen or 1.1)
+	for _ = 1, 7 do
+		for j = 3, 1, -1 do
+			local a, b = (P[4] - P[j]):GetNormalized(), (target - P[j]):GetNormalized()
+			local axis = a:Cross(b)
+			local s = axis:Length()
+			if s > 0.0005 then
+				axis:Mul(1 / s)
+				-- the base of it turns less than the two joints after it
+				local by = math.min(math.deg(math.atan2(s, a:Dot(b))), j == 1 and 14 or 24) * w
+				for k = j, 3 do A[k]:RotateAroundAxis(axis, by) end
+				for k = j + 1, 4 do
+					local d = P[k] - P[j]
+					local c, sn = math.cos(math.rad(by)), math.sin(math.rad(by))
+					P[k] = P[j] + d * c + axis:Cross(d) * sn + axis * (axis:Dot(d) * (1 - c))
+				end
+			end
+		end
+	end
+	for j = 1, 3 do
+		M[j]:SetTranslation(P[j])
+		M[j]:SetAngles(A[j])
+		ent:SetBoneMatrix(I[j], M[j])
 	end
 end
 
@@ -382,6 +456,8 @@ function H.AfterIK(ply, ent)
 		if t.R and t.R.n == n then Curl(ent, "R", t.R) end
 	end
 
+	if ply.hgCraft and hg.CraftAfterIK then hg.CraftAfterIK(ply) end
+
 	-- where a held wrist ended up: its blood starts here (organism/tier_1/cl_main.lua)
 	local side = ply.fracWristSide
 	if side then
@@ -417,6 +493,9 @@ function hg.WristUsesIK(ply)
 end
 
 local THUMB_GRIP = Angle(-24, 22, 0)
+local LIMP = { 5, 1, -3, -7 }
+-- it comes in waves: harder, a pause, harder again
+local function Squeeze(ply) return math.max(0, math.sin(CurTime() * 1.15 + ply:EntIndex())) ^ 3 end
 
 function hg.WristHands(ply, ent, wpn)
 	ply.fracWristSide = nil
@@ -441,45 +520,76 @@ function hg.WristHands(ply, ent, wpn)
 
 	local now = CurTime()
 	local fwd, right, up = fr.fwd, fr.right, fr.up
-	-- one slow breath and a faint shiver, shared by both hands so the grip never slides
-	local shake = up * (math.sin(now * 1.5) * 0.22 + math.sin(now * 23) * 0.05)
-		+ right * (math.sin(now * 19 + 1) * 0.06)
+	local sq = Squeeze(ply)
+	-- a breath that comes in pieces and a shiver, shared by both hands so the grip never slides
+	local shake = up * (math.sin(now * 2.3) * 0.26 + math.sin(now * 23) * (0.05 + 0.05 * sq))
+		+ right * (math.sin(now * 19 + 1) * (0.05 + 0.06 * sq))
+	-- it is torn up when it happens, then drawn in to the belly and held there
+	local jerk = math.sin(math.Clamp(ease / 0.55, 0, 1) * math.pi)
 
-	local wrist = fr.mid + fwd * 12.5 - up * 4.5 + right * (s * 1.5) + shake
+	local wrist = fr.mid + fwd * (11.4 - 1.3 * sq + 1.5 * jerk) - up * (6.4 - 0.7 * sq - 3.2 * jerk) + right * (s * 1.1) + shake
+	-- (bent over it your own eyes would look over the top of it)
+	if ply == LocalPlayer() and GetViewEntity() == ply then wrist = wrist + up * 3.6 + fwd * 1.6 end
 	wrist = H.Reach(fr, cut, wrist, 20)
-	-- the elbow hangs at the side: this is the direction the forearm then has
-	local fore = (fwd * 0.69 - right * (s * 0.6) + up * 0.4):GetNormalized()
+	local pole = fr[cut] + right * (s * 6) - up * 17 + fwd * 1.5
+	-- the direction the forearm then has
+	local fore = (wrist - H.Elbow(ply, fr[cut], pole, wrist)):GetNormalized()
 
 	if canCut then
-		local fingers = fwd * 0.5 - right * (s * 0.55) + up * 0.62
-		H.ElbowOut(ply, fr, cut, 9, 18, 2)
-		H.Place(ply, wpn, cut, wrist, H.PalmAngle(fingers, up * 0.8 - fwd * 0.6), wCut)
-		-- limp, half closed
-		H.Fingers(ply, cut, { -20, -30, -20, w = wCut * 0.9, amp = 0.12, rate = 5, lag = 1.1 })
+		-- the inside of it up, the hand hangs back from it and will not close
+		local flop = 0.1 * math.sin(now * 2.3 + 0.8)
+		local fingers = fore * 0.8 - up * (0.18 + flop) - right * (s * 0.25)
+		local ang = H.Bend(fore, H.PalmAngle(fingers, up * 0.85 - fwd * 0.4 + right * (s * 0.12)), 46, 26)
+		H.Pole(ply, cut, pole, wCut)
+		H.Place(ply, wpn, cut, wrist, ang, wCut)
+		H.Fingers(ply, cut, { -17 - 6 * sq, -36 - 8 * sq, -26, w = wCut * 0.95, amp = 0.14, rate = 6, lag = 1.1, spread = LIMP })
 		ply.fracWristSide = wCut > 0.4 and cut or nil
 	end
 
 	if canOther then
-		-- the other hand lies across the inside of the wrist, palm on the cut,
-		-- fingers round the outer edge
+		-- the other hand is clamped over the inside of the wrist: palm on the cut, fingers round
+		-- the outer edge, the thumb along it
 		local across = right * s - fore * (right * s):Dot(fore)
 		across:Normalize()
 		local press = fore:Cross(across)
 		if press.z > 0 then press = -press end
-		local squeeze = math.max(0, math.sin(now * 1.15)) ^ 3
-		local grip = wrist - fore * 2.3
-		local ang = H.PalmAngle(across, press)
-		local pos = grip - ang:Forward() * 3.3 - ang:Right() * (2.1 - squeeze * 0.15)
+		local palm = wrist - fore * 2.5 - press * (1.5 - 0.18 * sq) - across * 0.35
 		-- it comes in from above, not through the other arm
-		pos = pos + (up * 5 + fwd * 1.5) * (1 - wGrab) * Ease(wGrab * 3)
-		pos = H.Reach(fr, other, pos, 21)
-		H.ElbowOut(ply, fr, other, 11, 17, 1)
+		palm = palm + (up * 5.5 + fwd * 2) * (1 - wGrab) * Ease(wGrab * 3)
+		local pos, ang, elbow = H.Settle(ply, fr, other, palm, H.PalmAngle(across + fore * 0.22, press), 21)
+		H.Pole(ply, other, elbow - up * 5 - right * (s * 1.5), wGrab)
 		H.Place(ply, wpn, other, pos, ang, wGrab)
-		local k = 1 + squeeze * 0.12
-		H.Fingers(ply, other, { Lerp(wGrip, -8, -44 * k), Lerp(wGrip, -12, -58 * k), Lerp(wGrip, -8, -36 * k),
+		local k = 1 + sq * 0.14
+		H.Fingers(ply, other, { Lerp(wGrip, -6, -38 * k), Lerp(wGrip, -10, -56 * k), Lerp(wGrip, -8, -34 * k),
 			w = wGrab, amp = 0.03, rate = 9, lag = 1.7,
 			thumb = other == "R" and THUMB_GRIP * wGrip or nil })
 	end
+end
+
+-- all of him is bent over it: lean, drop, twist, roll, shift, nod, look for hg.BodyDip
+-- (cl_item_hands.lua). With every wave of it he folds a little more and the head goes back
+function hg.WristBody(ply)
+	local ease = ply.ZC_AA_Ease or 0
+	if ease <= 0 or ply.ZC_AA_FumblePosed then return end
+	local s = ply:GetNWBool("ZC_AA_SideR", false) and 1 or -1
+	local w = Ease(ease / 0.8)
+	local now, sq = CurTime(), Squeeze(ply)
+	local jerk = math.sin(math.Clamp(ease / 0.55, 0, 1) * math.pi)
+	-- (on the move the legs need the back)
+	local still = math.Clamp(1.25 - ply:GetVelocity():Length2D() / 240, 0.45, 1)
+	local breath = math.sin(now * 2.3)
+	return (9 + 5 * sq + 1.2 * breath - 7 * jerk) * w * still, (1.8 + 1.5 * sq + 1.2 * jerk) * w * still,
+		s * (-7 - 2.5 * sq + 5 * jerk) * w, s * (3.5 + 1.5 * sq) * w, s * -0.5 * w * still,
+		(15 - 13 * sq + 1.5 * breath - 6 * jerk) * w, s * (-4 + 9 * sq) * w, 0, 0
+end
+
+local mien = {}
+function hg.WristFace(ply)
+	local ease = ply.ZC_AA_Ease or 0
+	if ease <= 0 then return end
+	local sq = Squeeze(ply)
+	mien.pain, mien.grimace, mien.squint = (0.35 + 0.4 * sq) * ease, (0.3 + 0.6 * sq) * ease, 0.6 * sq * ease
+	return mien, 0.05 * ease, 0.55 * sq * ease
 end
 
 ---------------------------------------------------------------------------

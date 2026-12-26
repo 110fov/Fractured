@@ -124,6 +124,14 @@ if SERVER then
 					return false
 				end
 			else
+				-- fractured: next to them the voice itself is heard, the radio is for everybody else
+				local V = hg.VoiceFx
+				if V and output ~= input then
+					if V.Near(output, input) then return end
+					local org = output.organism
+					if org.holdingbreath or org.o2 and org.o2[1] < 15 then return false end
+					V.route = V.Signal(output, input)
+				end
 				return true, false
             end
         end

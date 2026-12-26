@@ -1,0 +1,9 @@
+﻿# Move-Hits tag @(times) dist what : Tester1 with plain wounds; what = punch | walk | run
+function Move-Hits($tag,[double[]]$ts,$dist=62,$what='punch',$bones="'L_Forearm','R_Forearm','L_UpperArm','Spine2'"){
+Clear-Shots $tag
+$x0= if($what -eq 'punch'){760}else{900}; $go= if($what -eq 'punch'){0}elseif($what -eq 'walk'){110}else{400}
+Invoke-Game sv "local p,h=CT.Bot(1),CT.Host() p:SetModel('models/zcity/m/male_07.mdl') if hg.PlainCloth then hg.PlainCloth(p) end p.organism.blood=5000 p.organism.pain=0 p:SelectWeapon('weapon_hands_sh') local w=p:GetWeapon('weapon_hands_sh') if IsValid(w) then p:SetActiveWeapon(w) if w.SetFists then w:SetFists(true) end end p:SetPos(Vector($x0,-420,-143)) p:SetEyeAngles(Angle(0,180,0)) h:SetPos(Vector(740,-420-$dist,-143)) p.zzGo=CurTime()+0.9 hook.Add('StartCommand','hw_c',function(q,c) if q==p then c:SetViewAngles(Angle(0,180,0)) local on=CurTime()>p.zzGo c:SetButtons('$what'=='punch' and on and (CurTime()*3%1<0.5) and IN_ATTACK or '$what'=='run' and IN_SPEED+IN_FORWARD or 0) c:SetForwardMove(on and $go or 0) end end)" 0.5 | sls ERR
+Invoke-Game sv "local p=CT.Bot(1) for _,b in ipairs({$bones}) do hg.organism.AddWoundManual(p,34,Vector(6,0,0),angle_zero,'ValveBiped.Bip01_'..b,CurTime()) end" 0.02 | sls ERR
+$l=($ts -join ',')
+Invoke-Game cl "CT.third=nil local b for _,p in ipairs(player.GetAll()) do if p:Nick()=='Tester1' then b=p end end hook.Add('Think','zz_w',function() local e=hg.GetCurrentCharacter(b) LocalPlayer():SetEyeAngles((e:WorldSpaceCenter()+Vector(0,0,6)-EyePos()):Angle()) end) for i,t in ipairs({$l}) do timer.Simple(t,function() CT.Screen(string.format('${tag}_%02d',i)) end) end timer.Simple($($ts[-1]+0.2),function() hook.Remove('Think','zz_w') end)" ($ts[-1]+0.5) | sls ERR
+Invoke-Game sv "hook.Remove('StartCommand','hw_c') print('HIT',CT.Bot(1):Alive(),CT.Bot(1).organism.otrub,#(CT.Bot(1).organism.wounds or {}))" 0.02 | sls ERR }

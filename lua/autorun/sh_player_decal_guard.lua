@@ -98,6 +98,17 @@ function util.Decal(name, startPos, endPos, filter)
 				-- model. The engine's model-decal path can crash on these.
 				return
 			end
+
+			-- The engine looks with another mask than this: the box around somebody who
+			-- stands there stops it, and a spot meant for the floor became a stretched
+			-- rectangle on their clothes. It has to look past them.
+			for _ = 1, 3 do
+				local box = util.TraceLine({ start = startPos, endpos = endPos, filter = filter, mask = MASK_SOLID })
+				if not IsBody(box.Entity) then break end
+				local list = { box.Entity }
+				if istable(filter) then table.Add(list, filter) elseif IsValid(filter) then list[2] = filter end
+				filter = list
+			end
 		end
 	end
 

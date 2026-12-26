@@ -59,8 +59,7 @@ local function place_decal(hit_pos, normal, hit_tex)
         end
     end
 
-    util.Decal("BeerSplash", hit_pos + normal, hit_pos - normal)
-    return true
+    return true -- (the oil on the floor is drawn by sh_liquidystuff.lua)
 end
 
 gasparticles_hook[1] = function(anim_pos)

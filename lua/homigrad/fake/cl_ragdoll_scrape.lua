@@ -42,6 +42,7 @@ hook.Add("EntityEmitSound", "HG_BlockRagdollBodyImpact", function(data)
 		and NearRagdoll(data.Pos)
 
 	if not IsRagdollEntity(ent) and not nearWorldPhysics then return end
+	if snd:find("fractured/scrapeloop", 1, true) then return end -- our own loop (sv_scrape.lua)
 	-- Engine surface scrape loops can get stuck repeating forever when a body
 	-- wedges on the floor. The custom drag loop below is played with
 	-- sound.Play, so blocking these does not remove the intended scrape audio.

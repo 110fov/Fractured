@@ -466,8 +466,6 @@ hook.Add("HG_OnOtrub", "StopPhrOnOtrub", function( ply )
 	ply.phrCld = 0
 end)
 
-local femaleCount = 10
-local maleCount = 14
 local clr = Color(204,48,0)
 
 hook.Add("PreHomigradDamage","BurnScream", function( ent, dmgInfo )
@@ -475,22 +473,8 @@ hook.Add("PreHomigradDamage","BurnScream", function( ent, dmgInfo )
 
 	if dmgInfo:IsDamageType(DMG_BURN) and IsValid(ply) and ply:IsPlayer() 
 	and ply.organism and !ply.organism.otrub and ply:Alive() then
-		local phrase = "zcitysnd/"..(ThatPlyIsFemale(ply) and "fe" or "").."male/burn/death_burn"..mRandom(1,ThatPlyIsFemale(ply) and femaleCount or maleCount)..".mp3"
-
-		-- overrides
-		override_ply, override_phrase = hook.Run("HG_ReplaceBurnPhrase", ply, phrase)
-		if override_ply ~= nil then
-			ply, phrase = override_ply, override_phrase
-		end
-
-		ply:Notify(hg.sharp_pain[math.random(#hg.sharp_pain)], 
-		SoundDuration(phrase), "ply_burn", 0.5, function(ply)
-			if hg.GetCurrentCharacter(ply):IsOnFire() then
-				hg.GetCurrentCharacter(ply):EmitSound(phrase)
-				ply.phrCld = CurTime() + (SoundDuration(phrase) or 0)
-				ply.lastPhr = phrase
-			end
-		end, clr)
+		-- only the thought: the scream itself is autorun/server/hg_burn_scream.lua
+		ply:Notify(hg.sharp_pain[math.random(#hg.sharp_pain)], 6, "ply_burn", 0.5, nil, clr)
 	end
 end)
 

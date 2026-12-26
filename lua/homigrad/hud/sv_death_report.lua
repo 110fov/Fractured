@@ -196,6 +196,12 @@ local function HitToDesign(char, hitPos, gm)
 	return math.Round(dx, 1), math.Round(dy, 1)
 end
 
+-- the same for others who show where somebody was hit (the VIP mode)
+function hg.DeathReportSpot(char, pos, hitgroup)
+	local ok, x, y = pcall(HitToDesign, char, pos, NormalizeHitgroup(hitgroup))
+	if ok then return x, y end
+end
+
 -- round lifecycle: reset everything when a round goes live, sample karma each quarter second
 local lastState
 hook.Add("Think", "FracDeathReport_State", function()

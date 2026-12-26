@@ -821,6 +821,19 @@ hook.Add("radialOptions", "7", function()
 				end
 			else
 				local commands = {}
+				-- the ones done with the hands themselves (sh_gestures.lua), a menu for each kind
+				for _, kind in ipairs(hg.Gestures and hg.Gestures.MENU or {}) do
+					commands[#commands + 1] = { function()
+						local list = {}
+						for _, name in ipairs(kind[2]) do
+							list[#list + 1] = { function() RunConsoleCommand("hg_gesture", name) end, hg.Gestures.LIST[name].title }
+						end
+						CreateRadialMenu(list)
+						return -1 -- (it stays open)
+					end, kind[1] }
+				end
+				commands[#commands + 1] = { function()
+				local commands = {}
 				for i, str in ipairs(randomGestures) do
 					commands[i] = {
 						[1] = function()
@@ -837,6 +850,9 @@ hook.Add("radialOptions", "7", function()
 						[2] = string.NiceName(istable(str) and str[1] or str)
 					}
 				end
+				CreateRadialMenu(commands)
+				return -1
+				end, "Whole body" }
 				CreateRadialMenu(commands)
 			end
 		end, "Do Gesture\nRMB - Menu"}
@@ -894,7 +910,7 @@ hook.Add("HUDPaint","Identifier",function()
 		return
 	end
 
-	local trace = hg.eyeTrace(lply)
+	local trace = (hg.HudTrace or hg.eyeTrace)(lply)
 	local ent = trace and trace.Hit and trace.Entity
 	if not IsValid(ent) or not (ent:IsRagdoll() or ent:IsPlayer()) or ent.PlayerClassName == "sc_infiltrator" or ent:GetNetVar("disappearance", nil) then
 		ent = nil
@@ -958,7 +974,7 @@ hook.Add("HUDPaint","EntHints",function()
 	if lply.organism and lply.organism.otrub then return end
 	if !lply:Alive() then return end
 	
-	local trace = hg.eyeTrace(lply)
+	local trace = (hg.HudTrace or hg.eyeTrace)(lply)
 
 	if not trace then return end
 

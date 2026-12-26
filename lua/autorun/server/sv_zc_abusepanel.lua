@@ -90,6 +90,7 @@ local function Heal(ply)
 	ply:Extinguish()
 end
 
+local END_NAMES = {lhand = "left hand", rhand = "right hand", lfoot = "left foot", rfoot = "right foot"}
 local LIMB_NAMES = {larm = "left arm", rarm = "right arm", lleg = "left leg", rleg = "right leg"}
 
 local function OrgOf(ply)
@@ -338,6 +339,7 @@ local TARGET = {
 	end,
 	-- body (homigrad organism) -----------------------------------------------
 	breaklimb = function(ply, t, arg)
+		arg = hg.LimbOfEnd[arg] or arg -- a hand chosen: its arm
 		local org = OrgOf(t)
 		if not org or not LIMB_NAMES[arg] or org[arg .. "amputated"] then return end
 		local fn = hg.organism.input_list and hg.organism.input_list[arg .. "up"]
@@ -346,6 +348,7 @@ local TARGET = {
 		return "broke " .. t:Nick() .. "'s " .. LIMB_NAMES[arg]
 	end,
 	dislocate = function(ply, t, arg)
+		arg = hg.LimbOfEnd[arg] or arg -- a hand chosen: its arm
 		local org = OrgOf(t)
 		if not org or not LIMB_NAMES[arg] or org[arg .. "amputated"] then return end
 		org[arg .. "dislocation"] = true
@@ -361,9 +364,10 @@ local TARGET = {
 		local list = arg == "all" and {"larm", "rarm", "lleg", "rleg"} or {arg}
 		local done = {}
 		for _, limb in ipairs(list) do
-			if LIMB_NAMES[limb] and not org[limb .. "amputated"] then
+			local whole = hg.LimbOfEnd[limb] or limb
+			if (LIMB_NAMES[limb] or END_NAMES[limb]) and (not org[whole .. "amputated"] or whole == limb and org[limb .. "cut"]) then
 				local ok = pcall(hg.organism.AmputateLimb, org, limb)
-				if ok and org[limb .. "amputated"] then done[#done + 1] = LIMB_NAMES[limb] end
+				if ok and org[whole .. "amputated"] then done[#done + 1] = LIMB_NAMES[limb] or END_NAMES[limb] end
 			end
 		end
 		if #done == 0 then return end
@@ -465,6 +469,10 @@ local TARGET = {
 	implode = function(ply, t)
 		if not hg.Implode or not hg.Implode(t, ply) then return end
 		return "imploded " .. t:Nick()
+	end,
+	pigeons = function(ply, t)
+		if not hg.Pigeons or not hg.Pigeons(t, ply) then return end
+		return "sent the pigeons after " .. t:Nick()
 	end,
 	rocket = function(ply, t)
 		if not t:Alive() then return end

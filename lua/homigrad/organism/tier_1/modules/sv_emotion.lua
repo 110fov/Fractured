@@ -489,10 +489,24 @@ local function Blame(victim, by)
 end
 E.Blame = Blame
 
+-- a thing that did it: who threw it, laid it, drove it or was the last to hold it
+local function Causes(victim, ent)
+	if not IsValid(ent) or ent:IsPlayer() then return end
+	Blame(victim, ent:GetOwner())
+	Blame(victim, ent:GetPhysicsAttacker(20))
+	Blame(victim, ent.GetCreator and ent:GetCreator())
+	Blame(victim, ent.owner or ent.Owner or ent.Attacker)
+	if ent.GetDriver then Blame(victim, ent:GetDriver()) end
+	local up = ent:GetParent()
+	if IsValid(up) and up ~= ent then Blame(victim, up:GetOwner()) end
+end
+
 hook.Add("HomigradDamage", "HG_Emotions_Blame", function(victim, dmg)
 	victim = PlayerOf(victim)
 	if not victim or not dmg then return end
 	Blame(victim, dmg:GetAttacker())
+	Causes(victim, dmg:GetAttacker())
+	Causes(victim, dmg:GetInflictor())
 	if IsValid(victim:GetNWEntity("ChokedBy")) then Blame(victim, victim:GetNWEntity("ChokedBy")) end
 end)
 
@@ -546,6 +560,8 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 	Blame(victim, attacker)
 	Blame(victim, inflictor)
 	Blame(victim, victim:GetPhysicsAttacker(10))
+	Causes(victim, attacker)
+	Causes(victim, inflictor)
 	local caused = victim.hgEmoHurtBy or {}
 	local modeOn = ModeActive()
 
@@ -573,6 +589,8 @@ hook.Add("PlayerDeath", "HG_Emotions", function(victim, inflictor, attacker)
 		rag.hgEmoKiller = killer
 		rag.hgEmoHurtBy = rag.hgEmoHurtBy or setmetatable({}, { __mode = "k" })
 		for by in pairs(caused) do rag.hgEmoHurtBy[by] = true end
+		-- (and whoever the kill was given to only after that)
+		for by in pairs(victim.hgEmoHurtBy or {}) do rag.hgEmoHurtBy[by] = true end
 	end)
 
 	-- witnesses
@@ -742,6 +760,7 @@ local function UpdatePlayer(ply, st, info, now)
 		if mine or ply.isTraitor then continue end
 		if beheaded then
 			Tragedy(ply, st, 30, "behead")
+			if hg.DisgustVomit then hg.DisgustVomit(ply) end -- (sh_puke.lua)
 		elseif not (st.seenVictims and IsValid(victim) and st.seenVictims[victim]) then
 			Tragedy(ply, st, 7, "corpse")
 		end
@@ -761,6 +780,11 @@ local function UpdatePlayer(ply, st, info, now)
 	-- paranoia: someone standing behind you
 	if m.paranoia >= 55 and now >= st.nextHalluc and not org.otrub and math.random() < 0.06 then
 		Hallucinate(ply, st)
+	end
+
+	-- deep in paranoia it can turn into a panic attack, and nothing else does that
+	if m.paranoia >= 55 and not org.otrub and hg.organism.AddPanicAttack then
+		hg.organism.AddPanicAttack(org, (m.paranoia - 40) / 100 * 0.6)
 	end
 
 	-- isolation lifting

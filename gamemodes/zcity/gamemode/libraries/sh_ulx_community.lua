@@ -170,6 +170,28 @@ if SERVER then
 		Started(ply)
 		ulx.fancyLogAdmin(ply, "#A started a vote to smite #T", target)
 	end
+
+	function ulx.votepigeons(ply, target)
+		if zb.ROUND_STATE ~= 1 then ULib.tsayError(ply, "No round is running.", true) return end
+		if not IsValid(target) or not target:Alive() then ULib.tsayError(ply, "They are dead already.", true) return end
+		if (target.fracSmiteAgain or 0) > CurTime() and not (IsValid(ply) and ply:IsAdmin()) then
+			ULib.tsayError(ply, "There was a vote on them a moment ago.", true)
+			return
+		end
+		if not MayStart(ply) then return end
+		local nick, round = target:Nick(), zb.ROUND_BEGIN
+		if ulx.doVote("Feed " .. nick .. " to the pigeons?", { "Yes", "No" }, function(t)
+			if not Passed(t, "feed " .. nick .. " to the pigeons") then return end
+			if not IsValid(target) or not target:Alive() or zb.ROUND_BEGIN ~= round then
+				ULib.tsay(nil, nick .. " got away.")
+				return
+			end
+			hg.Pigeons(target)
+		end, 20) == false then return end
+		target.fracSmiteAgain = CurTime() + SMITE_AGAIN
+		Started(ply)
+		ulx.fancyLogAdmin(ply, "#A started a vote to feed #T to the pigeons", target)
+	end
 else
 	net.Receive("frac_votable_modes", function()
 		table.Empty(modes)
@@ -190,3 +212,8 @@ local votesmite = ulx.command(CATEGORY, "ulx votesmite", ulx.votesmite, "!votesm
 votesmite:addParam{ type = ULib.cmds.PlayerArg }
 votesmite:defaultAccess(ULib.ACCESS_ALL)
 votesmite:help("Vote to smite a player. They implode.")
+
+local votepigeons = ulx.command(CATEGORY, "ulx votepigeons", ulx.votepigeons, "!votepigeons")
+votepigeons:addParam{ type = ULib.cmds.PlayerArg }
+votepigeons:defaultAccess(ULib.ACCESS_ALL)
+votepigeons:help("Vote to send the pigeons. They carry a player up and tear them apart.")

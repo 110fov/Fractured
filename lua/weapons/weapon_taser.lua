@@ -251,13 +251,35 @@ function SWEP:Shoot(override)
 				end
 			end)
 
+			-- In the head: the current goes through the brain. They lock up like anybody else, and
+			-- while it still runs the lock breaks up into a seizure that goes on well after it
+			-- (organism/tier_1/sv_organism.lua, fake/sv_seizure_anim.lua).
+			local inHead = tr.HitGroup == HITGROUP_HEAD
+			if not inHead then
+				local hb = ent:IsRagdoll() and (tr.PhysicsBone or -1) >= 0 and ent:TranslatePhysBoneToBone(tr.PhysicsBone) or tr.HitBoxBone
+				inHead = hb and hb >= 0 and ent:GetBoneName(hb) == "ValveBiped.Bip01_Head1"
+			end
+			local lock = time
+			if inHead and living and ply.organism and hg.StartSeizure then
+				lock = math.min(math.Rand(1.3, 2.1), time)
+				local org = ply.organism
+				if isnumber(org.disorientation) then org.disorientation = math.min(org.disorientation + 1.5, 5) end
+				timer.Create("hg_taser_head_" .. ply:EntIndex(), lock, 1, function()
+					if not IsValid(ply) or not ply:Alive() or ply.organism ~= org then return end
+					if not IsValid(ply.FakeRagdoll) and hg.Fake then hg.Fake(ply) end
+					-- (the lock outranks a seizure: it lets go first)
+					if hg.Motor and IsValid(ply.FakeRagdoll) then hg.Motor.Stop(ply.FakeRagdoll, 0.25) end
+					hg.StartSeizure(ply, math.Rand(14, 20), "general")
+				end)
+			end
+
 			-- Neuromuscular lockout: every muscle contracts at once. The arms are
 			-- pulled in, the legs stretch, the back arches, all of it buzzing
 			-- (homigrad/fake/sv_body_motor.lua, "tased").
 			timer.Simple(0, function()
 				local body = living and IsValid(ply) and IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ragdoll
 				if IsValid(body) and body:IsRagdoll() and hg.TaserPlank then
-					hg.TaserPlank(body, time)
+					hg.TaserPlank(body, lock)
 				end
 			end)
 

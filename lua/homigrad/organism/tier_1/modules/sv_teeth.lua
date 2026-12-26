@@ -16,6 +16,7 @@ if SERVER then
         org.nextTeethPain = nil
         org.nextTeethThought = nil
         org.nextTeethAmbient = nil
+        org.looseTooth = nil
     end
 
     ---------------------------------------------------------------------------
@@ -71,6 +72,8 @@ if SERVER then
         end)
     end
 
+    local LooseTick -- (at the end of the file)
+
     -- tick: periodic pain based on broken teeth
     module[2] = function(owner, org, timeValue)
         -- no teeth pain when dead
@@ -82,10 +85,13 @@ if SERVER then
         local broken = org.teeth_broken or 0
         -- stop pulses after heal
         if broken <= 0 then
+            LooseTick(owner, org)
             org.nextTeethPain = nil
             org.nextTeethAmbient = nil
             return
         end
+
+        LooseTick(owner, org)
 
         if CanThink(org) then
             local now = CurTime()
@@ -304,6 +310,7 @@ if SERVER then
     -- input_list.jaw). A hard blunt hit takes a bunch at once.
     function hg.organism.TeethOnJawDamage(org, delta, dmgInfo, boneindex)
         if (delta or 0) <= 0 or not dmgInfo then return end
+        hg.organism.LoosenTooth(org, dmgInfo)
         local club = dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_CRUSH)
         local bullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
         local chance = club and 75 or (bullet and 35 or 45) -- percent
@@ -316,6 +323,138 @@ if SERVER then
         end
         hg.organism.KnockTeeth(org, count, { dir = ThrowDir(dmgInfo) })
     end
+
+    ---------------------------------------------------------------------------
+    -- A tooth that was only knocked loose. They go on as if nothing was wrong, and some time
+    -- later it comes out: the tongue finds it, and it is spat out on the floor, or into the
+    -- hand when there is a hand free and a quiet moment to look at it.
+    -- (the hands, the head and the face: homigrad/cl_toothspit.lua)
+    ---------------------------------------------------------------------------
+    util.AddNetworkString("hg_toothspit")
+    local LOOSE_CHANCE = 0.4
+    local LOOSE_MIN, LOOSE_MAX = 9, 32 -- seconds until it comes out
+    local SPIT_AT, FLOOR_LEN = 1.42, 2.9
+    local HAND_DROP, HAND_LEN = 3.35, 3.9
+
+    local looseSaid = {
+        fist = { "That punch got a tooth. It's moving.", "They hit me right in the teeth. One of them is loose." },
+        kick = { "That was a boot in my mouth. Something's loose in there.", "One of my teeth is moving after that kick." },
+        fall = { "I hit the ground with my face. A tooth is moving.", "I landed on my teeth. One of them is loose." },
+        club = { "That caught my mouth. A tooth is hanging on by a thread.", "Something in my mouth is loose after that." },
+        any = { "Something's loose in my mouth.", "My tongue just moved a tooth. That's not good." },
+    }
+    local spitFirst = { "There goes a tooth.", "That used to be mine.", "Just like that. A tooth." }
+    local spitMore = { "And another one.", "There goes one more.", "I'm running out of these." }
+    local spitMany = { "I don't have many of these left.", "Soup it is, then." }
+    local spitFight = { "Tooth. I'll deal with that later.", "Not now. Spit it out and keep going." }
+    local spitHand = { "That's my tooth. That is actually my tooth.", "Look at that. All the way down to the root.", "It looks so small out here." }
+
+    local function Say(org, msg, key) if CanThink(org) then org.owner:Notify(msg, 5, key, 0) end end
+
+    function hg.organism.LoosenTooth(org, dmgInfo, sure)
+        if not org or org.looseTooth or not org.teeth_state then return end
+        org.looseHit = CurTime()
+        if not sure and (dmgInfo and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) or math.random() > LOOSE_CHANCE) then return end
+        local how = "any"
+        if dmgInfo then
+            local inf, att = dmgInfo:GetInflictor(), dmgInfo:GetAttacker()
+            local wep = IsValid(inf) and inf:IsWeapon() and inf or IsValid(att) and att:IsPlayer() and att:GetActiveWeapon() or nil
+            if dmgInfo:IsDamageType(DMG_FALL) or not IsValid(att) or att == org.owner then how = "fall"
+            elseif org.owner.hgHitKind and org.owner.hgHitKind.kind == "kick" and CurTime() - org.owner.hgHitKind.time < 0.2 then how = "kick"
+            elseif IsValid(wep) and wep:GetClass() == "weapon_hands_sh" then how = "fist"
+            elseif dmgInfo:IsDamageType(DMG_CLUB) then how = "club" end
+        end
+        org.looseTooth, org.looseHow = CurTime() + math.Rand(LOOSE_MIN, LOOSE_MAX), how
+    end
+
+    -- one of them is gone; nothing else happens
+    local function TakeOne(org)
+        local intact = {}
+        for i = 1, 32 do if (org.teeth_state[i] or 0) < 1 then intact[#intact + 1] = i end end
+        if #intact == 0 then return false end
+        org.teeth_state[intact[math.random(#intact)]] = 1
+        org.teeth_broken = (org.teeth_broken or 0) + 1
+        return true
+    end
+
+    local function Blood(owner, body)
+        if hg.organism.AddWoundManual then
+            hg.organism.AddWoundManual(owner, 0.03, Vector(0, 0, 0), Angle(0, 0, 0), body:LookupBone("ValveBiped.Bip01_Head1") or 0, CurTime())
+        end
+        owner:SetNWInt("hg_mouthblood", math.min(owner:GetNWInt("hg_mouthblood", 0) + 1, 32))
+    end
+
+    -- force: "hand" or "floor" (test)
+    function hg.organism.SpitTooth(ply, force)
+        local org = ply.organism
+        if not org or not org.teeth_state or not TakeOne(org) then return false end
+        local body = FaceBody(ply)
+        local now = CurTime()
+        local calm = now - (org.looseHit or 0) > 7 and (org.pain or 0) < 45
+        local wep = ply:GetActiveWeapon()
+        local hand = body == ply and calm and hg.LeftHandFree and hg.LeftHandFree(ply) and ply:OnGround() and ply:GetVelocity():Length2D() < 60
+            and IsValid(wep) and wep:GetClass() == "weapon_hands_sh" and math.random() < 0.65
+        if force then hand = force == "hand" end
+        ply.hgToothUntil = now + (hand and HAND_LEN or FLOOR_LEN)
+
+        net.Start("hg_toothspit")
+        net.WriteEntity(ply)
+        net.WriteBool(hand)
+        net.SendPVS(body:GetPos())
+
+        local many, first = (org.teeth_broken or 0) >= 10, (org.teeth_broken or 0) <= 1
+        org.nextTeethAmbient = now + math.Rand(AMBIENT_MIN, AMBIENT_MAX)
+        timer.Simple(0.25, function() Say(org, Pick(looseSaid[org.looseHow or "any"] or looseSaid.any), "teeth_loose") end)
+        timer.Simple(SPIT_AT, function()
+            if not IsValid(ply) or ply.organism ~= org or not ply:Alive() then return end
+            local b = FaceBody(ply)
+            local pos, face = hg.organism.MouthPos(b)
+            if not pos then return end
+            b:EmitSound("weapons/slam/throw.wav", 58, math.random(168, 184), 0.35)
+            b:EmitSound("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", 56, math.random(150, 170), 0.22)
+            ply:ViewPunch(Angle(hand and 1.6 or 2.6, 0, 0))
+            Blood(ply, b)
+            org.painadd = (org.painadd or 0) + 2
+            if not hand or b ~= ply then
+                hand = false
+                local dir = (face or ply:GetAimVector()) + Vector(0, 0, -0.35)
+                SpawnTooth(pos + dir * 2.5, AngleRand(), dir * math.Rand(120, 170) + VectorRand() * 14 + b:GetVelocity() * 0.6)
+            end
+        end)
+        timer.Simple(SPIT_AT + (hand and 0.9 or 0.7), function()
+            if not IsValid(ply) or ply.organism ~= org then return end
+            Say(org, Pick(hand and spitHand or not calm and spitFight or many and spitMany or first and spitFirst or spitMore), "teeth_spit")
+        end)
+        if hand then
+            timer.Simple(HAND_DROP, function()
+                if not IsValid(ply) then return end
+                -- it is let go where the hand is
+                local b = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+                local yaw = Angle(0, ply:EyeAngles().y, 0)
+                local at = b == ply and ply:GetShootPos() + yaw:Forward() * 13 - yaw:Right() * 6 - Vector(0, 0, 17) or b:WorldSpaceCenter()
+                SpawnTooth(at, AngleRand(), Vector(0, 0, -20) + yaw:Forward() * 14 + ply:GetVelocity() * 0.6)
+            end)
+        end
+        return true
+    end
+
+    LooseTick = function(owner, org)
+        if not org.looseTooth or CurTime() < org.looseTooth or not CanThink(org) then return end
+        local ply = org.owner
+        -- not in the middle of something else that has the hands or the mouth
+        if ply.hgCraft or ply.hgDress or ply.hgPull or ply:GetNWBool("ZC_NeckActive", false) or ply:GetNWBool("ZC_AA_Hold", false) or (ply.hgToothUntil or 0) > CurTime() then
+            org.looseTooth = CurTime() + 3
+            return
+        end
+        org.looseTooth = nil
+        hg.organism.SpitTooth(ply)
+    end
+
+    -- toothspit_test [hand|floor]  (admin / singleplayer)
+    concommand.Add("toothspit_test", function(ply, _, args)
+        if not IsValid(ply) or (not game.SinglePlayer() and not ply:IsAdmin()) or not ply.organism then return end
+        hg.organism.SpitTooth(ply, args[1])
+    end)
 
     -- jawbreak_test  (admin / singleplayer): break your own jaw, with the effects
     concommand.Add("jawbreak_test", function(ply)

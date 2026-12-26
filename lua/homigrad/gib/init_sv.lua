@@ -142,6 +142,31 @@ local headGibModels = {
 for _, mdl in ipairs(headGibModels) do util.PrecacheModel(mdl) end
 util.PrecacheModel("models/gleb/zcity/headboom.mdl")
 
+-- what is left of the neck: the old model in five shapes. 1 cut off clean, 2 the neck bones
+-- pulled out of it, 3 the lower jaw is still there, 4 torn off with the skin hanging down,
+-- 5 blown away, the back of the skull still on. (admin) head_stump_test <1-5|0> [explode the
+-- head of whoever you look at]
+local STUMP_OLD = "models/gleb/zcity/headboom.mdl"
+local STUMPS, STUMP_CUT, STUMP_BLOWN = {}, { 1, 1, 1, 2, 4 }, { 2, 3, 3, 4, 4, 5, 5 }
+for i = 1, 5 do
+	STUMPS[i] = "models/fractured/headboom_" .. i .. ".mdl"
+	util.PrecacheModel(STUMPS[i])
+end
+local stumpForced
+local function StumpModel(rag)
+	local list = rag.hgHeadCut and STUMP_CUT or STUMP_BLOWN
+	local mdl = STUMPS[stumpForced or list[math.random(#list)]]
+	return util.IsValidModel(mdl) and mdl or STUMP_OLD
+end
+concommand.Add("head_stump_test", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	local n = tonumber(args[1]) or 0
+	stumpForced = STUMPS[n] and n or nil
+	if not args[2] or not IsValid(ply) then return end
+	local ent = ply:GetEyeTrace().Entity
+	if IsValid(ent) and (ent:IsRagdoll() or ent:IsPlayer() or ent:IsNPC()) then hg.ExplodeHead(ent) end
+end)
+
 -- Wiley's ZCBlood decals (materials/zcblood, registered in
 -- lua/zcblood/sh_zcblood_decals.lua). Normal1/2 are the smallest droplet
 -- tiers, which is what little head gibs should leave when they hit.
@@ -342,7 +367,8 @@ function Gib_Input(rag, bone, force, quiet)
 	local phys_obj = rag:GetPhysicsObjectNum(phys_bone)
 	
 	if (not gibRemove[phys_bone]) and (bone == headBone) then
-		if not quiet and hg.HeadGibSound then
+		-- (pulled off in one piece: gib/sv_pigeons.lua)
+		if not quiet and not rag.hgHeadWhole and hg.HeadGibSound then
 			hg.HeadGibSound(rag)
 		end
 
@@ -389,7 +415,7 @@ function Gib_Input(rag, bone, force, quiet)
 
 		if not quiet then
 			local ent = ents.Create("prop_dynamic")
-			ent:SetModel("models/gleb/zcity/headboom.mdl")
+			ent:SetModel(StumpModel(rag))
 			ent:SetPos(pos)
 			ent:SetAngles(ang)
 			if att then
@@ -414,7 +440,7 @@ function Gib_Input(rag, bone, force, quiet)
 			local j = math.random(i)
 			order[i], order[j] = order[j], order[i]
 		end
-		local numGibs = math.min(hg.GibCount and hg.GibCount(6) or 6, #order)
+		local numGibs = rag.hgHeadWhole and 0 or math.min(hg.GibCount and hg.GibCount(6) or 6, #order)
 		for i = 1, numGibs do
 			local gib = ents.Create("prop_physics")
 			if #order > 0 then
@@ -554,6 +580,17 @@ local function SpawnIntestineChunks(parentEnt, basePos)
     end
 end
 
+-- The intestines themselves are drawn by every client (gib/cl_guts.lua). What hangs on the
+-- body here only says whose they are: the old lump of a model is not seen any more
+local gutsId = 0
+local function MarkGuts(gore, id)
+    if not id then gutsId = gutsId + 1 id = gutsId end
+    gore:SetNWInt("hgGuts", id)
+    gore:SetNW2Int("hgGuts", id) -- (this one is there the moment the thing is)
+    gore:SetRenderMode(RENDERMODE_NONE)
+    gore:DrawShadow(false)
+end
+
 function hg.AttachStomachGore(target)
     if not IsValid(target) then return end
     if target.StomachGoreEnt and IsValid(target.StomachGoreEnt) then return end
@@ -588,6 +625,7 @@ function hg.AttachStomachGore(target)
         end
     end
     gore:Spawn()
+    MarkGuts(gore)
 
     do
         if not gore._hgStomachExploded then
@@ -743,7 +781,7 @@ concommand.Add("hg_disembowel", function(ply, cmd, args)
         owner:SetNetVar("wounds", owner.organism.wounds)
     end
 end)
-local function CreateStomachGoreOnRagdoll(rag)
+local function CreateStomachGoreOnRagdoll(rag, old)
     if not IsValid(rag) then return end
     local gore = ents.Create("prop_physics")
     gore:SetModel(stomachGoreModel)
@@ -769,6 +807,7 @@ local function CreateStomachGoreOnRagdoll(rag)
         end
     end
     gore:Spawn()
+    MarkGuts(gore, IsValid(old) and old:GetNWInt("hgGuts", 0) or nil)
 
     rag.StomachGoreEnt = gore
 end
@@ -777,16 +816,15 @@ hook.Add("RagdollDeath", "HG_ConvertStomachGoreToPhysics", function(ply, rag)
     if not IsValid(ply) or not IsValid(rag) then return end
     if IsValid(ply.StomachGoreEnt) then
         local old = ply.StomachGoreEnt
-        CreateStomachGoreOnRagdoll(rag)
+        CreateStomachGoreOnRagdoll(rag, old)
         old:Remove()
         ply.StomachGoreEnt = nil
         return
     end
     if IsValid(rag.StomachGoreEnt) then
         local old = rag.StomachGoreEnt
-        CreateStomachGoreOnRagdoll(rag)
+        CreateStomachGoreOnRagdoll(rag, old)
         old:Remove()
-        rag.StomachGoreEnt = nil
         return
     end
 end)

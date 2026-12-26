@@ -199,6 +199,12 @@ local record, recordAt
 net.Receive("hg_xp_record", function()
 	record, recordAt = net.ReadTable(), RealTime()
 end)
+-- the same answer also fills the XP page (cl_xp_rounds.lua)
+function hg.XPRecord() return record, recordAt end
+function hg.AskXPRecord()
+	net.Start("hg_xp_record")
+	net.SendToServer()
+end
 local ROLES = {
 	{ "innocent", "Innocent" }, { "traitor", "Traitor" }, { "hero", "Hero" }, { "police", "Police" },
 	{ "seeker", "Seeker" }, { "hider", "Hider" }, { "fighter", "Other modes" },

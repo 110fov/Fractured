@@ -127,7 +127,7 @@ local function SyncList(src, list, arterial, now)
 			local id = WoundId(w, arterial)
 			local wd = src.wounds[id]
 			if not wd then
-				wd = ABL.Emission.NewWound(src, id, arterial, w)
+				wd = ABL.Emission.NewWound(src, id, arterial, ABL.PlaceWound and ABL.PlaceWound(src, w) or w)
 				src.wounds[id] = wd
 				src.woundList[#src.woundList + 1] = wd
 				TR.Event(src, wd, "opened", (arterial and "an artery" or "a wound") .. " in Z-City's list" .. (wd.rec and ", of a hit this client knows" or ", of no hit this client knows yet"))
@@ -162,6 +162,8 @@ function S.Sync(src)
 	SyncList(src, alist, true, now)
 	-- (the neck of a headless body: Z-City has a fountain there and no wound)
 	SyncList(src, Z.StumpWounds(src.key), true, now)
+	-- (fractured, blood detail at maximum: a bleeding nose or mouth, homigrad/cl_max_blood.lua)
+	if ABL.ExtraWounds then SyncList(src, ABL.ExtraWounds(src.key), false, now) end
 	-- wounds that disappeared (bandaged, healed, coagulated) stop emitting; blood already out stays
 	local wl = src.woundList
 	for i = #wl, 1, -1 do
@@ -401,7 +403,7 @@ local warmIdx = 0
 local function Discover()
 	local all = player.GetAll()
 	for _, ply in ipairs(all) do
-		if not S.byKey[ply] and HasWounds(ply) then
+		if not S.byKey[ply] and (HasWounds(ply) or ABL.ExtraWounds and ABL.ExtraWounds(ply)) then
 			-- A dead player keeps the wound list it died with; its wounds are the corpse's now. It
 			-- gets a source only to hand them over (a corpse whose own wounds reached this client
 			-- before the corpse did has none yet), not again and again once the corpse has one: each

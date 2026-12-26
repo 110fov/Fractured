@@ -6,16 +6,16 @@ local CLOSE_DELAY = 10
 local DISCORD = "https://discord.gg/XT4A8RMyJN"
 
 local WELCOME = {
-	"This server is a recreation of meleecityv1.",
-	"We are expanding on what meleecity was and will be.",
-	"All credits for meleecity v1 go to Kazoo and Crow.",
+	"Fractured is a fork of Z-city that focuses on its players.",
+	"We want to focus on making what our community wants, join the discord to suggest features, I (Dante) will probably make them.",
 }
 
 -- what it does, the command it is bound to (nil = fixed keys), what to press
 local CONTROLS = {
-	{ "Kick", bind = "mightyfootengaged", note = "Its own bind, not the one from regular zcity" },
+	{ "Throw a knife", keys = "RMB + LMB", note = "With a knife in your hand" },
 	{ "Choke someone", keys = "Alt + E", note = "On a ragdolled player" },
 	{ "Charged push", keys = "E + left click", note = "Hold it, let go to push" },
+	{ "Push on the floor", keys = "Middle mouse", note = "As a ragdoll, with your fists up" },
 	{ "Read this again", keys = "!motd", note = "In the chat" },
 }
 

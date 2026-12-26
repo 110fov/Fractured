@@ -292,6 +292,14 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	--matr:Invert()
 	desiredPos, desiredAng = LocalToWorld(matr:GetTranslation(), matr:GetAngles(), desiredPos, desiredAng)
 
+	-- down on the knees with a long one (homigrad/sh_kneel_gun.lua)
+	if CLIENT and ply.hgKneel and ent == ply and hg.KneelGunPlace then desiredPos, desiredAng = hg.KneelGunPlace(self, ply, desiredPos, desiredAng) end
+
+	if CLIENT and hg.LimpGun then
+		if ent == ply and hg.ArmLimp(ply, "R") then self.setlhik = false end
+		desiredPos, desiredAng = hg.LimpGun(self, ply, desiredPos, desiredAng)
+	end
+
     return desiredPos, desiredAng
 end
 
@@ -346,10 +354,17 @@ local function DrawWorldModel(self, force)
 		elseif owner:IsNPC() or (owner.GetActiveWeapon and owner:GetActiveWeapon() == self) then
 			self:WorldModel_Transform()
 			
+			local hidden
 			if self.deploy and not self:FromHands() then
-				self:WorldModel_Transform_Holstered()
+				-- a handgun out of the clothes (homigrad/cl_gun_draw.lua), a long one off the back
+				if hg.GunDraw and owner:IsPlayer() and hg.GunDraw.State(self, owner) then
+					hidden = IsValid(self.worldModel) and hg.GunDraw.Place(self, owner, self.worldModel)
+				else
+					self:WorldModel_Transform_Holstered()
+				end
 			end
-			willdraw = true
+			willdraw = not hidden
+			if hidden then self.worldModel:SetupBones() end
 		elseif not IsValid(owner) then
 			self:WorldModel_Transform()
 			willdraw = true
@@ -688,7 +703,8 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		model:SetRenderAngles(newAng)
 		model:SetPos(newPos)
 		model:SetAngles(newAng)
-		self:DrawShadow(true)
+		local holder = self:GetOwner()
+		self:DrawShadow(not (IsValid(holder) and holder:IsPlayer())) -- a player's is part of their body (homigrad/cl_shadows.lua)
 	else
 		local pos, ang = self:GetPos(), self:GetAngles()
 
@@ -700,7 +716,7 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		model:SetRenderAngles(ang)
 		model:SetPos(pos)
 		model:SetAngles(ang)
-		self:DrawShadow(false)
+		self:DrawShadow(not IsValid(self:GetOwner())) -- lying on the ground it has one
 	end
 end
 
@@ -804,7 +820,7 @@ function SWEP:WorldModel_Transform_Holstered()
 			newPos, newAng = LocalToWorld(self.FakePos, self.FakeAng, newPos, newAng)
 		end
 		local booba = self.deploy
-		local booba2 = self.deploy and (self.CooldownDeploy / self.Ergonomics)
+		local booba2 = self.deploy and self:DeployLen()
 		
 		local lerp = (not booba) and 0 or math.Clamp(1 - ((booba - CurTime()) / booba2) * 1.2, 0, 1)
 		lerp = math.ease.InOutExpo(lerp)
@@ -921,6 +937,9 @@ function hg.RenderWeapons(ent, owner)
 	if IsValid(wep) and wep.ishgweapon then
 		DrawWorldModel(wep)
     end
+
+	-- only what is in the hands is wanted in the shadow
+	if hg.ShadowTwin and hg.ShadowTwin.Held() == 1 then hg.ShadowTwin.Rest() end
 
 	if owner.GetWeapons then
 		local weps = owner:GetWeapons()

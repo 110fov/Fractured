@@ -8,10 +8,10 @@
 -- black and white serif look, over a black screen.
 --
 -- Homicide (and its variants), Slasher, Gang Wars, Indian War, Hide and Seek and
--- Neighborhood War draw their own intro; they are left alone.
+-- Neighborhood War and Lunatic Invasion draw their own intro; they are left alone.
 
-local INTRO_END = 8.5 -- seconds after the round starts
-local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true, hideandseek = true, nwar = true } -- these have their own intro
+local INTRO_END = 10 -- seconds after the round starts
+local SKIP = { hmcd = true, slasher = true, gwars = true, indian_war = true, hideandseek = true, nwar = true, lunatics = true, beatdown = true, vip = true } -- these have their own intro
 
 local function ModeKey()
 	return zb and (zb.CROUND_MAIN or zb.CROUND) or nil

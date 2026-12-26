@@ -547,6 +547,30 @@ local function EmitWound(src, wd, dt, stepIdx, bodyflow, heartH)
 	local wvx, wvy, wvz = wd.vx, wd.vy, wd.vz
 	local ox, oy, oz = x + nx * 0.35, y + ny * 0.35, z + nz * 0.35
 
+	-- (fractured, blood detail at maximum: a limb that is swung throws its blood off. By how fast
+	-- the place moves against the rest of the body: a punch, a sprint, a fall, a jerk of pain)
+	if C.Wound.swing and src.body then
+		local bv = src.body:GetVelocity()
+		local rx, ry, rz = wvx - bv.x, wvy - bv.y, wvz - bv.z
+		local rel = sqrt(rx * rx + ry * ry + rz * rz)
+		if rel > 55 then
+			local k = min((rel - 55) / 260, 1)
+			wd.swingAcc = min((wd.swingAcc or 0) + (0.12 + min(flow, 5) * 0.5) * k * 2.4 * dt * C.Wound.swing, 0.5)
+			local dv = wd.swingV or 0.02
+			if wd.swingAcc > dv and now >= (wd.swingT or 0) then
+				wd.swingAcc, wd.swingT = wd.swingAcc - dv, now + 0.02
+				wd.swingV = rng:Range(0.012, 0.045)
+				-- they fly on the way the limb was going, a little apart
+				local s = rng:Range(0.8, 1.15)
+				local j = rel * 0.09
+				local d = Drops.Spawn(ox, oy, oz, bv.x + rx * s + nx * 9 + rng:Range(-j, j), bv.y + ry * s + ny * 9 + rng:Range(-j, j), bv.z + rz * s + nz * 9 + rng:Range(-j, j), dv, src, 0, 0)
+				Drops.Link(d, wd, "swing")
+			end
+		else
+			wd.swingAcc = (wd.swingAcc or 0) * (1 - min(dt * 2, 1))
+		end
+	end
+
 	-- clothes around the wound soak up blood: a skinned studio decal that grows in steps (a wound
 	-- with a mark has its own soaked cloth around the hole, cl_woundfx.lua)
 	wd.soakAcc = (wd.soakAcc or 0) + vol
@@ -703,7 +727,7 @@ local function StepSpouts(h)
 		local ent = sp.ent
 		local body = IsValid(ent) and (ent:IsPlayer() and Z.GetBody(ent) or ent) or nil
 		local bone = IsValid(body) and body:LookupBone(sp.boneName) or nil
-		local m = bone and body:GetBoneMatrix(bone) or nil
+		local m = bone and ABL.BoneMatrix(body, bone) or nil
 		sp.t = sp.t + h
 		if not m or sp.t >= sp.dur then
 			table.remove(spouts, i)
@@ -833,7 +857,7 @@ end
 -- Everything is drawn from the event's seed, so every client sees the same burst.
 ------------------------------------------------------------------------------------------
 local function BoneWorld(body, bone, lp)
-	local m = body:GetBoneMatrix(bone)
+	local m = ABL.BoneMatrix(body, bone)
 	if not m then return nil end
 	return LocalToWorld(lp, angle_zero, m:GetTranslation(), m:GetAngles())
 end

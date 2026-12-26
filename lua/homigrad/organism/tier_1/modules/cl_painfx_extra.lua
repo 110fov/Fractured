@@ -71,14 +71,7 @@ hook.Add("RenderScreenspaceEffects", "zc_painfx2", function()
 	local ft = FrameTime()
 	local now = CurTime()
 
-	-- adrenaline: the world gets sharper and more vivid
-	adren = Lerp(ft * 2, adren, math.Clamp((org.adrenaline or 0) / 1.5, 0, 1))
-	if adren > 0.02 then
-		cmAdren["$pp_colour_colour"] = 1 + adren * 0.35 * scale
-		cmAdren["$pp_colour_contrast"] = 1 + adren * 0.08 * scale
-		DrawColorModify(cmAdren)
-		DrawSharpen(adren * 1.2 * scale, 0.8)
-	end
+	-- (adrenaline: homigrad/cl_adrenaline.lua)
 
 	-- out of breath
 	local stamina = org.stamina and org.stamina[1] or 180

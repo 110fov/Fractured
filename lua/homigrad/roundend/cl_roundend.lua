@@ -865,6 +865,8 @@ local function PaintedTag(text, font, x, y, red)
 end
 
 local function RoleName(s)
+	-- a mode with sides of its own says which one somebody was on
+	if s and not s.roleName and hg.RoundEndRole and IsValid(s.ply) then s.roleName = hg.RoundEndRole(s.ply) end
 	return s and (s.roleName or (s.traitor and "Traitor" or (s.gunner and "Hero" or "Bystander"))) or ""
 end
 local function StampText(s) return s.alive and "Survived" or (s.suicide and "Suicide" or "Deceased") end
@@ -1464,6 +1466,13 @@ local function SummaryLines(traitors)
 		end
 		return lines
 	end
+	-- any other mode can say how it went: hg.RoundEndLines = { time = CurTime(), lines = { ... } }
+	local own = hg.RoundEndLines
+	if own and CurTime() - own.time < 60 then
+		local lines = table.Copy(own.lines)
+		if Fresh() then lines[#lines + 1] = "Round duration = " .. Duration(RE.duration) end
+		return lines
+	end
 	if Fresh() and RE.isHmcd == false then
 		local lines = GenericLines()
 		lines[#lines + 1] = "Round duration = " .. Duration(RE.duration)
@@ -1685,6 +1694,8 @@ function hg.OpenRoundEndScreen(traitors, gunners)
 	-- fractured: Hide and Seek's red "THE SEEKERS WIN" banner turns into its
 	-- own round end (cl_roundend_hns.lua); the banner opens it when it hands off
 	if hg.HNSRoundEndWanted and hg.HNSRoundEndWanted() and hg.HNSBannerPending and hg.HNSBannerPending() then return end
+	-- a mode with a banner of its own asks for a moment and opens this when it is done
+	if hg.RoundEndWait and hg.RoundEndWait() then return end
 	if reTransition and not reTransition.opened then
 		reTransition.traitors, reTransition.gunners = traitors, gunners
 		return
@@ -1724,7 +1735,10 @@ OpenRoundEndNow = function(traitors, gunners)
 	if not (IsConCommandBlocked and IsConCommandBlocked("stopsound")) then
 		RunConsoleCommand("stopsound")
 	end
-	if UI and UI.Music then UI.Music.Play("roundend") end
+	-- (a mode may have a song of its own for its end)
+	local own = false
+	for _, on in pairs(hg.RoundEndSongs or {}) do own = own or on() end
+	if UI and UI.Music and not own then UI.Music.Play("roundend") end
 	timer.Simple(0.05, function() surface.PlaySound(SND.shuffle) end) -- after the stopsound
 
 	-- sizes
@@ -2381,7 +2395,8 @@ hook.Add("Think", "FracRoundEnd_Cleanup", function()
 	local pnl = hg.FracRoundEndPanel
 	-- the results are in, but whatever should have opened the cards did not
 	if not IsValid(pnl) and zb and zb.ROUND_STATE == 3 and RE.list and CurTime() - (RE.time or 0) > 7
-		and (RE.endTime or 0) - CurTime() > 3 and RealTime() - (RE.openedAt or -100) > 45 and not RTVUp() then
+		and (RE.endTime or 0) - CurTime() > 3 and RealTime() - (RE.openedAt or -100) > 45 and not RTVUp()
+		and not (hg.RoundEndWait and hg.RoundEndWait()) then
 		print("[round end] the cards had not opened by themselves, opening them now")
 		reTransition = nil
 		OpenRoundEndNow({}, {})

@@ -1,0 +1,19 @@
+function CT.ShardCam(name, bot, turn, dist, fov)
+	local e = hg.GetCurrentCharacter(bot)
+	local s = (e.organism and e.organism.LodgedEntities or {})[1]
+	if not s then CT.Log("no shard") return end
+	local id = "ct_shard"
+	hook.Add("PostRender", id, function()
+		hook.Remove("PostRender", id)
+		local m = e:GetBoneMatrix(e:LookupBone(s.LodgedBone))
+		local p = LocalToWorld(s.skin or s.OffsetPos, angle_zero, m:GetTranslation(), m:GetAngles())
+		local _, a = LocalToWorld(vector_origin, s.OutDir:Angle(), vector_origin, m:GetAngles())
+		a = Angle(a) a:RotateAroundAxis(Vector(0, 0, 1), turn)
+		local at = p + a:Forward() * dist + Vector(0, 0, dist * 0.15)
+		CT.shooting = true
+		render.RenderView({ origin = at, angles = (p - at):Angle(), x = 0, y = 0, w = ScrW(), h = ScrH(), fov = fov, drawviewmodel = false, drawviewer = true, dopostprocess = false })
+		CT.shooting = nil
+		local d = render.Capture({ format = "jpg", x = 0, y = 0, w = ScrW(), h = ScrH(), quality = 90 })
+		file.Write("claude_test/" .. name .. ".jpg", d)
+	end)
+end

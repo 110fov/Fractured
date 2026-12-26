@@ -1,0 +1,2 @@
+function Swap-Text($f,$pairs){ $p="$g\$f"; $t=[IO.File]::ReadAllText($p); $crlf=$t.Contains("`r`n"); $t=$t.Replace("`r`n","`n"); $i=0; foreach($x in $pairs){ $a=$x[0].Replace("`r`n","`n"); $b=$x[1].Replace("`r`n","`n"); $c=$t.Split([string[]]@($a),'None').Count-1; if($c -ne 1){ "MISS $i ($c) in $f"; return }; $t=$t.Replace($a,$b); $i++ }; if($crlf){$t=$t.Replace("`n","`r`n")}; $e=[LJ]::Load($t,'x'); if($e){"COMPILE $e in $f (not saved)"; return}; [IO.File]::WriteAllText($p,$t); "edited $f" }
+function Note($s){ Add-Content "$sp\progress\body.md" $s }

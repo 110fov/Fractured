@@ -13,7 +13,7 @@ hg.PerfServer = {
 	{ "hg_drop_max", "Most weapons on the ground", "Dropped weapons on the map, the oldest go first. 0 never removes any.", "int", 0, 200, "Left on the map" },
 	{ "hg_drop_time", "Dropped weapons stay for (s)", "0 keeps them for the whole round.", "int", 0, 1800, "Left on the map" },
 	{ "glide_gib_lifetime", "Car wreck pieces stay for (s)", "Pieces of destroyed vehicles.", "int", 0, 60, "Left on the map" },
-	{ "stumbling_enabled", "Stumbling", "People reel and trip after hits. Every one of them costs physics.", "bool", nil, nil, "Movement and physics" },
+	{ "stumbling_enabled", "Stumbling", "People reel and trip after hits instead of dropping on the spot.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_edge_slip", "Slipping off edges", "Checks the ground under everybody's feet.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_wound_hold", "Holding wounds", "Hands of people on the floor go to their wounds.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_ragdollcombat", "Ragdoll combat", "Everybody is a physics body all the time. Very heavy.", "bool", nil, nil, "Movement and physics" },

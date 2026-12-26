@@ -11,7 +11,7 @@ local INTENSITY = {0.6, 1, 1.8, 2.2, 1.5, 2.2}
 local gravity = Vector(0, 0, -600)
 local sparkMat, flareMat = "effects/spark", "effects/yellowflare"
 local ringMat, sliceMat = "particle/particle_ring_refract_01", "effects/ma2_slice"
-local dustMat = "particle/particle_smokegrenade"
+local dustMat = "particle/smokesprites_0009" -- (particle_smokegrenade is as good as invisible here)
 
 local debrisKinds = {
 	wood = {flecks = {"effects/fleck_wood1", "effects/fleck_wood2"}, color = Color(190, 150, 105), dust = Color(140, 115, 90)},

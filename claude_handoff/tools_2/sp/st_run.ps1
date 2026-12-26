@@ -1,0 +1,9 @@
+# stumble measuring: -yaw how far away I look, -key held key, -pain
+param([int]$yaw=120,[string]$key='',[double]$pain=0,[string]$wep='weapon_hands_sh',[double]$secs=2.4)
+. "$PSScriptRoot\boot.ps1"; $n0=(gc "$gd\out_sv.txt").Count
+Invoke-Game sv "local h=CT.Host() h:KillSilent() for _,r in ipairs(ents.FindByClass('prop_ragdoll')) do r:Remove() end timer.Simple(0.1,function() h:Spawn() h:SetMoveType(MOVETYPE_WALK) h:StripWeapons() h:Give('weapon_hands_sh') h:Give('$wep') h:SetPos(Vector(850,0,-140)) h:SetEyeAngles(Angle(5,180,0)) timer.Simple(0.15,function() h:SetActiveWeapon(h:GetWeapon('$wep')) end) end)" 0.8 | sls ERR
+Invoke-Game sv "local h=CT.Host() h.hgVoluntaryFakeAt=CurTime() hg.Fake(h,nil,nil,true) hg.RagdollStumble(h,h.FakeRagdoll,Vector(-1,0,0),90,true) timer.Simple(0.25,function() h:SetEyeAngles(Angle(0,180+$yaw,0)) end) for i=0,math.floor($secs*4) do timer.Simple(0.2+i*0.25,function() local st=hg.GetStumbleState(h) if $pain>0 then h.organism.avgpain=$pain h.organism.pain=$pain end if not st then CT.Log('L',i,'over') return end local r=h.FakeRagdoll local b=IsValid(r) and r:GetPhysicsObjectNum(r:TranslateBoneToPhysBone(r:LookupBone('ValveBiped.Bip01_Spine2'))) local y=b and b:GetAngles():Right():Angle().y or 0 CT.Log('L',i,'body',math.Round(y),'look',math.Round(h:EyeAngles().y),'move',math.Round(st.move and st.move.yaw or 0),'v',math.Round(st.V:Length()),'haste',math.Round(st.haste or 0,2),'ctl',st.steer and math.Round(st.steer.ctl,2),'fall',st.fall and true) end) end" 0.1 | sls ERR -ov bad
+if($bad){ return }
+if($key){ Start-Sleep -Milliseconds 300; Invoke-Game cl "CT.Key('$key',$secs)" 0 | sls ERR }
+Start-Sleep -Milliseconds ([int](1000*($secs+0.6)))
+"-- yaw $yaw key $key pain $pain $wep"; gc "$gd\out_sv.txt" | select -Skip $n0 | sls '^L |rror' | %{$_.Line}

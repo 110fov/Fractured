@@ -42,59 +42,6 @@ SWEP.offsetVec = Vector(4,-3,1)
 SWEP.offsetAng = Angle(90, 0, 0)
 SWEP.ModelScale = 1
 
-function SWEP:DrawWorldModel()
-	self.model = IsValid(self.model) and self.model or ClientsideModel(self.WorldModel)
-	local WorldModel = self.model
-	local owner = self:GetOwner()
-	WorldModel:SetNoDraw(true)
-	WorldModel:SetModelScale(self.ModelScale)
-	if IsValid(owner) then
-		local offsetVec = self.offsetVec
-		local offsetAng = self.offsetAng
-		local boneid = owner:LookupBone(((owner.organism and owner.organism.rarmamputated) or (owner.zmanipstart ~= nil and owner.zmanipseq == "interact" and not owner.organism.larmamputated)) and "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand")
-		if not boneid then return end
-		local matrix = owner:GetBoneMatrix(boneid)
-		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-		WorldModel:SetPos(newPos)
-		WorldModel:SetAngles(newAng)
-		WorldModel:SetupBones()
-	else
-		WorldModel:SetPos(self:GetPos())
-		WorldModel:SetAngles(self:GetAngles())
-	end
-	if not self:GetNWBool("PlacedLOVUSHKA",false) then
-		WorldModel:DrawModel()
-	end
-
-	if self.lefthandmodel then
-		self.model2 = IsValid(self.model2) and self.model2 or ClientsideModel(self.lefthandmodel)
-		local WorldModel = self.model2
-		local owner = self:GetOwner()
-		WorldModel:SetNoDraw(true)
-		WorldModel:SetModelScale(1)
-		if IsValid(owner) then
-			local offsetVec = self.offsetVec2
-			local offsetAng = self.offsetAng2
-			local boneid = owner:LookupBone("ValveBiped.Bip01_L_Hand")
-			if not boneid then return end
-			local matrix = owner:GetBoneMatrix(boneid)
-			if not matrix then return end
-			local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-			WorldModel:SetPos(newPos)
-			WorldModel:SetAngles(newAng)
-			WorldModel:SetupBones()
-		else
-			WorldModel:SetPos(self:GetPos())
-			WorldModel:SetAngles(self:GetAngles())
-			WorldModel:DrawModel()
-		end
-	
-		if IsValid(owner.FakeRagdoll) or not IsValid(owner) or (IsValid(owner:GetActiveWeapon()) and owner:GetActiveWeapon() ~= self) then return end
-		WorldModel:DrawModel()
-	end
-end
-
 function SWEP:Initialize()
 	self:SetHold(self.HoldType)
 
@@ -115,32 +62,6 @@ function SWEP:BoneGet(lookup_name)
 	return hg.bone.Get(self:GetOwner(), lookup_name)
 end
 
-function SWEP:Animation()
-	self:SetHold(self.HoldType)
-
-	-- Pose every owner on both realms: the server networks the pose to everyone,
-	-- and clients apply it locally to other players (like every other weapon).
-	local owner = self:GetOwner()
-	if not IsValid(owner) or owner:GetActiveWeapon() ~= self then return end
-	if (owner.zmanipstart ~= nil and not (owner.organism and owner.organism.larmamputated)) then return end
-
-	self:BoneSet("r_upperarm", Vector(0,0,0), Angle(-90,0,-60))
-
-	if self.startedattack then
-		local animpos = math.max((self.startedattack + 0.5) - CurTime(),0) * 2
-		
-		self:BoneSet("l_upperarm", Vector(0,0,0), Angle(-90 * animpos,-60 * animpos,0))
-		self:BoneSet("r_upperarm", Vector(0,0,0), Angle(-20 * animpos,-40 * animpos,0))
-	end
-
-	if self.starthold then
-		local animpos = math.max((self.starthold + 0.5) - CurTime(),0) * 2
-
-		self:BoneSet("r_finger0", Vector(0,0,0), Angle(70 * animpos,-10 * animpos,0))
-		--self:BoneSet("r_hand", Vector(0,0,0), Angle(20 * animpos,0,0))
-	end
-end
-
 function SWEP:SetHold(value)
 	self:SetWeaponHoldType(value)
 	self:SetHoldType(value)
@@ -148,35 +69,6 @@ function SWEP:SetHold(value)
 end
 
 local veczero = Vector(0, 0, 0)
-function SWEP:PrimaryAttack()
-	if CLIENT then return end
-	if self.cooldowndeploy and self.cooldowndeploy > CurTime() then return end
-
-	local ply = self:GetOwner()
-	if not IsValid(ply) or not ply:Alive() then return end
-	if self.hgNextThrow and self.hgNextThrow > CurTime() then return end
-
-	-- NPCs keep the instant throw; players get a short wind-up so the arm and
-	-- body animation can actually play before the star leaves the hand.
-	if not ply:IsPlayer() then
-		self:ReleaseThrow(ply)
-		return
-	end
-
-	self.hgNextThrow = CurTime() + 1
-	self.startedattack = CurTime()
-	hg.SendHatchetThrowGesture(ply)
-
-	timer.Simple(0.28, function()
-		if not IsValid(self) then return end
-		if not IsValid(ply) or not ply:Alive() then
-			self:Remove()
-			return
-		end
-		self:ReleaseThrow(ply)
-	end)
-end
-
 function SWEP:ReleaseThrow(ply)
 	if not IsValid(ply) or not ply:Alive() then
 		if IsValid(self) then self:Remove() end
@@ -253,3 +145,6 @@ end
 function SWEP:GetNPCRestTimes()
 	return 0.5, 1
 end
+
+-- how it is held and thrown (homigrad/sh_small_throw.lua)
+hg.SmallThrow(SWEP, { fingers = { -26, -40, -24 } })

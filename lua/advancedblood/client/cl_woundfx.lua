@@ -221,6 +221,32 @@ local function BuildLayers(mk, r, rng)
 		local dmg = r.damage or 20
 		local len = Clamp(1.3 + dmg * 0.045, 1.4, 4.2)
 		local hw = Clamp(0.14 + dmg * 0.003, 0.15, 0.30)
+		-- (fractured, blood detail at maximum: a large blade opens a hand's length and more. It has
+		-- pictures of its own, four times as long as they are wide, with the shallow slices beside it in
+		-- them: muscle, fat and torn skin, or a slit in cloth. Two lips round a slit, as the small cut
+		-- has them, looked like anything but a wound at this size. It is drawn over the blood that lies
+		-- on the body (l.top, W.DrawOpenings), it is bent round the body (mk.gash, BuildPatch), and it
+		-- bleeds along all of its length (mk.line, cl_film.lua).)
+		local blade = r.blade or 0
+		if blade > 0 then
+			len = (blade == 1 and 5.2 or (blade == 2 and 7.6 or 9.4)) * rng:Range(0.88, 1.15)
+			mk.gash = len
+			local hv = len * 0.5 / 0.88 / 4
+			local g = "gash" .. (skin and 1 + math.floor(rng:Next() * 3) % 3 or 4 + math.floor(rng:Next() * 2) % 2)
+			local turn = rng:Next() < 0.5 and math.pi or 0
+			if skin then
+				Layer(layers, Pick(rng, "bruise"), PASS_COLOUR, K_BRUISE, len * 0.24, 2.1, 0, 0, 0, 0.4, true)
+			else
+				local sk = Pick(rng, "soak")
+				Layer(layers, sk, PASS_FILTER, K_SOAK, len * 0.22, 2.3, 0, 0, 0, absorb)
+				Layer(layers, sk, PASS_COLOUR, K_SOAKB, len * 0.22, 2.3, 0, 0, 0, 0.35 * absorb)
+			end
+			Layer(layers, g, PASS_COLOUR, K_FIXED, hv, 4, turn).top = true
+			Layer(layers, g .. "_g", PASS_GLOSS, K_GLOSS, hv, 4, turn).top = true
+			local S = hv * 4
+			for i = 1, #layers do S = max(S, layers[i].half * layers[i].st) end
+			return layers, S
+		end
 		local half = hw / 0.246
 		local st = (len * 0.5) / (half * 0.543)
 		local rot = rng:Range(-0.1, 0.1)
@@ -314,6 +340,18 @@ local function BuildLayers(mk, r, rng)
 			local half = rd / 0.29
 			Hole(mk, Layer(layers, h, PASS_COLOUR, K_FIXED, half, obl, rng:Range(-3, 3)), h)
 			Layer(layers, h .. "_g", PASS_GLOSS, K_GLOSS, half, obl, 0, 0, 0, 0.5)
+		end
+	end
+
+	-- (fractured, blood detail at maximum: what was thrown on the skin and the cloth round it)
+	if WC.extraMarks and kind ~= "blunt" and kind ~= "soak" then
+		local wide = 0
+		for i = 1, #layers do wide = max(wide, layers[i].half) end
+		local reach = Clamp(wide * 1.1, 1.3, 3.2)
+		for _ = 1, 4 + math.floor(rng:Next() * 5) do
+			local a, d = rng:Range(0, 6.28), reach * (0.45 + 0.75 * rng:Next())
+			local half = rng:Range(0.14, 0.42) * (1.25 - 0.5 * d / reach)
+			Layer(layers, Pick(rng, "blood"), PASS_COLOUR, K_BLOOD, half, rng:Range(1, 1.9), a, math.cos(a) * d, math.sin(a) * d, rng:Range(0.7, 1), true)
 		end
 	end
 
@@ -1487,6 +1525,8 @@ function W.PlaceWound(src, r, bone, x, y, z, dx, dy, dz, rng)
 		-- its own numbers, and the blow did not come flat)
 		local deepK, wideK = (r.energy or 0) * 1.5, (r.diameter or 0) / 4
 		local stab = deepK > 0 and wideK > 0 and deepK / wideK >= WR.stabRatio and cosI >= WR.stabCos
+		-- (fractured, blood detail at maximum: a machete or a sword that is swung lays open, however straight it came)
+		if (r.blade or 0) > 0 then stab = false end
 		return AddMark(src, r, stab and "stab" or "cut", tri, u, v, dx, dy, dz, rng), nil
 	end
 	if r.blunt then return AddMark(src, r, "blunt", tri, u, v, dx, dy, dz, rng), nil end
@@ -1567,7 +1607,7 @@ end
 -- The body mesh is still being built: remember the hit in bone space (position and bullet
 -- direction: the body may fall and turn before the mark can be placed) and place it once ready.
 function W.Pending(src, body, bone, lpos, dir, r)
-	local M = body:GetBoneMatrix(bone)
+	local M = ABL.BoneMatrix(body, bone)
 	if not M then return end
 	local ldir = WorldToLocal(dir, angle_zero, vector_origin, M:GetAngles())
 	src.pendingMarks = src.pendingMarks or {}
@@ -1673,6 +1713,7 @@ local function BuildPatch(mk, m)
 	local nx, ny, nz, tx, ty, tz, bx, by, bz = mk.nx, mk.ny, mk.nz, mk.tx, mk.ty, mk.tz, mk.bx, mk.by, mk.bz
 	local su = 1 / S
 	local ids, us, vs, as = {}, {}, {}, {}
+	local gash, ts = mk.gash, {}
 	local vnx, vny, vnz = m.nx, m.ny, m.nz
 	local vx, vy, vz, t1, t2, t3 = m.vx, m.vy, m.vz, m.t1, m.t2, m.t3
 	local n = 0
@@ -1694,9 +1735,17 @@ local function BuildPatch(mk, m)
 				local pu, pv = dx * tx + dy * ty + dz * tz, dx * bx + dy * by + dz * bz
 				local lat = sqrt(pu * pu + pv * pv)
 				lu[k], lv[k] = pu * su, pv * su
+				if gash then
+					-- (a long cut goes round the body: measured along the skin, not across the air under it.
+					-- A place whose skin has turned by an angle lies that much further along)
+					local c = Clamp(vnx[id] * nx + vny[id] * ny + vnz[id] * nz, 0.02, 1)
+					local f = c > 0.995 and 1 or math.acos(c) / sqrt(1 - c * c)
+					lu[k], lv[k] = lu[k] * f, lv[k] * f
+				end
 				if t ~= mk.tri and (h > S * 0.37 + lat * 0.15 or h < -(S * 0.52 + lat * 0.8)) then ok = false break end
 			end
 			if ok and TriHitsSquare(lu[1], lv[1], lu[2], lv[2], lu[3], lv[3]) then
+				ts[#ts + 1] = t
 				for k = 1, 3 do
 					n = n + 1
 					ids[n] = (k == 1 and t1[t]) or (k == 2 and t2[t]) or t3[t]
@@ -1705,12 +1754,31 @@ local function BuildPatch(mk, m)
 					-- Layers are laid on flat (projected along the wound's normal): where the surface turns
 					-- away from it they would smear over the turned-away triangles, so they fade out there
 					local id = ids[n]
-					as[n] = Clamp(((vnx[id] * nx + vny[id] * ny + vnz[id] * nz) - 0.2) / 0.45, 0, 1)
+					as[n] = Clamp(((vnx[id] * nx + vny[id] * ny + vnz[id] * nz) - (gash and 0.05 or 0.2)) / (gash and 0.3 or 0.45), 0, 1)
 				end
 			end
 		end
 	end
 	mk.patch = { n = n, ids = ids, u = us, v = vs, a = as }
+	if gash then
+		-- places along the cut, for the blood to come out of (cl_film.lua)
+		local line = {}
+		local half = gash * 0.40 * su * 0.5
+		for i = -4, 4 do
+			local pu, pv = 0.5 + half * i / 4, 0.5
+			for q = 1, #ts do
+				local o = (q - 1) * 3
+				local x1, y1, x2, y2, x3, y3 = us[o + 1], vs[o + 1], us[o + 2], vs[o + 2], us[o + 3], vs[o + 3]
+				local det = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)
+				if abs(det) > 1e-9 then
+					local b = ((pu - x1) * (y3 - y1) - (x3 - x1) * (pv - y1)) / det
+					local c = ((x2 - x1) * (pv - y1) - (pu - x1) * (y2 - y1)) / det
+					if b >= -0.001 and c >= -0.001 and b + c <= 1.001 then line[#line + 1] = { ts[q], b, c } break end
+				end
+			end
+		end
+		mk.line = line
+	end
 	-- does the patch follow one bone rigidly? (corners out in the transparent border may bend with
 	-- another bone: nothing of the wound is drawn there)
 	local rigid = m.inv[mk.bone] ~= nil
@@ -2527,14 +2595,8 @@ function W.Draw(src, pose, off)
 						end
 						local ms = mk.mesh
 						local ok = ms ~= nil
-						if ok then
-							if body.CopyBoneMatrix then
-								body:CopyBoneMatrix(mk.bone, boneMat)
-							else
-								local bm = body:GetBoneMatrix(mk.bone)
-								if bm then boneMat = bm else ok = false end
-							end
-						end
+						local boneMat = ok and ABL.BoneMatrix(body, mk.bone) or boneMat
+						if ok and not boneMat then ok = false end
 						if ok then
 							local r = mk.rec
 							local lr, lg, lb = R.Light(ax + anx * 2, ay + any * 2, az + anz * 2)
@@ -2690,7 +2752,7 @@ function W.Draw(src, pose, off)
 									if l.detail then fl = fl * fDetail end
 									if kind == K_GLOSS then fl = fl * fGloss end
 								end
-								if (l.detail and not detailOK) or (ownOpening and l.ofHole) then
+								if l.top or (l.detail and not detailOK) or (ownOpening and l.ofHole) then
 									a = 0
 								elseif kind == K_BRUISE then
 									a = a * bruise * inten
@@ -2759,6 +2821,17 @@ function W.Draw(src, pose, off)
 							-- is on the skin, the blood that lies on the body too, so it is drawn when
 							-- that is there (W.DrawOpenings, after the body's film; it was drawn here
 							-- and the film kept out of the opening: a dry hole with blood round it).
+							if mk.gash then
+								-- (fractured: a long cut is painted, over the blood on the body)
+								local on = FS.on + 1
+								FS.on = on
+								local e = FS.open[on]
+								if not e then e = {} FS.open[on] = e end
+								e.mk, e.ms, e.S, e.form, e.gash = mk, ms, S, false, fade * fMark
+								e.lr, e.lg, e.lb, e.dk, e.gk = lr, lg, lb, dk, d < 600 and gk * fGloss or 0
+								e.ax, e.ay, e.az = ax, ay, az
+								cut = true
+							end
 							local isForm = shaped
 							if shaped or (deep and cav and not waiting and d < cavDist and fade >= 1) then
 								local on = FS.on + 1
@@ -2768,7 +2841,7 @@ function W.Draw(src, pose, off)
 									e = {}
 									FS.open[on] = e
 								end
-								e.mk, e.ms, e.S, e.form = mk, ms, S, isForm
+								e.mk, e.ms, e.S, e.form, e.gash = mk, ms, S, isForm, nil
 								e.lr, e.lg, e.lb, e.wet, e.clot, e.dry, e.gk, e.film = lr, lg, lb, wet, clot, dry, gk, film
 								e.ax, e.ay, e.az = ax, ay, az
 								-- (a form's rim: its light and shade go over what is on the skin, after
@@ -2808,6 +2881,8 @@ function W.Draw(src, pose, off)
 	return cut
 end
 
+local gashAt, gashUp = Matrix(), Vector()
+local GASH_LIFT, GASH_WET = 0.16, 1.6
 -- The openings of the wounds W.Draw has just drawn on this body, cut out of the picture as it is
 -- by now: the skin or the cloth, what the wounds paint on it, and the blood that lies on the body.
 -- So what is seen in a wound that bleeds is its own blood, standing in it to the brim and going
@@ -2825,8 +2900,37 @@ function W.DrawOpenings(src)
 		local e = open[i]
 		local mk = e.mk
 		if IsValid(body) and mk.bm and not mk.gone then
+			if e.gash then
+				-- a little nearer to the eye than the blood it lies in
+				local dx, dy, dz = L.eyeX - e.ax, L.eyeY - e.ay, L.eyeZ - e.az
+				local dl = GASH_LIFT / max(sqrt(dx * dx + dy * dy + dz * dz), 1)
+				gashAt:Set(mk.bm)
+				gashUp:SetUnpacked(dx * dl, dy * dl, dz * dl)
+				gashAt:SetTranslation(gashAt:GetTranslation() + gashUp)
+				cam.PushModelMatrix(gashAt)
+				for k = 1, #mk.layers do
+					local l = mk.layers[k]
+					local gloss = l.pass == PASS_GLOSS
+					local a = gloss and e.gk * GASH_WET or e.gash
+					if l.top and a > 0.01 then
+						local mat = l.mat
+						PlaceLayer(mat, e.S, l)
+						if gloss then colVec:SetUnpacked(a * e.lr, a * e.lg, a * e.lb)
+						else
+							colVec:SetUnpacked(min(1.3, e.lr * e.dk), min(1.3, e.lg * e.dk), min(1.3, e.lb * e.dk))
+							mat:SetFloat("$alpha", min(a, 1))
+						end
+						mat:SetVector("$color", colVec)
+						render.SetMaterial(mat)
+						e.ms:Draw()
+					end
+				end
+				cam.PopModelMatrix()
+			end
 			cam.PushModelMatrix(mk.bm)
-			if e.form then
+			if e.gash then
+				e.gash = nil
+			elseif e.form then
 				DrawForm(mk, e.ms, e.lr, e.lg, e.lb, e.clot, e.dry, e.film, body, e.ax, e.ay, e.az, rt)
 			else
 				DrawCavity(mk, e.ms, e.S, e.lr, e.lg, e.lb, e.wet, e.clot, e.dry, e.gk, e.film)
@@ -2907,7 +3011,7 @@ concommand.Add("abl_wound_test", function(_, _, args)
 	local bone
 	if ent:IsRagdoll() then bone = ent:TranslatePhysBoneToBone(tr.PhysicsBone or 0)
 	elseif tr.HitBox then bone = ent:GetHitBoxBone(tr.HitBox, ent:GetHitboxSet() or 0) end
-	local bm = bone and ent:GetBoneMatrix(bone)
+	local bm = bone and ABL.BoneMatrix(ent, bone)
 	if not bm then ABL.Print("abl_wound_test: that place has no bone to put a wound on") return end
 	local ev = make(ABL.Net)
 	ev.body, ev.owner = ent, ent:IsPlayer() and ent or nil

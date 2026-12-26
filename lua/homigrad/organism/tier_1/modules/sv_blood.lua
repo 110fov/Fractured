@@ -108,6 +108,8 @@ module[2] = function(owner, org, mulTime)
 		if mat and mat:GetAngles():Right()[3] < 0.25 then
 			org.vomitInThroat = nil
 
+			-- (not always blood: sh_puke.lua)
+			if not (org.hgThroatKind and hg.PukeThroat(owner, org)) then
 			net.Start("bloodsquirt2")
 			net.WriteEntity(ent)
 			net.WriteString(bon)
@@ -117,6 +119,7 @@ module[2] = function(owner, org, mulTime)
 			net.Broadcast()
 
 			ent:EmitSound("vomit/vomit5.mp3")
+			end
 		end
 	end
 

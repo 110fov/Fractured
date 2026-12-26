@@ -6,9 +6,9 @@ hg.achievements = hg.achievements or {}
 local KEY = "vgolovu"
 local REQUIRED = 3333
 local SOUND = "gollavo.wav"
+local EARSHOT = 2200
 
 util.AddNetworkString("hg_vgolovu_headshot")
-util.AddNetworkString("hg_vgolovu_play_sound")
 util.PrecacheSound(SOUND)
 
 hg.achievements.CreateAchievementType(
@@ -64,19 +64,20 @@ local function addHeadshot(attacker, bullet, headPos)
 
 		if setting(attacker, "hg_vgolovu_effect", 1) == 0 then return end
 
-		local clientside = setting(attacker, "hg_vgolovu_clientside", 0) ~= 0
-		local iconOnly = setting(attacker, "hg_vgolovu_icon_only", 0) ~= 0
-
-		net.Start("hg_vgolovu_headshot")
-			net.WriteVector(headPos)
-		if clientside then net.Send(attacker) else net.Broadcast() end
-
-		if not iconOnly then
-			if clientside then
-				net.Start("hg_vgolovu_play_sound")
-				net.Send(attacker)
-			else
-				sound.Play(SOUND, headPos, 70, 100, 1)
+		-- 0 nobody, 1 only them, 2 everybody (the sound only as far as it carries)
+		local hear, see = setting(attacker, "hg_vgolovu_sound", 2), setting(attacker, "hg_vgolovu_look", 2)
+		if hear <= 0 and see <= 0 then return end
+		for _, ply in player.Iterator() do
+			local own = ply == attacker
+			local h = hear >= 1 and own or hear >= 2 and ply:EyePos():DistToSqr(headPos) < EARSHOT * EARSHOT
+			local s = see >= 1 and own or see >= 2
+			if h or s then
+				net.Start("hg_vgolovu_headshot")
+				net.WriteVector(headPos)
+				net.WriteBool(own)
+				net.WriteBool(h)
+				net.WriteBool(s)
+				net.Send(ply)
 			end
 		end
 	end

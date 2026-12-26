@@ -1,11 +1,12 @@
--- The end of every round intro: the black lifts (hg.Kit.Reveal) and you see your own
+-- Hide and Seek only, the other modes just open on your own eyes. The end of its round intro:
+-- the black lifts (hg.Kit.Reveal) and you see your own
 -- face. The camera goes straight at it, faster and faster, into the eyes, and on the
 -- other side of a short dark moment you are looking out of them.
 --
 -- hg.IntroCamera(seconds left) is called every frame of it by the intro. Moving,
 -- attacking or jumping hurries it along; going down or dying ends it at once. It only
 -- changes the picture: your controls work the whole time.
--- Hide and Seek has cameras of its own (cl_hns_cinematic.lua).
+-- It has more cameras of its own (cl_hns_cinematic.lua). hg.ShotCamera is used by others too.
 
 local cvOn = CreateClientConVar("hg_intro_camera", "1", true, false, "The camera that zooms into your face at the start of a round", 0, 1)
 
@@ -36,6 +37,15 @@ function hg.IntroCamera(left)
 	cutAt = nil
 end
 
+-- the same outside view for something else: fn(ply, view, seconds in) places it, every
+-- frame for len seconds
+function hg.ShotCamera(len, fn)
+	local lp = LocalPlayer()
+	if not IsValid(lp) or not lp:Alive() or IsValid(lp.FakeRagdoll) then return end
+	shot = { start = CurTime(), len = len, face = len, from = lp:GetPos(), custom = fn }
+	cutAt = nil
+end
+
 local BOX = Vector(4, 4, 4)
 local function Room(from, dir, dist)
 	local tr = util.TraceHull({ start = from, endpos = from + dir * dist, mins = -BOX, maxs = BOX, mask = MASK_SOLID_BRUSHONLY })
@@ -56,9 +66,21 @@ local function Camera(ply, view)
 		dt = math.Clamp(RealTime() - (s.real or RealTime()), 0, 0.1)
 		s.frame, s.real = frame, RealTime()
 		s.t = (s.t or 0) + dt * (s.hurry and 3 or 1)
-		if not s.hurry and (ply:KeyDown(HURRY) or ply:GetPos():DistToSqr(s.from) > 24 * 24) then s.hurry = true end
+		if not s.custom and not s.hurry and (ply:KeyDown(HURRY) or ply:GetPos():DistToSqr(s.from) > 24 * 24) then s.hurry = true end
 	end
 	if s.t >= s.len then s.outside = false return end
+	if s.custom then
+		s.custom(ply, view, s.t)
+		view.znear = 1
+		view.drawviewer = true
+		s.outside = true
+		if not IsValid(watcher) then
+			watcher = ClientsideModel("models/props_junk/popcan01a.mdl", RENDERGROUP_OTHER)
+			if IsValid(watcher) then watcher:SetNoDraw(true) end
+		end
+		if IsValid(watcher) then watcher:SetPos(view.origin) end
+		return
+	end
 
 	-- looking out again: a little wide at first, as if still moving forward
 	if s.t >= s.face then
@@ -115,7 +137,7 @@ hook.Add("Think", "frac_intro_cam", function()
 		Stop()
 		return
 	end
-	if not s.flew and (s.t or 0) > s.face * 0.62 then
+	if not s.custom and not s.flew and (s.t or 0) > s.face * 0.62 then
 		s.flew = true
 		lp:EmitSound("ambient/wind/wind_hit1.wav", 75, 130, 0.25)
 	end
@@ -132,7 +154,7 @@ hook.Add("HUDPaint", "frac_intro_cam", function()
 		surface.DrawRect(0, 0, ScrW(), ScrH())
 		return
 	end
-	if not s or not s.t or s.t >= s.len then return end
+	if not s or not s.t or s.t >= s.len or s.custom then return end
 	local shut
 	if s.t < s.face then
 		shut = Smoother((s.t - s.face * 0.76) / (s.face * 0.23))

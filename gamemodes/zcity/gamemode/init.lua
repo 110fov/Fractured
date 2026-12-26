@@ -261,6 +261,9 @@ util.AddNetworkString("ZB_ChooseSpecPly")
 
 net.Receive("ZB_ChooseSpecPly",function(len,ply)
 	if ply:Alive() then return end
+	-- a mode that shows the dead what it wants them to see (Beatdown)
+	local round = CurrentRound()
+	if round and round.NoSpectChoice then return end
 	
 	local key = net.ReadInt(32)
 	local tbl = zb:CheckAlive()

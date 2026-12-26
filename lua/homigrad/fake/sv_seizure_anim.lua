@@ -10,6 +10,8 @@
 --   occipital  turn     head and shoulders pulled round to one side
 --   any        dog      a sleeping dog's legs
 --   any        jolts    single jolts through the whole body (cold, fever, light injuries)
+--   any        convulse the whole body shakes at once and does not stop: drumming, arching,
+--                       folded up or thrown from side to side, one after the other
 --
 -- The deeper the damage the likelier it spreads to the whole body: a few seconds
 -- with everything stiff (first bent, then stretched, shaking faster than the eye
@@ -223,12 +225,105 @@ function FOCAL.jolts(m, t, now, dt, w, add)
 	Settle(m, dt, 4)
 end
 
+-- everything at once, right from the start ----------------------------------------
+-- Four ways of it that go over into each other. What stays the same in all of them is
+-- what a body really does there: the fists shut with the thumbs in, wrists bent, elbows
+-- and knees jerking together with the back, feet pointed, one side a little stronger, and
+-- a fine shiver on top of every jerk that no muscle can hold back.
+local CONVULSE = {
+	-- flat on the back or belly: heels and fists hammer on the floor
+	drum = { secs = { 3, 5.5 }, beat = { 4.4, 5.6 },
+		pose = { a = 22, o = 26, r = 18, e = 44, w = 48, p = 60, h = 12, b = 26, t = 40, q = 9 }, sf = -4, hf = -10,
+		jerk = { a = 13, e = 30, w = 22, h = 19, b = 34, t = 12, sf = 6, hf = 9 }, across = 0.5 },
+	-- the back bends like a bow, only heels and head touch the floor, the arms are locked out
+	arch = { secs = { 2.2, 4 }, beat = { 6, 7.5 },
+		pose = { a = 16, o = 14, r = 40, e = 14, w = 58, p = 85, h = -9, b = 8, t = 52, q = 4 }, sf = -27, hf = -30,
+		jerk = { a = 9, e = 13, w = 14, h = 8, b = 13, t = 9, sf = 9, hf = 7 }, across = 0 },
+	-- pulled together: fists under the chin, knees up, all of it shaking
+	fold = { secs = { 2.2, 4.2 }, beat = { 4.8, 6 },
+		pose = { a = 58, o = 24, r = 34, e = 118, w = 62, p = 40, h = 58, b = 84, t = 22, q = 7 }, sf = 22, hf = 16,
+		jerk = { a = 14, e = 17, w = 18, h = 20, b = 24, t = 14, sf = 10, hf = 11 }, across = 0.12 },
+	-- thrown from one side to the other, arms and legs flying after
+	thrash = { secs = { 2.6, 4.6 }, beat = { 3, 4 },
+		pose = { a = 44, o = 36, r = 10, e = 62, w = 40, p = 45, h = 26, b = 46, t = 30, q = 14 }, sf = 2, hf = -4,
+		jerk = { a = 27, e = 38, w = 24, h = 27, b = 38, t = 18, sf = 9, hf = 12 }, across = 0.5, roll = 26 },
+}
+local CONVULSE_LIST = { "drum", "arch", "fold", "thrash", "drum", "thrash" }
+
+function FOCAL.convulse(m, t, now, dt, w, add)
+	if not m.cv or now > m.cvEnd then
+		local name
+		repeat name = CONVULSE_LIST[random(#CONVULSE_LIST)] until name ~= m.cvName
+		m.cvOld, m.cvAt, m.cvName, m.cv = m.cv, now, name, CONVULSE[name]
+		m.cvEnd = now + rand(unpack(m.cv.secs))
+		m.cvBeat = rand(unpack(m.cv.beat))
+		m.cvRoll = random(2) == 1 and 1 or -1
+		m.lean = m.lean or rand(0.12, 0.3) * (random(2) == 1 and 1 or -1)
+	end
+	local C, O = m.cv, m.cvOld or m.cv
+	local k = Smooth((now - m.cvAt) / 0.7)
+	local len = m.dur or 25
+	-- it tires towards the end: slower, with gaps, but as wide as before
+	local tired = Smooth((t / len - 0.72) / 0.28)
+	local start = Smooth(t / 0.6)
+	m.phase = (m.phase or 0) + dt * Lerp(tired, m.cvBeat, 1.6) * (1 + 0.24 * Drift(m, now, 1.9, 41))
+	m.rate = 13
+	for key, v in pairs(C.pose) do
+		local base = Lerp(k, O.pose[key], v)
+		w[key .. "R"], w[key .. "L"] = base * (1 + m.lean * 0.4), base * (1 - m.lean * 0.4)
+	end
+	w.sf, w.hf = Lerp(k, O.sf, C.sf), Lerp(k, O.hf, C.hf)
+
+	-- every beat has a strength of its own, now and then one goes right through them
+	local n = math.floor(m.phase)
+	if m.beat ~= n then
+		m.beat, m.beatPow = n, random(6) == 1 and rand(1.3, 1.6) or rand(0.65, 1.15)
+	end
+	local amp = m.beatPow * start
+	local p = m.phase % 1
+	local roll = Lerp(k, O.roll or 0, C.roll or 0)
+	for i = 1, 2 do
+		local side = i == 1 and "R" or "L"
+		-- drumming goes left and right in turn, the rest pulls together
+		local at = (p + (i == 2 and C.across or 0)) % 1
+		local s = amp * (1 + (i == 1 and m.lean or -m.lean))
+		local arm, leg = Jerk(at) * s, Jerk((at + 0.93) % 1) * s
+		local hand = Jerk((at + 0.88) % 1) * s
+		local seed = i * 17
+		-- too fast to see as single movements
+		local fine = 2.6 + 1.6 * Drift(m, now, 1.1, seed)
+		local J, j = C.jerk, O.jerk
+		add["a" .. side] = Lerp(k, j.a, J.a) * arm + fine * 0.7 * sin(now * 58 + seed)
+		add["e" .. side] = Lerp(k, j.e, J.e) * arm + fine * sin(now * 63 + seed)
+		add["w" .. side] = Lerp(k, j.w, J.w) * hand + fine * 1.8 * sin(now * 71 + seed)
+		add["o" .. side] = 7 * arm
+		add["h" .. side] = Lerp(k, j.h, J.h) * leg + fine * 0.6 * sin(now * 55 + seed)
+		add["b" .. side] = Lerp(k, j.b, J.b) * leg + fine * sin(now * 60 + seed)
+		add["t" .. side] = -Lerp(k, j.t, J.t) * Jerk((at + 0.86) % 1) * s + fine * sin(now * 67 + seed)
+	end
+	local body = Jerk(p) * amp
+	add.sf, add.hf = Lerp(k, O.jerk.sf, C.jerk.sf) * body + 1.3 * sin(now * 49), Lerp(k, O.jerk.hf, C.jerk.hf) * Jerk((p + 0.9) % 1) * amp + 1.8 * sin(now * 57)
+	add.sl = m.lean * 14 * body
+	add.ht = (m.side == "L" and 1 or -1) * (9 * body + 5 * sin(now * 5.3)) + 1.6 * sin(now * 52)
+	if roll > 0 then
+		local r = sin(m.phase * TAU * 0.25) * m.cvRoll
+		w.st, w.sl, w.ht = roll * r, roll * 0.35 * r, roll * 1.3 * sin(m.phase * TAU * 0.25 - 0.7) * m.cvRoll
+	end
+	-- limp for a breath between the last ones
+	Tone(w, Lerp(tired, 0.7, 0.2 + 0.55 * math.max(Jerk(p), 0)) * (0.35 + 0.65 * start))
+	Fist(m, true)
+	Settle(m, dt, 5)
+end
+
 -- the whole body ------------------------------------------------------------------
 local function General(m, t, now, dt, w, add, len)
 	-- one side always has it worse, by how much shifts as it goes on
 	m.lean = m.lean or rand(0.14, 0.34) * (random(2) == 1 and 1 or -1)
 	local lean = m.lean + 0.12 * Drift(m, now, 0.45, 31)
-	local BEND, STIFF = 2.6, 11
+	-- (filmed ones: stiff for ten to twenty seconds, about a quarter of the whole, then the jerks)
+	m.stiff = m.stiff or clamp(rand(0.2, 0.3) * len, 7, 19)
+	m.bent = m.bent or m.stiff * rand(0.18, 0.28)
+	local BEND, STIFF = m.bent, m.stiff
 	if t < STIFF then
 		-- tonic: bent for a breath, then stretched out as far as it goes
 		local bend = 1 - Smooth((t - BEND) / 1.4)
@@ -462,9 +557,9 @@ end
 -- what it will look like
 ---------------------------------------------------------------------------
 local LOBES = {
-	brainFrontal = { "hyper", "fencing", "march", "hyper" },
-	brainTemporal = { "absent", "absent", "fencing" },
-	brainParietal = { "writhe", "march" },
+	brainFrontal = { "hyper", "fencing", "march", "hyper", "convulse" },
+	brainTemporal = { "absent", "absent", "fencing", "convulse" },
+	brainParietal = { "writhe", "march", "convulse" },
 	brainOccipital = { "turn" },
 }
 
@@ -488,6 +583,9 @@ local function Choose(org)
 		kind = kinds[random(#kinds)]
 	end
 	if not kind or random() < 0.16 then kind = random(2) == 1 and "dog" or "jolts" end
+	-- badly hurt: more often than not all of it at once
+	-- (and most of the time anyway: stiff, then jerking, is what a seizure looks like)
+	if random() < clamp(0.35 + hurt * 0.9, 0.35, 0.75) then kind = "convulse" end
 	return kind, hurt
 end
 
@@ -498,7 +596,7 @@ function hg.SeizureBegin(org, len, kind, spread)
 	local whole = kind and not FOCAL[kind]
 	if whole then kind = nil spread = true end
 	if not kind then kind, hurt = Choose(org) end
-	if spread == nil then spread = random() < 0.35 + 1.4 * (hurt or 0) end
+	if spread == nil then spread = random() < (kind == "convulse" and 0.55 or 0.5 + 1.4 * (hurt or 0)) end
 	-- a deep wound skips the warning
 	local at = whole and 0 or spread and ((hurt or 0) > 0.45 and rand(1.5, 4) or math.min(rand(9, 18), len * 0.3)) or nil
 	org.hgSeizure = { kind = kind, side = random(2) == 1 and "R" or "L", start = now, len = len, spread = at }
@@ -564,7 +662,7 @@ concommand.Add("hg_seizure_test", function(ply, _, args)
 	local function Say(msg) if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, "[seizure] " .. msg) else print("[seizure] " .. msg) end end
 	local kind = string.lower(args[1] or "")
 	if kind ~= "general" and not FOCAL[kind] then
-		Say("kinds: general hyper fencing march absent writhe turn dog jolts")
+		Say("kinds: general convulse hyper fencing march absent writhe turn dog jolts")
 		return
 	end
 	local target = ply

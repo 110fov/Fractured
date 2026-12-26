@@ -14,16 +14,18 @@ end
 local function PaintMarkupOverride(text, font, x, y, color, alignX, alignY, alpha)
 	alpha = alpha or 255
 
-	-- background for easier reading
-	surface.SetTextPos(x + 1, y + 1)
-	surface.SetTextColor(0, 0, 0, alpha)
 	surface.SetFont(font)
-	surface.DrawText(text)
+	local function Piece(piece, at)
+		-- background for easier reading
+		surface.SetTextPos(at + 1, y + 1)
+		surface.SetTextColor(0, 0, 0, alpha)
+		surface.DrawText(piece)
 
-	surface.SetTextPos(x, y)
-	surface.SetTextColor(color.r, color.g, color.b, alpha)
-	surface.SetFont(font)
-	surface.DrawText(text)
+		surface.SetTextPos(at, y)
+		surface.SetTextColor(color.r, color.g, color.b, alpha)
+		surface.DrawText(piece)
+	end
+	if hg.Emoji and hg.Emoji.Has(text) then hg.Emoji.Text(text, x, y, alpha, Piece) else Piece(text, x) end
 end
 
 local PANEL = {}
@@ -44,7 +46,7 @@ function PANEL:SetMarkup(text)
 	self.markup = hg.markup.Parse(self.text, self:GetWide())
 	self.markup.onDrawText = PaintMarkupOverride
 
-	self:SetTall(self.markup:GetHeight())
+	self:SetTall(self.markup:GetHeight() + (self.gifTall or 0))
 
 	timer.Simple(self.fadeDelay, function()
 		if (!IsValid(self)) then
@@ -70,10 +72,33 @@ function PANEL:SetMarkup(text)
 end
 
 function PANEL:PerformLayout(width, height)
-	self.markup = hg.markup.Parse(self.text, width)
-	self.markup.onDrawText = PaintMarkupOverride
+	if not self.markup or self.markupWide ~= width then
+		self.markupWide = width
+		self.markup = hg.markup.Parse(self.text, width)
+		self.markup.onDrawText = PaintMarkupOverride
+	end
 
-	self:SetTall(self.markup:GetHeight())
+	self:SetTall(self.markup:GetHeight() + (self.gifTall or 0))
+end
+
+-- a GIF somebody linked (cl_gifs.lua): it opens up under the text once it is there
+function PANEL:Think()
+	if not self.gif then return end
+	local tall = hg.ChatGifs.Tall(self.gif)
+	if tall == self.gifTall then return end
+	local bar = IsValid(hg.chat) and hg.chat.history:GetVBar()
+	local atEnd = bar and (!hg.chat:GetActive() or bar.Scroll >= bar.CanvasSize - 2)
+	self.gifTall = tall
+	self:SetTall(self.markup:GetHeight() + tall)
+	if atEnd then hg.chat.toEnd = RealTime() + 0.1 end
+end
+
+function PANEL:OnMousePressed(key)
+	if key == MOUSE_LEFT and self.gif and select(2, self:CursorPos()) > self.markup:GetHeight() then hg.ChatGifs.Click(self.gif) end
+end
+
+function PANEL:OnRemove()
+	if self.gif then hg.ChatGifs.Remove(self.gif) end
 end
 
 function PANEL:Paint(width, height)
@@ -91,6 +116,7 @@ function PANEL:Paint(width, height)
 
 		render.SetScissorRect(chatboxX, chatboxY, chatboxX + wide, chatboxY + tall, true)
 			self.markup:draw(0, self.yAnim, nil, nil, newAlpha)
+			if self.gif then hg.ChatGifs.Draw(self.gif, 0, self.markup:GetHeight() + self.yAnim, newAlpha) end
 		render.SetScissorRect(0, 0, 0, 0, false)
 	DisableClipping(false)
 end
@@ -120,7 +146,7 @@ end
 
 function PANEL:AllowInput(newCharacter)
 	local text = self:GetText()
-	local maxLen = maxLength:GetInt()
+	local maxLen = math.max(maxLength:GetInt(), text:find("https?://") and 500 or 0) -- (links to a GIF are long)
 
 	-- we can't check for the proper length using utf-8 since AllowInput is called for single bytes instead of full characters
 	if (string.len(text .. newCharacter) > maxLen) then
@@ -131,7 +157,7 @@ end
 
 function PANEL:Think()
 	local text = self:GetText()
-	local maxLen = maxLength:GetInt()
+	local maxLen = math.max(maxLength:GetInt(), text:find("https?://") and 500 or 0)
 
 	if (text:utf8len() > maxLen) then
 		local newText = text:utf8sub(0, maxLen)
@@ -258,6 +284,50 @@ function PANEL:Init()
 	-- self.entry.OnKeyCodeTyped = ix.util.Bind(self, self.OnKeyCodeTyped)
 	self.entry.OnEnter = CallbackBind(self, self.OnMessageSent)
 
+	-- the face at the end of the line opens the emoji (cl_emoji.lua)
+	local face = entryPanel:Add("DButton")
+	self.face = face
+	face:SetText("")
+	face:Dock(RIGHT)
+	face:SetWide(entryPanel:GetTall() + 4)
+	face:SetTooltip("Emoji")
+	face.k, face.nr, face.turn = 0, 0, -10
+	face.Paint = function(btn, w, h)
+		local K, E = hg.Kit, hg.Emoji
+		if not K or not E or not self.bActive then return end
+		local open = IsValid(E.panel) and E.panel.want == 1
+		local hot = btn:IsHovered() or open
+		-- another face every time it is pointed at
+		if btn:IsHovered() and not btn.was then
+			btn.nr, btn.turn = math.random(0, 60), RealTime()
+			surface.PlaySound("ui/buttonrollover.wav")
+		end
+		btn.was = btn:IsHovered()
+		btn.k = K.To(btn.k, hot and 1 or 0, 14)
+		local pop = 1 - math.Clamp((RealTime() - btn.turn) / 0.16, 0, 1)
+		local size = h * (0.74 + 0.2 * btn.k) * (1 - 0.35 * pop)
+		if E.Ready() then E.Draw(btn.nr, w / 2 - size / 2, h / 2 - size / 2, size, 150 + 105 * btn.k)
+		else draw.SimpleText(":)", "zChatFont", w / 2, h / 2, Color(200, 196, 188), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
+	end
+	face.DoClick = function()
+		if not hg.Emoji then return end
+		surface.PlaySound("ui/buttonclick.wav")
+		local x, y = face:LocalToScreen(0, 0)
+		hg.Emoji.Open(nil, math.max(x + face:GetWide() - hg.Kit.U(448), 8), y - hg.Kit.U(8), function(e)
+			local entry = self.entry
+			local text, at = entry:GetText(), entry:GetCaretPos()
+			local before, after = text:utf8sub(1, at), text:utf8sub(at + 1)
+			if at == 0 then before, after = "", text end
+			local put = ":" .. e.name .. ":"
+			if (text .. put):utf8len() > maxLength:GetInt() then surface.PlaySound("common/talk.wav") return end
+			entry:SetText(before .. put .. after)
+			entry.prevText = before .. put .. after
+			entry:SetCaretPos(at + #put)
+			if not input.IsShiftDown() then entry:RequestFocus() end
+		end)
+		if IsValid(hg.Emoji.panel) then hg.Emoji.panel:MakePopup() hg.Emoji.panel:SetKeyboardInputEnabled(true) end
+	end
+
 	self.history = self:Add("DScrollPanel")
 	self.history:Dock(FILL)
 	self.history:DockMargin(4, 2, 4, 4)
@@ -301,7 +371,17 @@ function PANEL:Paint(w, h)
 	end
 end
 
+function PANEL:Think()
+	-- a GIF has just made the list longer: stay at the end of it
+	if self.toEnd then
+		local bar = self.history:GetVBar()
+		bar:SetScroll(bar.CanvasSize)
+		if RealTime() > self.toEnd then self.toEnd = nil end
+	end
+end
+
 function PANEL:SetActive(bActive, bRemovePrev)
+	if hg.Emoji and !bActive then hg.Emoji.Close() end
 	if (bActive) then
 		self:SetAlpha(255)
 		self.hgNoTransition = true -- chat runs its own alpha (cl_frac_menu_transitions)
@@ -384,6 +464,18 @@ function PANEL:AddLine(elements)
 
 	buffer = hook.Run("ModifyMessageBuffer", buffer, CHAT_SPEAKER) or buffer
 
+	-- GIF links and emoji, only in what people write
+	local gif
+	if IsValid(CHAT_SPEAKER) then
+		for i, v in ipairs(elements) do
+			if isstring(v) then
+				if hg.Emoji then v = hg.Emoji.In(v) end
+				if hg.ChatGifs and !gif then v, gif = hg.ChatGifs.Take(v) end
+				elements[i] = v
+			end
+		end
+	end
+
 	for _, v in ipairs(elements) do
 		if (type(v) == "IMaterial") then
 			local texture = v:GetName()
@@ -406,6 +498,7 @@ function PANEL:AddLine(elements)
 	local panel = self.history:Add("zChatMessage")
 	panel:Dock(TOP)
 	panel:InvalidateParent(true)
+	panel.gif = gif
 	panel:SetMarkup(table.concat(buffer))
 
 	if (#self.entries >= 100) then

@@ -2,7 +2,7 @@ local MODE = MODE
 
 -- (cl_ loads before sh_ in a mode folder: keep these literal, read MODE.* only at runtime)
 local ROLE_HIDER, ROLE_SEEKER, ROLE_LEAD = 0, 1, 2
-local INTRO_LEN = 7.5
+local INTRO_LEN = 9
 
 local meleeCvar = CreateClientConVar("hg_hns_melee", "1", true, false, "Hide and Seek: seeker melee choice (1 Buck 120, 2 Fire Axe, 3 Hatchet, 4 Machete, 5 Crowbar, 6 Bat)", 1, 8)
 local leadMeleeCvar = CreateClientConVar("hg_hns_lead_melee", "1", true, false, "Hide and Seek: lead seeker weapon choice (1 Hammer, 2 Drill, 3 Tri-Dagger, 4 Machete, 5 Katana, 6 Crowbar)", 1, 8)

@@ -502,7 +502,7 @@ local ClearBody
 local function NearestBone(ent, pos)
 	local best, bd
 	for b = 0, (ent:GetBoneCount() or 0) - 1 do
-		local m = ent:GetBoneMatrix(b)
+		local m = ABL.BoneMatrix(ent, b)
 		if m then
 			local d = m:GetTranslation():DistToSqr(pos)
 			if not bd or d < bd then best, bd = b, d end
@@ -514,11 +514,18 @@ end
 local function BodyDecal(mat, ent, pos, normal, w, h)
 	local most = C.cl.maxBodyDecals:GetInt()
 	if most <= 0 then return end
-	Decal(mat, ent, pos, normal, colTmp, w, h)
 	local bone = NearestBone(ent, pos)
-	local m = bone and ent:GetBoneMatrix(bone)
-	if not m then return end
+	local m = bone and ABL.BoneMatrix(ent, bone)
+	if not m then Decal(mat, ent, pos, normal, colTmp, w, h) return end
 	local ang = m:GetAngles()
+	-- (the engine puts it on the bones of the animation, not on the arm that is seen: over there)
+	ent:SetupBones()
+	local e = ent:GetBoneMatrix(bone)
+	if e then
+		local lp, ln = WorldToLocal(pos, angle_zero, m:GetTranslation(), ang), WorldToLocal(normal, angle_zero, vector_origin, ang)
+		local ea = e:GetAngles()
+		Decal(mat, ent, (LocalToWorld(lp, angle_zero, e:GetTranslation(), ea)), (LocalToWorld(ln, angle_zero, vector_origin, ea)), colTmp, w, h)
+	else Decal(mat, ent, pos, normal, colTmp, w, h) end
 	local log = bodyLog[ent]
 	if not log then log = {} bodyLog[ent] = log end
 	while #log >= most do table.remove(log, 1) end

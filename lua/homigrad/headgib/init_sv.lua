@@ -113,6 +113,20 @@ local goreLimbs = (useCustomGore and file.Exists("models/mosi/fnv/props/gore/gor
 	},
 } or {}
 
+-- a hand or a foot on its own (sh_limb_cut.lua); l / r, two of each
+local endGibs = {}
+for limb, name in pairs({ larm = "hand_l", rarm = "hand_r", lleg = "foot_l", rleg = "foot_r" }) do
+	endGibs[limb] = { "models/fractured/gib_" .. name .. "1.mdl", "models/fractured/gib_" .. name .. "2.mdl" }
+	for _, mdl in ipairs(endGibs[limb]) do util.PrecacheModel(mdl) end
+end
+-- the faces with a darker skin
+local DARK = { male_01 = 0.5, male_03 = 0.55, female_03 = 0.6, male_05 = 0.85, female_07 = 0.85 }
+local function SkinShade(ent)
+	local mdl = IsValid(ent) and string.lower(ent:GetModel() or "") or ""
+	for face, k in pairs(DARK) do if string.find(mdl, face, 1, true) then return k end end
+	return 1
+end
+
 -- Precache every gore model up front: SetModel on a model the engine has
 -- never seen parses it mid-frame, which was a big visible hitch on the first
 -- amputation / decapitation.
@@ -427,20 +441,29 @@ end
 hg.SpawnNuggets = SpawnNuggets
 
 -- spawn the matching severed limb as a physics prop, right where the limb was
-function hg.SpawnLimbGib(ent, limb, pos)
-	local models = goreLimbs[limb]
+function hg.SpawnLimbGib(ent, limb, pos, cut)
+	local models = cut and endGibs[limb] or goreLimbs[limb]
 	if not models or #models == 0 then return end
 
 	local gib = ents_Create("prop_physics")
 	gib:SetModel(models[math.random(#models)])
 	gib:SetPos(pos)
+	if cut then
+		-- it starts where it was a moment ago, the way it was turned
+		local id = IsValid(ent) and ent:LookupBone(hg.LimbEndBone[limb])
+		local _, ang = nil, nil
+		if id then _, ang = ent:GetBonePosition(id) end
+		gib:SetAngles((limb == "larm" or limb == "rarm") and ang or Angle(0, IsValid(ent) and ent:GetAngles().y or 0, 0))
+		local k = SkinShade(ent)
+		if k < 1 and (limb == "larm" or limb == "rarm") then gib:SetColor(Color(255 * k, 255 * k * 0.97, 255 * k * 0.94)) end
+	end
 	gib:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
 	gib:Activate()
 	gib:Spawn()
 	-- The Fallout leg pieces are modelled at roughly full thigh-to-foot size.
 	-- A severed below-knee calf should read much smaller next to a body, so
 	-- shrink only the leg gibs; arms/heads keep their existing scale.
-	if limb == "lleg" or limb == "rleg" then
+	if (limb == "lleg" or limb == "rleg") and not cut then
 		gib:SetModelScale(0.62, 0)
 	end
 

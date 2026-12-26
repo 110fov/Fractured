@@ -300,36 +300,7 @@ if CLIENT then
 		return ply, ratio, run
 	end
 
-	-- Bhop blur: Simple Custom Shaders (betterblur) radial blur, centered on
-	-- screen, only while bhopping fast. Assets live in addons/betterblur.
-	local blurMat, blurReady
-	local BLUR_MAX_WIDTH = 0.12 -- merc radial blur strength; default slider 0.1
-
-	local function GetBhopBlur()
-		if blurMat then return blurMat end
-		if not file.Exists("materials/effects/shaders/merc_radialblur.vmt", "GAME") then return nil end
-		blurMat = Material("effects/shaders/merc_radialblur")
-		blurReady = blurMat ~= nil
-		return blurMat
-	end
-
-	hook.Add("RenderScreenspaceEffects", "hg_bhop_blur", function()
-		if not cvEnable:GetBool() or not cvBlur:GetBool() then return end
-		if RealTime() >= bhopUntil then return end
-		local ply, ratio = LocalState()
-		if not IsValid(ply) then return end
-		local k = math.Clamp((ratio - 0.7) / 0.8, 0, 1)
-		if k <= 0.01 then return end
-		local mat = GetBhopBlur()
-		if not mat then return end
-
-		render.UpdateScreenEffectTexture()
-		mat:SetFloat("$c0_x", 0.5)
-		mat:SetFloat("$c0_y", 0.5)
-		mat:SetFloat("$c0_z", BLUR_MAX_WIDTH * k)
-		render.SetMaterial(mat)
-		render.DrawScreenQuad()
-	end)
+	-- the blur and everything else you see of it: homigrad/cl_bhop_fx.lua
 
 	hook.Add("Think", "hg_bhop_client_think", function()
 		-- a new round resets the bhop track to the beginning
@@ -436,6 +407,6 @@ if CLIENT then
 		local blur = math.Clamp((ratio - 0.7) / 0.8, 0, 1) * math.Clamp(cvBlur:GetFloat(), 0, 1)
 		local vol = math.min(math.Clamp((ratio - 0.7) / 0.8, 0, 1) * math.Clamp(cvVolume:GetFloat(), 0, 0.3), 0.3)
 		print(string.format("[bhop] speed %.0f / run %.0f (%.2fx) | active=%s | blur=%.2f | blurmat=%s | vol=%.2f | seq=%d | gain=%.0f/s cap=%.1fx | window=%.2fs",
-			speed, run, ratio, tostring(active), blur, tostring(blurReady), vol, lastSeq, cvGain:GetFloat(), cvMaxSpeed:GetFloat(), cvWindow:GetFloat()))
+			speed, run, ratio, tostring(active), blur, tostring(hg.BhopFX ~= nil), vol, lastSeq, cvGain:GetFloat(), cvMaxSpeed:GetFloat(), cvWindow:GetFloat()))
 	end)
 end

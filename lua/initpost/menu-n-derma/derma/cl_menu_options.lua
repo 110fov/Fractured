@@ -16,7 +16,7 @@ function hg.settings:Add( t )
         t.category, t.convar, t.title or t.convar,
         typ == "float" or (t.decimals or 0) > 0,
         typ == "string",
-        (typ == "float" or typ == "choice") and "int" or typ, -- old panel has no "float"/"choice"
+        (typ == "float" or typ == "choice" or typ == "volume") and "int" or typ, -- old panel has no "float"/"choice"
     }
     data.choices = t.choices
     data.title = t.title
@@ -26,6 +26,8 @@ function hg.settings:Add( t )
     data.max = t.max
     data.decimals = t.decimals
     data.order = t.order
+    data.group = t.group
+    data.mute = t.mute
 
     self.tbl[t.category] = self.tbl[t.category] or {}
     self.tbl[t.category][t.convar] = data
@@ -77,6 +79,8 @@ hg.settings:AddOpt("Gameplay","hg_cheats", "Enable Cheats")
 hg.settings:AddOpt("Gameplay","hg_showthoughts", "Show thoughts")
 hg.settings:AddOpt("Gameplay","hg_newthoughts", "New thoughts")
 hg.settings:AddOpt("Gameplay","hg_hints", "Show hints")
+hg.settings:AddOpt("Gameplay","hg_bandage_minigame", "Bandage and tourniquet minigame (do it by hand yourself)")
+hg.settings:AddOpt("UI","zchat_gifs", "Show GIFs that people link in the chat")
 hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")
 hg.settings:AddOpt("Gameplay","hg_deathfadeout", "Death fade out")
 -- hg_death_style is created in homigrad/hud/cl_death_shatter.lua
@@ -124,6 +128,8 @@ hg.settings:AddOpt("Performance","hg_attachment_draw_distance", "Attachment Draw
 hg.settings:AddOpt("Performance","hg_maxsmoketrails", "Maximum Smoke Trails", nil, nil, "int")
 hg.settings:AddOpt("Performance","hg_tpik_distance", "TPIK Render Distance", true, nil, "int")
 
+hg.settings:Add({ category = "Blood", convar = "hg_blood_quality", title = "Blood detail", type = "choice", min = 1, max = 2, order = 1, choices = { { 1, "Normal" }, { 2, "Maximum" } },
+	desc = "Maximum: blood runs down bodies and faces, drips, pools and stays. Only on your screen, and it costs a lot of frames." })
 hg.settings:AddOpt("Blood","hg_blood_draw_distance", "Blood Draw Distance")
 hg.settings:AddOpt("Blood","hg_blood_fps", "Blood FPS")
 hg.settings:AddOpt("Blood","hg_blood_sprites", "Blood Sprites (DISABLED FOR EVERYONE)")
@@ -150,6 +156,9 @@ hg.settings:AddOpt("View","hg_gun_cam", "Gun Camera (ADMIN ONLY)")
 hg.settings:AddOpt("View","hg_nofovzoom", "Disable/Enable FOV Zoom")
 hg.settings:AddOpt("View","hg_realismcam", "Realism camera (shitty)")
 hg.settings:AddOpt("View","hg_gopro", "GoPro camera")
+hg.settings:AddOpt("View","hg_gopro_lens", "GoPro: curved wide lens")
+hg.settings:AddOpt("View","hg_gopro_overlay", "GoPro: recording text")
+hg.settings:AddOpt("View","hg_impactframes", "Impact frames when your head is hit")
 hg.settings:AddOpt("View","hg_newfakecam", "New fake camera")
 hg.settings:AddOpt("View","hg_leancam_mul", "Lean camera mul", true, nil, "int")
 hg.settings:AddOpt("View","hg_gun_cam", "Gun camera (WIP Admin only)")
@@ -161,9 +170,23 @@ hg.settings:AddOpt("Sound","hg_quietshots", "Enable/Disable Quietshoot Sounds")
 
 -- Shown in the settings tab only to players who unlocked the achievement; the
 -- draw pass hides this category until hg.HasVGolovu() is true.
-hg.settings:AddOpt("v golovu","hg_vgolovu_effect", "v golovu headshot icon/sound")
-hg.settings:AddOpt("v golovu","hg_vgolovu_clientside", "v golovu for yourself only")
-hg.settings:AddOpt("v golovu","hg_vgolovu_icon_only", "v golovu icon without the sound")
+local who = { { 0, "Nobody" }, { 1, "Only me" }, { 2, "Everybody near" } }
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_effect", title = "Headshot effect", type = "bool", order = 1,
+    desc = "All of it on or off." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_sound", title = "Who hears it", type = "choice", order = 2, choices = who,
+    desc = "The sound of your headshots. Everybody near: it plays where it happened, for people close enough to hear it." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_look", title = "Who sees it", type = "choice", order = 3, choices = who,
+    desc = "The icon over the head. Set it to nobody to keep only the sound." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_volume", title = "Volume", type = "float", min = 0, max = 1, order = 4,
+    desc = "How loud it is for you, yours and everybody else's." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_others", title = "Headshots of other people", type = "bool", order = 5,
+    desc = "Hear and see it when somebody else gets one." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_size", title = "Size of the icon", type = "float", min = 0.4, max = 3, decimals = 1, order = 6,
+    desc = "1 is the normal size." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_time", title = "How long the icon stays", type = "float", min = 0.5, max = 4, decimals = 1, order = 7,
+    desc = "In seconds." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_far", title = "Same size from far away", type = "bool", order = 8,
+    desc = "The icon does not shrink with the distance, so you can read it on a long shot." })
 
 
 function hg.CreateCategory(ctgName, ParentPanel, yPos)

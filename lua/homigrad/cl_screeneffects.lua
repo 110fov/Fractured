@@ -75,7 +75,8 @@ hook.Add("RenderScreenspaceEffects", "homigrad", function()
 	//if not brain_motionblur then DrawMotionBlur(addtiveLayer.blur_addalpha, addtiveLayer.blur_drawalpha, addtiveLayer.blur_delay) end
 	//DrawToyTown(addtiveLayer.toytown, addtiveLayer.toytown_h * ScrH())
 	tab["$pp_colour_brightness"] = addtiveLayer.brightness
-	DrawColorModify(tab)
+	-- (with nothing to change it only copied the whole screen onto itself, every frame)
+	if math.abs(addtiveLayer.brightness) > 0.0005 then DrawColorModify(tab) end
 
 	hook_Run("Post Pre Post Processing")
 
@@ -456,7 +457,8 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		end
 	end
 
-	if (org.consciousness or 0) < 1 then
+	-- (these ease towards zero and never get there: not drawn once nobody can see them)
+	if (org.consciousness or 0) < 1 and 1 - consciousnessLerp > 0.004 then
 		local consciousness = 1 - consciousnessLerp
 		render.UpdateScreenEffectTexture()
 		render.UpdateFullScreenDepthTexture()
@@ -479,7 +481,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	local tempo = math.Clamp((5 - (tempLerp - 29)) * 0.5 - 5 * ((org.heartbeat or 0) < 1 and 1 or 0), 0, 5)
 	tempolerp = LerpFT(0.01, tempolerp, tempo)
 	
-	if (tempolerp > 0) then
+	if (tempolerp > 0.004) then
 		render.UpdateScreenEffectTexture()
 
 		coldMat:SetFloat("$c0_y", tempolerp)
@@ -491,7 +493,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	-- cl_painfx.lua paints the pain now (veins, waves): the old red noise only stays as a trace
 	cvPainFx = cvPainFx or GetConVar("hg_painfx")
 	local trace = (cvPainFx and cvPainFx:GetBool() and not org.otrub) and 0.22 or 1
-	if (PainLerp > 0.001 or shockLerp > 5) or org.otrub then
+	if (PainLerp > 0.05 or shockLerp > 5) or org.otrub then
 		local strobe = math.ease.InOutSine(math.abs(math.cos(CurTime() * 2))) * PainLerp / 2
 		pain = PainLerp + strobe
 		shock = shockLerp

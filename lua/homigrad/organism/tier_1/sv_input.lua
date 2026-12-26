@@ -264,19 +264,20 @@ local sounds = {
 
 -- fractured: the client organism table can be stale on a corpse, so the stump
 -- visuals read these flags instead
-local function MarkAmputated(target, limb)
+local function MarkAmputated(target, limb, code)
 	if not IsValid(target) then return end
+	target:SetNWInt("HG_Stump_" .. limb, code or 0)
 	target:SetNWBool("HG_Amputated_" .. limb, true)
 	if limb == "lleg" or limb == "rleg" then target:SetNWBool("HG_LegAmputated_" .. limb, true) end
 end
 
 -- fractured: meat, nuggets, blood cloud and the severed limb itself
-local function StumpGore(ent, limb, pos)
-	SpawnMeatGore(ent, pos, math.random(6, 8))
+local function StumpGore(ent, limb, pos, cut)
+	SpawnMeatGore(ent, pos, cut and math.random(2, 3) or math.random(6, 8))
 
 	local out = pos - ent:WorldSpaceCenter()
 	out = out:LengthSqr() > 0.01 and out:GetNormalized() or Vector(0, 0, 1)
-	if hg.SpawnNuggets then hg.SpawnNuggets(ent, pos, math.random(8, 12), out, 0.8) end
+	if hg.SpawnNuggets then hg.SpawnNuggets(ent, pos, cut and math.random(4, 6) or math.random(8, 12), out, 0.8) end
 
 	for i = 1, 3 do
 		local fx = EffectData()
@@ -290,12 +291,18 @@ local function StumpGore(ent, limb, pos)
 	if hg.SpawnBloodCloud then
 		hg.SpawnBloodCloud(pos + VectorRand(-4, 4), Vector(out.x, out.y, math.max(out.z, 0) + 0.5):GetNormalized())
 	end
-	if hg.SpawnLimbGib then hg.SpawnLimbGib(ent, limb, pos) end
+	if hg.SpawnLimbGib then hg.SpawnLimbGib(ent, limb, pos, cut) end
 end
 
 local ents_Create = ents.Create
-function hg.organism.AmputateLimb(org, limb)
+-- limb: an arm or a leg, or only its end (lhand, rhand, lfoot, rfoot: sh_limb_cut.lua).
+-- how: "cut" (clean) or "blast" (blown apart), otherwise torn off
+function hg.organism.AmputateLimb(org, limb, how)
+	local cut = hg.LimbOfEnd[limb] ~= nil
+	limb = hg.LimbOfEnd[limb] or limb
 	if org[limb.."amputated"] == nil then return end
+	-- gone is gone, but an arm without its hand can still lose the rest
+	if org[limb.."amputated"] and (cut or not org[limb.."cut"]) then return end
 
 	local owner = org.owner
 	local ply = owner
@@ -304,7 +311,7 @@ function hg.organism.AmputateLimb(org, limb)
 	end
 	if org.torsoamputated or (IsValid(ply) and (ply.__hgTorsoPending or ply.__hgTorsoBlastQueued or ply:GetNWBool("hgTorsoSevered", false))) then return end
 
-	local bone = limbs[limb]
+	local bone = cut and hg.LimbEndBone[limb] or limbs[limb]
 	if !bone then return end
 	if !IsValid(org.owner) then return end
 
@@ -314,43 +321,55 @@ function hg.organism.AmputateLimb(org, limb)
 	local len = org.owner:BoneLength(boneIndex)
 	local vec = Vector(len, 0, 0)
 	local ang = Angle()
-	local boneup = boneIndex > 0 and org.owner:GetBoneName(boneIndex - 1) or bone
+	local parent = org.owner:GetBoneParent(boneIndex)
+	local boneup = parent and parent >= 0 and org.owner:GetBoneName(parent) or bone
 	
 	local wnds = {}
 
 	for i, tbl in pairs(org.arterialwounds) do
 		local side = string.sub(limb, 1, 1)
-		if tbl[7] != limb.."artery" and tbl[7] != side..(string.sub(limb, 2) == "arm" and "wristartery" or "fibularartery") then
+		if tbl[7] != limb.."artery" and tbl[7] != hg.LimbEndBone[limb].."artery" and tbl[7] != side..(string.sub(limb, 2) == "arm" and "wristartery" or "fibularartery") then
 			table.insert(wnds, tbl)
 		end
 	end
-	table.insert(wnds, {10, vec, ang, boneup, CurTime(), Vector(-100, 0, 0), bone.."artery"})
+	table.insert(wnds, {cut and 6 or 10, vec, ang, boneup, CurTime(), Vector(cut and -70 or -100, 0, 0), bone.."artery"})
 	
 	org.arterialwounds = wnds
 	org.owner:SetNetVar("arterialwounds", wnds)
 
 	org[limb.."amputated"] = true
+	org[limb.."cut"] = cut
 
-	MarkAmputated(org.owner, limb)
-	MarkAmputated(hg.GetCurrentCharacter(org.owner), limb)
-	MarkAmputated(org.owner:GetNWEntity("RagdollDeath"), limb)
+	local kind = how == "cut" and (math.random(4) == 1 and 2 or 1) or how == "blast" and (math.random(3) == 1 and 2 or 3) or math.random(2, 3)
+	local code = kind + 10 * math.random(0, 11) + (cut and 200 or 0)
+	MarkAmputated(org.owner, limb, code)
+	MarkAmputated(hg.GetCurrentCharacter(org.owner), limb, code)
+	MarkAmputated(org.owner:GetNWEntity("RagdollDeath"), limb, code)
 	if hg.PlayArteryCutSound then hg.PlayArteryCutSound(org.owner, org.owner:GetBonePosition(boneIndex) or org.owner:GetPos()) end
 
-	for i = 1, 5 do
-		hg.organism.AddWoundManual(org.owner, 50, vec + VectorRand(-2, 2), ang, boneup, CurTime() + math.Rand(0, 2))
+	for i = 1, cut and 3 or 5 do
+		hg.organism.AddWoundManual(org.owner, cut and 32 or 50, vec + VectorRand(-2, 2) * (cut and 0.5 or 1), ang, boneup, CurTime() + math.Rand(0, 2))
 	end
 
-	local dmgInfo = DamageInfo()
-	hg.organism.input_list[limb.."up"](org, 0, 5, dmgInfo)
+	if cut then
+		-- the bone above it is still whole
+		org.painadd = (org.painadd or 0) + 42
+		org.shock = math.min((org.shock or 0) + 12, 70)
+		org.fearadd = (org.fearadd or 0) + 0.5
+		if org.owner.AddNaturalAdrenaline then org.owner:AddNaturalAdrenaline(1) end
+	else
+		local dmgInfo = DamageInfo()
+		hg.organism.input_list[limb.."up"](org, 0, 5, dmgInfo)
+	end
 
 	org.owner:EmitSound(sounds[math.random(#sounds)], 70, math.random(95, 105), 2)
 	
 	local ent = hg.GetCurrentCharacter(org.owner)
 	local goreBone = IsValid(ent) and ent:LookupBone(bone)
 	local gorePos = goreBone and ent:GetBonePosition(goreBone)
-	if gorePos then StumpGore(ent, limb, gorePos) end
+	if gorePos then StumpGore(ent, limb, gorePos, cut) end
 
-	hook.Run("OnAmputateLimb", org, ent, limb)
+	hook.Run("OnAmputateLimb", org, ent, limb, cut)
 
 	if org.owner:IsNPC() then
 		org.shock = 100
@@ -359,6 +378,7 @@ function hg.organism.AmputateLimb(org, limb)
 	net.Start("organism_send")
 	local tbl = {}
 	tbl[limb.."amputated"] = true
+	tbl[limb.."cut"] = cut
 	tbl.owner = org.owner
 	net.WriteTable(tbl)
 	net.WriteBool(true)
@@ -575,6 +595,7 @@ function hg.ExplodeHead(ent, damage, slash, force)
 
 		local headBone = rag:LookupBone("ValveBiped.Bip01_Head1")
 		if not headBone then return end
+		rag.hgHeadCut = slash == true or nil -- (which stump is left, gib/init_sv.lua)
 		Gib_Input(rag, headBone, force)
 		if hg.SpawnExtraHeadGibs then hg.SpawnExtraHeadGibs(rag, headBone, force) end
 		rag.headexploded = true
@@ -698,6 +719,7 @@ local function HeadHitEffects(ent, ply, org, dmgInfo, dmgtype, pos, dir, skullBe
 		local brainHit = (org.brain or 0) > brainBefore
 		if hg.organism.NoteHeadShot and (brainHit or (org.skull or 0) > skullBefore or skullBefore >= 1) then
 			hg.organism.NoteHeadShot(org, ent, pos, dir, brainHit)
+			if hg.organism.CountHeadShot then hg.organism.CountHeadShot(org, brainHit) end
 		end
 	elseif bit.band(dmgtype, DMG_CLUB + DMG_SLASH) > 0 then
 		sound.Play("bones/bone" .. math.random(8) .. ".mp3", pos, 75, math.random(95, 105), 1)
@@ -827,6 +849,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 					( IsValid(inf) and inf.Penetration ) or dmg / 2
 
 	pen = pen * (dmgInfo:IsDamageType(DMG_CLUB+DMG_GENERIC) and 1 or 1)
+	-- fractured: one that came through something flies crooked. It goes less deep and tears more
+	local tumble = bullet and bullet.tumble or 0
+	if tumble > 0 then pen = pen * (1 - 0.35 * tumble) end
 	--pen = pen * ( IsValid(inf) and inf.PenetrationMultiplier or 1 )
 	
 	local size = 	( bullet ~= nil and bullet.Diameter ) or 
@@ -915,7 +940,14 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	if not boxs then return !ent:IsNPC() end
 	local dmgPos = dmgInfo:GetDamagePosition()
 	local tr = util.QuickTrace(dmgPos, dir:GetNormalized() * 100)
-	if tr.Hit and tr.Entity == ent then
+	-- fractured: stopped by the neck, which has no hitbox (hg.NeckTrace, sh_luabullets.lua). It
+	-- goes on from there; it used to be turned towards the middle of the body
+	local neckShot = dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) and ent.hgNeckShot
+	neckShot = neckShot and time - neckShot[1] < 0.05 and dmgPos:DistToSqr(neckShot[2]) < 36
+	if neckShot then
+		local head = ent:LookupBone("ValveBiped.Bip01_Head1")
+		tr = { Entity = ent, PhysicsBone = math.max(head and ent:TranslateBoneToPhysBone(head) or 0, 0), HitPos = dmgPos, Hit = true, Normal = dir:GetNormalized() }
+	elseif tr.Hit and tr.Entity == ent then
 		dmgPos = tr.HitPos
 	else
 		tr = util.QuickTrace(dmgPos, -(dmgPos - (ent:GetPos() + ent:OBBCenter())))
@@ -943,6 +975,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		
 		hg.organism.BlastTrace(dmgInfo:GetDamagePosition(), (ent:GetPos() - dmgInfo:GetDamagePosition()):Length() / 200, dmg * 2, boxs, organs, Trace_Blast, ent.organism, organs, dmg / 300, dmgInfo)
 		hg.organism.AddWoundManual(ent,dmg,vector_origin,angle_zero,math.random(0,ent:GetBoneCount()),CurTime())
+	end
+
+	-- fractured: how hard it hits them, by calibre and by what it left in there (sv_penetration.lua)
+	local blow = 1
+	if bullet and hg.Penetration and dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT) then
+		blow = hg.Penetration.Blow(bullet, #outputHole > 0 and distance and distance / math.max(math.min(pen, 50), 0.1) or nil)
+		org.hgBlow, org.hgBlowAt = blow, time
 	end
 
 	if attacker:IsPlayer() then
@@ -988,6 +1027,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		
 		timer.Simple(0, function()
 			if !IsValid(ent) then return end
+			-- (thrown away or put in a bag since the shot: the bullet still goes on, from whoever fired it)
+			if !IsValid(inf) then inf = IsValid(att) and att or ent end
 
 			/*if IsValid(ent) then
 				timer.Create("Blood_burst"..ent:EntIndex(),0.02,1,function()
@@ -1003,8 +1044,11 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				end)
 			end*/
 			
-			if bullet and true then
-				local mul = distance / pen
+			-- (never without an end: one that lost nothing on the way was shot into them again and
+			-- again within one frame, and the server hung)
+			if bullet and (bullet.penetrated or 0) < 6 then
+				-- (the trace never looks further than 50: a very heavy bullet lost nearly all it had)
+				local mul = math.Clamp(distance / math.max(math.min(pen, 50), 0.1), 0, 0.95)
 				bullet.Src = outputHole[#outputHole]
 				bullet.Dir = dir:GetNormalized()//outputDir:GetNormalized()
 				bullet.Force = bullet.Force * mul
@@ -1014,12 +1058,23 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 				bullet.Tracer = 0
 				bullet.TracerName = "nil"
 				bullet.IgnoreEntity = ent
-				bullet.Filter = {ent, ply and ply:InVehicle() and ply:GetVehicle() or nil}
+				-- (whoever goes down from it is a new body in the same place: that one is behind it too)
+				local filter = {ent}
+				if IsValid(ply) then
+					filter[#filter + 1] = ply
+					local rag = ply:GetNWEntity("FakeRagdoll")
+					if not IsValid(rag) then rag = ply.FakeRagdoll end
+					if IsValid(rag) then filter[#filter + 1] = rag end
+					if ply:InVehicle() then filter[#filter + 1] = ply:GetVehicle() end
+				end
+				bullet.Filter = filter
 				bullet.penetrated = bullet.penetrated or 0
 				bullet.limit_ricochet = bullet.limit_ricochet or 0
 				bullet.penetrated = bullet.penetrated + 1
 				bullet.limit_ricochet = bullet.limit_ricochet + 1
-				bullet.Penetration = distance
+				bullet.Penetration = math.max(pen * mul, distance)
+				bullet.speed = (bullet.speed or 1) * math.sqrt(mul)
+				bullet.tumble = math.min((bullet.tumble or 0) + 0.25, 1)
 				inf:FireLuaBullets(bullet, true)
 
 				local tr = util.QuickTrace(outputHole[#outputHole], -outputDir:GetNormalized() * 10, ent)
@@ -1092,6 +1147,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		if headPhys and headPhys >= 0 then bone = headPhys end
 	end
 	if hitgroup == HITGROUP_HEAD then
+		-- (through the neck: not one more shot into the head, sv_organs.lua CountHeadShot)
+		if neckShot then org.hgBrainShotAt = CurTime() end
 		HeadHitEffects(ent, ply, org, dmgInfo, dmgtype, dmgPos, dirCool, skullBefore, brainBefore)
 	end
 	--print(dmg_before, 1)
@@ -1126,6 +1183,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	--print(dmg_before, 2)
 	local dmgBlood, dmgHurt, instaPain, immobilization = hg.organism.DamageTypeAffliction(dmg_before / 12, dmgInfo, ent, org)
+	if blow ~= 1 or tumble > 0 then
+		len = len * blow
+		immobilization = immobilization * blow
+		instaPain = instaPain * (1 + (blow - 1) * 0.6)
+		-- a hole on both sides bleeds from both, and a tumbling bullet leaves a ragged one
+		dmgBlood = dmgBlood * (1 + (blow - 1) * 0.35) * (1 + 0.45 * tumble) * (#outputHole > 0 and 1.12 or 1)
+	end
 	
 	local hitbody = #inputHole > 0 or not dmgInfo:IsDamageType(DMG_BULLET+DMG_BUCKSHOT)
 	
@@ -1310,6 +1374,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		hg.AttachStomachGore(ent, dirCool * len)
 	end
 
+	-- fractured: right next to a big blast the belly gives way (gib/sv_rip.lua)
+	if blast and lend < 90 and rawDamage > 60 and hg.RipBody and not org.torsoamputated and math.random(100) <= 30 then
+		local body = ent
+		local push = dirCool * len
+		timer.Simple(0, function() if IsValid(body) then hg.RipBody(body, push) end end)
+	end
+
 	-- fractured: heads and limbs only come off when more than 100 damage lands
 	-- within a split second (a point blank shotgun, a heavy rifle, an explosion).
 	-- Damage does not pile up over a fight any more: a pistol cannot shoot a head
@@ -1340,16 +1411,31 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			stack[1], stack[2] = nil, nil
 			hg.ExplodeHead(ent, rawDamage, dmgInfo:IsDamageType(DMG_SLASH), dirCool * len)
 		end
-	elseif gibbed and hitgrouptolimb[hitgroup] then
-		stack[1], stack[2] = nil, nil
-		if blast then
+	elseif hitgrouptolimb[hitgroup] then
+		local slash = dmgInfo:IsDamageType(DMG_SLASH)
+		-- a hand or a foot was hit: it takes a good half of what an arm takes, or one blow with
+		-- something big and sharp
+		local tip = not blast and hitBoxBone and hg.EndBoneLimb[ent:GetBoneName(hitBoxBone) or ""]
+		local tipOff = tip and not org[tip.."amputated"] and (stack[1] > gib_damage * 0.55
+			or slash and rawDamage >= 15 and IsValid(inf) and (inf.Base == "weapon_melee" or inf.ismelee2)
+			and (inf.TwoHanded or (inf.weight or 0) >= 1.4) and math.random(4) == 1)
+		if gibbed and blast then
+			stack[1], stack[2] = nil, nil
 			for _, limb in ipairs(blastLimbs) do
-				if !org[limb.."amputated"] and math.random(5) < 200 / lend then
-					hg.organism.AmputateLimb(org, limb)
+				if (!org[limb.."amputated"] or org[limb.."cut"]) and math.random(5) < 200 / lend then
+					-- further off it takes the hand or the foot
+					hg.organism.AmputateLimb(org, math.random(100) < math.Clamp(lend * 0.7, 15, 80) and hg.EndOfLimb[limb] or limb, "blast")
 				end
 			end
-		elseif !org[hitgrouptolimb[hitgroup].."amputated"] then
-			hg.organism.AmputateLimb(org, hitgrouptolimb[hitgroup])
+		elseif tipOff then
+			stack[1], stack[2] = nil, nil
+			hg.organism.AmputateLimb(org, hg.EndOfLimb[tip], slash and "cut" or nil)
+		elseif gibbed then
+			stack[1], stack[2] = nil, nil
+			local limb = hitgrouptolimb[hitgroup]
+			if !org[limb.."amputated"] or org[limb.."cut"] and not tip then
+				hg.organism.AmputateLimb(org, limb, slash and "cut" or nil)
+			end
 		end
 	end
 	--[[if !org.llegamputated and dmgInfo:IsDamageType(DMG_BLAST) then
@@ -1981,6 +2067,8 @@ local function Landing(ragdoll, data)
 	if speed > 620 and (ragdoll.hgLandNext or 0) < now then
 		ragdoll.hgLandNext = now + 1
 		local k = (speed - LAND_FROM) / (LAND_DEAD - LAND_FROM)
+		-- head over heels off a ledge: nothing about that landing was ready for it
+		if ragdoll.hgFalling or (ragdoll.hgFellAt or -10) > now - 0.5 then k = k * 1.9 end
 		org.painadd = org.painadd + 40 * k * mul
 		org.shock = org.shock + 22 * k * mul
 		if k > 0.45 then org.internalBleed = org.internalBleed + (k - 0.45) * 7 * mul end

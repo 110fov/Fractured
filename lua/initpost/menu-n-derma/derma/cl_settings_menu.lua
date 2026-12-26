@@ -120,6 +120,7 @@ function UI.CollectOptions(categoryName)
 			choices  = data.choices,
 			group    = data.group,
 			set      = data.set,
+			mute     = data.mute,
 		}
 	end
 
@@ -583,6 +584,38 @@ UI.RegisterControl("int", BuildSlider)
 UI.RegisterControl("float", function(row, opt)
 	if (opt.decimals or 0) == 0 then opt.decimals = 2 end
 	return BuildSlider(row, opt)
+end)
+
+-- a slider with a mute next to it: opt.mute = the convar that silences it
+UI.RegisterControl("volume", function(row, opt)
+	if (opt.decimals or 0) == 0 then opt.decimals = 2 end
+	local p = vgui.Create("DPanel", row)
+	p:SetPaintBackground(false)
+	p:SetSize(SY(520), SY(44))
+	local slider = BuildSlider(p, opt)
+	slider:SetPos(0, 0)
+
+	local m = vgui.Create("DButton", p)
+	m:SetText("")
+	m:SetSize(SY(104), SY(44))
+	m:SetPos(SY(416), 0)
+	local cv = GetConVar(opt.mute)
+	m.k = cv:GetBool() and 1 or 0
+	function m:Paint(w, h)
+		local on = cv:GetBool()
+		self.k = K.To(self.k, on and 1 or 0, 13)
+		self.h = K.To(self.h or 0, self:IsHovered() and 1 or 0, 14)
+		K.Stroke(0, SY(5), w, h - SY(10), K.Out(self.k), 196, 60, 48, 255)
+		local v = on and 245 or Lerp(self.h, 116, 210)
+		draw.SimpleText(Tr(on and "Muted" or "Mute"), "FracK_Num", w * 0.5, h / 2, Color(v, v, v), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		slider:SetAlpha(255 - 170 * self.k)
+		return true
+	end
+	function m:DoClick()
+		RunConsoleCommand(opt.mute, cv:GetBool() and "0" or "1")
+		surface.PlaySound("buttons/lightswitch2.wav")
+	end
+	return p
 end)
 
 -- pick one of a few named values: opt.choices = { {value, "Label"}, ... }
@@ -1406,6 +1439,23 @@ Music.Tracks = {
 	roundend    = "sound/fractured/music/round_end.mp3",
 }
 
+-- Where each song turns back, found by comparing every part of it with every other: at
+-- "from" it plays the same bar as at "to", so the jump lands on the same beat and chord and
+-- the intro and the fade-out at the end are only heard once / never. over: seconds the two
+-- copies are heard together. same: it is the same recording there (added up plainly instead
+-- of by loudness, or it would swell). No entry: the whole song, end over start.
+Music.Loops = {
+	main        = { to = 8.127, from = 114.736, over = 4 },
+	settings    = { to = 30.465, from = 106.752, over = 1.2 },
+	loadout     = { to = 34.273, from = 77.846, over = 4 },
+	skills      = { to = 31.951, from = 101.284, over = 0.8, same = true },
+	discoveries = { to = 29.257, from = 139.602, over = 0.8, same = true },
+	credits     = { to = 4.133, from = 89.514, over = 1.2 },
+	appearance  = { to = 42.957, from = 89.222, over = 1.2 },
+	discord     = { to = 49.319, from = 95.771, over = 0.5, same = true },
+	roundend    = { to = 24.056, from = 65.738, over = 0.8, same = true },
+}
+
 local function MusicTarget()
 	local mv = GetConVar("snd_musicvolume")
 	return Music.Volume * (mv and mv:GetFloat() or 1)
@@ -1453,14 +1503,33 @@ local function PrepareLoop(name, c)
 	end)
 end
 
-local function RollLoop(c)
+local function RollLoop(c, over, same)
 	local old = c.chan
-	c.next:SetTime(0)
-	c.next:SetVolume(0)
-	c.next:Play()
-	Music.loopFading[#Music.loopFading + 1] = { chan = old, p = 0, base = old:GetVolume() }
-	c.chan, c.next = c.next, nil
-	c.loopIn = 0
+	Music.loopFading[#Music.loopFading + 1] = { chan = old, p = 0, over = over, same = same }
+	c.chan, c.next, c.synced = c.next, nil, nil
+	c.loopIn, c.over, c.same = 0, over, same
+end
+
+-- The next copy already runs, unheard, a moment before it is needed: a stream starts a
+-- little late, and here that would be a stumble in the beat. It is run a touch faster until
+-- the two are in step.
+local function SyncLoop(c, ch, L, t)
+	local begin = L.from - L.over / 2
+	local n = c.next
+	if not c.synced then
+		if t < begin - 2.5 then return end
+		n:SetVolume(0)
+		n:SetTime(t - L.from + L.to)
+		n:Play()
+		c.synced = true
+	else
+		c.late = (t - L.from + L.to) - n:GetTime()
+		SetRate(n, 1 + math.Clamp(c.late * 3, -0.25, 0.25))
+	end
+	if t >= begin then
+		SetRate(n, 1)
+		RollLoop(c, L.over, L.same)
+	end
 end
 
 -- Switches to a track; it always starts from the beginning (unless it's already
@@ -1597,9 +1666,19 @@ hook.Add("Think", "FracSettings_Music", function()
 				local left = len > 0 and (len - ch:GetTime()) or math.huge
 				-- only tracks long enough to overlap get the crossfade
 				local canX = len > Music.LoopXFade * 3
+				local L = Music.Loops[name]
+				local t = ch:GetTime()
+				if L and (len < L.from + 1 or t > L.from + 1) then L = nil end -- another file, or missed it
+				if L and t >= L.from - Music.LoopLead then PrepareLoop(name, c) end
 				if canX and left <= Music.LoopLead then PrepareLoop(name, c) end
-				if canX and left <= Music.LoopXFade and IsValid(c.next) and st == GMOD_CHANNEL_PLAYING then
-					RollLoop(c)
+				if L and IsValid(c.next) and st == GMOD_CHANNEL_PLAYING then
+					SyncLoop(c, ch, L, t)
+					ch = c.chan
+				elseif not L and canX and left <= Music.LoopXFade and IsValid(c.next) and st == GMOD_CHANNEL_PLAYING then
+					c.next:SetTime(0)
+					c.next:SetVolume(0)
+					c.next:Play()
+					RollLoop(c, Music.LoopXFade)
 					ch = c.chan
 				elseif st == GMOD_CHANNEL_STOPPED or left <= 0.05 then
 					-- fallback (next copy not ready / short track): plain restart
@@ -1612,15 +1691,19 @@ hook.Add("Think", "FracSettings_Music", function()
 			c.vol = math.Approach(math.min(c.vol or 0, 1), on and 1 or 0, dt * speed)
 			-- a copy that just rolled over fades in over the loop crossfade
 			if c.loopIn and c.loopIn < 1 then
-				c.loopIn = math.min(c.loopIn + dt / Music.LoopXFade, 1)
+				c.loopIn = math.min(c.loopIn + dt / (c.over or Music.LoopXFade), 1)
 			end
-			ch:SetVolume(MusicTarget() * FadeCurve(c.vol) * FadeCurve(c.loopIn or 1))
+			ch:SetVolume(MusicTarget() * FadeCurve(c.vol) * (c.same and (c.loopIn or 1) or FadeCurve(c.loopIn or 1)))
 			if on then
 				-- spin up from slightly slow (round-end music just plays)
 				c.spin = math.Approach(c.spin or (name == "roundend" and 1 or 0), 1, dt * Music.SpinUp)
 				SetRate(ch, 1 - (1 - Music.SpinFrom) * (1 - c.spin) ^ 2)
 			else
 				-- tape stop: speed sags as it fades
+				if c.synced then
+					c.synced = nil
+					if IsValid(c.next) then c.next:Pause() end
+				end
 				c.spin = 0
 				SetRate(ch, Music.StopTo + (1 - Music.StopTo) * c.vol ^ 0.6)
 			end
@@ -1649,8 +1732,9 @@ hook.Add("Think", "FracSettings_Music", function()
 	for i = #Music.loopFading, 1, -1 do
 		local f = Music.loopFading[i]
 		if IsValid(f.chan) then
-			f.p = math.min(f.p + dt / Music.LoopXFade, 1)
-			f.chan:SetVolume(f.base * math.cos(f.p * math.pi / 2)) -- ours: never ducked
+			f.p = math.min(f.p + dt / (f.over or Music.LoopXFade), 1)
+			f.base = f.base or f.chan:GetVolume()
+			f.chan:SetVolume(f.base * (f.same and 1 - f.p or math.cos(f.p * math.pi / 2))) -- ours: never ducked
 			if f.p >= 1 then f.chan:Stop() table.remove(Music.loopFading, i) end
 		else
 			table.remove(Music.loopFading, i)

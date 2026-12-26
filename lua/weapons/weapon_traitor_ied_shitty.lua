@@ -1,16 +1,21 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_traitor_ied"
 SWEP.PrintName = "Shitty IED"
-SWEP.Instructions = "A poorly made C4 explosive stuffed in a cardboard box. The detonator is a cracked old nokia phone and most of the charge is just filler. It's less than half as strong as a proper IED, but it's cheap. LMB to place in an object, RMB to simply place the bomb. LMB to activate it after it's put."
+SWEP.Instructions = "A poorly made C4 explosive stuffed in a cardboard box. The detonator is a cracked old nokia phone and most of the charge is just filler. It's less than half as strong as a proper IED, but it's cheap. You wrap it up in wire before it goes anywhere, and it only stands on the floor, it won't hold on a wall. LMB to place in an object, RMB to put it on the floor. LMB to activate it after it's put."
 SWEP.Category = "Weapons - Explosive"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
-SWEP.CanWallAttach = false
+SWEP.CanWallAttach = false -- only for the floor
+SWEP.IEDKind = "shit"
 
 SWEP.BlastDis = 12 * 0.43
 SWEP.BlastDamage = 350 * 0.43
 
 if CLIENT then
+	SWEP.WepSelectIcon = Material("vgui/fractured/ied_shit.png")
+	SWEP.IconOverride = "vgui/fractured/ied_shit.png"
+	SWEP.BounceWeaponIcon = false
+
 	local countdowns = {}
 	local hudLerp = 0
 	local hudCrosshairColor = Color(255, 255, 255, 255)
@@ -216,6 +221,7 @@ if SERVER then
 		if not (self.Planted or self.HaveTheBomb or self.PlantedOnSelf) then
 			local Owner = self:GetOwner()
 			local Tr = self:GetEyeTrace()
+			if self.iedGo then Tr.Entity = self.iedGo.object end
 
 			if Tr and IsValid(Tr.Entity) and IsValid(Tr.Entity:GetPhysicsObject()) and Tr.Entity:GetPhysicsObject():GetMass() < 500 then
 				local min, max = Tr.Entity:GetModelBounds()
@@ -223,6 +229,7 @@ if SERVER then
 				local size = minmaxs[1] + minmaxs[2] + minmaxs[3]
 				if size <= 15 then return end
 
+				if not self.iedGo and hg.IED.Begin(self, Tr.Entity) then return end
 				local bomb = Tr.Entity
 
 				self.Planted = true
@@ -230,10 +237,6 @@ if SERVER then
 				bomb.bombowner = self
 
 				self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-
-				net.Start("ied_have_the_bomb")
-				net.WriteEntity(self)
-				net.Broadcast()
 
 				Owner:EmitSound("snd_jack_hmcd_bombrig.wav", 50, 100, 1, CHAN_AUTO)
 				self:SetNextPrimaryFire(CurTime() + 2)
@@ -248,6 +251,8 @@ if SERVER then
 
 		if (self.nextattackhuy or 0) <= CurTime() and (self.Planted or self.HaveTheBomb or self.PlantedOnSelf) and not self.KABOOM then
 			if self.DetonationPending then return end
+			hg.IED.Press(self)
+			self:EmitSound("keypad"..math.random(1,3)..".mp3",55)
 			StartDetonation(self)
 		end
 	end

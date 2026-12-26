@@ -107,3 +107,7 @@ SWEP.AttackRads2 = 0
 
 SWEP.SwingAng = -5
 SWEP.SwingAng2 = 0
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1.1, hit = 0.38, dmg = 2, geo = { axis = Vector(-0.048, -0.164, -0.985), line = Vector(3.17, -0.97, 0.01), edge = Vector(0.96, 0.28, -0.09), r = -14, l = -15.5, l2 = -21.5 } })

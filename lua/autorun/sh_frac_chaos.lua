@@ -21,6 +21,7 @@ local EVENTS = {
 	{ id = "slow",   say = "Time is thick",                  secs = 7,  chance = 8 },
 	{ id = "gift",   say = "Somebody has been given a gun",  secs = 6,  chance = 10 },
 	{ id = "pull",   say = "Metal wants somebody",           secs = 7,  chance = 11 },
+	{ id = "pigeons", say = "They are hungry",               secs = 26, chance = 11 },
 }
 local BY = {}
 for i, e in ipairs(EVENTS) do e.n = i BY[e.id] = e end
@@ -319,6 +320,14 @@ if SERVER then
 		end,
 		stop = function(s) if IsValid(s.who) then s.who:StopSound("ambient/energy/force_field_loop1.wav") end end,
 	}
+
+	-- a flock comes for one of them (homigrad/gib/sv_pigeons.lua)
+	RUN.pigeons = { start = function()
+		for _, p in ipairs(Shuffle(Living())) do
+			if hg.Pigeons and hg.Pigeons(p) then return end
+		end
+		return false
+	end }
 
 	local function Stop()
 		local a = active

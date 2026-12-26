@@ -568,7 +568,7 @@ hook.Add("EntityFireBullets", "SCPCB_HGThoughtNearMiss", function(entity, data)
     local oldCallback = data.Callback
     local shooter = IsValid(data.Attacker) and data.Attacker or (entity.GetOwner and entity:GetOwner() or entity)
 
-    data.Callback = function(attacker, tr, dmginfo)
+    data.Callback = function(attacker, tr, dmginfo, ...)
         shooter = IsValid(attacker) and attacker or shooter
         local hitPly = SCPCBThoughtOwner(tr.Entity)
         local blocked = false
@@ -599,7 +599,7 @@ hook.Add("EntityFireBullets", "SCPCB_HGThoughtNearMiss", function(entity, data)
             end
         end
 
-        if oldCallback then return oldCallback(attacker, tr, dmginfo) end
+        if oldCallback then return oldCallback(attacker, tr, dmginfo, ...) end
     end
 
 end)

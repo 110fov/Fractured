@@ -45,6 +45,7 @@ local GLYPHS = {
 	["9"] = {".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."},
 	[":"] = {".....", "..#..", "..#..", ".....", "..#..", "..#..", "....."},
 	["-"] = {".....", ".....", ".....", ".###.", ".....", ".....", "....."},
+	["+"] = {".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."},
 	["/"] = {"....#", "....#", "...#.", "..#..", ".#...", "#....", "#...."},
 }
 GLYPHS["x"] = {".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"}
@@ -110,6 +111,7 @@ if MODE.LoadoutSlots then MODE.ClientReady() end
 
 -- the blocks' colours for small text on something dark
 local INK = {[0] = Color(255, 70, 62), [1] = Color(112, 128, 255), [2] = Color(255, 246, 96)}
+MODE.INK = INK -- (cl_nwar_turf.lua draws with it too)
 
 K.Fonts("nwar", function(mk)
 	mk("NWar_Row", 27, 400)
@@ -369,12 +371,12 @@ local function OpenMenu(page, first)
 
 	frame.Paint = function(self, w, h)
 		local a = K.Out((RealTime() - self.born) / 0.4)
-		self.dark = K.To(self.dark, self.page == "team" and 120 or 205, 7)
-		surface.SetDrawColor(6, 6, 7, self.dark * a)
+		-- a wall, nothing of the map shows through. Darker behind the weapons
+		self.dark = K.To(self.dark, self.page == "team" and 0 or 120, 7)
+		MODE.Wall(w, h, a)
+		surface.SetDrawColor(5, 5, 6, self.dark * a)
 		surface.DrawRect(0, 0, w, h)
-		K.Grad("u", 0, 0, w, h * 0.4, 0, 0, 0, 200 * a)
-		K.Grad("d", 0, h * 0.6, w, h * 0.4, 0, 0, 0, 200 * a)
-		K.Grain(0, 0, w, h, 4 * a)
+		K.Grain(0, 0, w, h, 5 * a)
 
 		local px = math.max(2, math.floor(h / 160)) -- pixel size of the title
 		local small = math.max(2, px - 2)
@@ -588,7 +590,11 @@ local function DrawScore(sw, left, goal)
 
 	local s = math.max(2, U(3))
 	PixelText(string.FormattedTime(left, "%02i:%02i"), sw / 2, y + h + U(10), s, left < 30 and Color(255, 90, 70) or color_white, 1)
-	if goal > 0 then draw.SimpleText("First to " .. goal, "NWar_Info", sw / 2, y + h + U(46), grey, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
+	local over, double = GetGlobalBool("NWar_Over", false), GetGlobalBool("NWar_Double", false)
+	local text = over and "The next block to lead wins" or double and "Kills count double" or goal > 0 and "First to " .. goal or ""
+	K.Text(text, "NWar_Info", sw / 2, y + h + U(46), double and Color(255, 120, 96) or grey, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	local s = MODE.DrawCorners(math.floor(sw / 2), y + h + U(66))
+	return y + h + U(78) + s
 end
 
 -- where the three blocks are
@@ -619,7 +625,7 @@ local function DrawGo(self, sw, sh, goal)
 	local w = PixelWidth(text, s)
 	K.Stroke(sw / 2 - w * 0.62, sh * 0.27 - U(20), w * 1.32, s * 7 + U(40), K.Out(age / 0.45), c.r * 0.3, c.g * 0.3, c.b * 0.3, 235 * a)
 	PixelText(K.Say("nwar_go", text, 0.1), sw / 2, sh * 0.27, s, INK[LocalPlayer():Team()], 1, 255 * a)
-	K.Text(goal > 0 and "First block to " .. goal .. " kills. You come back when you die." or "", "FracK_Large", sw / 2, sh * 0.27 + s * 7 + U(46), Color(232, 229, 221, 255 * a * K.Out((age - 0.3) / 0.4)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	K.Text(goal > 0 and "First block to " .. goal .. " points. A kill is one, and a corner you hold keeps paying." or "", "FracK_Large", sw / 2, sh * 0.27 + s * 7 + U(46), Color(232, 229, 221, 255 * a * K.Out((age - 0.3) / 0.4)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end
 
 -- a key and what it does, centred
@@ -646,6 +652,8 @@ local function DrawDead(ply, sw, sh)
 end
 
 function MODE:HUDPaint()
+	Blocks, Slots = Blocks or self.Blocks, Slots or self.LoadoutSlots
+	if not Blocks then return end
 	local sw, sh = ScrW(), ScrH()
 	local ply = LocalPlayer()
 	OfferMenu(ply)
@@ -656,12 +664,16 @@ function MODE:HUDPaint()
 	local pick = PickLeft()
 	local goal = GetGlobalInt("NWar_Goal", 0)
 	local left = pick > 0 and pick or math.max((zb.ROUND_START or CurTime()) + (zb.ROUND_TIME or 420) - CurTime(), 0)
-	DrawScore(sw, left, goal)
+	local below = DrawScore(sw, left, goal)
+	if pick <= 0 then self.DrawCalls(sw, below) end
 
 	if ply:Team() == TEAM_SPECTATOR then
 		KeyLine("M", "join a team", sw / 2, sh * 0.8, 1)
 	elseif ply:Alive() then
 		DrawPlaces(ply)
+		self.DrawMates(ply)
+		self.DrawTurf(ply, sw, sh)
+		self.DrawHits(sw, sh)
 		DrawGo(self, sw, sh, goal)
 
 		-- killstreak, bottom left

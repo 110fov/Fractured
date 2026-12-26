@@ -202,7 +202,7 @@ local CFG = {
     THOUGHT_MAX     = 6.0,
 
     -- exact zcity melee classes (category lists win over the stat estimate)
-    SMALL_CLASSES = { "weapon_pocketknife", "weapon_hammer", "weapon_hg_bottlebroken" },
+    SMALL_CLASSES = { "weapon_pocketknife", "weapon_hg_scissors", "weapon_hammer", "weapon_hg_bottlebroken" },
     NORMAL_CLASSES = { "weapon_buck200knife", "weapon_sogknife", "weapon_hg_glassshard",
         "weapon_hg_glassshard_taped", "weapon_melee" },
     LARGE_CLASSES = { "weapon_crowbar", "weapon_hg_crowbar", "weapon_hg_crowbar_gordon", "weapon_tomahawk", "weapon_hg_machete",
@@ -412,8 +412,8 @@ if CLIENT then
     -- puffs that drift with the spray, swell a little and thin out into the
     -- air instead of popping out of existence.
     local mistMats = {}
-    for i = 1, 4 do
-        local m = Material("particle/smokesprites_000" .. i)
+    for i = 1, 16 do
+        local m = Material(string.format("particle/smokesprites_%04d", i))
         if m and not m:IsError() then mistMats[#mistMats + 1] = m end
     end
     if #mistMats == 0 then mistMats[1] = Material("effects/blood_core") end
@@ -425,18 +425,20 @@ if CLIENT then
     -- The tracking runs from the particles' own think, once per frame per cloud:
     -- no hook, no list, nothing left over when the last particle is gone.
     local MIST_BREAK_DIST = 96 -- a bigger jump than this is a teleport, not motion
-    NX.MIST_HOLD = 1.4         -- seconds the mist stays with the limb
+    NX.MIST_HOLD = 0.8         -- seconds the mist stays with the limb
+    NX.MIST_ALPHA = 0.62       -- everything about it is thin: you see through it
+    NX.MIST_SIZE = 0.82
     NX.MIST_COAST = 60         -- fastest it may still be gliding when it lets go
 
     -- How a cloud looks depends on what made it (hg.BloodMist picks one):
     -- r = red range, keep = how much of the colour is left at the end, rust =
     -- turns brownish, the rest are multipliers
     NX.MIST_STYLES = {
-        [0] = { r = { 115, 145 }, keep = 0.60, rust = 4, alpha = 0.75, size = 0.80, life = 0.75, speed = 1.1, wind = 1.25, drops = 0.7 }, -- a light cut
-        [1] = { r = { 200, 240 }, keep = 0.82, rust = 0, alpha = 1.25, size = 1.05, life = 1.10, speed = 1.1, wind = 1.00, drops = 1.5 }, -- slit neck: vibrant red
-        [2] = { r = { 90, 118 },  keep = 0.50, rust = 5, alpha = 1.30, size = 1.25, life = 1.20, speed = 0.9, wind = 0.75, drops = 1.6 }, -- a heavy blow
-        [3] = { r = { 150, 185 }, keep = 0.65, rust = 2, alpha = 0.80, size = 1.15, life = 0.75, speed = 2.1, wind = 1.30, drops = 1.9 }, -- a bullet: fast and fine
-        [4] = { r = { 72, 98 },   keep = 0.45, rust = 5, alpha = 1.55, size = 1.45, life = 1.40, speed = 0.8, wind = 0.55, drops = 2.3 }, -- a crushed head
+        [0] = { r = { 126, 152 }, keep = 0.72, rust = 4, alpha = 0.80, size = 0.80, life = 0.75, speed = 1.1, wind = 1.25, drops = 0.7 }, -- a light cut
+        [1] = { r = { 158, 190 }, keep = 0.82, rust = 0, alpha = 1.25, size = 1.05, life = 1.10, speed = 1.1, wind = 1.00, drops = 1.5 }, -- slit neck: vibrant red
+        [2] = { r = { 108, 134 }, keep = 0.66, rust = 5, alpha = 1.05, size = 1.10, life = 1.20, speed = 0.9, wind = 0.75, drops = 1.6 }, -- a heavy blow
+        [3] = { r = { 136, 166 }, keep = 0.70, rust = 2, alpha = 0.85, size = 1.05, life = 0.75, speed = 2.1, wind = 1.30, drops = 1.9 }, -- a bullet: fast and fine
+        [4] = { r = { 94, 120 }, keep = 0.60, rust = 5, alpha = 1.20, size = 1.25, life = 1.40, speed = 0.8, wind = 0.55, drops = 2.3 }, -- a crushed head
     }
 
     -- let go of the limb for good, keeping a little of its motion for a moment
@@ -539,6 +541,11 @@ if CLIENT then
         local sz = d.s0 + (d.s1 - d.s0) * s
         p:SetStartSize(sz)
         p:SetEndSize(sz)
+        -- drawn out along the way it was thrown, until the air has stopped it
+        if d.long then
+            local far = sz * (1 + d.long * (1 - Smooth(life / 0.45)))
+            p:SetStartLength(far) p:SetEndLength(far)
+        end
         -- alpha: blooms in over a few frames, holds, then eases out
         local f = Smooth((life - d.hold) / (1 - d.hold))
         local a = d.a * (1 - f) * math.min(age / 0.06, 1)
@@ -556,11 +563,12 @@ if CLIENT then
         if not p then return end
         -- fresh and dense is brighter, the thin outer haze darker
         local st = cloud.style
-        local r = math.min(math.random(st.r[1], st.r[2]) * (bright or 1), 255)
-        vel, die, alpha, s1 = vel * st.speed, die * st.life, math.min(alpha * st.alpha, 255), s1 * st.size
+        local r = math.min(math.random(st.r[1], st.r[2]) * (bright or 1), 255) * cloud.lit
+        vel, die, alpha, s1 = vel * st.speed, die * st.life, math.min(alpha * st.alpha * NX.MIST_ALPHA, 255), s1 * st.size * NX.MIST_SIZE
+        s0 = s0 * NX.MIST_SIZE
         -- (never starts to fade before the cloud has let go of the limb)
         local d = { a = alpha, s0 = s0, s1 = s1, hold = math.min(math.max(hold, NX.MIST_HOLD / die), 0.9),
-            r = r, g = math.random(0, 6), b = math.random(0, 6),
+            r = r, g = r * math.Rand(0.03, 0.07), b = r * math.Rand(0.03, 0.06), long = cloud.long,
             cloud = cloud, seen = cloud.smooth, last = CurTime(),
             windMul = math.Rand(0.55, 1.35), phase = math.Rand(0, 6.28),
             out = VectorRand():GetNormalized() * math.Rand(1.5, 5) }
@@ -570,10 +578,12 @@ if CLIENT then
         p:SetStartSize(s0) p:SetEndSize(s0)
         p:SetRoll(math.Rand(0, 360))
         p:SetRollDelta(rollDelta)
-        p:SetColor(r, 0, 0)
+        p:SetColor(r, d.g, d.b)
         p:SetGravity(grav)
         p:SetAirResistance(drag)
-        p:SetLighting(true)
+        -- (the engine's own light turns dark red into black: cloud.lit does it)
+        p:SetLighting(false)
+        if d.long then p:SetStartLength(s0 * d.long) p:SetEndLength(s0 * d.long) end
         p:SetCollide(false)
         p:SetThinkFunction(function(pp) MistThink(pp, d) end)
         p:SetNextThink(CurTime())
@@ -605,6 +615,8 @@ if CLIENT then
         local style = NX.MIST_STYLES[kind or 0] or NX.MIST_STYLES[0]
         local cloud = { style = style, wind = wind * math.max(sc, 0.5) * style.wind, side = side, anchor = pos, smooth = pos, last = CurTime(),
             release = CurTime() + NX.MIST_HOLD, vel = Vector(0, 0, 0), phase = math.Rand(0, 6.28) }
+        local lit = render.ComputeLighting(pos, vector_up) + render.GetLightColor(pos)
+        cloud.lit = math.Clamp(math.max(lit.x, lit.y, lit.z) * 0.6 + 0.22, 0.28, 1)
         local body = NX.MistBody(owner)
         local bpos, bang = NX.MistBone(body, boneName)
         if bpos and bpos:DistToSqr(pos) < MIST_BREAK_DIST * MIST_BREAK_DIST then
@@ -633,22 +645,43 @@ if CLIENT then
                 end
             end
         end
+        -- the blow itself: a fan of very fine spray that is there and gone, and a thin
+        -- ring of it off the skin
+        if (kind or 0) >= 2 or size >= 9 then
+            cloud.long = 2.6
+            for _ = 1, math.ceil(n * 1.5) do
+                local far = math.Rand(0.2, 1)
+                MistParticle(em, cloud, pos + dir * (far * 2), (dir * (70 + 150 * far) + VectorRand() * (26 + 30 * (1 - far))) * sc,
+                    math.Rand(0.45, 0.85), math.random(70, 120), math.Rand(0.35, 0.8) * sc, math.Rand(2, 4.4) * sc, 0.05, Vector(0, 0, -60), 260, math.Rand(-1, 1), 1.18)
+            end
+            cloud.long = 1.4
+            local a, b = dir:Angle():Right(), dir:Angle():Up()
+            for i = 1, 9 do
+                local w = i / 9 * 6.28 + math.Rand(-0.3, 0.3)
+                MistParticle(em, cloud, pos, ((a * math.cos(w) + b * math.sin(w)) * math.Rand(34, 60) + dir * 14) * sc,
+                    math.Rand(0.5, 0.9), math.random(45, 75), math.Rand(0.4, 0.8) * sc, math.Rand(3, 5.5) * sc, 0.05, Vector(0, 0, -14), 170, math.Rand(-0.8, 0.8), 1.1)
+            end
+            cloud.long = nil
+        end
         -- burst: dense, small, shot along the spray and braked hard by the air.
         -- The puffs leave at different speeds, so it reads as a cone, not a ball
+        n = math.ceil(n * 1.35)
+        cloud.long = 0.8
         for i = 1, n do
             local far = i / n
             MistParticle(em, cloud, pos + (dir * far * 2 + VectorRand() * 0.6) * sc,
                 (dir * (14 + 46 * far) + VectorRand() * (4 + 8 * far)) * sc,
                 math.Rand(1.7, 2.3), math.random(100, 140) * (1 - 0.3 * far),
-                math.Rand(0.7, 1.6) * sc, math.Rand(4, 8) * sc, 0.4,
+                math.Rand(0.6, 1.5) * sc, math.Rand(3, 7.5) * sc, 0.22,
                 Vector(0, 0, -10), 140, math.Rand(-1.2, 1.2), 1.12)
         end
+        cloud.long = nil
         -- body: follows the spray more slowly and swells
         for _ = 1, math.ceil(n * 0.8) do
             MistParticle(em, cloud, pos + (dir * math.Rand(1, 5) + VectorRand() * 1.6) * sc,
-                (dir * math.Rand(8, 22) + VectorRand() * 5 + Vector(0, 0, math.Rand(0, 3))) * sc,
+                (dir * math.Rand(6, 34) + VectorRand() * 9 + Vector(0, 0, math.Rand(0, 3))) * sc,
                 math.Rand(2.2, 3.6), math.random(45, 72),
-                math.Rand(2, 3.5) * sc, math.Rand(9, 18) * sc, 0.25,
+                math.Rand(1.6, 3) * sc, math.Rand(7, 15) * sc, 0.12,
                 Vector(0, 0, -3), 70, math.Rand(-0.5, 0.5))
         end
         -- haze: very faint, large, rises a little and lingers before it's gone
@@ -674,6 +707,8 @@ if CLIENT then
         local water = net.ReadBool()
         local kind = net.ReadUInt(3)
         if water then SpawnWaterCloud(pos, size) return end
+        -- blood detail at maximum: no cloud from a slit neck, the blood runs instead
+        if kind == 1 and hg.MaxBlood and hg.MaxBlood() then return end
         local bone = neck and CFG.NECK_BONE or "ValveBiped.Bip01_Head1"
         if not neck then
             -- a hit on the body: the cloud stays with the chest, not the head
@@ -1022,7 +1057,6 @@ if CLIENT then
         hook.Remove("Post Post Pre Post Processing", "organism-effects")
     end)
 
-    local adrenalineSharpen = 0
     local hgPotato = (hg and hg.ConVars and hg.ConVars.potatopc) or nil
     hook.Add("Post Post Pre Post Processing", "ZC_NeckOrganismPP", function()
         local ply = IsValid(lply) and lply or LocalPlayer()
@@ -1039,9 +1073,7 @@ if CLIENT then
         local analgesia = org.analgesia or 0
         local disorientation = (org.disorientation or 0) + (amtflashed or 0) * 5
 
-        adrenalineSharpen = Lerp(math.min(FrameTime() * 15, 1), adrenalineSharpen,
-            math.min(math.min(adrenaline, 2), 1.5))
-        DrawSharpen(adrenalineSharpen * 2, adrenalineSharpen * 1)
+        -- (adrenaline: homigrad/cl_adrenaline.lua)
 
         local newpain = pain - 10
         if newpain > 0 then
@@ -1052,9 +1084,10 @@ if CLIENT then
         local k2 = (30 - o2) / 30 + (1 - (consciousnessLerp or 1)) * 1
         local k3 = ((5000 / math.max(blood, 1000)) - 1) * 1.5
         local potato = hgPotato and hgPotato:GetBool() or false
-        if (adrenalineSharpen > 0) or (k2 > 0) or (k3 > 0) or brain > 0 then
-            if not potato then
-                DrawToyTown(2, (k3 * 3 + k2 * 1 + brain * 10) * ScrH() / 2)
+        if (adrenaline > 0) or (k2 > 0) or (k3 > 0) or brain > 0 then
+            local tall = (k3 * 3 + k2 * 1 + brain * 10) * ScrH() / 2
+            if not potato and tall >= 1 then
+                DrawToyTown(2, tall)
             end
         end
 
@@ -1573,7 +1606,8 @@ if CLIENT then
             end
             -- blood run down from it (these lower marks land on the collar /
             -- shirt, which reads as the blood soaking down from the cut)
-            if hits > 0 then
+            -- (not with blood detail at maximum: there it runs down by itself)
+            if hits > 0 and not (hg.MaxBlood and hg.MaxBlood()) then
                 ND.Stamp(body, pos - axis * 4.5 + side * math.Rand(-1, 1), face, math.Rand(0.5, 0.65))
                 ND.Stamp(body, pos - axis * 8 + side * math.Rand(-1.5, 1.5), face, math.Rand(0.45, 0.6))
             end
@@ -4620,6 +4654,9 @@ local function RecordHit(victim, dmg, headGroup)
         end
         -- the bullet went through the artery itself (sv_organs.lua)
         if bullet and CurTime() - (victim.hgCarotidShotAt or -1) < 0.05 then neck = true end
+        -- the bullet was stopped by the neck (hg.NeckTrace, homigrad/sh_luabullets.lua)
+        local shot = bullet and IsValid(body) and body.hgNeckShot
+        if shot and CurTime() - shot[1] < 0.05 and pos:DistToSqr(shot[2]) < 36 then neck = true end
     end
     -- the same hit arrives through two hooks: keep a neck verdict from the first
     if not neck and old and old.neck and CurTime() - (old.time or 0) < 0.05 then
@@ -4783,6 +4820,7 @@ end)
 -- (This hook runs for every listener/talker pair whether anyone speaks or not,
 -- so it must not be used to detect talking.)
 hook.Add("PlayerCanHearPlayersVoice", "ZC_NeckVoice", function(listener, talker)
+    if hg.RoundOver and hg.RoundOver() then return end
     local st = IsValid(talker) and talker.ZC_Neck
     if st and CFG.DISABLE_VOICE then
         return false, false

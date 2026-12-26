@@ -9,6 +9,9 @@ local chat_dist_whisper = 100
 	end)
 --//
 
+-- The round is over: whatever happened to them in it, everybody can talk to everybody
+function hg.RoundOver() return zb ~= nil and zb.ROUND_STATE == 3 end
+
 local function ChatLogic(output, input, isChat, teamonly, text)
 	if not IsValid(output) then return true, true end
 	if not IsValid(input) then return false end
@@ -49,6 +52,7 @@ end
 
 hook.Add("PlayerCanSeePlayersChat", "RealiticChar", function(text, teamOnly, listener, speaker)
 	if not IsValid(speaker) then return end
+	if hg.RoundOver() then return true end
     local result = ChatLogic(speaker,listener,true,false,text)
 
     if not IsValid(speaker) then speaker = Entity(0) end
@@ -76,6 +80,26 @@ local JAW_SUB = {
 }
 local JAW_DIGRAPH = { ch = "sh", sh = "hsh", th = "hh", ck = "hh", ph = "fh" }
 local JAW_GROAN = { "nngh", "hhn", "mmh", "ngh", "hhgh" }
+
+-- Whatever is done to somebody's words: links and :emoji: in them are not words. change(text)
+-- gets the pieces in between
+function hg.AroundEmoji(txt, change)
+	local out, at = {}, 1
+	while at <= #txt do
+		local a, b = string.find(txt, "https?://%S+", at)
+		local c, d = string.find(txt, ":[%a][%w_]*:", at)
+		if c and (not a or c < a) then a, b = c, d end
+		local piece = string.sub(txt, at, (a or #txt + 1) - 1)
+		out[#out + 1] = string.find(piece, "%S") and change(piece) or piece
+		if not a then break end
+		-- (they stay apart from the words, or they are not found any more)
+		if #out > 0 and out[#out] ~= "" and not string.find(out[#out], "%s$") then out[#out + 1] = " " end
+		out[#out + 1] = string.sub(txt, a, b)
+		at = b + 1
+		if at <= #txt and not string.find(txt, "^%s", at) then out[#out + 1] = " " end
+	end
+	return table.concat(out)
+end
 
 function hg.BrokenJawSpeech(txt, severity)
 	severity = math.Clamp(severity or 1, 0, 1)
@@ -134,7 +158,7 @@ concommand.Add("jaw_chat_test", function(ply, _, _, argStr)
 end)
 
 local function funca(ply, txt)
-	if !ply:Alive() or !ply.organism then return end
+	if !ply:Alive() or !ply.organism or hg.RoundOver() then return end
 	local starttxt = txt
 
 	if ply.organism.pain > 80 then
@@ -149,10 +173,11 @@ local function funca(ply, txt)
 
 	if bJawBroken then
 		-- Fractured: speech through a jaw that can't move (was: random letters -> "-")
-		txt = hg.BrokenJawSpeech(txt, ply.organism.jaw == 1 and 1 or 0.6)
+		local bad = ply.organism.jaw == 1 and 1 or 0.6
+		txt = hg.AroundEmoji(txt, function(t) return hg.BrokenJawSpeech(t, bad) end)
 	end
 	
-	if bUnintelligeble then
+	if bUnintelligeble then txt = hg.AroundEmoji(txt, function(txt)
 		local iter = utf8.codes(txt)
 		local len = 0
 		local chars = {}
@@ -179,7 +204,8 @@ local function funca(ply, txt)
 		txt = table.concat(chars)
 
 		if bHasMassiveBrainDamage and math.random(2) == 1 then txt = hg.utf8_reverse(utf8.codes(txt), utf8.len(txt)) end
-	end
+		return txt
+	end) end
 
 	if ply.organism.o2[1] < 15 or (ply.organism.brain > 0.15 and math.random(4) == 1) then return "..." end
 
@@ -200,7 +226,7 @@ hook.Add("HG_PlayerSay", "furrifyPhraseOwO", function(ply, txt)
 	
 	-- hg_furcity_cl: the player's own Furcity setting (userinfo) furrifies their chat for everyone
 	if hg_furcity:GetBool() or ply.PlayerClassName == "furry" or ply:GetInfoNum("hg_furcity_cl", 0) == 1 then
-		text = hg.FurrifyPhrase(text)
+		text = hg.AroundEmoji(text, hg.FurrifyPhrase)
 	end
 
 	txt[1] = text
@@ -229,8 +255,15 @@ hook.Add("PlayerCanHearPlayersVoice", "RealisticVoice", function(listener,speake
 	-- a hidden owner is heard by nobody (adminlog/sv_undercover.lua)
 	if hg.IsHidden and listener ~= speaker and hg.IsHidden(speaker) then return false, false end
 
-	local result,is3D = ChatLogic(speaker,listener,false,false)
-	local speak = speaker:IsSpeaking()
+	-- a radio that carries it says so in here (sv_voice_fx.lua)
+	local V = hg.VoiceFx
+	if V then V.route = nil end
+
+	local over = hg.RoundOver()
+	local result,is3D = true,false
+	if not over then result,is3D = ChatLogic(speaker,listener,false,false) end
+	local speak
+	if V then speak = V.Talks(speaker) else speak = speaker:IsSpeaking() end
 	speaker.IsSpeak = speak
 	
 	if speaker.IsOldSpeak ~= speaker.IsSpeak then
@@ -239,7 +272,15 @@ hook.Add("PlayerCanHearPlayersVoice", "RealisticVoice", function(listener,speake
 		if speak then hook.Run( "StartVoice", speaker, listener ) else hook.Run( "EndVoice", speaker, listener )  end
 	end
 
-	local Hook = hook.Run("HG_PlayerCanHearPlayersVoice", listener, speaker )
+	local Hook
+	if not over then Hook = hook.Run("HG_PlayerCanHearPlayersVoice", listener, speaker )
+	elseif speaker.zcAbuseMuted then Hook = false end -- (muted by an admin stays muted)
+	if V and listener ~= speaker then
+		local hears = result
+		if Hook ~= nil then hears = Hook end
+		V.Route(speaker, listener, hears and V.route or 0)
+	end
+
 	if Hook ~= nil then
 		return Hook
 	end

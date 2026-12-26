@@ -108,8 +108,10 @@ local keydownreload
 hook.Add("HUDPaint","FUCKINGSAMENAMEUSEDINHOOKFUCKME",function()
     if LocalPlayer():Alive() then return end
 	local spect = LocalPlayer():GetNWEntity("spect")
-	if not IsValid(spect) then return end
+	if not IsValid(spect) or spect == LocalPlayer() then return end
 	if viewmode == 3 then return end
+	-- something covers the screen
+	if hg.HideSpectLabel and hg.HideSpectLabel() then return end
 	
 	surface.SetFont("HomigradFont")
 	surface.SetTextColor(255, 255, 255, 255)

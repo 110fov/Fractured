@@ -55,7 +55,6 @@ util.AddNetworkString("gungame_music")
 util.AddNetworkString("gungame_laststage_start")
 util.AddNetworkString("gungame_laststage_stop")
 util.AddNetworkString("gungame_round_end")
-util.AddNetworkString("gungame_kill")
 
 -- Make sure clients download the sound files with correct paths
 for _, snd in pairs(MODE.Sounds or {}) do
@@ -170,6 +169,7 @@ local function SyncHUD(ply)
         net.WriteString(pr.list[pr.stage + 1] or "")
         net.WriteBool(pr.stage >= (pr.stagesTotal or 1))
     net.Send(ply)
+    if hg.RoundKills then hg.RoundKills.Show(ply, pr.stage, pr.kills) end
 end
 
 local function FillAmmo(ply, wep)
@@ -394,6 +394,7 @@ function MODE:CanLaunch() return true end
 function MODE:Intermission()
     game.CleanUpMap()
     ResetProgress()
+    if hg.RoundKills then hg.RoundKills.Reset() end
     self._active = true
     self.ROUND_TIME = roundDuration:GetInt()
     if hg and hg.UpdateRoundTime then hg.UpdateRoundTime(self.ROUND_TIME) end
@@ -610,19 +611,13 @@ local function ResolveKiller(victim, hint, inflictor)
 end
 
 local function BroadcastKill(attacker, victim, rec)
-    net.Start("gungame_kill")
-        net.WriteEntity(IsValid(attacker) and attacker or NULL)
-        net.WriteEntity(IsValid(victim) and victim or NULL)
-        net.WriteString(IsValid(attacker) and attacker:Nick() or "")
-        net.WriteString(IsValid(victim) and victim:Nick() or "")
-        net.WriteString(rec and rec.class or "")
-        net.WriteBool(rec and rec.bullet or false)
-        net.WriteBool(rec and rec.headshot or false)
-    net.Broadcast()
+    if hg.RoundKills then hg.RoundKills.Kill(attacker, victim, rec and rec.class, rec and rec.bullet, rec and rec.headshot) end
 end
 
 local function GunGame_OnKill(victim, hint, inflictor)
     if not IsGunGameActive() then return end
+    -- (there are two folders of this mode; only the one that is really in use counts)
+    if zb and zb.modes and zb.modes.gungame and zb.modes.gungame ~= MODE then return end
     if not IsValid(victim) then return end
 
     local attacker, rec = ResolveKiller(victim, hint, inflictor)

@@ -45,7 +45,7 @@ function MODE:HUDPaint()
 		draw.SimpleText( "Next wave in ".. time.m ..":" .. time.s, "ZB_HomicideMedium", sw * 0.5, sh * (0.9 + timePos), Color(87,146,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
-    if (zb.ROUND_START or 0) + 8.5 < CurTime() then return end
+    if (zb.ROUND_START or 0) + 10 < CurTime() then return end
 
 	if not IsValid(lply) or not lply:Alive() then return end
     local fade = math.Clamp((zb.ROUND_START or 0) + 8 - CurTime(), 0, 1)

@@ -58,6 +58,14 @@ local function Callout(st, ax, ay, w, h, fade, accent)
 	return x, y, 255 * fade * math.Clamp((k - 0.75) / 0.25, 0, 1)
 end
 
+-- what you look at, once a frame for everything on the HUD that asks (door, name, hints)
+local lookN, lookAt
+function hg.HudTrace(ply)
+	local n = FrameNumber()
+	if lookN ~= n then lookN, lookAt = n, hg.eyeTrace(ply) end
+	return lookAt
+end
+
 local function Busy(lply)
 	return not IsValid(lply) or not lply:Alive() or lply:InVehicle()
 		or (lply.organism and lply.organism.otrub) or lply:GetNetVar("disappearance", nil)
@@ -150,7 +158,7 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 
 	local target
 	if not Busy(lply) then
-		local tr = hg.eyeTrace(lply)
+		local tr = hg.HudTrace(lply)
 		if tr and IsValid(tr.Entity) and DOORS[tr.Entity:GetClass()] then
 			target = tr.Entity
 			door.dist = tr.HitPos:Distance(tr.StartPos)
@@ -202,9 +210,11 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 
 	local slow = lply:KeyDown(IN_WALK) and not lply:KeyDown(IN_SPEED)
 	local fast = lply:KeyDown(IN_SPEED)
-	-- same number the server uses (FastOpenDoor / StealthOpenDoor in sv_util.lua)
+	-- same number the server uses (sh_door_ease.lua)
 	local part = 1 - math.min(math.abs(lply:EyeAngles().p) / 60, 1)
-	local want = isOpen and 0 or slow and 90 * part or 90
+	local inHand = lply:GetNWEntity("hgDoorHand") == ent
+	if inHand then door.shutting = door.shutting == nil and isOpen and state ~= OPENING or door.shutting or false else door.shutting = nil end
+	local want = inHand and (door.shutting and 0 or 90 * part) or isOpen and 0 or slow and 90 * part or 90
 	door.want = hg.Kit.To(door.want or door.deg, want, fast and 22 or 11)
 	-- a tug at a door that does not give
 	local since = RealTime() - (door.used or -10)
@@ -216,9 +226,13 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 	if barred then
 		n = 1
 		SetRow(1, nil, "Try it again", true)
-	elseif isOpen then
+	elseif inHand then
 		n = 1
-		SetRow(1, nil, "Close it", true)
+		SetRow(1, nil, door.shutting and "Let go to stop" or T("Look up or down") .. "  " .. math.Round(part * 100) .. "%", true)
+	elseif isOpen then
+		n = 2
+		SetRow(1, nil, "Close it", not slow)
+		SetRow(2, walk, "Ease it shut", slow)
 	else
 		n = 3
 		SetRow(1, nil, "Open", not slow and not fast)
@@ -258,8 +272,8 @@ hook.Add("HUDPaint", "FracDoorLook", function()
 		ry = ry + U(31)
 	end
 	render.SetScissorRect(0, 0, 0, 0, false)
-	if slow and not isOpen and not barred then
-		draw.SimpleText(T("Look up or down: how far"), "FracLook_Tag", x + w, y + h + U(5), Color(190, 190, 190, a * 0.8), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	if slow and not barred and (not isOpen or inHand and not door.shutting) then
+		draw.SimpleText(T(inHand and "Let go to stop" or "Look up or down: how far"), "FracLook_Tag", x + w, y + h + U(5), Color(190, 190, 190, a * 0.8), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	end
 end)
 ---------------------------------------------------------------------------
@@ -284,7 +298,7 @@ function hg.PoisonLook(wep, d)
 	local lply = LocalPlayer()
 	local ui = hg.InspectUI
 	if not ui or Busy(lply) then return end
-	local tr = hg.eyeTrace(lply)
+	local tr = hg.HudTrace(lply)
 	if not tr then return end
 	local scr = tr.HitPos:ToScreen()
 

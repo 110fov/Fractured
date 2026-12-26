@@ -18,6 +18,8 @@ local FrameNumber = FrameNumber
 function P.Reuse(ent, ply)
 	if ply.hgPoseFrame ~= FrameNumber() or ply.hgPoseEnt ~= ent or not cvReuse:GetBool() then return false end
 	if ply.hgPoseShadow ~= nil and ply.hgPoseShadow ~= hg.InShadowPass and ply == LocalPlayer() then return false end
+	-- (in a mirror your own body moves the way the others see it)
+	if ply.hgPoseOther ~= hg.OtherEye and ply == LocalPlayer() then return false end
 	local bones = ply.hgPoseBones
 	for i = 0, ply.hgPoseCount do
 		local m = bones[i]
@@ -33,7 +35,7 @@ function P.Store(ent, ply)
 	local n = ent:GetBoneCount() - 1
 	for i = 0, n do bones[i] = ent:GetBoneMatrix(i) end
 	ply.hgPoseFrame, ply.hgPoseEnt, ply.hgPoseCount = FrameNumber(), ent, n
-	ply.hgPoseShadow = hg.InShadowPass
+	ply.hgPoseShadow, ply.hgPoseOther = hg.InShadowPass, hg.OtherEye
 end
 
 -- is this body worth its own detailed shadow?
@@ -77,6 +79,10 @@ end)
 hook.Add("InitPostEntity", "hg_perf_preload", function()
 	local dir = "models/mosi/fnv/props/gore/"
 	local list = { "models/gleb/zcity/headboom.mdl", dir .. "meatbit01.mdl", dir .. "meatbit02.mdl", dir .. "meatbit03.mdl" }
+	for i = 1, 5 do list[#list + 1] = "models/fractured/headboom_" .. i .. ".mdl" end
+	list[#list + 1] = "models/fractured/waist_top.mdl"
+	list[#list + 1] = "models/fractured/waist_legs.mdl"
+	for _, mdl in ipairs({ "tourniquet_roll", "tourniquet_knot" }) do list[#list + 1] = "models/fractured/" .. mdl .. ".mdl" end
 	for i = 1, 6 do list[#list + 1] = dir .. "gorehead0" .. i .. ".mdl" end
 	for i, mdl in ipairs(list) do
 		timer.Simple(5 + i * 0.4, function()

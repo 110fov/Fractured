@@ -231,7 +231,9 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     local karmaLoss = add * (tonumber(zb.KarmaLossMultiplier) or 1)
     Attacker.Karma = math.Clamp((Attacker.Karma or 100) - karmaLoss * math.max(((1 - (zb.GuiltTable[Victim][Attacker] or 0)) / 1),0), -60, zb.MaxKarma)
 
-    zb.HarmDoneKarma[Victim][Attacker] = zb.HarmDoneKarma[Victim][Attacker] + karmaLoss
+    -- (Victim may be another entity by now than the one hit above: the owner of a ragdoll)
+    zb.HarmDoneKarma[Victim] = zb.HarmDoneKarma[Victim] or {}
+    zb.HarmDoneKarma[Victim][Attacker] = (zb.HarmDoneKarma[Victim][Attacker] or 0) + karmaLoss
 
     if shouldBanGuilt and Attacker.Guilt >= 100 then
 		-- if ULib then

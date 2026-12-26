@@ -20,11 +20,11 @@ end
 local LIST = {
 	{ "Body", {
 		{ "fake", "Fall down / get up", "Drops you to the floor as a ragdoll. Press it again to stand up." },
-		{ "hg_kick", "Kick", "A kick with your foot. Opens doors and knocks people over." },
+		{ "hg_kick", "Kick", "A kick with your foot. Hold it to charge a side kick, with A or D held a spinning hook kick. Crouched it sweeps the legs." },
 		{ "hg_left", "Grab with the left hand", "Takes hold of what you look at with your left hand. Press again to let go." },
 		{ "+alt2", "Lean left", "Hold it to look round a corner." },
 		{ "+alt1", "Lean right", "Hold it to look round a corner." },
-		{ "+altlook", "Look around", "Hold it: only your head turns, your body and weapon stay where they are." },
+		{ "+altlook", "Look around", "Hold it: head and upper body turn while you keep walking the way you were." },
 		{ "+hg_zoom", "Focus your eyes", "Hold it to look closer without a scope." },
 		{ "+hmcd_holdbreath", "Hold your breath", "Steadies your aim and keeps you quiet. Needs almost full stamina." },
 	} },
@@ -60,6 +60,7 @@ local TEACH = {
 		{ { "RMB" }, "Block, or pick something up", "Block with raised fists. With lowered hands it lifts objects and drags bodies." },
 		{ { "R" }, "Lower your fists, check a pulse", "The pulse works on somebody you hold with empty hands." },
 		{ { "E", "LMB" }, "Push", "Hold it for a harder one, let go to push." },
+		{ { "MMB" }, "Push on the floor", "As a ragdoll with your fists up. E does not push there." },
 		{ { "Alt", "E" }, "Choke", "Empty hands, on somebody who is on the floor or in front of you. Click to squeeze, Space to let go." },
 		{ { "RMB", "E" }, "Search somebody", "Look through the pockets of a body or a person on the floor." },
 	} },
@@ -119,7 +120,8 @@ hook.Add("Think", "hg_keybinds", function()
 		local on = IsDown(key)
 		if on and not down[cmd] and not busy then
 			down[cmd] = key
-			lp:ConCommand(cmd)
+			-- (the kick can be held for a charge: homigrad/sh_kick_charge.lua)
+			if not (cmd == "hg_kick" and hg.KickCharge and hg.KickCharge.Press(key)) then lp:ConCommand(cmd) end
 		elseif on and busy and not down[cmd] then
 			down[cmd] = -1 -- pressed in a menu: must come up first
 		end
@@ -269,7 +271,7 @@ hg.settingsUI.Pages["Keybinds"] = function(menu, scroll)
 		for _, e in ipairs(group[2]) do BindRow(scroll, e) end
 	end
 	menu:AddHeader("Good to know")
-	Text(scroll, "These always work like this and cannot be moved. LMB and RMB are the left and right mouse button.", 34, "FracK_Small", soft)
+	Text(scroll, "These always work like this and cannot be moved. LMB, RMB and MMB are the left, right and middle mouse button.", 34, "FracK_Small", soft)
 	for _, group in ipairs(TEACH) do
 		menu:AddGroup(group[1])
 		for _, e in ipairs(group[2]) do TeachRow(scroll, e) end

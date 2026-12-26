@@ -403,6 +403,11 @@ end
 -- Moves the body into the pose. Holding it is sv_tonic.lua's job.
 local function DrivePose(rag, variant, sub)
 	if not IsValid(rag) or (hg.Motor and hg.Motor.Busy(rag, 4)) then return end
+	-- the muscles do it now (fake/sv_posture_motor.lua). What follows is only left for the
+	-- death out of a neck cut, which keeps them off the body
+	if hg.Posture and not NeckCutOwns(rag.organism or IsValid(rag.ply) and rag.ply.organism or {}) then
+		return hg.Posture.Play(rag, variant, sub, 1.4)
+	end
 
 	-- Decorticate and decerebrate keep the hands clenched; the client applies
 	-- the finger pose.

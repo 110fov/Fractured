@@ -692,28 +692,7 @@ hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 	end)
 end)
 
--- Normal rigor mortis: after the body has been dead for a few minutes it
--- stiffens on its own. This is the only delayed death stiffener; ordinary
--- deaths are left limp.
-local cvRigor = ConVarExists("hg_euphoria_rigor") and GetConVar("hg_euphoria_rigor") or CreateConVar(
-	"hg_euphoria_rigor", "1", FCVAR_ARCHIVE,
-	"Rigor mortis after being dead: 0 off, 1 on", 0, 1)
-
-local cvRigorDelay = ConVarExists("hg_euphoria_rigor_delay") and GetConVar("hg_euphoria_rigor_delay") or CreateConVar(
-	"hg_euphoria_rigor_delay", "180", FCVAR_ARCHIVE,
-	"Seconds dead before rigor mortis stiffens the corpse", 0, 1800)
-
-hook.Add("RagdollDeath", "hg_euphoria_rigor", function(ply, rag)
-	if not cv:GetBool() or not cvStiffen:GetBool() or not cvRigor:GetBool() then return end
-
-	timer.Simple(cvRigorDelay:GetFloat(), function()
-		if not cvCorpseStiff:GetBool() then return end
-		local body = IsValid(rag) and rag
-			or (IsValid(ply) and (ply.FakeRagdoll or ply:GetRagdollEntity()))
-			or nil
-
-		if IsValid(body) and body:IsRagdoll() and not E.Stiffened[body] then
-			E.Stiffen(body, nil)
-		end
-	end)
-end)
+-- Rigor mortis (homigrad/fake/sv_rigor.lua): slowly, joint by joint. This is its switch.
+if not ConVarExists("hg_euphoria_rigor") then
+	CreateConVar("hg_euphoria_rigor", "1", FCVAR_ARCHIVE, "Rigor mortis after being dead: 0 off, 1 on", 0, 1)
+end

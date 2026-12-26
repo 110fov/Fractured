@@ -37,8 +37,12 @@ local function GetPoopOwner(wep)
 	return (IsValid(owner) and owner:IsPlayer()) and owner or nil
 end
 
+-- (and the lunatics of Lunatic Invasion, who throw everything they have)
+function hg.IsLunatic(ply)
+	return IsValid(ply) and ply:IsPlayer() and ply:GetNWInt("lun_side", 0) == 2
+end
 local function IsIndianPoopUser(ply)
-	return IsValid(ply) and ply:IsPlayer() and ply.PlayerClassName == "indian"
+	return IsValid(ply) and ply:IsPlayer() and (ply.PlayerClassName == "indian" or hg.IsLunatic(ply))
 end
 
 local function GivePoopWeapon(ply)
@@ -64,7 +68,7 @@ function SWEP:ConsumePoop()
 	local ply = GetPoopOwner(self)
 	if not IsIndianPoopUser(ply) then return false end
 
-	local regrow = math.random() < POOP_REGROW_CHANCE
+	local regrow = math.random() < (hg.IsLunatic(ply) and 0.5 or POOP_REGROW_CHANCE)
 
 	-- Stop the inherited Holster/OnDrop handlers from lobbing a zero-velocity
 	-- poop while StripWeapon removes the SWEP.

@@ -25,7 +25,7 @@ if SERVER then
 
 		local oldCallback = data.Callback
 
-		data.Callback = function(attacker, tr, dmg)
+		data.Callback = function(attacker, tr, dmg, ...)
 			if istable(tr) and isvector(tr.StartPos) and isvector(tr.HitPos) then
 				local waterTrace = util.TraceLine({
 					start = tr.StartPos,
@@ -39,7 +39,7 @@ if SERVER then
 			end
 
 			if isfunction(oldCallback) then
-				return oldCallback(attacker, tr, dmg)
+				return oldCallback(attacker, tr, dmg, ...)
 			end
 		end
 	end)

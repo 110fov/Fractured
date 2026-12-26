@@ -140,16 +140,22 @@ local function BodyBusy(ply, rag, amputee)
 	end
 end
 
+-- who is carrying what: asked once for all bodies, not by every one of them for itself
+local carried, carriedAt = {}, -1
 local function BeingCarried(rag)
 	if rag:IsPlayerHolding() then return true end
-	for _, p in player.Iterator() do
-		local wep = p:GetActiveWeapon()
-		if IsValid(wep) and wep.GetCarrying then
-			local ok, carried = pcall(wep.GetCarrying, wep)
-			if ok and carried == rag then return true end
+	local now = CurTime()
+	if now - carriedAt > 0.08 or now < carriedAt then
+		carried, carriedAt = {}, now
+		for _, p in player.Iterator() do
+			local wep = p:GetActiveWeapon()
+			if IsValid(wep) and wep.GetCarrying then
+				local ok, what = pcall(wep.GetCarrying, wep)
+				if ok and IsValid(what) then carried[what] = true end
+			end
 		end
 	end
-	return false
+	return carried[rag] == true
 end
 
 -- 0 (barely standing) to 1.1 (fresh)
@@ -178,6 +184,31 @@ local function TakeHit(st, hit)
 	local lean = d / 60
 	local across = dir:Dot(st.left) -- + = pushed to their left
 	local now = CurTime()
+
+	-- Met on the way: whoever goes one way and is hit from there is stopped dead and sent
+	-- back. Hit from behind it throws them on. A kick does it for sure, the rest has to be hard
+	local into = dir:Dot(st.V)
+	if dir ~= ZERO and part ~= "legL" and part ~= "legR" and not st.neck and not st.fire
+		and (hit.kind == "kick" or (hit.kind == "blunt" or hit.kind == "punch" or hit.kind == "shove" or hit.kind == "drop") and d >= 22) then
+		local kick = hit.kind == "kick" or hit.kind == "drop"
+		if into < -15 then
+			st.V = st.V - dir * (into * (kick and 1 or 0.75))
+			if st.carry then st.carry = st.carry - dir * min(st.carry:Dot(dir), 0) end
+			st.go = (st.go or ZERO) - dir * min((st.go or ZERO):Dot(dir), 0)
+			-- the chest was ahead of the feet: now it is behind them
+			st.lean = st.lean - dir * (min(st.lean:Dot(dir), 0) * 0.8)
+			st.leanV = st.leanV + dir * clamp(-into * 0.016, 0.4, 2.6)
+			st.nodV = st.nodV + 170 * (dir:Dot(st.front) >= 0 and -1 or 1)
+			shove = min(shove * (kick and 1.12 or 1), 190)
+			st.flung = kick and "flung" or random() < 0.6 and "flung" or nil
+			st.look = nil
+		elseif into > 70 and kick then
+			st.leanV = st.leanV + dir * 1.9
+			st.flung = "lurch"
+		end
+	end
+	st.slopeKick = hit.kind == "kick" and st.slope and st.slope:Dot(dir) > 0.06 or st.slopeKick
+	if st.slopeKick and hit.kind == "kick" then st.flung = "downhill" end
 
 	-- from the side: the feet have to cross over to get under them
 	if abs(across) > 0.72 and part ~= "legL" and part ~= "legR" and not st.neck and not st.fire then
@@ -250,8 +281,62 @@ local function TakeHit(st, hit)
 end
 
 ---------------------------------------------------------------------------
+-- was that punch expected
+---------------------------------------------------------------------------
+-- Who is in a fight, and sees it coming, has their feet set for it: they are pushed about less
+-- and mostly stay up. A punch out of nowhere, or from behind, does all it ever did.
+local FIGHT = 8           -- seconds a fight goes on after the last blow between the two
+local READY = {
+	hit = 0.65,           -- what the punch does to their balance
+	fall = 0.35,          -- times how often it ends on the floor
+	skill = 0.2,          -- better feet
+	time = 0.75,          -- and they have it back sooner
+	disrupt = 0.5,
+}
+
+-- ply was hit by from: from now on they both know
+local function NoteFight(ply, from, time)
+	local mine, theirs = ply.hgFoes, from.hgFoes
+	if not mine then mine = setmetatable({}, {__mode = "k"}) ply.hgFoes = mine end
+	if not theirs then theirs = setmetatable({}, {__mode = "k"}) from.hgFoes = theirs end
+	local a = mine[from]
+	if not a or time - a.last > FIGHT then a = {first = time} mine[from] = a end
+	a.last = time
+	-- (whoever hit first has been at it from the start)
+	local b = theirs[ply]
+	if not b or time - b.last > FIGHT then b = {} theirs[ply] = b end
+	b.first, b.last = 0, time
+end
+
+local function Expected(ply, from, time)
+	if not IsValid(from) then return false end
+	local rag = ply.FakeRagdoll
+	local st = IsValid(rag) and stumbling[rag]
+	local a = IsValid(rag) and rag or ply
+	local b = from:IsPlayer() and IsValid(from.FakeRagdoll) and from.FakeRagdoll or from
+	local to = Flat2(b:GetPos() - a:GetPos())
+	if to:LengthSqr() > 1 then
+		to:Normalize()
+		-- (thrown round by the last one, they still know where the other is)
+		if Angle(0, ply:EyeAngles().y, 0):Forward():Dot(to) < (st and st.ready and -0.3 or 0.2) then return false end
+	end
+	-- the two are at it already; the first blow itself does not count, nor what comes right with it
+	local foe = ply.hgFoes and ply.hgFoes[from]
+	if foe and time - foe.last < FIGHT and time - foe.first > 0.5 then return true end
+	-- or they stand there with their fists or their guard up
+	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) then return false end
+	return wep.GetFists and wep:GetFists() or wep.GetBlocking and wep:GetBlocking() or false
+end
+
+---------------------------------------------------------------------------
 -- start
 ---------------------------------------------------------------------------
+-- which way tilted ground goes down, as long as it is steep; nil = level enough
+local function Tilt(normal)
+	if normal and normal.z < 0.985 and normal.z > 0.55 then return Vector(normal.x, normal.y, 0) end
+end
+
 local function TryStart(rag, ply, hit, force, duration, o)
 	local BD = hg.BodyDrive
 	if not cvEnabled:GetBool() then return false, "stumbling_enabled is 0" end
@@ -326,15 +411,23 @@ local function TryStart(rag, ply, hit, force, duration, o)
 		f.swing = {from = Vector(f.at), t = 0.35, time = 0.28, to = Vector(f.pos)}
 	end
 
+	-- on a hill it is a different matter from the first blow on
+	local _, ground = BD.Floor(at.x, at.y, at.z, 0, 90)
+	st.slope = Tilt(ground)
+
 	-- what hit them, and whether they will still be standing at the end of it
 	local kind = o.fire and "fire" or o.neck and (st.V:Length() > 130 and "neckrun" or "neck") or hit and hit.kind or "shove"
 	-- shot in the leg: that is a limp, whatever it was
 	if (kind == "bullet" or kind == "sharp") and hit and (hit.part == "legL" or hit.part == "legR") then kind = "legs" st.limpLeg = hit.part == "legL" and "L" or "R" end
 	SM.Begin(st, kind, time)
-	if hit then TakeHit(st, hit) end
+	-- they saw it coming (Expected)
+	st.ready = hit and hit.ready and kind == "punch" or nil
+	if hit then TakeHit(st, st.ready and setmetatable({damage = (hit.damage or 30) * READY.hit}, {__index = hit}) or hit) st.nextMove, st.flung = st.flung, nil end
+	if st.ready then st.skill = min(st.skill + READY.skill, 1.15) end
 	local odds = hit and hit.fall or Cfg.Fall[kind]
 	st.willFall = o.noRecover or st.neck or st.gone.L or st.gone.R
-		or random() < (odds or 1 - cvRecover:GetFloat() * clamp(st.skill * 1.25, 0.25, 1.2) * (st.headHit and 0.6 or 1))
+		or random() < (odds or 1 - cvRecover:GetFloat() * clamp(st.skill * 1.25, 0.25, 1.2) * (st.headHit and 0.6 or 1)) * (st.ready and READY.fall or 1)
+	if st.ready and not st.willFall and not duration then st.endTime = time + (st.endTime - time) * READY.time end
 	if crouch then
 		-- up out of the crouch while they try to catch it, but seldom all the way
 		st.low = clamp(1 - (at.z - floor) / body.hip, 0, 0.6)
@@ -347,7 +440,7 @@ local function TryStart(rag, ply, hit, force, duration, o)
 			st.endTime = time + (st.endTime - time) * 0.7
 		elseif not o.fire and not duration then
 			st.endTime = min(st.endTime, time + rand(0.8, 2.4))
-			st.willFall = st.willFall or random() < 0.4
+			st.willFall = st.willFall or random() < (st.ready and 0.15 or 0.4)
 		end
 	end
 	stumbling[rag] = st
@@ -361,11 +454,13 @@ local function TryStart(rag, ply, hit, force, duration, o)
 end
 
 local function StartStumble(rag, ply, ...)
+	-- a charged kick (homigrad/sh_kick_charge.lua) puts them on the floor
+	if IsValid(ply) and (ply.hgNoStumble or 0) > CurTime() then return false, "kicked down" end
 	local ok, why = TryStart(rag, ply, ...)
 	local who = IsValid(ply) and ply:Nick() or "?"
 	if ok then
 		local st = stumbling[rag]
-		SDebug(string.format("%s: stumble started (hit: %s, speed %d, balance %.2f)", who, (...) and (...).part or "none", st.V:Length(), st.skill))
+		SDebug(string.format("%s: stumble started (hit: %s, speed %d, balance %.2f%s%s)", who, (...) and (...).part or "none", st.V:Length(), st.skill, st.ready and ", expected" or "", st.willFall and ", will fall" or ""))
 	else
 		SDebug(who .. ": no stumble: " .. tostring(why))
 	end
@@ -391,6 +486,9 @@ local function StartFall(st, time, why, trip)
 	if dir:LengthSqr() < 400 then dir = st.front * (random(3) == 1 and -1 or 1) + st.left * rand(-0.8, 0.8) end
 	dir.z = 0
 	dir:Normalize()
+	-- on a hill that is down the hill
+	local hill = st.slope and st.slope:Length() > 0.2 and not trip and not st.neck
+	if hill then dir = dir + st.slope:GetNormalized() * 1.6 dir:Normalize() end
 	local name, path, secs
 	if trip then
 		dir = trip.dir
@@ -406,6 +504,7 @@ local function StartFall(st, time, why, trip)
 		name = arm and "stump" or "topple"
 		path, secs = hg.StumbleMoves.Falls[name].f, rand(unpack(hg.StumbleMoves.Falls[name].secs))
 	end
+	if hill and (name == "knees" or name == "kneel") then name, path = "topple", hg.StumbleMoves.Falls.topple.f secs = rand(unpack(hg.StumbleMoves.Falls.topple.secs)) end
 	if st.kind == "legs" and name == "dive" and random() < 0.5 then name, path = "knees", hg.StumbleMoves.Falls.knees.f end
 	st.fall = {at = time, dir = dir, why = why, name = name, path = path, secs = secs * (1.1 - 0.15 * st.daze) * (name ~= "kneel" and 1 - 0.45 * st.low or 1), z0 = max(st.z - st.floor, st.crouch and 15 or 20), off = 0,
 		roll = rand(-32, 32), sink = clamp(st.weak.L + st.weak.R + st.daze * 0.6, 0, 1), side = random(2) == 1 and "L" or "R", hand = random(3) > 1 and (random(2) == 1 and "L" or "R") or nil}
@@ -538,10 +637,17 @@ local function Hip(st, side)
 end
 
 -- the ground for a step; nil = there is none
+-- (a foot in the air aims at nearly the same spot tick after tick: looked at again when
+-- that has moved, or after a moment)
 local function StepGround(st, x, y)
+	local had, time = st.ground, CurTime()
+	if had and time - had.at < 0.07 and had.floor - st.floor < 1 and st.floor - had.floor < 1 and (had.x - x) ^ 2 + (had.y - y) ^ 2 < 2.2 then return had.z, had.normal end
 	local z, normal = hg.BodyDrive.Floor(x, y, st.floor, 26, 46, true)
 	if not z then z, normal = hg.BodyDrive.Floor(x, y, st.floor, 26, 46) end
-	if z and normal.z > 0.65 then return z, normal end
+	if z and normal.z > 0.65 then
+		st.ground = {at = time, x = x, y = y, z = z, normal = normal, floor = st.floor}
+		return z, normal
+	end
 end
 
 local function StartStep(st, side, time)
@@ -619,6 +725,94 @@ local function Gamble(st, time, dt)
 	end
 end
 
+-- Over the edge of something high: they tip round the foot that is still on it,
+-- slowly and then quicker, throwing the arms about, and when that foot comes off
+-- they are falling (homigrad/fake/sv_fall_anim.lua). Nothing carries them outwards.
+local OVER_FROM = 110 -- how far down it has to go
+local function StartOver(st, time, dir)
+	if not (hg.FallAnim and hg.FallAnim.Begin) then return false end
+	local BD = hg.BodyDrive
+	-- the foot nearest to it is the one that stays
+	local side = st.feet.R.pos:Dot(dir) > st.feet.L.pos:Dot(dir) and "R" or "L"
+	if not st.feet[side].planted then side = Other(side) end
+	local foot = st.feet[side].pos
+	local gone = foot + dir * 30
+	if BD.Floor(gone.x, gone.y, st.floor, 4, OVER_FROM) then return false end
+	local len = max(st.z - st.floor, 28)
+	local out = (st.X - Flat2(foot)):Dot(dir)
+	st.over = {at = time, dir = Vector(dir), side = side, foot = Vector(foot.x, foot.y, st.floor), len = len,
+		off = Flat2(st.X - Flat2(foot)) - dir * out, th = clamp(math.atan2(out, len), 0.1, 0.7),
+		w = clamp(st.V:Dot(dir) / len, 0.9, 3.4), seed = rand(0, 6), twist = rand(-28, 28)}
+	SDebug((IsValid(st.ply) and st.ply:Nick() or "?") .. ": over the edge")
+	return true
+end
+
+local OVER = {gain = 12, top = 460, spin = 820, push = 7500}
+local function Over(rag, st, time, dt)
+	local o, body, BD = st.over, st.body, hg.BodyDrive
+	local d, t = o.dir, time - o.at
+	o.w = o.w + Cfg.Gravity / o.len * sin(o.th) * dt
+	o.th = o.th + o.w * dt
+	local deg = math.deg(o.th)
+	local u = clamp(deg / 62, 0, 1)
+	local axis = WUP:Cross(d)
+	-- the knees give a little, the hips go first and the chest tries to stay behind
+	local up = BD.Turn(WUP, axis, deg)
+	local root = o.foot + o.off * (1 - u) + up * (o.len * (1 - 0.1 * u))
+	local pelvisUp = BD.Turn(WUP, axis, deg * 0.85)
+	local chestUp = BD.Turn(WUP, axis, deg - 30 * sin(u * pi) + 14 * u * u)
+	local front = BD.Turn(st.front, WUP, o.twist * u)
+	local f = d:Dot(front)
+	local pf = BD.Flat(front, pelvisUp) if pf:LengthSqr() < 0.05 then pf = BD.Flat(-WUP * (f >= 0 and 1 or -1), pelvisUp) end pf:Normalize()
+	local cf = BD.Flat(front, chestUp) if cf:LengthSqr() < 0.05 then cf = BD.Flat(-WUP * (f >= 0 and 1 or -1), chestUp) end cf:Normalize()
+	local left = chestUp:Cross(cf)
+	local ang, k = {}, {}
+	ang.pelvis, ang.spine = BD.PelvisAng(pelvisUp, pf), BD.SpineAng(chestUp, cf)
+	-- eyes on the way down in front of them, or on the ledge they are leaving
+	local headUp = BD.Turn(chestUp, left, 30)
+	ang.head = BD.HeadAng(headUp, BD.Flat(cf, headUp):GetNormalized())
+	k.pelvis, k.spine, k.head = 0.6, 0.55, 0.45
+	BD.Place(body, root, ang)
+
+	for i = 1, 2 do
+		local side = i == 1 and "R" or "L"
+		local s = side == "L" and 1 or -1
+		local hip = body.pos["th" .. side]
+		if hip then
+			local ankle
+			if side == o.side then
+				ankle = o.foot + WUP * (body.ankle + 5 * u) -- up on the toes
+			else
+				-- the other leg comes up to weigh against it, then runs on into nothing
+				local swing = 0.42 * f + 0.3 * sin(t * 13 + o.seed)
+				ankle = hip + (-pelvisUp * (0.8 - 0.2 * u) + pf * swing + left * (s * 0.16)) * body.leg
+			end
+			BD.Leg(body, ang, side, hip, ankle, pf, pelvisUp:Cross(pf), (pf - pelvisUp * 0.35):GetNormalized())
+			k["th" .. side], k["ca" .. side], k["ft" .. side] = 0.55, 0.55, 0.4
+		end
+		if not st.ply:KeyDown(side == "L" and IN_ATTACK or IN_ATTACK2) then
+			-- both arms round, backwards when they go forwards
+			local p = t * 13 * (f > 0 and 1 or -1) + o.seed + (s == 1 and 0 or 0.7)
+			BD.ArmPose(ang, side, chestUp, cf, left, 98 + 78 * sin(p), 50 + 38 * cos(p), 0, 18 + 14 * sin(p * 1.2))
+			k["up" .. side], k["fo" .. side], k["ha" .. side] = 0.62, 0.62, 0.4
+		end
+	end
+	BD.Follow(body, root, ang, k, dt, OVER)
+	st.X, st.V = Flat2(root), Flat2(d) * (o.w * o.len * cos(o.th))
+
+	if deg > 62 or t > 1.6 then
+		local ply = st.ply
+		-- what a body that tipped this fast really has, no more
+		local turn = axis * math.min(o.w, 4.2)
+		for _, part in pairs(body.parts) do
+			local r = part.phys:LocalToWorld(part.com) - o.foot
+			part.phys:SetVelocity(turn:Cross(r) * 0.8)
+		end
+		EndStumble(rag, "over the edge")
+		hg.FallAnim.Begin(ply, rag, {dir = d, edge = o.foot, spin = math.deg(math.min(o.w, 4.2))})
+	end
+end
+
 local function Walk(st, time, dt)	local body = st.body
 	local R, L = st.feet.R, st.feet.L
 	local h = max(st.z - st.floor, 18)
@@ -647,7 +841,7 @@ local function Walk(st, time, dt)	local body = st.body
 							local over = Vector(short.x - other.pos.x, short.y - other.pos.y, 0)
 							if over:LengthSqr() < 1 then over = Vector(st.V) end
 							over:Normalize()
-							st.teeter = {at = time, dir = over, till = time + (st.V:Length() > 150 and rand(0.05, 0.15) or rand(0.25, 0.85))}
+							st.teeter = {at = time, dir = over, till = time + (st.V:Length() > 150 and rand(0.12, 0.25) or rand(0.45, 1.1)), seed = rand(0, 6)}
 							st.V = st.V * 0.3
 						end
 					end
@@ -730,11 +924,15 @@ local function Walk(st, time, dt)	local body = st.body
 	st.bad = max(st.bad + (lost and dt or -dt * 0.7), 0)
 	if st.teeter then
 		-- arms going round on the edge, and then the edge wins
-		st.leanV = st.leanV + st.teeter.dir * (dt * 9)
+		-- (out over it, back, and out a little further)
+		local tt = time - st.teeter.at
+		st.leanV = st.leanV + st.teeter.dir * (dt * (9 + 30 * sin(tt * 9)))
 		if time > st.teeter.till then
-			st.V = st.teeter.dir * 105
-			StartFall(st, time, "over the edge")
-			st.fall.dir, st.fall.edge = Vector(st.teeter.dir), true
+			if not StartOver(st, time, st.teeter.dir) then
+				st.V = st.teeter.dir * 105
+				StartFall(st, time, "over the edge")
+				st.fall.dir, st.fall.edge = Vector(st.teeter.dir), true
+			end
 		end
 	elseif st.bad > 0.3 then StartFall(st, time, "too fast for the feet") end
 
@@ -777,6 +975,13 @@ local function ArmGoal(st, side, time, fw, sd, need)
 		o = o + mv.wild * (13 + 15 * cos(p1 * 0.9) + 8 * sin(p2))
 		e = e + mv.wild * (12 + 14 * sin(p2))
 	end
+	if st.teeter then
+		-- on the edge: both arms round and round, for all they are worth
+		local tt = time - st.teeter.at
+		local p = tt * 13 * (st.teeter.dir:Dot(st.front) > 0 and 1 or -1) + st.teeter.seed + (s == 1 and 0 or 0.7)
+		local g = Smooth(tt / 0.12)
+		return Lerp(g, a, 98 + 78 * sin(p)), Lerp(g, o, 50 + 38 * cos(p)), 0, Lerp(g, e, 18 + 14 * sin(p * 1.2))
+	end
 	if mv.run > 0.05 then
 		-- still running: elbows bent, pumping with the legs, and coming apart at it
 		local loose = 9 * sin(time * 4.3 + st.seed + s)
@@ -806,17 +1011,81 @@ end
 -- a gun or a melee weapon is held up in front of them instead of waved about
 -- (homigrad/sh_stumble_arm.lua). Not with a cut throat, on fire, or when the hands
 -- are needed for the floor
+-- What they do with it goes through the whole body, as on their feet: a swing winds the
+-- chest up, then pulls them round and after it, and every shot shoves them back
+local function Work(st, wep)
+	local ply, now, w = st.ply, CurTime(), st.work
+	if not w or w.wep ~= wep then
+		w = {wep = wep, clip = wep.Clip1 and wep:Clip1() or 0}
+		st.work = w
+	end
+	local aim = ply:GetAimVector()
+	aim.z = 0
+	aim:Normalize()
+
+	if ishgweapon(wep) then
+		local clip = wep:Clip1()
+		if clip < w.clip then
+			local pri = wep.Primary or {}
+			local k = clamp((pri.Damage or 25) * math.max(wep.NumBullet or 1, 1) / 45, 0.25, 2.6)
+			if hg.StumbleArm.OneHand(wep) then k = k * 0.8 end
+			st.V = st.V - aim * (13 * k)
+			st.leanV = st.leanV - aim * (0.42 * k)
+			st.twistV = st.twistV - 34 * k -- the shoulder the stock sits in goes first
+		end
+		w.clip = clip
+		return
+	end
+
+	local on = wep.GetInAttack and wep:GetInAttack() or false
+	if on and not w.on then
+		local both = hg.StumbleArm.OneHand(wep) and 1 or 1.45
+		w.k = both * clamp((tonumber(wep.weight) or 1.2) / 1.6, 0.7, 1.4)
+		w.at = wep.GetLastAttack and max(wep:GetLastAttack(), now) or now + 0.15
+		-- drawn back over the right shoulder
+		st.twistV = st.twistV - 150 * w.k
+		st.leanV = st.leanV - aim * (0.35 * w.k)
+	end
+	w.on = on
+	if w.at and now >= w.at then
+		w.at = nil
+		st.twistV = st.twistV + 330 * w.k
+		st.leanV = st.leanV + aim * (1.05 * w.k)
+		st.V = st.V + aim * (24 * w.k)
+	end
+end
+
 local function Armed(st, need, spineAt, spineAng)
 	local SA, head = hg.StumbleArm, st.body.parts.head
 	st.armed = nil
 	if not SA then return end
 	local wep = head and not st.neck and not st.fire and not (st.fall and st.fall.reach) and SA.Weapon(st.ply)
-	if not wep then SA.Set(st.ply, 0) return end
+	if not wep then return end
 	SA.Set(st.ply, 0.3 + 0.4 * need + 0.35 * st.mv.wild + 0.35 * st.daze + 0.2 * st.worn)
 	local ang, right, left = SA.Hold(st.ply, wep, LocalToWorld(head.off, angle_zero, spineAt, spineAng))
 	if left and (st.ply.organism.larmamputated or (st.ply.organism.larm or 0) >= 1) then left = nil end
+	Work(st, wep)
+	-- nearly over: the left hand lets go of it to catch the balance, and comes back after
+	local lean = st.lean:Length()
+	st.letGo = lean > (st.letGo and 0.36 or 0.52) or nil
+	if st.letGo then left = nil end
 	st.armed = {ang = ang, R = right, L = left}
 	return st.armed
+end
+
+-- bare fists that were up when it began stay up (homigrad/fake/sv_fakefists.lua)
+local function Fists(st, spineAt, spineAng)
+	local head, SA = st.body.parts.head, hg.StumbleArm
+	if not hg.FistGuard or not head or st.neck or st.fire or st.teeter or st.fall and st.fall.reach then return end
+	local at = LocalToWorld(head.off, angle_zero, spineAt, spineAng)
+	local g = hg.FistGuard(st.ply, at)
+	if not g then return end
+	if SA then SA.Set(st.ply, 0.2 + 0.9 * st.lean:Length() + 0.35 * st.mv.wild + 0.35 * st.daze + 0.2 * st.worn) end
+	local org = st.ply.organism
+	if org.larmamputated or (org.larm or 0) >= 1 then g.L = nil end
+	if org.rarmamputated or (org.rarm or 0) >= 1 then g.R = nil end
+	g.fists = true
+	return g
 end
 
 local BOTH, ONLY_L, ONLY_R = {R = true, L = true}, {L = true}, {R = true}
@@ -830,7 +1099,8 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 	local need = clamp((st.miss or 0) / 13 + st.lean:Length() * 1.2, 0, 1)
 	local fall = st.fall
 	local spineAng = ang.spine
-	local armed = Armed(st, need, spineAt, spineAng)
+	local armed = Armed(st, need, spineAt, spineAng) or Fists(st, spineAt, spineAng)
+	if not armed and hg.StumbleArm then hg.StumbleArm.Set(ply, 0) end
 
 	for i = 1, 2 do
 		local side = i == 1 and "R" or "L"
@@ -878,8 +1148,14 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 			elseif armed and armed[side] then
 				-- elbows down and a little out, the palm round the grip
 				local F, R, U = armed.ang:Forward(), armed.ang:Right(), armed.ang:Up()
-				BD.Arm(body, ang, side, shoulder, armed[side], left * (s * 0.7) - up * 0.9, side == "R" and -R or R * 0.6 + U * 0.8, F)
-				w = 0.6
+				if armed.fists then
+					local hard = armed["hard" .. side]
+					BD.Arm(body, ang, side, shoulder, armed[side], left * (s * (0.5 + 0.4 * hard)) - up * (1 - 0.4 * hard), side == "R" and -R or R, F * (0.7 + 0.3 * hard) + U * (0.6 * (1 - hard)))
+					w = 0.6 + 0.25 * hard
+				else
+					BD.Arm(body, ang, side, shoulder, armed[side], left * (s * 0.7) - up * 0.9, side == "R" and -R or R * 0.6 + U * 0.8, F)
+					w = 0.6
+				end
 			elseif st.wall and (st.wall.to - shoulder):LengthSqr() < (body.arm * 1.25) ^ 2 then
 				local to = st.wall.to + st.wall.along * (s * 7 * (st.wall.along:Dot(left) >= 0 and 1 or -1)) + st.wall.normal * 1.5
 				BD.Arm(body, ang, side, shoulder, to, left * s * 0.6 - WUP * 0.5, -st.wall.normal, (WUP - st.wall.normal * 0.2 + left * s * 0.2):GetNormalized())
@@ -887,7 +1163,7 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 			else
 				local arm = st.arm[side]
 				local a, o, r, e = ArmGoal(st, side, time, fw, sd, need)
-				local n = Near(dt, 9)
+				local n = Near(dt, st.teeter and 26 or 9)
 				arm.a, arm.o, arm.r, arm.e = arm.a + (a - arm.a) * n, arm.o + (o - arm.o) * n, arm.r + (r - arm.r) * n, arm.e + (e - arm.e) * n
 				BD.ArmPose(ang, side, up, front, left, arm.a, arm.o, arm.r, arm.e)
 			end
@@ -900,7 +1176,7 @@ local function Arms(st, ang, k, time, dt, up, front, left, strong)
 		local busy
 		if st.teeter then busy = BOTH
 		elseif fall and fall.reach then busy = st.keep == "R" and ONLY_L or st.keep == "L" and ONLY_R or BOTH
-		elseif armed then busy = armed.L and BOTH or ONLY_R end
+		elseif armed then busy = armed.L and (armed.R and BOTH or ONLY_L) or ONLY_R end
 		WH.Arms(body, ang, k, {neck = st.neck, busy = busy, strong = strong * (fall and fall.arms or 1)})
 	end
 	if st.neck and hg.NeckAnim and hg.NeckAnim.Fingers then
@@ -935,7 +1211,8 @@ local function Update(rag, st, time, dt)
 	-- (going over something, the speed is that of the fall itself: counted twice it would fly)
 	if dv:LengthSqr() > 60 * 60 and not (st.fall and st.fall.trip) then st.V = st.V + dv * Near(dt, 7) end
 
-	local floor = BD.Floor(at.x, at.y, at.z, 0, 90)
+	if st.over then return Over(rag, st, time, dt) end
+	local floor, ground = BD.Floor(at.x, at.y, at.z, 0, 90)
 	if floor then
 		st.airSince = nil
 		-- (over the top of a prop the floor is still the floor)
@@ -943,6 +1220,22 @@ local function Update(rag, st, time, dt)
 	else
 		st.airSince = st.airSince or time
 		if time - st.airSince > 0.12 then return "off the ground" end
+	end
+
+	-- tilted ground: it pulls them down it, the steps come out wrong, and sooner or
+	-- later they go over. Worse when they were kicked down it
+	st.slope = Tilt(ground)
+	if st.slope and not st.fall then
+		local steep = st.slope:Length()
+		local down = st.slope / steep
+		local bad = st.slopeKick and 1.7 or 1
+		if st.V:Dot(down) < 235 then st.V = st.V + down * (430 * steep * bad * dt) end
+		st.leanV = st.leanV + down * (3.2 * steep * bad * dt)
+		st.skill = max(st.skill - 0.55 * steep * bad * dt, 0.2)
+		local going = clamp(st.V:Dot(down) / 120, 0, 1.4)
+		if time - st.startTime > 0.35 and random() < steep * going * bad * 2.1 * dt then
+			StartFall(st, time, "lost it on the slope")
+		end
 	end
 
 	-- folded round the place that was hit, and slowly out of it again
@@ -1096,9 +1389,13 @@ local function Update(rag, st, time, dt)
 
 		local low = at.z - st.floor < 14 and P.spine.phys:GetPos().z - st.floor < 18
 		fall.low = low and (fall.low or time) or nil
+		-- a hill does not let them lie: it goes over into the roll while they still come down
+		if st.slope and u > 0.72 and hg.SlopeRoll and hg.SlopeRoll.Start(st.ply, rag, d, st.V:Length()) then return "rolls down: " .. fall.why end
 		if (fall.low and time - fall.low > 0.25 and u > 0.8) or t > fall.secs + 0.6 then
 			-- fell right at the top of a flight of stairs
 			if st.V:Length() > 45 and hg.StairsFall and hg.StairsFall.Ahead(at.x, at.y, st.floor, d) then hg.StairsFall.Tumble(st.ply, rag, d) end
+			-- or on a slope: nothing to get up on, they roll to the bottom
+			if hg.SlopeRoll then hg.SlopeRoll.Start(st.ply, rag, d, st.V:Length()) end
 			return "down: " .. fall.why
 		end
 		return
@@ -1185,7 +1482,7 @@ local function Update(rag, st, time, dt)
 	k.pelvis, k.spine, k.head = 0.62, 0.55, 0.42
 
 	local root = Vector(st.X.x, st.X.y, st.z)
-	BD.Place(body, root, ang)
+	BD.Place(body, root, ang, 1, 3) -- (the limbs: when they are known, in Follow)
 
 	for i = 1, 2 do
 		local s = i == 1 and "R" or "L"
@@ -1251,13 +1548,15 @@ end
 -- hit again while they stumble: it does not start over, it gets worse. Lower, wider,
 -- less and less control, and after a few of them the floor
 local LEVEL_FALL = {0, 0.1, 0.35, 0.65, 0.88, 1}
-local function Worsen(st, time, dmg, heavy)
+local LEVEL_FALL_READY = {0, 0.03, 0.1, 0.22, 0.38, 0.55, 0.75} -- by punches they expected
+local function Worsen(st, time, dmg, heavy, ready)
+	local much = ready and 0.5 or 1
 	st.level = st.level + 1
-	st.worn = min(st.worn + 0.16 + dmg * 0.002 + (heavy and 0.08 or 0), 1)
-	st.lowTo = min(st.lowTo + 0.05 + dmg * 0.0006, 0.32)
-	st.skill = max(st.skill * 0.86, 0.2)
-	st.daze = min(st.daze + 0.1, 1)
-	local odds = (LEVEL_FALL[st.level] or 1) + (heavy and 0.15 or 0)
+	st.worn = min(st.worn + (0.16 + dmg * 0.002 + (heavy and 0.08 or 0)) * much, 1)
+	st.lowTo = min(st.lowTo + (0.05 + dmg * 0.0006) * much, 0.32)
+	st.skill = max(st.skill * (ready and 0.94 or 0.86), 0.2)
+	st.daze = min(st.daze + 0.1 * much, 1)
+	local odds = ((ready and LEVEL_FALL_READY or LEVEL_FALL)[st.level] or 1) + (heavy and 0.15 or 0)
 	if random() < odds then
 		-- that one was too much: a step or two, and down
 		st.willFall = true
@@ -1266,6 +1565,21 @@ local function Worsen(st, time, dmg, heavy)
 		st.endTime = max(st.endTime, time + rand(0.6, 1.4))
 	end
 	SDebug(string.format("%s: hit again, stage %d, worn %.2f%s", IsValid(st.ply) and st.ply:Nick() or "?", st.level, st.worn, st.willFall and ", will fall" or ""))
+end
+
+-- Slashed while they stumble: every slash keeps them going for longer, again and again. They
+-- are flung about and get lower and worse at it, but a slash never ends it.
+local SLASH_MORE, SLASH_MOST = 1.7, 14 -- seconds each one adds, and how far ahead it can get
+local function Slashed(st, time, dmg, had)
+	st.combo = (st.combo or 0) + 1
+	st.slashAt = time
+	st.endTime = min(max(had, time + 0.4) + SLASH_MORE, time + SLASH_MOST)
+	st.worn = min(st.worn + 0.07 + dmg * 0.001, 0.85)
+	st.lowTo = min(st.lowTo + 0.025, 0.24)
+	st.skill = max(st.skill * 0.94, 0.3)
+	-- (somebody who had lost it already is torn back out of the fall)
+	if not (st.noRecover or st.neck or st.kickedLow or st.gone.L or st.gone.R) then st.willFall = st.combo > 3 end
+	SDebug(string.format("%s: slashed again (%d), stumbles on for %.1fs", IsValid(st.ply) and st.ply:Nick() or "?", st.combo, st.endTime - time))
 end
 
 local function EndReason(rag, st, time)
@@ -1302,7 +1616,17 @@ hook.Add("Think", "hg_ragdollreactions_stumble", function()
 					end
 				end
 			end
-			if why and stumbling[rag] == st then EndStumble(rag, why) end
+			if why and stumbling[rag] == st then
+				EndStumble(rag, why)
+				-- walked or fell clean off something high: straight into the fall
+				if why == "off the ground" and hg.FallAnim and IsValid(st.ply) and st.ply.FakeRagdoll == rag then
+					local at = rag:GetPos()
+					if not hg.BodyDrive.Floor(at.x, at.y, at.z, 0, 150) then
+						local dir = st.V:LengthSqr() > 100 and Flat2(st.V):GetNormalized() or Vector(st.front)
+						hg.FallAnim.Begin(st.ply, rag, {dir = dir, spin = 70})
+					end
+				end
+			end
 		end
 	end
 end)
@@ -1339,6 +1663,7 @@ hook.Add("Fake", "hg_reactions_stumble", function(ply, rag)
 	timer.Simple(0, function()
 		if not IsValid(ply) or not IsValid(rag) or ply.FakeRagdoll ~= rag then return end
 		if rag.hgStumbleTest or ply.ZC_Neck then return end -- the neck cut starts its own
+		if CurTime() - (ply.hgPulledAt or 0) < 0.4 then return end -- somebody has them by the weapon in them (sh_pullout.lua)
 		if hg.Amputee and hg.Amputee.Fall(ply, rag) then return end
 
 		local hit = ply.hgStumbleHit
@@ -1411,6 +1736,8 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 	local time = CurTime()
 	local blast = dmgInfo:IsDamageType(DMG_BLAST)
 	local bullet = dmgInfo:IsBulletDamage() or dmgInfo:IsDamageType(DMG_BUCKSHOT)
+	-- a heavy calibre throws them further, a small one or one that came through a wall less
+	if bullet and hg.BulletBlow then dmg = dmg * hg.BulletBlow(victim) end
 	local rag = ply.FakeRagdoll
 	local dir = Flat2(dmgInfo:GetDamageForce())
 	if dir:LengthSqr() < 1 then
@@ -1422,6 +1749,8 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 	local kind, odds = KindOf(ply, dmgInfo, bullet, time)
 	local from = dmgInfo:GetAttacker()
 	if not IsValid(from) or from == ply or not (from:IsPlayer() or from:IsNPC()) then from = nil end
+	local ready = kind == "punch" and Expected(ply, from, time)
+	if from then NoteFight(ply, from, time) end
 	-- a kick from the floor takes the legs away
 	if kind == "legs" and part ~= "legL" and part ~= "legR" then part = random(2) == 1 and "legL" or "legR" end
 
@@ -1438,6 +1767,7 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 		if dmg >= hit.biggest then
 			hit.biggest, hit.part, hit.bullet, hit.kind, hit.from = dmg, part, bullet, kind, from
 			hit.fall = odds or hit.fall
+			hit.ready = ready
 			hit.dir = dir or hit.dir
 			-- a hit beside the middle of the body turns them round it
 			local pos = dmgInfo:GetDamagePosition()
@@ -1471,23 +1801,29 @@ hook.Add("HomigradDamage", "hg_reactions_damage", function(victim, dmgInfo, hitg
 
 	if st.fall then return end
 	local kicked = kind == "kick" or kind == "legs" or kind == "drop"
+	local slash, had = kind == "sharp", st.endTime
 	if dir then
-		TakeHit(st, {part = part, dir = dir, damage = kicked and max(dmg, 45) or dmg, bullet = bullet, kind = kind, from = from})
+		TakeHit(st, {part = part, dir = dir, damage = kicked and max(dmg, 45) or ready and dmg * READY.hit or dmg, bullet = bullet, kind = kind, from = from})
 		-- a light tap only shakes them, a real one makes it worse
 		if dmg > 8 or kicked then
 			hg.StumbleMoves.Hit(st, kind, time)
 			st.settleAt, st.still = nil, nil
-			if not fresh then Worsen(st, time, dmg, kicked) end
+			if slash then
+				-- (one swing goes through several organs)
+				if time - (st.slashAt or 0) > 0.12 then Slashed(st, time, dmg, had) else st.endTime = max(st.endTime, had) end
+			elseif not fresh then Worsen(st, time, dmg, kicked, ready) end
+			if ready then st.ready = true end
 			if kicked and st.crouch then st.willFall = true end
 		end
 	end
-	st.disrupt = st.disrupt + dmg * (dmgInfo:IsDamageType(DMG_CLUB) and 1.2 or 1)
+	if slash then return end
+	st.disrupt = st.disrupt + dmg * (dmgInfo:IsDamageType(DMG_CLUB) and 1.2 or 1) * (ready and READY.disrupt or 1)
 	if (st.disrupt >= Cfg.DisruptMax and not st.neck) or (blast and dmg >= 30) then StartFall(st, time, "hit again") end
 end)
 
 hook.Add("PlayerDeath", "hg_reactions_stumble", function(ply)
 	EndStumble(ply.FakeRagdoll or NULL, "died")
-	ply.hgStumbleHit = nil
+	ply.hgStumbleHit, ply.hgFoes = nil, nil
 end)
 
 ---------------------------------------------------------------------------

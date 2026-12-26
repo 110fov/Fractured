@@ -1,31 +1,25 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_bandage_sh"
 SWEP.PrintName = "Tourniquet"
-SWEP.Instructions = "An esmarch tourniquet designed to stop large (arterial) bleedings. Can also be used to stop light bleedings, although it makes the limb ineffective."
+SWEP.Instructions = "A rubber band for arteries. It is wound tight round the limb above the wound and the rest is torn off, or cut off cleanly if you have scissors on you. The limb is of little use afterwards.\nLMB: on yourself. RMB: on somebody else."
 SWEP.Category = "ZCity Medicine"
 SWEP.Spawnable = true
 SWEP.Primary.Wait = 1
 SWEP.Primary.Next = 0
 SWEP.HoldType = "slam"
 SWEP.ViewModel = ""
-SWEP.WorldModel = "models/tourniquet/tourniquet.mdl"
+SWEP.WorldModel = "models/fractured/tourniquet_roll.mdl"
 if CLIENT then
-	SWEP.WepSelectIcon = Material("scrappers/jgut.png")
-	SWEP.IconOverride = "scrappers/jgut.png"
+	SWEP.WepSelectIcon = Material("vgui/fractured/icon_tourniquet.png", "smooth mips")
+	SWEP.IconOverride = "vgui/fractured/icon_tourniquet.png"
 	SWEP.BounceWeaponIcon = false
+	SWEP.WepSelectIcon2 = SWEP.WepSelectIcon
 
-	SWEP.WepSelectIcon2 = Material("scrappers/jgut.png")
-
-	function SWEP:DrawWeaponSelection( x, y, wide, tall, alpha )
---
---
-		surface.SetDrawColor( 255, 255, 255, alpha )
-		surface.SetMaterial( self.WepSelectIcon2 )
-	
-		surface.DrawTexturedRect( x, y + 10,  wide, wide/2 )
-	
-		self:PrintWeaponInfo( x + wide + 20, y + tall * 0.95, alpha )
-	
+	function SWEP:DrawWeaponSelection(x, y, wide, tall, alpha)
+		surface.SetDrawColor(255, 255, 255, alpha)
+		surface.SetMaterial(self.WepSelectIcon2)
+		surface.DrawTexturedRect(x, y + 10, wide, wide / 2)
+		self:PrintWeaponInfo(x + wide + 20, y + tall * 0.95, alpha)
 	end
 end
 
@@ -34,12 +28,16 @@ SWEP.AutoSwitchFrom = false
 SWEP.Slot = 3
 SWEP.SlotPos = 1
 SWEP.WorkWithFake = true
-SWEP.offsetVec = Vector(4, -1.5, 0)
-SWEP.offsetAng = Angle(-30, 20, -90)
-SWEP.ModelScale = 1
+SWEP.offsetVec = Vector(3.6, -2.2, 0)
+SWEP.offsetAng = Angle(0, 0, 0)
+SWEP.ModelScale = 1.1
 SWEP.modeNames = {
 	[1] = "tourniquet"
 }
+
+-- wound on by hand and snipped off (homigrad/sh_dress.lua)
+SWEP.UseMinigame = true
+SWEP.IsTourniquet = true
 
 function SWEP:InitializeAdd()
 	self:SetHold(self.HoldType)
@@ -55,49 +53,37 @@ SWEP.modeValuesdef = {
 	[1] = 1,
 }
 
-
-local hg_healanims = ConVarExists("hg_healanims") and GetConVar("hg_healanims") or CreateConVar("hg_healanims", 1, FCVAR_REPLICATED + FCVAR_ARCHIVE, "Toggle heal/food animations", 0, 1)
-
 function SWEP:Think()
-	if not self:GetOwner():KeyDown(IN_ATTACK) and hg_healanims:GetBool() then
-		self:SetHolding(math.max(self:GetHolding() - 12, 0))
-	end
+	self:SetHold(self.HoldType)
 end
 
-local lang1, lang2 = Angle(0, -10, 0), Angle(0, 10, 0)
 function SWEP:Animation()
 	local owner = self:GetOwner()
-	local aimvec = self:GetOwner():GetAimVector()
-	local hold = self:GetHolding()
-	if (owner.zmanipstart ~= nil and not owner.organism.larmamputated) then return end
-	self:BoneSet("r_upperarm", vector_origin, Angle(30 - hold / 4, -30 + hold / 2 + 20 * aimvec[3], 5 - hold / 3.5))
-    self:BoneSet("r_forearm", vector_origin, Angle(hold / 10, -hold / 2.5, 35 -hold/1.5))
+	if owner.hgDress or owner.zmanipstart ~= nil and not owner.organism.larmamputated then return end
+	local aimvec = owner:GetAimVector()
+	self:BoneSet("r_upperarm", vector_origin, Angle(30, -30 + 20 * aimvec[3], 5))
+	self:BoneSet("r_forearm", vector_origin, Angle(0, 0, 35))
 end
 
 function SWEP:OwnerChanged()
 	local owner = self:GetOwner()
 	if IsValid(owner) and owner:IsNPC() then
-		self:NPCHeal(owner, 0.25, "snd_jack_hmcd_bandage.wav")
+		self:NPCHeal(owner, 0.25)
 	end
 end
 
+-- (only for whatever calls it directly; the hands go through hg.Dress)
 function SWEP:Heal(ent, mode)
 	if ent:IsNPC() then
-		self:NPCHeal(ent, 0.25, "snd_jack_hmcd_bandage.wav")
-	end
-
-	local owner = self:GetOwner()
-	if ent == hg.GetCurrentCharacter(owner) and hg_healanims:GetBool() then
-		self:SetHolding(math.min(self:GetHolding() + 10, 100))
-
-		if self:GetHolding() < 100 then return end
+		self:NPCHeal(ent, 0.25)
 	end
 
 	local org = ent.organism
 	if not org then return end
 	if self:Tourniquet(ent) then
 		self.modeValues[1] = 0
-		owner:SelectWeapon("weapon_hands_sh")
+		local owner = self:GetOwner()
+		if IsValid(owner) then owner:SelectWeapon("weapon_hands_sh") end
 		self:Remove()
 	end
 end

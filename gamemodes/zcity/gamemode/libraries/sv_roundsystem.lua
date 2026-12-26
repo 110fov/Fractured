@@ -448,7 +448,7 @@ function zb.GetAvailableModes()
 		if zb.BlockedModes and zb.BlockedModes[name] then continue end
 
 		local tbl = zb.modes[name]
-		if not tbl then continue end
+		if not tbl or tbl.AdminOnly then continue end
 		local canOk, canLaunch = false, false
 		if tbl.CanLaunch then canOk, canLaunch = SafeCall("CanLaunch " .. tostring(name), tbl.CanLaunch, tbl) end
 		if (canOk and canLaunch) and
@@ -519,6 +519,7 @@ function zb.GetChance(name, addtbl)
 
 	local mode = zb:GetMode(name)
 	local tbl = mode and zb.modes[mode]
+	if tbl and tbl.AdminOnly then return 0 end
 	if not tbl then return 0 end -- unknown key (e.g. a removed mode): never pick it
 
 	local newtbl = tbl.Types and tbl.Types[name] or tbl

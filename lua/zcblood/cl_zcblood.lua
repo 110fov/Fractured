@@ -269,10 +269,16 @@ local function holdPools(dt)
 			local frac = math.min(math.sqrt(pool.shown) * poolSizePerMl / pool.size, 0.999)
 			local fade = age > poolLife and 1 - (age - poolLife) / poolFade or 1
 
+			-- blood detail at maximum draws pools of its own (homigrad/cl_max_blood.lua): this one is
+			-- then only there for footprints and for the guard against bullet marks
+			local hide = hg and hg.MaxBlood and hg.MaxBlood() or false
+			local turned = hide ~= (pool.hidden or false)
+			pool.hidden = hide
+
 			for n, particle in ipairs(pool.particles) do
 				particle:SetLifeTime(frac * poolDieScale)
-				if fade < 1 then
-					local alpha = (n == 1 and poolAlpha or poolWetAlpha) * fade
+				if fade < 1 or turned then
+					local alpha = (n == 1 and poolAlpha or poolWetAlpha) * (hide and 0 or fade)
 					particle:SetStartAlpha(alpha)
 					particle:SetEndAlpha(alpha)
 				end

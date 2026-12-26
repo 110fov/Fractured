@@ -18,7 +18,7 @@ local BD = hg.BodyDrive
 
 local ZERO, NOANG, WUP = Vector(0, 0, 0), Angle(0, 0, 0), Vector(0, 0, 1)
 local sin, cos, clamp, exp, sqrt = math.sin, math.cos, math.Clamp, math.exp, math.sqrt
-local max = math.max
+local max, acos, RAD = math.max, math.acos, math.pi / 180
 local LocalToWorld, WorldToLocal, IsValid = LocalToWorld, WorldToLocal, IsValid
 
 local PARTS = {
@@ -220,11 +220,13 @@ end
 ---------------------------------------------------------------------------
 -- where every part ends up when the hips are at root and the parts have these
 -- angles. A part without an angle keeps the one it has.
+-- from, to: only these of the list (1-3 trunk and head, 4-6 right arm, 7-9 left arm,
+-- 10-15 legs), when nothing else changed since the last time
 ---------------------------------------------------------------------------
-function BD.Place(body, root, ang)
+function BD.Place(body, root, ang, from, to)
 	local P, pos = body.parts, body.pos or {}
 	body.pos = pos
-	for i = 1, #ORDER do
+	for i = from or 1, to or #ORDER do
 		local key = ORDER[i]
 		local part = P[key]
 		if part then
@@ -242,20 +244,20 @@ end
 ---------------------------------------------------------------------------
 -- steering
 ---------------------------------------------------------------------------
-local delta = Matrix()
-
 -- how it has to spin to get to an angle: axis * degrees, along the part's own axes
 local function Off(phys, ang)
 	local _, d = WorldToLocal(ZERO, ang, ZERO, phys:GetAngles())
-	delta:Identity()
-	delta:SetAngles(d)
-	local turn = math.acos(clamp((delta:GetField(1, 1) + delta:GetField(2, 2) + delta:GetField(3, 3) - 1) / 2, -1, 1))
+	-- the turning matrix of that angle, written out: this runs for every part on every
+	-- tick, and asking the engine for the nine numbers one by one cost more than all the rest
+	local p, y, r = d.p * RAD, d.y * RAD, d.r * RAD
+	local sp, cp, sy, cy, sr, cr = sin(p), cos(p), sin(y), cos(y), sin(r), cos(r)
+	local turn = acos(clamp((cp * cy + sr * sp * sy + cr * cy + cr * cp - 1) / 2, -1, 1))
 	if turn < 0.003 then return Vector(0, 0, 0) end
-	local axis = Vector(delta:GetField(3, 2) - delta:GetField(2, 3), delta:GetField(1, 3) - delta:GetField(3, 1),
-		delta:GetField(2, 1) - delta:GetField(1, 2))
-	if axis:LengthSqr() < 1e-8 then return Vector(0, 0, 0) end
-	axis:Normalize()
-	return axis * math.deg(turn)
+	local x, y2, z = sr * cp - (cr * sp * sy - sr * cy), cr * sp * cy + sr * sy + sp, cp * sy - (sr * sp * cy - cr * sy)
+	local n = x * x + y2 * y2 + z * z
+	if n < 1e-8 then return Vector(0, 0, 0) end
+	n = turn / RAD / sqrt(n)
+	return Vector(x * n, y2 * n, z * n)
 end
 BD.Off = Off
 
@@ -337,9 +339,30 @@ function BD.Settle(body, dt, w)
 	vx, vy = vx / list.mass, vy / list.mass
 	local speed = sqrt(vx * vx + vy * vy)
 	local yaw = spin / max(inertia, 1) -- rad/s
-	local take = yaw * Near(dt, 9 * (w or 1))
+	-- Limbs that change shape against the floor walk the body round without it ever having any
+	-- spin. So the way it lies is remembered, and a slow creep away from it is undone. A real
+	-- shove, a roll or a pull is too fast for that and simply becomes the new way
+	local want = 0
+	local P = body.parts
+	local a, b = P.caR or P.thR, P.caL or P.thL
+	if a and b and P.spine then
+		local h = P.spine.phys:GetPos() - (a.phys:GetPos() + b.phys:GetPos()) * 0.5
+		if h.x * h.x + h.y * h.y > 100 then
+			local dir = math.deg(math.atan2(h.y, h.x))
+			local off = body.lies and math.AngleDifference(dir, body.lies) or 0
+			if not body.lies or now - (body.liesAt or 0) > 0.5 or math.abs(off) > 24 or math.abs(yaw) > 1.6 or speed > 95 then
+				body.lies, off = dir, 0
+			end
+			body.liesAt = now
+			want = -math.Clamp(math.rad(off) * 4, -0.8, 0.8)
+		else
+			body.lies = nil
+		end
+	end
+	local take = (yaw - want) * Near(dt, 9 * (w or 1))
 	local slow = speed < 95 and Near(dt, 5 * (w or 1)) or 0
-	if math.abs(yaw) < 0.12 and speed < 4 then return end
+	-- (it used to let anything under 7 degrees a second go: they crept round for ever)
+	if math.abs(yaw - want) < 0.004 and speed < 0.6 then return end
 	for i = 1, #list do
 		local p = list[i]
 		local r = p[3] - list.mid
@@ -421,8 +444,14 @@ function BD.Reset(body) body.last, body.lastAt = nil, nil end
 -- ground
 ---------------------------------------------------------------------------
 -- what a body can stand or lie on: the map and props, never a person or a weapon
+local never = setmetatable({}, { __mode = "k" }) -- what an entity is does not change
 function BD.Ground(ent)
-	return not (ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon() or IsValid(ent:GetParent()))
+	local no = never[ent]
+	if no == nil then
+		no = ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon()
+		never[ent] = no
+	end
+	return not (no or IsValid(ent:GetParent()))
 end
 
 local down = { mask = MASK_SOLID, filter = BD.Ground, mins = Vector(-2, -2, 0), maxs = Vector(2, 2, 2) }

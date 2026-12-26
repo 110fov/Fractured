@@ -45,15 +45,27 @@
 			bone = isstring(bone) and ent:LookupBone(bone) or bone
 			
 			if not bone or isstring(bone) or bone == -1 then return end
-			local bones = {}
+			-- Asked for dozens of times per frame and player: kept for each model. (It used to walk
+			-- the skeleton every time, a new table for every bone: slow, and the garbage made the
+			-- game hitch.) Not in the second after a model was changed, its bones may not be there yet.
+			-- The list is shared: do not change it.
+			local count = ent:GetBoneCount() or 0
+			local sure = count > 1 and (ent.setmodeltimer or -9) + 1 < CurTime()
+			local key = endbone and endbone * 1024 + bone or bone
+			local known
+			if sure then
+				mdl = ent:GetModel() or ""
+				known = hg.cached_children[mdl]
+				if not known or known.count ~= count then
+					known = { count = count }
+					hg.cached_children[mdl] = known
+				end
+				if known[key] then return known[key] end
+			end
 
-			mdl = ent:GetModel()
-			--if ((math.max(huytimer) + 1) < CurTime()) and cached_children[mdl] and cached_children[mdl][bone] then return cached_children[mdl][bone] end
-			
+			local bones = {}
 			recursive_get_children(ent, bone, bones, endbone)
-			
-			cached_children[mdl] = cached_children[mdl] or {}
-			cached_children[mdl][bone] = bones
+			if known then known[key] = bones end
 
 			return bones
 		end

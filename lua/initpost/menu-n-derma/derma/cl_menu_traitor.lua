@@ -349,11 +349,13 @@ local RoleConfigs = {
             ["weapon_adrenaline"] = {cost = 3, name = "Epipen"},
             ["weapon_hg_shuriken"] = {cost = 1, name = "Shuriken"},
             ["weapon_hg_smokenade_tpik"] = {cost = 2, name = "Smoke Grenade"},
+            ["weapon_hg_briefcase"] = {cost = 3, price = 4500, requiredLevel = 4, name = "Briefcase", desc = "Mark a head with right click and throw: the case finds it and puts them on the floor. Then you have to fetch it."},
             ["weapon_hg_beartrap"] = {cost = 5, name = "Beartrap", desc = "Deployable steel trap that clamps down on anyone who steps on it, immobilizing them."},
             ["weapon_hg_faultywiring"] = {cost = 4, price = 4500, requiredLevel = 6, name = "Faulty Wiring", desc = "Rig a metal melee weapon lying on the ground. Whoever picks it up is electrocuted, and if it kills them it stays live in their hand."},
             ["weapon_fiberwire"] = {cost = 4, price = 5000, requiredLevel = 5, name = "Fiber Wire", desc = "Strangle somebody from behind. While they choke, press E again and again to saw through the neck."},
             ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, requiredLevel = 10, name = "Impact Grenade", desc = "Explodes on contact."},
             ["weapon_hg_throwingknife"] = {cost = 2, price = 350, name = "Throwing Knife", desc = "Silent throwable blade."},
+            ["weapon_hg_acidjar"] = {cost = 6, price = 6000, requiredLevel = 6, name = "Sulfuric Acid Jar", desc = "Twist the cap off and throw. Whoever has it in the face is blind for the rest of the round and passes out from the pain. It splashes. Chemists are immune."},
             ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
             ["weapon_medkit_sh"] = {cost = 5, price = 5000, requiredLevel = 5, name = "Medkit", desc = "Field medical kit."},
             ["weapon_hg_razor"] = {cost = 2, free = true, price = 0, name = "Razor", desc = "Concealable straight razor."},
@@ -367,7 +369,7 @@ local RoleConfigs = {
             ["weapon_traitor_poison_consumable"] = {cost = 3, name = "Potassium Cyanide Powder"},
             ["weapon_traitor_suit"] = {cost = 1, name = "Traitor Suit"},
             ["weapon_hg_jam"] = {cost = 1, name = "Door Jam"},
-            ["weapon_walkie_talkie"] = {cost = 1, name = "Walkie-Talkie"}
+            ["weapon_walkie_talkie"] = {cost = 0, name = "Walkie-Talkie"}
         },
         addons = {
             ["weapon_p22_silencer"] = {cost = 2, name = "P22 Silencer", parent = "weapon_p22"},
@@ -691,6 +693,12 @@ local function SanitizeLoadout(config, rawLoadout, enforceOwnership)
                 totalPoints = totalPoints + weaponCost
             end
         end
+    end
+
+    -- nothing on purpose stays nothing (the server knows it by this too)
+    if config.skillsets and type(rawLoadout.weapons) == "table" and next(rawLoadout.weapons) == nil and normalizedLoadout.skillset == "none" then
+        normalizedLoadout.empty = true
+        return normalizedLoadout
     end
 
     if #normalizedLoadout.weapons == 0 and normalizedLoadout.skillset == "none" and config.defaultLoadout then
@@ -2162,7 +2170,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                     local oldSkillset = state.loadout.skillset
                     local oldCost = config.skillsets[oldSkillset] and config.skillsets[oldSkillset].cost or 0
                     local costDiff = skillInfo.cost - oldCost
-                    if currentPoints + costDiff > config.maxPoints then
+                    if skillId == "damned" and oldSkillset ~= "damned" then
+                        -- the Damned start with nothing: everything else goes
+                        state.loadout.weapons = {}
+                    elseif currentPoints + costDiff > config.maxPoints then
                         surface.PlaySound("buttons/button10.wav")
                         return
                     end
@@ -2211,7 +2222,10 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
                         end
                     end
                 else
-                    if currentPoints + info.cost > config.maxPoints then
+                    -- packing something is the end of being Damned
+                    if state.loadout.skillset == "damned" then
+                        state.loadout.skillset = "none"
+                    elseif currentPoints + info.cost > config.maxPoints then
                         surface.PlaySound("buttons/button10.wav")
                         return
                     end

@@ -74,11 +74,13 @@ XP.Loadouts = {
 			["weapon_adrenaline"] = Unlock(3),
 			["weapon_hg_shuriken"] = Unlock(1),
 			["weapon_hg_smokenade_tpik"] = Unlock(2),
+			["weapon_hg_briefcase"] = {points = 3, price = 4500, level = 4},
 			["weapon_hg_beartrap"] = {points = 5, price = 5000, level = 5},
 			["weapon_hg_faultywiring"] = {points = 4, price = 4500, level = 6},
 			["weapon_fiberwire"] = {points = 4, price = 5000, level = 5},
 			["weapon_hg_grenade_impact"] = {points = 7, price = 7000, level = 10},
 			["weapon_hg_throwingknife"] = {points = 2, price = 350},
+			["weapon_hg_acidjar"] = {points = 6, price = 6000, level = 6},
 			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},
 			["weapon_medkit_sh"] = {points = 5, price = 5000, level = 5},
 			["weapon_hg_razor"] = Unlock(2, true),
@@ -561,6 +563,12 @@ function XP.SanitizeLoadout(roleId, rawLoadout, isUnlocked)
 	for _, id in ipairs(rawIds) do
 		local addon = config.addons and config.addons[id]
 		if addon then AddEntry(id, addon, addon.parent) end
+	end
+
+	-- packed nothing on purpose (cl_menu_traitor.lua)
+	if rawLoadout.empty == true and #normalized.weapons == 0 and normalized.skillset == "none" then
+		normalized.empty = true
+		return normalized
 	end
 
 	if #normalized.weapons == 0 and normalized.skillset == "none" and config.defaultWeapons then

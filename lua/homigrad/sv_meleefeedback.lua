@@ -192,6 +192,22 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			end
 
 			SendHit(victim, force / 15 * (headhit and 1.6 or 1), true, normal)
+
+			-- drawn frames for a blow to the head (cl_impact_frames.lua)
+			if headhit and hg.ImpactFrames then
+				local k = math.Clamp((blunt and 0.24 or 0.16) + force / 42, 0.2, 1)
+				local with = IsValid(attacker) and attacker.GetActiveWeapon and attacker:GetActiveWeapon()
+				local fists = IsValid(with) and with:GetClass() == "weapon_hands_sh"
+				if hg.InBeatdown() then
+					-- hooks and uppercuts
+					if fists and weight > 1 then k = math.max(k, 0.78) end
+					if guarded then k = k * 0.35 end
+				else
+					-- anywhere else only a really heavy one
+					k = not guarded and hg.HardHeadBlow(dmg, blunt, weight, fists)
+				end
+				if k then hg.ImpactFrames(victim, k, normal) end
+			end
 		end
 	else
 		-- world / props

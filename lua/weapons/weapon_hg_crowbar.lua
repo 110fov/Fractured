@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Crowbar"
 SWEP.Instructions = "The Crowbar is a two-handed tool which can be used as a melee weapon. It is also an iconic signature weapon of Gordon Freeman. Can break down doors.\n\nLMB to attack.\nRMB to block."
@@ -175,3 +175,7 @@ function SWEP:Think()
 end
 
 SWEP.MinSensivity = 0.6
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 0.9, hit = 0.33, dmg = 2, geo = { axis = Vector(-0.145, -0.17, -0.975), line = Vector(3.2, -1.17, -0.3), edge = Vector(-0.99, -0.05, 0.16), r = -8.5, l = -15.4, l2 = -16 } })

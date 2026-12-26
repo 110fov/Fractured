@@ -1,7 +1,8 @@
 local MODE = MODE
 
 --[[ Neighborhood War: three blocks of the neighborhood (red, blue, yellow) fight it out. Every enemy
-	killed is a point; the first block to the goal, or the one ahead when the time is up, wins. The dead
+	killed is a point, and so is every corner a block holds for a while; the first block to the goal, or
+	the one ahead when the time is up, wins. The dead
 	come back at their own block. Before the round everyone picks a block and what to carry (primary,
 	secondary, melee, other); both can be changed later with M.
 	Blocks live at their map points (NWAR_RED / NWAR_BLUE / NWAR_YELLOW, placed with the point editor
@@ -25,6 +26,11 @@ zb.Points.NWAR_YELLOW = zb.Points.NWAR_YELLOW or {}
 zb.Points.NWAR_YELLOW.Color = Color(255, 255, 70)
 zb.Points.NWAR_YELLOW.Name = "NWAR_YELLOW"
 
+-- the corners to fight over; a map without these gets one between every two blocks
+zb.Points.NWAR_CORNER = zb.Points.NWAR_CORNER or {}
+zb.Points.NWAR_CORNER.Color = Color(200, 200, 200)
+zb.Points.NWAR_CORNER.Name = "NWAR_CORNER"
+
 -- team id -> block (teams 0, 1 and 2 are already set up in shared.lua)
 --   color  = the clothes / name colour
 --   fill / border / text = the team picker button
@@ -46,13 +52,13 @@ MODE.ProtectTime = 3 -- seconds nothing can hurt you after coming back (attackin
 MODE.LoadoutSlots = {
 	{key = "PRIMARY", list = {
 		{"weapon_spas12", "SPAS-12"}, {"weapon_ppsh", "PPSh-41"}, {"weapon_uzi", "Uzi"}, {"weapon_mp5", "MP5"},
-		{"weapon_ump", "UMP"}, {"weapon_ak74", "AK-74"}, {"weapon_akm", "AKM"}, {"weapon_m4a1", "M4A1"},
+		{"weapon_mp7", "MP7"}, {"weapon_ak74", "AK-74"}, {"weapon_akm", "AKM"}, {"weapon_m4a1", "M4A1"},
 		{"weapon_remington870", "Remington 870"}, {"weapon_doublebarrel", "Double barrel"},
 		{"weapon_kar98", "Karabiner 98k"}, {"weapon_svd", "SVD"},
 	}},
 	{key = "SECONDARY", list = {
 		{"weapon_glock17", "Glock 17"}, {"weapon_m9beretta", "Beretta M9"}, {"weapon_hk_usp", "USP"},
-		{"weapon_browninghp", "Hi-Power"}, {"weapon_m1911", "M1911"}, {"weapon_deagle", "Desert Eagle"},
+		{"weapon_cz75", "CZ 75"}, {"weapon_m1911", "M1911"}, {"weapon_deagle", "Desert Eagle"},
 		{"weapon_revolver357", "King Cobra"}, {"weapon_mac11", "MAC-11"},
 	}},
 	{key = "MELEE", list = {

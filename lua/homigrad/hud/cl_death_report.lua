@@ -1025,6 +1025,8 @@ end)
 hook.Add("Player_Death", "FracDeathReport_Start", function(ply)
 	if ply ~= LocalPlayer() then return end
 	if not ReportEnabled() then return end
+	local mode = CurrentRound and CurrentRound()
+	if mode and mode.NoDeathScreen then return end
 	if S then
 		if not S.data then S.data = pendingData or S.data end
 		pendingData = nil

@@ -6,12 +6,15 @@ XP = XP or {}
 -- few minutes. A player only gets it sent when they open the page.
 
 util.AddNetworkString("hg_xp_record")
+util.AddNetworkString("hg_xp_round")
 
 local TICK = 5
 local roles = {}         -- ply -> what they are this round
 local kills, died = {}, {} -- ply -> this round
 local winners, side = {}, nil
 local endedAt = 0
+local book = {}          -- ply -> what this round has paid them and for what (XP.Note)
+local KEEP = 12          -- rounds that are remembered
 
 local function More(ply)
 	if not IsValid(ply) or not ply:IsPlayer() or ply:IsBot() then return end
@@ -57,6 +60,32 @@ local function Note(ply)
 	if RoundOn() and not ply:IsBot() and ply:Team() ~= TEAM_SPECTATOR then roles[ply] = RoleOf(ply) end
 end
 
+-- Every bit of XP and fracture$ earned in a round is written down with the reason:
+-- { key, times, xp, money }. Called just before it is paid (sv_xp.lua)
+local function Page(ply)
+	local e = book[ply]
+	if not e then
+		e = { xp = 0, money = 0, from = tonumber(XP.GetData(ply).xp) or 0, rows = {} }
+		book[ply] = e
+	end
+	return e
+end
+function XP.Note(ply, key, xp, money)
+	if not More(ply) or not zb or zb.ROUND_STATE ~= 1 and zb.ROUND_STATE ~= 3 then return end
+	local e = Page(ply)
+	xp, money = math.floor(tonumber(xp) or 0), math.floor(tonumber(money) or 0)
+	e.xp, e.money = e.xp + xp, e.money + money
+	for _, row in ipairs(e.rows) do
+		if row[1] == key then
+			row[2], row[3], row[4] = row[2] + 1, row[3] + xp, row[4] + money
+			return
+		end
+	end
+	e.rows[#e.rows + 1] = { key, 1, xp, money }
+end
+-- a round still going on is nobody's business until you are out of it
+local function MaySee(ply) return not RoundOn() or not ply:Alive() or ply:Team() == TEAM_SPECTATOR end
+
 local function Save(ply)
 	if not IsValid(ply) or ply:IsBot() then return end
 	local data = XP.Data[ply:SteamID64()]
@@ -88,7 +117,7 @@ timer.Create("hg_xp_record", TICK, 0, function()
 end)
 
 hook.Add("ZB_StartRound", "hg_xp_record", function()
-	roles, kills, died, winners, side = {}, {}, {}, {}, nil
+	roles, kills, died, winners, side, book = {}, {}, {}, {}, nil, {}
 end)
 
 -- sv_xp decides who a kill belongs to
@@ -152,6 +181,19 @@ hook.Add("ZB_EndRound", "hg_xp_record", function()
 			if side == 0 and (role == "innocent" or role == "hero" or role == "police") or side == 1 and role == "traitor" then winners[ply] = true end
 			if winners[ply] then Add(m.wins, role) end
 			m.last = { kills = n, mode = mode, role = role, won = winners[ply] or nil, died = died[ply] or nil }
+			-- the account of this round goes on top of the pile. Anything still paid after
+			-- the end goes onto the same page
+			local e = Page(ply)
+			e.mode, e.role, e.won, e.kills, e.at = mode, role, winners[ply] or nil, n, os.time()
+			m.paid = istable(m.paid) and m.paid or {}
+			table.insert(m.paid, 1, e)
+			for i = #m.paid, KEEP + 1, -1 do m.paid[i] = nil end
+			timer.Simple(0.5, function()
+				if not IsValid(ply) then return end
+				net.Start("hg_xp_round")
+					net.WriteTable(e)
+				net.Send(ply)
+			end)
 			if n > 0 and n > (istable(m.best) and tonumber(m.best.kills) or 0) then
 				m.best = { kills = n, mode = mode, role = role, at = os.time() }
 			end
@@ -163,7 +205,7 @@ hook.Add("ZB_EndRound", "hg_xp_record", function()
 end)
 
 hook.Add("PlayerDisconnected", "hg_xp_record", function(ply)
-	roles[ply], kills[ply], died[ply], winners[ply] = nil, nil, nil, nil
+	roles[ply], kills[ply], died[ply], winners[ply], book[ply] = nil, nil, nil, nil, nil
 end)
 
 net.Receive("hg_xp_record", function(_, ply)
@@ -179,7 +221,8 @@ net.Receive("hg_xp_record", function(_, ply)
 		net.WriteTable({
 			since = m.since, time = m.time, rounds = m.rounds, survived = m.survived, melee = m.melee, assists = m.assists,
 			suicides = m.suicides, far = m.far, wins = m.wins, played = m.played, last = m.last, best = m.best,
-			now = RoundOn() and roles[ply] and (kills[ply] or 0) or nil, top = top,
+			now = RoundOn() and roles[ply] and MaySee(ply) and (kills[ply] or 0) or nil, top = top,
+			paid = m.paid, live = RoundOn() and roles[ply] and MaySee(ply) and Page(ply) or nil, hidden = RoundOn() and not MaySee(ply) or nil,
 		})
 	net.Send(ply)
 end)

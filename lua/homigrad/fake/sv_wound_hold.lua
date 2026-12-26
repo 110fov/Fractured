@@ -353,7 +353,7 @@ function WH.Arms(body, ang, k, o)
 			local id = part .. side
 			k[id] = max(k[id] or 0, 0.42 * a * (o.strong or 1) * ((ply.organism[ARMS[side]] or 0) >= 1 and 0.35 or 1))
 		end
-		pos = BD.Place(body, pos.pelvis, ang)
+		pos = BD.Place(body, pos.pelvis, ang, side == "R" and 4 or 7, side == "R" and 6 or 9)
 	end
 
 	for i = 1, 2 do
@@ -428,7 +428,7 @@ function WH.Arms(body, ang, k, o)
 				local id = part .. side
 				k[id] = Lerp(a, k[id] or 0, strong * (part == "ha" and 0.85 or 1))
 			end
-			pos = BD.Place(body, pos.pelvis, ang)
+			pos = BD.Place(body, pos.pelvis, ang, i == 1 and 4 or 7, i == 1 and 6 or 9)
 		end
 	end
 	WH.Grip(rag, st)

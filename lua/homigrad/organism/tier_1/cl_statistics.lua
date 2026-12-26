@@ -313,7 +313,8 @@ local function LatestOrganism(ent, fallback)
 end
 
 hook.Add("HUDPaint", "homigrad-organism-debug", function()
-	
+	-- (asked first: it copied the whole organism every frame for a panel that is not shown)
+	if not developer:GetBool() or not hg_stats:GetBool() or not LocalPlayer():IsAdmin() then return end
 	local spect = IsValid(lply:GetNWEntity("spect")) and lply:GetNWEntity("spect")
 	local organism = lply:Alive() and LatestOrganism(lply) or (viewmode == 1 and IsValid(spect) and LatestOrganism(spect)) or {}
 	local new_organism = lply:Alive() and lply.new_organism or (viewmode == 1 and IsValid(spect) and spect.new_organism) or {}

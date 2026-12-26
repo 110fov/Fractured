@@ -74,6 +74,9 @@ end)
 local pressed
 hook.Add("HUDPaint","shownotification",function()
     if LocalPlayer():Alive() then return end
+    -- nobody is guilty of anything in a mode with this switched off
+    local round = CurrentRound and CurrentRound()
+    if round and round.GuiltDisabled and round.NoDeathScreen then return end
 
     if showstuff > CurTime() then
         local w, h = ScrW(), ScrH()

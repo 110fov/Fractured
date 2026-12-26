@@ -20,12 +20,12 @@ local KIND = {
 	knife = {  },
 	wipe = { "weapon_buck200knife", "weapon_kitchenknife" },
 	point = { "weapon_kabar", "weapon_bayonet", "weapon_tridagger", "weapon_melee" },
-	sog = { "weapon_sogknife" },
-	flip = { "weapon_pocketknife", "weapon_hg_throwingknife" },
+	sog = { "weapon_sogknife", "weapon_hg_kukri" },
+	flip = { "weapon_pocketknife", "weapon_hg_throwingknife", "weapon_hg_scissors" },
 	fine = { "weapon_scalpel", "weapon_hg_razor", "weapon_hg_shuriken" },
 	driver = { "weapon_screwdriver" },
 	glass = { "weapon_hg_glassshard", "weapon_hg_glassshard_taped", "weapon_hg_bottlebroken" },
-	blade = { "weapon_hg_machete", "weapon_hg_kukri" },
+	blade = { "weapon_hg_machete" },
 	chop = { "weapon_hg_cleaver", "weapon_hg_taiga" },
 	sword = { "weapon_hg_katana" },
 	salute = { "weapon_hg_zweihander", "weapon_hg_dragonslayer" },
@@ -36,7 +36,7 @@ local KIND = {
 	pipe = { "weapon_leadpipe" },
 	stun = { "weapon_hg_stunstick" },
 	pan = { "weapon_pan" },
-	bat = { "weapon_bat", "weapon_batmetal" },
+	bat = { "weapon_bat", "weapon_batmetal", "weapon_hg_treebranch" },
 	golf = { "weapon_golfclub" },
 	heavy = { "weapon_hg_mace" },
 	haul = { "weapon_hg_sledgehammer", "weapon_hg_pickaxe" },
@@ -104,35 +104,35 @@ local ONE = {
 		{ 3.92, p = { 15.6, 6.4, -6 }, a = { 0.3, 0.45, 0.84 } },
 		{ 4.7, p = { 13.2, 4, -5.6 }, a = { 0.4, -0.1, 0.9 }, n = { -0.8, -0.5, 0.2 } },
 		sounds = { { 0.15, "cloth" }, { 1.9, "cloth" }, { 3.02, "swish" }, { 3.72, "swish" }, { 4.8, "grip" } } },
-	-- held up, wiped clean between the fingers, looked at again
-	wipe = { len = 5.8,
-		{ 0.7, p = { 13, 3.2, -5.2 }, a = { 0.12, 0.1, 0.98 }, n = { -1, 0, 0.12 } },
-		{ 1.5, p = { 12.8, 4, -5.6 }, a = { 0.34, -0.9, 0.16 }, n = { 0.88, 0.35, -0.3 }, l = "wipe", k = 0.3 },
-		{ 2.4, p = { 13.2, 5.4, -5.3 }, a = { 0.34, -0.9, 0.2 }, n = { 0.88, 0.35, -0.3 }, l = "wipe", k = 1.04 },
-		{ 3.2, p = { 12.4, 3, -4.6 }, a = { 0.1, 0.3, 0.94 }, n = { -0.97, 0.1, 0.05 } },
-		{ 4, p = { 12.2, 2.9, -4.5 }, a = { 0.12, 0.12, 0.98 }, n = { -0.75, -0.62, 0.12 } },
-		{ 4.8, p = { 13, 3.6, -5.4 }, a = { 0.38, -0.1, 0.9 }, n = { -0.85, -0.4, 0.2 } },
-		sounds = { { 0.15, "cloth" }, { 1.62, "wipe" }, { 2.7, "cloth" }, { 4.9, "cloth" } } },
-	-- these are held point down. A fingertip on the point, then one short stab
+	-- one side, over in the fingers, the other side close to the eye, over again
+	wipe = { len = 5.6,
+		{ 0.7, p = { 12.6, 3.2, -5 }, a = { 0.12, 0.1, 0.98 }, n = { -1, 0, 0.12 } },
+		{ 1.4, p = { 12.6, 3.8, -5.6 }, a = { 0.3, -0.62, 0.72 }, n = { 0.9, 0.3, -0.2 } },
+		{ 2.2, p = { 12.4, 3.8, -5.4 }, a = { 0.3, -0.7, 0.64 }, n = { 0.9, 0.3, -0.2 }, roll = 24 },
+		{ 3, p = { 11.4, 2.6, -4 }, a = { 0.1, 0.3, 0.94 }, n = { -0.97, 0.1, 0.05 } },
+		{ 3.8, p = { 11.4, 2.7, -4.1 }, a = { 0.12, 0.02, 0.98 }, n = { -0.75, -0.62, 0.12 } },
+		{ 4.7, p = { 13, 3.6, -5.4 }, a = { 0.38, -0.1, 0.9 }, n = { -0.85, -0.4, 0.2 } },
+		sounds = { { 0.15, "cloth" }, { 2.7, "cloth" }, { 4.9, "cloth" } } },
+	-- these are held point down: turned over in the hand first (Over), then one short thrust
 	point = { len = 5.6,
 		{ 0.7, p = { 12.8, 3.2, -5.1 }, a = { 0.12, 0.15, 0.98 }, n = { -1, 0, 0.12 } },
 		{ 1.4, p = { 12.4, 3, -4.9 }, a = { 0.12, 0.1, 0.98 }, n = { -0.72, -0.68, 0.12 }, roll = 20 },
-		{ 2.2, p = { 12.4, 4.4, -5.4 }, a = { 0.32, -0.9, 0.24 }, n = { 0.88, 0.35, -0.3 }, l = "tip", k = 0.92 },
-		{ 2.9, p = { 12.4, 4.2, -5.3 }, a = { 0.32, -0.9, 0.26 }, n = { 0.88, 0.35, -0.3 }, roll = -16, l = "tip", k = 1 },
-		{ 3.75, p = { 12.4, 5.4, -2.6 }, a = { 0.4, -0.72, -0.56 } },
-		{ 4.05, p = { 15.8, 1.8, -7.8 }, a = { 0.4, -0.62, -0.68 } },
-		{ 4.8, p = { 12.6, 4.4, -5.6 }, a = { 0.38, -0.2, -0.9 } },
-		sounds = { { 0.12, "cloth" }, { 2.92, "prick" }, { 3.4, "cloth" }, { 3.88, "swish" }, { 4.9, "grip" } } },
-	-- point down as well: the palm along the flat, a look at the edge, a cut backwards
+		{ 2.2, p = { 12.4, 3.8, -5.4 }, a = { 0.3, -0.66, 0.68 }, n = { 0.9, 0.3, -0.2 } },
+		{ 2.9, p = { 12.2, 3.6, -5.2 }, a = { 0.3, -0.72, 0.62 }, n = { 0.9, 0.3, -0.2 }, roll = -20 },
+		{ 3.75, p = { 11.4, 4.6, -5.6 }, a = { 0.82, -0.3, 0.48 } },
+		{ 4.05, p = { 16.4, 2.8, -5 }, a = { 0.94, -0.26, 0.2 } },
+		{ 4.8, p = { 12.8, 4, -5.6 }, a = { 0.38, -0.15, 0.9 } },
+		sounds = { { 0.12, "cloth" }, { 3.4, "cloth" }, { 3.88, "swish" }, { 4.9, "grip" } } },
+	-- point down as well: both flats of it, a look at the edge, a cut backwards
 	sog = { len = 6,
 		{ 0.75, p = { 13, 3.2, -5.2 }, a = { 0.12, 0.15, 0.98 }, n = { -1, 0, 0.12 } },
-		{ 1.5, p = { 12.8, 3.9, -5.5 }, a = { 0.34, -0.9, 0.18 }, n = { 0.88, 0.35, -0.3 }, l = "run", k = 0.2 },
-		{ 2.5, p = { 13.1, 4.6, -5.3 }, a = { 0.33, -0.9, 0.22 }, n = { 0.88, 0.35, -0.3 }, l = "run", k = 0.95 },
+		{ 1.5, p = { 12.4, 3.6, -5.4 }, a = { 0.3, -0.6, 0.74 }, n = { 0.9, 0.3, -0.2 } },
+		{ 2.5, p = { 11.8, 3, -4.6 }, a = { 0.16, 0.22, 0.95 }, n = { -0.94, -0.2, 0.05 }, roll = 26 },
 		{ 3.4, p = { 12, 3.4, -4.6 }, a = { 0.3, -0.92, 0.2 }, n = { 0.88, 0.35, -0.3 }, roll = 34 },
 		{ 4.15, p = { 12.4, 0.4, -5 }, a = { 0.2, -0.96, 0.1 } },
-		{ 4.45, p = { 16, 7.8, -6.6 }, a = { 0.62, -0.75, -0.1 } },
-		{ 5.2, p = { 12.8, 4.6, -5.8 }, a = { 0.4, -0.2, -0.9 } },
-		sounds = { { 0.15, "cloth" }, { 1.6, "slide" }, { 2.95, "cloth" }, { 4.26, "swish" }, { 5.3, "grip" } } },
+		{ 4.45, p = { 15.8, 7.2, -6.4 }, a = { 0.4, 0.45, 0.8 } },
+		{ 5.2, p = { 12.8, 4.2, -5.8 }, a = { 0.4, -0.1, 0.9 } },
+		sounds = { { 0.15, "cloth" }, { 2.95, "cloth" }, { 4.26, "swish" }, { 5.3, "grip" } } },
 	-- tossed, over once in the air, caught
 	flip = { len = 5.2,
 		{ 0.65, p = { 12.6, 3.1, -4.9 }, a = { 0.12, 0.2, 0.97 }, n = { -1, 0, 0.12 } },
@@ -155,10 +155,10 @@ local ONE = {
 		{ 0.7, p = { 11.6, 3, -4.4 }, a = { 0.12, 0.1, 0.98 }, n = { -1, 0, 0.12 }, roll = 30 },
 		{ 1.3, p = { 11.4, 2.9, -4.3 }, a = { 0.12, 0.15, 0.98 }, n = { -1, 0, 0.12 }, roll = -40 },
 		{ 1.9, p = { 11.5, 3, -4.4 }, a = { 0.12, 0.1, 0.98 }, n = { -1, 0, 0.12 }, roll = 35 },
-		{ 2.8, p = { 12.2, 4.3, -5.2 }, a = { 0.32, -0.9, 0.24 }, n = { 0.88, 0.35, -0.3 }, l = "tip", k = 0.98 },
-		{ 3.4, p = { 12.2, 4.2, -5.2 }, a = { 0.32, -0.9, 0.26 }, n = { 0.88, 0.35, -0.3 }, roll = -25, l = "tip", k = 1 },
+		{ 2.8, p = { 12, 3.6, -5 }, a = { 0.32, -0.66, 0.68 }, n = { 0.9, 0.3, -0.2 } },
+		{ 3.4, p = { 11.6, 3.2, -4.6 }, a = { 0.32, -0.5, 0.8 }, n = { 0.9, 0.3, -0.2 }, roll = -25 },
 		{ 4.3, p = { 12.8, 3.8, -5.4 }, a = { 0.36, -0.25, 0.9 } },
-		sounds = { { 0.12, "cloth" }, { 1, "cloth" }, { 3.2, "prick" }, { 4.4, "grip" } } },
+		sounds = { { 0.12, "cloth" }, { 1, "cloth" }, { 4.4, "grip" } } },
 	-- held up to the light, turned, and a finger that finds out it is sharp
 	glass = { len = 5.6,
 		{ 0.8, p = { 12, 2.6, -2.4 }, a = { 0.15, 0.1, 0.98 }, n = { -1, 0, 0.12 } },
@@ -400,6 +400,48 @@ local TWO = {
 		{ 0.8, { 1.4, 0, -1.6 }, { 8, 0, 8 } }, { 1.44, { 1.6, 0, -1.2 }, { 12, 8, -14 }, 1.4 }, { 2, { 1.2, 0, -1.6 }, { 10, 4, -4 }, 0 },
 		{ 2.5, { 1.6, 0, -1.2 }, { 10, -8, 14 }, 1.6 }, { 3.2, { 1, 0, -1.4 }, { 14, 0, 4 }, 0 }, { 4.1, { 0.5, 0, -0.8 }, { 8, 0, 0 }, 0.4 } },
 }
+
+-- What the weapon does of its own accord, in the hand but not fixed to it.
+-- { from, to, how, turns }
+--   twirl  round the first finger, end over end, the other fingers out of its way
+--   roll   about its own length, between the fingers
+--   slide  drops through the hand by so many inches and is pushed up again
+-- A weapon both hands are on can only be rolled.
+local FREE = {
+	knife = { { 0.95, 1.65, "twirl", 1 }, { 4.15, 4.8, "roll", 1 } },
+	wipe = { { 0.9, 1.6, "twirl", 1 }, { 2.3, 2.95, "roll", 1 }, { 4, 4.75, "twirl", 1 } },
+	point = { { 0.85, 1.5, "twirl", 1 }, { 2.25, 2.95, "roll", 1 }, { 4.35, 5, "roll", 1 } },
+	sog = { { 1.05, 1.75, "twirl", 1 }, { 1.95, 2.6, "roll", 1 }, { 3.05, 3.75, "twirl", -1 }, { 4.8, 5.4, "roll", 1 } },
+	flip = { { 0.85, 1.65, "twirl", 2 }, { 3.55, 4.4, "twirl", -1 } },
+	fine = { { 1.05, 2, "roll", 1 }, { 4.25, 4.95, "twirl", 1 } },
+	driver = { { 0.75, 1.95, "roll", 3 }, { 2.4, 3.1, "twirl", 1 }, { 3.95, 4.7, "twirl", 1 } },
+	glass = { { 1, 2.3, "roll", 1 } },
+	blade = { { 4.75, 5.5, "twirl", 1 } },
+	chop = { { 4.65, 5.3, "twirl", 1 } },
+	sword = { { 4.3, 4.95, "roll", 1 }, { 5.75, 6.45, "twirl", 1 } },
+	salute = { { 2.4, 3.5, "roll", 1 }, { 4.9, 5.7, "roll", -1 } },
+	axe = { { 4.2, 4.75, "roll", 1 }, { 4.85, 5.4, "slide", 3.5 } },
+	toss = { { 3.9, 4.8, "roll", 2 } },
+	hammer = { { 3.2, 3.75, "roll", 1 }, { 4.1, 4.9, "twirl", 1 } },
+	blunt = { { 0.7, 1.7, "roll", 2 }, { 4.4, 5.1, "twirl", 1 } },
+	pipe = { { 1.9, 3, "roll", 2 }, { 4.5, 5.2, "twirl", 1 } },
+	stun = { { 0.9, 1.7, "roll", 1 }, { 3.5, 4.5, "twirl", 2 } },
+	pan = { { 1, 1.65, "roll", 1 }, { 4.3, 5, "twirl", 1 } },
+	bat = { { 1.1, 1.8, "roll", 1 }, { 2.95, 3.65, "roll", 2 }, { 5, 5.6, "roll", -1 } },
+	golf = { { 2.2, 3, "roll", 1 }, { 4.9, 5.5, "roll", -1 } },
+	heavy = { { 3.15, 3.9, "roll", 1 }, { 5.3, 6, "roll", -1 } },
+	head = { { 3, 3.7, "roll", 1 }, { 5.2, 5.9, "roll", -1 } },
+	shovel = { { 2.85, 3.5, "roll", 1 }, { 4.6, 5.3, "roll", -1 } },
+	brick = { { 0.95, 1.7, "roll", 1 }, { 3.3, 4.1, "roll", -1 } },
+	mug = { { 4, 4.7, "twirl", 1 } },
+	bottle = { { 1.95, 2.6, "roll", 1 }, { 3.75, 4.6, "twirl", 1 } },
+	drill = { { 3.45, 4.2, "twirl", 1 } },
+	pole = { { 1, 1.9, "roll", 1 }, { 4.4, 5.1, "roll", -1 } },
+	cue = { { 0.6, 1.5, "roll", 2 }, { 4.6, 5.3, "roll", -1 } },
+	haul = { { 2, 2.8, "roll", 1 }, { 4.7, 5.3, "roll", -1 } },
+}
+-- how loosely it sits: a light thing in one hand gives the most
+local LOOSE = { sword = 0.7, blade = 0.8, salute = 0.45, bat = 0.5, golf = 0.6, heavy = 0.4, head = 0.45, shovel = 0.5, pole = 0.4, haul = 0.4, cue = 0.5, bulk = 0.3, wire = 0, pot = 0.4, shake = 0.4 }
 
 -- everything in a little less of a hurry than it is written
 local PACE = 1.05
@@ -888,9 +930,150 @@ local function Straight(p)
 	return (d * (l * 0.5) - out * math.sqrt(math.max(137 - l * l * 0.25, 1))):GetNormalized()
 end
 
+---------------------------------------------------------------------------
+-- the weapon itself. It has weight and is only held by fingers: when the hand turns it
+-- stays behind for a moment, swings past and settles, and now and then it is let go to
+-- spin. ang: how the hand lies, both: a second hand is on it
+---------------------------------------------------------------------------
+-- the turn from one angle to another, as an axis as long as it is wide (radians)
+local function Turned(from, to)
+	local a, b = Quat(from:Forward(), from:Up()), Quat(to:Forward(), to:Up())
+	local x, y, z, w = -a[1], -a[2], -a[3], a[4]
+	local qx = b[4] * x + b[1] * w + b[2] * z - b[3] * y
+	local qy = b[4] * y - b[1] * z + b[2] * w + b[3] * x
+	local qz = b[4] * z + b[1] * y - b[2] * x + b[3] * w
+	local qw = b[4] * w - b[1] * x - b[2] * y - b[3] * z
+	if qw < 0 then qx, qy, qz, qw = -qx, -qy, -qz, -qw end
+	local out = Vector(qx, qy, qz)
+	local s = out:Length()
+	if s < 0.00001 then return Vector() end
+	return out * (2 * math.atan2(s, qw) / s)
+end
+
+local function FreeNow(wpn, st, t)
+	for i, k in ipairs(FREE[st.kind] or {}) do
+		if t > k[1] and t < k[2] then return k, (t - k[1]) / (k[2] - k[1]), i end
+	end
+end
+
+local function Loose(ply, wpn, st, m, t, w, dt, ang, fore, both)
+	local out = { grip = m.grip }
+	wpn.hgFree = out
+	if m.about then
+		local len = st.def.len
+		local a, b = Smoother((t - 0.12) / 0.5), Smoother((len - 0.12 - t) / 0.55)
+		out.over, out.overBy = m.about, 180 * m.way * math.min(a, b) * w
+		local open = math.sin(math.min(a, b) * math.pi)
+		if open > 0.02 then H.Fingers(ply, "R", { -20, -30, -18, w = open * w, amp = 0.3, rate = 9, lag = 0.9, thumb = Angle(-12, 14, 0) }) end
+	end
+	-- left behind by the hand
+	local loose = (LOOSE[st.kind] or 1) * (both and 0.6 or 1)
+	local e, ev = st.loose or Vector(), st.looseV or Vector()
+	if st.looseAng and dt > 0 then
+		local d = Turned(st.looseAng, ang)
+		if d:Length() < 1.2 then e = e - d * (0.55 * loose) end
+		local axis = LocalToWorld(m.axis, angle_zero, vector_origin, ang)
+		-- its own weight pulls the end down
+		local sag = axis:Cross(Vector(0, 0, -1)) * (0.05 * loose)
+		local stiff, damp, left = 130, 13, dt
+		while left > 0 do
+			local h = math.min(left, 0.01)
+			left = left - h
+			ev = ev + ((sag - e) * stiff - ev * damp) * h
+			e = e + ev * h
+		end
+		local l, max = e:Length(), 0.42 * loose
+		if l > max and l > 0 then e = e * (max / l) end
+	end
+	if dt > 0 or not st.looseAng then st.looseAng = Angle(ang) end
+	st.loose, st.looseV = e, ev
+	local l = e:Length()
+	if l > 0.001 then out.lag, out.lagBy = e / l, math.deg(l) * w end
+
+	-- let go to spin
+	local k, x, i = FreeNow(wpn, st, t)
+	if not k then return end
+	local how = both and "roll" or k[3]
+	local env = math.min(Smooth(x / 0.16), Smooth((1 - x) / 0.16)) * w
+	if (st.spun or 0) ~= i and x < 0.5 then
+		st.spun = i
+		if how == "twirl" then wpn:EmitSound("weapons/iceaxe/iceaxe_swing1.wav", 55, math.random(120, 135), 0.1, CHAN_AUTO)
+		else wpn:EmitSound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 55, 122, 0.3, CHAN_AUTO) end
+	elseif st.spun == i and x > 0.9 then
+		st.spun = i + 0.5
+		wpn:EmitSound("physics/flesh/flesh_impact_hard" .. math.random(6) .. ".wav", 55, math.random(125, 140), 0.1, CHAN_AUTO)
+	end
+	-- quick away, and caught before it has quite stopped
+	local s = x < 0.5 and 0.5 * (x * 2) ^ 1.5 or 1 - 0.5 * ((1 - x) * 2) ^ 1.7
+	local axis = LocalToWorld(m.axis, angle_zero, vector_origin, ang)
+	if how == "slide" then
+		local far = math.min(k[4], math.max(m.len - 5, 0))
+		out.shift = axis * (-far * math.sin(x * math.pi) ^ 2 * w)
+		H.Fingers(ply, "R", { -8, -12, -8, w = env * 0.8, amp = 0.08, rate = 5 })
+		return
+	end
+	if how == "roll" then
+		out.about, out.turn = axis, 360 * (k[3] == "roll" and k[4] or 1) * s * w
+		out.line = true
+		-- the fingers pass it on, one after the other
+		H.Fingers(ply, "R", { -14, -24, -16, w = env * 0.8, amp = 0.55, rate = 11, lag = 1.2, thumb = Angle(-8, 10, 0) })
+		if both then H.Fingers(ply, "L", { -14, -24, -16, w = env * 0.7, amp = 0.55, rate = 11, lag = 1.2 }) end
+		return
+	end
+	-- beside the arm, across it, never through it
+	local about = fore - axis * fore:Dot(axis)
+	if about:LengthSqr() < 0.01 then about = axis:Cross(ang:Up()) end
+	about:Normalize()
+	out.about, out.turn = about, 360 * k[4] * s * w
+	out.shift = about * (0.9 * env)
+	out.pivot = m.grip + m.axis * 1.1
+	H.Fingers(ply, "R", { -22, -34, -20, w = env, amp = 0.35, rate = 9, lag = 0.9, thumb = Angle(-14, 16, 0) })
+end
+
+-- what the hand does for it: a flick to start it, a give as it lands
+local function Flick(st, t)
+	local k, x = FreeNow(nil, st, t)
+	local up, tilt = 0, 0
+	for _, j in ipairs(FREE[st.kind] or {}) do
+		local big = j[3] == "roll" and 0.45 or 1
+		up = up + (0.9 * Bump(t, j[1] + 0.06, 0.16) - 1.1 * Bump(t, j[1] - 0.12, 0.16) - 0.8 * Bump(t, j[2] + 0.02, 0.14)) * big
+		tilt = tilt + (11 * Bump(t, j[1] + 0.04, 0.2) - 8 * Bump(t, j[2] + 0.02, 0.18)) * big
+	end
+	return up, tilt, k and math.sin(x * math.pi) or 0
+end
+
+-- Held point down in one hand there is no way to look at it but over your own wrist. So it
+-- is turned over in the fingers on the way up and back again on the way down, and in between
+-- everything is done as if it had been held the usual way round all along
+local function Over(m)
+	if m.over then return m.over end
+	-- it goes round past the finger tips, not through the wrist
+	local ab = Vector(0, 1, 0)
+	ab = ab - m.axis * ab:Dot(m.axis)
+	ab:Normalize()
+	local function R(v) return ab * (2 * ab:Dot(v)) - v end
+	local o = {}
+	for k, v in pairs(m) do o[k] = v end
+	o.axis, o.flat, o.plans, o.about = R(m.axis), R(m.flat), nil, ab
+	-- which way round goes forward
+	local half = Angle()
+	half:RotateAroundAxis(ab, 90)
+	local mid = Vector(m.axis)
+	mid:Rotate(half)
+	o.way = mid.x > 0 and 1 or -1
+	m.over = o
+	return o
+end
+
 local function PoseOne(ply, wpn, st, def, t, w, dt)
 	local m = wpn.hgMeasure
-	local fr = H.Frame(ply)
+	if m and st.over == nil then
+		local a, b = H.BoneMat(ply, "ValveBiped.Bip01_R_Hand"), H.BoneMat(ply, "ValveBiped.Bip01_L_Hand")
+		-- (some give the left hand a place that is nowhere near it)
+		local both = wpn.setlh and wpn.lhandik and a and b and m.len - m.back > 20 and a:GetTranslation():Distance(b:GetTranslation()) < 13
+		st.over = m.axis.z > 0.5 and not SPEAR[wpn:GetClass()] and not both
+	end
+	if m and st.over then m = Over(m) end	local fr = H.Frame(ply)
 	local hand, lhand = H.BoneMat(ply, "ValveBiped.Bip01_R_Hand"), H.BoneMat(ply, "ValveBiped.Bip01_L_Hand")
 	local eye, f, r, u = View(ply, st, dt)
 	if not m or not fr or not hand or not eye then return end
@@ -910,7 +1093,7 @@ local function PoseOne(ply, wpn, st, def, t, w, dt)
 		local along = d:Dot(a0)
 		st.on = along > m.back - 5 and along < m.len + 4 and (d - a0 * along):Length() < 7
 	end
-	both = both and st.on
+	both = both and st.on and not st.over
 	-- the left hand round the shaft: how far ahead of the right it holds
 	local ahead = both and (lp - hp):Dot(a0) or 0
 	if st.ahead == nil then st.ahead = both and ahead > 1 end
@@ -985,8 +1168,12 @@ local function PoseOne(ply, wpn, st, def, t, w, dt)
 		pos = pos + axis * (math.sin((t - shake[1]) * shake[4] * math.pi * 2) * shake[3] * math.sin((t - shake[1]) / (shake[2] - shake[1]) * math.pi) ^ 0.5)
 	end
 	if fly then pos = pos + u * (1.7 * Bump(t, fly[1], 0.16) - 1.5 * Bump(t, fly[1] - 0.2, 0.2) - 1.7 * Bump(t, fly[2] + 0.09, 0.15)) end
+	local up, tilt, spinning = Flick(st, t)
+	-- it goes a little round with what is turning on it
+	pos = pos + u * up + r * (0.35 * spinning * math.sin(t * 13)) + u * (0.35 * spinning * math.cos(t * 13))
 
 	local _, ang = LocalToWorld(vector_origin, Hold(m, plan.side), vector_origin, axis:AngleEx(flat))
+	ang:RotateAroundAxis(r, tilt)
 	-- a head right above the hand would be in your face
 	if both and not st.ahead then pos = pos + f * (2.6 * Follow(st, "far", Curve(tm, function(q) return def[q - 1] and def[q - 1].sl or 0 end, i, t), dt, 0.14)) end
 	pos = Reach(fr, "R", pos, 22.4)
@@ -1085,6 +1272,7 @@ local function PoseOne(ply, wpn, st, def, t, w, dt)
 
 	-- out of the hand and back: it turns beside the arm, across it, never through it
 	wpn.hgFly = nil
+	Loose(ply, wpn, st, m, t, w, dt, ang, fore, both)
 	if fly and t > fly[1] and t < fly[2] then
 		local s = (t - fly[1]) / (fly[2] - fly[1])
 		local about = fore - axis * fore:Dot(axis)
@@ -1094,8 +1282,7 @@ local function PoseOne(ply, wpn, st, def, t, w, dt)
 		H.Fingers(ply, "R", { -10, -16, -10, w = w * math.min(Smooth(s / 0.1), Smooth((1 - s) / 0.08)), amp = 0.12, rate = 6, lag = 0.7 })
 	end
 end
-local function PoseTwo(ply, wpn, st, def, t, w, dt)
-	local eye, f, r, u = View(ply, st, dt)
+local function PoseTwo(ply, wpn, st, def, t, w, dt)	local eye, f, r, u = View(ply, st, dt)
 	local fr = H.Frame(ply)
 	local mr, ml = H.BoneMat(ply, "ValveBiped.Bip01_R_Hand"), H.BoneMat(ply, "ValveBiped.Bip01_L_Hand")
 	if not eye or not fr or not mr or not ml then return end
@@ -1116,7 +1303,7 @@ local function PoseTwo(ply, wpn, st, def, t, w, dt)
 	o[3] = o[3] + (math.sin(now * 1.9) * 0.12 + math.sin(now * 0.83) * 0.07) * w
 	local pr, pl = mr:GetTranslation(), ml:GetTranslation()
 	local c = (pr + pl) * 0.5
-	local shift = f * o[1] + r * o[2] + u * o[3]
+	local shift, held = f * o[1] + r * o[2] + u * o[3], nil
 	for _, h in ipairs({ { "R", mr, pr, 1 }, { "L", ml, pl, -1 } }) do
 		if h[1] == "R" and hg.CanUseRightHand(ply) or h[1] == "L" and wpn.lhandik then
 			local ang, d = h[2]:GetAngles(), h[3] - c
@@ -1129,12 +1316,15 @@ local function PoseTwo(ply, wpn, st, def, t, w, dt)
 			ang:RotateAroundAxis(u, g[2])
 			ang:RotateAroundAxis(f, g[3])
 			H.Place(ply, wpn, h[1], LerpVector(w, h[3], Reach(fr, h[1], c + d + shift + r * (pull * h[4]), 23.4)), ang, 1)
+			if h[1] == "R" then held = ang end
 		end
 	end
+	-- (what grows out of a fist or hangs between two hands does not turn in them)
+	if held and wpn.hgMeasure and st.kind ~= "wire" then Loose(ply, wpn, st, wpn.hgMeasure, t, w, dt, held, f, true) else wpn.hgFree = nil end
 end
 
 function hg.MeleeInspectHands(ply, ent, wpn)
-	if ent ~= ply or not IsValid(wpn) or not wpn.ismelee2 then return end
+	if ent ~= ply or not IsValid(wpn) or not wpn.ismelee2 or wpn.InspectPoint then return end
 	local st = wpn.hgLook
 	local now = CurTime()
 	local on = (wpn.inspect or 0) > now
@@ -1144,7 +1334,7 @@ function hg.MeleeInspectHands(ply, ent, wpn)
 	-- is only a hitch)
 	local frame = FrameNumber()
 	if st and now - st.at > 0.4 and frame - (st.frame or frame) > 3 then
-		wpn.hgLook, wpn.hgFly, wpn.hgHold = nil, nil, nil
+		wpn.hgLook, wpn.hgFly, wpn.hgFree, wpn.hgHold = nil, nil, nil, nil
 		if st.token == wpn.inspect then wpn.inspect = nil return end
 		st = nil
 	end
@@ -1180,7 +1370,7 @@ function hg.MeleeInspectHands(ply, ent, wpn)
 	st.w = math.Approach(st.w, on and 1 or 0, dt / (on and 0.35 or over and 0.4 or 0.26))
 	if st.w <= 0 and not on then
 		if over then wpn.inspect = nil end
-		wpn.hgLook, wpn.hgFly = nil, nil
+		wpn.hgLook, wpn.hgFly, wpn.hgFree = nil, nil, nil
 		return
 	end
 	if on then Sound(wpn, st, st.def.sounds, st.t) end
@@ -1191,6 +1381,27 @@ end
 function MI.Drawn(wep, mat)
 	local m = wep.hgMeasure
 	if not m then return mat end
+	local free = wep.hgFree
+	if free then
+		local pos, ang = mat:GetTranslation(), mat:GetAngles()
+		local function Rot(axis, by, pivot)
+			local at = LocalToWorld(pivot, angle_zero, pos, ang)
+			local turn = Angle()
+			turn:RotateAroundAxis(axis, by)
+			local off = pos - at
+			off:Rotate(turn)
+			ang:RotateAroundAxis(axis, by)
+			pos = at + off
+		end
+		-- rolling, it turns about the line through its own middle, not through the palm
+		if free.overBy and free.overBy ~= 0 then Rot((LocalToWorld(free.over, angle_zero, vector_origin, ang)), free.overBy, m.grip) end
+		if free.turn then Rot(free.about, free.turn, free.line and LerpVector(0.5, m.grip, m.core[0] or m.grip) or free.pivot or m.grip) end
+		if free.lag then Rot(free.lag, free.lagBy, m.grip) end
+		if free.shift then pos = pos + free.shift end
+		mat = Matrix()
+		mat:SetTranslation(pos)
+		mat:SetAngles(ang)
+	end
 	local fly = wep.hgFly
 	if fly then
 		local pos, ang = mat:GetTranslation(), mat:GetAngles()
@@ -1212,6 +1423,7 @@ end
 -- start there (autorun/client/hg_weapon_inspect_hud.lua). From where it was drawn: the
 -- bones a player has outside of drawing are not the ones the arms were posed with
 function MI.Middle(wep, k)
+	if wep.InspectPoint then return wep:InspectPoint(k) end -- looked over in its own way (the mace)
 	local m, mat = wep.hgMeasure, wep.hgSeen
 	if not wep.hgLook or not m or not mat then return end
 	k = math.Clamp(k or 0.5, 0, 1)
@@ -1221,6 +1433,7 @@ function MI.Middle(wep, k)
 end
 -- how long the whole of it takes
 function MI.Length(wep)
+	if wep.InspectLength then return wep:InspectLength() end
 	local def = TWO[MI.Kind(wep)] or ONE[MI.Kind(wep)]
 	return def and def.len * PACE or 5
 end

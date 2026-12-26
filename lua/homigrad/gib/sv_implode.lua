@@ -1,6 +1,6 @@
 -- Implosion: something takes hold of the body, lifts it a little, folds it up
 -- joint by joint with the bones going one after another, and then there is no
--- body any more. Used by the F6 menu and the "smite" vote.
+-- body any more. Used by the F6 menu, the "smite" vote and !FPSboost (sv_fpsboost.lua).
 --
 -- hg.Implode(ply, by)       by: who gets the kill (optional)
 -- implode_test [name]       admins

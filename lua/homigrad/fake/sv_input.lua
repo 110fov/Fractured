@@ -155,6 +155,6 @@ concommand.Add("force_fake", function(ply, cmd, args)
 	if not IsValid(ply.FakeRagdoll) then
 		hg.Fake(ply)
 	else
-		hg.FakeUp(ply)
+		hg.StandUp(ply)
 	end
 end)

@@ -185,6 +185,8 @@ hook.Add("Think", "HG_Nosebleed_Drips", function()
 				ply:Notify(pool[math.random(#pool)], 3)
 			end
 		end
+		-- blood detail at maximum: it runs down the face instead (homigrad/cl_max_blood.lua)
+		if hg.MaxBlood and hg.MaxBlood() then continue end
 		if (nextDrip[ply] or 0) > now then continue end
 		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 		if ent:IsDormant() or ent:GetPos():DistToSqr(EyePos()) > 1500 * 1500 then
@@ -216,11 +218,34 @@ end)
 -- only with a free left hand, not every time). Called from hg.MainTPIKFunction
 -- (cl_tpik.lua), on the shared hands (homigrad/cl_frac_hands.lua).
 --
--- Two passes under the nose with the side of the finger, a look at what came
--- off, and it is wiped on the trousers.
+-- The back of a closed fist goes hard across under the nose, elbow up, the arm carries on
+-- out to the side, and the blood is flicked off the knuckles: down, stopped dead, and once
+-- more for what is left.
 -- ---------------------------------------------------------------------------
-function hg.NoseHands(ply, ent, wpn)
-	local at = ply:GetNWFloat(NW_WIPE, 0)
+local WIPE_AT, WIPE_END = 0.46, 0.72             -- seconds: across the lip
+local FLICK, FLICK2 = 1.13, 1.5                  -- where the fist stops
+
+-- (seconds, right, forward, up from the chest, how far the wrist is cocked back)
+local FLING = {
+	{ 0.72, -7, 11, 7, 0.1 }, { 0.86, -13, 11, 6, 0.35 }, { 1.03, -11, 8, 9, 1 }, { FLICK, -8, 18, -1, -0.75 },
+	{ 1.2, -8.5, 17, 0.5, -0.3 }, { 1.4, -9.5, 11, 6, 0.8 }, { FLICK2, -7.5, 17.5, -2, -0.7 },
+	{ 1.6, -8, 16, -1.5, -0.2 }, { 1.85, -10, 11, -8, 0 }, { 2.4, -11, 4, -19, 0 },
+}
+local function Fling(t, E)
+	for i = 2, #FLING do
+		local a, b = FLING[i - 1], FLING[i]
+		if t <= b[1] then
+			local k = math.Clamp((t - a[1]) / (b[1] - a[1]), 0, 1)
+			-- into the flick it only gets faster, and there it stops
+			k = (b[1] == FLICK or b[1] == FLICK2) and k * k or E(k)
+			return Lerp(k, a[2], b[2]), Lerp(k, a[3], b[3]), Lerp(k, a[4], b[4]), Lerp(k, a[5], b[5])
+		end
+	end
+	local e = FLING[#FLING]
+	return e[2], e[3], e[4], e[5]
+end
+
+function hg.NoseHands(ply, ent, wpn)	local at = ply:GetNWFloat(NW_WIPE, 0)
 	if at <= 0 then return end
 	local f = (CurTime() - at) / WIPE_LEN
 	if f < 0 or f >= 1 or ent ~= ply or not ply:Alive() or not IsValid(wpn) then return end
@@ -231,29 +256,48 @@ function hg.NoseHands(ply, ent, wpn)
 	local nose, look = NosePos(ply)
 	if not fr or not nose then return end
 	local E = H.Ease
-	local up = fr.up
+	local up, t = fr.up, f * WIPE_LEN
 	local yaw = Angle(0, look.y, 0)
 	local fwd, right = yaw:Forward(), yaw:Right()
 
-	-- across under the nose, right to left: once slowly, once quickly
-	local pass = f < 0.2 and 0 or f < 0.38 and E((f - 0.2) / 0.18) or f < 0.45 and 1 - E((f - 0.38) / 0.07) or E((f - 0.45) / 0.12)
-	local press = math.sin(math.Clamp((f - 0.2) / 0.37, 0, 1) * math.pi)
-	local face = nose - up * (2.1 - 0.35 * press) + fwd * (2.2 - 0.7 * press) + right * Lerp(pass, 2.6, -3.4)
-	local seen = fr.mid + fr.fwd * 13 - fr.right * 5 - up * 1.5
-	local leg = fr.mid - fr.right * 9.5 + fr.fwd * (3.5 + 1.5 * math.sin(f * 40)) - up * (21 + 2 * E((f - 0.86) / 0.08))
+	-- up to the far side of the nose, pressed on, and across
+	local pass = math.Clamp((t - WIPE_AT) / (WIPE_END - WIPE_AT), 0, 1)
+	pass = pass * pass * (2.2 - 1.2 * pass)
+	local press = E((t - 0.3) / 0.14) * (1 - E((t - WIPE_END + 0.04) / 0.08))
+	local face = nose - up * (1.7 - 0.5 * pass) + fwd * (3.4 - 1.5 * press) + right * Lerp(pass, 3.4, -5.5)
+	-- the back of the hand is on the lip, the knuckles lead round as the arm opens
+	local fFace = right * Lerp(pass, 0.95, 0.55) + fwd * Lerp(pass, 0.1, 0.75) + up * Lerp(pass, 0.05, 0.3)
+	local nFace = fwd * Lerp(pass, 0.9, 0.5) - up * 0.45 - right * 0.2 * pass
 
-	local toLook, toLeg = E((f - 0.57) / 0.1), E((f - 0.74) / 0.11)
-	local palm = LerpVector(toLeg, LerpVector(toLook, face, seen), leg)
-	-- side of the finger against the lip, then the palm turned up to the eyes, then flat on the leg
-	local fingers = LerpVector(toLeg, LerpVector(toLook, right * 0.9 + up * 0.25 + fwd * 0.1, fr.right * 0.75 + fr.fwd * 0.35 + up * 0.35), -up * 0.9 + fr.fwd * 0.3)
-	local normal = LerpVector(toLeg, LerpVector(toLook, -fwd * 0.8 - up * 0.45, up * 0.5 - fr.fwd * 0.8), fr.right)
-	local ang = H.PalmAngle(fingers, normal)
-	local w = E(f / 0.17) * (1 - E((f - 0.9) / 0.1))
+	local r, o, u, cock = Fling(t, E)
+	local out = fr.mid + fr.right * r + fr.fwd * o + up * u
+	-- the forearm throws it, the wrist snaps after it
+	local fOut = fr.fwd * (0.85 - 0.25 * cock) + up * (0.15 + 0.85 * cock) - fr.right * 0.2
+	local nOut = fr.right * 0.75 - up * 0.45 + fr.fwd * 0.3 * cock
+
+	local go = E((t - WIPE_END + 0.03) / 0.16)
+	local palm, ang = LerpVector(go, face, out), H.PalmAngle(LerpVector(go, fFace, fOut), LerpVector(go, nFace, nOut))
+	local w = E(t / 0.36) * (1 - E((t - 1.85) / 0.55))
 
 	ply.lerp_lh = 1
-	H.ElbowOut(ply, fr, "L", 12, 10, 1)
+	H.ElbowOut(ply, fr, "L", Lerp(go, 17, 11), Lerp(go, 2, 11), 1)
 	H.Place(ply, wpn, "L", H.Reach(fr, "L", H.WristFor(palm, ang), 21), ang, w)
-	-- loosely closed for the wipe, opened to look, rubbing on the way off
-	local open = toLook * (1 - toLeg)
-	H.Fingers(ply, "L", { Lerp(open, -26, -8), Lerp(open, -34, -14), Lerp(open, -20, -8), w = w, amp = open > 0.5 and 0.35 or 0.04, rate = 9 })
+	-- a closed fist all the way
+	H.Fingers(ply, "L", { -78, -102, -64, w = w, tuck = 1 })
+
+	-- what flies off it, where it stops
+	local n = t >= FLICK2 and 2 or t >= FLICK and 1 or 0
+	local had = ply.hgNoseFlick
+	if not had or had.at ~= at then had = { at = at, n = n } ply.hgNoseFlick = had end
+	if n > had.n then
+		had.n = n
+		if hg.addBloodPart and palm:DistToSqr(EyePos()) < 1000 * 1000 then
+			local away = (fr.fwd * 0.75 - up * 0.65 - fr.right * 0.35):GetNormalized()
+			for _ = 1, n == 1 and 7 or 3 do
+				local s = math.Rand(0.35, 0.8)
+				hg.addBloodPart(palm + fOut:GetNormalized() * 2.5 + VectorRand(-1, 1), away * math.Rand(90, 210) + VectorRand(-32, 32) + ply:GetVelocity() * 0.6, nil, s, s, false, false, ply)
+			end
+		end
+		ply:EmitSound("weapons/slam/throw.wav", 50, math.random(128, 142), n == 1 and 0.22 or 0.14)
+	end
 end

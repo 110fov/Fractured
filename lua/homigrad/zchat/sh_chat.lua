@@ -1,5 +1,7 @@
 local maxLength = CreateConVar("zchat_maxmessagelength", "256", {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Maximum message length allowed")
 
+CreateConVar("hg_chat_gifs", "1", {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "GIFs that people link are shown in the chat", 0, 1)
+
 if CLIENT then
 	local fontSize = CreateClientConVar("zchat_fontsize", 7, true, false, "Self explanatory", 3, 10)
 	local fontName = CreateClientConVar("zchat_font", "Bahnschrift", true, false, "Self explanatory, should be available to GMod")
@@ -21,6 +23,9 @@ if CLIENT then
 	local adminShow = ConVarExists("zb_admin_show_voicechat") and GetConVar("zb_admin_show_voicechat") or CreateClientConVar("zb_admin_show_voicechat","0",false,false,"Show voicechat panels for admins",0,1)
 	hook.Add("PlayerStartVoice","RemoveVoicePanles",function(ply)
 		if !IsValid(ply) then return end
+		ply.hgTalks = true
+		-- after a round there is a box of its own for it (roundend/cl_roundend_voice.lua)
+		if zb and zb.ROUND_STATE == 3 then return true end
 		local lply = LocalPlayer()
 		if IsValid(lply) and lply:IsAdmin() and adminShow:GetBool() then return end
 
@@ -116,7 +121,9 @@ if CLIENT then
 		local text = {}
 
 		for _, v in ipairs({...}) do
-			if (istable(v) or isstring(v)) then
+			if isstring(v) then
+				text[#text + 1] = hg.Emoji and hg.Emoji.Out(v) or v
+			elseif istable(v) then
 				text[#text + 1] = v
 			elseif (isentity(v) and v:IsPlayer()) then
 				text[#text + 1] = team.GetColor(v:Team())
@@ -240,7 +247,7 @@ else
 	net.Receive("zChatMessage", function(len, ply)
 		local text = net.ReadString()
 
-		local maxLen = maxLength:GetInt()
+		local maxLen = math.max(maxLength:GetInt(), text:find("https?://") and 500 or 0)
 
 		if (text:utf8len() > maxLen) then
 			text = text:utf8sub(0, maxLen)

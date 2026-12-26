@@ -70,7 +70,7 @@ local LOADOUTS = {
 	doctor = {
 		[1] = {"weapon_painkillers", "weapon_bandage_sh"},
 		[2] = {"weapon_scalpel", "weapon_medkit_sh"},
-		[3] = {"weapon_bigbandage_sh", "weapon_tourniquet", "weapon_adrenaline"},
+		[3] = {"weapon_bigbandage_sh", "weapon_tourniquet", "weapon_hg_scissors", "weapon_adrenaline"},
 	},
 	huntsman = {
 		[2] = {"weapon_bayonet"},

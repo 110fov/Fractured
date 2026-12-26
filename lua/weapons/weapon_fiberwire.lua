@@ -1229,22 +1229,14 @@ if SERVER then
 end
 
 if CLIENT then
-    -- The prompt: a big E with the wire going through it. Every press drags the wire to the
-    -- other side, tears the letter further apart and shakes the lot.
+    -- The prompt: the key on its dab of paint and what it does. It beats like a pulse, never
+    -- quite holds still, and every press throws it about and sends red in from the edges.
     local K = hg and hg.Kit
     if K and K.Fonts then
         K.Fonts("fwsaw", function(mk)
-            mk("FracSawKey", 170, 400, K.HEAD)
+            mk("FracSawKey", 46, 400, K.HEAD)
             mk("FracSawLine", 34, 400, K.HEAD)
         end)
-    end
-    local GRAD_L, GRAD_R = Material("vgui/gradient-l"), Material("vgui/gradient-r")
-    local GRAD_U, GRAD_D = Material("vgui/gradient-u"), Material("vgui/gradient-d")
-    local INK, KEY, SUB = Color(8, 4, 4), Color(236, 230, 218), Color(236, 230, 218)
-
-    local function Key(text, x, y)
-        draw.SimpleText(text, "FracSawKey", x + 5, y + 6, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText(text, "FracSawKey", x, y, KEY, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
 
     function SWEP:DrawSawPrompt()
@@ -1264,109 +1256,47 @@ if CLIENT then
         local cut, n = self:GetNW2Float("hgSaw", 0), self:GetNW2Int("hgSawN", 0)
         local h = self.hgSawUI
         if not h or now - h.t > 0.5 then
-            h = { kick = 0, shown = cut, n = n, x = 0, v = 0, was = -10, t = now, open = 0 }
+            h = { kick = 0, shown = cut, n = n, t = now, open = 0 }
             self.hgSawUI = h
         end
         h.t = now
-        if n ~= h.n then h.n, h.kick, h.was = n, 1, now end
+        if n ~= h.n then h.n, h.kick = n, 1 end
         h.kick = math.max(h.kick - ft * 4.2, 0)
         h.open = math.min(h.open + ft * 5, 1)
         h.shown = Lerp(1 - math.exp(-ft * 14), h.shown, cut)
         local kick, shown = h.kick * h.kick, h.shown
 
-        -- the wire swings over with every press; left alone it shows the movement by itself
-        local busy = now - h.was < 0.7
-        local to = busy and (n % 2 == 0 and 1 or -1) or math.sin(now * 3.4) * 0.5
-        local left = ft
-        while left > 0 do
-            local step = math.min(left, 0.01)
-            h.v = h.v + ((to - h.x) * (busy and 420 or 60) - h.v * (busy and 24 or 13)) * step
-            h.x = h.x + h.v * step
-            left = left - step
+        -- a heartbeat, quicker the further through it is: two beats close together, then rest
+        h.beat = (h.beat or 0) + ft * (1.15 + 1.1 * shown)
+        local b = h.beat % 1
+        local beat = math.exp(-b * 9) + (b > 0.22 and 0.6 * math.exp(-(b - 0.22) * 10) or 0)
+
+        -- red closes in from the edges with it, and jumps in with a press
+        if hg.PainVignette then
+            hg.PainVignette((70 + 50 * shown + 45 * beat + 120 * kick) * h.open, 150, 6, 6, 0.2 + 0.1 * shown + 0.05 * beat + 0.16 * kick)
         end
 
-        -- red closes in from the edges
-        local edge = math.min(26 + 60 * shown + 110 * kick, 200) * h.open
-        surface.SetDrawColor(120, 4, 4, edge)
-        local ew, eh = W * (0.13 + 0.05 * kick), H * (0.16 + 0.06 * kick)
-        surface.SetMaterial(GRAD_L) surface.DrawTexturedRect(0, 0, ew, H)
-        surface.SetMaterial(GRAD_R) surface.DrawTexturedRect(W - ew, 0, ew, H)
-        surface.SetMaterial(GRAD_U) surface.DrawTexturedRect(0, 0, W, eh)
-        surface.SetMaterial(GRAD_D) surface.DrawTexturedRect(0, H - eh, W, eh)
-
-        -- it never quite holds still, and a press throws it about
-        local beat = math.max(math.sin(now * 7.5), 0) ^ 6
-        local shake = (1.2 + 3 * shown + 17 * kick) * s
-        local x = W / 2 + math.Rand(-shake, shake) + h.x * 9 * s
-        local y = H * 0.68 + math.Rand(-shake, shake) * 0.7
-        local size = (1 + 0.05 * beat + 0.3 * kick) * Lerp(h.open, 1.5, 1)
-
-        -- slashes of blood behind it, one more every few strokes
-        for i = 1, 1 + math.floor(shown * 4.01) do
-            local w = (300 + 46 * i) * s * size
-            local yy = y + (i % 2 == 0 and 1 or -1) * (i - 1) * 17 * s
-            -- each one slashed across at its own angle
-            local turn = Matrix()
-            turn:Translate(Vector(x, yy, 0))
-            turn:Rotate(Angle(0, (i % 2 == 0 and 1 or -1) * (4 + i * 4), 0))
-            turn:Translate(Vector(-x, -yy, 0))
-            cam.PushModelMatrix(turn, true)
-            local tall = (92 - 11 * i) * s * size
-            K.Stroke(x - w / 2, yy - tall / 2, w, tall, i == 1 and h.open or 1, 96 + 14 * i, 6, 6, 205 - 18 * i)
-            cam.PopModelMatrix()
-        end
-
-        -- the letter, sawn in two along the wire
         local key = (input.LookupBinding("+use") or "e"):upper()
-        local gap = (3 + 15 * shown + 9 * kick) * s
-        local slip = (h.x * (5 + 12 * shown + 12 * kick)) * s
-        KEY.g, KEY.b = Lerp(math.max(shown * 0.8, kick), 230, 52), Lerp(math.max(shown * 0.8, kick), 218, 44)
-        local m = Matrix()
-        m:Translate(Vector(x, y, 0))
-        m:Scale(Vector(size, size, 1))
-        m:Rotate(Angle(0, h.x * 3 + kick * math.Rand(-5, 5), 0))
-        m:Translate(Vector(-x, -y, 0))
-        cam.PushModelMatrix(m, true)
-        render.SetScissorRect(0, 0, W, y, true)
-        Key(key, x - slip, y - gap * 0.5)
-        render.SetScissorRect(0, y, W, H, true)
-        Key(key, x + slip, y + gap * 0.5)
-        render.SetScissorRect(0, 0, 0, 0, false)
-        cam.PopModelMatrix()
-
-        -- the wire: runs far across, trembles, red as far as it is through
-        local half, wx = 250 * s, x + h.x * 120 * s
-        local tilt = h.x * 16 * s
-        local sag = math.Rand(-1, 1) * (1 + 5 * kick) * s
-        K.Line(wx - half, y - tilt + 3 * s, wx + half, y + tilt + 3 * s, 5 * s, 0, 0, 0, 190)
-        K.Line(wx - half, y - tilt, x, y + sag, 3 * s, 226, 222, 214, 255)
-        K.Line(x, y + sag, wx + half, y + tilt, 3 * s, 226, 222, 214, 255)
-        local red = half * (0.12 + 0.88 * shown)
-        local ra, rb = math.max(x - red, wx - half), math.min(x + red, wx + half)
-        K.Line(ra, y + tilt * (ra - wx) / half, rb, y + tilt * (rb - wx) / half, (4 + 5 * shown + 5 * kick) * s, 205, 14, 12, 255)
-        surface.SetDrawColor(24, 22, 22, 255)
-        surface.DrawRect(wx - half - 12 * s, y - tilt - 24 * s, 13 * s, 48 * s)
-        surface.DrawRect(wx + half - s, y + tilt - 24 * s, 13 * s, 48 * s)
-
-        -- it runs down from the cut
-        for i = 1, 9 do
-            local len = math.max(shown * 1.25 - (i * 0.37 % 1) * 0.55, 0) * (60 + (i * 53 % 70)) * s
-            if len > 1 then
-                local dx = x + (i - 5) * 25 * s + math.sin(i * 4.7) * 9 * s
-                surface.SetDrawColor(150, 8, 8, 235)
-                surface.DrawRect(dx, y, math.max((2 + i % 3) * s, 1), len)
-                K.Disc(dx + (1 + i % 3 * 0.5) * s, y + len, (2.4 + i % 3) * s, 150, 8, 8, 235)
-            end
-        end
-
-        SUB.a = 235 * h.open
-        SUB.g, SUB.b = Lerp(kick, 230, 60), Lerp(kick, 218, 50)
-        INK.a = 255
         local line = shown > 0.75 and "Finish it" or "Slit the neck"
-        local jx, jy = math.Rand(-1, 1) * 9 * kick * s, math.Rand(-1, 1) * 6 * kick * s
-        local ty = H * 0.68 + 150 * s
-        draw.SimpleText(line, "FracSawLine", W / 2 + jx + 2, ty + jy + 3, INK, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText(line, "FracSawLine", W / 2 + jx, ty + jy, SUB, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        local shake = (0.8 + 1.6 * shown + 13 * kick) * s
+        local x, y = W / 2 + math.Rand(-shake, shake), H * 0.57 + math.Rand(-shake, shake) * 0.7
+        local size = (1.35 + 0.08 * beat + 0.26 * kick) * Lerp(h.open, 1.25, 1)
+        local turn = (n % 2 == 0 and 1 or -1) * 5 * kick + math.Rand(-1, 1) * (0.25 + 2 * kick)
+
+        surface.SetFont("FracSawKey")
+        local kw = surface.GetTextSize(key)
+        surface.SetFont("FracSawLine")
+        local tw = surface.GetTextSize(line)
+        local cap = math.max(kw + 34 * s, 62 * s)
+        local left = x - (cap + 20 * s + tw) / 2
+        K.Tilt(nil, x, y, turn, size)
+            -- pale, and red for the moment it is pressed
+            local a = 255 * h.open
+            K.Stroke(left - 5 * s, y - 29 * s, cap * 1.16, 58 * s, h.open, Lerp(kick, 226, 176), Lerp(kick, 220, 18), Lerp(kick, 208, 14), a)
+            local ink = Lerp(kick, 18, 240)
+            draw.SimpleText(key, "FracSawKey", left + cap / 2, y, Color(ink, ink, ink, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            K.Text(line, "FracSawLine", left + cap + 20 * s, y, Color(238, Lerp(kick, 232, 90), Lerp(kick, 220, 78), a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        K.TiltEnd()
     end
 
     function SWEP:DrawHUD()

@@ -487,7 +487,9 @@ end
 
 local function applyPosture(rag, posture)
 	-- fractured: a stiffened body is held by joint locks, driving it too makes it fly
-	if not IsValid(rag) or rag.hgEuphoriaStiff or (hg.Motor and hg.Motor.Busy(rag, 4)) then return end
+	-- the muscles do it now (fake/sv_posture_motor.lua, called from sv_tonic.lua): this pulled
+	-- every bone towards an angle in the world and turned the whole body with it
+	if hg.Posture or not IsValid(rag) or rag.hgEuphoriaStiff or (hg.Motor and hg.Motor.Busy(rag, 4)) then return end
 
 	local data = hg.brainfuckv2.postures[posture]
 	if not data then return end

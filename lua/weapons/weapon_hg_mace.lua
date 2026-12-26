@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Mace"
-SWEP.Instructions = "A blunt medieval weapon built for crushing armor, the mace features a solid metal head mounted on a reinforced shaft. Designed to deliver high-impact strikes, it was favored by foot soldiers and knights for its reliability against plate and chainmail."
+SWEP.Instructions = "A blunt medieval weapon built for crushing armor, the mace features a solid metal head mounted on a reinforced shaft. Designed to deliver high-impact strikes, it was favored by foot soldiers and knights for its reliability against plate and chainmail.\n\nLMB: swing. Right with D, left with A, overhead with S, or each in turn.\nHold LMB: wind up. Overhead, or with D from the right, with A from the left, with S an uppercut.\nRMB: block. RMB + LMB: drive the head into them."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -19,7 +19,7 @@ SWEP.DamageType = DMG_SLASH
 SWEP.HoldPos = Vector(-33.5,5,0)
 
 SWEP.AttackTime = 0.4
-SWEP.AnimTime1 = 1.9
+SWEP.AnimTime1 = 1.7
 SWEP.WaitTime1 = 1.3
 SWEP.ViewPunch1 = Angle(1,2,0)
 
@@ -220,6 +220,7 @@ function SWEP:PrimaryAttackAdd(ent)
     if SERVER and IsValid(ent) and self:IsEntSoft(ent) then
         self:GetOwner():EmitSound("sledgehit/hit" .. math.random(1,3) .. ".mp3", 50, math.random(95, 115))
     end
+    if SERVER then hg.HeavySwing.Landed(self, ent) end
 end
 
 SWEP.NoHolster = true
@@ -234,3 +235,108 @@ SWEP.SwingAng = -165
 SWEP.SwingAng2 = 0
 
 SWEP.MinSensivity = 0.87
+
+---------------------------------------------------------------------------
+-- Both hands and the mace itself are posed, not played from a clip:
+-- homigrad/melee_combat/cl_mace_pose.lua. Here: which way it is swung, and that the
+-- blow goes the way the head of it goes.
+---------------------------------------------------------------------------
+-- winding up: melee_combat/sh_melee_charge.lua (hit: share of the swing until it lands)
+SWEP.MeleeCharge = { delay = 0.15, wind = 0.9, min = 0.45, hold = 0, hit = 0.17, slow = 1.1, dmg = 1.8, pen = 1.5, stam = 1.8 }
+
+-- which way it goes, and that an uppercut sends them up: melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+local V = hg.HeavySwing
+SWEP.AttackSwing = V.WHOOSH.short[1]
+
+function SWEP:SetupDataTables()
+	self.BaseClass.SetupDataTables(self)
+	self:NetworkVar("Int", 11, "SwingDir")
+end
+
+-- winding up, it can still be brought over to another side
+function SWEP:ThinkAdd() V.Choose(self) end
+
+function SWEP:PlayAnim(anim, time, cycling, callback, reverse, sendtoclient, forceSeq, from)
+	-- (called by the attack itself: on the server and on the client that swings it)
+	if anim == "attack" and not forceSeq and self.SetSwingDir then forceSeq = V.Begin(self, "mace") end
+	if CLIENT then
+		if GetPredictionPlayer and IsValid(GetPredictionPlayer()) and not IsFirstTimePredicted() then return end
+		local MP = hg.MacePose
+		if MP and MP.Posed(self) and self:GetOwner():GetActiveWeapon() == self then
+			if hg.MeleeCharge then hg.MeleeCharge.AnimStarted(self, forceSeq, anim) end
+			self.hgStruck = nil
+			if anim == "attack" then
+				local dir, full = string.match(forceSeq or "mace_1", "^mace_(%d)(_?%a*)$")
+				full = full == "_full"
+				-- slowed down with the clip when they are tired; the middle of the blow
+				local part = full and self.MeleeCharge.hit or self.AttackTime / self.AnimTime1
+				MP.Swing(self, tonumber(dir) or 1, full, time * part + self.AttackTimeLength * 0.5 * (time / self.AnimTime1), time)
+			elseif anim == "attack2" then
+				MP.Bash(self, time * self.Attack2Time / self.AnimTime2 + 0.03, time * 0.68)
+			else
+				MP.Stop(self)
+			end
+			return
+		end
+	end
+	return self.BaseClass.PlayAnim(self, anim, time, cycling, callback, reverse, sendtoclient, forceSeq, from)
+end
+
+if CLIENT then
+	function SWEP:FracHold(ply, ent)
+		if hg.MacePose and hg.MacePose.Posed(self, ply) then hg.MacePose.Hands(self, ply, ent) end
+	end
+
+	function SWEP:FracBody()
+		if hg.MacePose and hg.MacePose.Posed(self) then return hg.MacePose.Body(self) end
+	end
+
+	function SWEP:SetHandPos(noset)
+		local ply = self:GetOwner()
+		if not (hg.MacePose and hg.MacePose.Posed(self, ply)) then return self.BaseClass.SetHandPos(self, noset) end
+		-- (FracHold does the rest)
+		self.rhandik, self.lhandik = true, true
+		local r, l = ply:LookupBone("ValveBiped.Bip01_R_Hand"), ply:LookupBone("ValveBiped.Bip01_L_Hand")
+		ply.rhold, ply.lhold = r and ply:GetBoneMatrix(r), l and ply:GetBoneMatrix(l)
+	end
+
+	function SWEP:DrawWorldModel2()
+		local owner = self:GetOwner()
+		if IsValid(owner) and hg.MacePose and hg.MacePose.Posed(self, owner) then
+			if not owner.shouldTransmit or owner.NotSeen then return end
+			return hg.MacePose.Draw(self, owner)
+		end
+		-- lying on the floor, thrown, or somebody else's: the clips of its own model
+		if self.mcOwnModel then
+			self.mcOwnModel, self.mcSt = nil, nil
+			self.hgDrawHide = nil
+			if IsValid(owner) and owner:IsPlayer() and owner:GetActiveWeapon() == self then self:PlayAnim("idle", 10, true) end
+		end
+		return self.BaseClass.DrawWorldModel2(self)
+	end
+
+	function SWEP:Camera(eyePos, eyeAng, view, vellen)
+		local owner = self:GetOwner()
+		if not (hg.MacePose and hg.MacePose.Posed(self, owner)) then return self.BaseClass.Camera(self, eyePos, eyeAng, view, vellen) end
+		hg.MacePose.View(self, eyeAng)
+		view.origin = eyePos - (angle_difference_localvec * 150) - (position_difference * 0.5)
+		view.angles = eyeAng
+		return view
+	end
+
+	function SWEP:OnStruck(soft)
+		if not (hg.MacePose and hg.MacePose.Posed(self)) then return end
+		hg.MacePose.Struck(self, soft)
+		return true
+	end
+
+	function SWEP:OnThrown()
+		if not (hg.MacePose and hg.MacePose.Posed(self)) then return end
+		hg.MacePose.Struck(self, false, true)
+		return true
+	end
+
+	function SWEP:InspectPoint(k) return hg.MacePose and hg.MacePose.Point(self, k) end
+	function SWEP:InspectLength() return hg.MacePose and hg.MacePose.LookLength or 5 end
+end

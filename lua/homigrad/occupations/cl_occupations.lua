@@ -633,8 +633,8 @@ function hg.OpenSkillsMenu(opts)
 
 	frame.Paint = function(self, fw, fh)
 		K.Ground(fw, fh, 0.52, 0.3)
-		K.Text(K.Say("skills title", self.Help and "What is this?" or self.Record and "Your record" or "Skill tree", 0.05), "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
-		draw.SimpleText(self.Help and "How the skill tree works" or self.Record and "What " .. self.PlayerName .. " has done so far" or "What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		K.Text(K.Say("skills title", self.Help and "What is this?" or self.XP and "XP by the round" or self.Record and "Your record" or "Skill tree", 0.05), "FracK_Title", U(88), U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+		draw.SimpleText(self.Help and "How the skill tree works" or self.XP and "What every round paid you, and what for" or self.Record and "What " .. self.PlayerName .. " has done so far" or "What " .. self.PlayerName .. " did before all this", "FracK_Text", U(90), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		local lv, money = LevelAndMoney(ply)
 		draw.SimpleText("Level " .. lv, "FracK_Head", fw - U(90), U(72), PALE, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		draw.SimpleText(Money(money) .. " fracture$ to spend", "FracK_Text", fw - U(90), U(128), SOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
@@ -666,7 +666,8 @@ function hg.OpenSkillsMenu(opts)
 		K.Swap(function()
 			if not IsValid(self) then return end
 			if IsValid(self.Record) then self.Record:Remove() end
-			self.Record = nil
+			if IsValid(self.XP) then self.XP:Remove() end
+			self.Record, self.XP = nil, nil
 			if on and hg.DrawPlayerRecord then
 				local card = hg.DrawPlayerRecord(self)
 				card:SetPos(U(90), U(206))
@@ -675,6 +676,25 @@ function hg.OpenSkillsMenu(opts)
 			end
 			board:SetVisible(not on)
 			self.Detail:SetVisible(not on)
+			self.HelpButton:SetVisible(not on)
+			self.XPButton:SetVisible(on)
+		end, { down = not on })
+	end
+
+	-- XP by the round, from the button at the top of the record (xp/cl_xp_rounds.lua)
+	function frame:ShowXP(on)
+		if self.Closing or on == IsValid(self.XP) or not IsValid(self.Record) or not hg.DrawXPRounds then return end
+		K.Swap(function()
+			if not IsValid(self) or not IsValid(self.Record) then return end
+			if IsValid(self.XP) then self.XP:Remove() end
+			self.XP = nil
+			if on then
+				local page = hg.DrawXPRounds(self)
+				page:SetPos(U(90), U(214))
+				page:SetSize(W - U(180), H - U(214) - U(124))
+				self.XP = page
+			end
+			self.Record:SetVisible(not on)
 		end, { down = not on })
 	end
 
@@ -699,11 +719,16 @@ function hg.OpenSkillsMenu(opts)
 	end
 
 	local back = K.Button(frame, { text = "Return", font = "FracK_Sub", click = function()
-		if frame.Help then frame:ShowHelp(false) elseif frame.Record then frame:ShowRecord(false) else CloseSkillsMenu() end
+		if frame.Help then frame:ShowHelp(false) elseif frame.XP then frame:ShowXP(false) elseif frame.Record then frame:ShowRecord(false) else CloseSkillsMenu() end
 	end })
 	back:SetPos(U(90) - U(18), H - U(92))
 	help = K.Button(frame, { text = "What the fuck is this?", font = "FracK_Sub", align = 1, click = function() frame:ShowHelp(true) end })
-	help:SetPos((W - help:GetWide()) / 2, H - U(92))
+	help:SetPos((W - help:GetWide()) / 2, U(78)) -- at the top, between the title and the money
+	frame.HelpButton = help
+	local xpb = K.Button(frame, { text = function() return frame.XP and "Record" or "XP" end, font = "FracK_Sub", align = 1, wide = U(220), click = function() frame:ShowXP(not frame.XP) end })
+	xpb:SetPos((W - xpb:GetWide()) / 2, U(78))
+	xpb:SetVisible(false)
+	frame.XPButton = xpb
 	local stats = K.Button(frame, { text = function() return frame.Record and "Skill tree" or "Your stats" end, font = "FracK_Sub", align = 2, click = function()
 		frame:ShowRecord(not frame.Record)
 	end })
@@ -713,7 +738,7 @@ end
 -- Esc in game while it's open goes back instead of opening the pause menu
 hook.Add("OnShowZCityPause", "FracSkillsMenu", function()
 	if IsValid(skillsFrame) then
-		if skillsFrame.Help then skillsFrame:ShowHelp(false) elseif skillsFrame.Record then skillsFrame:ShowRecord(false) else CloseSkillsMenu() end
+		if skillsFrame.Help then skillsFrame:ShowHelp(false) elseif skillsFrame.XP then skillsFrame:ShowXP(false) elseif skillsFrame.Record then skillsFrame:ShowRecord(false) else CloseSkillsMenu() end
 		return false
 	end
 end)

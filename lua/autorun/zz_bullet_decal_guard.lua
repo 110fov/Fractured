@@ -96,8 +96,9 @@ hook.Add("EntityFireBullets", "HG_BulletImpactDecalGuard", function(ent, data)
 	if not data then return end
 
 	local oldCallback = data.Callback
-	data.Callback = function(attacker, tr, dmgInfo)
-		local ret = oldCallback and oldCallback(attacker, tr, dmgInfo) or nil
+	-- (the bullet and the gun come after these three: going through things needs them)
+	data.Callback = function(attacker, tr, dmgInfo, ...)
+		local ret = oldCallback and oldCallback(attacker, tr, dmgInfo, ...) or nil
 
 		local hit = tr and tr.Entity
 		if IsBody(hit) then

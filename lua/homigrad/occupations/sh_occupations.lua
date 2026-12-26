@@ -25,13 +25,13 @@ O.Info = {
 			"Better med administration, dislocation fixes and CPR.",
 			"Better med usage; spawn with painkillers and a bandage.",
 			"Easier dislocation fixes; check a pulse by grabbing the head and pressing R; spawn with a scalpel and medkit.",
-			"Big bandage, tourniquet and epi pen; hear their heartbeat and see detailed damage info when checking a pulse.",
+			"Big bandage, tourniquet, scissors and epi pen; hear their heartbeat and see detailed damage info when checking a pulse.",
 		},
 		details = {
 			base = "Bandages, pills and medkits last far longer in your hands: at full power each use takes about 60% less of the item. Popping dislocated joints back in is much more reliable and never goes wrong, and your CPR is around 60% stronger without the risk of hurting the person you're working on.",
 			t1 = "Your med use gets better again on top of the base bonus. You also start every round with painkillers and a bandage, so you're never caught with nothing.",
 			t2 = "Dislocations become easy to fix. Grab someone's head and press R to read their pulse for as long as you hold on. You start with a scalpel and a full medkit as well.",
-			t3 = "The full kit: a big bandage, a tourniquet and an epi pen on spawn. Checking someone's pulse now lets you hear their heartbeat and tells you how much they're bleeding, how many wounds they have and how much pain they're in.",
+			t3 = "The full kit: a big bandage, a tourniquet, scissors and an epi pen on spawn. Checking someone's pulse now lets you hear their heartbeat and tells you how much they're bleeding, how many wounds they have and how much pain they're in.",
 		},
 	},
 	huntsman = {

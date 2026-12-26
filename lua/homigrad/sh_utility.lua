@@ -532,10 +532,6 @@ end
 
 		local override = (CLIENT and hg.override[ply]) or (SERVER and OverrideSpawn)
 
-		if eightbit and eightbit.EnableEffect and ply.UserID then
-			eightbit.EnableEffect(ply:UserID(), ply.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-		end
-
 		if not override then
 			hook.Run("Player Spawn", ply)
 
@@ -684,6 +680,7 @@ local IsValid = IsValid
 	local hg_shadow_debug = CLIENT and CreateClientConVar("hg_shadow_debug", "0", false, false, "Print which render passes reach the player body", 0, 1)
 	local shadowDebugSeen, shadowDebugNext = {}, 0
 	hg.renderOverride = function(self, ent, flags)
+		if hg.KillCam and hg.KillCam.Hides and hg.KillCam.Hides() then return end
 		if hg_shadow_debug and hg_shadow_debug:GetBool() and self == LocalPlayer() then
 			shadowDebugSeen[flags] = (shadowDebugSeen[flags] or 0) + 1
 			if RealTime() > shadowDebugNext then
@@ -704,7 +701,8 @@ local IsValid = IsValid
 			if !self.shouldTransmit then return end
 			ent = IsValid(ent) and ent or self
 			if ent:GetMaterial() == "NULL" then return end
-			if hg.Perf and not hg.Perf.Shadow(ent) then return end
+			-- too far off to see the pose in it: the plain one
+			if hg.Perf and not hg.Perf.Shadow(ent) then ent:DrawModel(flags) return end
 			hg.InShadowPass = true
 			local ok, err = pcall(function()
 				DrawPlayerRagdoll(ent, self)
@@ -712,6 +710,7 @@ local IsValid = IsValid
 				DrawAppearance(ent, self)
 			end)
 			hg.InShadowPass = nil
+			if hg.WriteWorn then hg.WriteWorn() end
 			if not ok and hg_shadow_debug and hg_shadow_debug:GetBool() then print("[shadow debug] error: " .. tostring(err)) end
 			return
 		end
@@ -726,19 +725,36 @@ local IsValid = IsValid
 		--local drawornot = hook_Run("PreDrawPlayer2", ent, self) // true means nodraw
 		--if drawornot then return end
 
+		-- A mirror, a camera or a screen that shows one: this picture is not taken from your
+		-- own eyes, so your head, your face and all you wear on it belong in it, and the body
+		-- moves the way the others see it.
+		hg.OtherEye = isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 or nil
+
+		local twin = hg.ShadowTwin and hg.ShadowTwin.Begin(ent)
 		DrawPlayerRagdoll(ent, self)
+		if twin then hg.ShadowTwin.End(ent, self) end
 		RenderAccessoriesCool(ent, self)
 		hook_Run("CoolPostDrawAppearance", ent, self)
 		//hg.HomigradBones(self, CurTime(), FrameTime())
 
 		if IsValid(self.OldRagdoll) then DrawAppearance(ent, self, true) end
 		if !hg.converging[self] then
-			ent:DrawModel()
+			-- pale, a little blue: an overdose (homigrad/sh_overdose.lua)
+			local od = self:GetNWFloat("hgOD", 0)
+			if od > 0.05 then
+				render.SetColorModulation(1 - 0.24 * od, 1 - 0.1 * od, 1 - 0.02 * od)
+				ent:DrawModel()
+				render.SetColorModulation(1, 1, 1)
+			else
+				ent:DrawModel()
+			end
 		else
 			DrawConversion(ent, self)
 		end
 		DrawAppearance(ent, self)
+		if hg.WriteWorn then hg.WriteWorn() end
 		hook_Run("PostDrawAppearance", ent, self)
+		hg.OtherEye = nil
 	end
 --//
 
@@ -748,17 +764,7 @@ local IsValid = IsValid
 		lean_lerp = lean_lerp or 0
 		curlean = curlean or 0
 		unmodified_angle = unmodified_angle or 0
-		local time = SysTime() - 0.01
-		hook.Add("HUDPaint", "leanin", function()
-			local ply = LocalPlayer()
-			local angles = ply:EyeAngles()
-
-			local dtime = SysTime() - time
-			time = SysTime()
-
-			local lean = (ply.lean or 0)
-			lean_lerp = LerpFT(hg.lerpFrameTime2(1,dtime), lean_lerp, lean)
-		end)
+		-- (lean_lerp follows ply.lean: homigrad/movement/sh_lean.lua)
 	end
 --//
 --\\ Player Spawn - Override Spawn
@@ -1384,8 +1390,18 @@ local IsValid = IsValid
 	end
 --//
 --\\ Can use hands
+	-- a broken arm hangs (cl_limp_pose.lua). Down on the floor the ragdoll sees to that itself;
+	-- somebody bandaging or making something uses it all the same
+	function hg.ArmLimp(ply, side)
+		local limb = side == "L" and "larm" or "rarm"
+		if CLIENT and hg.LimpTest and hg.LimpTest[limb] and ply == LocalPlayer() then return hg.LimpTest[limb] >= 1 end
+		local org = ply.organism
+		if not istable(org) or not isnumber(org[limb]) or org[limb] < 1 or org[limb .. "amputated"] then return false end
+		return not IsValid(ply.FakeRagdoll) and not ply.hgDress and not ply.hgCraft
+	end
+
 	function hg.CanUseLeftHand(ply)
-		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+		if hg.ArmLimp(ply, "L") then return false end		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
 		if ent.organism and ent.organism.larmamputated then
 			return false
@@ -1399,7 +1415,7 @@ local IsValid = IsValid
 		end
 
 		-- (picked up just now: both hands are on it already)
-		local deploying = wep and not (wep.FromHands and wep:FromHands()) and (wep.deploy and (wep.deploy - CurTime()) > (wep.CooldownDeploy / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
+		local deploying = wep and not (wep.FromHands and wep:FromHands()) and (wep.deploy and (wep.deploy - CurTime()) > ((wep.DeployLen and wep:DeployLen() or wep.CooldownDeploy or 1) / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
 
 		return (not ((((ply:GetTable().ChatGestureWeight or 0) > 0.1 or
 			(ply:GetNWBool("TauntLeftHand", false) and ply:GetNWFloat("StartTaunt", 0) + 0.1 < CurTime()) or
@@ -1410,6 +1426,7 @@ local IsValid = IsValid
 	end
 
 	function hg.CanUseRightHand(ply)
+		if hg.ArmLimp(ply, "R") then return false end
 		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
 		if ent.organism and ent.organism.rarmamputated then
@@ -1559,6 +1576,7 @@ local IsValid = IsValid
 				local delay = SERVER and hg.ItemGrabDelay and hg.ItemGrabDelay(ply, wep) or 0
 				timer.Simple(delay,function()
 					if not IsValid(ply) or not IsValid(wep) or wep:GetOwner() ~= ply then return end
+					if wep.hgShockHold then return end -- a live wire has the hand (sv_electrocution.lua)
 					if delay > 0 and (not ply:Alive() or (ply.organism and ply.organism.otrub)
 						or (ply:GetActiveWeapon() ~= oldwep and ply:GetActiveWeapon() ~= wep)) then return end
 					hook.Run("PlayerSwitchWeapon",ply,oldwep,wep)
@@ -1740,8 +1758,9 @@ duplicator.Allow( "homigrad_base" )
 --//
 
 --\\ Just shared freelook limits
-	hg.MaxLookX,hg.MinLookX = 55,-55 
-	hg.MaxLookY,hg.MinLookY = 45,-45
+	-- (over the shoulder: the whole upper body turns with it, homigrad/cl_look_pose.lua)
+	hg.MaxLookX,hg.MinLookX = 105,-105
+	hg.MaxLookY,hg.MinLookY = 55,-55
 --//
 --\\ Give ammo on weapon spawn
 	local hg_giveammomul = CreateConVar("hg_giveammomul", 0, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Multiply given ammo for weapon spawned from spawnmenu")

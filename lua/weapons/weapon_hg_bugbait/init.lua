@@ -16,7 +16,7 @@ end
 
 if SERVER then
 	local function IsIndianPoopUser(ply)
-		return IsValid(ply) and ply:IsPlayer() and ply.PlayerClassName == "indian"
+		return IsValid(ply) and ply:IsPlayer() and (ply.PlayerClassName == "indian" or hg.IsLunatic(ply))
 	end
 
 	local function StripPoopFromNonIndian(ply)
@@ -24,7 +24,7 @@ if SERVER then
 		-- An unset class means the class system has not assigned anyone yet;
 		-- do not strip before we can tell (the sweep catches it later).
 		local class = ply.PlayerClassName
-		if not class or class == "" or class == "indian" then return end
+		if not class or class == "" or class == "indian" or hg.IsLunatic(ply) then return end
 
 		local wep = ply:GetWeapon("weapon_hg_bugbait")
 		if not IsValid(wep) then return end
@@ -87,7 +87,7 @@ function SWEP:Deploy( wep )
 	-- strip it, but stopping the deploy keeps the first frame from showing it.
 	if SERVER then
 		local owner = self:GetOwner()
-		if IsValid(owner) and owner.PlayerClassName and owner.PlayerClassName ~= "indian" then
+		if IsValid(owner) and owner.PlayerClassName and owner.PlayerClassName ~= "indian" and not hg.IsLunatic(owner) then
 			timer.Simple(0, function()
 				if IsValid(owner) then owner:StripWeapon("weapon_hg_bugbait") end
 			end)

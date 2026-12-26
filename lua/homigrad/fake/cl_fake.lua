@@ -213,7 +213,7 @@ local angleZero = Angle(0,0,0)
 local deathlerp = 0
 local tblfollow = {}
 local lerpasad = 0
-local hg_allow_gopro = GetConVar("hg_allow_gopro_pos")
+local hg_allow_gopro = GetConVar("hg_allow_gopro")
 CalcView = function(ply, origin, angles, fov, znear, zfar)
 	if GetViewEntity() ~= (ply or LocalPlayer()) then return end
 	local oldorigin = -(-origin)
@@ -416,8 +416,9 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	
 	if ply.organism and ply.organism.otrub then view.angles = att_Ang end
 
-	if hg_gopro:GetBool() and hg_allow_gopro:GetBool() then
-		return GoProCam(follow, origin, angles, fov, znear, zfar)
+	if hg.LensOn and hg.LensOn() then
+		local cam = GoProCam(ply, origin, view.angles, lerpfovadd2, nil, nil, follow)
+		if cam then return cam end
 	end
 
 	hook.Run("PostHGCalcView", ply, view)
@@ -500,7 +501,7 @@ function hg.UnfakeBlend(ent, ply)
 	local k = math_Clamp((CurTime() - from) / fade, 0, 1)
 	k = k * k * (3 - 2 * k)
 
-	local head = ply == lply and lply == GetViewEntity() and ent:LookupBone("ValveBiped.Bip01_Head1")
+	local head = ply == lply and lply == GetViewEntity() and not hg.OtherEye and ent:LookupBone("ValveBiped.Bip01_Head1")
 	for i = 0, ent:GetBoneCount() - 1 do
 		local a, m2 = pose[i], ply:GetBoneMatrix(i)
 		if not a or not m2 then continue end
@@ -710,6 +711,23 @@ hook.Add("InitPostEntity","fuckyou",function()
 	for i, ply in player.Iterator() do
 		ply:SetNWVarProxy("RagdollDeath",funcrag)
 		ply:SetNWVarProxy("FakeRagdoll", funcrag)
+	end
+end)
+
+-- (somebody who joined after you had nobody watching for their first fall: until they spawned
+-- again everything done to the lying body went to where they had stood)
+hook.Add("NetworkEntityCreated", "hg_watch_falls", function(ent)
+	if not ent:IsPlayer() then return end
+	ent:SetNWVarProxy("RagdollDeath", funcrag)
+	ent:SetNWVarProxy("FakeRagdoll", funcrag)
+end)
+timer.Create("hg_watch_falls", 0.3, 0, function()
+	for _, ply in player.Iterator() do
+		local rag = ply:GetNWEntity("FakeRagdoll")
+		if not IsValid(ply.FakeRagdoll) and IsValid(rag) and ply:Alive() and rag:GetNWEntity("ply") == ply then
+			-- (twice in a row: it may be on its way)
+			if ply.hgMissedFall == rag then funcrag(ply, "FakeRagdoll", nil, rag) else ply.hgMissedFall = rag end
+		else ply.hgMissedFall = nil end
 	end
 end)
 

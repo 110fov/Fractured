@@ -151,7 +151,7 @@ local threatCountdownStarted = false
 local threatCountdownStartTime = 0
 local threatLastSecond = -1
 local threatPulseScale = 1
-local TODAY_INTRO_END = 8.5
+local TODAY_INTRO_END = 10
 local TODAY_INTRO_GRACE = 2
 
 local roundSoundRoundID = nil
@@ -509,7 +509,7 @@ function MODE:HUDPaint()
 	if team == TEAM_THREAT and threatSpawnAt > 0 then
 		local waiting = now < threatSpawnAt
 		local fadeout = math.Clamp((threatSpawnAt + 1.5 - now) / 1.5, 0, 1)
-		local revealEnd = zb.ROUND_START + 8.5
+		local revealEnd = zb.ROUND_START + 10
 
 		if (waiting or fadeout > 0) and now >= revealEnd then
 			local alpha = waiting and 1 or fadeout
@@ -529,7 +529,7 @@ function MODE:HUDPaint()
 	-- victims never learn when the threats are coming. Drawn after the waiting
 	-- screen so it stays visible on top of it.
 	local threatRemain = math.max(threatSpawnAt - now, 0)
-	local introEndsAt = zb.ROUND_START + 8.5
+	local introEndsAt = zb.ROUND_START + 10
 	local showThreatCountdown = team == TEAM_THREAT and threatSpawnAt > 0 and threatRemain > 0 and now >= introEndsAt
 
 	if showThreatCountdown and not threatCountdownStarted then
@@ -616,7 +616,7 @@ function MODE:HUDPaint()
 
 	-- Round intro. Victims keep the homicide bystander intro; threats get the
 	-- Overstimulated intro set in the bundled Hatch font.
-	if zb.ROUND_START + 8.5 > now then
+	if zb.ROUND_START + 10 > now then
 		local fade = math.Clamp(zb.ROUND_START + 8 - now, 0, 1)
 
 		if team == TEAM_THREAT then

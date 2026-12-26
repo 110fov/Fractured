@@ -28,7 +28,7 @@ end
 local function Tell(ply, toss, big, pos, ang, rec, late, rate, held)
 	net.Start("FracItemHands")
 	net.WriteEntity(ply)
-	net.WriteUInt(toss or 0, 3)
+	net.WriteUInt(toss or 0, 4)
 	net.WriteBool(big)
 	net.WriteVector(pos)
 	net.WriteAngle(ang)
@@ -159,13 +159,34 @@ end
 
 -- A weapon thrown at somebody (weapon_melee.lua): the arm swings it, it leaves the hand
 -- after hg.TOSS_WINDUP seconds
-hg.TOSS_WINDUP = 0.35
+hg.TOSS_WINDUP = hg.ItemMoves.WINDUP
 function hg.WeaponToss(ply, wep, rate)
 	if not CanMove(ply) then return end
-	local kind = hg.ItemMoves.PickToss(ply, wep.TwoHanded)
+	local kind = hg.ItemMoves.PickThrow(ply, wep)
 	wep.fracToss = kind
 	ply.fracTossUntil = CurTime() + 1.5
-	Tell(ply, kind, wep.TwoHanded and true or false, ply:EyePos(), ply:EyeAngles(), { wep = wep:EntIndex() }, false, rate, true)
+	Tell(ply, kind, false, ply:EyePos(), ply:EyeAngles(), { wep = wep:EntIndex() }, false, rate, true)
+	ply:ViewPunch(Angle(-1.2, kind == 7 and -1.6 or -0.8, 0))
+end
+
+-- What was thrown starts at the eyes, most weapons do that themselves: it leaves the hand
+-- instead, and goes to where they look all the same.
+function hg.ThrownFromHand(ply, wep, ent, kind)
+	if not IsValid(ent) or not IsValid(ply) or IsValid(ply.FakeRagdoll) then return end
+	local phys = ent:GetPhysicsObject()
+	if not IsValid(phys) then return end
+	local vel = phys:GetVelocity()
+	local speed = vel:Length()
+	if speed < 100 then return end -- it hit somebody right in front of them
+	local eye, aim = ply:EyePos(), ply:GetAimVector()
+	local tr = util.TraceLine({ start = eye, endpos = eye + aim * 4000, filter = { ply, ent, wep }, mask = MASK_SHOT })
+	if tr.HitPos:DistToSqr(eye) < 95 * 95 then return end
+	local hand = hg.TossFrom(ply, ent, kind)
+	local dir = (tr.HitPos - hand):GetNormalized()
+	ent:SetPos(hand)
+	phys:SetPos(hand)
+	phys:SetVelocity(dir * speed)
+	if ent.PointFirst and ent.UpdatePointFirst then ent:UpdatePointFirst(dir) end
 end
 
 -- the second half of a throw, for a weapon that has just left the hand
@@ -182,7 +203,10 @@ local function FromHand(ply, ent, kind)
 	local yaw = Angle(0, ply:EyeAngles().y, 0)
 	local x, y, z = hg.ItemMoves.At(T.hand, T.release)
 	local eye = ply:EyePos()
-	local to = eye + yaw:Forward() * (x - 2) + yaw:Right() * y + Vector(0, 0, z - 9)
+	-- (thrown hard, the whole body has gone down and forward with it)
+	local fwd, low = -2, 9
+	if T.hips then fwd, low = 2, 17 end
+	local to = eye + yaw:Forward() * (x + fwd) + yaw:Right() * y + Vector(0, 0, z - low)
 	local tr = util.TraceHull({ start = eye, endpos = to, mins = Vector(-3, -3, -3), maxs = Vector(3, 3, 3), filter = { ply, ent }, mask = MASK_SOLID })
 	return tr.HitPos
 end

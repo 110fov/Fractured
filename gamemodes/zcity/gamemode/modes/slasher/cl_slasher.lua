@@ -24,7 +24,7 @@ net.Receive("slasher_start", function()
     end)
 end)
 
-local INTRO_LEN = 8.5
+local INTRO_LEN = 10
 local KILLER_AT, DAWN_AT = 60, 300
 
 function MODE:RenderScreenspaceEffects()
@@ -76,7 +76,7 @@ function MODE:HUDPaint()
         local left = math.max(KILLER_AT - t, 0)
         local open = math.Clamp((t - KILLER_AT) / K.INTRO_OPEN, 0, 1)
         if open > 0 then
-            if hg.IntroCamera then hg.IntroCamera(KILLER_AT + K.INTRO_OPEN - t) end
+            
             K.Reveal(open)
         else
             surface.SetDrawColor(0, 0, 0, 255)

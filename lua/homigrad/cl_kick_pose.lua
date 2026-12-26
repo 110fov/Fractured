@@ -54,6 +54,11 @@ STOMPS[7].arms = { -- pumped twice, with both stamps
 	L = { { 0, 1, 4, -20 }, { 0.27, 7, 6, -9 }, { 0.53, -2, 9, -17 }, { 0.81, 12, 8, -1 }, { 1.03, 5, 9, -16 }, { 1.3, -5, 10, -17 }, { 2.05, 1, 4, -20 } },
 }
 
+-- (more of them, with a pose of their own, in cl_kick_charge.lua: 9 the sweep, 10 the
+-- charged side kick, 11 the spinning hook kick)
+hg.KickStyles = hg.KickStyles or {}
+for k, v in pairs(KICKS) do hg.KickStyles[k] = v end
+
 -- where on such a curve at t (a hermite curve: no stops at the points)
 local function Along(keys, t)
 	local n = #keys
@@ -95,7 +100,7 @@ local function Hump(t, from, inn, back, out) return Ease((t - from) / inn) * (1 
 -- is a posed kick playing on them right now, and which
 function hg.KickStyleOf(ply)
 	if ply:GetNWFloat("InLegKick", 0) <= CurTime() then return end
-	local style = KICKS[ply:GetNWInt("hg_KickStyle", 1)]
+	local style = hg.KickStyles[ply:GetNWInt("hg_KickStyle", 1)]
 	local anim = ply:GetNWString("hg_CustomAnim", "")
 	if style and string.StartWith(anim, "kick_") then return style end
 	return anim == "curbstomp_base" and STOMPS[ply:GetNWInt("hg_KickStyle", 1)] or nil
@@ -191,7 +196,41 @@ local function TurnFoot(ent, bone, ang)
 	hg.bone_apply_matrix(ent, bone, m)
 end
 
-hg.PoseTools = { TurnBone = TurnBone, PosOf = PosOf, Smooth = Smooth }
+hg.PoseTools = { TurnBone = TurnBone, PosOf = PosOf, Smooth = Smooth, Ease = Ease, Hump = Hump, Along = Along, TurnFoot = TurnFoot, KeepHands = KeepHands, PutHands = PutHands }
+
+-- Where a kick goes is settled as the leg leaves the floor. Turn the camera after that and the
+-- body does not spin round on one leg with it: it finishes where it was going, the head and
+-- what is held stay with your eyes, and the rest comes round as the foot is set down.
+local function KickYaw(ply, t, last)
+	local start = ply:GetNWFloat("hg_CustomAnimStartTime", 0)
+	local eye = ply:EyeAngles().y
+	local now = CurTime()
+	if ply.hgKickYawAt ~= start then ply.hgKickYawAt, ply.hgKickYaw, ply.hgKickYawT = start, eye, now end
+	if t < 0.5 then
+		ply.hgKickYaw = math.ApproachAngle(ply.hgKickYaw, eye, 300 * (now - ply.hgKickYawT))
+		ply.hgKickYawT = now
+	end
+	local off = math.Clamp(math.AngleDifference(ply.hgKickYaw, eye), -100, 100) * (1 - Ease((t - 1.35) / (last - 1.35)))
+	ply.hgKickYawNow = eye + off
+	return eye + off, off
+end
+
+local function Face(ent, ply, wep, off)
+	if math.abs(off) < 0.5 then return end
+	local own = ply == LocalPlayer() and hg.ThroughOwnEyes()
+	local armed = IsValid(wep) and not wep.GetFists
+	local kept = armed and KeepHands(ent, own, wep) or nil
+	local r = Angle(0, ply:EyeAngles().y + off, 0):Right()
+	TurnBone(ent, B .. "Pelvis", ply:GetPos(), r, 0, off, vector_origin)
+	local back = armed and math.Clamp(-off, -72, 72) or math.Clamp(-off, -30, 30)
+	for _, name in ipairs({ "Spine1", "Spine2" }) do
+		local at = PosOf(ent, B .. name)
+		if at then TurnBone(ent, B .. name, at, r, 0, back * 0.5, vector_origin) end
+	end
+	local neck = PosOf(ent, B .. "Neck1")
+	if neck then TurnBone(ent, B .. "Neck1", neck, r, 0, math.Clamp(-off - back, -55, 55), vector_origin) end
+	if kept then PutHands(ent, kept) end
+end
 
 -- how far into the kick; 1 is the moment it hits (cycle 0.33 on the server). It
 -- stands still for a moment when it lands on something (sh_hitstop.lua)
@@ -256,6 +295,8 @@ end
 -- called at the end of the camera (cl_camera.lua)
 function hg.KickView(ply, view, mul)
 	if hg.FistPose and hg.FistPose.View then hg.FistPose.View(ply, view) end
+	if hg.KickChargeView then hg.KickChargeView(ply, view, mul) end
+	if hg.BhopView then hg.BhopView(ply, view, mul or 1) end
 	if ply:GetNWFloat("InLegKick", 0) <= CurTime() or IsValid(ply:GetNWEntity("FakeRagdoll")) then return end
 	local anim = ply:GetNWString("hg_CustomAnim", "")
 	local style = hg.KickStyleOf(ply) or anim == "curbstomp_base" and STOMPS[4] or string.StartWith(anim, "kick_") and KICKS[3]
@@ -263,8 +304,8 @@ function hg.KickView(ply, view, mul)
 	mul = (mul or 1) * CamMul(ply, ply:GetActiveWeapon())
 	if not style or len <= 0 or mul <= 0 then return end
 	local t = KickTime(ply, start, len)
-	if t < 0 or t > 2.42 then return end
-	local x, y, z, p, yaw, roll, fov = Cam(ply, style, t, len)
+	if t < 0 or t > (style.last or 2.42) then return end
+	local x, y, z, p, yaw, roll, fov = (style.cam or Cam)(ply, style, t, len)
 	-- a recorded animation does not bring the chest along: never back into your own collar
 	if not hg.KickStyleOf(ply) then x, y = math.max(x, 0), y * 0.3 end
 	local flat = Angle(0, ply:EyeAngles().y, 0)
@@ -285,7 +326,7 @@ local function OwnChest(ent, f, r, pelvis, x, y, z, mul, armed)
 end
 
 -- both arms of a stomp, fists clenched
-local function StompArms(ent, style, t, f, r, shock, w, own)
+local function StompArms(ent, style, t, f, r, shock, w, own, blade)
 	for _, side in ipairs({ "R", "L" }) do
 		local s = side == "R" and 1 or -1
 		local shoulder, hand = PosOf(ent, B .. side .. "_UpperArm"), PosOf(ent, B .. side .. "_Hand")
@@ -299,7 +340,8 @@ local function StompArms(ent, style, t, f, r, shock, w, own)
 			local high = math.Clamp((z + 17) / 16, 0, 1)
 			hg.ReachLimb(ent, B .. side .. "_UpperArm", B .. side .. "_Forearm", B .. side .. "_Hand",
 				LerpVector(w, hand, want), r * (Lerp(high, 0.6, 1) * s) - f * Lerp(high, 0.9, 0.3) - UP * (0.6 * high), 0.985)
-			if hg.FistPose and hg.FistPose.Close then hg.FistPose.Close(ent, side, w) end
+			-- (the hand with the knife is closed round it already)
+			if not (blade and side == "R") and hg.FistPose and hg.FistPose.Close then hg.FistPose.Close(ent, side, w) end
 		end
 	end
 end
@@ -312,7 +354,7 @@ local function Stomp(ent, ply, wep, style, t, len)
 	local lb, rb = ent:LookupBone(B .. "L_Foot"), ent:LookupBone(B .. "R_Foot")
 	local angL, angR = ent:GetBoneMatrix(lb):GetAngles(), ent:GetBoneMatrix(rb):GetAngles()
 
-	local flat = Angle(0, ply:EyeAngles().y, 0)
+	local flat = Angle(0, ply.hgKickYawNow or ply:EyeAngles().y, 0)
 	local f, r = flat:Forward(), flat:Right()
 
 	-- One movement: the knee is still coming up as the hips start to drop, the foot is
@@ -340,7 +382,7 @@ local function Stomp(ent, ply, wep, style, t, len)
 	-- (raised fists are a stance that is bent forward already)
 	local fists = not armed and IsValid(wep) and wep:GetFists()
 	local blade = armed and wep.ismelee
-	local much = blade and 0.4 or armed and 0.55 or fists and 0.7 or 1
+	local much = blade and 0.75 or armed and 0.55 or fists and 0.7 or 1
 	local shock = Shock(ply, t, len) * much
 	local up = lift * (1 - down)
 	local wind = Lerp(Ease((t - 0.52) / 0.56), -15, 14) * weight * much
@@ -349,9 +391,24 @@ local function Stomp(ent, ply, wep, style, t, len)
 	-- the arms start a little before the leg and are the last to come to rest
 	local swing = Hump(t, 0, 0.36, 1.45, 0.75)
 	local free = not armed and IsValid(wep)
+	-- somebody with a knife stands bowed over it, legs apart, more so the further down they
+	-- look: for a stomp they come up over the left foot, or the knee ends up in the chest.
+	-- What is held in one hand goes along with that arm (it hangs on the hand, as in a throw)
+	local bow, over = 0, vector_origin
+	local loose = blade and not own and not wep.TwoHanded and not wep.hgLook and not wep.hgSwapAt and not wep.hgCharge
+	if blade and not own then
+		local neck = PosOf(ent, B .. "Neck1")
+		if neck then
+			local d = neck - pelvis
+			bow = math.Clamp(math.deg(math.atan2(d:Dot(f), d.z)) - 7, 0, 65) * weight
+		end
+		local d = planted - pelvis
+		over = (f * (d:Dot(f) * 0.75) + r * (d:Dot(r) * 0.45) + UP * math.Clamp(legLen * 0.96 - math.abs(d.z), 0, 9)) * weight
+	end
+	if loose then wep.hgTossHand = math.max(wep.hgTossHand or 0, CurTime() + 0.05) end
 
 	local spot = ply:GetNWVector("hg_StompAt", planted + f * 18) + UP * 4.5
-	local shift = UP * (air - style.drop * sink - crouch + 0.8 * lift * (1 - down)) + f * ((own and 2 or 5) * sink) - r * (1.6 * lift * (1 - down))
+	local shift = over + UP * (air - style.drop * sink - crouch + 0.8 * lift * (1 - down)) + f * ((own and 2 or 5) * sink) - r * (1.6 * lift * (1 - down))
 	if own then
 		-- the chest goes with the camera
 		local l = shift:Length()
@@ -372,19 +429,19 @@ local function Stomp(ent, ply, wep, style, t, len)
 			if kept then PutHands(ent, kept) end
 		end
 	else
-		local kept = armed and KeepHands(ent, false, wep) or nil
-		lean = lean * (blade and 0.25 or fists and 0.4 or much)
-		TurnBone(ent, B .. "Pelvis", pelvis, r, -lean * 0.4, -wind * 0.6, shift, nil, f, tip * 0.6)
+		local kept = armed and not loose and KeepHands(ent, false, wep) or nil
+		lean = lean * (blade and 0.7 or fists and 0.4 or much)
+		TurnBone(ent, B .. "Pelvis", pelvis, r, bow * 0.3 - lean * 0.4, -wind * 0.6, shift, nil, f, tip * 0.6)
 		local waist = PosOf(ent, B .. "Spine1") or pelvis
-		TurnBone(ent, B .. "Spine1", waist, r, -lean * 0.35 - hunch * 0.5 - 5 * shock, wind * 0.9, vector_origin, nil, f, tip * 0.4)
+		TurnBone(ent, B .. "Spine1", waist, r, bow * 0.45 - lean * 0.35 - hunch * 0.5 - 5 * shock, wind * 0.9, vector_origin, nil, f, tip * 0.4)
 		local chest = PosOf(ent, B .. "Spine2")
-		if chest then TurnBone(ent, B .. "Spine2", chest, r, -lean * 0.25 - hunch * 0.5 - 4 * shock, wind * 0.8, vector_origin) end
+		if chest then TurnBone(ent, B .. "Spine2", chest, r, bow * 0.25 - lean * 0.25 - hunch * 0.5 - 4 * shock, wind * 0.8, vector_origin) end
 		-- the eyes never leave the spot
 		local neck = PosOf(ent, B .. "Neck1")
-		if neck then TurnBone(ent, B .. "Neck1", neck, r, lean * 0.3 + hunch * 0.6 - 9 * weight - 6 * shock, -wind * 1.1, vector_origin, nil, f, -tip * 0.8) end
+		if neck then TurnBone(ent, B .. "Neck1", neck, r, lean * 0.3 - bow * 0.6 + hunch * 0.6 - 9 * weight - 6 * shock, -wind * 1.1, vector_origin, nil, f, -tip * 0.8) end
 		if kept then PutHands(ent, kept) end
 	end
-	if free then StompArms(ent, style, t, f, r, shock, swing, own) end
+	if free or loose then StompArms(ent, style, t, f, r, shock, swing, own, loose) end
 
 	hg.ReachLimb(ent, B .. "L_Thigh", B .. "L_Calf", B .. "L_Foot", planted + UP * (air * 0.9) - f * (air * 0.35), f - r * 0.2)
 	-- up on the ball of the foot at the top, flat again for the weight
@@ -414,10 +471,14 @@ function hg.StyledKick(ent, ply, wep, style)
 	local start, len = ply:GetNWFloat("hg_CustomAnimStartTime", 0), ply:GetNWFloat("hg_CustomAnimDelay", 0)
 	if len <= 0 then return end
 	local t = KickTime(ply, start, len)
+	if t < 0 or t > (style.last or 2.42) then return end
+	local _, off = KickYaw(ply, t, style.last or 2.42)
+	Face(ent, ply, wep, off)
 	if style.hop then
 		if t >= 0 and t < 2.2 then Stomp(ent, ply, wep, style, t, len) end
 		return
 	end
+	if style.pose then return style.pose(ent, ply, wep, style, t, len) end
 	if t < 0 or t > 2.42 then return end
 
 	local pelvis, planted, rest = PosOf(ent, B .. "Pelvis"), PosOf(ent, B .. "L_Foot"), PosOf(ent, B .. "R_Foot")
@@ -450,7 +511,7 @@ function hg.StyledKick(ent, ply, wep, style)
 
 	local look = ply:EyeAngles()
 	local pitch = math.NormalizeAngle(look.p)
-	local flat = Angle(0, look.y, 0)
+	local flat = Angle(0, ply.hgKickYawNow or look.y, 0)
 	local f, r = flat:Forward(), flat:Right()
 
 	local own = ply == LocalPlayer() and hg.ThroughOwnEyes()

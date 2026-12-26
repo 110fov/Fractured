@@ -48,6 +48,7 @@ local client = {
 	"client/cl_surface.lua",
 	"client/cl_render.lua",
 	"client/cl_lod.lua",
+	"client/cl_drawnpose.lua",
 	"client/cl_bodymesh.lua",
 	"client/cl_sources.lua",
 	"client/cl_wounds.lua",

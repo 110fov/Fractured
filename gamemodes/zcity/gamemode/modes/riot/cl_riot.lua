@@ -45,7 +45,7 @@ function MODE:RenderScreenspaceEffects()
 end
 
 function MODE:HUDPaint()
-    if zb.ROUND_START + 8.5 < CurTime() then return end
+    if zb.ROUND_START + 10 < CurTime() then return end
 	 
 	if not lply:Alive() then return end
 	zb.RemoveFade()

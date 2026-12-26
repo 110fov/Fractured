@@ -123,7 +123,7 @@ local function ApplyTraitorLoadout(ply)
 	local loadout = ParseLoadoutString(LoadoutStringFor(ply, "traitor", "hmcd_traitor_loadout"))
 	loadout = MaybeRandomise(ply, "traitor", loadout)
 	local weaponsEmpty = not istable(loadout.weapons) or #loadout.weapons == 0
-	if (not loadout.skillset and weaponsEmpty) or (loadout.skillset == "none" and weaponsEmpty) then loadout = LegacyTraitorLoadout end
+	if loadout.empty ~= true and ((not loadout.skillset and weaponsEmpty) or (loadout.skillset == "none" and weaponsEmpty)) then loadout = LegacyTraitorLoadout end
 
 	local skillset = loadout.skillset or "none"
 	local weaponsList = loadout.weapons or {}
@@ -549,7 +549,7 @@ MODE.Professions = {
 --; Названия перменных чуть чуть конченные получились, нужно будет подумать как улучшить
 --; ужас
 MODE.FadeScreenTime = 1.5
-MODE.DefaultRoundStartTime = 6
+MODE.DefaultRoundStartTime = 7.5
 MODE.RoleChooseRoundStartTime = 10
 
 MODE.RoleChooseRoundTypes = {

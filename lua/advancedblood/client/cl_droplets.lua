@@ -327,6 +327,7 @@ function D.Link(d, holder, key)
 	-- rope), and a thread for as long as one of that width takes to break into drops.
 	local sw = sqrt(4 * d.vol / C.ML_PER_CU / (3.14159 * (d.link0 or 1.5)))
 	local SB = C.StreamBreak
+	sw = sw * (SB.wide or 1) -- (fractured, blood detail at maximum)
 	d.sw = sw
 	d.tb = math.Clamp(SB.k * (sw * 25.4) ^ 1.5, SB.min, SB.max) * (0.8 + 0.4 * math.random())
 	d.stream = true

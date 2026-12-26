@@ -90,8 +90,34 @@ end
 
 local function Mine(ent)
 	local lp = LocalPlayer()
-	return IsValid(lp) and lp:Alive() and lp:GetNWEntity("FakeRagdoll") == ent
+	return IsValid(lp) and lp:Alive() and (ent == lp or lp:GetNWEntity("FakeRagdoll") == ent)
 end
+
+-- took hold of something live: stuck to it until they fall (the pose: cl_item_hands.lua)
+net.Receive("hg_electro_grab", function()
+	local ply, len = net.ReadEntity(), net.ReadFloat()
+	if not IsValid(ply) then return end
+	ply.hgShock = { at = CurTime(), len = len, seed = math.Rand(0, 9) }
+	ply.fracGrabHideAt = CurTime() + len + 0.4
+end)
+
+-- how far into it, 0-1 of the legs shooting straight, the shaking, the surges
+function hg.ShockHold(ply)
+	local z = ply.hgShock
+	if not z then return end
+	local t = CurTime() - z.at
+	if t < 0 or t > z.len + 0.35 or IsValid(ply:GetNWEntity("FakeRagdoll")) or not ply:Alive() then ply.hgShock = nil return end
+	local n = t + z.seed
+	local surge = math.max(math.sin(n * 9.3) * math.sin(n * 5.1 + 1), 0)
+	local rise = math.Clamp((t - 0.05) / 0.3, 0, 1)
+	return rise * rise * (3 - 2 * rise), math.sin(n * 57) * 0.6 + math.sin(n * 91) * 0.4, surge, t
+end
+hook.Add("StartCommand", "hg_electro_lock", function(ply, cmd)
+	if ply == LocalPlayer() and ply.hgShock and hg.ShockHold(ply) then
+		cmd:ClearMovement()
+		cmd:ClearButtons()
+	end
+end)
 
 hook.Add("Think", "hg_electro_fx", function()
 	if next(active) == nil then return end

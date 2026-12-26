@@ -24,7 +24,7 @@ local eyeStates = setmetatable({}, { __mode = "k" })
 -- first person (or GoPro) hides it, third person keeps it visible.
 local function IsLocalFirstPerson(ply)
 	if not IsValid(ply) then return false end
-	if hg_gopro and hg_gopro:GetBool() then return false end
+	if hg.LensOn and hg.LensOn() then return false end
 	if hg_thirdperson and hg_thirdperson:GetBool() then return false end
 	return GetViewEntity() == ply
 end

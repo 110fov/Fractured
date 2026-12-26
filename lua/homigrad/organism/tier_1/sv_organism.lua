@@ -13,9 +13,6 @@ local panicattack_adrenaline_add_target = 4
 local panicattack_adrenaline_add_rise_time = 14
 local panicattack_heart_roll_delay = 15
 local panicattack_heart_roll_chance = 1
-local panicattack_damage_scale = 0.006
-local panicattack_witness_radius = 850
-local panicattack_death_radius = 900
 local seizure_duration = 90
 local seizure_brain_damage_start = 80
 local seizure_brain_damage_final = 0.99
@@ -82,6 +79,7 @@ hook.Add("Org Clear", "Main", function(org)
 	if module.emotion and module.emotion[1] then module.emotion[1](org) end
 	org.brain = 0
 	org.brainFrontal = 0
+	org.hgBrainShots, org.hgBrainShotAt = nil, nil
 	org.brainParietal = 0
 	org.brainTemporal = 0
 	org.brainOccipital = 0
@@ -118,6 +116,7 @@ hook.Add("Org Clear", "Main", function(org)
 	org.rarmamputated = false
 	org.larmamputated = false
 	org.headamputated = false
+	org.torsoamputated = nil
 
 	org.furryinfected = false
 
@@ -308,6 +307,7 @@ local function build_sendtable(org)
 	sendtable.rlegamputated = org.rlegamputated
 	sendtable.rarmamputated = org.rarmamputated
 	sendtable.larmamputated = org.larmamputated
+	sendtable.llegcut, sendtable.rlegcut, sendtable.rarmcut, sendtable.larmcut = org.llegcut, org.rlegcut, org.rarmcut, org.larmcut
 	sendtable.headamputated = org.headamputated
 	sendtable.lungsfunction = org.lungsfunction
 	sendtable.eyeL = org.eyeL
@@ -404,6 +404,7 @@ local function send_bareinfo(org)
 	sendtable.rlegamputated = org.rlegamputated
 	sendtable.rarmamputated = org.rarmamputated
 	sendtable.larmamputated = org.larmamputated
+	sendtable.llegcut, sendtable.rlegcut, sendtable.rarmcut, sendtable.larmcut = org.llegcut, org.rlegcut, org.rarmcut, org.larmcut
 	sendtable.headamputated = org.headamputated
 	sendtable.LodgedEntities = org.LodgedEntities
 	sendtable.berserkActive2 = org.berserkActive2
@@ -471,6 +472,7 @@ function META2:IsStimulated()
 	return false
 end
 
+-- (only paranoia brings one on: modules/sv_emotion.lua)
 function hg.organism.AddPanicAttack(org, amount, silent)
 	if not org then return 0 end
 	if hg.organism.IsMentalDisabled() then return org.panicattackadd or 0 end
@@ -519,6 +521,7 @@ end
 local function start_seizure(owner, org, len, kind)
 	if org.hgNeckSlashActive then org.seizure = 0 return end
 	if org.seizureActive or not IsValid(owner) or not owner:IsPlayer() or not owner:Alive() then return end
+	if hg.Posture and hg.Posture.Gone(org) then org.seizure = 0 return end -- nothing left that could seize
 
 	local time = CurTime()
 	org.seizure = 1
@@ -544,53 +547,6 @@ function hg.StartSeizure(owner, len, kind)
 	if org.seizureActive then stop_seizure(owner, org) end
 	start_seizure(owner, org, len, kind)
 	org.hgSeizureTest = true
-end
-
-local function resolve_panic_attacker(victim, attacker)
-	if IsValid(attacker) then
-		if attacker:IsPlayer() then
-			return attacker
-		end
-
-		local owner = attacker.GetOwner and attacker:GetOwner()
-		if IsValid(owner) and owner:IsPlayer() then
-			return owner
-		end
-	end
-
-	if IsValid(victim) and victim.GetPhysicsAttacker then
-		local physicsAttacker = victim:GetPhysicsAttacker()
-		if IsValid(physicsAttacker) and physicsAttacker:IsPlayer() then
-			return physicsAttacker
-		end
-	end
-end
-
-local function panic_witness_event(victim, attacker, amount, radius)
-	if hg.organism.IsMentalDisabled() then return end
-	if not IsValid(victim) then return end
-	if not isnumber(amount) or amount <= 0 then return end
-
-	local victimEnt = hg.GetCurrentCharacter(victim) or victim
-	local victimPos = victimEnt.WorldSpaceCenter and victimEnt:WorldSpaceCenter() or victimEnt:GetPos()
-
-	for _, watcher in ipairs(ents.FindInSphere(victimPos, radius)) do
-		if not watcher:IsPlayer() or watcher == victim then continue end
-		if not watcher:Alive() or not watcher.organism or watcher.organism.otrub then continue end
-		if IsValid(attacker) and watcher == attacker then continue end
-
-		local watcherEnt = hg.GetCurrentCharacter(watcher) or watcher
-		local tr = util.TraceLine({
-			start = watcher:EyePos(),
-			endpos = victimPos,
-			filter = {watcher, watcherEnt, victim, victimEnt, attacker},
-			mask = MASK_SHOT
-		})
-
-		if tr.Hit then continue end
-
-		hg.organism.AddPanicAttack(watcher.organism, amount, true)
-	end
 end
 
 local numerical = {
@@ -635,19 +591,6 @@ hook.Add("HomigradDamage", "Berserk", function(ply, dmgInfo, hitgroup, ent)
 			attacker.organism.berserk = attacker.organism.berserk + 0.5
 		end
 	end)
-end)
-
-hook.Add("HomigradDamage", "PanicAttackDamage", function(ply, dmgInfo)
-	if hg.organism.IsMentalDisabled() then return end
-	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
-	if not ply.organism then return end
-
-	local amount = math.Clamp(dmgInfo:GetDamage() * panicattack_damage_scale + (dmgInfo:IsDamageType(DMG_BLAST) and 0.08 or 0), 0.03, 0.35)
-	local attacker = resolve_panic_attacker(ply, dmgInfo:GetAttacker())
-
-	hg.organism.AddPanicAttack(ply.organism, amount)
-	if dmgInfo:GetDamage() <= 0 and not dmgInfo:IsDamageType(DMG_BLAST) then return end
-	panic_witness_event(ply, attacker, math.Clamp(amount * 0.75, 0.04, 0.2), panicattack_witness_radius)
 end)
 
 local function IsWristOnlyBleed(org)
@@ -894,6 +837,7 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	end
 
 	-- fractured: a prosthetic leg (sh_prosthetics.lua) keeps you standing
+	if org.torsoamputated then org.needfake = true end
 	if ((org.llegamputated and not org.llegprosthetic) or (org.rlegamputated and not org.rlegprosthetic)) and org.berserk <= 0.3 then
 		org.needfake = true
 	end
@@ -1272,16 +1216,6 @@ end)
 
 hook.Add("PlayerDeath","next-respawn-full",function(ply)
 	ply.fullsend = true
-end)
-
-hook.Add("PlayerDeath", "PanicAttackWitnessDeath", function(victim, inflictor, attacker)
-	local realAttacker = resolve_panic_attacker(victim, attacker)
-	panic_witness_event(victim, realAttacker, 0.14, panicattack_death_radius)
-end)
-
-hook.Add("OnNPCKilled", "PanicAttackWitnessNPCDeath", function(victim, attacker, inflictor)
-	local realAttacker = resolve_panic_attacker(victim, attacker)
-	panic_witness_event(victim, realAttacker, 0.1, panicattack_death_radius)
 end)
 
 hook.Add("HG_OnWakeOtrub", "afterOtrub", function( owner )

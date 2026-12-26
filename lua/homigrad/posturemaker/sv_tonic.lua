@@ -55,6 +55,7 @@ local function SetClench(rag, on)
 end
 
 local function Unlock(rag, smooth)
+	if hg.Posture then hg.Posture.Stop(rag, smooth and math.max(smooth, 0.3) or 1.2) end
 	if hg.Euphoria and hg.Euphoria.Unstiffen then hg.Euphoria.Unstiffen(rag, smooth) end
 end
 
@@ -177,8 +178,19 @@ end
 -- Called on every organism think of a postured body. Returns the phase; the
 -- caller moves the body only while it is "pose".
 function T.Step(rag, org, kind, corpse, v2)
+	-- gun, blunt and stab wounds end in different poses
+	if hg.Posture and hg.Posture.KindFor then kind = hg.Posture.KindFor(rag, org, kind) end
 	local def = KINDS[kind]
 	if not def then return "done" end
+	if hg.Posture and hg.Posture.RagGone(rag) then
+		if rag.hgTonic then T.End(rag) end
+		return "done"
+	end
+	-- the muscles do it (fake/sv_posture_motor.lua); nil = the cord is cut
+	local function Pose()
+		local bones = LockBones(org, def.legs)
+		if bones and hg.Posture then hg.Posture.Play(rag, kind, rag.hgPostureSub or 1, 1.4, { legs = bones["ValveBiped.Bip01_L_Thigh"] or bones["ValveBiped.Bip01_R_Thigh"] or false }) end
+	end
 	-- falling from a headshot, tased, seizing: the pose comes after that
 	if hg.Motor and hg.Motor.Busy(rag, 4) then return "busy" end
 
@@ -195,6 +207,8 @@ function T.Step(rag, org, kind, corpse, v2)
 			phase = "pose", ends = now + def.pose,
 		}
 		rag.hgTonic = t
+		-- hit with something heavy: one side is always much worse
+		rag.hgPostureSub = org.hgTrauma == "blunt" and kind == "decorticate" and math_random(3) > 1 and 3 or math_random(3)
 	end
 
 	if v2 then SetClench(rag, t.phase == "pose" or t.phase == "hold") end
@@ -215,9 +229,8 @@ function T.Step(rag, org, kind, corpse, v2)
 		-- locked: the drives must let go, two forces on one joint make it jump
 		if rag.hgEuphoriaStiff then StopDrive(rag) end
 		if now < t.ends then
-			Tremble(rag, def.tremor * math.Clamp((t.ends - now) / 4, 0.25, 1))
-			-- hg_euphoria 0: no joint locks, so keep moving it into the pose instead
-			return t.noLock and "pose" or "hold"
+			Pose()
+			return "hold"
 		end
 		if corpse or t.wave >= t.waves then
 			Finish(rag, t, 2.6)
@@ -240,7 +253,10 @@ function T.Step(rag, org, kind, corpse, v2)
 		return "done"
 	end
 
-	if now < t.ends then return t.phase end
+	if now < t.ends then
+		if t.phase == "pose" then Pose() end
+		return t.phase
+	end
 
 	if t.phase == "slack" then
 		Unlock(rag, 0)
@@ -255,12 +271,7 @@ function T.Step(rag, org, kind, corpse, v2)
 	local seconds = math_Rand(def.hold[1], def.hold[2]) * 0.82 ^ t.wave
 	t.phase, t.ends = "hold", now + seconds
 	t.start = rag.brainfuckv2PoseStart
-	local bones = LockBones(org, def.legs)
-	t.noLock = bones ~= nil and not (hg.Euphoria and hg.Euphoria.Enabled())
-	if bones and hg.Euphoria and hg.Euphoria.Stiffen then
-		-- the time limit is only a safety net, the next step releases it
-		hg.Euphoria.Stiffen(rag, seconds + 3, 0, bones)
-	end
+	Pose()
 	return "hold"
 end
 
@@ -300,6 +311,8 @@ hook.Add("HomigradDamage", "hg_tonic_stimulus", function(victim, dmgInfo)
 
 	local rag = ply.FakeRagdoll
 	local t = IsValid(rag) and rag.hgTonic
+	-- (held already: it tightens, sv_posture_motor.lua)
+	if t and t.phase ~= "slack" and t.phase ~= "done" and CurTime() - (rag.hgPostureHurt or 0) > 4 then rag.hgPostureHurt = CurTime() end
 	if not t or t.kind == "fencing" or (t.phase ~= "slack" and t.phase ~= "done") then return end
 
 	local now = CurTime()

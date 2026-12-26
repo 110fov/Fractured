@@ -13,8 +13,6 @@ local graceEnd = 0
 local lastMinutePlayed = false
 
 local lastStageStation
-local lastStageBannerUntil = 0
-local lastStageName = ""
 
 local endPanel
 
@@ -52,12 +50,19 @@ hook.Add("RoundInfoCalled", "zb_gungame_endpanel_cleanup", function(rnd)
     end
 end)
 
--- kill feed (who shot who)
-local feed = {}
-local FEED_MAX = 6
-local FEED_TIME = 6
-local deathInfo = nil
 
+-- The song of the round: quiet, under everything. Whatever else this mode plays (the
+-- start, the last stage, the last minute, the win) comes instead of it.
+local SONG = "fractured/music/gungame.mp3"
+local startStation, minuteStation
+local function Loud(s) return IsValid(s) and s:GetState() == GMOD_CHANNEL_PLAYING end
+local function SongOn() return (CurrentRound and CurrentRound() or {}).name == "gungame" and zb.ROUND_STATE == 1 and not (Loud(startStation) or Loud(minuteStation) or Loud(lastStageStation)) end
+timer.Create("gungame_song", 0.25, 0, function()
+    local M = hg.RoundMusic
+    if not M then return end
+    if M.Playing(SONG) then return end -- (it stops by itself: "on")
+    if SongOn() then M.Play(SONG, { vol = 0.2, fade = 3, on = SongOn }) end
+end)
 local function GetSound(key, fallback)
     local snd = MODE.Sounds and MODE.Sounds[key]
     if snd == nil or snd == "" then return fallback end
@@ -82,10 +87,7 @@ net.Receive("gungame_start", function()
     kills = 0
     flash = 1
     lastMinutePlayed = false
-    lastStageBannerUntil = 0
-    lastStageName = ""
-    feed = {}
-    deathInfo = nil
+    if hg.RoundKills then hg.RoundKills.Clear() end
     if IsValid(endPanel) then endPanel:Remove() end
     endPanel = nil
     chat.AddText(Color(235, 235, 235), "Get kills to move up the weapon list. Get a kill with the final weapon to win.")
@@ -105,6 +107,7 @@ net.Receive("gungame_music", function()
                 station:SetVolume(1)
                 station:EnableLooping(false)
                 station:Play()
+                startStation = station
             else
                 print("[GUNGAME] PlayFile failed:", tostring(errCode), tostring(errStr))
                 surface.PlaySound(file)
@@ -130,48 +133,11 @@ end)
 net.Receive("gungame_final", function()
     local ply = net.ReadEntity()
     local finalW = net.ReadString()
-    chat.AddText(Color(255, 255, 255), string.format("[GUN GAME] %s reached the FINAL STAGE", IsValid(ply) and ply:Nick() or ""))
-    lastStageName = IsValid(ply) and ply:Nick() or ""
-    lastStageBannerUntil = CurTime() + 5
+    if IsValid(ply) and hg.RoundKills then hg.RoundKills.Final(ply:Nick(), finalW) end
     surface.PlaySound("buttons/button15.wav")
 end)
 
--- Kill feed: who shot who
-net.Receive("gungame_kill", function()
-    local killer = net.ReadEntity()
-    local victim = net.ReadEntity()
-    local killerName = net.ReadString()
-    local victimName = net.ReadString()
-    local class = net.ReadString()
-    local bullet = net.ReadBool()
-    local headshot = net.ReadBool()
-
-    local entry = {
-        killer = killer,
-        victim = victim,
-        killerName = killerName,
-        victimName = victimName,
-        weapon = WeaponName(class),
-        bullet = bullet,
-        headshot = headshot,
-        time = CurTime(),
-    }
-
-    feed[#feed + 1] = entry
-    while #feed > FEED_MAX do table.remove(feed, 1) end
-
-    local lp = LocalPlayer()
-    if IsValid(lp) and victim == lp then
-        deathInfo = {
-            killerName = killerName,
-            weapon = entry.weapon,
-            bullet = bullet,
-            headshot = headshot,
-            until_ = CurTime() + 4,
-        }
-    end
-end)
-
+-- (kills arrive with hg_round_kill: homigrad/hud/cl_round_kills.lua)
 local winStation
 local function PlayWinSound()
     local file = GetSound("win", "weapons/culling_alarmgun.mp3")
@@ -480,42 +446,6 @@ net.Receive("gungame_laststage_stop", function()
     end
 end)
 
-local function DrawKillFeed()
-    local now = CurTime()
-    local lp = LocalPlayer()
-    local x = ScrW() - ScreenScale(8)
-    local y = ScreenScale(10)
-    local step = ScreenScale(10)
-
-    for i = #feed, 1, -1 do
-        if now - feed[i].time > FEED_TIME then table.remove(feed, i) end
-    end
-
-    for i = 1, #feed do
-        local e = feed[i]
-        local age = now - e.time
-        local alpha = 255 * math.Clamp((FEED_TIME - age) / 1, 0, 1)
-
-        local text
-        if e.killerName == "" then
-            text = string.format("%s died", e.victimName)
-        else
-            text = string.format("%s %s %s with %s%s",
-                e.killerName,
-                e.bullet and "shot" or "killed",
-                e.victimName,
-                e.weapon,
-                e.headshot and " (headshot)" or "")
-        end
-
-        local involved = IsValid(lp) and (e.killer == lp or e.victim == lp)
-        local col = involved and Color(235, 235, 235, alpha) or Color(255, 255, 255, alpha)
-
-        draw.SimpleText(text, "ZB_InterfaceMedium", x + 1, y + (i - 1) * step + 1, Color(0, 0, 0, alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-        draw.SimpleText(text, "ZB_InterfaceMedium", x, y + (i - 1) * step, col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-    end
-end
-
 function MODE:HUDPaint()
     local rnd = CurrentRound and CurrentRound() or nil
     if not (rnd and rnd.name == "gungame") then return end
@@ -534,6 +464,7 @@ function MODE:HUDPaint()
                     station:SetVolume(0.35)
                     station:EnableLooping(false)
                     station:Play()
+                    minuteStation = station
                 else
                     print("[GUNGAME] lastminute PlayFile failed:", tostring(errCode), tostring(errStr))
                     surface.PlaySound(file)
@@ -542,42 +473,23 @@ function MODE:HUDPaint()
             lastMinutePlayed = true
         end
         -- (not over the round intro)
-        if CurTime() > roundStart + 8.5 then
+        if CurTime() > roundStart + 10 then
             hudY = hg.RoundTimer("Gun game", "Gun game", roundStart + roundSeconds, roundSeconds)
         end
     end
 
     -- (not over the round intro)
-    if CurTime() < graceEnd and graceEnd > 0 and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+    if CurTime() < graceEnd and graceEnd > 0 and CurTime() > ((zb and zb.ROUND_START) or 0) + 10 then
         hg.ReadyCount("Get ready", graceEnd)
     end
 
-    if currentStage and stageTotal and CurTime() > ((zb and zb.ROUND_START) or 0) + 8.5 then
+    if currentStage and stageTotal and CurTime() > ((zb and zb.ROUND_START) or 0) + 10 then
         hudY = hg.StagePlate("gungame", { title = "Level", stage = currentStage, total = stageTotal, y = hudY,
-            weapon = WeaponName(currentWeapon), kills = kills,
-            next = isFinalStage and "Final weapon: one kill wins" or ("Next: " .. WeaponName(nextWeapon)) })
+            weapon = WeaponName(currentWeapon), class = currentWeapon, kills = kills,
+            next = isFinalStage and "One kill with it wins" or ("Next: " .. WeaponName(nextWeapon)) })
+        if hg.RoundKills then hg.RoundKills.Draw(stageTotal, hudY) end
     end
 
-    if (lastStageBannerUntil or 0) > CurTime() and lastStageName ~= "" then
-        draw.SimpleText(string.format("%s reached the FINAL STAGE", lastStageName), "ZB_InterfaceMediumLarge", ScrW() * 0.5, hudY + ScreenScale(8), Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    end
-
-    -- "You were shot by ..." message
-    if deathInfo and deathInfo.until_ > CurTime() then
-        local text
-        if deathInfo.killerName == "" then
-            text = "You died"
-        else
-            text = string.format("You were %s by %s (%s)%s",
-                deathInfo.bullet and "shot" or "killed",
-                deathInfo.killerName,
-                deathInfo.weapon,
-                deathInfo.headshot and " - headshot" or "")
-        end
-        draw.SimpleText(text, "ZB_InterfaceMediumLarge", ScrW() * 0.5, ScrH() * 0.62, Color(235, 235, 235), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    end
-
-    DrawKillFeed()
 end
 
 function MODE:RenderScreenspaceEffects()
@@ -599,8 +511,7 @@ function MODE:RenderScreenspaceEffects()
 end
 
 function MODE:RoundStart()
-    feed = {}
-    deathInfo = nil
+    if hg.RoundKills then hg.RoundKills.Clear() end
     if IsValid(endPanel) then endPanel:Remove() end
     endPanel = nil
 end

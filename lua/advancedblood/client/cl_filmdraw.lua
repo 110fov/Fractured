@@ -2946,6 +2946,14 @@ function D.Paint()
 	-- in every second or third frame only. Their outlines still move, in larger steps.)
 	local scale = ABL.LOD.scale or 1
 	local rare = scale < 0.75 and FrameNumber() % (scale < 0.4 and 3 or 2) ~= 0
+	-- (fractured: with K.paintShare the painting takes that share of the time that passes, all
+	-- bodies together; one that has only just come into view is painted all the same)
+	local share = K.paintShare
+	if share then
+		D.purse = math.min((D.purse or 0) + math.min(RealFrameTime(), 0.1) * share, 0.004)
+		if D.purse <= 0 then rare = true end
+	end
+	local broke = share and D.purse <= 0
 	D.FullLook()
 	-- (phase 19, lerp: the films nearest the eye between their paintings, before anything is painted)
 	if V19.lerp or lerpLive then LerpPass(rt) end
@@ -2976,7 +2984,7 @@ function D.Paint()
 				local every = (src.dist or 1e9) < K.paintNearDist and K.paintNear or K.paintEvery
 				s.paintEv = every
 				if (work > 0 or s.starve) and left > 0 and IsValid(src.body)
-					and (fill or ((not rare or s.fullLook) and since >= every - 0.004 and (moving or work >= K.paintWork or since >= K.paintCalm))) then
+					and (fill or (not broke and (not rare or s.fullLook) and since >= every - 0.004 and (moving or work >= K.paintWork or since >= K.paintCalm))) then
 					if not s.ch.slotCount or s.ch.slotFor ~= src.body:GetModel() then
 						D.Slots(src.body, s.ch)
 						s.ch.slotFor = src.body:GetModel()
@@ -3007,6 +3015,7 @@ function D.Paint()
 			end
 		end
 	end
+	if share then D.purse = D.purse - (SysTime() - t0) end
 	if left < K.paintTexels then
 		D.stats.paints = D.stats.paints + 1
 		D.stats.ms = D.stats.ms + (SysTime() - t0) * 1000
@@ -3014,7 +3023,7 @@ function D.Paint()
 	end
 	-- The waves on running liquid, in a frame in which nothing else is painted: of one film, the
 	-- one whose turn it is among those near the eye (D.Source says which are: s.rip).
-	if not layeredNow then return end
+	if not layeredNow or broke then return end
 	-- (phase 19, rippleNear: the waves of a film nearer the eye than K.paintNearDist every
 	-- C.V19.rippleNear seconds, as often as that film is painted (K.paintNear), with the painter's
 	-- slack of a few milliseconds for the frame it falls in; others every K.rippleEvery. On the bench,
@@ -3034,6 +3043,7 @@ function D.Paint()
 			st.ripTexels = st.ripTexels + Ripple(s, now)
 			st.ripples = st.ripples + 1
 			st.ripMs = st.ripMs + (SysTime() - t0) * 1000
+			if share then D.purse = D.purse - (SysTime() - t0) end
 			break
 		end
 	end
@@ -3133,7 +3143,9 @@ hook.Add("CoolPostDrawAppearance", "ABL_FilmBones", function(ent)
 	if n <= 0 then return end
 	local h = held[ent]
 	if not h then h = {} held[ent] = h end
-	for i = 0, n - 1 do h[i] = ent:GetBoneMatrix(i) end
+	-- (written down for everybody: cl_drawnpose.lua)
+	ABL.KeepPose(ent)
+	for i = 0, n - 1 do h[i] = ABL.BoneMatrix(ent, i) end
 	h.n, h.frame = n, FrameNumber()
 end)
 
@@ -3154,11 +3166,9 @@ local function KeepBones(ent)
 		local m = h[i]
 		if m then ent:SetBoneMatrix(i, m) end
 	end
-	if h == keep then
-		for i = 0, n - 1 do keep[i] = nil end
-	end
 	D.stats.kept = (D.stats.kept or 0) + 1
 	ABL.Prof.Add("sub.body.film.bones", SysTime() - t0)
+	return h, n
 end
 
 -- The film over the body just drawn (ent: the entity that was drawn; ch: its chart; layers:
@@ -3174,7 +3184,8 @@ function D.Overlay(ent, ch, layers, passes, np, txs, hand)
 		ch.slotFor = ent:GetModel()
 	end
 	None()
-	if hand and D.cvBones:GetBool() then KeepBones(ent) end
+	local bones, boneN
+	if hand and D.cvBones:GetBool() then bones, boneN = KeepBones(ent) end
 	local n = ch.slotCount
 	local cr, cg, cb = render.GetColorModulation()
 	local blend = render.GetBlend()
@@ -3212,6 +3223,15 @@ function D.Overlay(ent, ch, layers, passes, np, txs, hand)
 			end
 		end
 		if any then
+			-- (the engine sets them up anew between two drawings: the second layer of the liquid
+			-- then hung in the air beside an arm that was held up)
+			if bones and p > 1 then
+				ent:SetupBones()
+				for i = 0, boneN - 1 do
+					local m = bones[i]
+					if m then ent:SetBoneMatrix(i, m) end
+				end
+			end
 			ent:DrawModel()
 			D.stats.passes = D.stats.passes + 1
 		end
@@ -3219,6 +3239,9 @@ function D.Overlay(ent, ch, layers, passes, np, txs, hand)
 	for i = 0, n - 1 do
 		local name = saved[i]
 		ent:SetSubMaterial(i, (name and name ~= "") and name or nil)
+	end
+	if bones == keep then
+		for i = 0, boneN - 1 do keep[i] = nil end
 	end
 	render.SetColorModulation(cr, cg, cb)
 	render.SetBlend(blend)

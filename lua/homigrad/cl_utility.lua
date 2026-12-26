@@ -134,11 +134,26 @@ hg.ConVars = hg.ConVars or {}
 	end
 
 	function hg.ClearClientsideModels()
+		-- What somebody is carrying survives the cleanup, and so do the models it is drawn
+		-- with: made again they would stand in their first frame until the next swing
+		local keep = {}
+		for _, ply in player.Iterator() do
+			for _, wep in ipairs(ply:GetWeapons()) do
+				for _, v in pairs(wep:GetTable() or {}) do
+					if isentity(v) then keep[v] = true
+					elseif istable(v) then
+						for _, v2 in pairs(v) do if isentity(v2) then keep[v2] = true end end
+					end
+				end
+			end
+		end
+		local left = {}
 		for i,mdl in pairs(hg.ClientsideModels) do
 			if not IsValid(mdl) then continue end
+			if keep[mdl] then left[#left + 1] = mdl continue end
 			mdl:Remove()
 		end
-		hg.ClientsideModels = {}
+		hg.ClientsideModels = left
 	end
 
 	hook.Add("PostCleanupMap","fuckclientsidemodels",hg.ClearClientsideModels)
@@ -589,61 +604,68 @@ players : 1 humans, 0 bots (20 max)
 	local util_DistanceToLine = util.DistanceToLine
 	local table_Add = table.Add
 
+	-- fractured: the same list as before, without making new tables and vectors for every body
+	local sizes = {} -- model -> how big it is
+	local listed = {}
 	hook.Add("Think", "CanBeSeenOrNot", function()
-		--if checkcd > CurTime() then return end
-		--checkcd = CurTime() + 1
-		local entities = ents_FindByClass("prop_ragdoll")
-		table_Add(entities, player_GetAll())
-
-		local orgents = {}
-		for ent in pairs(hg.organism_ents) do
-			if !IsValid(ent) then hg.organism_ents[ent] = nil continue end
-
-			table.insert(entities, ent)
-		end
-
-		hg.seenents = {}
-		hg.seenents2 = {}
+		local seen, seen2 = {}, {}
+		hg.seenents, hg.seenents2 = seen, seen2
 
 		if g_VR and g_VR.active then return end
 
 		local view = render_GetViewSetup()
 		local origin = view.origin
-		local angles = view.angles
-		-- the same for every entity, so worked out once
-		local forward = angles:Forward()
-		local farpoint = origin + forward * 9999
+		local forward = view.angles:Forward()
+		local ox, oy, oz, fx, fy, fz = origin.x, origin.y, origin.z, forward.x, forward.y, forward.z
 		local mincos = math_cos(math_rad(hg_fov:GetInt()))
+		local mybody, alive, spect = lply.FakeRagdoll, lply:Alive(), lply:GetNWEntity("spect")
+		local n = 0
 
-		for i = 1, #entities do
-			v = entities[i]
-			if v.shouldTransmit then
-				hg.seenents2[#hg.seenents2 + 1] = v
-			end
+		local function Look(v)
+			if listed[v] then return end
+			listed[v] = true
+			local sent = v.shouldTransmit
+			if sent then seen2[#seen2 + 1] = v end
 
-			local nochange = (v == lply.FakeRagdoll) or (lply:Alive() and v == lply) or (not lply:Alive() and v == lply:GetNWEntity("spect"))
-
-			if nochange then
+			if (v == mybody) or (alive and v == lply) or (not alive and v == spect) then
 				v.NotSeen = false
-				hg.seenents[#hg.seenents + 1] = v
-				continue
+				n = n + 1
+				seen[n] = v
+				return
 			end
 
-			local min,max = v:GetModelBounds()
-			local len = (max - min):Length()
-			local vPos = v:GetPos()
-			local _, point, _ = util_DistanceToLine(origin, farpoint, vPos)
-			local vSize = (point - vPos):GetNormalized() * len
-			local diff = (vPos + vSize - origin):GetNormalized()
-
-			if !v.shouldTransmit or (forward:Dot(diff) <= mincos) then
-				if not nochange then v.NotSeen = true end
-				if v == lply then LocalPlayerSeen = false end
-			else
-				if not nochange then v.NotSeen = false end
-				if v == lply then LocalPlayerSeen = true end
-				hg.seenents[#hg.seenents + 1] = v
+			local can = false
+			if sent then
+				local mdl = v:GetModel() or ""
+				local len = sizes[mdl]
+				if not len then
+					local mins, maxs = v:GetModelBounds()
+					len = mins and (maxs - mins):Length() or 72
+					sizes[mdl] = len
+				end
+				local p = v:GetPos()
+				local dx, dy, dz = p.x - ox, p.y - oy, p.z - oz
+				-- moved by its size towards the line you look along
+				local along = math.Clamp(dx * fx + dy * fy + dz * fz, 0, 9999)
+				local tx, ty, tz = fx * along - dx, fy * along - dy, fz * along - dz
+				local l = math.sqrt(tx * tx + ty * ty + tz * tz)
+				if l > 0 then dx, dy, dz = dx + tx / l * len, dy + ty / l * len, dz + tz / l * len end
+				l = math.sqrt(dx * dx + dy * dy + dz * dz)
+				can = l > 0 and (dx * fx + dy * fy + dz * fz) / l > mincos
 			end
+			v.NotSeen = not can
+			if v == lply then LocalPlayerSeen = can end
+			if can then
+				n = n + 1
+				seen[n] = v
+			end
+		end
+
+		for k in pairs(listed) do listed[k] = nil end
+		for _, v in ipairs(ents_FindByClass("prop_ragdoll")) do Look(v) end
+		for _, v in player.Iterator() do Look(v) end
+		for ent in pairs(hg.organism_ents) do
+			if IsValid(ent) then Look(ent) else hg.organism_ents[ent] = nil end
 		end
 	end)
 --//
@@ -689,6 +711,7 @@ players : 1 humans, 0 bots (20 max)
 			if not IsValid(ply) then return end
 			
 			ply.IsSpeak = false
+			ply.hgTalks = nil
 		end)
 
 		hg.playerInfo = hg.playerInfo or {}
@@ -704,6 +727,7 @@ players : 1 humans, 0 bots (20 max)
 			})
 
 			local volume = (talker:WaterLevel() == 3) and 0.25 or (trace.Hit and 0.5 or 1)
+			if zb and zb.ROUND_STATE == 3 then volume = 1 end -- (the round is over: no walls)
 
 			talker:SetVoiceVolumeScale(!hg.muteall and math.min(hg.playerInfo[talker:SteamID()] and hg.playerInfo[talker:SteamID()][2] or 1, volume) or 0)
 		end

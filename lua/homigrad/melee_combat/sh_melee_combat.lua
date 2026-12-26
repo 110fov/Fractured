@@ -121,7 +121,7 @@ MC.ClassSizes = {
 	weapon_pocketknife = 1, weapon_scalpel = 1, weapon_screwdriver = 1, weapon_hg_razor = 1,
 	weapon_hg_glassshard = 1, weapon_hg_glassshard_taped = 1, weapon_hg_bottle = 1,
 	weapon_hg_bottlebroken = 1, weapon_hg_mug = 1, weapon_fiberwire = 1,
-	weapon_hg_faultywiring = 1,
+	weapon_hg_faultywiring = 1, weapon_hg_scissors = 1,
 
 	weapon_melee = 2, weapon_bayonet = 2, weapon_buck200knife = 2, weapon_kabar = 2,
 	weapon_kitchenknife = 2, weapon_sogknife = 2, weapon_tridagger = 2, weapon_hg_cleaver = 2,

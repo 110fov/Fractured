@@ -26,17 +26,18 @@ local CHECK_RATE = 0.1
 local GRACE = 0.4      -- seconds of not falling before it gives up
 local GAP = 0.12       -- breath between lines
 
+-- screams only, nobody shouts words on the way down
 -- duration in seconds (SoundDuration is wrong for mp3s)
 local LINES = {
 	female = {
 		{ "female_falling.mp3", 3.16 },
-		{ "vo/npc/female01/no02.wav" },
-		{ "vo/npc/female01/help01.wav" },
+		{ "zcitysnd/female/burn/death_burn9.mp3", 4.4 },
+		{ "zcitysnd/female/burn/death_burn10.mp3", 4.4 },
 	},
 	male = {
-		{ "vo/npc/male01/no02.wav" },
-		{ "vo/npc/male01/help01.wav" },
-		{ "vo/npc/male01/no01.wav" },
+		{ "zcitysnd/male/burn/death_burn5.mp3", 5.4 },
+		{ "zcitysnd/male/burn/death_burn7.mp3", 5.4 },
+		{ "zcitysnd/male/burn/death_burn8.mp3", 5.4 },
 	},
 }
 
@@ -135,12 +136,12 @@ timer.Create("HG_FemaleFallSound", CHECK_RATE, 0, function()
 	local now = CurTime()
 
 	for _, ply in player.Iterator() do
-		if not on or Silenced(ply) then
+		if not on or Silenced(ply) or (hg.IsBurnScreaming and hg.IsBurnScreaming(ply)) then
 			if ply.hgFallScream or ply.hgFallAir then Reset(ply) end
 			continue
 		end
 
-		if ply:InVehicle() or ply:GetMoveType() == MOVETYPE_NOCLIP or ply:WaterLevel() >= 2 or GettingUp(ply) then
+		if ply:InVehicle() or (ply:GetMoveType() == MOVETYPE_NOCLIP and not IsValid(ply.FakeRagdoll)) or ply:WaterLevel() >= 2 or GettingUp(ply) then
 			if ply.hgFallScream or ply.hgFallAir then
 				Stop(ply, 0.3)
 				ply.hgFallAir, ply.hgFallCalm = nil, nil
@@ -156,7 +157,9 @@ timer.Create("HG_FemaleFallSound", CHECK_RATE, 0, function()
 		end
 
 		local vel = BodyVelocity(ply)
-		local falling = isvector(vel) and vel.z <= FALL_SPEED
+		-- (off a ledge they know it before they are fast: homigrad/fake/sv_fall_anim.lua)
+		local over = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll.hgFalling
+		local falling = over or isvector(vel) and vel.z <= FALL_SPEED
 
 		if not falling then
 			if ply.hgFallScream then
@@ -174,7 +177,7 @@ timer.Create("HG_FemaleFallSound", CHECK_RATE, 0, function()
 		ply.hgFallCalm = nil
 
 		ply.hgFallAir = ply.hgFallAir or now
-		if now - ply.hgFallAir < MIN_AIR_TIME then continue end
+		if now - ply.hgFallAir < (over and 0.05 or MIN_AIR_TIME) then continue end
 
 		-- one line at a time: the next only after this one has finished
 		if not ply.hgFallScream or now >= (ply.hgFallScreamEnd or 0) + GAP then

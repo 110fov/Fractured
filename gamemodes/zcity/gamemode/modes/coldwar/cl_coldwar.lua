@@ -40,7 +40,7 @@ local sizeH = ScreenScale(6)
 local sizeW = ScreenScale(40)
 
 function MODE:HUDPaint()
-     if StartTime + 8.5 < CurTime() then return end
+     if StartTime + 10 < CurTime() then return end
 	 
 	if not lply:Alive() then return end
 	zb.RemoveFade()

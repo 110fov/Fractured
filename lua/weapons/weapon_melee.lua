@@ -102,28 +102,6 @@ local MAIN_NATIVE_THROW = {
     weapon_hg_mug = true,
 }
 
--- Knives that get the dedicated pull-out pose. Spears, hatchets and other
--- melee weapons keep their existing pull handling.
-hg = hg or {}
-hg.PullKnifeClasses = {
-    weapon_buck200knife = true,
-    weapon_bayonet = true,
-    weapon_scalpel = true,
-    weapon_pocketknife = true,
-    weapon_kitchenknife = true,
-    weapon_sogknife = true,
-    weapon_screwdriver = true,
-    weapon_kabar = true,
-    weapon_tridagger = true,
-    weapon_hg_kukri = true,
-    weapon_hg_throwingknife = true,
-    weapon_melee = true,
-}
-
-function hg.IsPullKnife(class)
-    return isstring(class) and hg.PullKnifeClasses[class] == true
-end
-
 SWEP.DamageType = DMG_SLASH
 SWEP.DamagePrimary = 15
 SWEP.DamageSecondary = 8
@@ -210,6 +188,9 @@ function SWEP:InUse()
     local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 	local org = ply.organism
     
+	-- in a broken arm it only hangs (homigrad/cl_limp_pose.lua)
+	if ent == ply and ply:IsPlayer() and hg.ArmLimp(ply, "R") then return false end
+
 	-- held up through a stumble (homigrad/sh_stumble_arm.lua)
 	if ent != ply and hg.StumbleArm and hg.StumbleArm.On(ply) then return true end
 
@@ -303,6 +284,9 @@ if CLIENT then
             self.worldModel:SetNoDraw(true)
             self:HideEmbeddedHands(self.worldModel)
             self.worldModel:SetupBones()
+            local model = self.worldModel
+            -- the same moment of the same animation as before it was gone
+            if self.hgLastSeq then model:SetSequence(self.hgLastSeq) end
             self:CallOnRemove("remove_worldmodel1",function()
                 if IsValid(model) then
                     model:Remove()
@@ -359,108 +343,6 @@ if CLIENT then
 
     SWEP.Current = 1
 
-function SWEP:GetPullSequenceName()
-    local list = self.AnimList
-    if not list then return end
-
-    -- Every pull plays the weapon's own attack animation, held at the frame
-    -- where the hit lands so it reads as buried in the body. attack2 is only a
-    -- fallback for weapons without an authored attack clip.
-    local seq = list["attack"] or list["attack2"]
-    if istable(seq) then seq = seq[1] end
-    return isstring(seq) and seq or nil
-end
-
--- The frame where this weapon's primary attack applies damage. The attack clip
--- is played over AnimTime1 and the hit lands after AttackTime, so this ratio is
--- the fully-extended stab pose (the frame that should look buried in a body),
--- not the retract/recovery at cycle 1.
-function SWEP:GetPullBaseCycle()
-    local hitTime = tonumber(self.AttackTime) or 0.2
-    local clipTime = tonumber(self.AnimTime1) or 0.7
-    if clipTime <= 0 then return 0.3 end
-    return math.Clamp(hitTime / clipTime, 0.12, 0.55)
-end
-
-function SWEP:GetPullKnifeCycle(tugActive)
-    return math.Clamp(self:GetPullBaseCycle() + (tugActive or 0) * 0.12, 0, 0.75)
-end
-
--- Long weapons use the same impact pose, with a smaller pull-out allowance.
-function SWEP:GetPullHoldCycle(tugActive)
-    return math.Clamp(self:GetPullBaseCycle() + (tugActive or 0) * 0.1, 0, 0.7)
-end
-
--- World-space grip transform of the lodged weapon. This is the same transform
--- the lodged model uses, so the held copy's right hand can be pinned there and
--- the weapon drawn by the normal hand-follow path appears at the wound.
-function SWEP:GetStuckPullTransform(owner)
-    if not IsValid(owner) then return end
-
-    local untilT = self.GetNWFloat and (self:GetNWFloat("HG_StuckPullUntil", 0) or 0) or 0
-    if untilT <= CurTime() and owner.GetNWFloat then
-        untilT = owner:GetNWFloat("HG_StuckPullUntil", 0) or 0
-    end
-    if untilT <= CurTime() then return end
-
-    local function NWString(name)
-        local value = self.GetNWString and self:GetNWString(name, "") or ""
-        if (not isstring(value) or value == "") and owner.GetNWString then
-            value = owner:GetNWString(name, "")
-        end
-        return isstring(value) and value or ""
-    end
-
-    local function NWVector(name, default)
-        local value = self.GetNWVector and self:GetNWVector(name, default) or default
-        if (not isvector(value) or value:LengthSqr() < 0.000001) and owner.GetNWVector then
-            local ownerValue = owner:GetNWVector(name, default)
-            if isvector(ownerValue) and ownerValue:LengthSqr() > 0.000001 then
-                value = ownerValue
-            end
-        end
-        return isvector(value) and value or default
-    end
-
-    local target = self.GetNWEntity and self:GetNWEntity("HG_StuckPullTarget", NULL) or NULL
-    if not IsValid(target) and owner.GetNWEntity then
-        target = owner:GetNWEntity("HG_StuckPullTarget", NULL)
-    end
-    if not IsValid(target) then return end
-
-    local boneName = NWString("HG_StuckPullBone")
-    if boneName == "" then return end
-
-    local bone = target:LookupBone(boneName)
-    if not bone or bone < 0 then return end
-    local mat = target:GetBoneMatrix(bone)
-    if not mat then return end
-
-    local offPos = NWVector("HG_StuckPullOffsetPos", vector_origin)
-    local selfAng = self.GetNWAngle and self:GetNWAngle("HG_StuckPullOffsetAng", angle_zero)
-    local ownerAng = owner.GetNWAngle and owner:GetNWAngle("HG_StuckPullOffsetAng", angle_zero)
-    local offAng = selfAng or ownerAng or angle_zero
-    if selfAng and selfAng.p == 0 and selfAng.y == 0 and selfAng.r == 0
-        and ownerAng and (ownerAng.p ~= 0 or ownerAng.y ~= 0 or ownerAng.r ~= 0) then
-        offAng = ownerAng
-    end
-
-    local pos, ang = LocalToWorld(offPos, offAng, mat:GetTranslation(), mat:GetAngles())
-
-    local normal = NWVector("HG_StuckPullNormal", vector_up)
-    if normal:LengthSqr() < 0.000001 then normal = vector_up end
-    normal:Normalize()
-
-    local tug = self.GetNWFloat and self:GetNWFloat("HG_StuckPullTug", 0) or 0
-    local tugActive = math.Clamp((tug - CurTime()) / 0.4, 0, 1)
-    if tugActive > 0 then
-        pos = pos + normal * (6 * tugActive)
-        ang:RotateAroundAxis(ang:Right(), -10 * tugActive)
-    end
-
-    return pos, ang
-end
-
 	function SWEP:DrawWorldModel2()
 		local owner = self:GetOwner()
         
@@ -480,63 +362,12 @@ end
 
         local inuse = self:InUse()
 
-        -- Pull-out animation: draw the actual held weapon (WorldModelReal +
-        -- WorldModelExchange when the weapon has one) with its stab attack clip
-        -- held at the impact frame. ApplyStuckPullPose pins the right hand to
-        -- the lodged grip transform, so the hand-follow below places this same
-        -- weapon at the wound instead of in the idle hold position. The
-        -- separate lodged render is hidden server-side for the minigame.
-        local pullUntil = self.GetNWFloat and self:GetNWFloat("HG_StuckPullUntil", 0) or 0
-        if pullUntil <= CurTime() and IsValid(owner) and owner.GetNWFloat then
-            pullUntil = owner:GetNWFloat("HG_StuckPullUntil", 0) or 0
-        end
-        local pulling = pullUntil > CurTime()
         -- being thrown: it hangs on the hand that swings it (homigrad/cl_item_hands.lua)
         local tossing = (self.hgTossHand or 0) > CurTime()
-
-        local function ApplyPullTiming(timing)
-            if not pulling then
-                if self.HG_PullAnimActive then
-                    self.HG_PullAnimActive = nil
-                    local idleName = self.AnimList and self.AnimList["idle"]
-                    local idleSeq = idleName and WorldModel:LookupSequence(idleName)
-                    if idleSeq and idleSeq >= 0 then WorldModel:SetSequence(idleSeq) end
-                end
-                return timing
-            end
-            self.HG_PullAnimActive = true
-
-            -- Prefer the hit/stab variant over a "miss" clip when the model
-            -- has both. The pull is supposed to read as the weapon buried in a
-            -- body, not the follow-through of a whiff.
-            local function FindPullSequence(name)
-                if not isstring(name) or name == "" then return end
-
-                local candidates = {}
-                if string.find(string.lower(name), "miss", 1, true) then
-                    local stripped = string.gsub(name, "_?[Mm]iss$", "")
-                    if stripped ~= name then table.insert(candidates, stripped) end
-                    table.insert(candidates, (string.gsub(name, "[Mm]iss", "hit")))
-                    table.insert(candidates, (string.gsub(name, "[Mm]iss", "Hit")))
-                end
-                table.insert(candidates, name)
-
-                for _, candidate in ipairs(candidates) do
-                    local seq = WorldModel:LookupSequence(candidate)
-                    if seq and seq >= 0 then return candidate, seq end
-                end
-            end
-
-            local pullSeqName, pullSeq = FindPullSequence(self:GetPullSequenceName())
-            if pullSeq and pullSeq >= 0 and WorldModel:GetSequence() ~= pullSeq then
-                WorldModel:SetSequence(pullSeq)
-            end
-
-            -- Freeze the weapon on its own attack damage frame. No tug
-            -- offset: the minigame is a still frame, not a new pull animation.
-            return hg.StuckPullWeaponCycle and hg.StuckPullWeaponCycle(self)
-                or self:GetPullBaseCycle()
-        end
+        local still = hg.MeleeSwap and IsValid(owner) and hg.MeleeSwap.Still(self)
+        -- a big one that is being swung (melee_combat/cl_heavy_swing.lua)
+        local heavy = self.hvSt and hg.HeavySwing and hg.HeavySwing.On(self, owner)
+        still = still or heavy
 
         if IsValid(owner) then
             -- Switch to the held/real model before applying the sequence and
@@ -549,7 +380,7 @@ end
             end
 
             -- winding up a charged attack: its own sequence and cycle
-            local chargeCycle = not pulling and hg.MeleeCharge and hg.MeleeCharge.AnimCycle(self, WorldModel)
+            local chargeCycle = hg.MeleeCharge and hg.MeleeCharge.AnimCycle(self, WorldModel)
             if chargeCycle then
                 self.lasthuyhuy = SysTime()
                 WorldModel:SetCycle(chargeCycle)
@@ -568,7 +399,6 @@ end
                 timing = self.reverseanim and (1 - timing) or timing
 				timing = self.CustomTiming and self:CustomTiming() or timing
                 if hg.MeleeHit then timing = hg.MeleeHit.BackCycle(self) or hg.MeleeHit.Warp(self, timing) end
-                timing = ApplyPullTiming(timing)
                 
                 WorldModel:SetCycle(timing)
                 --PrintTable( WorldModel:GetSequenceList() )
@@ -579,8 +409,15 @@ end
                 end
             else
                 local timing = ((CurTime() - (self.animtime - self.animspeed))%self.animspeed) / self.animspeed
-                timing = ApplyPullTiming(timing)
                 WorldModel:SetCycle(timing)
+            end
+            -- a knife moves by itself (cl_melee_swap.lua)
+            if still then
+                local seq = WorldModel:LookupSequence(self.AnimList and self.AnimList["idle"] or "idle") or -1
+                if seq >= 0 then
+                    if WorldModel:GetSequence() ~= seq then WorldModel:SetSequence(seq) end
+                    WorldModel:SetCycle(heavy and self.cycling and ((CurTime() - (self.animtime - self.animspeed)) % self.animspeed) / self.animspeed or 0)
+                end
             end
 
             local heldModel = self:ResolveWorldModel(true)
@@ -593,7 +430,7 @@ end
             if pos and ang then pos, ang = self:HitStopPose(pos, ang) end
             if hg.MeleeSwap then
                 hg.MeleeSwap.Check(self, owner)
-                if pos and ang and self.hgSwapAt then pos, ang = hg.MeleeSwap.Pose(self, owner, pos, ang) end
+                if pos and ang then pos, ang = hg.MeleeSwap.Pose(self, owner, pos, ang) end
             end
             if pos and ang and self.hgBlockAt and hg.MeleeCombat and hg.MeleeCombat.BlockPose then
                 pos, ang = hg.MeleeCombat.BlockPose(self, pos, ang)
@@ -616,23 +453,21 @@ end
             WorldModel:SetAngles(self:GetAngles())
 		end
 
+        self.hgLastSeq = WorldModel:GetSequence()
         WorldModel:SetupBones()
 
         -- where the hands hold it. The hands are placed from this (SetHandPos): while
         -- it hangs on the hand itself they would be chasing each other
-        if inuse and not pulling and IsValid(owner) and (self.hgLook or self.hgWantMeasure or tossing) then
+        if inuse and IsValid(owner) and (self.hgLook or self.hgWantMeasure or tossing or still) then
             local hold = {}
             for i = 0, WorldModel:GetBoneCount() - 1 do hold[i] = WorldModel:GetBoneMatrix(i) end
-            self.hgHold = hold
+            self.hgHold, self.hgHoldAt, self.hgHoldTurn = hold, WorldModel:GetPos(), WorldModel:GetAngles()
         else
             self.hgHold = nil
         end
         
-        -- While pulling, always follow the animated right hand. Holding E keeps
-        -- InUse true for the whole minigame, which used to freeze the weapon at
-        -- the idle hold position instead of the attack follow-through.
         -- (looked over, it hangs on the hand too: cl_melee_inspect.lua)
-        if IsValid(owner) and (!inuse or pulling or self.hgLook or self.hgWantMeasure or tossing) then
+        if IsValid(owner) and (!inuse or self.hgLook or self.hgWantMeasure or tossing or still) then
             local bon = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             if not bon then return end
             local mat = ent:GetBoneMatrix(bon)
@@ -669,13 +504,14 @@ end
                     mata = invmat * mata
                     WorldModel:SetBoneMatrix(i, mata)
                 end
+                if heavy then hg.HeavySwing.Model(self, WorldModel, mat) end
             end
         end
 
         if self.hgDrawHide then return end -- the hand is still on its way to it
 
         if not self.WorldModelExchange then
-            if self.hgSwapAt and hg.MeleeSwap then hg.MeleeSwap.TurnBones(self, WorldModel) end
+            if (self.hgSwapAt or self.hgStance) and hg.MeleeSwap then hg.MeleeSwap.TurnBones(self, WorldModel) end
             WorldModel:DrawModel()
         end
 
@@ -705,7 +541,7 @@ end
                 pos,ang = LocalToWorld(self.weaponPos,self.weaponAng,huy and mat and mat:GetTranslation() or self.worldModel:GetPos(),huy and mat and mat:GetAngles() or self.worldModel:GetAngles())
                 if hg.MeleeSwap and huy and mat and IsValid(owner) then
                     if self.ModePoses then pos, ang = hg.MeleeSwap.HammerPose(self, mat)
-                    elseif self.hgSwapAt then pos, ang = hg.MeleeSwap.TurnModel(self, self.worldModel, pos, ang) end
+                    elseif self.hgSwapAt or self.hgStance then pos, ang = hg.MeleeSwap.TurnModel(self, self.worldModel, pos, ang) end
                 end
             end
 
@@ -981,16 +817,7 @@ local host_timescale = game.GetTimeScale
 
 function SWEP:Camera(eyePos, eyeAng, view, vellen)
     //self:SetHandPos()
-    local pulling = self.GetNWFloat and (self:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()
-    if not pulling then
-        local owner = self:GetOwner()
-        if IsValid(owner) and owner.GetNWFloat then
-            pulling = (owner:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()
-        end
-    end
-
     if self.DrawWorldModel2 then self:DrawWorldModel2() end
-    if pulling then return end
 
     local WorldModel = self.worldModel
 
@@ -1060,11 +887,8 @@ function SWEP:SetHandPos(noset)
 	self.lhandik = self.setlh and IsValid(owner) and (ply:GetTable().ChatGestureWeight < 0.1) and hg.CanUseLeftHand(ply) and !(owner.suiciding and self.SuicideNoLH) and not self.hgDraw
 	-- stumbling: one hand is enough for most of them, the other one is for the balance
 	if self.lhandik and !self.TwoHanded and hg.StumbleArm and hg.StumbleArm.On(ply) then self.lhandik = false end
-
-	local forcePullHands = self.GetNWFloat and self:GetNWFloat("HG_StuckPullUntil", 0) > CurTime()
-	if forcePullHands then
-		if hg.CanUseRightHand(ply) then self.rhandik = true end
-	end
+	-- a knife is held in one hand (cl_melee_swap.lua): the other is where the model would drag it
+	if self.lhandik and self.hgStance and self.hgStance.held > 0.5 then self.lhandik = false end
 
     local rhmat, lhmat = ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_R_Hand")), ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_L_Hand"))
 
@@ -1119,8 +943,7 @@ function SWEP:SetHandPos(noset)
 
 	local bones = hg.TPIKBonesRH
 
-	local stuckPull = self.GetNWFloat and self:GetNWFloat("HG_StuckPullUntil", 0) > CurTime()
-	if self.rhandik and (self:InUse() or stuckPull) then
+	if self.rhandik and self:InUse() then
 		for _, bone in ipairs(bones) do
 			local wm_boneindex = wm:LookupBone(bone)
 			-- Some viewmodel models have no named grip-hand bone. Fall back to
@@ -1290,7 +1113,11 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
                     return
                 end
             else
+                local kind = self.fracToss
+                hg.lastThrowable = nil
                 if self.CustomAttack2 and self:CustomAttack2() then
+                    -- it leaves the hand, not the eyes (homigrad/sv_item_hands.lua)
+                    if SERVER and kind and hg.ThrownFromHand then hg.ThrownFromHand(owner, self, hg.lastThrowable, kind) end
                     self:SetInAttack(false)
 
                     return
@@ -2158,10 +1985,12 @@ function SWEP:SecondaryAttack(override, forceThrow)
         self.hgThrowForceUntil = CurTime() + windup + attackWindow + 0.5
     end
     -- standing, the arm itself throws it, each time a little different (homigrad/sv_item_hands.lua)
-    local armThrow = forceThrow and hg.TossFrom and not IsValid(ply.FakeRagdoll) and not ply:InVehicle()
-    if CLIENT and forceThrow and hg.ItemMoves and not IsValid(ply.FakeRagdoll) and not ply:InVehicle() then armThrow = true end
+    local mayArm = forceThrow or HATCHET_THROW_ANIM[self:GetClass()] == true
+    local armThrow = mayArm and hg.TossFrom and not IsValid(ply.FakeRagdoll) and not ply:InVehicle()
+    if CLIENT and mayArm and hg.ItemMoves and not IsValid(ply.FakeRagdoll) and not ply:InVehicle() then armThrow = true end
     if armThrow then
-        windup = 0.35
+        windup = hg.ItemMoves.WINDUP
+        if not forceThrow then self.fracThrownAt = CurTime() end
         if SERVER then hg.WeaponToss(ply, self, mul) end
     end
     local mainThrow = not forceThrow and MAIN_NATIVE_THROW[self:GetClass()] == true
@@ -2719,7 +2548,7 @@ local THROWABLE_MELEE = {
 	weapon_kitchenknife = true,
 	weapon_melee = true,
 	weapon_sogknife = true,
-	weapon_screwdriver = true,
+	weapon_screwdriver = true, weapon_hg_scissors = true,
 	weapon_leadpipe = true,
 	weapon_hammer = true,
 }

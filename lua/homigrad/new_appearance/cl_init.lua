@@ -75,7 +75,13 @@ local islply
 
 -- fractured: the local player's own fake body seen from outside (third
 -- person / ragdoll camera): the head is drawn, so its accessories must be too
+-- (and so must they in a mirror or on the picture of a camera)
 local function OwnFakeSeenFromOutside(ent)
+	local lp, through = LocalPlayer(), GetViewEntity()
+	-- (or you look out of a camera that stands somewhere)
+	if hg.OtherEye or IsValid(through) and through ~= lp then
+		return IsValid(ent) and (ent == lp or ent == follow or ent == lp.FakeRagdoll or ent == lp:GetNWEntity("FakeRagdoll"))
+	end
 	if not IsValid(ent) or not ent:IsRagdoll() then return false end
 	if not (hg.OwnFakeCamOutside and hg.OwnFakeCamOutside()) then return false end
 	local lp = LocalPlayer()
@@ -97,6 +103,16 @@ local function WriteDown(ent)
 	for k in pairs(laid) do laid[k] = nil end
 	for b in pairs(wornBones[ent:GetModel() or ""] or laid) do laid[b] = ent:GetBoneMatrix(b) end
 	laidOf = ent
+end
+
+-- (fake/sh_render.lua: as soon as the body is posed, before anything at all is drawn on it.
+-- Written down any later it could be the plain pose already, and a hat stayed up in the air
+-- over somebody who is bent double)
+function hg.WriteWorn(ent)
+	if ent then WriteDown(ent) else laidOf = nil end
+end
+function hg.WornHead(ent, bone, mat)
+	if laidOf == ent and laid[bone] then laid[bone]:SetScale(mat:GetScale()) end
 end
 
 local function WornBone(ent, bone)
@@ -183,7 +199,7 @@ function RenderAccessories(ply, accessories, setup)
 		return
 	end
 
-	WriteDown(ent)
+	if laidOf ~= ent then WriteDown(ent) end
 	if istable(accessories) then
 		for k = 1, #accessories do
 			local accessoriess = accessories[k]
@@ -318,7 +334,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 				or ply:GetNWBool("HG_LegAmputated_" .. ampBone, false)))
 			or (ent.organism and ent.organism[ampBone.."amputated"])
 			or (ply.organism and ply.organism[ampBone.."amputated"])
-		if gone then return end
+		if gone and not hg.LimbCut(ent, ply, ampBone) then return end
 	end
 
 	-- own fake body seen from outside: the fake camera shrinks the head bone
@@ -525,7 +541,7 @@ function CoolRenderAccessories(ply, accessories)
 
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
-	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
+	islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end

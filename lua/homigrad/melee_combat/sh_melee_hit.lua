@@ -171,7 +171,9 @@ end
 --[[ A blow landed (own client, once per attack). soft: flesh ]]
 function MH.Struck(wep, soft, kind)
 	if wep.hgStruck or noStop() then return end
-	wep.hgStruck = true
+	wep.hgStruck, wep.hgStruckHard = true, not soft
+	-- posed, not played from a clip: it does this itself (the mace)
+	if wep.OnStruck and wep:OnStruck(soft, kind) then return end
 
 	local heavy = math.Clamp(wep.weight or 1, 0.3, 2)
 	if soft then
@@ -195,6 +197,7 @@ end
 
 -- Parried, or two weapons met: thrown back harder than a wall does.
 function MH.Thrown(wep)
+	if not noStop() and wep.OnThrown and wep:OnThrown() then return end
 	if noStop() then
 		shudder(wep, 1.4)
 		return

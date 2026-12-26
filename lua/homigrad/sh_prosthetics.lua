@@ -85,7 +85,8 @@ if SERVER then
 	function P.CanApply(target, limb)
 		local org = IsValid(target) and target.organism
 		if not org then return nil, "That won't work." end
-		if not org[limb .. "amputated"] then return nil, "Their " .. P.LimbNames[limb] .. " isn't missing." end
+		if org.torsoamputated and limb:find("leg", 1, true) then return nil, "There is nothing left to fit it to." end
+	if not org[limb .. "amputated"] then return nil, "Their " .. P.LimbNames[limb] .. " isn't missing." end
 		if org[limb .. "prosthetic"] then return nil, "That " .. P.LimbNames[limb] .. " already has a prosthetic." end
 		if not HasTourniquet(target, limb) then return nil, "The " .. P.LimbNames[limb] .. " needs a tourniquet first." end
 		return true
@@ -172,17 +173,19 @@ if SERVER then
 		if not IsValid(tape) or not base then return end
 
 		-- a good length of tape: 40 of the roll's 100
-		tape.TapeAmount = (tape.TapeAmount or 100) - 40
-		if tape.TapeAmount <= 0 then ply:StripWeapon("weapon_ducttape") end
-		ply:StripWeapon(base)
-
-		local wep = ply:Give("weapon_hg_prosthetic")
-		if IsValid(wep) then
-			wep:SetProsBase(base)
-			ply:SelectWeapon("weapon_hg_prosthetic")
-		end
-		ply:EmitSound("snd_jack_hmcd_bandage.wav", 60, 110)
-		if ply.Notify then ply:Notify("I taped up a prosthetic from the " .. P.Bases[base] .. ".", 3) end
+		local cut
+		local last = (tape.TapeAmount or 100) <= 40
+		local ok = hg.Craft.Make(ply, "prosthetic", {
+			take = last and { base, "weapon_ducttape" } or { base },
+			info = base,
+			give = function(p)
+				local wep = hg.Craft.Give(p, "weapon_hg_prosthetic")
+				if IsValid(wep) then wep:SetProsBase(base) end
+				if p.Notify then p:Notify("I taped up a prosthetic from the " .. P.Bases[base] .. ".", 3) end
+			end,
+			off = function() if cut and IsValid(tape) then tape.TapeAmount = tape.TapeAmount + 40 end end,
+		})
+		if ok and not last then tape.TapeAmount, cut = (tape.TapeAmount or 100) - 40, true end
 	end)
 
 	-- console test (admin): amputate + tourniquet-free fit, to look at the model
@@ -248,6 +251,37 @@ local function ModelAxis(mdl, ent, handleAtMax)
 	if size.z > size[axis] then axis = 3 end
 	local handle = (mins + maxs) * 0.5
 	handle[axis] = handleAtMax and maxs[axis] or mins[axis]
+	-- The box round a pipe with a bend, or a leg that is not straight, has its middle beside
+	-- the end that is taped on, and some boxes are simply wrong: the end of the mesh is asked
+	local meshes = util.GetModelMeshes(mdl)
+	if meshes then
+		local lo, hi = Vector(1e9, 1e9, 1e9), Vector(-1e9, -1e9, -1e9)
+		for _, m in ipairs(meshes) do
+			for _, v in ipairs(m.triangles or {}) do
+				local p = v.pos
+				for i = 1, 3 do lo[i], hi[i] = math.min(lo[i], p[i]), math.max(hi[i], p[i]) end
+			end
+		end
+		if hi.x > lo.x then
+			local s = hi - lo
+			axis = 1
+			if s.y > s[axis] then axis = 2 end
+			if s.z > s[axis] then axis = 3 end
+			mins, maxs, size = lo, hi, s
+			local from = handleAtMax and hi[axis] or lo[axis]
+			local a, b = Vector(1e9, 1e9, 1e9), Vector(-1e9, -1e9, -1e9)
+			for _, m in ipairs(meshes) do
+				for _, v in ipairs(m.triangles or {}) do
+					local p = v.pos
+					if math.abs(p[axis] - from) < s[axis] * 0.12 then
+						for i = 1, 3 do a[i], b[i] = math.min(a[i], p[i]), math.max(b[i], p[i]) end
+					end
+				end
+			end
+			handle = (a + b) * 0.5
+			handle[axis] = from
+		end
+	end
 	c = { axis = axis, handle = handle, len = math.max(size[axis], 1), mins = mins, maxs = maxs }
 	axisCache[key] = c
 	return c
@@ -332,7 +366,9 @@ function hg.RenderProsthetics(ent, ply)
 
 	local models = Models(ent)
 	for limb, baseClass in pairs(data) do
-		local bone = P.StumpBone[limb] and ent:LookupBone(P.StumpBone[limb])
+		-- only a hand or a foot is missing: it goes on at the wrist or the ankle
+		local cut = hg.LimbCut(ent, ply, limb)
+		local bone = P.StumpBone[limb] and ent:LookupBone(cut and hg.LimbEndBone[limb] or P.StumpBone[limb])
 		local mat = bone and ent:GetBoneMatrix(bone)
 		if not mat then continue end
 		local cs = models[limb]
@@ -349,7 +385,38 @@ function hg.RenderProsthetics(ent, ply)
 		-- arms: the stump bone is shrunk to nothing, so its angle is unreliable
 		-- once the arm is posed (fists up). Aim from the elbow toward where the
 		-- pose put the hand instead, when it is far enough away to tell.
-		local hb = HAND_BONE[limb] and ent:LookupBone(HAND_BONE[limb])
+		local above = cut and ent:GetBoneMatrix(ent:GetBoneParent(bone))
+		if above then
+			fwd = (pos - above:GetTranslation()):GetNormalized()
+			up = above:GetAngles():Up()
+			pos = pos - fwd * 0.6
+		end
+		-- To everybody else it is strapped onto the stump: it goes on in the line of the upper
+		-- arm, bent forward a little, whatever the hand that is not there would be doing (it
+		-- pointed at that, and stood off into the air beside the stump)
+		local own = ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes()
+		local arm = not cut and HAND_BONE[limb]
+		if arm and not own then
+			local ub = ent:LookupBone(limb == "larm" and "ValveBiped.Bip01_L_UpperArm" or "ValveBiped.Bip01_R_UpperArm")
+			local um = ub and ent:GetBoneMatrix(ub)
+			local line = um and pos - um:GetTranslation()
+			if line and line:LengthSqr() > 9 then
+				line:Normalize()
+				local chest = ent:LookupBone("ValveBiped.Bip01_Spine2")
+				local cm = chest and ent:GetBoneMatrix(chest)
+				local front = cm and cm:GetAngles():Right() or Angle(0, ply:EyeAngles().y, 0):Forward()
+				local side = line:Cross(front)
+				fwd = line
+				if side:LengthSqr() > 0.05 then
+					fwd = line + side:Cross(line):GetNormalized() * 0.2
+					fwd:Normalize()
+					up = side
+				else up = um:GetAngles():Up() end
+				pos = pos - line * 2.2
+			end
+			arm = nil
+		end
+		local hb = arm and ent:LookupBone(arm)
 		local hm = hb and ent:GetBoneMatrix(hb)
 		if hm then
 			local toHand = hm:GetTranslation() - pos
@@ -360,6 +427,6 @@ function hg.RenderProsthetics(ent, ply)
 				up:Normalize()
 			end
 		end
-		P.DrawPiece(cs, baseClass, pos, fwd, up, LIMB_LEN[limb])
+		P.DrawPiece(cs, baseClass, pos, fwd, up, cut and (HAND_BONE[limb] and 9 or 8.5) or LIMB_LEN[limb])
 	end
 end

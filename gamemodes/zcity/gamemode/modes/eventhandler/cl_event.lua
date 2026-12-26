@@ -50,7 +50,7 @@ end
 function MODE:HUDPaint()
 	 
 	if not lply:Alive() then return end
-    if zb.ROUND_START + 8.5 < CurTime() then return end
+    if zb.ROUND_START + 10 < CurTime() then return end
 	zb.RemoveFade()
     local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(),0,1)
 

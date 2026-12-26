@@ -191,6 +191,8 @@ hook.Add("Think", "hg_chokehold_music", function()
 	local ply = LocalPlayer()
 	if not IsValid(ply) then return end
 	local on = ply:GetNWBool("BeingChoked", false) and ply:Alive()
+	-- caught in the middle of a sentence
+	if on and not music and ply:IsSpeaking() then permissions.EnableVoiceChat(false) end
 	if on and not music then
 		music, vol = CreateSound(ply, "neckslash/victimmusic/selfstrangulation.mp3"), 0
 		if music then music:PlayEx(0, 100) end
@@ -204,14 +206,16 @@ hook.Add("Think", "hg_chokehold_music", function()
 	if vol <= 0 and not on then music:Stop() music = nil end
 end)
 
--- no air, no voice
-local told = 0
+-- no air, no voice: the key does nothing, the server says why (sv_chokehold.lua) and lets
+-- the others hear the gagging
+local asked = 0
 hook.Add("PlayerBindPress", "hg_chokehold", function(ply, bind, down)
 	if not down or not bind:lower():find("voicerecord", 1, true) then return end
 	if not IsValid(ply) or not ply:GetNWBool("BeingChoked", false) then return end
-	if told < CurTime() then
-		told = CurTime() + 2
-		ply:Notify("Only a choke comes out.", 2, Color(255, 90, 90))
+	if asked < CurTime() then
+		asked = CurTime() + 2
+		net.Start("hg_choke_voice")
+		net.SendToServer()
 	end
 	return true
 end)

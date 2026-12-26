@@ -20,7 +20,7 @@ local hg_headimpact_speed = CreateConVar("hg_headimpact_speed", "260", FCVAR_ARC
 
 local HEAD = "ValveBiped.Bip01_Head1"
 
-local function Send(ply, rag, hitPos, k)
+local function Send(ply, rag, hitPos, k, speed)
 	-- place the flash on the side the blow came from, near the middle of the
 	-- view (same layout as the melee flash in sv_bone.lua)
 	local head = rag:LookupBone(HEAD)
@@ -37,6 +37,10 @@ local function Send(ply, rag, hitPos, k)
 		net.WriteInt(math.Round(Lerp(k, 1600, 2800)), 20)
 	net.Send(ply)
 	ply:PlayCustomTinnitus("headhit.mp3")
+	if hg.ImpactFrames then
+		local hard = (hg.InBeatdown() or not speed) and 0.55 + 0.45 * k or hg.HardHeadHit(speed)
+		if hard then hg.ImpactFrames(ply, hard, dir) end
+	end
 	ply.HeadDisorientFlashCooldown = CurTime() + 0.8
 end
 hg.HeadImpactFlash = Send
@@ -67,10 +71,17 @@ hook.Add("Ragdoll Collide", "FRAC_HeadImpactFlash", function(rag, data)
 	local n = data.HitNormal
 	local speed = (isvector(n) and not n:IsZero()) and math.abs(rel:Dot(n)) or rel:Length()
 	local need = hg_headimpact_speed:GetFloat()
-	if speed < need then return end
+	if speed < need then
+		-- not enough to ring, enough to see it
+		if speed > need * 0.55 and hg.ImpactFrames and hg.InBeatdown() and (ply.hgFramesSoft or 0) < CurTime() then
+			ply.hgFramesSoft = CurTime() + 0.6
+			hg.ImpactFrames(ply, 0.2 + 0.35 * (speed / need - 0.55) / 0.45, data.HitPos - phys:GetPos())
+		end
+		return
+	end
 
 	local k = math.Clamp((speed - need) / (need * 1.5), 0, 1)
-	Send(ply, rag, data.HitPos, k)
+	Send(ply, rag, data.HitPos, k, speed)
 end)
 
 concommand.Add("headimpact_test", function(ply, _, args)

@@ -1,0 +1,28 @@
+-- What is bent onto a drawn player besides walking and holding things: vaulting
+-- (movement/cl_vault_pose.lua), an overdose (cl_overdose_pose.lua), talking hands (sh_gestures.lua), broken limbs (cl_limp_pose.lua), being hit (autorun/sh_hurt_flinch.lua), shaking with cold (organism/sh_shiver.lua).
+-- Called from DrawPlayerRagdoll (fake/sh_render.lua): hg.MoveBody before the hands
+-- are put on what they hold, hg.MoveArms after it. MoveBody is called again when bare
+-- hands set the bones up anew (weapon_hands_sh.lua), so nothing in it may add up.
+
+hg = hg or {}
+
+function hg.MoveBody(ent, ply, wep)
+	if hg.LimpBody then hg.LimpBody(ent, ply) end
+	if hg.OverdoseBody then hg.OverdoseBody(ent, ply, wep) end
+	if ply.hgKneel then hg.KneelGunBody(ent, ply) end
+	if hg.LookBody then hg.LookBody(ent, ply, wep) end
+	if ply.hgGesture and hg.GestureBody then hg.GestureBody(ent, ply) end
+	if ply.hgVaultPose and hg.VaultBody then hg.VaultBody(ent, ply) end
+	if ply.hgJolts and hg.HurtBody then hg.HurtBody(ent, ply) end
+	if hg.ShiverBody then hg.ShiverBody(ent, ply, wep) end
+	if hg.BeatdownBody then hg.BeatdownBody(ent, ply, wep) end
+end
+
+function hg.MoveArms(ent, ply, wep)
+	if ply.hgODPose and hg.OverdoseArms then hg.OverdoseArms(ent, ply, wep) end
+	if hg.LimpArms then hg.LimpArms(ent, ply, wep) end
+	if ply.hgVaultPose and hg.VaultArms then hg.VaultArms(ent, ply, wep) end
+	if ply.hgJolts and hg.HurtArms then hg.HurtArms(ent, ply, wep) end
+	if hg.ShiverArms then hg.ShiverArms(ent, ply, wep) end
+	if hg.BeatdownArms then hg.BeatdownArms(ent, ply, wep) end
+end

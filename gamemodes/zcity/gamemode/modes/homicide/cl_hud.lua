@@ -264,7 +264,7 @@ hg.FracTraitorPanelOwners = hg.FracTraitorPanelOwners or {}
 -- more than one traitor: you either help someone or have someone helping you
 local function TraitorPanelApplies(ply)
     if not IsValid(ply) or not ply.isTraitor or not ply:Alive() then return false end
-    if MODE.Type == "confusion" then return false end
+    if MODE.Type == "confusion" or MODE.Type == "rivals" then return false end
     if not ply.MainTraitor then return true end
     for _, info in ipairs(MODE.TraitorsLocal or {}) do
         if info and info[2] and not (ply.CurAppearance and info[2] == ply.CurAppearance.AName) then return true end

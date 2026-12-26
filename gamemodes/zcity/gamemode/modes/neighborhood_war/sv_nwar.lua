@@ -6,8 +6,8 @@ MODE.start_time = MODE.PickTime
 MODE.ROUND_TIME = MODE.PickTime + MODE.FightTime
 MODE.Chance = 0.04
 MODE.ForBigMaps = false
-MODE.GoalPerPlayer = 5 -- kills to win = this x players, inside the two limits below
-MODE.GoalMin, MODE.GoalMax = 15, 60
+MODE.GoalPerPlayer = 8 -- points to win (kills, and the corners: sv_nwar_turf.lua) = this x players, inside the two limits below
+MODE.GoalMin, MODE.GoalMax = 30, 120
 MODE.DownTime = 12 -- unconscious this long in a row = dead, so that nobody lies out of the game (0 = off)
 MODE.MaxBodies = 12 -- oldest bodies go first, everyone keeps coming back
 
@@ -34,6 +34,7 @@ local function Note(ply, text, t)
 		net.WriteUInt(t or 3, 2)
 	net.Send(ply)
 end
+MODE.Note = Note
 
 function MODE.GuiltCheck(Attacker, Victim, add, harm, amt)
 	-- killing the other blocks is the point; only friendly fire counts
@@ -266,6 +267,9 @@ local function BlockSpawns(name)
 	return ok and pts and next(pts) and pts or nil
 end
 
+MODE.BlockSpawns = BlockSpawns
+MODE.Walk = { Reach = Reach, Filter = function() walk.filter = WalkFilter() end }
+
 -- where each block lives this round, and the places to stand there
 function MODE:SetupBases()
 	self.BlockBase, self.BlockSpots = {}, {}
@@ -417,6 +421,20 @@ function MODE:EquipPlayer(ply)
 	ply:SetSuppressPickupNotices(false)
 end
 
+-- full again: what goes with the guns they carry, and a bandage. true when something was missing
+function MODE.Refill(ply)
+	local kit, got = LoadoutOf(ply), false
+	for slot, mags in ipairs({4, 3}) do
+		local gun = kit[slot] and ply:GetWeapon(kit[slot])
+		if IsValid(gun) and gun.GetMaxClip1 and gun:GetMaxClip1() > 0 then
+			local kind, want = gun:GetPrimaryAmmoType(), gun:GetMaxClip1() * mags
+			if ply:GetAmmoCount(kind) < want then ply:SetAmmo(want, kind) got = true end
+		end
+	end
+	if not ply:HasWeapon("weapon_bandage_sh") then ply:Give("weapon_bandage_sh") got = true end
+	return got
+end
+
 local function Protect(ply, untilTime)
 	ply.NWarProtect = untilTime
 	ply:SetNWFloat("NWarProtect", untilTime)
@@ -446,6 +464,7 @@ end)
 local function AddScore(t, n)
 	SetGlobalInt("NWar_Score" .. t, GetGlobalInt("NWar_Score" .. t, 0) + n)
 end
+MODE.AddScore = AddScore
 
 local function ResetStats(ply)
 	ply.NWarStreak, ply.NWarKills, ply.NWarDeaths = 0, 0, 0
@@ -461,6 +480,8 @@ function MODE:Intermission()
 	game.CleanUpMap()
 	self.Bodies = {}
 	self:SetupBases()
+	self:SetupTurf()
+	self.TurfReset()
 
 	local pickUntil = CurTime() + self.PickTime
 	SetGlobalFloat("NWar_PickUntil", pickUntil)
@@ -526,6 +547,7 @@ function MODE:ShouldRoundEnd()
 	for t = 0, 2 do
 		if GetGlobalInt("NWar_Score" .. t, 0) >= goal then return true end
 	end
+	if self.InOver and self.Leader() then return true end
 	return nil
 end
 
@@ -880,9 +902,12 @@ function MODE:PlayerDeath(victim, inflictor, attacker)
 	victim.NWarLastHit = nil
 
 	Unprotect(victim)
+	local run = victim.NWarStreak or 0
 	victim.NWarStreak = 0
 	victim:SetNWInt("NWarStreak", 0)
 	victim:SetNWEntity("NWarKiller", killer or NULL)
+
+	local dist = IsValid(killer) and math.Round(killer:GetPos():Distance(victim:GetPos()) * 0.01905) or 0
 
 	if zb.ROUND_STATE == 1 and victim.NWarTeam then
 		victim.NWarDeaths = (victim.NWarDeaths or 0) + 1
@@ -890,12 +915,10 @@ function MODE:PlayerDeath(victim, inflictor, attacker)
 			killer.NWarStreak = (killer.NWarStreak or 0) + 1
 			killer:SetNWInt("NWarStreak", killer.NWarStreak)
 			killer.NWarKills = (killer.NWarKills or 0) + 1
-			AddScore(killer.NWarTeam, 1)
+			self.Killed(killer, victim, run, dist)
 		end
 		BackIn(victim, self.RespawnDelay)
 	end
-
-	local dist = IsValid(killer) and math.Round(killer:GetPos():Distance(victim:GetPos()) * 0.01905) or 0
 
 	net.Start("nwar_kill")
 		net.WriteEntity(IsValid(killer) and killer or NULL)

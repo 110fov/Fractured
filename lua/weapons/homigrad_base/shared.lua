@@ -412,6 +412,9 @@ function SWEP:CanUse()
 		return true
 	end
 
+	-- in a broken arm the gun only hangs (homigrad/cl_limp_pose.lua)
+	if owner:IsPlayer() and hg.ArmLimp(owner, "R") then return false end
+
 	local hasAmputatedArm = owner.organism and owner.organism.rarmamputated and not self:IsPistolHoldType()
 	if hasAmputatedArm then
 		return false
@@ -598,6 +601,9 @@ function SWEP:CanPrimaryAttack()
 		return false
 	end
 
+	-- not before they are down there (homigrad/sh_kneel_gun.lua)
+	if owner.suiciding and hg.KneelGun and hg.KneelGun(owner) and not hg.KneelGunReady(owner) then return false end
+
 	//local owner = self:GetOwner()
 	--[[if owner.suiciding then
 		if (owner:GetNetVar("suicide_time",CurTime()) + 8) < CurTime() then if SERVER then owner:SetNetVar("suicide_time",nil) end return true end
@@ -624,7 +630,13 @@ function SWEP:Shoot(override)
 	if owner:IsNPC() then self.drawBullet = true end
 
 	if !override and !self:CanPrimaryAttack() then return false end
-	if !override and !self:CanUse() then return false end
+	if !override and !self:CanUse() then
+		if SERVER and owner:IsPlayer() and hg.ArmLimp(owner, "R") and (self.hgLimpTold or 0) < CurTime() then
+			self.hgLimpTold = CurTime() + 12
+			owner:Notify(table.Random({ "My arm won't do anything I tell it to.", "I can't lift it. The arm is broken.", "The gun just hangs there. I can't raise my arm." }), 10, "limp_arm_gun", 0)
+		end
+		return false
+	end
 	if CLIENT and owner != LocalPlayer() and !override then return false end
 
 	local primary = self.Primary
@@ -2007,9 +2019,11 @@ function SWEP:GetAdditionalValues()
 
 	--self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - ((ply.lean or 0) * 2)
 	
-	local val = math.Clamp((self.deploy and ((self.deploy - CurTime()) * 10) --[[or self.holster and (((self.CooldownDeploy / self.Ergonomics) - (self.holster - CurTime())) * 10)]] or 0) / (self.CooldownDeploy / self.Ergonomics),0,10)
+	local val = math.Clamp((self.deploy and ((self.deploy - CurTime()) * 10) --[[or self.holster and (((self.CooldownDeploy / self.Ergonomics) - (self.holster - CurTime())) * 10)]] or 0) / self:DeployLen(),0,10)
 
-	if CLIENT and val > 0 and self:FromBack() then
+	if CLIENT and val > 0 and hg.GunDraw and hg.GunDraw.State(self, ply) then
+		-- out of the pocket or the waistband: the hand has it (homigrad/cl_gun_draw.lua)
+	elseif CLIENT and val > 0 and self:FromBack() then
 		-- off the back: over the right shoulder, muzzle up, and down in front of you
 		local k = val / 10
 		local over = math.sin(math.Clamp(k * 1.25, 0, 1) * math.pi)
@@ -2198,7 +2212,7 @@ function SWEP:GetAdditionalValues()
 	local x, y = math.cos(huy) * math.sin(huy) * walk * (antiMeta and 1 or 1) * 1.5, math.sin(huy) * walk * (antiMeta and 1 or 1) * 1.5
 	
 	if hg_gopro:GetBool() then
-		x = x * 2
+		x = x * 1.25
 	end
 
 	local swayMul = self:GetSprintAimSway()
@@ -2609,6 +2623,7 @@ function SWEP:SetupDataTables()
 	self:NetworkVar( "Entity", 2, "HolsterWep" )
 	self:NetworkVar( "Angle", 3, "OffsetView" )
 	self:NetworkVar( "Float", 4, "ButtstockAttack" )
+	self:NetworkVar( "Float", 5, "DeployTook" ) -- how long this draw takes (sh_holster_deploy.lua)
 
 	//if (SERVER) then
 		//self:NetworkVarNotify( "OffsetView", self.OnVarChanged )

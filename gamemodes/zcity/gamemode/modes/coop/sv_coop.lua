@@ -88,6 +88,7 @@ MODE.LootTable = {
         {5,"weapon_morphine"},
         {5,"weapon_naloxone"},
         {4,"weapon_mannitol"},
+        {3,"weapon_tzp"},
         
         {9,"weapon_hk_usp"},
         {8,"weapon_revolver357"},

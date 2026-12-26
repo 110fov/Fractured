@@ -476,6 +476,7 @@ function XP.GiveXP(ply, amount, silent, noRewards)
 	XP.Sync(ply)
 
 	if levelUpFracture > 0 then
+		if XP.Note then XP.Note(ply, "level", 0, levelUpFracture) end
 		hook.Run("HG_XPFractureGained", ply, levelUpFracture, data.fracture)
 	end
 
@@ -811,12 +812,39 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 	SaveRow(killer)
 	XP.Sync(killer)
 
+	-- the same sums once more, part by part, for the round's account (sv_xp_stats.lua)
+	if XP.Note then
+		local head = killerRec and killerRec.head > killerRec.harm * 0.2
+		local far = killerRec and killerRec.dist > Config.LongshotDist * Config.LongshotDist
+		local streak = kData.streak > 0 and kData.streak % Config.StreakEvery == 0
+		local parts = {
+			{ "kill", Config.BaseKillXP, Config.FractureBaseKill },
+			{ "target", math.max(math.Round(Config.BaseKillXP * (scale - 1)), 0), 0 },
+			{ "head", head and Config.HeadshotBonus or 0, head and Config.FractureHeadshot or 0 },
+			{ "melee", killerRec and killerRec.melee and Config.MeleeBonus or 0, killerRec and killerRec.melee and Config.FractureMelee or 0 },
+			{ "far", far and Config.LongshotBonus or 0, far and Config.FractureLongshot or 0 },
+			{ "chain", chain >= 2 and Config.MultikillBonus[math.min(chain - 1, #Config.MultikillBonus)] or 0, chain >= 2 and Config.FractureMultikillBonus[math.min(chain - 1, #Config.FractureMultikillBonus)] or 0 },
+			{ "streak", streak and Config.StreakBonus or 0, streak and Config.FractureStreakBonus or 0 },
+		}
+		local bot = victim:IsBot()
+		local leftX, leftM = xp, fracture
+		for i = #parts, 1, -1 do
+			local p = parts[i]
+			-- (bots pay half; whatever the rounding leaves goes on the kill itself)
+			if bot then p[2], p[3] = math.floor(p[2] * Config.BotKillXP), math.floor(p[3] * Config.FractureBotKill) end
+			if i == 1 then p[2], p[3] = leftX, leftM end
+			leftX, leftM = leftX - p[2], leftM - p[3]
+			if i == 1 or p[2] > 0 or p[3] > 0 then XP.Note(killer, p[1], p[2], p[3]) end
+		end
+	end
+
 	XP.GiveXP(killer, xp)
 	XP.GiveFracture(killer, fracture)
 
 	if t and killerRec then
 		for atk, rec in pairs(t) do
 			if IsValid(atk) and atk ~= killer and atk ~= victim and rec.harm >= killerRec.harm * Config.AssistFraction then
+				if XP.Note then XP.Note(atk, "assist", Config.AssistXP, Config.FractureAssist) end
 				XP.GiveXP(atk, Config.AssistXP)
 				XP.GiveFracture(atk, Config.FractureAssist)
 				hook.Run("HG_AssistCredited", atk, victim)

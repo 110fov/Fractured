@@ -57,6 +57,7 @@ input_list.liver = function(org, bone, dmg, dmgInfo)
 	end
 
 	org.internalBleed = org.internalBleed + harmed * 4
+	if hg.LiverTorn then hg.LiverTorn(org, harmed, dmgInfo) end -- it comes up (sh_puke.lua)
 	
 	dmgInfo:ScaleDamage(0.8)
 
@@ -102,6 +103,20 @@ local function addBrainHemorrhage(org, amount, rate)
 end
 
 hg.organism.AddBrainHemorrhage = addBrainHemorrhage
+
+-- A bullet that went into the head (helmets that stopped it do not count, sv_input.lua).
+-- Every lobe only counts up to a fifth, so a head that was shot through already took
+-- nothing more: four shots into the forehead and they lived. Now the first one may be
+-- survived, the second hardly ever, the third never
+function hg.organism.CountHeadShot(org, throughBrain)
+	if org.hgBrainShotAt == CurTime() then return end -- pellets of one shell
+	org.hgBrainShotAt = CurTime()
+	org.hgBrainShots = (org.hgBrainShots or 0) + 1
+	local n = org.hgBrainShots
+	local add = n == 1 and (throughBrain and math.Rand(0.14, 0.34) or math.Rand(0.03, 0.1)) or n == 2 and math.Rand(0.3, 0.55) or 1
+	org.brain = math.min((org.brain or 0) + add, 1)
+	org.consciousness = math.Approach(org.consciousness or 1, 0, n == 1 and 0.4 or 1)
+end
 
 local function damageBrainLobe(org, bone, dmg, dmgInfo, key, hit)
 	-- fractured: a cut/stab on the throat is not a brain hit (sh_neck_slash)

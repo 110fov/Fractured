@@ -1765,14 +1765,8 @@ function F.DrawSource(src, body, immediate)
 				end
 				local fm, gm = src.segMesh[bone], gloss and src.segGloss[bone]
 				if fm or gm then
-					local ok
-					if body.CopyBoneMatrix then
-						body:CopyBoneMatrix(bone, boneMat)
-						ok = true
-					else
-						local bm = body:GetBoneMatrix(bone)
-						if bm then boneMat = bm ok = true end
-					end
+					local boneMat = ABL.BoneMatrix(body, bone)
+					local ok = boneMat ~= nil
 					if ok then
 						cam.PushModelMatrix(boneMat)
 						if fm then R.FilterDraw(filt, fm) Prof.Count("static meshes", 1) end

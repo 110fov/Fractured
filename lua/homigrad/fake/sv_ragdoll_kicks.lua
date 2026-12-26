@@ -333,6 +333,14 @@ local function Extend(ply, ragdoll, side, angles, time, both)
 end
 
 -- busy: something else moves the body (standing up, hg_kick)
+-- a loaded gun in the hands: CTRL and the mouse belong to the gun, no kicks. Empty (nothing
+-- in the magazine, nothing in the chamber), it is only something in the way and you may kick
+function Kicks.GunInHand(ply)
+	local wep = ply:GetActiveWeapon()
+	if not ishgweapon(wep) or not wep.Clip1 then return false end
+	return wep:Clip1() > 0 or wep.drawBullet == true
+end
+
 -- returns true while a kick uses the legs
 function Kicks.Think(ply, ragdoll, org, angles, busy)
 	local time = CurTime()
@@ -343,7 +351,7 @@ function Kicks.Think(ply, ragdoll, org, angles, busy)
 		ragdoll.fracKickArmed = not attack and not attack2
 	end
 
-	local canAct = org.canmove and not org.otrub and not busy and not ply:InVehicle()
+	local canAct = not Kicks.GunInHand(ply) and org.canmove and not org.otrub and not busy and not ply:InVehicle()
 		-- a click that moves an arm must not end a stumble
 		and not (hg.IsStumbling and hg.IsStumbling(ply))
 	local wants = canAct and ragdoll.fracKickArmed and ply:KeyDown(IN_DUCK) and (attack or attack2)

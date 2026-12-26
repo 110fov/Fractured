@@ -753,6 +753,22 @@ hook.Add("Ragdoll Collide", "HG-GetupAnim", function(rag, data)
 	end
 end)
 
+-- Up on their feet, whoever asks for it: with the animation, or crouching out
+-- of it where that cannot play. (Straight to hg.FakeUp the body tilted up like
+-- a plank, which was what bots did.) Gives what hg.FakeUp gives.
+function hg.StandUp(ply)
+	if not IsValid(ply) or not IsValid(ply.FakeRagdoll) then return false end
+	if hg.GetupAnimEnabled() and not ply:InVehicle() then
+		local ok, started = pcall(hg.PlayGetupAnim, ply)
+		if not ok then
+			ErrorNoHalt("[GetupAnim] " .. tostring(started) .. "\n")
+		elseif started then
+			return true
+		end
+	end
+	if IsValid(ply.FakeRagdoll) then return hg.FakeUp(ply) end
+end
+
 --\\ Bots get up by themselves
 local cvBots = CreateConVar("hg_bot_getup", "1", FCVAR_ARCHIVE, "Bots stand up again after being knocked down", 0, 1)
 timer.Create("HG-BotGetup", 0.4, 0, function()
@@ -775,12 +791,7 @@ timer.Create("HG-BotGetup", 0.4, 0, function()
 			bot.hgBotUpAt = nil
 			-- "Should Fake Up" is asked by hand here, like the key press does it
 			if hook.Run("Should Fake Up", bot) ~= nil then continue end
-			local ok, started = pcall(hg.PlayGetupAnim, bot)
-			if not ok then
-				ErrorNoHalt("[GetupAnim] bot: " .. tostring(started) .. "\n")
-			elseif not started and IsValid(bot.FakeRagdoll) then
-				hg.FakeUp(bot)
-			end
+			hg.StandUp(bot)
 		end
 	end
 end)

@@ -55,8 +55,8 @@ hg.AddOptionPanel( "hg_pickup_feedback", "switcher", {desc = "Shows the popups o
 
 -- Shown only to players who have unlocked the achievement.
 hg.AddOptionPanel( "hg_vgolovu_effect", "switcher", {desc = "Enable the v golovu headshot icon/sound"}, "vgolovu" )
-hg.AddOptionPanel( "hg_vgolovu_clientside", "switcher", {desc = "Only show/hear v golovu for yourself"}, "vgolovu" )
-hg.AddOptionPanel( "hg_vgolovu_icon_only", "switcher", {desc = "Show the v golovu icon but play no sound"}, "vgolovu" )
+hg.AddOptionPanel( "hg_vgolovu_sound", "slider", {desc = "Who hears it: 0 nobody, 1 only you, 2 everybody near",min = 0,max = 2,decimals = 0}, "vgolovu" )
+hg.AddOptionPanel( "hg_vgolovu_look", "slider", {desc = "Who sees it: 0 nobody, 1 only you, 2 everybody",min = 0,max = 2,decimals = 0}, "vgolovu" )
 
 local red = Color(75,25,25)
 local redselected = Color(150,0,0)

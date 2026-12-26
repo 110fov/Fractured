@@ -342,7 +342,10 @@ end
 -- the model a 3D preview should show for a class: the held-weapon model,
 -- else the plain world / view model. Used by the discoveries menu and the
 -- loadout menus, so both always show the same thing.
+-- what draws itself instead of a model: class -> { draw = function(ent), size, center }
+hg.WeaponPreviewDraw = hg.WeaponPreviewDraw or {}
 function hg.WeaponPreviewModel(class)
+	if hg.WeaponPreviewDraw[class] then return "models/props_junk/PopCan01a.mdl", "own:" .. class, false end
 	local mdl, bodygroups, hideArms = hg.WeaponHandModel(class)
 	if mdl then return mdl, bodygroups, hideArms end
 	local stored = weapons.GetStored(class)
@@ -487,6 +490,14 @@ end
 function hg.SetupWeaponPreview(panel, mdl, bodygroups, hideArms)
 	local ent = panel.Entity
 	if not IsValid(ent) then return end
+	local own = isstring(bodygroups) and string.match(bodygroups, "^own:(.+)$")
+	own = own and hg.WeaponPreviewDraw[own]
+	if own then
+		ent.hgFit, ent.hgOwnDraw = nil, own.draw
+		panel.center = own.center or Vector()
+		panel.dist = own.size * (panel.fitMul or 1.6)
+		return
+	end
 	if isstring(bodygroups) and bodygroups ~= "" then ent:SetBodyGroups(bodygroups) end
 	if hg.FixArmorSkin then hg.FixArmorSkin(ent, mdl) end
 	if hideArms then
@@ -512,6 +523,7 @@ end
 -- Use as the panel's PreDrawModel. Skips drawing until the fit is done so the
 -- model never flashes in the wrong place.
 function hg.WeaponPreviewPreDraw(panel, ent)
+	if IsValid(ent) and ent.hgOwnDraw then ent.hgOwnDraw(ent) return false end
 	local job = IsValid(ent) and ent.hgFit
 	if not job then return true end
 	job.tries = job.tries + 1

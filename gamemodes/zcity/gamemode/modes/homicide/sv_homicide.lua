@@ -29,6 +29,7 @@ MODE.LootTable = {
 		{15,"weapon_smallconsumable"},
 		{12,"weapon_bigconsumable"},
 		{8,"weapon_tourniquet"},
+		{5,"weapon_hg_scissors"},
 		{8,"weapon_bandage_sh"},
 		{7,"weapon_ducttape"},
 		{6,"weapon_painkillers"},
@@ -43,7 +44,7 @@ MODE.LootTable = {
 		{0.2,"weapon_morphine"},
 		{0.2,"weapon_mannitol"},
 		{0.5,"weapon_naloxone"},
-		{0.1,"weapon_fentanyl"},
+		{0.1,"weapon_fentanyl"}, {2,"weapon_tzp"},
 		{0.9,"weapon_betablock"},
 		{0.5,"weapon_adrenaline"},
 
@@ -56,6 +57,7 @@ MODE.LootTable = {
 		{10,"weapon_pocketknife"},
 
 		{4,"weapon_bat"},
+		{4,"weapon_hg_treebranch"},
 		{4,"hg_melee_belt"}, -- as rare as the bat
 		{4,"weapon_leadpipe"},
 		{3,"weapon_hg_extinguisher"},
@@ -73,6 +75,7 @@ MODE.LootTable = {
 		{0.4,"weapon_hg_spear"},
 		{0.3,"weapon_hg_spear_pro"},
 		{0.3,"weapon_hg_katana"},
+		{0.18,"weapon_hg_mace"},
 		{0.15,"weapon_hg_shovel"},
 	}},
 	{11,{
@@ -144,11 +147,13 @@ MODE.LootTableStandard = {
 		{15,"weapon_smallconsumable"},
 		{12,"weapon_bigconsumable"},
 		{8,"weapon_tourniquet"},
+		{5,"weapon_hg_scissors"},
 		{8,"weapon_bandage_sh"},
 		{7,"weapon_ducttape"},
 		{6,"weapon_painkillers"},
 		{5,"weapon_bloodbag"},
 		{4,"hg_flashlight"},
+		{2,"weapon_tzp"},
 		{1,"weapon_matches"},--for dumbasses
 	}},
 	{35, {
@@ -157,6 +162,7 @@ MODE.LootTableStandard = {
 		{1,"weapon_brick"},
 		{1,"weapon_pocketknife"},
 		{0.32,"weapon_bat"},
+		{0.32,"weapon_hg_treebranch"},
 		{0.32,"hg_melee_belt"}, -- as rare as the bat
 		{0.3,"weapon_leadpipe"},
 
@@ -173,6 +179,7 @@ MODE.LootTableStandard = {
 		{0.05,"weapon_hg_spear"},
 		{0.04,"weapon_hg_spear_pro"},
 		{0.04,"weapon_hg_katana"},
+		{0.025,"weapon_hg_mace"},
 		{0.02,"weapon_hg_shovel"},
 	}},
 }
@@ -710,6 +717,13 @@ end
 
 util.AddNetworkString("HMCD_RoundStart")
 
+-- fractured: a round type whose traitors are not a team and must not learn who the
+-- others are (Rivals): nothing about one of them is ever sent to another
+function MODE.TraitorsApart()
+	local info = MODE.Types and MODE.Types[MODE.Type]
+	return info and info.TraitorsApart or false
+end
+
 function MODE:GetPlySpawn(ply)
 end
 
@@ -1231,6 +1245,7 @@ util.AddNetworkString("HMCD_RequestTraitorStatuses")
 
 
 function MODE:SendTraitorDeathState(traitor, is_alive)
+    if MODE.TraitorsApart() then return end
     if not traitor.CurAppearance then return end
     local name = traitor.CurAppearance.AName
     
@@ -1273,7 +1288,7 @@ hook.Add("PlayerCanPickupWeapon", "HMCD_TraitorRadioPickup", function( ply, weap
 end)
 
 net.Receive("HMCD_RequestTraitorStatuses", function(len, ply)
-    if not ply.isTraitor or not ply.MainTraitor then return end
+    if not ply.isTraitor or not ply.MainTraitor or MODE.TraitorsApart() then return end
     
 
     for _, other_ply in player.Iterator() do
@@ -1930,7 +1945,7 @@ function MODE.SpawnPlayers(spawn_with_subroles)
                 
                 if (this_player.isTraitor) then
                     for _, other_ply in player.Iterator() do
-                        if (other_ply.isTraitor) then
+                        if (other_ply.isTraitor and (other_ply == this_player or not MODE.TraitorsApart())) then
                             traitor_amt = traitor_amt + 1
                             
 
@@ -2007,7 +2022,7 @@ end
 
 hook.Add("PlayerSpawn", "HMCD_UpdateTraitorsList", function(ply)
 	-- Confusion: the traitor stays hidden, so no assistant list is sent.
-	if not ply.isTraitor or MODE.Type == "confusion" then return end
+	if not ply.isTraitor or MODE.Type == "confusion" or MODE.TraitorsApart() then return end
 	
 	timer.Simple(0.5, function()
 		for _, main_traitor in player.Iterator() do
@@ -2048,7 +2063,7 @@ end)
 
 hook.Add("PlayerDeath", "HMCD_UpdateTraitorsList", function(ply)
 	-- Confusion: the traitor stays hidden, so no assistant list is sent.
-	if not ply.isTraitor or MODE.Type == "confusion" then return end
+	if not ply.isTraitor or MODE.Type == "confusion" or MODE.TraitorsApart() then return end
 	
 	timer.Simple(0.1, function()
 		if IsValid(ply) and ply.CurAppearance then
@@ -2107,7 +2122,7 @@ local function HomicideRoundActive()
 end
 
 function MODE.SendTraitorTeam()
-	if MODE.Type == "confusion" or not HomicideRoundActive() then return end
+	if MODE.Type == "confusion" or MODE.TraitorsApart() or not HomicideRoundActive() then return end
 	local list, recipients = {}, {}
 	for _, ply in player.Iterator() do
 		if ply.isTraitor then

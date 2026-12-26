@@ -10,15 +10,14 @@ local vector_up = vector_up
 
 local hg_body_scrape = CreateConVar("hg_body_scrape", "1", bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY), "Ragdolls scraping on the ground get cuts, slashes and blood", 0, 1)
 
--- fractured: was 200 with a 45% cut chance every ~0.5 s, so almost any slide
--- scraped. Then 320 / 22%, still too easy: one bounce while landing counted.
--- Now the sound starts on a slide, but injury needs a fast slide that keeps
--- going (SLIDE_SUSTAIN seconds of continuous contact), and cuts are rarer.
-local soundScrapeSpeed = 260
-local minScrapeSpeed = 450
-local SLIDE_SUSTAIN = 0.35
+-- One limit for all of it: no sound, no pain and no cut below the speed that takes the skin
+-- off. The sound used to start at 90, which is somebody shifting about on the floor. The whole
+-- body has to go that fast (a flailing arm does not count) and keep going for a moment
+-- (a landing or a bounce does not count either).
+local cvSpeed = CreateConVar("hg_scrape_speed", "420", FCVAR_ARCHIVE, "How fast a body has to slide over the floor to be scraped open, sound included", 100, 2000)
+local SLIDE_SUSTAIN = 0.05 -- (the floor takes about 65 off the speed every tick)
 local SLIDE_GAP = 0.3
-local SCRAPE_CUT_CHANCE = 0.12
+local SCRAPE_CUT_CHANCE = 0.4
 
 -- Fractured: the loop file. The old path (rem_scrapeloop.mp3) never existed,
 -- so the loop was silent. An mp3 has no loop points, so the manager below
@@ -26,6 +25,11 @@ local SCRAPE_CUT_CHANCE = 0.12
 -- (and the client fallback loop in fake/cl_ragdoll_scrape.lua takes over).
 local SCRAPE_LOOP = "fractured/scrapeloop.mp3"
 local scrapeLoopOK = file.Exists("sound/" .. SCRAPE_LOOP, "GAME")
+-- seconds the file runs at normal pitch: a sound patch never says that an mp3 is over, and
+-- the server reads the length of an mp3 wrong (it says 1.9)
+local LOOP_LEN = 5
+local function Loud(speed) return mClamp(0.45 + ((speed or 0) - 400) / 900, 0.45, 0.95) end
+local function Tone(speed) return mClamp(62 + (speed or 0) / 8, 70, 140) end
 hg.ScrapeLoopSound = scrapeLoopOK and SCRAPE_LOOP or nil
 
 local activeLoops = {}
@@ -64,20 +68,18 @@ local function doScrape(rag, boneIndex, hitPos, hitNormal, vel, matType)
 	local speed = tangential:Length()
 
 	-- a slide: moving along the floor, not into it (landings / bounces)
-	if speed < soundScrapeSpeed or speed * 0.7 < mAbs(normalVel) then return end
+	local need = cvSpeed:GetFloat()
+	if speed < need or speed * 0.7 < mAbs(normalVel) or rag:GetVelocity():Length() < need * 0.75 then return end
 
 	local time = CurTime()
+	if time - (rag.hgSlideLast or 0) > SLIDE_GAP then rag.hgSlideStart = time end
+	rag.hgSlideLast = time
+	if time - (rag.hgSlideStart or time) < SLIDE_SUSTAIN then return end
 
-	-- sound: any real slide
-	rag.scrapeuntil = time + 0.4
+	rag.scrapeuntil = time + 0.25
 	rag.scrapespeed = speed
 	if matType then rag.scraperough = ROUGH_MATS[matType] or false end
 	activeLoops[rag] = true
-
-	-- injury: only a fast slide that keeps going
-	if time - (rag.hgSlideLast or 0) > SLIDE_GAP then rag.hgSlideStart = time end
-	rag.hgSlideLast = time
-	if speed < minScrapeSpeed or time - (rag.hgSlideStart or time) < SLIDE_SUSTAIN then return end
 
 	if (rag.nextscrape or 0) > time then return end
 	rag.nextscrape = time + 0.6 - mClamp(speed / 2000, 0, 1) * 0.15 + mRand(0, 0.2)
@@ -98,7 +100,7 @@ local function doScrape(rag, boneIndex, hitPos, hitNormal, vel, matType)
 
 	local cuts = 0
 
-	if org and org.wounds and not org.superfighter and not (hg.amputeetable[boneName] and org[hg.amputeetable[boneName] .. "amputated"]) then
+	if org and org.wounds and not org.superfighter and not hg.BoneLost(org, boneName) then
 		local bonePos, boneAng = rag:GetBonePosition(boneIndex)
 
 		if bonePos then
@@ -203,7 +205,7 @@ hook.Add("Think", "BodyScrapeThink", function()
 
 	local time = CurTime()
 	if nextscrapethink > time then return end
-	nextscrapethink = time + 0.1
+	nextscrapethink = time + 0.03
 
 	local checked = {}
 
@@ -213,7 +215,7 @@ hook.Add("Think", "BodyScrapeThink", function()
 		if IsGetupAnimating(rag) then return end
 
 		local vellen = rag:GetVelocity():Length()
-		if vellen < soundScrapeSpeed then return end
+		if vellen < cvSpeed:GetFloat() * 0.75 then return end
 
 		local mins, maxs = rag:OBBMins(), rag:OBBMaxs()
 		local obbheight = maxs[3] - mins[3]
@@ -224,32 +226,26 @@ hook.Add("Think", "BodyScrapeThink", function()
 		local physCount = rag:GetPhysicsObjectCount()
 		if physCount < 1 then return end
 
-		local idx = (rag.scrapeidx or 0) + 1
-		if idx >= physCount then idx = 0 end
+		-- the hips first, they are what lies on the floor; then another part, a new one each time
+		local idx = (rag.scrapeidx or 0) % math.max(physCount - 1, 1) + 1
 		rag.scrapeidx = idx
-
-		local phys = rag:GetPhysicsObjectNum(idx)
-		if not IsValid(phys) then return end
-
-		local pos = phys:GetPos()
-
-		tr.start = pos + vector_up * 2
-		tr.endpos = pos - vector_up * 12
-		tr.filter = rag
-		local result = util.TraceLine(tr)
-
-		if not result.HitWorld or 14 * result.Fraction > 9 then return end
-
-		local hitNormal = result.HitNormal
-		if hitNormal:IsZero() then hitNormal = vector_up end
-
-		local vel = phys:GetVelocity()
-		local normalVel = vel:Dot(hitNormal)
-		local tangential = vel - hitNormal * normalVel
-
-		if tangential:Length() < soundScrapeSpeed or tangential:Length() * 0.7 < mAbs(normalVel) then return end
-
-		doScrape(rag, rag:TranslatePhysBoneToBone(idx), result.HitPos, hitNormal, vel, result.MatType)
+		for i = 1, 2 do
+			local part = i == 1 and 0 or idx
+			local phys = rag:GetPhysicsObjectNum(part)
+			local vel = IsValid(phys) and phys:GetVelocity()
+			if vel and vel:Length() >= cvSpeed:GetFloat() then
+				local pos = phys:GetPos()
+				tr.start = pos + vector_up * 2
+				tr.endpos = pos - vector_up * 12
+				tr.filter = rag
+				local result = util.TraceLine(tr)
+				if result.HitWorld and 14 * result.Fraction <= 12 then
+					local hitNormal = result.HitNormal
+					if hitNormal:IsZero() then hitNormal = vector_up end
+					doScrape(rag, rag:TranslatePhysBoneToBone(part), result.HitPos, hitNormal, vel, result.MatType)
+				end
+			end
+		end
 	end
 
 	for _, ply in ipairs(player.GetAll()) do
@@ -323,19 +319,24 @@ timer.Create("hg_scrapeloopmanager", 0.05, 0, function()
 			if not snd then
 				snd = CreateSound(rag, SCRAPE_LOOP)
 				snd:SetSoundLevel(75)
-				snd:PlayEx(0, 100)
+				rag.scrapevol = Loud(rag.scrapespeed) * 0.7
+				snd:PlayEx(rag.scrapevol, Tone(rag.scrapespeed))
 				rag.scrapeloop = snd
-				rag.scrapevol = 0
-			elseif not snd:IsPlaying() then
-				-- reached the end of the file: start it again
-				snd:PlayEx(rag.scrapevol or 0, mClamp(50 + (rag.scrapespeed or 0) / 6, 60, 150))
+				rag.scrapeplayed = 0
 			end
 
-			-- fractured: was 0.12-0.35, barely audible ("no scrape sounds")
-			local target = mClamp(0.45 + (rag.scrapespeed or 0) / 2500, 0.45, 0.9)
-			rag.scrapevol = math.Approach(rag.scrapevol or 0, target, 0.125)
+			-- louder the faster it goes
+			rag.scrapevol = math.Approach(rag.scrapevol or 0, Loud(rag.scrapespeed), 0.125)
+			local tone = Tone(rag.scrapespeed)
+			-- the end of the file: from the start again
+			rag.scrapeplayed = (rag.scrapeplayed or 0) + 0.05 * tone / 100
+			if rag.scrapeplayed >= LOOP_LEN - 0.06 then
+				rag.scrapeplayed = 0
+				snd:Stop()
+				snd:PlayEx(rag.scrapevol, tone)
+			end
 			snd:ChangeVolume(rag.scrapevol, 0)
-			snd:ChangePitch(mClamp(50 + (rag.scrapespeed or 0) / 6, 60, 150), 0.1)
+			snd:ChangePitch(tone, 0.1)
 		else
 			if snd then
 				rag.scrapevol = (rag.scrapevol or 0) - 0.1

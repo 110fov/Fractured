@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Sledgehammer"
 SWEP.Instructions = "The Sledgehammer is a two-handed tool which can be used as a melee weapon.\n\nLMB to attack.\nRMB to block."
@@ -122,3 +122,7 @@ SWEP.SwingAng = -165
 SWEP.SwingAng2 = 0
 
 SWEP.MinSensivity = 0.87
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1.05, hit = 0.32, dmg = 2, geo = { axis = Vector(-0.021, -0.059, -0.998), line = Vector(2.74, -1.48, 0.03), edge = Vector(1, 0.06, -0.02), r = -3.5, l = 12.1, l2 = 4.2, lead = "L" } })

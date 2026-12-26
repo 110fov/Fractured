@@ -13,7 +13,7 @@ MODE.ZoneTimeToShrink = 120
 -- Match the homicide round intro: 6 seconds of blackout with the final
 -- 1.5 seconds fading out.
 MODE.FadeScreenTime = 1.5
-MODE.DefaultRoundStartTime = 6
+MODE.DefaultRoundStartTime = 7.5
 
 -- The zone's current radius. Indian War has its own MODE table, so the
 -- deathmatch version wasn't there: the client fell back to a sphere 2048 units

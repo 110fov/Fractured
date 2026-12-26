@@ -40,16 +40,20 @@ hook.Add("Think", "InvisibleHandShadow", function()
 	end
 end)
 
--- The engine caches a model's shadow and only re-renders it when the model's
--- own (server) animation changes. Homigrad poses the body client-side while
--- drawing it (TPIK arms, melee swings, weapon holds, leaning), so the cached
--- shadow stayed in the idle pose. Mark visible players' shadows dirty every
--- frame so the shadow is redrawn with the pose actually on screen.
-local player_Iterator = player.Iterator
+-- The engine only draws a body's shadow again when the (server) animation changes. Whoever is
+-- near has a stand-in with the exact pose (cl_shadow_twin.lua); of the others the plain shadow
+-- is refreshed a few times a second, a part of them each frame. It used to be everybody,
+-- every frame, however far away.
+local player_GetAll = player.GetAll
+local FAR = 3000 * 3000
 hook.Add("PreRender", "HG_PlayerShadowFollowPose", function()
-	for _, ply in player_Iterator() do
-		if ply:IsDormant() or not ply:Alive() then continue end
-		if IsValid(ply.FakeRagdoll) then continue end -- ragdoll physics already updates its shadow
-		ply:MarkShadowAsDirty()
+	local frame, time, at = FrameNumber(), RealTime(), hg.viewAt or EyePos()
+	for i, ply in ipairs(player_GetAll()) do
+		if (frame + i) % 2 == 0 and not ply.hgShadowByTwin and (ply.hgShadowNext or 0) < time then
+			ply.hgShadowNext = time + 0.066
+			if not ply:IsDormant() and ply:Alive() and not IsValid(ply.FakeRagdoll) and ply:GetPos():DistToSqr(at) < FAR then
+				ply:MarkShadowAsDirty()
+			end
+		end
 	end
 end)

@@ -57,6 +57,12 @@ SM.Moves = {
 	-- hit again and again: hardly standing any more
 	buckle = { secs = {0.35, 0.75}, speed = {18, 50}, way = {0, 70},  both = true, wander = 60, sag = {8, 14}, bend = 0.26, sway = 0.2, wild = 0.4, wide = 4 },
 	reeling = { secs = {0.5, 1.0}, speed = {55, 95},  way = {0, 110}, both = true, wander = 70, weave = {20, 50}, freq = {2.5, 4}, sag = {4, 9}, bend = 0.18, lean = 0.2, sway = 0.18, wild = 0.55, wide = 3 },
+	-- met by a foot while they were going the other way: thrown back, short quick steps
+	-- after the hips, arms out for something to hold
+	flung  = { secs = {0.6, 1.1}, speed = {92, 140},  way = {0, 9},   both = true, along = true, lean = 0.15, sag = {2, 5}, bend = 0.12, sway = 0.08, wild = 0.8, high = 1 },
+	-- the same down a slope: the feet cannot keep up with it any more
+	downhill = { secs = {0.6, 1.2}, speed = {150, 215}, way = {0, 12}, both = true, along = true, wander = 30, weave = {18, 46}, freq = {4, 7}, lean = 0.26, sag = {3, 8}, sway = 0.16, wild = 1, high = 2.5, wide = 2 },
+	stagger = { secs = {0.4, 0.8}, speed = {110, 165}, way = {0, 26}, both = true, along = true, wander = 60, lean = 0.2, sag = {6, 11}, bend = 0.18, sway = 0.24, wild = 1, high = 1, wide = 4 },
 	-- the blow itself carries them, they only try to get their feet under it
 	reel   = { secs = {0.25, 0.55}, carried = true, wild = 0.9, high = 1.5 },
 	-- got it: feet together, up straight
@@ -69,6 +75,7 @@ SM.Decks = {
 	punch    = { hold = 3, dip = 3, drift = 3, circle = 2, veer = 2, back = 1 },
 	kick     = { catch = 4, hunch = 3, totter = 3 },
 	side     = { crossing = 4, sidecatch = 3 },
+	slope    = { downhill = 4, stagger = 3 },
 	stump    = { recoil = 4, hunch = 2 },
 	worn     = { buckle = 4, reeling = 4, dip = 1, totter = 1.5 },
 	drop     = { lurch = 4, veer = 2, back = 2, weave = 1 },
@@ -126,6 +133,8 @@ function SM.Begin(st, kind, time)
 	st.go = Vector(0, 0, 0)
 	st.mv = { sag = 0, sway = 0, wild = 0.4, wide = 0, run = 0, high = 0, bend = 0, lean = Vector(0, 0, 0) }
 	st.vigor = rand(0.85, 1.15) -- some people are just livelier
+	-- the speed they came in with does not vanish: it runs out over the first steps
+	st.carry = st.V:LengthSqr() > 80 * 80 and Vector(st.V) or nil
 	if st.kind == "fire" then
 		st.mv.run, st.mv.wild = 0.6, 1
 		st.go = Vector(st.V)
@@ -153,6 +162,10 @@ function SM.Hit(st, kind, time)
 	SM.Set(st, "reel", time)
 	-- already going: it only cuts into what they were doing
 	st.move.till = time + rand(0.14, 0.3)
+	if st.flung then
+		st.nextMove, st.flung = st.flung, nil
+		st.move.till = time + 0.08
+	end
 end
 
 -- The player has a say in it: the body turns to where they look and the feet follow,
@@ -190,7 +203,9 @@ function SM.Think(st, time, dt)
 		local deck = SM.Decks[st.kind]
 		if st.side and time < st.side.till - 0.3 and not st.neck and not st.fire then deck = SM.Decks.side
 		elseif st.worn > 0.3 and not st.neck and not st.fire and random() < st.worn then deck = SM.Decks.worn end
-		SM.Set(st, Pick(deck, m.name), time)
+		if st.slopeKick and st.slope and not st.neck and not st.fire then deck = SM.Decks.slope end
+		SM.Set(st, st.nextMove or Pick(deck, m.name), time)
+		st.nextMove = nil
 		m = st.move
 	end
 	local M, mv = m.def, st.mv
@@ -244,6 +259,17 @@ function SM.Think(st, time, dt)
 		else speed = speed * (1 + 0.5 * haste) end
 		goal = dir * speed		if m.weave > 0 then
 			goal = goal + Vector(-dir.y, dir.x, 0) * (m.weave * sin((time - m.at) * m.freq + m.phase) * min((time - m.at) * 2, 1))
+		end
+	end
+	local carry = st.carry
+	if carry then
+		st.carry = carry * exp(-dt * 1.15)
+		local left = st.carry:Length()
+		if left < 30 or st.settleAt then st.carry = nil
+		else
+			local way = st.carry / left
+			local along = goal:Dot(way)
+			if along < left then goal = goal + way * (left - along) end
 		end
 	end
 	if st.teeter then goal = Vector(0, 0, 0) end

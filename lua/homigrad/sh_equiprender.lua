@@ -129,7 +129,7 @@ if CLIENT then
 		if not IsValid(ply) or not armors then return end
 		if blmodels[ply:GetModel()] then return end
 		local lply = LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect")
-		islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == lply and (LocalPlayer():Alive() and (GetViewEntity() == lply) or (viewmode == 1))
+		islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == lply and (LocalPlayer():Alive() and (GetViewEntity() == lply) or (viewmode == 1))
 		
 		for placement, armor in pairs(armors) do
 			if placement == "torso" and blVestmodels[ply:GetModel()] then continue end
@@ -322,7 +322,7 @@ if CLIENT then
 				CustomSndPlayed = true
 			end
 
-			if hg.armor.face[armors["face"]].viewmaterial and !hg_gopro:GetBool() then
+			if hg.armor.face[armors["face"]].viewmaterial and !(hg.LensOn and hg.LensOn()) then
 				local custommat = hg.armor.face[armors["face"]].viewmaterial
 
 				surface.SetDrawColor(255,255,255,255)

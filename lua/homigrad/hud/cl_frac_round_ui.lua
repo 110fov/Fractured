@@ -136,37 +136,48 @@ function hg.StagePlate(id, d)
 	local open = Out((rt - s.born) / 0.5)
 	local flash = 1 - math.Clamp((rt - s.at) / 0.9, 0, 1)
 
-	local weapon = Upper(T(d.weapon or ""))
-	surface.SetFont("FracRT_Title")
-	local w = math.max(U(380), surface.GetTextSize(weapon) + U(60))
-	local h = U(104)
+	-- a torn strip with the weapon on it; a new one is painted over the old
+	local K = hg.Kit
+	local weapon = T(d.weapon or "")
+	surface.SetFont("FracK_Large")
+	local tw, th = surface.GetTextSize(weapon)
+	local iw = d.class and hg.RoundKills and hg.RoundKills.Icon(d.class, 0, 0, 1, 1, 0) and U(124) or 0
+	local w = math.max(U(400), tw + iw + U(84))
+	local h = U(112)
 	local cx = math.floor(ScrW() / 2)
 	local x = cx - math.floor(w / 2)
 	local y = math.floor(d.y + U(6) - (1 - open) * U(20))
-	Plate(x, y, w, h, open)
+	local a = 255 * open
+	K.Plate(x, y, w, h, a * 0.93, 2)
 	if flash > 0 then
-		local c = s.up and 235 or 150
-		surface.SetDrawColor(c, s.up and 235 or 25, s.up and 235 or 25, 70 * flash * open)
-		surface.DrawRect(x, y, w, h)
+		if s.up then K.Glow(cx, y + h * 0.42, w * 0.55, h * 0.7, 236, 230, 216, 60 * flash * open)
+		else K.Glow(cx, y + h * 0.42, w * 0.55, h * 0.7, 170, 24, 18, 90 * flash * open) end
 	end
 
-	local a = 255 * open
-	draw.SimpleText(Upper(T(d.title)), "FracRT_Tag", x + U(12), y + U(9), Color(140, 140, 140, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	draw.SimpleText(d.stage .. " / " .. d.total, "FracRT_Tag", x + w - U(12), y + U(9), Color(200, 200, 200, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
-	-- the new weapon slides in
-	local k = Out((rt - s.at) / 0.35)
-	draw.SimpleText(weapon, "FracRT_Title", cx, y + U(26) + U(12) * (1 - k), Color(240, 240, 240, a * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-	draw.SimpleText(T(d.next or ""), "FracRT_Body", x + U(12), y + U(62), Color(165, 165, 165, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	draw.SimpleText(T("Kills") .. "  " .. tostring(d.kills or 0), "FracRT_Body", x + w - U(12), y + U(62), Color(210, 210, 210, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	draw.SimpleText(T(d.title) .. "  " .. d.stage, "FracK_Small", x + U(16), y + U(12), Color(206, 202, 194, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(T("of") .. "  " .. d.total, "FracK_Small", x + w - U(16), y + U(12), Color(140, 137, 131, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	-- the new weapon comes in on a stroke that dries away again
+	local age = rt - s.at
+	local k = Out(age / 0.35)
+	local ty = y + U(50)
+	local wet = s.at > 0 and Out(age / 0.3) * (1 - math.Clamp((age - 0.9) / 0.5, 0, 1)) or 0
+	local tx = cx - (tw + iw) / 2 + iw
+	if wet > 0 then K.Stroke(tx - iw - U(24), ty - th * 0.62, (tw + iw) * 1.12 + U(60), th * 1.24, Out(age / 0.3), 222, 217, 206, 235 * wet * open) end
+	if iw > 0 then hg.RoundKills.Icon(d.class, tx - iw, ty - U(29) + U(14) * (1 - k), iw - U(14), U(58), a * k * (1 - wet * 0.35)) end
+	local v = Lerp(math.Clamp(wet * 1.6, 0, 1), 238, 18)
+	draw.SimpleText(K.Say("stage_" .. id, weapon, 0, 0.3), "FracK_Large", tx, ty, Color(v, v * 0.98, v * 0.94, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	draw.SimpleText(T(d.next or ""), "FracK_Note", x + U(16), y + U(78), Color(165, 161, 154, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(T("Kills") .. "  " .. tostring(d.kills or 0), "FracK_Note", x + w - U(16), y + U(78), Color(206, 202, 194, a), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 
 	-- one mark per weapon: done, current, still to come
 	local n = math.max(d.total, 1)
 	local gap = n > 40 and 0 or U(3)
-	local seg = (w - U(24) - gap * (n - 1)) / n
+	local seg = (w - U(32) - gap * (n - 1)) / n
 	for i = 1, n do
 		local on = i < d.stage and 170 or i == d.stage and (190 + 65 * math.abs(math.sin(rt * 3))) or 34
-		surface.SetDrawColor(255, 255, 255, on * open)
-		surface.DrawRect(x + U(12) + (i - 1) * (seg + gap), y + h - U(12), math.max(1, seg), U(4))
+		local last = i == n and i > d.stage
+		surface.SetDrawColor(last and 190 or 236, last and 44 or 231, last and 34 or 220, (last and 120 or on) * open)
+		surface.DrawRect(x + U(16) + (i - 1) * (seg + gap), y + h - U(14), math.max(1, seg), U(4))
 	end
 	return y + h
 end

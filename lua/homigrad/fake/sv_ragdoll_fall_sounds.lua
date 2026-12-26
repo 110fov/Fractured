@@ -59,6 +59,7 @@ hook.Add("EntityEmitSound", "hg_block_ragdoll_impact_sounds", function(data)
 		and NearRagdoll(data.Pos)
 
 	if not IsRagdoll(ent) and not nearWorldPhysics then return end
+	if snd:find("fractured/scrapeloop", 1, true) then return end -- our own loop (sv_scrape.lua)
 
 	-- All engine physics audio on ragdolls is blocked, including surface scrape
 	-- loops and body impacts.

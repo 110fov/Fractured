@@ -47,7 +47,8 @@ if SERVER then
             -- (also when not spawned from a dupe)
             -- Uses parentname to determine if it is a zbase npc
             -- Uses the "copy system"
-            local zbaseClass = ent:GetKeyValues().parentname
+            -- fractured: reading all key values is slow, and only NPCs can be one
+            local zbaseClass = ent:IsNPC() && ent:GetKeyValues().parentname
             if ZBaseNPCs[zbaseClass] && !ent.IsDupeSpawnedZBaseNPC then
                 ZBaseNPCCopy( ent, zbaseClass, true )
             end    

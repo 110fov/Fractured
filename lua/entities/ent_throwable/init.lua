@@ -20,6 +20,7 @@ local POINT_FIRST_TIPS = {
 	["models/weapons/mw22/att_p33_me_tac_knife03_v0.mdl"] = Vector(0, 0, -1),
 	["models/zcity/weapons/w_sog_knife.mdl"] = Vector(1, 0, 0),
 	["models/props/tier/screwdriver.mdl"] = Vector(0, 0, 1),
+	["models/fractured/scissors.mdl"] = Vector(0, 0, 1),
 	["models/weapons/fc5/throwingknife.mdl"] = Vector(0, 0, 1),
 	["models/weapons/tfa_nmrih/w_me_kitknife.mdl"] = Vector(0, 0, 1),
 	["models/weapons/tfa_ins2/w_gurkha.mdl"] = Vector(-1, -1, 0),
@@ -52,7 +53,7 @@ local GRIP_BOUNCE_KNIVES = {
 	weapon_pocketknife = true,
 	weapon_kitchenknife = true,
 	weapon_sogknife = true,
-	weapon_screwdriver = true,
+	weapon_screwdriver = true, weapon_hg_scissors = true,
 	weapon_hg_kukri = true,
 	weapon_melee = true,
 }
@@ -200,6 +201,7 @@ function ENT:UpdatePointFirst(dir)
 end
 
 function ENT:Initialize()
+	hg.lastThrowable = self -- (weapon_melee.lua)
 	self:SetModel(self.WorldModel)
 	self:PhysicsInit(SOLID_VPHYSICS)
 	self:SetMoveType(MOVETYPE_VPHYSICS)
@@ -275,7 +277,7 @@ function ENT:Think()
 					OurOldVelocity = aim * vel:Length(),
 					HitNormal = tr.Normal,
 				}, self:GetPhysicsObject())
-				if IsValid(self) and not self.hgGripBounced and not self.BluntThrow then self:Remove() end
+				if IsValid(self) and not self.hgGripBounced and not self.BluntThrow and not self.removed then self:Remove() end
 				self.hgGripBounced = nil
 				return
 			end
@@ -397,8 +399,12 @@ function ENT:GripBounce(data, phys)
 end
 
 function ENT:PhysicsCollide(data, phys)
-	if data.Speed < 400 then return end
 	if self.removed then return end
+	-- (a bottle breaks on softer hits than most things hurt: homigrad/sh_bottle_break.lua)
+	if data.Speed < 400 then
+		if hg.BottleHit and hg.BottleHit(self, data) then self.removed = true end
+		return
+	end
 	if self.gripBounceUntil and self.gripBounceUntil > CurTime() then return end
 
 	-- Blunt thrown weapons (pipes/hammers) bounce around inside a victim's
@@ -494,6 +500,9 @@ function ENT:PhysicsCollide(data, phys)
 	if data.HitEntity.organism then
 		self:EmitSound(self.AttackHitFlesh, 65)
 	end
+	if hg.BottleHit and hg.BottleHit(self, data) then self.removed = true return end
+	-- what breaks on its own terms (mugs)
+	if self.func then self.func(data) return end
 
 	-- Never lodge/remove blunt projectiles (lead pipe/hammer); they must stay
 	-- in the world and bounce instead of vanishing into the victim.
@@ -522,23 +531,25 @@ function ENT:PhysicsCollide(data, phys)
 		tr.filter = self
 		local tr = util.TraceLine(tr)
 		local bone = -1
-		local mat
+		local mat, lodge
 
 		if isSpear then
 			-- Pre-change spear lodging: use the physics bone the spear actually
 			-- hit. Only fall back if that mapping is unusable, so spears keep
 			-- the same stick point they had before the knife/lodge rework.
-			bone = tr.PhysicsBone or -1
+			-- (somebody standing has no such bone: the one nearest to the hit)
+			bone = not hitent:IsPlayer() and tr.PhysicsBone or -1
 			if bone >= 0 and hitent.TranslatePhysBoneToBone then
 				local translated = hitent:TranslatePhysBoneToBone(bone)
 				if translated and translated >= 0 then
 					mat = hitent:GetBoneMatrix(translated)
+					lodge = translated
 				end
 			end
 			if not mat then
 				local fallback = closestBone(hitent, tr.HitPos)
 				if fallback and fallback >= 0 then
-					bone = fallback
+					bone, lodge = fallback, fallback
 					mat = hitent:GetBoneMatrix(fallback)
 				end
 			end
@@ -552,9 +563,17 @@ function ENT:PhysicsCollide(data, phys)
 			if hitent:IsPlayer() then bone = closestBone(hitent, tr.HitPos) or bone end
 			if not bone or bone < 0 then bone = closestBone(hitent, tr.HitPos) end
 			mat = bone and hitent:GetBoneMatrix(bone) or nil
+			lodge = bone
 		end
 		if not mat then return end
 
+		-- how it sits and comes out again: homigrad/sh_pullout.lua
+		local into = data.OurOldVelocity:GetNormalized()
+		local kind = hg.Pullout and hg.Pullout.STICK[self.wep] and hg.Pullout.Geo(self:GetModel()) and hg.Pullout.STICK[self.wep]
+		if kind then
+			ang = into:Angle()
+			ang:RotateAroundAxis(into, kind.chop and math.Rand(-35, 35) or math.Rand(-180, 180))
+		end
 		local lpos, lang = WorldToLocal(tr.HitPos, ang, mat:GetTranslation(), mat:GetAngles())
 
 		local org = hitent.organism
@@ -562,14 +581,16 @@ function ENT:PhysicsCollide(data, phys)
 		org.LodgedEntities = org.LodgedEntities or {}
 		org.LodgedEntities[#org.LodgedEntities + 1] = {
 			PhysBoneID = tr.PhysicsBone,
-			LodgedBone = (not isSpear) and hitent:GetBoneName(bone) or nil,
+			LodgedBone = lodge and hitent:GetBoneName(lodge) or nil,
 			OffsetPos = lpos,
 			OffsetAng = lang,
 			model = self:GetModel(),
 			takeent = self.wep,
 			-- glass shards are drawn smaller and have their own removal
 			GlassShard = isGlass or nil,
-			scale = isGlass and self.modelscale or nil,
+			scale = (isGlass or kind) and self.modelscale or nil,
+			Into = kind and true or nil, Chop = kind and kind.chop, Two = kind and kind.two, Need = kind and kind.need,
+			OutDir = WorldToLocal(-into, angle_zero, vector_origin, mat:GetAngles()),
 		}
 
 		net.Start("organism_send")

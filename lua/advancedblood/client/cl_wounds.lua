@@ -96,6 +96,7 @@ function WS.Create(src, body, ev, rng)
 		class = ev.class, pen = ev.pen or WD.PEN_SOFT, energy = ev.energy or 0, velocity = ev.velocity or 0,
 		range = ev.range or WD.RANGE_DISTANT, flags = ev.flags or 0,
 		diameter = ev.diameter or 0,
+		blade = not bullet and WC.extraMarks and ev.velocity or 0, -- (fractured: a large blade, 1 .. 3)
 		damage = ev.damage or 25, bleed = ev.bleed or 0,
 		lentry = ev.lpos, lexit = ev.exitLocal,
 		wds = {},            -- Z-City wounds bleeding through this record's openings
@@ -123,7 +124,7 @@ function WS.Create(src, body, ev, rng)
 
 	-- direction of the bullet in the wound bone's space (the body moves on). By the bone's
 	-- rotation alone: the matrix of a destroyed part (a head Z-City has scaled away) has no inverse
-	local M = body:GetBoneMatrix(ev.bone)
+	local M = ABL.BoneMatrix(body, ev.bone)
 	if M then r.ldir = WorldToLocal(ev.dir, angle_zero, vector_origin, M:GetAngles()) end
 
 	-- what is left on the skin around the entry, by range. Soot and powder reach further from a
@@ -148,6 +149,10 @@ function WS.Create(src, body, ev, rng)
 	-- wound openings (units). Skin is elastic: the entry defect is usually a little smaller than
 	-- the projectile. A contact shot over bone is torn open by the gas (stellate)
 	local elastic = rng:Range(0.72, 0.98)
+	-- (fractured, blood detail at maximum: the difference between a .22 and a rifle is plain to see)
+	if bullet and WC.bigGrow then
+		r.caliber = r.caliber * (1 + WC.bigGrow * math.Clamp((mm - 5) / 9, 0, 1) * 0.75 + (r.energy >= 4 and 0.35 or 0))
+	end
 	r.opening = r.caliber * 0.5 * elastic
 	r.stellate = (r.range == WD.RANGE_CONTACT and (r.skull or r.boneHit)) and rng:Range(0.6, 1) or 0
 	-- an exit is torn from inside: more irregular, often larger, but not always

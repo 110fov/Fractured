@@ -444,7 +444,7 @@ if SERVER then
 		end
 
 		if done then
-			owner:EmitSound("snd_jack_hmcd_bandage.wav", 60, math.random(95, 105))
+			owner:EmitSound("weapons/nmrih/items/bandage/bandage_apply_01.wav", 60, math.random(95, 105))
 
 			if self.poisoned2 then
 				org.poison4 = CurTime()
@@ -459,7 +459,7 @@ if SERVER then
 	function SWEP:Heal(ent, mode, bone)
 		local owner = self:GetOwner()
 		if owner:IsNPC() then
-			self:NPCHeal(owner, 0.15, "snd_jack_hmcd_bandage.wav")
+			self:NPCHeal(owner, 0.15, "weapons/nmrih/items/bandage/bandage_apply_01.wav")
 		end
 
 		local org = ent.organism
@@ -622,7 +622,7 @@ if SERVER then
 			["ValveBiped.Bip01_R_Calf"] = true
 		},
 	}
-	function SWEP:Tourniquet(ent, bone)
+	function SWEP:Tourniquet(ent, bone, exact)
 		local org = ent.organism
 		if not org then return end
 		if #org.arterialwounds > 0 then
@@ -660,6 +660,7 @@ if SERVER then
 					end
 				end
 			end		
+			if exact then pw = table.KeyFromValue(org.arterialwounds, exact) or pw end
 			pw = pw or math.random(#org.arterialwounds)
 
 			local wound = org.arterialwounds[pw]
@@ -703,7 +704,7 @@ if SERVER then
 
 			SetNetVar("TourniquetGuys",hg.TourniquetGuys)
 
-			self:GetOwner():EmitSound("snd_jack_hmcd_bandage.wav", 65, math.random(95, 105))
+			self:GetOwner():EmitSound("weapons/nmrih/items/bandage/bandage_apply_01.wav", 65, math.random(95, 105))
 			return true
 		end
 	end
@@ -820,6 +821,9 @@ else
 
 	--hook.Add("PostDrawPlayerRagdoll", "draw_tourniquets", function(ent,ply)
 	function hg.RenderTourniquets(ent, ply)
+		-- a band made for this body (homigrad/cl_bandage_wraps.lua); what follows is
+		-- only for a model that can not be read
+		if hg.Wraps and hg.Wraps.Bands and hg.Wraps.Bands(ent, ply) then return end
 		if !ply.tourniquets or !next(ply.tourniquets) then return end
 		for i, wound in ipairs(ply.tourniquets) do
 			ply.tourniquetsM = ply.tourniquetsM or {}
@@ -922,7 +926,7 @@ else
 
 	--hook.Add("PostDrawPlayerRagdoll", "draw_bandages", function(ent,ply)
 	function hg.RenderBandages(ent, ply)
-		--PrintTable(ent.bandaged_limbs)
+		if hg.Wraps and hg.Wraps.Render(ent, ply) then return end
 		if not ent.bandaged_limbs then return end
 		if !next(ent.bandaged_limbs) then return end
 		if not IsValid( ent.bandagesModel ) then
@@ -946,6 +950,7 @@ else
 		
 		if not model.BodygroupsApplied then 
 			for k, v in pairs(ent.bandaged_limbs) do
+				k = hg.Wraps and hg.Wraps.OldBone(k) or k
 				if dontmakehands and (k == "ValveBiped.Bip01_L_Hand" or k == "ValveBiped.Bip01_R_Hand") then continue end -- ez
 				model:SetBodygroup(model:FindBodygroupByName( ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k] or ""), 1)
 			end
@@ -993,7 +998,7 @@ function SWEP:NPCHeal(npc, mul, snd)
 			mul = 0.3
 		end
 		npc:SetHealth(math.Clamp(npc:Health() + (npc:GetMaxHealth() * 1 * mul), 0, npc:GetMaxHealth() * math.Clamp(2 * mul, 2, 100)))
-		npc:EmitSound(snd or "snd_jack_hmcd_bandage.wav", 75, math.random(95, 105))
+		npc:EmitSound(snd or "weapons/nmrih/items/bandage/bandage_apply_01.wav", 75, math.random(95, 105))
 
 		if SERVER then
 			self:Remove()
@@ -1004,7 +1009,7 @@ end
 function SWEP:OwnerChanged()
 	local owner = self:GetOwner()
 	if IsValid(owner) and owner:IsNPC() then
-		self:NPCHeal(owner, 0.15, "snd_jack_hmcd_bandage.wav")
+		self:NPCHeal(owner, 0.15, "weapons/nmrih/items/bandage/bandage_apply_01.wav")
 	end
 end
 

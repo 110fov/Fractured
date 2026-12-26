@@ -20,7 +20,9 @@ hook.Add("OnScreenSizeChanged", "FracPickup_Fonts", Fonts)
 
 -- name shown for a weapon: unknown until it's been discovered (see discoveries)
 local function WeaponName(wep)
-    if hg.DiscoveryDisplayName then return hg.DiscoveryDisplayName(wep) end
+    -- (where every weapon is announced by name there is nothing to discover)
+    local mode = zb and zb.CROUND
+    if hg.DiscoveryDisplayName and mode ~= "brawl" and mode ~= "gungame" then return hg.DiscoveryDisplayName(wep) end
     return language.GetPhrase(wep:GetPrintName())
 end
 
@@ -53,7 +55,7 @@ end)
 hook.Add("HUDWeaponPickedUp", "HomigradPickup_Weapon", function(wep)
     if not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then return end
     if not IsValid(wep) then return end
-    if wep:GetClass() == "weapon_hands_sh" then return end
+    if wep:GetClass() == "weapon_hands_sh" then return true end -- (nothing at all, not the yellow box of the game itself)
     hg.AddPickupNotification(WeaponName(wep))
     return true
 end)

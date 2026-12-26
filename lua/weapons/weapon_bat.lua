@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Bat"
 SWEP.Instructions = "A bat. The design features of the bat allow it to deliver powerful and heavy blows.\n\nLMB to attack.\nRMB to block."
@@ -97,3 +97,7 @@ SWEP.SwingAng = -5
 SWEP.SwingAng2 = 0
 
 SWEP.MinSensivity = 0.6
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 0.8, hit = 0.27, dmg = 2, geo = { axis = Vector(-0.028, 0.006, -1), line = Vector(3.19, -1.75, -0.1), edge = Vector(1, 0, 0), r = -8, l = -14, l2 = -14.2 } })

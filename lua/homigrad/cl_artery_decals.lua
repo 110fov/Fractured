@@ -196,6 +196,8 @@ end
 
 timer.Create("FRAC_ArteryDecals", 0.3, 0, function()
 	if not hg_artery_decals:GetBool() then return end
+	-- (blood detail at maximum: the blood itself runs over the body there, these lay on top of it)
+	if hg.MaxBlood and hg.MaxBlood() then return end
 	for _, ply in player.Iterator() do
 		-- respawned: the new life starts clean
 		local alive = ply:Alive()
@@ -207,11 +209,22 @@ timer.Create("FRAC_ArteryDecals", 0.3, 0, function()
 
 		for _, body in ipairs(AD.Bodies(ply)) do
 			local wounds = not body:IsDormant() and woundsFor(body, ply)
+			-- (healed: the next cut there is painted again)
+			local had = AD.done[body]
+			if had and not body:IsDormant() then
+				for key in pairs(had) do
+					local still = false
+					for i = 1, wounds and #wounds or 0 do if istable(wounds[i]) and tostring(wounds[i][7]) == key then still = true break end end
+					if not still then had[key] = nil end
+				end
+			end
 			if wounds then
 				for i = 1, #wounds do
 					local w = wounds[i]
 					if istable(w) and SEG[w[7]] and not (w[7] == "arteria" and ply:GetNWFloat("ZC_NeckSlitAt", 0) > 0) then
-						local key = tostring(w[7]) .. "@" .. tostring(w[5])
+						-- (w[5] is the time it last bled, not when it was cut: with it in the key the
+						-- mark was painted anew several times a second, through the arm onto the hip)
+						local key = tostring(w[7])
 						local done = AD.done[body]
 						if not (done and done[key]) then
 							local ok, painted = pcall(AD.Paint, body, w)

@@ -20,7 +20,7 @@ MODE.GuiltDisabled = true
 MODE.ForBigMaps = false
 MODE.Chance = 0.04
 MODE.ROUND_TIME = 600
-MODE.start_time = 8 -- intro length before the round starts
+MODE.start_time = 9.5 -- intro length before the round starts
 
 MODE.HNS_MELEE = {
 	{ class = "weapon_buck200knife", name = "Buck 120" },
