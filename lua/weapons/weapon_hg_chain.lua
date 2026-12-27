@@ -11,14 +11,44 @@ SWEP.Instructions = "A steel chain, as long as two forearms.\n\nLMB from behind:
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 
+-- R: the chain is snapped tight between the fists. Taken out it pours into the hands
+local oldReload, oldDeploy = SWEP.Reload, SWEP.Deploy
+function SWEP:Reload()
+	if CLIENT or self:GetStrangling() then return oldReload and oldReload(self) end
+	if (self.hgSnapNext or 0) > CurTime() then return end
+	self.hgSnapNext = CurTime() + 1.1
+	self:SetNWFloat("hgSnap", CurTime())
+	self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 66, 120, 0.6)
+	timer.Simple(0.3, function()
+		if IsValid(self) then self:EmitSound("physics/metal/chain_impact_hard" .. math.random(2) .. ".wav", 76, math.random(112, 124), 0.9, CHAN_ITEM) end
+	end)
+end
+function SWEP:Deploy(...)
+	if SERVER then
+		for i = 0, 2 do timer.Simple(i * 0.13, function() if IsValid(self) then self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 64, 96 + i * 9, 0.6 - i * 0.12) end end) end
+		self:SetNWFloat("hgSnap", CurTime())
+	end
+	if oldDeploy then return oldDeploy(self, ...) end
+	return true
+end
+
 if SERVER then
 	local function Rattle(self, loud)
 		self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", loud and 80 or 72, math.random(92, 112), loud and 1 or 0.7, CHAN_ITEM)
 	end
 	function SWEP:ChainStart()
 		self:EmitSound("physics/metal/chain_impact_hard" .. math.random(2) .. ".wav", 82, math.random(95, 105), 1, CHAN_ITEM)
+		self:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 70, 90, 0.8, CHAN_BODY)
 		self.hgChainAt = CurTime()
-		self.hgSlipAt = CurTime() + math.Rand(6, 9)
+		-- the whole body hangs on it (gib/sh_neck_rip.lua)
+		local ply, name = self:GetOwner(), "hg_chain_pull" .. self:EntIndex()
+		ply:SetNWBool("hgNeckPull", true)
+		timer.Create(name, 0.1, 0, function()
+			if IsValid(self) and IsValid(ply) and ply:Alive() and self:GetStrangling() and ply:GetActiveWeapon() == self then return end
+			timer.Remove(name)
+			if IsValid(ply) then ply:SetNWBool("hgNeckPull", false) end
+			if IsValid(self) then self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 72, 84, 0.9) end
+		end)		self.hgSlipAt = CurTime() + math.Rand(6, 9)
 	end
 	-- every tick of the choke. True: it is over
 	function SWEP:ChainThink()
@@ -26,6 +56,8 @@ if SERVER then
 		if now > (self.hgRattle or 0) then
 			self.hgRattle = now + math.Rand(0.35, 0.9)
 			Rattle(self)
+			-- the links bite tighter
+			if math.random(3) == 1 then self:EmitSound("ambient/materials/metal_stress" .. math.random(5) .. ".wav", 62, math.random(150, 175), 0.35, CHAN_BODY) end
 		end
 		local who = IsValid(rag) and hg.RagdollOwner(rag)
 		local org = IsValid(who) and who:IsPlayer() and who:Alive() and who.organism
@@ -71,6 +103,27 @@ end
 function SWEP:DrawWorldModel2(...)
 	if IsValid(self.worldModel) and self.worldModel:GetMaterial() ~= "models/effects/vol_light001" then self.worldModel:SetMaterial("models/effects/vol_light001") end
 	return self.BaseClass.DrawWorldModel2(self, ...)
+end
+
+-- the fists come together, tear apart, and the back and the head go with it
+function hg.ChainPose(ent, ply, wep)
+	local T = hg.PoseTools
+	local t = CurTime() - wep:GetNWFloat("hgSnap", 0)
+	if ent ~= ply or t > 0.95 or t < 0 or not T or not hg.ReachLimb then return end
+	local function E(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+	local near, out = E(t / 0.24) * (1 - E((t - 0.24) / 0.09)), E((t - 0.24) / 0.09) * (1 - E((t - 0.5) / 0.45))
+	local B, flat = "ValveBiped.Bip01_", Angle(0, ply:EyeAngles().y, 0)
+	local f, r = flat:Forward(), flat:Right()
+	if not (ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes()) then
+		for _, b in ipairs({ "Spine", "Spine2", "Neck1" }) do
+			local at = T.PosOf(ent, B .. b)
+			if at then T.TurnBone(ent, B .. b, at, r, -4 * near + 4.5 * out, 0, vector_origin, false, f, 0) end
+		end
+	end
+	for _, n in ipairs({ "L", "R" }) do
+		local s, hand = n == "R" and 1 or -1, T.PosOf(ent, B .. n .. "_Hand")
+		if hand then hg.ReachLimb(ent, B .. n .. "_UpperArm", B .. n .. "_Forearm", B .. n .. "_Hand", hand + r * (s * (5 * out - 2.5 * near)) + vector_up * (2.5 * out + near) + f * (1.5 * out), r * (0.7 * s) - vector_up * 0.7) end
+	end
 end
 
 local pts = {}

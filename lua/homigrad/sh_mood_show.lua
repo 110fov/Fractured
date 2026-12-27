@@ -10,7 +10,7 @@
 --   paranoid  hands half up, keeps looking over one shoulder
 --   brave     stands tall and still
 --   lonely    holds itself, rubs its arm
--- and on top of it adrenaline: it shakes, breathes fast, the eyes are wide open.
+-- and on top of it adrenaline: breathes fast, the eyes are wide open (the arms do not shake).
 --
 -- hg_mood_show <mood|adrenaline|off> [0-1] [player]   (admins) to look at one
 -- (a traitor's urge to kill, and how good it felt, are not shown: it would give them away)
@@ -244,7 +244,7 @@ function hg.MoodBody(ent, ply, wep)
 	local sob = Sob(now, seed) * cry
 	-- breathing: angry is slow and deep, fear and adrenaline are quick
 	local pant = 1.8 * angry * sin(now * 3.3 + seed) + 1.1 * scared * sin(now * 6.4 + seed) + 1.5 * ad * sin(now * 5.6 + seed * 2)
-	local tr = (0.5 * scared + 0.45 * ad) * Shake(now, seed)
+	local tr = 0.5 * scared * Shake(now, seed)
 
 	local hunch = -(6.5 * sad + 9 * scared + 5 * para + 6 * lone + 4 * angry + 7 * cry) + 6 * brave + 5.5 * happy + 5 * heavy * inn - 4 * heavy * out - 5 * sob
 	local head = -(13 * sad + 9 * lone + 6 * angry + 12 * cry) + 4 * brave + 3.5 * happy + 5 * scared + 4 * heavy * inn - 5 * heavy * out - 3 * sob
@@ -343,15 +343,6 @@ function hg.MoodArms(ent, ply, wep)
 			if full > 0.005 then
 				if angry > max(scared, para, lone) then Curl(ent, side, FIST, Ease(angry * 1.6))
 				else Curl(ent, side, (scared > 0.3 or lone > 0.3 or cry > 0.3 and s > 0) and HOLD or SOFT, full) end
-			end
-			-- it shakes, whatever it holds
-			local amp = (1.3 * w[SCARED] + 1.25 * st.ad) * (own and 0.7 or 1) * (bare and 1 or 0.6)
-			if amp > 0.02 then
-				local q = seed + (s > 0 and 11 or 17)
-				for i, name in ipairs({ "_Forearm", "_Hand" }) do
-					local p = T.PosOf(ent, B .. side .. name)
-					if p and (i == 1 or bare) then T.TurnBone(ent, B .. side .. name, p, r, amp * i * 0.8 * Shake(now, q + i), amp * Shake(now, q + 3 + i), vector_origin, false, f, 0) end
-				end
 			end
 		end
 	end

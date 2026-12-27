@@ -242,6 +242,7 @@ end
 		end
 		if CLIENT and hg.DrunkPose and not inGetup and ply:GetNWFloat("hgDrunkTill", 0) > CurTime() then pcall(hg.BonePass, ent, hg.DrunkPose, ent, ply, wep) end
 		if CLIENT and hg.NeckPullPose and not inGetup and (ply.hgNeckK or ply:GetNWBool("hgNeckPull", false)) then pcall(hg.BonePass, ent, hg.NeckPullPose, ent, ply) end
+		if CLIENT and hg.ChainPose and IsValid(wep) and wep.hgChain and not inGetup then pcall(hg.BonePass, ent, hg.ChainPose, ent, ply, wep) end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
 		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.BonePass, ent, hg.MoveArms, ent, ply, wep) end
 		-- both hands on what is being pulled out of them (cl_pullout_pose.lua)

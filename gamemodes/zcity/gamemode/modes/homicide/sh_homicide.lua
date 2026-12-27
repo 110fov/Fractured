@@ -1,3 +1,9 @@
+-- stamina.max is worked out anew from stamina.range all the time (sv_stamina.lua), so that is what has to change
+local function TraitorEndurance(ply, much)
+	local st = ply.organism.stamina
+	st.range, st.max, st[1] = much, much, much
+end
+
 local MODE = MODE
 MODE.name = "hmcd"
 MODE.PrintName = "Homicide"
@@ -137,12 +143,12 @@ local function ApplyTraitorLoadout(ply)
 		-- Infiltrator specifics
 	elseif skillset == "assassin" then
 		ply.organism.recoilmul = 0.8
-		ply.organism.stamina.max = 300
+		TraitorEndurance(ply, 300)
 	elseif skillset == "chemist" then
 		if CleanChemicalsOfPlayer then CleanChemicalsOfPlayer(ply) end
 	elseif skillset == "brawler" then
 		-- throw / push / kick / blunt melee bonuses: lua/homigrad/sv_brawler_traitor.lua
-		ply.organism.stamina.max = (hg.Brawler and hg.Brawler.stamina) or 260
+		TraitorEndurance(ply, (hg.Brawler and hg.Brawler.stamina) or 260)
 	end
 
 	local inv = ply:GetNetVar("Inventory", {})
@@ -396,7 +402,7 @@ For people who like to play checkers.]],
 			-- ply:Give("weapon_hg_shuriken")
 			
 			ply.organism.recoilmul = 0.8
-			ply.organism.stamina.max = 300
+			TraitorEndurance(ply, 300)
 			--local inv = ply:GetNetVar("Inventory", {}) // WHY SOMEONE COMMENTED THIS
 			--inv["Weapons"]["hg_flashlight"] = true
 			
@@ -414,7 +420,7 @@ Throws props and bodies harder, shoves harder and kicks harder.
 Hits harder with blunt melee weapons and fists.]],
 		Objective = "You win fights with your hands. Beat everyone here to death.",
 		SpawnFunction = function(ply)
-			ply.organism.stamina.max = (hg.Brawler and hg.Brawler.stamina) or 260
+			TraitorEndurance(ply, (hg.Brawler and hg.Brawler.stamina) or 260)
 			local inv = ply:GetNetVar("Inventory", {})
 			inv["Weapons"] = inv["Weapons"] or {}
 			inv["Weapons"]["hg_flashlight"] = true

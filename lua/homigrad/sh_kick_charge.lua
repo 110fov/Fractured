@@ -672,6 +672,52 @@ end
 
 -- A flying one: jumped with it wound up and let go in the air. "fly": turned on the side, both feet
 -- at once, and down on that side. "flyround" and "flyhook": round, and down on the seat.
+
+-- Nobody lands on their feet after the two-foot one and the roundhouse: once the legs have done
+-- their work the body just falls (fake), lying in the air the way it was seen to
+function KC.Drop(me, kind)
+	local vel = me:GetVelocity()
+	me:PlayCustomAnims("")
+	me.InLegKick = 0
+	me:SetNWFloat("InLegKick", 0)
+	hg.Fake(me, nil, nil, true)
+	local rag = me.FakeRagdoll
+	if not IsValid(rag) then return end
+	local bone = rag:LookupBone("ValveBiped.Bip01_Pelvis")
+	local hip = rag:GetPhysicsObjectNum(bone and max(rag:TranslateBoneToPhysBone(bone), 0) or 0)
+	if not IsValid(hip) then return end
+	local yaw = Angle(0, me.hgKickYaw or me:EyeAngles().y, 0)
+	local f, r = yaw:Forward(), yaw:Right()
+	local mid = hip:GetPos()
+	-- the feet go where they kicked, the head back: only with room for both
+	local filter = { me, rag }
+	local function Room(way) return util.TraceLine({ start = mid, endpos = mid + way * 44, filter = filter, mask = MASK_PLAYERSOLID }).Fraction * 44 end
+	local front, back = Room(f), Room(-f)
+	local lie = front + back >= 80
+	local shift = lie and f * ((front < 44 and front - 44 or 0) + (back < 44 and 44 - back or 0)) or vector_origin
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		local p = rag:GetPhysicsObjectNum(i)
+		if IsValid(p) then
+			if lie then
+				local off, ang = p:GetPos() - mid, p:GetAngles()
+				local function Turn(axis, deg)
+					ang:RotateAroundAxis(axis, deg)
+					local a = off:Angle()
+					a:RotateAroundAxis(axis, deg)
+					off = a:Forward() * off:Length()
+				end
+				Turn(r, kind == "fly" and 72 or 48)
+				if kind == "fly" then Turn(f, 70) end
+				p:SetPos(mid + off + shift)
+				p:SetAngles(ang)
+			end
+			p:SetVelocity(vel)
+			p:Wake()
+		end
+	end
+	Rustle(me)
+end
+
 function PLAYER:FlyingKick(kind, k)
 	local org = self.organism
 	local much = Strength(self)
@@ -683,13 +729,17 @@ function PLAYER:FlyingKick(kind, k)
 	Whoosh(self)
 	local style = kind == "flyround" and 19 or kind == "flyhook" and 20 or 18
 	local len = kind == "fly" and 2.7 or 2.6
-	Begin(self, "kick_pistol_base", style, len, 0.15, { 0.8, 1, 1.12, 1.9, 4.6 }, function(me, at)
+	Begin(self, "kick_pistol_base", style, len, 0.15, { 0.8, 1, 1.12, 1.35, 1.9, 4.6 }, function(me, at)
 		if at < 1 then return Whoosh(me) end
 		if at > 4 then return Rustle(me) end
 		if at > 1.5 then
 			me:EmitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", 72, 92, 0.8)
 			util.ScreenShake(me:GetPos(), 3, 18, 0.3, 90)
 			return Rustle(me)
+		end
+		if at > 1.3 then
+			if kind ~= "flyhook" then KC.Drop(me, kind) end
+			return
 		end
 		if me.hgFlyHit and at > 1 then return end
 		me.hgFlyHit = nil

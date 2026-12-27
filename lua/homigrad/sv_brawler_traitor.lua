@@ -75,6 +75,9 @@ concommand.Add("hg_brawler", function(admin, _, args)
 	local function Say(text) if console then print(text) else admin:ChatPrint(text) end end
 
 	local who, set = string.lower(args[1] or "me"), string.lower(args[2] or "")
+	-- (1 and 0 are on and off, not somebody with that number in their name)
+	local SWITCH = { ["1"] = "on", ["0"] = "off" }
+	who, set = SWITCH[who] or who, SWITCH[set] or set
 	if who == "on" or who == "off" then who, set = "me", who end
 	local list = {}
 	if who == "me" then

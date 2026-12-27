@@ -86,7 +86,7 @@ local function RagdollOwner(ent)
 end
 
 SWEP.Category = "ZCity Other"
-SWEP.Instructions = "LMB / Reload - raise / lower fists\n\nIn the raised state: LMB - strike, hold LMB - load a right hook, LMB + RMB - uppercut, RMB - block, E + LMB - push (hold it for a harder one)\nOn the floor: middle mouse button - push, hold CTRL - kick\n\nIn the lowered state: RMB - raise the object, R - check the pulse, hold the middle mouse button on the chest of somebody on the ground - CPR\n\nWhen holding the object: Reload - fix the object in air, E - spin the object in the air."
+SWEP.Instructions = "LMB / Reload - raise / lower fists\n\nIn the raised state: LMB - strike, hold LMB - load a right hook, LMB + RMB - uppercut, RMB - block, E + LMB - push (hold it for a harder one)\nOn the floor: middle mouse button - push, hold CTRL - kick\n\nIn the lowered state: RMB - raise the object, R - check the pulse, hold the middle mouse button on the chest of somebody on the ground - CPR\n\nWhen holding the object: Reload - fix the object in air, LMB - throw it (people too), E - spin the object in the air."
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
 SWEP.HoldType = "normal"
@@ -1257,8 +1257,8 @@ function SWEP:ApplyForce()
 		if SERVER then
 			local ply2 = self.CarryEnt
 			local org = ply2.organism
-			-- somebody who is held is beaten with the left button (PoundAttack), and thrown with E and
-			-- the left button. Things are thrown at once
+			-- the left button throws whatever is held. A brawler beats people with it (PoundAttack) and throws them with E and
+			-- the left button
 			local beats = self:Beats(ply)
 			if ply:KeyDown(IN_ATTACK) and not beats and not (ply.organism and ply.organism.superfighter)
 				and not (self.GetIsChoking and self:GetIsChoking()) then
@@ -1301,6 +1301,7 @@ function SWEP:ApplyForce()
 					throwForce = throwForce * builder
 					if hg.BrawlerMul then throwForce = throwForce * hg.BrawlerMul(ply, "throw") end
 					phys:ApplyForceCenter(ply:GetAimVector() * throwForce)
+					self:SetNextPrimaryFire(CurTime() + 0.6) -- (the same click does not put the fists up)
 					-- Removed body impact sound for throwing
 					
 					-- Set up ragdoll impact damage system
@@ -1931,9 +1932,10 @@ function SWEP:PoundTarget(owner)
 	return ent
 end
 
+-- (only a brawler traitor beats them. Everybody else throws them with that button)
 function SWEP:Beats(owner)
 	local ent = self.CarryEnt
-	return IsValid(ent) and ent:IsRagdoll() and not owner:KeyDown(IN_USE) and not IsValid(owner.FakeRagdoll) and owner.PlayerClassName ~= "furry"
+	return IsValid(ent) and ent:IsRagdoll() and hg.KickCharge and hg.KickCharge.Brawler(owner) and not owner:KeyDown(IN_USE) and not IsValid(owner.FakeRagdoll) and owner.PlayerClassName ~= "furry"
 		and not owner:GetNetVar("handcuffed", false) and hg.CanUseRightHand(owner) and hg.CanUseLeftHand(owner) and true or false
 end
 
