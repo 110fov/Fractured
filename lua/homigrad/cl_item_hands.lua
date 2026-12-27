@@ -478,7 +478,7 @@ function hg.BodyDip(ply, ent, wpn)
 	local sneeze = ply.hgSneeze and hg.Sneezing -- (sh_sneeze.lua)
 	local wrist = not making and (ply.ZC_AA_Ease or 0) > 0.01 and hg.WristBody -- holding an opened wrist (cl_frac_hands.lua)
 	-- a weapon out of somebody, or out of oneself (sh_pullout.lua, cl_pullout_pose.lua)
-	local pull = hg.Pullout and hg.Pullout.Body and (ply.hgPull or ply:GetNWInt("hg_pull_id", 0) ~= 0) and hg.Pullout
+	local pull = ply.hgPullSelf and hg.PullSelf or hg.Pullout and hg.Pullout.Body and (ply.hgPull or ply:GetNWInt("hg_pull_id", 0) ~= 0) and hg.Pullout
 	if not neck and not a and not st and not loot and not trip and not swing and not making and not pull and not help and not sick and not sneeze and not wrist then return end
 	if not hg.ReachLeg or not hg.bone_apply_matrix then return end
 	H = H or hg.FracHands

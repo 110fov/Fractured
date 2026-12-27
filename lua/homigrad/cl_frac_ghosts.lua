@@ -112,7 +112,8 @@ local function Seq(e, ...)
 	return 0
 end
 local GAITS = {
-	run = { { "run_all_01", "run_all", "run_all_02" }, 265, 62 },
+	-- (the one the players themselves run with, as fast as it goes for them)
+	run = { { "run_all_02", "run_all_01", "run_all" }, 265, 62, 1.1 },
 	panic = { { "run_all_panicked_01", "run_all_panicked_02", "run_all_01" }, 265, 62 },
 	walk = { { "walk_all", "walk_all_moderate" }, 100, 36 },
 	stand = { { "idle_all_01", "idle_all_02" }, 0, 0 },
@@ -129,6 +130,7 @@ local function Look(who)
 	return out
 end
 
+local FLAT = Material("models/debug/debugwhite")
 local function Make(who, pos, yaw)
 	local l = Look(IsValid(who) and who or LocalPlayer())
 	if not l.mdl or l.mdl == "" then return end
@@ -144,6 +146,16 @@ local function Make(who, pos, yaw)
 	local g = { e = e, pos = pos, z = pos.z, yaw = yaw, face = yaw, alpha = 0, want = 1, fadeIn = 0.35, fadeOut = 0.5, at = CurTime(), gone = 0, turn = 0, acc = l.acc, speed = 0, twitch = 0, seed = random(999) }
 	e.RenderOverride = function(self, flags)
 		if g.alpha <= 0.004 then return end
+		if g.black then
+			render.SuppressEngineLighting(true)
+			render.SetColorModulation(0, 0, 0)
+			render.MaterialOverride(FLAT)
+			self:DrawModel(flags)
+			render.MaterialOverride()
+			render.SetColorModulation(1, 1, 1)
+			render.SuppressEngineLighting(false)
+			return
+		end
 		render.SetBlend(g.alpha)
 		self:DrawModel(flags)
 		if g.acc and RenderAccessories then pcall(RenderAccessories, self, g.acc) end
@@ -163,7 +175,7 @@ local function Drop(g)
 end
 
 local function Gait(g, name, rate)
-	g.rate = rate or 1
+	g.rate = (rate or 1) * (GAITS[name][4] or 1)
 	if g.gait == name then return end
 	g.gait = name
 	local d = GAITS[name]
@@ -473,6 +485,58 @@ KINDS.behind = {
 	end,
 }
 
+-- yourself, a long way off, looking at you. Half a second in the corner of your eye and it is gone
+KINDS.self = {
+	start = function(c)
+		for _ = 1, 10 do
+			local s = random(2) == 1 and 1 or -1
+			local A = Spot(c.pos, c.yaw + s * rand(48, 150), 300, 1100)
+			if A and Sees(c.eye, A + UP * 55) then
+				local g = Make(c.lp, A, (c.pos - A):Angle().y)
+				if not g then return end
+				g.quiet, g.fadeIn, g.nerve = true, 0.01, rand(0.45, 1)
+				Gait(g, "stand")
+				return g
+			end
+		end
+	end,
+	think = function(g, c, dt)
+		Turn(g, c.pos, dt)
+		if c.Look(g) > 0.62 and c.Clear(g) then g.seen = (g.seen or 0) + dt end
+		if (g.seen or 0) > g.nerve or g.age > 45 or c.pos:DistToSqr(g.pos) < 160 * 160 then Fade(g, 0.01) end
+	end,
+}
+-- a black figure that watches from afar. It does not fade when you see it, it is not there
+KINDS.watch = {
+	start = function(c, who)
+		for _ = 1, 10 do
+			local s = random(2) == 1 and 1 or -1
+			local A = Spot(c.pos, c.yaw + s * rand(46, 140), 380, 1500)
+			if A and Sees(c.eye, A + UP * 55) then
+				local g = Make(who, A, (c.pos - A):Angle().y)
+				if not g then return end
+				g.black, g.quiet, g.fadeIn = true, true, 0.01
+				Gait(g, "stand")
+				return g
+			end
+		end
+	end,
+	think = function(g, c, dt)
+		Turn(g, c.pos, dt)
+		if c.Look(g) > 0.72 and c.Clear(g) then g.seen = (g.seen or 0) + dt end
+		if (g.seen or 0) > 0.13 or g.age > 60 or c.pos:DistToSqr(g.pos) < 200 * 200 then Fade(g, 0.01) end
+	end,
+}
+-- and the same one, when it does not stay where it is
+KINDS.blackcharge = {
+	start = function(c, who) local g = KINDS.charge.start(c, who) if g then g.black = true end return g end,
+	think = KINDS.charge.think,
+}
+KINDS.blackbehind = {
+	start = function(c, who) local g = KINDS.behind.start(c, who) if g then g.black = true end return g end,
+	think = KINDS.behind.think,
+}
+
 ---------------------------------------------------------------------------
 local function You()
 	local lp = LocalPlayer()
@@ -502,7 +566,7 @@ local function Spawn(kind, looks)
 	end
 end
 
-local NAMES = { "pass", "peek", "follow", "circle", "crowd", "charge", "creep", "behind" }
+local NAMES = { "pass", "peek", "follow", "circle", "crowd", "charge", "creep", "behind", "self", "watch", "blackcharge", "blackbehind" }
 hg.FracGhostKinds = NAMES
 net.Receive("frac_ghost", function()
 	local kind, looks = NAMES[net.ReadUInt(4)], {}

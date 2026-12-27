@@ -742,6 +742,27 @@ local function MakeDissolver(ent, position, dissolveType)
     return Dissolver
 end
 
+-- knocked out is dead here, two seconds later. Nothing says so
+local outSince = {}
+timer.Create("brawl_knocked_out", 0.25, 0, function()
+    if not IsBrawlActive() then
+        if next(outSince) then outSince = {} end
+        return
+    end
+    for _, ply in player.Iterator() do
+        local org = ply.organism
+        if ply:Alive() and ply:Team() ~= TEAM_SPECTATOR and org and org.otrub and not org.godmode then
+            outSince[ply] = outSince[ply] or CurTime()
+            if CurTime() - outSince[ply] >= 2 then
+                outSince[ply] = nil
+                ply:Kill()
+            end
+        else
+            outSince[ply] = nil
+        end
+    end
+end)
+
 hook.Add("RagdollDeath", "brawl_dissolve_dead", function(ply, rag)
     if not IsBrawlActive() then return end
     if not IsValid(rag) then return end

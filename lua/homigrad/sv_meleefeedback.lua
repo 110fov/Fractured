@@ -60,9 +60,58 @@ local function IsSoundUsable(snd)
 	return ok
 end
 
-function hg.PlayFleshHitSound(ent, snd, pos, cooldown)
+-- What a blade sounds like going into somebody: short and not loud
+local BLADES = { "knifestab", "knife_hit", "knife_stab", "hmcd_slash", "cleaver/hit", "katanahit", "axehit" }
+local BARE = { Head1 = true, Neck1 = true, L_Hand = true, R_Hand = true }
+local function Bare(ent, pos)
+	if not pos then return false end
+	local best, off
+	for i = 0, ent:GetBoneCount() - 1 do
+		local name = ent:GetBoneName(i)
+		if name and string.StartWith(name, "ValveBiped.Bip01_") then
+			local at = ent:GetBonePosition(i)
+			local d = at and at:DistToSqr(pos)
+			if d and (not off or d < off) then best, off = string.sub(name, 18), d end
+		end
+	end
+	return best and (BARE[best] or string.find(best, "Finger", 1, true) ~= nil) or false
+end
+local function Emit(ent, snd, level, pitch, vol)
+	hg.hitSoundOpen = true
+	ent:EmitSound(snd, level, pitch, vol, CHAN_AUTO)
+	hg.hitSoundOpen = nil
+end
+local function BladeSound(ent, snd, pos, wep)
+	local blade
+	for _, part in ipairs(BLADES) do if string.find(snd, part, 1, true) then blade = part break end end
+	if not blade or not (ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC()) then return false end
+	local bare = Bare(ent, pos)
+	local big = blade == "katanahit" or blade == "axehit" or blade == "cleaver/hit"
+	local cut = blade == "hmcd_slash" or big
+	if not cut and IsValid(wep) then
+		local kind = wep.GetAttackType and wep:GetAttackType() or 1
+		cut = wep.allowsec and kind == 2 or wep:GetNetVar("mode") and kind == 1 and false or cut
+	end
+	-- one short, plain recording for each: no mixes, nothing drawn out afterwards
+	local dead = ent:IsRagdoll() and 0.95 or 1
+	if big then
+		Emit(ent, snd, 66, math.random(96, 104) * dead, 0.7)
+	elseif cut then
+		Emit(ent, "snd_jack_hmcd_slash.wav", 62, math.random(95, 105) * dead, 0.6)
+	else
+		Emit(ent, bare and "weapons/awoi/melee/knife_hitflesh.wav" or "snd_jack_hmcd_knifestab.wav", 62, math.random(95, 104) * dead, 0.6)
+	end
+	return true
+end
+
+function hg.PlayFleshHitSound(ent, snd, pos, cooldown, wep)
 	if not snd or snd == "" then return end
 	if not IsSoundUsable(snd) then snd = "Flesh.ImpactHard" end
+	if IsValid(ent) then
+		local now = CurTime()
+		if (fleshSndAt[ent] or 0) + (cooldown or 0.06) > now then return end
+		if BladeSound(ent, snd, pos, wep) then fleshSndAt[ent] = now return end
+	end
 
 	local now = CurTime()
 	cooldown = cooldown or 0.06
@@ -125,6 +174,10 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			util.Effect("BloodImpact", ed, true, true)
 		end
 
+		if dmg > 2 and hg.WeaponBlood and IsValid(attacker) and attacker.GetActiveWeapon then
+			hg.WeaponBlood(attacker:GetActiveWeapon(), blunt and (headhit and 0.07 or 0.03) or math.Clamp(dmg / 200, 0.06, 0.18))
+		end
+
 		-- a deep cut or a really heavy blow throws a cloud, by how hard it was
 		if hg.BloodMist and not headhit and ((not blunt and dmg > 14) or (blunt and force > 45)) and (ent.hgMistNext or 0) < CurTime() then
 			ent.hgMistNext = CurTime() + 0.3
@@ -146,7 +199,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			local wep = IsValid(attacker) and attacker.GetActiveWeapon and attacker:GetActiveWeapon() or nil
 			local snd = IsValid(wep) and (wep.AttackHitFlesh or wep.Attack2HitFlesh) or nil
 			if not snd or snd == "" then snd = stabSounds[math.random(#stabSounds)] end
-			hg.PlayFleshHitSound(ent, snd, hitpos)
+			hg.PlayFleshHitSound(ent, snd, hitpos, nil, wep)
 		end
 
 		if IsValid(victim) and victim:IsPlayer() and victim:Alive() then

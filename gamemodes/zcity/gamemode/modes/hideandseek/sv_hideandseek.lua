@@ -576,6 +576,9 @@ end
 
 -- nil = keep going (the round timer still applies), true = end now
 function MODE:ShouldRoundEnd()
+	-- (sv_hns_escape.lua: the areas to get out by, and what comes after them)
+	local esc = MODE.HNSEscapeRule and MODE:HNSEscapeRule()
+	if esc ~= nil then return esc end
 	local seekers, hiders = Seekers(), Hiders()
 	if #seekers == 0 or #hiders == 0 then return true end -- someone left
 	if CountAlive(hiders) == 0 then return true end
@@ -598,6 +601,14 @@ function MODE:EndRound()
 
 	-- hiders win when any of them is still alive (time ran out or the seekers died)
 	local winner = hidersAlive > 0 and 1 or (seekersAlive > 0 and 0 or 3)
+	-- the areas were open: only whoever got to one is out of it
+	local how = 0
+	if MODE.HNSEscapeAt and seekersAlive > 0 or MODE.HNSOutAll then
+		local got = 0
+		for _, ply in ipairs(hiders) do if ply.hnsEscaped then got = got + 1 end end
+		winner = got > 0 and 1 or 0
+		how = MODE.HNSOutAll and 1 or got > 0 and 2 or hidersAlive > 0 and 3 or 0
+	end
 	-- the clock of the round, for the round end: how long it went on, and how much
 	-- of it was only hiding
 	local began = MODE.HNSRoundStartAt or CurTime()
@@ -608,11 +619,12 @@ function MODE:EndRound()
 
 	-- who was who, for the round end (the flags are cleared below)
 	local roster = {}
-	for _, ply in ipairs(seekers) do roster[#roster + 1] = { ply = ply, seeker = true, lead = ply.hnsLead == true, alive = (not released) or ply:Alive() } end
-	for _, ply in ipairs(hiders) do roster[#roster + 1] = { ply = ply, seeker = false, lead = false, alive = ply:Alive() } end
+	for _, ply in ipairs(seekers) do roster[#roster + 1] = { ply = ply, seeker = true, lead = ply.hnsLead == true, alive = (not released) or ply:Alive() and not MODE.HNSOutAll } end
+	for _, ply in ipairs(hiders) do roster[#roster + 1] = { ply = ply, seeker = false, lead = false, alive = ply:Alive() or ply.hnsEscaped == true, out = ply.hnsEscaped == true } end
 
 	net.Start("hns_end")
 		net.WriteUInt(winner, 2)
+		net.WriteUInt(how, 2)
 		net.WriteUInt(math.Clamp(math.Round(lasted), 0, 4095), 12)
 		net.WriteUInt(math.Clamp(math.Round(wait), 0, 511), 9)
 		net.WriteUInt(math.min(#roster, 255), 8)
@@ -626,6 +638,7 @@ function MODE:EndRound()
 				net.WriteUInt(math.min(r.ply.hnsFound or 0, 255), 8)
 				net.WriteUInt(math.min(r.ply.hnsExecDone or 0, 255), 8)
 			else
+				net.WriteBool(r.out)
 				local f = r.ply.hnsFate
 				net.WriteBool(f ~= nil)
 				if f then
@@ -637,6 +650,7 @@ function MODE:EndRound()
 			end
 		end
 	net.Broadcast()
+	if MODE.HNSEscapeReset then MODE:HNSEscapeReset() end
 
 	for _, ply in player.Iterator() do
 		if ply:Team() == TEAM_SPECTATOR then continue end
@@ -650,7 +664,10 @@ function MODE:EndRound()
 	end
 end
 
-hook.Add("ZB_PreRoundStart", "HNS_Reset", Reset)
+hook.Add("ZB_PreRoundStart", "HNS_Reset", function()
+	Reset()
+	if MODE.HNSEscapeReset then MODE:HNSEscapeReset() end
+end)
 
 -- ============================================================================
 -- Ticker: waiting seekers' cameras stay on themselves; pursuits end when the
@@ -685,6 +702,8 @@ function MODE:Tick()
 		MODE:ReleaseSeekers()
 	end
 
+	if MODE.HNSEscapeTick then MODE:HNSEscapeTick() end
+
 	for _, ply in player.Iterator() do
 		if ply.hnsSeeker and not ply:Alive() and not Released() then
 			ply.chosenSpectEntity = ply
@@ -704,13 +723,15 @@ function MODE:Tick()
 	end
 end
 
--- a seeker hurting a hider starts the chase music for that hider
+-- a seeker hurting a hider starts the chase music for that hider, and so does a hider who
+-- goes for a seeker. Nobody else hears it
 hook.Add("EntityTakeDamage", "HNS_Pursuit", function(ent, dmg)
 	if not MODE.HNSActive() then return end
-	local victim = OwnerOf(ent)
-	if not IsValid(victim) or not victim:IsPlayer() or victim.hnsSeeker or victim:Team() ~= 1 or not victim:Alive() then return end
-	local attacker = OwnerOf(dmg:GetAttacker())
-	if not IsValid(attacker) or not attacker:IsPlayer() or not attacker.hnsSeeker then return end
+	local victim, attacker = OwnerOf(ent), OwnerOf(dmg:GetAttacker())
+	if not IsValid(victim) or not victim:IsPlayer() or not IsValid(attacker) or not attacker:IsPlayer() then return end
+	-- (from here on: victim is the hider, attacker the seeker)
+	if victim.hnsSeeker and not attacker.hnsSeeker then victim, attacker = attacker, victim end
+	if victim.hnsSeeker or not attacker.hnsSeeker or victim:Team() ~= 1 or not victim:Alive() then return end
 	local fresh = not victim.hnsPursuer
 	victim.hnsPursuer = attacker
 	victim.hnsPursuitSeen = CurTime()

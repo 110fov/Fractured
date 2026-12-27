@@ -217,9 +217,8 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 		self.prankang[1] = 2 * math.sin(pranktime) * math.sin(pranktime - 5) * math.cos(pranktime + 15)
 	end
 
-	if ply.posture == 7 or ply.posture == 8 then
-		self.prankang = self.prankang * 2
-	end
+	local wander = hg.PoseAim and hg.PoseAim(ply, self) or 1
+	if wander ~= 1 then self.prankang = self.prankang * wander end
 
 	ang[2] = ang[2] + self.prankang[2]
 	ang[1] = math.Clamp(ang[1] + self.prankang[1], -90, 90)
@@ -300,6 +299,8 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 		desiredPos, desiredAng = hg.LimpGun(self, ply, desiredPos, desiredAng)
 	end
 
+	if hg.Dual then desiredPos, desiredAng = hg.Dual.Place(self, ply, desiredPos, desiredAng) end
+
     return desiredPos, desiredAng
 end
 
@@ -339,7 +340,11 @@ local function DrawWorldModel(self, force)
 	//self.worldModel:SetPos(self:GetPos())
 	
 	if not localdraw then
-		if IsValid(owner) and (owner.GetActiveWeapon and (owner:GetActiveWeapon() ~= self) or owner:IsRagdoll()) then
+		local inleft = hg.Dual and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self
+		if inleft then
+			self:WorldModel_Transform()
+			willdraw = true
+		elseif IsValid(owner) and (owner.GetActiveWeapon and (owner:GetActiveWeapon() ~= self) or owner:IsRagdoll()) then
 			if not self.shouldntDrawHolstered then
 				self:WorldModel_Transform_Holstered()
 				willdraw = true
@@ -482,6 +487,7 @@ local function DrawWorldModel(self, force)
 		--hg.StartCaptureRender()
 		self.worldModel:SetupBones()
 		self.worldModel:DrawModel()
+		if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, self.worldModel) end
 
 		-- white / black flash when an inspect starts (local only; set by
 		-- hg_weapon_inspect_hud.lua)

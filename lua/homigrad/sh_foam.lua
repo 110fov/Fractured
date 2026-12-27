@@ -124,8 +124,20 @@ local function Read(name)
 	local bind = binds and hb and binds[hb] and binds[hb].matrix
 	if not out.u or not meshes or not bind then return out end
 	local grid = {}
+	local lu, ls, ln = 0, 0, 0
 	for _, me in ipairs(meshes) do
 		local mat = me.material:lower()
+		-- the teeth say where the slit between the lips really is: the attachment is off on many heads
+		if mat:find("mouth", 1, true) or mat:find("teeth", 1, true) then
+			local front = 0
+			local list = {}
+			for _, v in ipairs(me.triangles) do
+				local l = bind * v.pos
+				list[#list + 1] = l
+				front = max(front, -l.y)
+			end
+			for _, l in ipairs(list) do if -l.y > front - 0.5 then lu, ls, ln = lu + l.x, ls + l.z, ln + 1 end end
+		end
 		if mat:find("eyeball", 1, true) or mat:find("mouth", 1, true) or mat:find("teeth", 1, true) or mat:find("hair", 1, true) or mat:find("glass", 1, true) then continue end
 		local tri = me.triangles
 		for i = 1, #tri - 2, 3 do
@@ -168,6 +180,10 @@ local function Read(name)
 		end end
 		for key, f in pairs(add) do grid[key] = f end
 	end
+	if ln > 0 then
+		lu, ls = lu / ln, ls / ln
+		if math.abs(lu - out.u) < 2 and math.abs(ls - out.s) < 1.2 then out.lu, out.ls = lu, ls end
+	end
 	out.grid, out.ok = grid, true
 	return out
 end
@@ -190,9 +206,17 @@ local function Out(face, u, s, f)
 	local l = math.sqrt(1 + y * y + z * z)
 	return 1 / l, y / l, z / l
 end
+F.Height, F.Out = Height, Out
 
 local STEPS, RUNS = 13, 4
 local STEP = 0.34
+
+-- The head where it was drawn. Asked for later in the frame the engine can answer with the plain
+-- animation again: upright, although they stand there bent over.
+function hg.DrawnHead(ent, id)
+	if ent.hgHeadDrawn and FrameNumber() - (ent.hgHeadDrawnAt or -9) <= 1 then return ent.hgHeadDrawn end
+	return id and ent:GetBoneMatrix(id)
+end
 
 local function BodyOf(ply)
 	if not ply:Alive() then
@@ -202,6 +226,8 @@ local function BodyOf(ply)
 	local rag = ply:GetNWEntity("FakeRagdoll")
 	return IsValid(rag) and rag or ply
 end
+
+F.BodyOf = BodyOf
 
 local function New(ply)
 	local st = { k = 0, len = 0, seed = ply:EntIndex() * 7.31 + CurTime(), pts = {}, bub = {}, marks = 0, drip = CurTime() + 1.5 }
@@ -652,7 +678,7 @@ hook.Add("PostDrawOpaqueRenderables", "hg_foam", function(depth, sky, sky3)
 		local far = body:GetPos():DistToSqr(eye)
 		if far > FAR or hg.HeadGone and hg.HeadGone(body, ply) then continue end
 		local id = body:LookupBone(B .. "Head1")
-		local m = id and body:GetBoneMatrix(id)
+		local m = id and hg.DrawnHead(body, id)
 		if not m then continue end
 		if (st.masked or 0) < now then st.masked, st.mask = now + 1, Masked(ply) end
 		if st.mask or not st.face or not st.face.ok then continue end

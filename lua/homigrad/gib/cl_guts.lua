@@ -187,9 +187,24 @@ local function Step(S, pos, out, up, right, dt, now)
 			if not lat or S.ent:GetNWBool("hgLinkCut", false) or R.tear and d > R.tear or d > (R.b - R.a) * R.len * 1.75 then R.now, R.tight = nil, nil Snap(S, R) end
 		end
 	end
-	for _ = 1, 7 do
+	-- somebody has hold of the first one (gib/sv_gut_pull.lua): more and more of it comes out
+	local hold, H1 = S.hold, S.ropes[1]
+	if H1 and IsValid(S.ent) then
+		if hold and not H1.cut then
+			local n = H1.b - H1.a
+			local want = math.max((S.pullOut or 0) * 1.03 / n, H1.len)
+			H1.now = math.Approach(H1.now or H1.len, want, dt * 1.6)
+			H1.now = math.max(H1.now, hold:Distance(pos) / n * 0.99)
+			H1.tight = math.min(hold:Distance(pos) / (n * H1.now), 1)
+		elseif H1.now and not H1.link then H1.tight = nil end
+	end
+	for _ = 1, hold and 11 or 7 do
 		for _, R in ipairs(S.ropes) do
 			local len = R.now or R.len * ((R.from or R.low) and slide or 1)
+			if hold and R == H1 then
+				local b = R.b
+				X[b], Y[b], Z[b] = hold.x, hold.y, hold.z
+			end
 			local cut = R.cut
 			if R.link and lat then
 				local p = lat + lleft * R.link[1] + lfwd * R.link[2]
@@ -674,6 +689,22 @@ local function DrawAll(now, frame)
 			local pos, out, up, right = Anchor(S, ent)
 			S.legs = Legs(S) or IsValid(S.legs) and S.legs or nil
 			if pos then
+				-- in somebody's hand
+				local hand = S.ent:GetNWEntity("hgGutHand")
+				if IsValid(hand) and not hand:IsDormant() then
+					local torn = hand:GetNWBool("hgTorn", false)
+					if torn and S.ropes[1] and not S.ropes[1].cut then
+						Snap(S, S.ropes[1])
+						S.ropes[1].cut = S.ropes[1].a + 3
+						S.awake, S.still = true, 0
+					end
+					local at = hand:GetPos()
+					if hand.hgGrip and FrameNumber() - (hand.hgGripAt or 0) < 4 then at = hand.hgGrip end
+					hand.hgBelly = pos
+					S.pullOut = hand:GetNWFloat("hgOut", 0)
+					if not S.hold or S.hold:DistToSqr(at) > 0.02 then S.awake, S.still = true, 0 end
+					S.hold = at
+				elseif S.hold then S.hold, S.awake, S.still = nil, true, 0 end
 				-- (the other half pulls at them too)
 				if IsValid(S.legs) then
 					local l = Cut(S.legs)

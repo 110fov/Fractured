@@ -39,8 +39,8 @@ SWEP.HoldAng = Angle(-15,20,-10)
 SWEP.AttackPos = Vector(0,0,0)
 SWEP.AttackingPos = Vector(0,0,0)
 
-SWEP.weaponPos = Vector(-1,0,0)
-SWEP.weaponAng = Angle(90,-90,0)
+SWEP.weaponPos = Vector(-1.6,0,0)
+SWEP.weaponAng = Angle(-90,-90,0) -- the edge down, the clipped back of it up
 
 SWEP.HoldType = "knife"
 

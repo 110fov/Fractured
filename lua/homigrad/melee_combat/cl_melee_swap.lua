@@ -52,8 +52,13 @@ end
 local KNIFE = {
 	weapon_melee = true, weapon_kabar = true, weapon_bayonet = true, weapon_buck200knife = true, weapon_sogknife = true,
 	weapon_kitchenknife = true, weapon_pocketknife = true, weapon_scalpel = true, weapon_tridagger = true, weapon_hg_scissors = true,
-	weapon_hg_boxcutter = true, weapon_hg_swissknife = true,
+	weapon_hg_boxcutter = true, weapon_hg_swissknife = true, weapon_hg_pushdagger = true,
 }
+-- the blade comes out of the knuckles: these are punched with, and never turned over
+local PUSH = { weapon_hg_pushdagger = true }
+-- Turned over end for end, the edge looks at the wrist: to slash, such a knife is rolled half round
+-- its own length as well, so that it is the edge that goes first. (true: it is, false: it is not, nil: as said)
+local ROLL = { weapon_hg_boxcutter = true, weapon_hg_swissknife = true }
 local downward = {} -- class -> the model is made blade down
 local function Down(wep)
 	local c = wep:GetClass()
@@ -69,6 +74,7 @@ end
 
 -- something else is being done with it: then it is held as the model has it
 local function Other(wep, owner)
+	if PUSH[wep:GetClass()] and not (wep.CanSuicide and owner.suiciding) and wep:GetBlocking() then return false end
 	return wep.CanSuicide and owner.suiciding or wep.cutthroat and wep.cutthroat + 1 > CurTime() or (wep.hgTossHand or 0) > CurTime()
 		or (wep.hgThrowForceUntil or 0) > CurTime() or wep.GetBlocking and wep:GetBlocking() or owner:GetNWFloat("InLegKick", 0) > CurTime()
 end
@@ -142,15 +148,72 @@ local STYLE = {
 		rest = P(10.8, -5.8, -6.2, 0.8, 0.38, 0.46, -0.3, 0.8, 0.3, 34), wind = P(2.8, -9, -14, 0.84, 0.22, 0.46, -0.25, 0.92, 0.1, 38),
 		hit = P(17.6, -2.6, -6.6, 0.8, 0.12, 0.58, -0.15, 0.96, 0, 42), past = P(18.6, -1.8, -3, 0.72, 0.1, 0.68, -0.12, 0.96, 0, 44),
 	},
+
+	-- a blade out of the fist. straight out from the chin, the fist turning over on the way
+	jab = {
+		rest = P(10.2, -5.4, -5.2, 0.84, 0.4, 0.36, -0.35, 0.62, -0.7), wind = P(5.6, -7.6, -4.4, 0.92, 0.26, 0.2, -0.2, 0.9, 0.1),
+		hit = P(19.6, -1.8, -3.2, 0.99, 0.08, 0.02, 0, 0.12, -1), past = P(20.6, -1, -3.6, 0.99, 0.12, -0.04, 0, 0.02, -1),
+		b = { 15, 27, 7, -4 },
+	},
+	-- round from wide on the right, the elbow up
+	jabhook = {
+		rest = P(10.2, -5.4, -5.2, 0.84, 0.4, 0.36, -0.35, 0.62, -0.7), wind = P(4.8, -14, -5.4, 0.9, -0.12, 0.3, 0.1, 0.85, -0.5),
+		hit = P(16.6, -3.4, -3.2, 0.56, 0.82, 0.06, -0.3, 0.2, -0.92), past = P(11.6, 5.6, -3.8, -0.1, 0.98, -0.04, -0.5, -0.05, -0.85),
+	},
+	-- from the left shoulder, backhanded
+	jabback = {
+		rest = P(10.2, -5.4, -5.2, 0.84, 0.4, 0.36, -0.35, 0.62, -0.7), wind = P(8, 6.4, -3.4, 0.3, 0.86, 0.36, -0.9, 0.24, -0.3),
+		hit = P(18.2, -1.8, -3.4, 0.98, -0.16, 0.06, -0.12, -0.3, -0.95), past = P(15.6, -8.6, -4.4, 0.78, -0.62, -0.02, -0.5, -0.6, -0.6),
+	},
+	-- over the guard and down behind the collar bone
+	jabdown = {
+		rest = P(10.2, -5.4, -5.2, 0.84, 0.4, 0.36, -0.35, 0.62, -0.7), wind = P(5.8, -8, 3.6, 0.62, 0.16, 0.76, 0.5, 0.8, -0.2),
+		hit = P(17.6, -2.2, -0.6, 0.78, 0.14, -0.6, -0.5, 0.4, -0.76), past = P(16.6, -1, -8.4, 0.42, 0.14, -0.9, -0.84, 0.3, -0.4),
+	},
+	-- up under the ribs
+	jabup = {
+		rest = P(10.2, -5.4, -5.2, 0.84, 0.4, 0.36, -0.35, 0.62, -0.7), wind = P(4.4, -8.4, -14.6, 0.9, 0.16, -0.3, 0.1, 0.5, 0.84),
+		hit = P(16.4, -2.8, -8.4, 0.6, 0.1, 0.8, -0.8, 0.2, 0.55), past = P(15, -2, -0.6, 0.2, 0.08, 0.98, -0.97, 0.1, 0.2),
+	},
+	-- raked across with one edge, back with the other, down over the face, up over it
+	rake = {
+		rest = P(10.4, -6.4, -5.4, 0.7, 0.62, 0.36, -0.3, 0.3, -0.9), wind = P(7.2, -12.6, -3, 0.84, -0.36, 0.4, 0.25, 0.4, -0.88),
+		hit = P(17.6, -1.6, -3.6, 0.88, 0.46, 0.06, -0.1, 0.1, -0.98), past = P(10.4, 7.6, -7, 0.1, 0.98, -0.1, -0.35, 0, -0.94),
+	},
+	rakeback = {
+		rest = P(10.4, -6.4, -5.4, 0.7, 0.62, 0.36, -0.3, 0.3, -0.9), wind = P(8.4, 6.8, -4, 0.2, 0.95, 0.2, -0.35, -0.05, -0.93),
+		hit = P(17.8, -2.2, -3.8, 0.92, 0.34, 0.1, -0.1, 0.1, -0.98), past = P(10.8, -13.4, -5.4, 0.72, -0.68, 0.04, 0.1, 0.1, -0.98),
+	},
+	rakedown = {
+		rest = P(10.4, -6.4, -5.4, 0.7, 0.62, 0.36, -0.3, 0.3, -0.9), wind = P(6.6, -7.4, 5, 0.45, 0.1, 0.88, 0.2, 0.96, 0),
+		hit = P(17.6, -2, -2.4, 0.92, 0.14, 0.3, 0, 0.98, -0.1), past = P(12.4, 1.6, -13, 0.56, 0.3, -0.76, -0.2, 0.92, 0.2),
+	},
+	rakeup = {
+		rest = P(10.4, -6.4, -5.4, 0.7, 0.62, 0.36, -0.3, 0.3, -0.9), wind = P(6, -9, -14, 0.72, 0.1, -0.66, 0, 0.98, 0),
+		hit = P(17.4, -2, -5.4, 0.96, 0.12, 0.2, 0, 0.98, 0), past = P(11.6, 1.4, 3.8, 0.3, 0.14, 0.94, 0.1, 0.96, 0.1),
+	},
+	-- behind the forearm, the blade across in front of the face
+	jabguard = {
+		rest = P(10.6, -2.6, -1.4, 0.2, 0.76, 0.62, -0.92, -0.1, 0.3), wind = P(10.6, -2.6, -1.4, 0.2, 0.76, 0.62, -0.92, -0.1, 0.3),
+		hit = P(10.6, -2.6, -1.4, 0.2, 0.76, 0.62, -0.92, -0.1, 0.3), past = P(10.6, -2.6, -1.4, 0.2, 0.76, 0.62, -0.92, -0.1, 0.3),
+	},
 }
 -- which one it is: by the way the eyes go (sh_heavy_swing.lua: V.Knife; 1 from the right, 2 from the
 -- left, 3 from above, 4 from below), and what the body does behind it (cl_melee_body.lua)
 local SLASHES, STABS, POINTS = { "slash", "cross", "chop", "rise" }, { "hook", "back", "stab", "hook" }, { "thrustright", "thrustleft", "thrustdown", "thrustup" }
-local BODY = { slash = 1, cross = 2, chop = 5, rise = 4, hook = 1, back = 2, stab = 3, thrust = 6, thrustright = 6, thrustleft = 10, thrustdown = 5, thrustup = 7 }
+local BODY = { slash = 1, cross = 2, chop = 5, rise = 4, hook = 1, back = 2, stab = 3, thrust = 6, thrustright = 6, thrustleft = 10, thrustdown = 5, thrustup = 7,
+	jab = 6, jabhook = 1, jabback = 2, jabdown = 5, jabup = 7, rake = 1, rakeback = 2, rakedown = 5, rakeup = 4 }
+local JABS, RAKES = { "jabhook", "jabback", "jabdown", "jabup" }, { "rake", "rakeback", "rakedown", "rakeup" }
 -- stab mode is a thrust with these, not from above
-local THRUSTS = { weapon_buck200knife = true }
+local THRUSTS = { weapon_buck200knife = true, weapon_pocketknife = true, weapon_hg_swissknife = true, weapon_hg_boxcutter = true, weapon_hg_scissors = true }
 
 local function StyleOf(wep, slash, dir)
+	if PUSH[wep:GetClass()] then
+		local name = dir and dir > 0 and (slash and RAKES or JABS)[dir] or slash and "rake" or "jab"
+		-- straight ahead it is straight out (every second one: from above)
+		if name == "jabdown" and wep.hgJabbed then name = "jab" end
+		return STYLE[name], name
+	end
 	local point = THRUSTS[wep:GetClass()]
 	local name = dir and dir > 0 and (slash and SLASHES or point and POINTS or STABS)[dir]
 	if not name then name = slash and (wep.ChargeCross and "cross" or "slash") or point and "thrust" or "stab" end
@@ -202,8 +265,17 @@ function MS.Stance(wep, owner)
 	-- the blade is up out of the fist for a slash and a thrust, down for a stab: turned over if the model has it the other way
 	local thrust = THRUSTS[wep:GetClass()]
 	s.t0, s.t1 = ((not thrust) == not down) and 1 or 0, down and 1 or 0 -- stab mode, slash mode
+	if PUSH[wep:GetClass()] then s.t0, s.t1 = 0, 0 end
+
+	s.roll = ROLL[wep:GetClass()]
+	if s.roll == nil then s.roll = down end
 
 	local base = Mix(s.slash, StyleOf(wep, false).rest, StyleOf(wep, true).rest)
+
+	if PUSH[wep:GetClass()] then
+		s.block = math.Approach(s.block or 0, wep:GetBlocking() and 1 or 0, dt / 0.16)
+		if s.block > 0 then base = Mix(Ease(s.block), base, STYLE.jabguard.rest) end
+	end
 
 	-- drawn back
 	local CH = hg.MeleeCharge
@@ -229,6 +301,7 @@ function MS.Stance(wep, owner)
 	if s.hitAt ~= hitAt then
 		s.hitAt, s.beganAt, s.struckAt = hitAt, now, nil
 		s.from, s.wound, s.power = s.cur or base, s.cw > 0.15, s.cw > 0.15 and s.cw or 0
+		wep.hgJabbed = not wep.hgJabbed
 		s.style, s.kind = StyleOf(wep, wep.GetAttackType and wep:GetAttackType() == 2, DirOf(wep))
 		s.run, s.cw = hitAt > now - 0.3, 0
 	end
@@ -239,7 +312,7 @@ function MS.Stance(wep, owner)
 		if wep.hgStruck and not s.struckAt then
 			s.struckAt = now
 			-- (a point goes in and comes out again the way it came; so does all that met something hard)
-			s.back = s.kind == "stab" or string.find(s.kind, "thrust", 1, true) ~= nil or wep.hgStruckHard
+			s.back = s.kind == "stab" or s.kind == "jab" or string.find(s.kind, "thrust", 1, true) ~= nil or wep.hgStruckHard
 			s.stop = math.max(Ease((now - hitAt + LEAD) / STROKE), 0.5)
 		end
 		local t, hold = now - hitAt, wep.hgStruckHard and 0.1 or 0.065
@@ -289,7 +362,7 @@ local function Guard(ply, wpn, s)
 	local free = MP.LeftFree(ply) and not ply.fracItem and not ply.hgGesture and not (ply.hgCraft or ply.hgDress or ply.hgGive or ply.hgPull or ply.hgPuke or ply.hgSneeze)
 		and not IsValid(ply:GetNetVar("carryent2")) and (ply.ZC_AA_Ease or 0) < 0.01
 	s.guard = math.Approach(s.guard or 0, free and 1 or 0, FrameTime() / 0.2)
-	local w = Ease(math.min(s.b + s.g, 1) * 1.2) * Ease(s.guard) * s.on * 0.92
+	local w = Ease(math.min(math.max(s.b + s.g, s.block or 0), 1) * 1.2) * Ease(s.guard) * s.on * 0.92
 	if w <= 0.01 then return end
 	local fr = H.Frame(ply)
 	if not fr then return end
@@ -434,34 +507,54 @@ local function Turned(wep)
 	if k <= 0 or k >= 1 then return end
 	return k * (wep.hgSwapMode and 360 or -360), 0
 end
--- a knife that is its own model: every bone that is not the hand goes round
-function MS.TurnBones(wep, model)
-	local deg, lift = Turned(wep)
-	if not deg then return end
-	local b = model:LookupBone("ValveBiped.Bip01_R_Hand")
-	local hand = b and model:GetBoneMatrix(b)
-	if not hand then return end
-	local at, axis = Palm(hand)
-	local turn, float = Angle(), Vector(0, 0, lift)
-	turn:RotateAroundAxis(axis, deg)
-	for i = 0, model:GetBoneCount() - 1 do
-		if not string.find(model:GetBoneName(i) or "", "Bip01", 1, true) then
-			local m = model:GetBoneMatrix(i)
-			if m then
-				local a, off, scale = m:GetAngles(), m:GetTranslation() - at, m:GetScale()
-				a:RotateAroundAxis(axis, deg)
-				off:Rotate(turn)
-				m:SetTranslation(at + off + float)
-				m:SetAngles(a)
-				m:SetScale(scale)
-				model:SetBoneMatrix(i, m)
-			end
-		end
+-- how far it is rolled round its own length, and that axis
+local function Rolled(wep, hand)
+	local s = wep.hgStance
+	if wep.ModePoses or not s or not s.roll or not wep.hgMeasure then return end
+	local look = wep.hgLook and 1 - Ease(wep.hgLook.w or 0) or 1
+	local x, k = MS.Progress(wep), wep.hgSwapMode and 1 or 0
+	if x then
+		k = Ease((x - TURN_FROM) / (TURN_TO - TURN_FROM))
+		if not wep.hgSwapMode then k = 1 - k end
 	end
+	local deg = 180 * k * look * s.held
+	if deg == 0 then return end
+	local axis = Vector(wep.hgMeasure.axis)
+	axis:Rotate(hand:GetAngles())
+	axis:Normalize()
+	return deg, axis
 end
 
+-- a knife that is its own model: all of it goes round for the drawing (its bones are set up anew as
+-- it is drawn, turning them does nothing), and is back where the hand reads it from afterwards
+function MS.TurnedDraw(wep, model)
+	local b = Turned(wep) and model:LookupBone("ValveBiped.Bip01_R_Hand")
+	local hand = b and model:GetBoneMatrix(b)
+	if not hand then return end
+	hand = Matrix(hand)
+	local p0, a0 = model:GetPos(), model:GetAngles()
+	local keep = {}
+	for i = 0, model:GetBoneCount() - 1 do keep[i] = model:GetBoneMatrix(i) end
+	local function Put(p, a)
+		model:SetRenderOrigin(p) model:SetRenderAngles(a)
+		model:SetPos(p) model:SetAngles(a)
+		model:SetupBones()
+	end
+	Put(p0, a0)
+	local raw = model:GetBoneMatrix(b)
+	if not raw then return end
+	local lp, la = WorldToLocal(p0, a0, raw:GetTranslation(), raw:GetAngles())
+	local p, a = LocalToWorld(lp, la, hand:GetTranslation(), hand:GetAngles())
+	p, a = MS.TurnModel(wep, model, p, a, hand)
+	Put(p, a)
+	model:DrawModel()
+	if hg.DrawWeaponBlood then hg.DrawWeaponBlood(wep, model) end
+	Put(p0, a0)
+	for i, m in pairs(keep) do model:SetBoneMatrix(i, m) end
+	return true
+end
 -- a knife drawn as another model in the hand of this one
-function MS.TurnModel(wep, model, pos, ang)
+function MS.TurnModel(wep, model, pos, ang, hand)
 	local deg, lift = Turned(wep)
 	if not deg then return pos, ang end
 	local b = model:LookupBone("ValveBiped.Bip01_R_Hand")
@@ -469,9 +562,14 @@ function MS.TurnModel(wep, model, pos, ang)
 	if not hand then return pos, ang end
 	local at, axis = Palm(hand)
 	local off, turn = pos - at, Angle()
+	local roll, along = Rolled(wep, hand)
+	ang = Angle(ang)
+	if roll then
+		turn:RotateAroundAxis(along, roll)
+		ang:RotateAroundAxis(along, roll)
+	end
 	turn:RotateAroundAxis(axis, deg)
 	off:Rotate(turn)
-	ang = Angle(ang)
 	ang:RotateAroundAxis(axis, deg)
 	off.z = off.z + lift
 	return at + off, ang
@@ -507,6 +605,11 @@ function MS.Hands(ply, wpn)
 	local H = hg.FracHands
 	local s = wpn.hgStance
 	if s then Guard(ply, wpn, s) end
+	-- a fist, always: the handle is inside of it
+	if H and s and PUSH[wpn:GetClass()] and hg.CanUseRightHand(ply) then
+		H.Fingers(ply, "R", { -74, -88, -60, w = s.on * s.held, tuck = 1 })
+		return
+	end
 	-- turned over with the blade down: a fist round it, the thumb over the fingers
 	if H and not x and s and s.t0 == 1 and not s.down and s.slash < 1 and hg.CanUseRightHand(ply) then
 		local w = (1 - s.slash) * s.on * s.held

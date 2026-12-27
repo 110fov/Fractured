@@ -65,8 +65,9 @@ function SWEP:PrimarySpread()
 		
 		local force = self.Primary.Damage / 100 * self.addSprayMul * (self.NumBullet or 1) * math.min(sprayI / 30,0.6)--(self.Primary.Automatic and math.min(sprayI / 30,1) or 1)
 		mul = mul * (((organism.larm or 0) + (organism.rarm or 0) + 2) / 1 + ((organism.larmamputated and 5 or 0) + (organism.rarmamputated and 5 or 0)))
-		mul = mul * ((owner.posture == 7 or owner.posture == 8 or owner.holdingWeapon) and 2 or 1)
+		mul = mul * (owner.holdingWeapon and 2 or hg.PoseAim and hg.PoseAim(owner, self) or 1)
 		mul = mul * self.RecoilMul
+		if hg.Dual and hg.Dual.Side(self) then mul = mul * hg.Dual.Recoil end
 		local sprintAimMul = self.GetSprintAimRecoil and self:GetSprintAimRecoil() or 1
 		mul = mul * sprintAimMul
 		mul = mul * (owner:Crouching() and 0.75 or 1)

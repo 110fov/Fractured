@@ -54,6 +54,9 @@ MC.CatchWindow = 0.5     -- how long after pressing the button a kick can be cau
 MC.CatchCooldown = 2
 MC.CatchStamina = 8
 MC.HoldTime = 1.1        -- how long the leg is held before the kicker is thrown
+MC.FistCatch = 0.6       -- fists up this shortly before a kick lands: the leg is caught
+MC.FistCatchLate = 0.22  -- how often it still works out with the guard up for longer
+MC.FistHold = 0.55       -- and it is pulled away from under them after that
 MC.HoldMaxDist = 95
 MC.LegThighAng = Angle(0, -80, 0) -- ValveBiped thigh: negative yaw swings the leg forward
 MC.LegCalfAng = Angle(0, 10, 0)
@@ -120,8 +123,8 @@ MC.ClassSizes = {
 
 	weapon_pocketknife = 1, weapon_scalpel = 1, weapon_screwdriver = 1, weapon_hg_razor = 1,
 	weapon_hg_glassshard = 1, weapon_hg_glassshard_taped = 1, weapon_hg_bottle = 1,
-	weapon_hg_bottlebroken = 1, weapon_hg_mug = 1, weapon_fiberwire = 1,
-	weapon_hg_faultywiring = 1, weapon_hg_scissors = 1,
+	weapon_hg_bottlebroken = 1, weapon_hg_mug = 1, weapon_fiberwire = 1, weapon_hg_chain = 1,
+	weapon_hg_faultywiring = 1, weapon_hg_scissors = 1, weapon_hg_pushdagger = 1,
 
 	weapon_melee = 2, weapon_bayonet = 2, weapon_buck200knife = 2, weapon_kabar = 2,
 	weapon_kitchenknife = 2, weapon_sogknife = 2, weapon_tridagger = 2, weapon_hg_cleaver = 2,

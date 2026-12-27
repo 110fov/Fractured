@@ -59,6 +59,8 @@ end
 -- the legs' own ideas. k: how bad. Returns a push (flat vector), how much their own steps
 -- count and how far those are turned (degrees)
 function O.Stagger(ply, now, k, dir)
+	-- (the legs are the first to go: one whole needle already has them all over the place)
+	k = k ^ 0.65
 	local seed = ply:EntIndex() * 1.7
 	local T = 1.55 - 0.45 * k
 	local x = now / T + seed
@@ -179,7 +181,7 @@ if SERVER then
 
 	-- somebody with bare hands takes hold of them where he is looking. true: that is all there is to it
 	function O.Grab(by, ply, at, wep)
-		if not IsValid(ply) or not ply:IsPlayer() or O.Of(ply) < 0.12 or leads[ply] or by.hgLeadingOf or not Fits(ply) or not Fits(by) or O.Leader(by) then return false end
+		if not IsValid(ply) or not ply:IsPlayer() or O.Of(ply) < 0.12 and hg.Drunk(ply) < 0.25 or leads[ply] or by.hgLeadingOf or not Fits(ply) or not Fits(by) or O.Leader(by) then return false end
 		if at.z - ply:GetPos().z < 28 then
 			-- the legs are pulled away from under them
 			hg.Fake(ply, nil, true)
@@ -215,7 +217,7 @@ if SERVER then
 		for ply, s in pairs(leads) do
 			local by = s.by
 			local ok = Fits(ply) and Fits(by) and by:KeyDown(IN_ATTACK2) and by:GetActiveWeapon() == s.wep and not (s.wep.GetFists and s.wep:GetFists())
-				and O.Of(ply) > 0.05 and by:GetPos():DistToSqr(ply:GetPos()) < 105 * 105
+				and (O.Of(ply) > 0.05 or hg.Drunk(ply) > 0.15) and by:GetPos():DistToSqr(ply:GetPos()) < 105 * 105
 			if not ok then O.LetGo(ply) end
 		end
 	end)

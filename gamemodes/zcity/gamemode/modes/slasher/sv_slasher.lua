@@ -7,67 +7,33 @@ MODE.ROUND_TIME = 600
 MODE.LootSpawn = true
 MODE.Chance = 0.04
 
-local SLASHER_GUNS = {
-    ["weapon_mp-80"] = true,
-    ["weapon_makarov"] = true,
-    ["weapon_hk_usp"] = true,
-    ["weapon_glock17"] = true,
-    ["weapon_cz75"] = true,
-    ["weapon_px4beretta"] = true,
-    ["weapon_m9beretta"] = true,
-    ["weapon_browninghp"] = true,
-    ["weapon_fn45"] = true,
-    ["weapon_pm9"] = true,
-    ["weapon_tec9"] = true,
-    ["weapon_revolver2"] = true,
-    ["weapon_deagle"] = true,
-    ["weapon_colt9mm"] = true,
-    ["weapon_doublebarrel_short"] = true,
-    ["weapon_doublebarrel"] = true,
-    ["weapon_remington870"] = true,
-    ["weapon_glock18c"] = true,
-    ["weapon_skorpion"] = true,
-    ["weapon_mac11"] = true,
-    ["weapon_uzi"] = true,
-    ["weapon_tmp"] = true,
-    ["weapon_kar98"] = true,
-    ["weapon_ar_pistol"] = true,
-    ["weapon_draco"] = true,
-    ["weapon_mp5"] = true,
-    ["weapon_mp7"] = true,
-    ["weapon_ar15"] = true,
-    ["weapon_vpo136"] = true,
-    ["weapon_sr25"] = true,
-    ["weapon_fury13"] = true,
-    ["weapon_flintlock"] = true,
-}
-
+-- Until the slasher walks in this is Homicide Regular for everyone else: its intro, its loot, a
+-- traitor with their loadout and somebody with a gun.
 function MODE:GetLootTable()
-    if self._SlasherLootTable then return self._SlasherLootTable end
     local hmcd = zb and zb.modes and zb.modes["hmcd"]
-    local source = hmcd and (hmcd.LootTableStandard or hmcd.LootTable)
-    if not source then return nil end
-    local out = {}
-    for i = 1, #source do
-        local tier = source[i]
-        local weight = tier[1]
-        local items = tier[2]
-        local filtered = {}
-        for j = 1, #items do
-            local w = items[j][1]
-            local cls = items[j][2]
-            if not (isstring(cls) and SLASHER_GUNS[cls]) then
-                filtered[#filtered + 1] = { w, cls }
-            end
-        end
-        if #filtered > 0 then
-            out[#out + 1] = { weight, filtered }
-        end
-    end
-    self._SlasherLootTable = out
-    return out
+    return hmcd and (hmcd.LootTableStandard or hmcd.LootTable)
 end
 
+-- the slasher: shrugs most of it off and does not get tired
+local SLASHER = { hurt = 0.38, stamina = 460, pain = 40, shock = 18 }
+
+local function Harden(ply)
+    local org = ply.organism
+    if not org then return end
+    org.hgTough = SLASHER.hurt
+    if istable(org.stamina) then
+        org.stamina.max, org.stamina.range, org.stamina[1] = SLASHER.stamina, SLASHER.stamina, SLASHER.stamina
+        org.stamina.regen = 1.6
+    end
+    ply:SetMaxHealth(250)
+    ply:SetHealth(250)
+end
+hook.Add("Org Clear", "slasher_tough", function(org) org.hgTough = nil end)
+hook.Add("Org Think", "slasher_tough", function(ply, org)
+    if not org.hgTough or not ply:IsPlayer() or not ply:Alive() then return end
+    if isnumber(org.pain) then org.pain = math.min(org.pain, SLASHER.pain) end
+    if isnumber(org.shock) then org.shock = math.min(org.shock, SLASHER.shock) end
+end)
 local function shuffle(tbl)
     local len = #tbl
     for i = len, 2, -1 do
@@ -83,6 +49,7 @@ function MODE:AssignTeams()
     if numPlayers == 0 then return end
     if IsValid(players[1]) then players[1]:SetTeam(2) end
     local traitorPicked = false
+    self.Traitor, self.Gunner = nil, nil
     for i = 2, numPlayers do
         local ply = players[i]
         if not IsValid(ply) then continue end
@@ -90,6 +57,8 @@ function MODE:AssignTeams()
         if not traitorPicked then
             self.Traitor = ply
             traitorPicked = true
+        elseif not self.Gunner then
+            self.Gunner = ply
         end
     end
 end
@@ -106,8 +75,20 @@ function MODE:Intermission()
         ply:SetupTeam(ply:Team())
     end
 
-    net.Start("slasher_start")
-    net.Broadcast()
+    -- when he comes, and when the police do; only he knows that he is coming
+    self.KillerAt = math.random(80, 110)
+    self.DawnAt = self.KillerAt + 250
+    self.KillerIn = nil
+    for _, ply in player.Iterator() do
+        ply.isTraitor = ply == self.Traitor
+        ply.isGunner = ply == self.Gunner
+        ply.MainTraitor = ply.isTraitor
+        net.Start("slasher_start")
+            net.WriteUInt(ply:Team() == 2 and 3 or ply.isTraitor and 2 or ply.isGunner and 1 or 0, 2)
+            net.WriteUInt(self.KillerAt, 10)
+            net.WriteUInt(self.DawnAt, 10)
+        net.Send(ply)
+    end
 end
 
 function MODE:CheckAlivePlayers()
@@ -137,9 +118,9 @@ function MODE:CheckAlivePlayers()
 end
 
 function MODE:ShouldRoundEnd()
-    if zb.ROUND_START + 61 > CurTime() then return false end
+    if not self.KillerIn or self.KillerIn + 2 > CurTime() then return false end
     local alive = self:CheckAlivePlayers()
-    if CurTime() >= (zb.ROUND_START + 300) and table.Count(alive[3]) == 0 then
+    if CurTime() >= (zb.ROUND_START + (self.DawnAt or 340)) and table.Count(alive[3]) == 0 then
         return true
     end
     if table.Count(alive[2]) == 0 and table.Count(alive[3]) > 0 then
@@ -191,6 +172,109 @@ function MODE:CanLaunch()
     return true
 end
 
+util.AddNetworkString("slasher_in")
+function MODE:LetKillerIn(ply)
+    ply:Spawn()
+    -- (spawning can put a late one on no team at all)
+    ply:SetTeam(2)
+    ply:SetSuppressPickupNotices(true)
+    ply.noSound = true
+
+    ply:SetupTeam(ply:Team())
+
+    local identity = {
+        Gender = 1,
+        Name = "Ghostface",
+        Model = "models/distac/player/ghostface.mdl",
+        Color = Color(255,0,0),
+        ClothesStyle = false,
+        Attachmets = {}
+    }
+
+    -- ForceApplyAppearance expects the appearance.json format
+    -- (AModel/AName/AColor/...), not the legacy identity table.
+    local ghost = {
+        AModel = identity.Model,
+        AName = identity.Name,
+        AColor = Color(255, 0, 0),
+        AClothes = {},
+        AFacemap = "none",
+        AAttachments = {},
+        ABodygroups = {},
+    }
+
+    ply:SetPlayerClass()
+
+    ply.PlayerClassName = nil
+    if hg and hg.Appearance and hg.Appearance.ForceApplyAppearance then
+        local attempts = 6
+        for i = 0, attempts - 1 do
+            timer.Simple(0.2 * i, function()
+                if not IsValid(ply) or not ply:Alive() then return end
+                hg.Appearance.ForceApplyAppearance(ply, ghost)
+                ply.Appearance = table.Copy(ghost)
+            end)
+        end
+    end
+
+    zb.GiveRole(ply, "Slasher", Color(190,0,0))
+    Harden(ply)
+    timer.Simple(0.6, function() if IsValid(ply) and ply:Alive() and ply:Team() == 2 then Harden(ply) end end)
+
+    local inv = ply:GetNetVar("Inventory") or {}
+    inv["Weapons"] = inv["Weapons"] or {}
+    inv["Weapons"]["hg_sling"] = true
+    inv["Weapons"]["hg_melee_belt"] = true
+    ply:SetNetVar("Inventory", inv)
+
+    local derr = ply:Give("weapon_makarov")
+    if not IsValid(derr) then
+    end
+    local buck = ply:Give("weapon_buck200knife")
+    if not IsValid(buck) then
+        ply:Give("weapon_sogknife")
+    end
+    ply:Give("weapon_hg_fireaxe")
+    ply:Give("weapon_hg_briefcase")
+    ply:Give("weapon_adrenaline")
+    ply:Give("weapon_bandage_sh")
+
+    ply:Give("weapon_hands_sh")
+
+    timer.Simple(0.2, function()
+        if IsValid(ply) then
+            ply:SelectWeapon("weapon_hg_fireaxe")
+        end
+    end)
+
+    ply:SetSuppressPickupNotices(false)
+    ply.noSound = false
+
+    if self.KillerSound and self.KillerSound.Stop then
+        self.KillerSound:Stop()
+        self.KillerSound = nil
+    end
+    -- nobody is told that he is here: that comes with the first one he kills
+    self.SlasherShown = nil
+end
+
+local function Show(mode, ply)
+    if mode.SlasherShown then return end
+    mode.SlasherShown = true
+    if IsValid(ply) and ply:Alive() then
+        mode.KillerSound = CreateSound(ply, "mindmaze.mp3")
+        if mode.KillerSound then mode.KillerSound:PlayEx(0.9, 100) end
+    end
+    net.Start("slasher_in")
+    net.Broadcast()
+end
+
+hook.Add("EntityTakeDamage", "slasher_marks", function(ent, dmg)
+    local by = dmg:GetAttacker()
+    if zb.CROUND ~= "slasher" or not IsValid(by) or not by:IsPlayer() or by:Team() ~= 2 then return end
+    local ply = ent:IsPlayer() and ent or hg.RagdollOwner(ent)
+    if IsValid(ply) and ply ~= by then ply.hgSlashedBy, ply.hgSlashedAt = by, CurTime() end
+end)
 function MODE:GiveEquipment()
     timer.Simple(0.5,function()
         self.SWATQueue = {}
@@ -199,101 +283,27 @@ function MODE:GiveEquipment()
         for _, ply in ipairs(player.GetAll()) do
             if ply:Team() == TEAM_SPECTATOR then continue end
 
-            if ply:Team() == 2 then
-                timer.Create("KillerSpawn"..ply:EntIndex(), 60, 1, function()
-                    if not IsValid(ply) then return end
-                    ply:Spawn()
-                    ply:SetSuppressPickupNotices(true)
-                    ply.noSound = true
-
-                    ply:SetupTeam(ply:Team())
-
-                    local identity = {
-                        Gender = 1,
-                        Name = "Ghostface",
-                        Model = "models/distac/player/ghostface.mdl",
-                        Color = Color(255,0,0),
-                        ClothesStyle = false,
-                        Attachmets = {}
-                    }
-
-                    -- ForceApplyAppearance expects the appearance.json format
-                    -- (AModel/AName/AColor/...), not the legacy identity table.
-                    local ghost = {
-                        AModel = identity.Model,
-                        AName = identity.Name,
-                        AColor = Color(255, 0, 0),
-                        AClothes = {},
-                        AFacemap = "none",
-                        AAttachments = {},
-                        ABodygroups = {},
-                    }
-
-                    ply:SetPlayerClass()
-
-                    ply.PlayerClassName = nil
-                    if hg and hg.Appearance and hg.Appearance.ForceApplyAppearance then
-                        local attempts = 6
-                        for i = 0, attempts - 1 do
-                            timer.Simple(0.2 * i, function()
-                                if not IsValid(ply) or not ply:Alive() then return end
-                                hg.Appearance.ForceApplyAppearance(ply, ghost)
-                                ply.Appearance = table.Copy(ghost)
-                            end)
-                        end
-                    end
-
-                    zb.GiveRole(ply, "Killer", Color(190,0,0))
-
-                    local inv = ply:GetNetVar("Inventory") or {}
-                    inv["Weapons"] = inv["Weapons"] or {}
-                    inv["Weapons"]["hg_sling"] = true
-                    inv["Weapons"]["hg_melee_belt"] = true
-                    ply:SetNetVar("Inventory", inv)
-
-                    local derr = ply:Give("weapon_makarov")
-                    if not IsValid(derr) then
-                    end
-                    local buck = ply:Give("weapon_buck200knife")
-                    if not IsValid(buck) then
-                        ply:Give("weapon_sogknife")
-                    end
-                    ply:Give("weapon_hg_fireaxe")
-                    ply:Give("weapon_adrenaline")
-                    ply:Give("weapon_bandage_sh")
-
-                    ply:Give("weapon_hands_sh")
-
-                    timer.Simple(0.2, function()
-                        if IsValid(ply) then
-                            ply:SelectWeapon("weapon_hg_fireaxe")
-                        end
-                    end)
-
-                    ply:SetSuppressPickupNotices(false)
-                    ply.noSound = false
-
-                    if self.KillerSound and self.KillerSound.Stop then
-                        self.KillerSound:Stop()
-                        self.KillerSound = nil
-                    end
-                    if CreateSound then
-                        self.KillerSound = CreateSound(ply, "mindmaze.mp3")
-                        if self.KillerSound then
-                            self.KillerSound:PlayEx(0.9, 100)
-                        end
-                    end
-                end)
-            else
+            if ply:Team() ~= 2 then
                 ply:SetSuppressPickupNotices(true)
                 ply.noSound = true
 
                 ply:SetPlayerClass()
 
+                local hmcd = zb.modes and zb.modes["hmcd"]
                 if self.Traitor == ply then
-                    zb.GiveRole(ply, "Traitor", Color(120,0,120))
+                    zb.GiveRole(ply, "Traitor", Color(190,0,0))
+                    if hmcd then
+                        local info = hmcd.SubRoles and hmcd.SubRoles["traitor_custom"]
+                        ply.SubRole = "traitor_custom"
+                        local ok, err = pcall(info and info.SpawnFunction or hmcd.ApplyTraitorLoadout or function() end, ply)
+                        if not ok then ErrorNoHalt("[slasher] traitor loadout: " .. tostring(err) .. "\n") end
+                    end
                 else
                     zb.GiveRole(ply, "Bystander", Color(255,255,255))
+                    if self.Gunner == ply and hmcd and hmcd.ApplyHeroLoadout then
+                        local ok, err = pcall(hmcd.ApplyHeroLoadout, ply)
+                        if not ok then ErrorNoHalt("[slasher] hero loadout: " .. tostring(err) .. "\n") end
+                    end
                 end
 
                 ply:Give("weapon_hands_sh")
@@ -309,7 +319,7 @@ function MODE:GiveEquipment()
             ply:SetSuppressPickupNotices(false)
         end
 
-        timer.Create("SWATArrival", 300, 1, function()
+        timer.Create("SWATArrival", math.max((zb.ROUND_START or CurTime()) + (self.DawnAt or 340) - CurTime(), 60), 1, function()
             for _, bry in ipairs(self.SWATQueue or {}) do
                 if IsValid(bry) then
                     self:SpawnSWAT(bry)
@@ -370,6 +380,10 @@ function MODE:SpawnSWAT(ply)
 end
 
 function MODE:RoundThink()
+    if not self.KillerIn and CurTime() > (zb.ROUND_START or 0) + (self.KillerAt or 90) then
+        self.KillerIn = CurTime()
+        for _, ply in ipairs(team.GetPlayers(2)) do self:LetKillerIn(ply) end
+    end
     self._adrenalineCount = self._adrenalineCount or {}
     self._adrenalineNext = self._adrenalineNext or {}
     local killers = team.GetPlayers(2)
@@ -418,6 +432,7 @@ function MODE:EndRound()
     end
     self.SWATQueue = {}
     self.SWATQueueSet = {}
+    for _, ply in player.Iterator() do ply.isTraitor, ply.isGunner, ply.MainTraitor = false, false, false end
 
     if self.KillerSound and self.KillerSound.Stop then
         self.KillerSound:Stop()
@@ -426,7 +441,7 @@ function MODE:EndRound()
 
     local aliveTeams = self:CheckAlivePlayers()
     local endround, winner = zb:CheckWinner(aliveTeams)
-    if CurTime() >= (zb.ROUND_START + 300) and table.Count(aliveTeams[3]) == 0 then
+    if CurTime() >= (zb.ROUND_START + (self.DawnAt or 340)) and table.Count(aliveTeams[3]) == 0 then
         endround = true
         winner = 0
     end
@@ -462,8 +477,10 @@ function MODE:PlayerDeath(_, ply)
         net.Broadcast()
         return
     end
+    if IsValid(ply.hgSlashedBy) and CurTime() - (ply.hgSlashedAt or 0) < 180 then Show(self, ply.hgSlashedBy) end
+    ply.hgSlashedBy = nil
     if ply:Team() ~= 1 then return end
-    if CurTime() > (zb.ROUND_START + 300) then return end
+    if CurTime() > (zb.ROUND_START + (self.DawnAt or 340)) then return end
     if self.SWATQueueSet and self.SWATQueueSet[ply] then return end
     self.SWATQueue = self.SWATQueue or {}
     self.SWATQueueSet = self.SWATQueueSet or {}

@@ -136,6 +136,16 @@ function hg.TakeProp(ply, ent)
 	if hook.Run("HG_CanTakeProp", ply, ent, class) == false then return false end
 
 	ply.hgPropNext = CurTime() + 0.5
+	-- (a wheelbarrow of the map becomes one that people fit into: entities/ent_hg_wheelbarrow.lua)
+	if class == "weapon_hg_wheelbarrow" and hg.PushWheelbarrow then
+		local w = ents.Create("ent_hg_wheelbarrow")
+		if not IsValid(w) then return false end
+		w:SetPos(ent:GetPos() + vector_up * 2)
+		w:SetAngles(ent:GetAngles())
+		ent:Remove()
+		w:Spawn()
+		return hg.PushWheelbarrow(ply, w) ~= false
+	end
 	-- the hand goes out for it (sv_item_hands.lua)
 	if hg.NoteItemUse then hg.NoteItemUse(ply, ent) end
 	local wep = ply:Give(class)
@@ -178,6 +188,7 @@ end)
 -- and back
 ---------------------------------------------------------------------------
 function hg.WeaponToProp(wep, pos, ang, ply)
+	if wep.ReplaceDrop then return wep:ReplaceDrop(ply) end
 	local model = wep.PropModel and wep:PropModel() or wep.WorldModelExchange or wep.WorldModel
 	if not isstring(model) or not util.IsValidProp(model) then return end
 	local prop = ents.Create("prop_physics")

@@ -68,6 +68,13 @@ if SERVER then
 		end
 
 		local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(phys_bone_id))
+		-- somebody on their feet: in the body, not on the box around it (homigrad/sv_lodge_spot.lua)
+		local boneName
+		if hg.LodgeSpot and (ent:IsPlayer() or ent:IsRagdoll()) then
+			local spot, b = hg.LodgeSpot(ent, hit_pos, normal)
+			local m = b and ent:GetBoneMatrix(b)
+			if m then hit_pos, mat, boneName = spot, m, ent:GetBoneName(b) end
+		end
 		local offset_pos = Vector()
 		local offset_ang = Angle()
 		
@@ -88,6 +95,7 @@ if SERVER then
 			org.LodgedEntities = org.LodgedEntities or {}
 			org.LodgedEntities[#org.LodgedEntities + 1] = {
 				PhysBoneID = self.phys_bone_id,
+				LodgedBone = boneName,
 				OffsetPos = offset_pos,
 				OffsetAng = offset_ang,
 				CrossbowBolt = self:GetClass() == "crossbow_projectile",
@@ -271,6 +279,7 @@ if SERVER then
 	-- (E on something that sticks in somebody else: homigrad/sh_pullout.lua)
 elseif CLIENT then
 	hook.Add("radialOptions", "takearrow", function()
+		if hg.PullSelf then return end -- (homigrad/sh_pull_self.lua has it)
 		local ply = LocalPlayer()
 		
 		if ply.organism and ply.organism.canmove and ply.organism.LodgedEntities and #ply.organism.LodgedEntities > 0 then

@@ -463,13 +463,16 @@ net.Receive("lun_end", function()
 	end)
 end)
 -- the shared end screen waits for the wall (roundend/cl_roundend.lua)
+-- (other modes have an end of their own as well: whoever was there first is still asked)
+if S.waitBefore == nil then S.waitBefore, S.roleBefore = hg.RoundEndWait or false, hg.RoundEndRole or false end
 hg.RoundEndWait = function()
+	if not MODE.LunActive() then return S.waitBefore and S.waitBefore() end
 	local f = S.fin
-	return f ~= nil and not S.finDone and RealTime() - f.at < END and MODE.LunActive()
+	return f ~= nil and not S.finDone and RealTime() - f.at < END
 end
 
 hg.RoundEndRole = function(ply)
-	if not MODE.LunActive() then return end
+	if not MODE.LunActive() then return S.roleBefore and S.roleBefore(ply) end
 	return ({ "Sane", "Lunatic" })[ply:GetNWInt("lun_side", 0)]
 end
 

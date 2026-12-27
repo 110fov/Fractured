@@ -22,6 +22,12 @@ local WAY = {
 
 local function E(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
+-- Only who learned it draws it straight and tidily. Everybody else does it like on the street: the
+-- shirt is yanked right up, the gun is ripped out with the elbow in the air, swung round sideways in
+-- one hand, thrown forward too far, and comes back to where it should be
+local TRAINED = { police = true, swat = true, nationalguard = true, Combine = true, Metrocop = true, terrorist = true, commanderforces = true, Gordon = true, sc_infiltrator = true }
+function GD.Street(owner) return not TRAINED[owner.PlayerClassName or ""] end
+
 -- how far it is, and which way it goes; nil: not drawn like this
 function GD.State(wep, owner)
 	local d = wep.deploy
@@ -52,12 +58,26 @@ function GD.Place(wep, owner, model)
 	-- getting it loose: it sticks for a moment
 	if pocket and q > 0 and q < 0.2 then at = at - u * (0.9 * math.sin(q / 0.2 * math.pi)) end
 	local tip = 1 - E((q - 0.2) / 0.5)
+	local side = 0
+	if GD.Street(owner) then
+		local clear = kept + r * (pocket and 4 or 7) - f * 3 + u * (pocket and 15 or 14)
+		local wide = LerpVector(0.55, clear, wep.handPos) + r * 9 + f * 3 + u * 7
+		local out = E((q - 0.22) / 0.62)
+		local a, b = LerpVector(E(q / 0.3), kept, clear), LerpVector(out, wide, wep.handPos)
+		at = LerpVector(E((q - 0.16) / 0.42), a, b)
+		-- too far forward, and back; it shakes a little on the way
+		local over = math.sin(math.Clamp((q - 0.58) / 0.42, 0, 1) * math.pi)
+		at = at + f * (4.5 * over) - u * (1.6 * over) + u * (math.sin(q * 34) * 0.35 * (1 - out))
+		tip = 1 - E((q - 0.12) / 0.42)
+		tip = tip - 0.16 * over
+		side = E((q - 0.1) / 0.3) * (1 - E((q - 0.62) / 0.36))
+	end
 
 	local rel, relAng = WorldToLocal(model:GetPos(), model:GetAngles(), wep.handPos, wep.handAng)
 	local ang = Angle(wep.handAng.p, wep.handAng.y, wep.handAng.r)
 	-- (looking down or up: that has no part in it while it is at the belt)
 	ang:RotateAroundAxis(r, (way.tilt + math.NormalizeAngle(owner:EyeAngles().p)) * tip)
-	ang:RotateAroundAxis(f, way.roll * tip)
+	ang:RotateAroundAxis(f, way.roll * tip - 82 * side)
 	local pos, mang = LocalToWorld(rel, relAng, at, ang)
 	wep.handPos, wep.handAng = at, ang
 	wep.desiredPos, wep.desiredAng = pos, mang
@@ -148,7 +168,7 @@ function GD.Hands(ply, wpn)
 			return true
 		end
 		local lift = E((p - 0.14) / 0.13)
-		local at = hips:GetTranslation() + fwd * (8.5 + 0.8 * lift) - right * 0.5 + up * (4 + 6 * lift)
+		local at = hips:GetTranslation() + fwd * (8.5 + 0.8 * lift) - right * 0.5 + up * (4 + (GD.Street(ply) and 12 or 6) * lift)
 		local la = H.PalmAngle(right * 0.8 - up * 0.35 + fwd * 0.2, -fwd)
 		-- (nobody else gets the left arm while a weapon is being drawn: cl_tpik.lua)
 		ply.hgHemAt = FrameNumber()
@@ -156,7 +176,10 @@ function GD.Hands(ply, wpn)
 		-- the shirt falls back as the gun is clear of it, and the hand stays down there
 		local rest = E((p - 0.46) / 0.24)
 		local down, da = Hang(fr)
-		H.ElbowOut(ply, fr, "L", 10, 10, -2)
+		local wild = GD.Street(ply)
+		-- (flung out to the side by the swing)
+		if wild then down = down - right * (7 * rest) + up * (5 * rest) end
+		H.ElbowOut(ply, fr, "L", 10, wild and 16 or 10, wild and 4 or -2)
 		H.Place(ply, wpn, "L", H.Reach(fr, "L", LerpVector(rest, H.WristFor(at, la), down), 22), LerpAngle(rest, la, da), w)
 		local grip = E((p - 0.08) / 0.08) * (1 - E((p - 0.44) / 0.1))
 		H.Fingers(ply, "L", { -12 - 32 * grip, -16 - 40 * grip, -11 - 23 * grip, w = w })
@@ -171,6 +194,11 @@ function GD.Body(wep)
 	local p, way, pocket = GD.State(wep, owner)
 	if not p then return end
 	local k = E(p / way.reach) * (1 - E((p - way.reach) / 0.45))
+	if GD.Street(owner) then
+		-- hips forward and leaned back while it is pulled, then the shoulder is thrown after it
+		local s = E((p - way.reach) / 0.22) * (1 - E((p - 0.74) / 0.26))
+		return -5 * k + 8 * s, (pocket and -12 or -9) * k + 17 * s, 0.8 * k + 1.6 * s
+	end
 	if pocket then return 4 * k, -9 * k, 0.9 * k end
 	return 6 * k, 5 * k, 0.6 * k
 end

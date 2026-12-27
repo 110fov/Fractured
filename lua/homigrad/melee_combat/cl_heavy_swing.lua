@@ -63,6 +63,68 @@ local function Mirror(keys, step)
 	return out
 end
 
+-- Swords: not a weight that is thrown round but an edge that is drawn through. The hilt beside the
+-- cheek or behind the hip, the arms go long, the point leads far round and the blade ends low at the
+-- other side, where the next cut begins
+local function SwordKeys()
+	local function P(t, p, d)
+		local len = math.sqrt(d[1] ^ 2 + d[2] ^ 2 + d[3] ^ 2)
+		local k = { t = t, p[1], p[2], p[3], d[1] / len, d[2] / len, d[3] / len, K.WIND[1][1][7], 1 }
+		for j = 9, K.N do k[j] = 0 end
+		return k
+	end
+	local short = {
+		-- level, from the right cheek
+		{
+			P(0.02, { 10, 7, -7 }, { 0.35, 0.15, 0.92 }), P(0.46, { 4.5, 9.5, 0.5 }, { -0.35, 0.3, 0.89 }), P(0.8, { 12.5, 8, -2.5 }, { 0.35, 0.9, 0.28 }),
+			P(1, { 18, 2, -6 }, { 0.97, 0.22, -0.06 }), P(1.12, { 15.5, -4.5, -9 }, { 0.55, -0.8, -0.22 }), P(1.3, { 9, -9, -10.5 }, { -0.35, -0.92, -0.15 }), P(1.62, { 9.5, -3, -9 }, { 0.2, -0.5, 0.84 }),
+		},
+		-- and back, from the left one
+		{
+			P(0.02, { 9.5, 0, -7 }, { 0.3, -0.35, 0.89 }), P(0.46, { 5.5, -5.5, -1 }, { -0.4, -0.45, 0.8 }), P(0.8, { 12.5, -4, -3 }, { 0.4, -0.9, 0.2 }),
+			P(1, { 18, 5, -6.5 }, { 0.97, -0.2, -0.06 }), P(1.12, { 15, 10.5, -8 }, { 0.5, 0.84, -0.2 }), P(1.3, { 8.5, 13, -8.5 }, { -0.3, 0.94, -0.15 }), P(1.62, { 9.5, 9, -9 }, { 0.2, 0.5, 0.84 }),
+		},
+		-- down the middle, both arms out
+		{
+			P(0.02, { 10, 5, -5 }, { 0.3, 0.1, 0.95 }), P(0.46, { 6, 4, 5 }, { -0.72, 0.06, 0.69 }), P(0.8, { 14, 3, 4.5 }, { 0.35, 0.03, 0.94 }),
+			P(1, { 19.5, 2, -4.5 }, { 0.99, 0, 0.12 }), P(1.12, { 18, 1.5, -10 }, { 0.92, -0.02, -0.4 }), P(1.32, { 15.5, 1.5, -13 }, { 0.86, -0.03, -0.5 }), P(1.64, { 12, 4, -11 }, { 0.8, 0.06, 0.6 }),
+		},
+		-- up from the left hip to the right shoulder
+		{
+			P(0.02, { 9.5, -2, -10 }, { 0.2, -0.6, 0.4 }), P(0.46, { 6, -6, -13 }, { -0.5, -0.6, -0.62 }), P(0.8, { 12.5, -3, -12 }, { 0.5, -0.6, -0.62 }),
+			P(1, { 18.5, 4, -6 }, { 0.96, -0.02, 0.28 }), P(1.12, { 15.5, 9, 0.5 }, { 0.45, 0.5, 0.74 }), P(1.3, { 9, 12, 3.5 }, { -0.35, 0.55, 0.76 }), P(1.62, { 9.5, 8.5, -6 }, { 0.15, 0.3, 0.94 }),
+		},
+		-- from the right shoulder through them to the left hip
+		{
+			P(0.02, { 9.5, 8, -4 }, { 0.2, 0.25, 0.94 }), P(0.46, { 4, 9, 4 }, { -0.55, 0.3, 0.78 }), P(0.8, { 12, 7.5, 3 }, { 0.4, 0.5, 0.77 }),
+			P(1, { 18, 2, -5.5 }, { 0.96, 0, -0.22 }), P(1.12, { 14.5, -4, -12 }, { 0.5, -0.55, -0.67 }), P(1.3, { 9, -8, -14.5 }, { -0.1, -0.72, -0.69 }), P(1.62, { 10, -2, -11 }, { 0.35, -0.4, 0.85 }),
+		},
+	}
+	local full = {
+		{
+			P(0, { 2, 11.5, -2 }, { -0.85, 0.35, 0.4 }), P(0.45, { 6.5, 13, -3.5 }, { -0.3, 0.94, 0.15 }), P(0.78, { 13.5, 10, -5 }, { 0.5, 0.86, 0.05 }),
+			P(1, { 19, 1.5, -6 }, { 0.98, -0.14, -0.04 }), P(1.13, { 14, -7.5, -8 }, { 0.2, -0.97, -0.08 }), P(1.34, { 6.5, -10, -8.5 }, { -0.75, -0.65, 0 }), P(1.68, { 8.5, -5, -9 }, { 0, -0.6, 0.8 }),
+		},
+		{
+			P(0, { 3, -7.5, -2 }, { -0.85, -0.4, 0.36 }), P(0.45, { 8, -7.5, -3.5 }, { -0.25, -0.95, 0.15 }), P(0.78, { 14, -3, -5 }, { 0.55, -0.83, 0.05 }),
+			P(1, { 19, 5.5, -6 }, { 0.98, 0.16, -0.04 }), P(1.13, { 13.5, 13, -8 }, { 0.2, 0.97, -0.08 }), P(1.34, { 6.5, 14.5, -8 }, { -0.65, 0.75, 0.05 }), P(1.68, { 8.5, 10.5, -9 }, { 0.05, 0.6, 0.8 }),
+		},
+		{
+			P(0, { 1.5, 4.5, 6.5 }, { -0.93, 0.05, 0.35 }), P(0.5, { 10, 4, 8 }, { -0.3, 0.04, 0.95 }), P(0.78, { 17, 3, 5 }, { 0.55, 0.02, 0.83 }),
+			P(1, { 19.5, 2, -4 }, { 0.99, 0, -0.1 }), P(1.14, { 16.5, 1.5, -12.5 }, { 0.7, -0.03, -0.71 }), P(1.38, { 14, 1.5, -16 }, { 0.42, -0.05, -0.9 }), P(1.72, { 12, 4.5, -12 }, { 0.9, 0.2, 0.3 }),
+		},
+		{
+			P(0, { 1.5, 10.5, -14 }, { -0.86, 0.3, -0.4 }), P(0.45, { 6.5, 10.5, -16.5 }, { -0.1, 0.45, -0.88 }), P(0.78, { 13.5, 7, -13.5 }, { 0.8, 0.2, -0.56 }),
+			P(1, { 18.5, 3.5, -6.5 }, { 0.9, -0.05, 0.42 }), P(1.13, { 15.5, 0, 2 }, { 0.3, -0.25, 0.92 }), P(1.34, { 9.5, -2.5, 5.5 }, { -0.45, -0.4, 0.8 }), P(1.7, { 9.5, 1, -5 }, { 0.1, -0.1, 0.99 }),
+		},
+	}
+	for _, keys in ipairs(short) do Edges(keys, false) end
+	for _, keys in ipairs(full) do Edges(keys, true) end
+	local own = {}
+	for i, w in ipairs(K.WIND) do own[i] = w.own end
+	return { short = short, full = full, own = own }
+end
+
 local function Build()
 	K = hg.MacePose and hg.MacePose.Kit
 	if not K then return end
@@ -82,9 +144,11 @@ local function Build()
 		local o = right.own[as[i]]
 		left.own[i] = { o[1], -o[2], o[3] }
 	end
-	SETS = { R = right, L = left }
+	SETS = { R = right, L = left, sword = SwordKeys() }
 	return true
 end
+
+local function SetOf(wep) local geo = wep.HeavyGeo return SETS[geo.sword and "sword" or geo.lead or "R"] end
 
 ---------------------------------------------------------------------------
 -- when it is ours
@@ -117,7 +181,7 @@ end
 
 function V.Swing(wep, dir, full, hit, len)
 	local st = State(wep)
-	local set = SETS[wep.HeavyGeo.lead or "R"]
+	local set = SetOf(wep)
 	local keys = full and set.full[dir] or set.short[dir] or set.short[1]
 	st.act = { keys = keys, dir = dir, full = full, t = 0, hit = hit, len = math.max(len, hit + 0.3), own = full and set.own[dir] or nil }
 end
@@ -181,7 +245,7 @@ local sum = {}
 local function Target(wep, ply, st, dt, own)
 	local now, N = CurTime(), K.N
 	if V.Test and ply == LocalPlayer() then
-		local set = SETS[wep.HeavyGeo.lead or "R"]
+		local set = SetOf(wep)
 		local t = V.Test
 		K.Along((t.full and set.full or set.short)[t.dir], t.t, sum)
 		hg.MeleeBody.Follow(st, BodyKind(t.dir, t.full), t.full and t.t < 1 and 0.5 + 0.5 * t.t or t.t, t.full and 1.05 or 0.72, 1)
@@ -207,7 +271,7 @@ local function Target(wep, ply, st, dt, own)
 	local x = Charge(wep)
 	if x then
 		local dir = math.Clamp(wep.GetSwingDir and wep:GetSwingDir() or 3, 1, 4)
-		local set = SETS[wep.HeavyGeo.lead or "R"]
+		local set = SetOf(wep)
 		local def, o = set.full[dir][1], set.own[dir]
 		for j = 1, N do sum[j] = def[j] end
 		if own then for j = 1, 3 do sum[j] = sum[j] + o[j] end end

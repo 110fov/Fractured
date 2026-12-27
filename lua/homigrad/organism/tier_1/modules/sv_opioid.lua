@@ -24,8 +24,9 @@ end)
 
 local DRUGS = {
 	heroin = { start = 1.8, max = 4.0, sedate = 1.0 },
-	fentanyl = { start = 1.2, max = 4.0, sedate = 1.0 },
+	fentanyl = { start = 0.4, max = 4.0, sedate = 1.0 },
 	morphine = { start = 2.0, max = 4.0, sedate = 1.1 },
+	oxymorphone = { start = 1.5, max = 3.4, sedate = 1.1 }, -- (sh_frac_drugs.lua)
 }
 
 local BENEFIT_DOSE = 1.0 -- full benefit at this analgesia level

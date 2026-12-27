@@ -49,6 +49,7 @@ local ASH = { main = Color(128, 126, 122), paper = Color(62, 60, 58) }
 local PALE, SOFT = Color(240, 236, 228), Color(212, 206, 198)
 
 local function Dead(card)
+	if card.hnsOut then return false end
 	local s = hg.FracRE.StatsOf(card.ply)
 	if s and s.alive ~= nil then return not s.alive end
 	return card.hnsAlive == false
@@ -93,6 +94,7 @@ end
 
 -- how it ended for them, in words
 local function Fate(card, s, dead)
+	if card.hnsOut then return "Got out" end
 	if not dead then return card.hnsSeeker and "Still standing" or "Never found" end
 	local f = card.hnsFate
 	if f and f.exec and f.by ~= "" then return (f.how ~= "" and f.how or "Executed") .. ", by " .. f.by end
@@ -294,6 +296,7 @@ local function OpenHNS()
 			local isLead = r.lead and not lead
 			local c = F.NewCard(r.ply, nil, isLead and "L" or "M", RE.mvp ~= nil and s == RE.mvp)
 			c.hnsSeeker, c.hnsLead, c.hnsAlive = r.seeker, isLead, r.alive
+			c.hnsOut = r.out
 			c.hnsFound, c.hnsExecs, c.hnsFate, c.hnsLasted = r.found, r.execs, r.fate, lasted
 			all[#all + 1] = c
 			if isLead then lead = c
@@ -336,7 +339,7 @@ local function OpenHNS()
 			local st = F.StatsOf(first.ply)
 			head[2] = (st and st.name or F.NameOf(first.ply)) .. " stayed hidden the longest."
 		elseif #hiders > 0 then
-			head[2] = nAlive == #hiders and "Nobody was found." or (nAlive == 1 and "One of them was never found." or nAlive .. " of them were never found.")
+			head[2] = nAlive == #hiders and (first.hnsOut and "Everybody got out." or "Nobody was found.") or (nAlive == 1 and "One of them was never found." or nAlive .. " of them were never found.")
 		end
 	end
 

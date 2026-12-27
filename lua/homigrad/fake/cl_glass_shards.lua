@@ -63,8 +63,8 @@ hook.Add("radialOptions", "HG_GlassShards", function()
 	if not org or org.otrub or org.canmove == false or lp:GetNetVar("handcuffed", false) then return end
 
 	if CountShards(org) > 0 then
-		AddOption("Remove glass shard", "0", "0")
-		AddOption("Carefully remove glass shard", "0", "1")
+		-- (slowly, one at a time: sh_pull_self.lua)
+		AddOption("Rip a glass shard out", "0", "0")
 	end
 
 	-- somebody you are looking at

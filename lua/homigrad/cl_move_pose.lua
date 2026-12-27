@@ -17,9 +17,12 @@ function hg.MoveBody(ent, ply, wep)
 	if ply.hgVaultPose and hg.VaultBody then hg.VaultBody(ent, ply) end
 	if ply.hgJolts and hg.HurtBody then hg.HurtBody(ent, ply) end
 	if hg.MoodBody then hg.MoodBody(ent, ply, wep) end
+	if hg.CarryBody then hg.CarryBody(ent, ply, wep) end
 	if hg.ShiverBody then hg.ShiverBody(ent, ply, wep) end
 	if hg.BeatdownBody then hg.BeatdownBody(ent, ply, wep) end
+	if hg.BarrowBody then hg.BarrowBody(ent, ply) end
 	if hg.HeadBody then hg.HeadBody(ent, ply) end
+	if hg.GutBody then hg.GutBody(ent, ply) end
 end
 
 -- walking and all of that in one go, with the bones written once (hg.BonePass, cl_bones.lua)
@@ -38,5 +41,11 @@ function hg.MoveArms(ent, ply, wep)
 	if ply.hgMoodSt and hg.MoodArms then hg.MoodArms(ent, ply, wep) end
 	if hg.ShiverArms then hg.ShiverArms(ent, ply, wep) end
 	if hg.BeatdownArms then hg.BeatdownArms(ent, ply, wep) end
+	if hg.MeleeDraw and hg.MeleeDraw.Arms then hg.MeleeDraw.Arms(ent, ply) end
 	if hg.HeadArms then hg.HeadArms(ent, ply) end
+	if hg.GutArms then hg.GutArms(ent, ply) end
+	if hg.Dual then hg.Dual.Arms(ent, ply) end
+	if hg.Smoke and hg.Smoke.Arms then hg.Smoke.Arms(ent, ply, wep) end
+	if hg.BackKill and hg.BackKill.Arms then hg.BackKill.Arms(ent, ply) end
+	if hg.Mines and hg.Mines.Arms then hg.Mines.Arms(ent, ply, wep) end
 end

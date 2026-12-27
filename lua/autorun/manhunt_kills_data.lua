@@ -37,7 +37,7 @@ MH.ByWeapon = {
 	["weapon_hg_bottlebroken2"] = { "Knife" },
 	["weapon_hg_bottlebroken3"] = { "Knife" },
 	["weapon_hg_bottlebroken4"] = { "Knife" },
-	["weapon_hg_boxcutter"] = { "Knife" },
+	["weapon_hg_boxcutter"] = { "Knife" }, ["weapon_hg_pushdagger"] = { "Knife" },
 	["weapon_hg_swissknife"] = { "Knife" },
 	["weapon_hg_sickle"] = { "Cleaver" },
 	["weapon_hg_hookedwrench"] = { "Hammer" },

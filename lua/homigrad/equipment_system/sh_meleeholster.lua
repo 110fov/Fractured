@@ -198,7 +198,7 @@ local function GetModel(wep)
 end
 
 local waiting = {} -- where they go, until the body has been drawn
-local function DrawStowed(wep, frame, slot)
+local function DrawStowed(wep, frame, slot, slid, draw)
 	local mdl = GetModel(wep)
 	if not IsValid(mdl) then return end
 
@@ -215,6 +215,12 @@ local function DrawStowed(wep, frame, slot)
 		attach = frame.pelvis + frame.right * 6.3 * side - frame.up * 2 + frame.fwd * 1.5
 	end
 
+	-- (over the shoulder it is held by the end that sticks up there: cl_melee_draw.lua)
+	local grip = wep.hgGripAt
+	if grip and (slot == "back1" or slot == "back2") then
+		local ang, center = OrientModel(mdl, along, out)
+		if (LocalToWorld(grip - center * mdl:GetModelScale(), angle_zero, vector_origin, ang)):Dot(along) < 0 then along = -along end
+	end
 	local ang, center = OrientModel(mdl, along, out)
 	-- it lies against the body with its own thickness, not at a fixed distance
 	local mins, maxs = mdl:GetModelBounds()
@@ -227,6 +233,10 @@ local function DrawStowed(wep, frame, slot)
 	end
 
 	local pos = LocalToWorld(-center + (wep.HolsterPosOffset or vector_origin), angle_zero, attach, ang)
+
+	if slid and slid < 1 and draw and draw.mpos then
+		pos, ang = LerpVector(slid, draw.mpos, pos), LerpAngle(slid, draw.mang, ang)
+	end
 
 	local q = {}
 	waiting[#waiting + 1] = q
@@ -264,8 +274,9 @@ hook.Add("CoolPostDrawAppearance", "zc_meleeholster", function(ent, who)
 
 		for _, wep in ipairs(ply:GetWeapons()) do
 			local MD = hg.MeleeDraw
-			local still = MD and MD.Stowed(ply, wep)
-			if still == false or wep == active and not still then continue end
+			local still, slid, draw
+			if MD then still, slid, draw = MD.Stowed(ply, wep) end
+			if still == false or wep == active and not still or hg.Dual and hg.Dual.Left(ply) == wep then continue end
 			local spot = hg.MeleeStowSpot(wep)
 			-- (or still in the hand that picked it up: cl_item_hands.lua)
 			if not spot or (ply.fracGrabHideAt or 0) > CurTime() and ply.fracGrabHide == wep:EntIndex() then continue end
@@ -275,7 +286,7 @@ hook.Add("CoolPostDrawAppearance", "zc_meleeholster", function(ent, who)
 
 			if spot == "back" then
 				back = back + 1
-				if back <= 2 then DrawStowed(wep, frame, "back" .. back) end
+				if back <= 2 then DrawStowed(wep, frame, "back" .. back, slid, draw) end
 			else
 				hip = hip + 1
 				if hip <= 2 then DrawStowed(wep, frame, "hip" .. hip) end

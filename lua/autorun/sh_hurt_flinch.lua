@@ -175,6 +175,68 @@ if CLIENT then
 		local flat, bend = j.flat, j.bend
 		local fwd = Angle(0, ply:EyeAngles().y, 0):Forward()
 		local right = Angle(0, ply:EyeAngles().y, 0):Right()
+		local from = flat:Dot(fwd) -- 1: struck from behind
+
+		if (g == HITGROUP_HEAD or HITGROUP_NECK and g == HITGROUP_NECK) and from > 0.5 then
+			-- the back of the head: the chin is driven onto the chest and the shoulders come up
+			-- round it, a step to catch it, then the face comes round to see who that was
+			local a, late = Ring(t, 1.9, 0.42) * k, Give(t - 0.04, 0.14, 0.7) * k
+			local see = Give(t - 0.42, 0.24, 0.55) * k
+			Lean("Head1", right, -24 * a)
+			Lean("Neck1", right, -15 * a)
+			Lean("Spine2", right, -15 * late)
+			Lean("Spine1", right, -10 * late)
+			Lean("Spine2", fwd, 6 * j.side * late)
+			Lean("Neck1", UP, 26 * j.side * see)
+			Lean("Head1", UP, 24 * j.side * see)
+			Lean("Spine2", UP, 13 * j.side * see)
+			sum.move = (sum.move or NONE) + fwd * (4.2 * late)
+			sum.drop = (sum.drop or 0) + 2.4 * late * k
+			Step(j, t, j.side, fwd * 1.25)
+			sum.nape = math.max(sum.nape or 0, math.min(k * 1.2, 1) * Give(t - 0.16, 0.22, 0.75)) sum.napeSide = -j.side
+			return
+		elseif (g == HITGROUP_HEAD or HITGROUP_NECK and g == HITGROUP_NECK) and j.dir.z > 0.4 and from < 0 then
+			-- from below: the chin goes up, the back bends the wrong way, up onto the toes
+			local a, late = Ring(t, 1.9, 0.36) * k, Ring(t - 0.05, 1.5, 0.45) * k
+			Lean("Head1", right, 30 * a)
+			Lean("Neck1", right, 16 * a)
+			Lean("Spine2", right, 14 * late)
+			Lean("Spine1", right, 9 * late)
+			Lean("Head1", UP, 8 * j.twist * a)
+			sum.drop = (sum.drop or 0) - 2.2 * Give(t, 0.1, 0.2) * k + 3.4 * Give(t - 0.24, 0.16, 0.6) * k * k
+			sum.move = (sum.move or NONE) + flat * (3.4 * late)
+			Step(j, t, j.side, flat)
+			return
+		elseif g == HITGROUP_STOMACH and from > 0.5 then
+			-- the kidneys: arched away from it and over to that side, that knee gives, the hand goes there
+			local s = j.side
+			local a, hold = Ring(t, 2, 0.45) * k, Give(t - 0.03, 0.14, 0.95) * k
+			Lean("Spine1", right, 12 * hold)
+			Lean("Spine2", right, 8 * a)
+			Lean("Spine1", fwd, -9 * s * hold)
+			Lean("Spine2", fwd, -7 * s * hold)
+			Lean("Spine2", UP, 10 * s * hold)
+			Lean("Head1", right, 14 * a - 6 * hold)
+			sum.move = (sum.move or NONE) + fwd * (3.6 * a)
+			sum.drop = (sum.drop or 0) + 3.2 * hold * k
+			Step(j, t, -s, fwd)
+			sum.kidney = math.max(sum.kidney or 0, math.min(k * 1.2, 1) * Give(t - 0.12, 0.2, 0.85)) sum.kidneySide = s
+			return
+		elseif from > 0.5 and g ~= HITGROUP_LEFTARM and g ~= HITGROUP_RIGHTARM and g ~= HITGROUP_LEFTLEG and g ~= HITGROUP_RIGHTLEG then
+			-- between the shoulders: the chest is pushed out, the head stays behind and is thrown
+			-- forward after it, the arms fly back
+			local a, late = Ring(t, 2, 0.42) * k, Ring(t - 0.09, 1.8, 0.4) * k
+			Lean("Spine1", right, 9 * a)
+			Lean("Spine2", right, 15 * a)
+			Lean("Neck1", right, 13 * a - 9 * late)
+			Lean("Head1", right, 12 * a - 12 * late)
+			Lean("Spine2", UP, 9 * j.side * a)
+			sum.move = (sum.move or NONE) + fwd * (4.6 * Give(t, 0.13, 0.7) * k)
+			sum.drop = (sum.drop or 0) + 2 * Give(t - 0.08, 0.15, 0.55) * k * k
+			Step(j, t, j.side, fwd * 1.2)
+			sum.wings = math.max(sum.wings or 0, Give(t, 0.1, 0.45) * math.min(k * 1.2, 1))
+			return
+		end
 
 		if g == HITGROUP_HEAD or HITGROUP_NECK and g == HITGROUP_NECK then
 			-- it snaps away, swings back and wobbles out. The shoulders and then the hips
@@ -310,6 +372,45 @@ if CLIENT then
 			end
 		end
 		for _, part in ipairs(ORDER) do Bend(ent, part, part == "Head1" and 40 or 26) end
+		ply.hgHurtHand = (sum.nape or sum.kidney or sum.wings) and { at = CurTime(), nape = sum.nape, ns = sum.napeSide, kidney = sum.kidney, ks = sum.kidneySide, wings = sum.wings } or nil
+	end
+
+	-- an empty hand that goes to the back of the head or to the kidneys, or both of them thrown back
+	local function ToWound(ent, ply)
+		local st = ply.hgHurtHand
+		if not st or CurTime() - st.at > 0.1 or not hg.LimpKit or not hg.FracHands then return end
+		local T = hg.PoseTools
+		local yaw = Angle(0, ply:EyeAngles().y, 0)
+		local f, r = yaw:Forward(), yaw:Right()
+		if (st.nape or 0) > 0.02 then
+			local head = T.PosOf(ent, B .. "Head1")
+			local s = st.ns
+			if head then
+				local side = s > 0 and "L" or "R"
+				hg.LimpKit.PutArm(ent, side, head - f * 4.6 - r * (s * 2.6) + UP * 1.5, hg.FracHands.PalmAngle(UP * 0.75 + r * (s * 0.65), f), UP * 0.5 - r * (s * 0.9) + f * 0.3, st.nape)
+			end
+		elseif (st.kidney or 0) > 0.02 then
+			local waist = T.PosOf(ent, B .. "Spine1")
+			local s = st.ks
+			if waist then
+				local side = s > 0 and "L" or "R"
+				hg.LimpKit.PutArm(ent, side, waist - f * 5 - r * (s * 5) - UP * 1, hg.FracHands.PalmAngle(-UP * 0.4 + r * (s * 0.9), f), -f - r * (s * 0.7), st.kidney)
+			end
+		end
+		if (st.wings or 0) > 0.02 then
+			for _, side in ipairs({ "L", "R" }) do
+				local s = side == "L" and 1 or -1
+				local id = ent:LookupBone(B .. side .. "_UpperArm")
+				local m = id and ent:GetBoneMatrix(id)
+				if m then
+					local ang = m:GetAngles()
+					ang:RotateAroundAxis(r, -34 * st.wings)
+					ang:RotateAroundAxis(f, 16 * s * -1 * st.wings)
+					m:SetAngles(ang)
+					hg.bone_apply_matrix(ent, id, m)
+				end
+			end
+		end
 	end
 
 	-- the arms, after they have been put on what they hold: one that holds nothing is
@@ -365,6 +466,7 @@ if CLIENT then
 		local mul = own and 0.45 or bare and IsValid(wep) and wep.GetFists and wep:GetFists() and 0.65 or 1
 		local tuck = bare and not own and not (IsValid(wep) and wep.GetFists and wep:GetFists()) and 1 or nil
 		if bare then Each(ent, ply, Fling, "R", mul, tuck) end
+		if tuck then ToWound(ent, ply) end
 		if bare or wep.ismelee and not wep.lhandik then
 			Each(ent, ply, Fling, "L", mul, tuck)
 		else

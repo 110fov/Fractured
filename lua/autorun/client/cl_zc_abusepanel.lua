@@ -455,6 +455,7 @@ local limb = "rarm"
 local giveTo = "me"
 local LIMBS = {{"Left arm", "larm"}, {"Right arm", "rarm"}, {"Left leg", "lleg"}, {"Right leg", "rleg"},
 	{"Left hand", "lhand"}, {"Right hand", "rhand"}, {"Left foot", "lfoot"}, {"Right foot", "rfoot"}}
+local function Dose(what) return function() if IsValid(selected) then Send("target", "dose", selected, what) end end end
 
 local function TellMe(text) chat.AddText(skeet.Accent, "[abuse] ", skeet.Text, text) end
 
@@ -525,6 +526,7 @@ local ENTRIES = {
 	{"hurt", "Limb", "Dislocate", L("dislocate"), "Pops the chosen joint out.", need = true},
 	{"hurt", "Limb", "Amputate", L("amputate"), "Takes the chosen limb off.", need = true, words = "cut"},
 	{"hurt", "Limb", "Break all limbs", T("breakall"), "Both arms and both legs.", need = true},
+	{"hurt", "Limb", "Amputate torso", function() if IsValid(selected) then Send("target", "amputate", selected, "torso") end end, "Splits them in half at the waist.", need = true, act = {"target", "amputate"}, words = "cut half rip"},
 	{"hurt", "Limb", "Amputate all", function() if IsValid(selected) then Send("target", "amputate", selected, "all") end end, "Both arms and both legs come off.", need = true, act = {"target", "amputate"}},
 	{"hurt", "Limb", "Break spine", T("spine"), "One part of the spine per press, three in total.", need = true},
 	{"hurt", "Head", "Concuss", T("concuss"), "A hard knock to the head: flash, ringing, stumbling.", need = true},
@@ -534,7 +536,15 @@ local ENTRIES = {
 	{"hurt", "Body", "Shock", T("shock"), "Puts them into shock.", need = true},
 	{"hurt", "Body", "Drain blood", T("drainblood"), "Takes 1500 ml of blood per press.", need = true},
 	{"hurt", "Body", "Vomit blood", T("bloodvomit"), "They throw up blood.", need = true},
-	{"hurt", "Body", "Make drunk", T("drunk"), "Dizzy, swaying view.", need = true},
+	{"hurt", "Drink and drugs", "Make drunk", T("drunk"), "Swaying, slurring, stumbling.", need = true, words = "alcohol beer"},
+	{"hurt", "Drink and drugs", "Blackout drunk", Dose("blackout"), "So much that they fall over and pass out.", need = true, act = {"target", "dose"}, words = "alcohol beer"},
+	{"hurt", "Drink and drugs", "Overdose: heroin", Dose("heroin"), "Nods off, stops breathing.", need = true, act = {"target", "dose"}, words = "drug opioid"},
+	{"hurt", "Drink and drugs", "Overdose: fentanyl", Dose("fentanyl"), "The same, much faster.", need = true, act = {"target", "dose"}, words = "drug opioid"},
+	{"hurt", "Drink and drugs", "Overdose: oxymorphone", Dose("oxymorphone"), "Slow breath, then none.", need = true, act = {"target", "dose"}, words = "drug opioid"},
+	{"hurt", "Drink and drugs", "Overdose: thebaine", Dose("thebaine"), "Cramps and convulsions.", need = true, act = {"target", "dose"}, words = "drug seizure"},
+	{"hurt", "Drink and drugs", "Ketamine", Dose("ketamine"), "Numb, slow and far away.", need = true, act = {"target", "dose"}, words = "drug high"},
+	{"hurt", "Drink and drugs", "Ketamine: k-hole", Dose("khole"), "They lie down and see themselves from above.", need = true, act = {"target", "dose"}, words = "drug high"},
+	{"hurt", "Drink and drugs", "Sober up", Dose("sober"), "Takes all of it out of them.", need = true, act = {"target", "dose"}, words = "drug heal"},
 
 	-- punish
 	{"punish", "Playful", "Slap", T("slap"), "Knocks them a few steps away.", need = true},

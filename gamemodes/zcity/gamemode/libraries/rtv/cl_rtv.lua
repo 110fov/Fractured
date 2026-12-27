@@ -735,11 +735,41 @@ end
 -- Networking
 ---------------------------------------------------------------------------
 
+-- the song of the vote: from its start until a map has won, then it fades
+local song, songOut
+local cvSong = CreateClientConVar("hg_rtv_music", "0.7", true, false, "How loud the map vote's song is", 0, 1)
+if hg.settings and hg.settings.Add then hg.settings:Add({ category = "Sound", convar = "hg_rtv_music", title = "Map vote music", desc = "How loud the song during the map vote is.", type = "float", min = 0, max = 1, decimals = 2 }) end
+local function Song()
+    songOut = nil
+    if IsValid(song) then song:Stop() end
+    song = nil
+    if cvSong:GetFloat() <= 0 then return end
+    sound.PlayFile("sound/fractured/rtv.mp3", "noplay noblock", function(ch)
+        if not IsValid(ch) then return end
+        if IsValid(song) then song:Stop() end
+        song = ch
+        ch:SetVolume(0)
+        ch:EnableLooping(true)
+        ch:Play()
+        local at = RealTime()
+        hook.Add("Think", "hg_rtv_song", function()
+            if not IsValid(ch) or song ~= ch then hook.Remove("Think", "hg_rtv_song") return end
+            -- a vote that nobody ended
+            if not songOut and endTime and CurTime() > endTime + 3 then songOut = RealTime() end
+            local v = math.Clamp((RealTime() - at) / 1.2, 0, 1)
+            if songOut then v = v * (1 - math.Clamp((RealTime() - songOut) / 4, 0, 1)) end
+            ch:SetVolume(v * cvSong:GetFloat())
+            if songOut and v <= 0 then ch:Stop() song = nil hook.Remove("Think", "hg_rtv_song") end
+        end)
+    end)
+end
+
 net.Receive("ZB_RockTheVote_start", function()
     maps = net.ReadTable() or {}
     endTime = net.ReadFloat()
     startTime = CurTime()
     votes, voters, winmap = {}, {}, ""
+    Song()
     zb.RTVMenu()
 end)
 
@@ -763,6 +793,7 @@ end)
 net.Receive("ZB_RockTheVote_end", function()
     winmap = net.ReadString()
     winAt = RealTime()
+    songOut = RealTime()
     PlaySnd("win")
     if not IsValid(Menu) then zb.RTVMenu() end
 end)

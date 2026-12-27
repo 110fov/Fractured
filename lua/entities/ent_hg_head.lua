@@ -72,7 +72,7 @@ if SERVER then
 end
 
 function ENT:Initialize()
-	self:SetRenderBounds(Vector(-20, -20, -20), Vector(20, 20, 20))
+	self:SetRenderBounds(Vector(-34, -34, -34), Vector(34, 34, 34))
 end
 function ENT:Draw()
 	if hg.DrawHead and not IsValid(self:GetNWEntity("hgBy")) then hg.DrawHead(self, self:GetPos(), self:GetAngles()) end

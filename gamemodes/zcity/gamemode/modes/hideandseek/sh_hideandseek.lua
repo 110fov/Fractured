@@ -20,6 +20,12 @@ MODE.GuiltDisabled = true
 MODE.ForBigMaps = false
 MODE.Chance = 0.04
 MODE.ROUND_TIME = 600
+MODE.HNS_DROP_AT = 300     -- seconds into the round: the first supply drop for the hiders...
+MODE.HNS_DROP_EVERY = 75   -- ... and how long until the next one
+MODE.HNS_ESCAPE = 80       -- the time is over: so long to get to one of the areas and out
+MODE.HNS_OUT_R = 125       -- how big they are
+MODE.HNS_OUT_HOLD = 6      -- seconds to stand in one
+MODE.HNS_FINALE = 11.5     -- every hider left got out: the police and the seekers
 MODE.start_time = 5 -- the hiders' intro; the seekers' own runs on in their waiting screen
 
 MODE.HNS_MELEE = {

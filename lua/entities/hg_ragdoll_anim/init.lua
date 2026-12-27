@@ -379,13 +379,25 @@ end
 
 -- Holding E with a gun out: the arms leave the animation and aim, the legs and
 -- the back go on getting up. Fully placed (no forces), so it cannot shake.
--- broken arms are not part of the animation: they hang off the body and swing
+-- broken limbs are not part of the animation: from the elbow or the knee on they hang off
+-- the body, swing and are dragged along
+local BROKEN = { larm = { "L_Forearm", "L_Hand" }, rarm = { "R_Forearm", "R_Hand" }, lleg = { "L_Calf", "L_Foot" }, rleg = { "R_Calf", "R_Foot" } }
 function ENT:LimpArms(rag)
 	local out = {}
 	if rag.hg_floppy_bones and hg.IsFloppyPhys then
 		for _, arm in pairs(self.Arms or {}) do
 			for i = 1, 3 do
-				if hg.IsFloppyPhys(rag, arm[i], true) then out[arm[i]] = true end
+				if i > 1 and hg.IsFloppyPhys(rag, arm[i], true) then out[arm[i]] = true end
+			end
+		end
+	end
+	local org = IsValid(self.Player) and self.Player.organism or rag.organism
+	for limb, names in pairs(org and BROKEN or {}) do
+		if (org[limb] or 0) >= 1 and not org[limb .. "amputated"] then
+			for _, name in ipairs(names) do
+				local b = rag:LookupBone("ValveBiped.Bip01_" .. name)
+				local num = b and rag:TranslateBoneToPhysBone(b)
+				if num and num > 0 and rag:TranslatePhysBoneToBone(num) == b then out[num] = true end
 			end
 		end
 	end

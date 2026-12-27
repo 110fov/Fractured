@@ -44,9 +44,14 @@ MODE.LootTable = {
 		{0.2,"weapon_morphine"},
 		{0.2,"weapon_mannitol"},
 		{0.5,"weapon_naloxone"},
-		{0.1,"weapon_fentanyl"}, {2,"weapon_tzp"},
+		{0.1,"weapon_fentanyl"}, {2,"weapon_tzp"}, {3,"weapon_hg_beer"}, {3,"weapon_hg_cigs"}, {0.25,"weapon_ketamine"}, {0.12,"weapon_thebaine"}, {0.1,"weapon_oxymorphone"}, {0.35,"weapon_hg_pepperspray"},
 		{0.9,"weapon_betablock"},
 		{0.5,"weapon_adrenaline"},
+		{0.5,"weapon_needle"},
+		{0.5,"weapon_thiamine"},
+		{0.8,"weapon_zippo_tpik"},
+		{2.5,"weapon_hg_bottlewater"},
+		{2,"weapon_hg_milkbig"},
 
 		{0.27, "ent_armor_helmet2"},
 	}},
@@ -57,6 +62,18 @@ MODE.LootTable = {
 		{10,"weapon_pocketknife"},
 		{6,"weapon_hg_boxcutter"},
 		{4,"weapon_hg_rollingpin"},
+		{4,"weapon_screwdriver"},
+		{4,"weapon_kitchenknife"},
+		{4,"weapon_pan"},
+		{3,"weapon_hg_wrench"},
+		{3,"weapon_hg_bottle"},
+		{2,"weapon_hg_mug"},
+		{2,"weapon_hg_metalpot"},
+		{2,"weapon_hg_cuestick"},
+		{2,"weapon_golfclub"},
+		{2,"weapon_chair_leg"},
+		{1.5,"weapon_table_leg"},
+		{0.4,"weapon_handcuffs"},
 		{3,"weapon_hg_swissknife"},
 
 		{4,"weapon_bat"},
@@ -158,8 +175,15 @@ MODE.LootTableStandard = {
 		{6,"weapon_painkillers"},
 		{5,"weapon_bloodbag"},
 		{4,"hg_flashlight"},
-		{2,"weapon_tzp"},
+		{2,"weapon_tzp"}, {3,"weapon_hg_beer"}, {3,"weapon_hg_cigs"}, {0.25,"weapon_ketamine"}, {0.12,"weapon_thebaine"}, {0.1,"weapon_oxymorphone"}, {0.35,"weapon_hg_pepperspray"},
 		{1,"weapon_matches"},--for dumbasses
+		{0.6,"weapon_zippo_tpik"},
+		{3,"weapon_hg_bottlewater"},
+		{2.5,"weapon_hg_milkbig"},
+		{1.5,"weapon_bigbandage_sh"},
+		{0.5,"weapon_needle"},
+		{0.5,"weapon_thiamine"},
+		{0.6,"weapon_betablock"},
 	}},
 	{35, {
 		{1,"weapon_hammer"},
@@ -168,6 +192,18 @@ MODE.LootTableStandard = {
 		{1,"weapon_pocketknife"},
 		{0.6,"weapon_hg_boxcutter"},
 		{0.4,"weapon_hg_rollingpin"},
+		{0.45,"weapon_screwdriver"},
+		{0.4,"weapon_kitchenknife"},
+		{0.5,"weapon_pan"},
+		{0.3,"weapon_hg_wrench"},
+		{0.4,"weapon_hg_bottle"},
+		{0.35,"weapon_hg_mug"},
+		{0.35,"weapon_hg_metalpot"},
+		{0.25,"weapon_hg_cuestick"},
+		{0.2,"weapon_golfclub"},
+		{0.3,"weapon_chair_leg"},
+		{0.2,"weapon_table_leg"},
+		{0.03,"weapon_handcuffs"},
 		{0.3,"weapon_hg_swissknife"},
 		{0.32,"weapon_bat"},
 		{0.32,"weapon_hg_treebranch"},
@@ -390,6 +426,7 @@ MODE.Types.standard = {
 		ply:Give("weapon_painkillers")
 		ply:Give("weapon_handcuffs")
 		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_pepperspray")
 		ply:Give("weapon_hg_tonfa")
 		
 		local gun = ply:Give("weapon_taser")
@@ -509,6 +546,7 @@ MODE.Types.wildwest = {
 				v:Give("weapon_revolver357")
 				v:Give("weapon_handcuffs")
 				v:Give("weapon_handcuffs_key")
+				v:Give("weapon_hg_pepperspray")
 			else
 				local guns = {
 					"weapon_winchester",
@@ -550,6 +588,7 @@ MODE.Types.wildwest = {
 		ply:Give("weapon_painkillers")
 		ply:Give("weapon_handcuffs")
 		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_pepperspray")
 		ply:Give("weapon_hg_tonfa")
 
 		local gun = ply:Give("weapon_taser")
@@ -607,6 +646,7 @@ MODE.Types.deception = {
 		ply:Give("weapon_painkillers")
 		ply:Give("weapon_handcuffs")
 		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_pepperspray")
 		ply:Give("weapon_hg_tonfa")
 
 		local gun = ply:Give("weapon_taser")
@@ -682,6 +722,7 @@ MODE.Types.suicidelunatic = {
 		ply:Give("weapon_painkillers")
 		ply:Give("weapon_handcuffs")
 		ply:Give("weapon_handcuffs_key")
+		ply:Give("weapon_hg_pepperspray")
 		ply:Give("weapon_hg_tonfa")
 
 		local gun = ply:Give("weapon_taser")
@@ -1193,6 +1234,7 @@ function MODE:EquipSWAT(ply, index)
     ply:Give("weapon_melee")
     ply:Give("weapon_handcuffs")
     ply:Give("weapon_handcuffs_key")
+    ply:Give("weapon_hg_pepperspray")
     ply:Give("weapon_hg_flashbang_tpik")
 
 	local gun = ply:Give("weapon_taser")

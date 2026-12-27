@@ -1023,6 +1023,8 @@ function SWEP:SecondaryAttack()
 			return
 		end
 		local tr = util.QuickTrace(select(1, hg.eye(self:GetOwner())), self:GetOwner():GetAimVector() * self.ReachDistance, {self:GetOwner()})
+		-- an open belly: by the guts (homigrad/gib/sv_gut_pull.lua)
+		if hg.GrabGut and hg.GrabGut(ply, self) then return end
 		--if (IsValid(tr.Entity) or game.GetWorld() == tr.Entity) and self:CanPickup(tr.Entity) and not tr.Entity:IsPlayer() then
 		if (IsValid(tr.Entity)) and self:CanPickup(tr.Entity) and not tr.Entity:IsPlayer() then
 			local Dist = (select(1, hg.eye(self:GetOwner())) - tr.HitPos):Length()
@@ -1255,7 +1257,10 @@ function SWEP:ApplyForce()
 		if SERVER then
 			local ply2 = self.CarryEnt
 			local org = ply2.organism
-			if ply:KeyDown(IN_ATTACK) and not (ply.organism and ply.organism.superfighter)
+			-- somebody who is held is beaten with the left button (PoundAttack), and thrown with E and
+			-- the left button. Things are thrown at once
+			local beats = self:Beats(ply)
+			if ply:KeyDown(IN_ATTACK) and not beats and not (ply.organism and ply.organism.superfighter)
 				and not (self.GetIsChoking and self:GetIsChoking()) then
 				-- furry assimilation while carrying
 				if ply.PlayerClassName == "furry" and self.CarryEnt:IsPlayer() then
@@ -1323,7 +1328,7 @@ function SWEP:ApplyForce()
 			-- CPR is the middle mouse button (homigrad/sh_cpr.lua)
 			if hg.CPR and hg.CPR(self, ply, phys, TargetPos) then return end
 
-			if ply:KeyDown(IN_ATTACK) and (ply.organism and ply.organism.superfighter)
+			if ply:KeyDown(IN_ATTACK) and not beats and (ply.organism and ply.organism.superfighter)
 				and not (self.GetIsChoking and self:GetIsChoking()) then
 				-- Adrenaline-based superfighter throwing force - extremely powerful
 				local baseForce = 15000
@@ -1922,6 +1927,12 @@ function SWEP:PoundTarget(owner)
 	return ent
 end
 
+function SWEP:Beats(owner)
+	local ent = self.CarryEnt
+	return IsValid(ent) and ent:IsRagdoll() and not owner:KeyDown(IN_USE) and not IsValid(owner.FakeRagdoll) and owner.PlayerClassName ~= "furry"
+		and not owner:GetNetVar("handcuffed", false) and hg.CanUseRightHand(owner) and hg.CanUseLeftHand(owner) and true or false
+end
+
 -- the right hand is (still) up for it
 function SWEP:PoundReady()
 	if not self.poundAt or CurTime() - self.poundAt > 1.5 or self:GetFists() then return false end
@@ -1932,6 +1943,9 @@ end
 function SWEP:PoundAttack(owner)
 	local ent = self:PoundTarget(owner)
 	if not ent or IsValid(owner.FakeRagdoll) or owner.PlayerClassName == "furry" then return false end
+	if owner:KeyDown(IN_USE) then return true end -- (that throws them)
+	-- (only a brawler traitor beats whoever they hold: sh_kick_charge.lua)
+	if hg.KickCharge and not hg.KickCharge.Brawler(owner) then return true end
 	if owner:GetNetVar("handcuffed", false) or not hg.CanUseRightHand(owner) or not hg.CanUseLeftHand(owner) then return false end
 	if not IsFirstTimePredicted() then return true end
 	local org = owner.organism

@@ -1,6 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Fiber Wire"
+SWEP.hgWire = true -- (weapon_hg_chain.lua runs this file as well)
 SWEP.Instructions = "This is a single cylindrical, flexible strand of metal connected to two ergonomic grips made of carbon fibre and metal. Use it to strange people.\n\nLMB to swing.\nWhen strangling, press E again and again to saw through the neck, LMB to stop strangling."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
@@ -271,7 +272,7 @@ local function StartStrangle(self, victim)
                 self:PlayAnim("strangle_loop", 100, true, nil, false, true)
             end)
 
-            owner:EmitSound("hitman/weapon/fiberwire_start_0" .. math.random(1,3) .. ".wav", 75, 100)
+            if self.hgChain then self:ChainStart() else owner:EmitSound("hitman/weapon/fiberwire_start_0" .. math.random(1,3) .. ".wav", 75, 100) end
             self._fw_next_breath = CurTime() + 1.5
             self._fw_lock_until = CurTime() + 0.5
         end)
@@ -340,7 +341,7 @@ local function StartStrangle(self, victim)
     local ragPly = hg.RagdollOwner(rag)
     if IsValid(ragPly) and ragPly:IsPlayer() and ragPly.organism and ragPly.organism.o2 then
         ragPly._fiberwire_old_o2regen = ragPly.organism.o2.regen
-        ragPly.organism.o2.regen = 0
+        ragPly.organism.o2.regen = self.hgChain and (ragPly.organism.o2.regen or 0) * 0.3 or 0
         self._fw_last_victim_o2 = ragPly.organism.o2[1]
     -- === НОВОЕ: уведомление жертве ===
         ragPly:Notify("I'm being strangled..", true, "fiberwire_strangle_start", 3)
@@ -586,6 +587,7 @@ if SERVER then
 
     -- true: it is over, nothing left to hold
     function SWEP:SawThink()
+        if self.hgChain then return self:ChainThink() end
         local owner, rag, now = self:GetOwner(), self.StrangleRag, CurTime()
         if not IsValid(owner) or not IsValid(rag) or not rag:IsRagdoll() then return end
         local victim = GetFiberwireVictimPlayer(rag)
@@ -1173,7 +1175,7 @@ if SERVER then
     hook.Add("HG_MovementCalc_2", "FiberwireSlowMove", function(mul, ply, cmd)
         local wep = IsValid(ply) and ply:GetActiveWeapon() or nil
         if not IsValid(wep) then return end
-        if wep:GetClass() ~= "weapon_fiberwire" then return end
+        if not wep.hgWire then return end
         if wep.GetStrangling and wep:GetStrangling() then
             mul[1] = mul[1] * 0.6 -- modest slowdown while choking
         end
@@ -1221,7 +1223,7 @@ if SERVER then
     hook.Add("StartCommand", "FiberwireNoSprint", function(ply, cmd)
         local wep = IsValid(ply) and ply:GetActiveWeapon() or nil
         if not IsValid(wep) then return end
-        if wep:GetClass() ~= "weapon_fiberwire" then return end
+        if not wep.hgWire then return end
         if wep.GetStrangling and wep:GetStrangling() then
             cmd:RemoveKey(IN_SPEED)
         end
@@ -1240,6 +1242,7 @@ if CLIENT then
     end
 
     function SWEP:DrawSawPrompt()
+        if self.hgChain then return end
         if not K then return end
         local W, H = ScrW(), ScrH()
         if self:GetNW2Bool("hgSlit", false) then -- done: they hang in it until you let go

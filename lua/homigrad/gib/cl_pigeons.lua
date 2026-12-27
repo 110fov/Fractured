@@ -291,10 +291,9 @@ net.Receive("hg_pigeons", function()
 	elseif what == 2 then
 		s.tug, s.tugAt = n, CurTime()
 	elseif what == 3 and n == HEAD then
-		-- three of them have the head, the others make for what falls
+		-- the head is a thing of its own now (sv_pigeons.lua): they all make for what falls
 		s.gone[n], s.tug, s.fixed = true, nil, true
-		Skull(s, s.body)
-		for i, b in ipairs(s.birds) do b.part, b.lunge = i % 5 == 0 and CARRIED or 5, 0 end
+		for i, b in ipairs(s.birds) do b.part, b.lunge = 5, 0 end
 	elseif what == 5 then
 		local rag = net.ReadEntity()
 		if IsValid(rag) then s.body = rag end

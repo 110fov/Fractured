@@ -99,6 +99,7 @@ K.Fonts("kit", function(mk)
 	mk("FracK_Large", 30, 400)
 	mk("FracK_Text", 23, 400)
 	mk("FracK_Small", 19, 400)
+	mk("FracK_Hint", 15, 400)
 	mk("FracK_Note", 16, 400)
 end)
 
@@ -329,7 +330,7 @@ end
 -- text that stays readable over anything: a soft dark copy underneath
 function K.Text(text, font, x, y, col, ax, ay, shadow)
 	local o = math.max(1, U(2))
-	draw.SimpleText(text, font, x + o, y + o, Color(0, 0, 0, (col.a or 255) * (shadow or 0.7)), ax, ay)
+	draw.SimpleText(text, font, x + o, y + o, Color(0, 0, 0, (col.a or 255) * (isnumber(shadow) and shadow or 0.7)), ax, ay)
 	return draw.SimpleText(text, font, x, y, col, ax, ay)
 end
 

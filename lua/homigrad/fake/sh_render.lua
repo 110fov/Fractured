@@ -248,13 +248,20 @@ end
 		if perf then perf.Store(ent, ply) end
 		end
 
+		-- a dead body that crawls, for one pair of eyes only (cl_frac_mind.lua)
+		if CLIENT and ent.hgCrawl then pcall(ent.hgCrawl, ent) end
+
 		if CLIENT and hg.WriteWorn then hg.WriteWorn(ent) end
+
+		if CLIENT and ply.hgSmoke then hg.Smoke.Draw(ply) end
+		if CLIENT and ply.hgBKst then hg.BackKill.Draw(ply) end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end
 			//if wep.ismelee then hg.RenderMelees(ent, ply, wep) end
 			if shown > 0 then shade.Watch() end
 			if wep.DrawWorldModel2 then wep:DrawWorldModel2() end
+			if CLIENT and hg.Dual and ent == ply then hg.Dual.DrawLeft(ply) end
 			if shown > 0 then shade.Rest() end
 		end
 
@@ -320,6 +327,8 @@ end
 			--mat:SetAngles(ang)
 
 			hg.bone_apply_matrix(ent, lkp, mat)
+			-- the head as it is really drawn, bent over and all (hg.DrawnHead, sh_foam.lua)
+			if CLIENT and mat then ent.hgHeadDrawn, ent.hgHeadDrawnAt = Matrix(mat), FrameNumber() end
 			if CLIENT and hg.WornHead then hg.WornHead(ent, lkp, mat) end
 		--end
 

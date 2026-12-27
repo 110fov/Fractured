@@ -554,10 +554,11 @@ if SERVER then
 	local GHOSTS = { -- name, from what decay on, how common
 		{ "pass", 0, 10 }, { "peek", 0, 9 }, { "follow", 0.1, 7 }, { "circle", 0.25, 7 },
 		{ "crowd", 0.42, 7 }, { "charge", 0.36, 9 }, { "behind", 0.5, 6 }, { "creep", 0.62, 9 },
+		{ "self", 0.05, 7 }, { "watch", 0.12, 6 }, { "blackcharge", 0.5, 5 }, { "blackbehind", 0.45, 4 },
 	}
 	local GHOST_N = {}
 	for i, k in ipairs(GHOSTS) do GHOST_N[k[1]] = i end
-	local MEAN = { charge = true, creep = true, behind = true, circle = true }
+	local MEAN = { charge = true, creep = true, behind = true, circle = true, blackcharge = true, blackbehind = true }
 
 	local function Decay() return hg.FracDecay and hg.FracDecay() or 0 end
 

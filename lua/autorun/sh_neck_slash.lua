@@ -41,8 +41,8 @@ end
 
 -- ===== tuning =====
 local CFG = {
-    ARTERY_CHANCE_CHARGED = 2,  -- the same for a charged slash: 1-in-2
-    ARTERY_CHANCE     = 8,      -- melee neck slash: 1-in-8 severs the carotid
+    ARTERY_CHANCE_CHARGED = 1,  -- a charged slash across the throat always opens it
+    ARTERY_CHANCE     = 5,      -- melee neck slash: 1-in-5 severs the carotid
     ARTERY_CHANCE_BULLET = 3,   -- shot through the neck: 1-in-3, always for sniper rounds
     NECK_HIT_DIST     = 16,         -- (unused: hits are checked with hg.IsNeckHit)
     CAL_LIGHT_DMG     = 26,         -- bullet damage at/below this = light (.22, 9mm...)
@@ -203,7 +203,7 @@ local CFG = {
 
     -- exact zcity melee classes (category lists win over the stat estimate)
     SMALL_CLASSES = { "weapon_pocketknife", "weapon_hg_scissors", "weapon_hammer", "weapon_hg_bottlebroken",
-        "weapon_hg_bottlebroken2", "weapon_hg_bottlebroken3", "weapon_hg_bottlebroken4", "weapon_hg_boxcutter", "weapon_hg_swissknife" },
+        "weapon_hg_bottlebroken2", "weapon_hg_bottlebroken3", "weapon_hg_bottlebroken4", "weapon_hg_boxcutter", "weapon_hg_swissknife", "weapon_hg_pushdagger" },
     NORMAL_CLASSES = { "weapon_buck200knife", "weapon_sogknife", "weapon_hg_glassshard",
         "weapon_hg_glassshard_taped", "weapon_melee" },
     LARGE_CLASSES = { "weapon_crowbar", "weapon_hg_crowbar", "weapon_hg_crowbar_gordon", "weapon_tomahawk", "weapon_hg_machete",
@@ -3698,6 +3698,7 @@ end
 -- down with an open throat: nothing puts them back on their feet (hg.FakeUp)
 function hg.NeckKeepsDown(ply)
     local st = ply.ZC_Neck
+    if ply.hgNeckDoom and not st and ply:Alive() then return true end
     return st ~= nil and st.fallen == true and ply:Alive() and CFG.LOCK_GET_UP and true or false
 end
 
@@ -3729,6 +3730,30 @@ hook.Add("HomigradDamage", "ZC_NeckSideHit", function(victim, dmgInfo, hitgroup)
     local dmg = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
     local att = dmgInfo:GetAttacker()
     if dmg < SIDE_HIT or not IsValid(att) or att == ply or not att:IsPlayer() then return end
+    -- a kick (or anything that hard) breaks it off: the hands come away, the body goes where it is
+    -- sent, and only when it has come to rest do they find the throat again
+    if CurTime() - (st.brokeAt or 0) > 0.35 and (dmg >= 16 or att:GetNWFloat("InLegKick", 0) > CurTime() or att.hgChargedHit) then
+        st.brokeAt = CurTime()
+        NX.Knock(ply, math.Rand(0.55, 0.9) + math.min(dmg, 45) * 0.02)
+        local push = att:GetAimVector()
+        push.z = 0
+        push:Normalize()
+        timer.Simple(0.05, function()
+            local rag = IsValid(ply) and ply:Alive() and ply.ZC_Neck == st and ply.FakeRagdoll
+            if not IsValid(rag) then return end
+            if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "kicked with an open throat") end
+            local hit, roll = dmgInfo and st.brokePos, math.Rand(-1, 1)
+            for i = 0, rag:GetPhysicsObjectCount() - 1 do
+                local p = rag:GetPhysicsObjectNum(i)
+                local near = hit and math.Clamp(1.4 - p:GetPos():Distance(hit) / 40, 0.45, 1.4) or 1
+                p:Wake()
+                p:SetVelocity(p:GetVelocity() * 0.4 + push * (70 + math.min(dmg, 45) * 3.2) * near + vector_up * 25 * near)
+                p:AddAngleVelocity(VectorRand(-60, 60) + push:Cross(vector_up) * -90 * roll)
+            end
+        end)
+        st.brokePos = dmgInfo:GetDamagePosition()
+        return
+    end
     local anim, rag = hg.NeckAnim, ply.FakeRagdoll
     local lying = st.fallen and st.anim and (st.anim.act or st.anim.lock)
     if lying then
@@ -4275,9 +4300,8 @@ local function ArteryRoll(ply)
         DebugPrint(ply, "[neckslash] dice skipped: " .. tostring(hit and hit.class) .. " is not sharp")
         return
     end
-    -- the throat is cut open whatever the artery dice say: clients paint the
-    -- wound on the neck (and on every body the player becomes until respawn)
-    ply:SetNWFloat("ZC_NeckSlitAt", CurTime())
+    -- (the open throat is painted when the artery really goes, ZC_NeckSlash: with it painted
+    -- for every scratch people got up and walked on with their throat cut)
     local has = ArteryCut(org)
 
     -- suicide: small weapons may miss the vital point (25% hit chance)
@@ -4288,7 +4312,7 @@ local function ArteryRoll(ply)
         return
     end
 
-    -- a charged slash opens the throat every other time
+    -- a charged slash opens the throat
     local suc = math.random(hit and hit.charged and CFG.ARTERY_CHANCE_CHARGED or CFG.ARTERY_CHANCE) == 1
     DebugPrint(ply, string.format("[neckslash] dice: %s (ZCity wound: %s)",
         suc and "SEVERED" or "missed", has and "yes" or "no"))
@@ -4543,6 +4567,8 @@ function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
         tostring(weaponClass or "unknown"), profile.name, st.sev,
         (st.stumbleWanted or 0) > 0 and string.format("stands %.1fs, then falls", st.stumbleWanted) or "falls instantly",
         tostring(bullet == true), tostring(suicide), tostring(st.dropDelay == nil)))
+    -- (bots never bandage it and nobody carries them to a doctor: it is the end of them)
+    if ply:IsBot() and not ply.hgNeckDoom and ply.organism and not ply.organism.godmode then ply.hgNeckDoom = CurTime() + math.Rand(35, 70) end
     return true
 end
 
@@ -4642,15 +4668,19 @@ local function RecordHit(victim, dmg, headGroup)
     elseif pos then
         local body = Ent(victim)
         local slash = melee and snap.slash
-        neck = hg.IsNeckHit(body, pos, slash and 3 or 0)
+        neck = hg.IsNeckHit(body, pos, slash and 0.8 or 0)
+        -- a cut across the chest or the shoulders is not one across the throat, however close
+        local throat0 = NeckPos(body)
+        local low = throat0 and pos.z < throat0.z - 2 and not IsValid(victim.FakeRagdoll)
+        if low then neck = false end
         -- a slash is drawn across: aimed at the throat it counts, even when the
         -- blade met the jaw or the collar first
-        if not neck and slash and IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim then
-            local throat = NeckPos(body)
-            if throat and pos:DistToSqr(throat) < 13 * 13 then
+        if not neck and not low and slash and IsValid(attacker) and attacker:IsPlayer() and attacker ~= victim then
+            local throat = throat0
+            if throat and pos:DistToSqr(throat) < 9 * 9 then
                 local eye, aim = attacker:EyePos(), attacker:GetAimVector()
                 local near = eye + aim * math.max((throat - eye):Dot(aim), 0)
-                neck = near:DistToSqr(throat) < 7 * 7
+                neck = near:DistToSqr(throat) < 5 * 5
             end
         end
         -- the bullet went through the artery itself (sv_organs.lua)
@@ -4914,6 +4944,10 @@ hook.Add("Player_Death", "ZC_NeckMusicStop", StopNeckMusic)
 timer.Create("ZC_NeckDeadWatch", 0.5, 0, function()
     for _, ply in ipairs(player.GetAll()) do
         local st = ply.ZC_Neck
+        if ply.hgNeckDoom then
+            if not ply:Alive() then ply.hgNeckDoom = nil
+            elseif CurTime() > ply.hgNeckDoom then ply.hgNeckDoom = nil ply:Kill() end
+        end
         if st then
             if not ply:Alive() then
                 Clear(ply)

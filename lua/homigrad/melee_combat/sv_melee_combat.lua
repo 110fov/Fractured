@@ -308,7 +308,15 @@ end)
 	in which case the kick does nothing else. ]]
 function MC.TryCatchKick(kicker, ent, trace)
 	if not (IsValid(ent) and ent:IsPlayer() and ent ~= kicker) then return false end
-	if (ent.hg_catchUntil or 0) < CurTime() then return false end
+	-- with the fists up in time the leg is caught as well, no button needed for it
+	local fists = false
+	if (ent.hg_catchUntil or 0) < CurTime() then
+		local wep = ent:GetActiveWeapon()
+		if not (IsValid(wep) and MC.IsFists(wep) and wep.GetBlocking and wep:GetBlocking() and wep.GetStartedBlocking) then return false end
+		local up = CurTime() - wep:GetStartedBlocking()
+		if up > MC.FistCatch and math.random() > MC.FistCatchLate then return false end
+		fists = true
+	end
 	if not canAct(ent) or not canAct(kicker) then return false end
 	if MC.Holds[ent] or MC.GetCaughtBy(kicker) then return false end
 
@@ -319,18 +327,18 @@ function MC.TryCatchKick(kicker, ent, trace)
 	local aim = ent:GetAimVector()
 	aim.z = 0
 	aim:Normalize()
-	if aim:Dot(toKicker) < 0.35 then return false end
+	if aim:Dot(toKicker) < 0.2 then return false end
 
-	MC.BeginLegHold(ent, kicker)
+	MC.BeginLegHold(ent, kicker, fists)
 	return true
 end
 
-function MC.BeginLegHold(catcher, kicker)
+function MC.BeginLegHold(catcher, kicker, pull)
 	local now = CurTime()
-	local holdEnd = now + MC.HoldTime
+	local holdEnd = now + (pull and MC.FistHold or MC.HoldTime)
 
 	catcher.hg_catchUntil = 0
-	MC.Holds[catcher] = {kicker = kicker, ends = holdEnd}
+	MC.Holds[catcher] = {kicker = kicker, ends = holdEnd, pull = pull}
 
 	catcher:SetNW2Entity("hg_catchLeg", kicker)
 	catcher:SetNW2Float("hg_catchEnd", holdEnd)
@@ -376,6 +384,7 @@ end
 
 -- throw the kicker down by the held leg
 function MC.ThrowKicker(catcher)
+	local pull = MC.Holds[catcher] and MC.Holds[catcher].pull
 	local kicker = MC.ReleaseLeg(catcher)
 	if not (canAct(catcher) and canAct(kicker)) then return end
 
@@ -392,12 +401,29 @@ function MC.ThrowKicker(catcher)
 	dir:Normalize()
 	dir = (dir + catcher:GetRight() * 0.6 + Vector(0, 0, 0.25)):GetNormalized()
 
-	hg.Fake(kicker)
+	if pull then kicker.hgNoStumble = CurTime() + 1.5 end
+	hg.Fake(kicker, nil, nil, pull)
 
 	timer.Simple(0, function()
 		if not IsValid(kicker) then return end
 		local rag = kicker.FakeRagdoll
-		if IsValid(rag) then
+		if IsValid(rag) and pull and IsValid(catcher) then
+			-- drawn in by the foot: the legs come up and towards them, the seat drops
+			local to = catcher:GetPos() - kicker:GetPos()
+			to.z = 0
+			to:Normalize()
+			for i = 0, rag:GetPhysicsObjectCount() - 1 do
+				local phys = rag:GetPhysicsObjectNum(i)
+				local bone = rag:GetBoneName(rag:TranslatePhysBoneToBone(i)) or ""
+				local v
+				if bone:find("R_Calf") or bone:find("R_Foot") then v = to * 330 + vector_up * 170
+				elseif bone:find("Thigh") or bone:find("Calf") or bone:find("Foot") then v = to * 190 + vector_up * 40
+				elseif bone:find("Pelvis") then v = to * 130 - vector_up * 60
+				else v = to * 10 - vector_up * 50 end
+				phys:Wake()
+				phys:SetVelocity(v)
+			end
+		elseif IsValid(rag) then
 			local phys = rag:GetPhysicsObject()
 			if IsValid(phys) then
 				phys:ApplyForceCenter(dir * phys:GetMass() * 300)

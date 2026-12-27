@@ -4,7 +4,7 @@ local MODE = MODE
 -- let go. And what each of them looks like from outside: the ball and the bubble, the
 -- earthshaker's ring, iron, the war cry, the rush. (The body: cl_beatdown_cam.lua)
 --
--- hg_beatdown_key <key>     which key it is (g)
+-- hg_beatdown_power_key <key>     which key it is (mouse3: the middle mouse button)
 
 local K = hg and hg.Kit
 if not K then return end
@@ -14,7 +14,7 @@ local U = K.U
 local clamp, sin, cos, pi, max, min, exp, rand = math.Clamp, math.sin, math.cos, math.pi, math.max, math.min, math.exp, math.Rand
 local UP = Vector(0, 0, 1)
 local DIR = "vgui/fractured/beatdown/"
-local cvKey = CreateClientConVar("hg_beatdown_key", "g", true, false, "Beatdown: hold it to pick a power")
+local cvKey = CreateClientConVar("hg_beatdown_power_key", "mouse3", true, false, "Beatdown: hold it to pick a power")
 local function T(s) return hg.LangTranslate and hg.LangTranslate(s) or s end
 local function Ease(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
@@ -28,7 +28,12 @@ S.PowerIcon = function(id, x, y, s, r, g, b, a, rot)
 	surface.SetDrawColor(r, g, b, a)
 	surface.DrawTexturedRectRotated(x, y, s, s, rot or 0)
 end
-S.PowerKey = function() return string.upper(cvKey:GetString()) end
+S.PowerKey = function()
+	local key = string.upper(cvKey:GetString())
+	return key == "MOUSE3" and T("MIDDLE MOUSE") or key
+end
+-- the same in a sentence
+S.PowerKeyName = function() return string.lower(cvKey:GetString()) == "mouse3" and T("Middle mouse button") or string.upper(cvKey:GetString()) end
 
 ---------------------------------------------------------------------------
 -- the wheel
@@ -180,6 +185,68 @@ function S.DrawWheel(w, h)
 		draw.SimpleText(T(P.name), "BD_Big", x, y, ink, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		local say = no and (P.cost - have == 1 and T("One more kill for this") or P.cost - have .. " " .. T("more kills for this")) or T(P.say)
 		K.Text(say, "BD_Small", cx, y + U(76), Color(246, 240, 226, 255 * k), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+end
+
+-- a kill has bought something: it comes down over the picture, then sinks to the bottom of it and
+-- says how it is used
+local GAIN, SINK = 3.4, 0.85
+local had
+hook.Add("Think", "Beatdown_Gain", function()
+	local lp = LocalPlayer()
+	if not IsValid(lp) then return end
+	local n = MODE.BDActive() and zb.ROUND_STATE == 1 and lp:Alive() and lp:GetNWInt("bd_streak", 0) or 0
+	if had and n > had then
+		local new = {}
+		for _, P in ipairs(MODE.BD_POWERS) do if P.cost <= n and P.cost > had then new[#new + 1] = P end end
+		local fresh = #new > 0
+		if not fresh then for _, P in ipairs(MODE.BD_POWERS) do if P.cost <= n then new[#new + 1] = P end end end
+		S.gain = { at = RealTime() + 0.5, list = new, fresh = fresh, n = n, seed = math.random(99) }
+	elseif n < (had or 0) then S.gain = nil end
+	had = n
+end)
+
+function S.DrawGain(w, h)
+	local g = S.gain
+	if not g then return end
+	local t = RealTime() - g.at
+	if t < 0 then return end
+	if t > GAIN or W.open then S.gain = nil return end
+	if not g.heard then g.heard = true MODE.BeatSound("fury", 150, 0.35) MODE.BeatSound("title", 118, 0.8) end
+	local lp = LocalPlayer()
+	local team = hg.BeatdownTeam(lp)
+	local c, ink = S.Paint(team), S.InkOn(team, 255)
+	local come, sink, go = K.Out(t / 0.16), K.InOut((t - SINK) / 0.28), K.InOut((t - GAIN + 0.3) / 0.3)
+	-- all of the screen for a moment, then a band of it
+	local tall = Lerp(K.InOut((t - 0.3) / 0.2), h * 1.4, h * 0.46)
+	tall = Lerp(sink, tall, U(212)) * (1 - go * 0.4)
+	local cy = Lerp(sink, h * 0.5, h - U(150)) + go * U(330)
+	local frame = math.floor(RealTime() * 12)
+	K.Tilt(nil, w / 2, cy, Lerp(sink, -4, -1), 1)
+	local x = -w * 0.15 - (1 - come) * w * 1.3
+	K.Sheet(x, cy - tall / 2 - U(16), w * 1.3, tall / 2 + U(17), 10, 9, 9, 255, g.seed, false, U(34))
+	K.Sheet(x, cy, w * 1.3, tall / 2 + U(16), 10, 9, 9, 255, g.seed + 3, true, U(34))
+	K.Sheet(x, cy - tall / 2, w * 1.3, tall / 2 + 1, c.r, c.g, c.b, 255, g.seed + 5, false, U(34))
+	K.Sheet(x, cy, w * 1.3, tall / 2, c.r, c.g, c.b, 255, g.seed + 8, true, U(34))
+	K.TiltEnd()
+	if t < 0.42 and come >= 1 then S.Rays(w / 2, cy, h * 0.2, w, 34, frame, 0.03, c.r * 0.55, c.g * 0.55, c.b * 0.55, 120 * (1 - sink)) end
+	local n = #g.list
+	local size = Lerp(sink, U(170), U(82))
+	local gap = Lerp(sink, U(230), U(196))
+	if sink < 0.5 then S.Slam(T("POWER UP"), "BD_Title", w / 2, cy - h * 0.12, t - 0.12, Color(250, 245, 232, 255 * (1 - sink * 2)), { deep = U(13), shake = 24, tilt = -4 }) end
+	local iy = cy + Lerp(sink, h * 0.1, -U(40))
+	for i, P in ipairs(g.list) do
+		local k = K.Back((t - 0.24 - i * 0.05) / 0.22)
+		if t > 0.24 + i * 0.05 then
+			local ix = w / 2 + (i - (n + 1) / 2) * gap
+			S.PowerIcon(P.id, ix, iy, size * k, ink.r, ink.g, ink.b, 255, sin(RealTime() * 7 + i) * 3)
+			if sink > 0.3 then draw.SimpleText(T(P.name), "BD_Tiny", ix, iy + size * 0.62, Color(ink.r, ink.g, ink.b, 255 * sink), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
+		end
+	end
+	if sink > 0.3 then
+		local say = S.PowerKeyName() .. " " .. T("to use power")
+		K.Stroke(w / 2 - K.TextW(say, "BD_Mid") / 2 - U(40), cy + U(32), K.TextW(say, "BD_Mid") + U(100), U(68), sink, 12, 10, 9, 245)
+		draw.SimpleText(say, "BD_Mid", w / 2, cy + U(65), Color(250, 245, 232, 255 * sink), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end
 

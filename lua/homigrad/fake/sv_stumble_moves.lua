@@ -65,14 +65,26 @@ SM.Moves = {
 	stagger = { secs = {0.4, 0.8}, speed = {110, 165}, way = {0, 26}, both = true, along = true, wander = 60, lean = 0.2, sag = {6, 11}, bend = 0.18, sway = 0.24, wild = 1, high = 1, wide = 4 },
 	-- the blow itself carries them, they only try to get their feet under it
 	reel   = { secs = {0.25, 0.55}, carried = true, wild = 0.9, high = 1.5 },
+	-- struck on the back of the head: head and shoulders first, the feet run after them
+	pitch  = { secs = {0.5, 0.95}, speed = {115, 165}, way = {0, 12}, both = true, along = true, wander = 25, lean = 0.3, bend = 0.26, sag = {3, 7}, sway = 0.08, wild = 0.9, high = 1.5 },
+	-- struck in the back: the chest is pushed out, the arms go behind it, short steps on
+	arch   = { secs = {0.45, 0.85}, speed = {80, 125}, way = {0, 14}, both = true, along = true, wander = 25, lean = 0.1, bend = -0.24, sway = 0.08, wild = 1, high = 1 },
+	-- a hook: round on the spot with the head, one foot crossing over the other
+	spinout = { secs = {0.45, 0.85}, speed = {35, 70}, way = {0, 50}, both = true, spin = {190, 290}, lean = 0.12, sag = {2, 6}, sway = 0.2, wild = 0.8, high = 0.5, wide = 1 },
+	-- from below: up on the toes, back on stiff legs
+	heels  = { secs = {0.4, 0.75}, speed = {65, 105}, way = {165, 180}, both = true, along = false, lean = 0.2, bend = -0.2, sway = 0.12, wild = 0.9, high = 0.5 },
+	-- all but down on one knee, and up again
+	kneedip = { secs = {0.55, 0.95}, speed = {10, 32}, way = {0, 40}, both = true, sag = {13, 18}, bend = 0.3, sway = 0.1, wild = 0.45, wide = 5 },
+	-- rubber legs: every step comes down somewhere else
+	noodle = { secs = {0.7, 1.4}, speed = {38, 70}, way = {0, 60}, both = true, wander = 110, weave = {35, 70}, freq = {4, 6.5}, sag = {5, 9}, sway = 0.24, wild = 0.6, wide = 4 },
 	-- got it: feet together, up straight
 	settle = { secs = {5, 5}, speed = {0, 0}, way = {0, 0}, wild = 0.15 },
 }
 
 SM.Decks = {
-	blunt    = { drift = 3, circle = 3, dip = 3, hold = 2, veer = 2, weave = 2, back = 1 },
+	blunt    = { drift = 3, circle = 2, dip = 3, hold = 2, veer = 2, weave = 2, back = 1, kneedip = 1.5, noodle = 1.5 },
 	sharp    = { back = 3, veer = 3, hold = 2, drift = 2, lurch = 1, dip = 1 },
-	punch    = { hold = 3, dip = 3, drift = 3, circle = 2, veer = 2, back = 1 },
+	punch    = { hold = 2, dip = 2, drift = 3, circle = 2, veer = 2, back = 1, kneedip = 2, noodle = 2.5, spinout = 1 },
 	kick     = { catch = 4, hunch = 3, totter = 3 },
 	side     = { crossing = 4, sidecatch = 3 },
 	slope    = { downhill = 4, stagger = 3 },
@@ -320,6 +332,11 @@ end
 -- hips travelled. z0 = how high the hips were. All of them start slowly, like
 -- anything that tips over, and get faster.
 SM.Falls = {
+	-- down a wall with the shoulders on it: the knees give, and at the bottom they go over along it
+	wall = { secs = {1.3, 1.9}, f = function(u, z0)
+		local down = Smooth(u / 0.78)
+		return max(z0 + (9 - z0) * down, 8), 9 * Smooth(u / 0.4) + 58 * Smooth((u - 0.68) / 0.32), 11 * Smooth((u - 0.68) / 0.32)
+	end },
 	-- the knees go first, a moment on them, then forward onto the hands
 	knees = { secs = {1.05, 1.55}, f = function(u, z0)
 		local a, b = Smooth(u / 0.5), Smooth((u - 0.48) / 0.52)

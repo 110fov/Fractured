@@ -6,6 +6,19 @@ if SERVER then AddCSLuaFile() return end
 
 hg = hg or {}
 
+-- What is being played. The modes that are a secret say what the ordinary one says.
+local SECRET = { standard = true, soe = true, strange = true, deception = true, disguised = true }
+local function SBModeName(round)
+	if not round then return "" end
+	local kind, plain = round.name or "", round.PrintName or round.name or ""
+	if SECRET[kind] or kind == "slasher" and hg.SlasherSecret and hg.SlasherSecret() then return "Homicide Regular" end
+	if kind == "fear" then return "Homicide Fear" end
+	if kind ~= "hmcd" then return plain end
+	kind = round.Type or "standard"
+	if SECRET[kind] or kind == "hmcd" then return "Homicide Regular" end
+	return "Homicide " .. (round.TypeNames and round.TypeNames[kind] or string.NiceName(kind))
+end
+
 local function SBIsZCity() return engine.ActiveGamemode() == "zcity" end
 
 -- frame-rate independent lerp (homigrad's LerpFT, if it isn't loaded here)
@@ -271,7 +284,7 @@ local function SBToggle(parent, label, get, click)
 	b:SetText("")
 	surface.SetFont("FracSB_Btn")
 	local tw = surface.GetTextSize(label)
-	b:SetSize(tw + SBU(60), SBU(38))
+	b:SetSize(tw + #label * 2 + SBU(60), SBU(38))
 	b.hov = 0
 	b.Paint = function(self, w, h)
 		self.hov = LerpFT(0.2, self.hov, self:IsHovered() and 1 or 0)
@@ -435,7 +448,7 @@ local function FracScoreboardShow()
 
 		-- facts under the title
 		local round = SBIsZCity() and CurrentRound and CurrentRound()
-		local modeName = round and (round.PrintName or round.name) or ""
+		local modeName = SBModeName(round)
 		local facts = {}
 		if modeName ~= "" then facts[#facts + 1] = string.upper(modeName)
 		elseif not SBIsZCity() then facts[#facts + 1] = string.upper((GAMEMODE and GAMEMODE.Name) or engine.ActiveGamemode()) end

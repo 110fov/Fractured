@@ -351,6 +351,10 @@ local TARGET = {
 	amputate = function(ply, t, arg)
 		local org = OrgOf(t)
 		if not org or not hg.organism.AmputateLimb then return end
+		if arg == "torso" then
+			if not hg.RipBody or not hg.RipBody(t) then return end
+			return "split " .. t:Nick() .. " in half"
+		end
 		local list = arg == "all" and {"larm", "rarm", "lleg", "rleg"} or {arg}
 		local done = {}
 		for _, limb in ipairs(list) do
@@ -628,10 +632,18 @@ local TARGET = {
 		org.blood = math.max(org.blood - 1500, 1500)
 		return "drained " .. t:Nick() .. "'s blood (" .. math.Round(org.blood) .. ")"
 	end,
+	-- (homigrad/sh_frac_drugs.lua) dose: what, how much
+	dose = function(ply, t, arg)
+		local DOSES = { blackout = { "alcohol", 5, "blackout drunk" }, heroin = { "heroin", 4, "overdose on heroin" }, fentanyl = { "fentanyl", 4, "overdose on fentanyl" },
+			oxymorphone = { "oxymorphone", 3, "overdose on oxymorphone" }, thebaine = { "thebaine", 2.5, "overdose on thebaine" }, ketamine = { "ketamine", 0.6, "high on ketamine" }, khole = { "ketamine", 1.4, "fall into a k-hole" }, sober = { "sober", 1, "sober" } }
+		local d = DOSES[arg]
+		if not d or not t:Alive() or not hg.Drugs or not hg.Drugs.Force(t, d[1], d[2]) then return end
+		return "made " .. t:Nick() .. " " .. d[3]
+	end,
 	drunk = function(ply, t)
 		local org = OrgOf(t)
 		if not org then return end
-		org.disorientation = math.max(tonumber(org.disorientation) or 0, 15)
+		if hg.Drugs then hg.Drugs.Force(t, "alcohol", 2) else org.disorientation = math.max(tonumber(org.disorientation) or 0, 15) end
 		return "made " .. t:Nick() .. " drunk"
 	end,
 	shock = function(ply, t)

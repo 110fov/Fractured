@@ -469,7 +469,7 @@ function PANEL:AddLine(elements)
 	if IsValid(CHAT_SPEAKER) then
 		for i, v in ipairs(elements) do
 			if isstring(v) then
-				if hg.Emoji then v = hg.Emoji.In(v) end
+				if hg.Emoji then v = hg.Emoji.In(v, true) end
 				if hg.ChatGifs and !gif then v, gif = hg.ChatGifs.Take(v) end
 				elements[i] = v
 			end

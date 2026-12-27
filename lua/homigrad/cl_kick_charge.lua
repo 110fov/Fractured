@@ -1006,35 +1006,83 @@ local function Sweep(ent, ply, wep, style, t)
 end
 ST[9] = { pose = Sweep, cam = SweepCam, last = 2.2 }
 
+hg.KickKit = { Read = Read, FootAngle = FootAngle, HoldNeck = HoldNeck, Fist = Fist, Guard = Guard, FreeHands = FreeHands, Keys = Keys, Leg = Leg, Dir = Dir, Own = Own }
+
 ---------------------------------------------------------------------------
 -- how far it is, under the crosshair
 ---------------------------------------------------------------------------
-local shown, word, kind = 0, nil, nil
+local shown, word, kind, pick = 0, nil, nil, {}
+local NAMES = { kick = "KICK", side = "SIDE KICK", round = "ROUNDHOUSE", hook = "SPINNING HOOK KICK", axe = "AXE KICK", stomp = "STOMP", slam = "TWO-FOOT STOMP",
+	fly = "FLYING TWO-FOOT KICK", flyround = "FLYING ROUNDHOUSE", flyhook = "FLYING HOOK KICK" }
+local KEYS = { { "W", "side", 0 }, { "A / D", "hook", 1 }, { "S", "axe", 2 }, { "SPACE", "in the air" } }
+
+-- a bar with slanted ends
+local function Slab(x, y, w, h, cut)
+	surface.DrawPoly({ { x = x + cut, y = y }, { x = x + w, y = y }, { x = x + w - cut, y = y + h }, { x = x, y = y + h } })
+end
+
 hook.Add("HUDPaint", "hg_kick_charge", function()
 	local K, KC = hg.Kit, hg.KickCharge
 	local ply = LocalPlayer()
 	local c = K and KC and IsValid(ply) and ply:Alive() and KC.Of(ply)
 	shown = math.Approach(shown, c and 1 or 0, FrameTime() * (c and 5 or 7))
 	if shown <= 0 then kind = nil return end
+	local on = c and true or false
 	if not c then c = ply.hgKickWind and ply.hgKickWind.c or 0 end
-	local a = shown * 255
+	local T = hg.PoseTools
+	local ease = T and T.Smooth(shown) or shown
+	local a = ease * 255
 	local U = K.U
-	local x, y, w = ScrW() / 2, ScrH() / 2 + U(96), U(190)
-	local spin = (ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT)) and KC.CanSpin(ply)
-	local now = c < KC.LEAST and "KICK" or KC.Stomping(ply) and "TWO-FOOT STOMP" or spin and "SPINNING HOOK KICK" or c >= KC.FULL and "ROUNDHOUSE" or "SIDE KICK"
-	if now ~= kind then kind = now word = K.Dec(now, 0, 0.28) end
+	local x, y, w, h = ScrW() / 2, ScrH() / 2 + U(100) + U(8) * (1 - ease), U(214) * (0.9 + 0.1 * ease), U(7)
+	if on then
+		local now = c < KC.LEAST and ply:IsOnGround() and "kick" or KC.Kind(ply, c)
+		if now ~= kind then kind = now word = K.Dec(NAMES[now] or now, 0, 0.28) end
+	end
 	local full = c >= 1
 	local jx = full and math.sin(CurTime() * 60) * U(1) or 0
-	draw.SimpleText(K.DecText(word), "FracK_Small", x + jx + 1, y + 1, Color(0, 0, 0, a * 0.8), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-	draw.SimpleText(K.DecText(word), "FracK_Small", x + jx, y, Color(230, 222, 208, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
-	-- a worn strip that fills from the middle
-	surface.SetDrawColor(0, 0, 0, a * 0.55)
-	surface.DrawRect(x - w / 2 - 1, y + U(5) - 1, w + 2, U(4) + 2)
-	local red = Lerp(c, 0, 1)
-	surface.SetDrawColor(Lerp(red, 205, 190), Lerp(red, 196, 34), Lerp(red, 180, 28), a)
-	surface.DrawRect(x - w / 2 * c + jx, y + U(5), w * c, U(4))
-	surface.SetDrawColor(230, 222, 208, a * 0.5)
-	local least = w / 2 * KC.LEAST
-	surface.DrawRect(x - least, y + U(3), 1, U(8))
-	surface.DrawRect(x + least, y + U(3), 1, U(8))
+	draw.SimpleText(K.DecText(word), "FracK_Small", x + jx + 1, y - U(1), Color(0, 0, 0, a * 0.8), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+	draw.SimpleText(K.DecText(word), "FracK_Small", x + jx, y - U(2), full and Color(236, 92, 74, a) or Color(230, 222, 208, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+
+	-- the bar: filled from the left, dark red to bright, a hair of light on its front edge
+	draw.NoTexture()
+	local by = y + U(4)
+	surface.SetDrawColor(0, 0, 0, a * 0.62)
+	Slab(x - w / 2 - 2, by - 2, w + 4, h + 4, U(5) + 1)
+	surface.SetDrawColor(52, 46, 42, a * 0.7)
+	Slab(x - w / 2, by, w, h, U(5))
+	local fill = max(w * c, U(6))
+	surface.SetDrawColor(Lerp(c, 150, 206), Lerp(c, 138, 40), Lerp(c, 122, 32), a)
+	Slab(x - w / 2 + jx, by, fill, h, U(5))
+	surface.SetDrawColor(255, 236, 214, a * (0.55 + 0.45 * (full and abs(sin(CurTime() * 9)) or 0)))
+	Slab(x - w / 2 + jx + fill - U(6), by, U(6), h, U(5))
+	-- where it becomes something else
+	for _, at in ipairs({ KC.LEAST, 0.6 }) do
+		surface.SetDrawColor(12, 10, 9, a * 0.75)
+		surface.DrawRect(x - w / 2 + w * at, by, 1, h)
+	end
+
+	-- what the keys make of it, the chosen one lit
+	if KC.Stomping(ply) and ply:IsOnGround() then return end
+	surface.SetFont("FracK_Hint")
+	local total, parts = 0, {}
+	for i, key in ipairs(KEYS) do
+		if (key[3] ~= 1 or KC.CanSpin(ply)) and (key[3] or KC.Brawler(ply)) then
+			local kw, tw = surface.GetTextSize(key[1]), surface.GetTextSize(key[2])
+			parts[#parts + 1] = { key, kw, tw, i }
+			total = total + kw + tw + U(18)
+		end
+	end
+	local px, py = x - (total - U(12)) / 2, by + h + U(7)
+	local sel = ply:GetNWInt("hg_KickSel", 0)
+	for _, p in ipairs(parts) do
+		local key, kw, tw, i = p[1], p[2], p[3], p[4]
+		local lit = key[3] == sel or not key[3] and not ply:IsOnGround()
+		pick[i] = Lerp(min(FrameTime() * 14, 1), pick[i] or 0, lit and 1 or 0)
+		local v = pick[i]
+		local alpha = a * (0.42 + 0.58 * v)
+		draw.SimpleText(key[1], "FracK_Hint", px + 1, py + 1, Color(0, 0, 0, alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(key[1], "FracK_Hint", px, py, Color(236, Lerp(v, 220, 110), Lerp(v, 204, 88), alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(key[2], "FracK_Hint", px + kw + U(5), py, Color(196, 188, 176, alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		px = px + kw + tw + U(18)
+	end
 end)

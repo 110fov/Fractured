@@ -129,6 +129,8 @@ local poisonable_entities = {
 	["weapon_bandage_sh"] = true,
 	["weapon_painkillers"] = true,
 	["weapon_betablock"] = true,
+	["weapon_hg_beer"] = true,
+	["weapon_hg_cigs"] = true,
 }
 
 if CLIENT then
@@ -246,7 +248,9 @@ function SWEP:PrimaryAttack()
 		local tr = self:GetEyeTrace()
 
 		if(IsValid(tr.Entity) and self:CanPoison(tr.Entity))then
-			self:DoPoison(tr.Entity)
+			-- (the hand goes over it first, homigrad/sh_frac_drugs.lua)
+			local ent = tr.Entity
+			hg.Drugs.PourStart(self, ent, function() self:DoPoison(ent) end)
 			self:SetNextPrimaryFire(CurTime() + 0.2)
 		end
 	end

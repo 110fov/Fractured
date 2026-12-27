@@ -14,19 +14,21 @@ local clamp, floor, max, min, sin = math.Clamp, math.floor, math.max, math.min, 
 S.END = 13 -- seconds
 local SONG = "fractured/music/beatdown_end.mp3"
 local function Over() return MODE.BDActive() and zb.ROUND_STATE == 3 end
--- the cards that follow leave it playing (roundend/cl_roundend.lua)
 hg.RoundEndSongs = hg.RoundEndSongs or {}
 hg.RoundEndSongs.beatdown = function() return Over() and hg.RoundMusic ~= nil and hg.RoundMusic.Playing(SONG) end
 net.Receive("bd_end", function()
 	if hg.RoundMusic then hg.RoundMusic.Play(SONG, { vol = 0.5, fade = 0.4, on = Over }) end
-	timer.Create("Beatdown_EndScreen", S.END + 0.05, 1, function() if MODE.BDActive() and hg.OpenRoundEndScreen then hg.OpenRoundEndScreen({}, {}) end end)
 	local f = { at = RealTime(), order = {}, hits = {} }
 	for i = 1, net.ReadUInt(3) do
-		local t = { team = net.ReadUInt(3), people = {}, kills = 0 }
+		local t = { team = net.ReadUInt(3), lasted = net.ReadUInt(12), people = {}, kills = 0, deaths = 0, sum = {} }
 		for j = 1, net.ReadUInt(6) do
 			local p = { ent = net.ReadEntity(), name = net.ReadString(), kills = net.ReadUInt(8), deaths = net.ReadUInt(4) }
 			t.people[j] = p
-			t.kills = t.kills + p.kills
+			for _, key in ipairs(MODE.BD_SUMS) do
+				p[key] = net.ReadUInt(16)
+				t.sum[key] = key == "best" and max(t.sum[key] or 0, p[key]) or (t.sum[key] or 0) + p[key]
+			end
+			t.kills, t.deaths = t.kills + p.kills, t.deaths + p.deaths
 		end
 		f.order[i] = t
 	end
@@ -103,6 +105,9 @@ function S.DrawEnd(f, w, h)
 	local t = RealTime() - f.at
 	local win = f.order[1]
 	if not win then return end
+	-- then what everybody did (cl_beatdown_stats.lua)
+	local over = t - S.END
+	if over > 0.32 and S.DrawStats then S.DrawStats(f, over - 0.32, w, h) return end
 	local c = S.Paint(win.team)
 	local frame = floor(t * 8)
 	-- thrown over the picture from below left
@@ -149,4 +154,5 @@ function S.DrawEnd(f, w, h)
 		K.Text(T(mine == win.team and "Your team is the last one standing" or "Your team did not make it"), "BD_Small", w * 0.655 + w * 0.315 / 2, h * 0.955, Color(250, 245, 232, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 	K.Grain(0, 0, w, h, 14)
+	if over > 0 and S.StatsWipe then S.StatsWipe(over / 0.32, w, h, true) end
 end

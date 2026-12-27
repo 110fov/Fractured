@@ -21,8 +21,9 @@ local KIND = {
 	wipe = { "weapon_buck200knife", "weapon_kitchenknife" },
 	point = { "weapon_kabar", "weapon_bayonet", "weapon_tridagger", "weapon_melee" },
 	sog = { "weapon_sogknife", "weapon_hg_kukri" },
-	flip = { "weapon_pocketknife", "weapon_hg_throwingknife", "weapon_hg_scissors" },
-	fine = { "weapon_scalpel", "weapon_hg_razor", "weapon_hg_shuriken" },
+	flip = { "weapon_pocketknife", "weapon_hg_throwingknife" },
+	snip = { "weapon_hg_scissors" },
+	fine = { "weapon_scalpel", "weapon_hg_razor", "weapon_hg_shuriken", "weapon_hg_pushdagger" },
 	driver = { "weapon_screwdriver" },
 	glass = { "weapon_hg_glassshard", "weapon_hg_glassshard_taped", "weapon_hg_bottlebroken" },
 	blade = { "weapon_hg_machete" },
@@ -51,7 +52,7 @@ local KIND = {
 	bulk = { "weapon_hg_cinderblock", "weapon_ballistic_shield", "weapon_ram", "weapon_hg_skateboard" },
 	pot = { "weapon_hg_metalpot" },
 	shake = { "weapon_hg_extinguisher" },
-	wire = { "weapon_fiberwire", "weapon_hg_faultywiring" },
+	wire = { "weapon_fiberwire", "weapon_hg_chain", "weapon_hg_faultywiring" },
 }
 local kindOf = {}
 for kind, list in pairs(KIND) do for _, class in ipairs(list) do kindOf[class] = kind end end
@@ -142,6 +143,14 @@ local ONE = {
 		{ 3.5, p = { 12.5, 3.8, -5.2 }, a = { 0.33, -0.88, 0.3 }, n = { 0.88, 0.35, -0.3 } },
 		{ 4.3, p = { 12.8, 3.5, -5.3 }, a = { 0.72, -0.25, 0.65 } },
 		fly = { 2.15, 2.68, 1, 9 }, sounds = { { 0.12, "cloth" }, { 2.12, "swish" }, { 2.67, "grip" }, { 4.4, "cloth" } } },
+	-- held up in front of them, snipped twice, looked at along the blades, and once more (weapon_hg_scissors.lua: SNIPS)
+	snip = { len = 5,
+		{ 0.6, p = { 13, 3.2, -4.8 }, a = { 0.25, -0.25, 0.94 }, n = { -0.95, 0.1, 0.2 } },
+		{ 1.75, p = { 13.2, 3, -4.7 }, a = { 0.3, -0.32, 0.9 }, n = { -0.94, 0.05, 0.2 } },
+		{ 2.5, p = { 12.2, 3, -4.6 }, a = { 0.2, -0.75, 0.62 }, n = { 0.6, 0.6, 0.5 } },
+		{ 3.2, p = { 13.4, 3.4, -5.4 }, a = { 0.72, -0.35, 0.6 }, n = { -0.5, 0.25, 0.82 } },
+		{ 4.1, p = { 14, 3.4, -5.4 }, a = { 0.78, -0.3, 0.55 }, n = { -0.5, 0.25, 0.82 } },
+		sounds = { { 0.12, "cloth" }, { 1.02, "snip" }, { 1.46, "snip" }, { 2.3, "cloth" }, { 3.62, "snip" }, { 4.5, "cloth" } } },
 	-- close to the eye, turned very slowly, the thumb on its edge
 	fine = { len = 5.6,
 		{ 0.8, p = { 10.8, 2.7, -3.8 }, a = { 0.12, 0.15, 0.98 }, n = { -1, 0, 0.12 } },
@@ -412,6 +421,7 @@ local FREE = {
 	wipe = { { 0.9, 1.6, "twirl", 1 }, { 2.3, 2.95, "roll", 1 }, { 4, 4.75, "twirl", 1 } },
 	point = { { 0.85, 1.5, "twirl", 1 }, { 2.25, 2.95, "roll", 1 }, { 4.35, 5, "roll", 1 } },
 	sog = { { 1.05, 1.75, "twirl", 1 }, { 1.95, 2.6, "roll", 1 }, { 3.05, 3.75, "twirl", -1 }, { 4.8, 5.4, "roll", 1 } },
+	snip = {},
 	flip = { { 0.85, 1.65, "twirl", 2 }, { 3.55, 4.4, "twirl", -1 } },
 	fine = { { 1.05, 2, "roll", 1 }, { 4.25, 4.95, "twirl", 1 } },
 	driver = { { 0.75, 1.95, "roll", 3 }, { 2.4, 3.1, "twirl", 1 }, { 3.95, 4.7, "twirl", 1 } },
@@ -447,6 +457,7 @@ local LOOSE = { sword = 0.7, blade = 0.8, salute = 0.45, bat = 0.5, golf = 0.6, 
 local PACE = 1.05
 local SOUNDS = {
 	cloth = function() return "player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 0.35, math.random(100, 116) end,
+	snip = function() return "fractured/med/snip.wav", 0.55, math.random(98, 108) end,
 	slide = function() return "weapons/knife/knife_deploy1.wav", 0.16, math.random(84, 92) end,
 	wipe = function() return "player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 0.6, math.random(84, 92) end,
 	grip = function() return "physics/flesh/flesh_impact_hard" .. math.random(6) .. ".wav", 0.12, math.random(120, 135) end,
@@ -595,6 +606,7 @@ function MI.Measure(wep)
 	if swap ~= (BACKWARDS[class] or false) then a, b = b, a end
 	local axis = b - a
 	axis:Normalize()
+	if wep.BladeAxis then axis = Vector(wep.BladeAxis) end
 	-- across it: the direction it is widest in, and the flat is square to that
 	local s1 = axis:Cross(math.abs(axis.z) < 0.8 and Vector(0, 0, 1) or Vector(1, 0, 0))
 	s1:Normalize()

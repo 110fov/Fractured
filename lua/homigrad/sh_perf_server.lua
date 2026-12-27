@@ -3,7 +3,9 @@
 -- weapons left on the map.
 
 -- convar, title, what it does, type, min, max, group
+CreateConVar("hg_mouth_drips_sv", "1", { FCVAR_ARCHIVE, FCVAR_REPLICATED }, "Vomit, spit and blood hang from mouths", 0, 1)
 hg.PerfServer = {
+	{ "hg_mouth_drips_sv", "Strings hanging from the mouth", "Vomit and blood that runs down the chin and hangs from the lips, for everybody.", "bool", nil, nil, "Bodies and gore" },
 	{ "hg_gib_max", "Most body pieces", "Loose pieces of heads and limbs on the map. The oldest shrink away first.", "int", 0, 200, "Bodies and gore" },
 	{ "hg_gib_life", "Body pieces stay for (s)", "Seconds before a loose piece disappears. 0 keeps them until there are too many.", "int", 0, 300, "Bodies and gore" },
 	{ "hg_gib_amount", "Body pieces per hit", "1 is normal, 0.5 half as many, 0 none at all.", "float", 0, 2, "Bodies and gore" },
@@ -11,7 +13,7 @@ hg.PerfServer = {
 	{ "hg_corpse_time", "Corpses stay for (s)", "0 keeps them for the whole round.", "int", 0, 1800, "Bodies and gore" },
 	{ "hg_beatdown_bodies", "Most corpses in Beatdown", "The oldest corpse goes first. 0 = no limit of its own.", "int", 0, 60, "Bodies and gore" },
 	{ "hg_beatdown_body_time", "Corpses stay in Beatdown for (s)", "They go when nobody is looking, or after twice the time. 0 keeps them.", "int", 0, 300, "Bodies and gore" },
-	{ "hg_bloodimpacts", "Extra blood on every hit", "More blood sent to everybody with each hit.", "bool", nil, nil, "Bodies and gore" },
+	{ "hg_weapon_blood_sv", "Blood on weapons", "Weapons get bloodier the more they are used, and stay that way.", "bool", nil, nil, "Bodies and gore" },
 	{ "hg_drop_max", "Most weapons on the ground", "Dropped weapons on the map, the oldest go first. 0 never removes any.", "int", 0, 200, "Left on the map" },
 	{ "hg_drop_time", "Dropped weapons stay for (s)", "0 keeps them for the whole round.", "int", 0, 1800, "Left on the map" },
 	{ "glide_gib_lifetime", "Car wreck pieces stay for (s)", "Pieces of destroyed vehicles.", "int", 0, 60, "Left on the map" },

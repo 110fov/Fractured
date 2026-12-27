@@ -149,6 +149,7 @@ local function Fighter(ply)
 		e:ResetSequence(seq)
 		e:SetCycle(math.Rand(0, 1))
 		e.bdRate = math.Rand(0.85, 1.15)
+		e.bdIdle = seq
 	end
 	if RealTime() - (e.bdLook or 0) > 0.5 then
 		e.bdLook = RealTime()
@@ -227,14 +228,21 @@ function S.Lineup(list, x, y, w, h, o)
 				local i = d[4]
 				e:SetPos(Vector(d[3], d[2], -(1 - up) * 95))
 				e:SetAngles(Angle(0, -d[5] * 16 + (i == 1 and -14 or 0), 0))
-				e:FrameAdvance(min(RealFrameTime(), 0.1) * e.bdRate)
+				-- (o.act: what that one is doing, by name; the fists stay down for it)
+				local act = o.act and o.act(i, e, ply) or nil
+				if act ~= e.bdAct then
+					e.bdAct = act
+					e:ResetSequence(act or e.bdIdle)
+					e:SetCycle(0)
+				end
+				e:FrameAdvance(min(RealFrameTime(), 0.1) * (act and 1 or e.bdRate))
 				-- the chin down, looking at you from under the brows
-				e:SetPoseParameter("head_pitch", o.beaten and 46 or 12)
+				e:SetPoseParameter("head_pitch", o.beaten and 46 or act and 0 or 12)
 				e:SetPoseParameter("head_yaw", d[5] * 12 + (i == 1 and 14 or 0))
 				e:SetEyeTarget(Vector(dist, 0, z + 14))
 				e:InvalidateBoneCache()
 				e:SetupBones()
-				if not o.beaten then pcall(Guard, e, i * 1.7) end
+				if not o.beaten and not act then pcall(Guard, e, i * 1.7) end
 				local dim = i == 1 and 1 or 0.86
 				render.SetColorModulation(dim, dim, dim)
 				local ok, err = pcall(DrawFighter, ply, e)
@@ -373,7 +381,7 @@ local function DrawIntro(t, w, h)
 		local bw = K.TextW(name, big)
 		Slam(name, big, w * 0.06 + bw / 2, h * 0.34, s, Color(250, 245, 232), { deep = U(12), shake = 16, tilt = -4 })
 	end
-	local lines = { "Fists. Nothing else.", "Three lives each.", "Every kill buys a power. Hold G to pick one.", "Unconscious for five seconds is dead.", "Hold E on your own to bring them round.", "The last team standing wins." }
+	local lines = { "Fists. Nothing else.", "Three lives each.", "Every kill buys a power. Hold the middle mouse button to pick one.", "Unconscious for five seconds is dead.", "Hold E on your own to bring them round.", "The last team standing wins." }
 	for i, l in ipairs(lines) do
 		local k = clamp((s - 0.7 - i * 0.26) / 0.25, 0, 1)
 		if k > 0 then
@@ -797,9 +805,9 @@ local function DrawMine(w, h)
 		local k = clamp(S.streak - i + 1, 0, 1)
 		if k > 0 then K.Stroke(px, by, bw / max5, bh * 1.4, k, 220, 24, 14, 255) end
 	end
-	local say = streak == 0 and T("Every kill buys you a power") or T("Hold to use a power")
+	local say = streak == 0 and T("Every kill buys you a power") or T("to use power")
 	local key = streak > 0 and S.PowerKey and S.PowerKey()
-	local kw = key and U(44) or 0
+	local kw = key and max(K.TextW(key, "FracK_KeyCap") + U(20), U(34)) + U(12) or 0
 	K.Stroke(bx - U(10), by - U(42), K.TextW(say, "BD_Small") + U(34) + kw, U(36), 1, 14, 12, 11, 215)
 	if key then K.Key(bx + U(4), by - U(37), key, 255, true) end
 	draw.SimpleText(say, "BD_Small", bx + U(4) + kw, by - U(24), Color(244, 238, 224), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
@@ -1053,8 +1061,8 @@ timer.Simple(0, function()
 	S.asked = true
 	waitBefore, labelBefore, roleBefore = hg.RoundEndWait, hg.HideSpectLabel, hg.RoundEndRole
 	S.waitBefore, S.labelBefore, S.roleBefore = waitBefore, labelBefore, roleBefore
-	-- the end has a screen of its own; the shared one (experience, cards) comes after it
-	hg.RoundEndWait = function() if MODE.BDActive() then return not (S.fin and RealTime() - S.fin.at >= S.END) end return waitBefore and waitBefore() end
+	-- the end has a screen of its own; the shared one (the cards) never comes after it
+	hg.RoundEndWait = function() if MODE.BDActive() then return true end return waitBefore and waitBefore() end
 	hg.HideSpectLabel = function() if MODE.BDActive() then return true end return labelBefore and labelBefore() end
 	hg.RoundEndRole = function(ply)
 		if MODE.BDActive() then local t = TEAMS[hg.BeatdownTeam(ply)] return t and t.name end
@@ -1100,6 +1108,7 @@ function MODE:HUDPaint()
 		DrawFeed(w, h)
 		DrawNote(w, h)
 		if lp:Alive() then DrawBack(w, h) end
+		if S.DrawGain and lp:Alive() then S.DrawGain(w, h) end
 		if S.DrawWheel then S.DrawWheel(w, h) end
 	end
 	if t then

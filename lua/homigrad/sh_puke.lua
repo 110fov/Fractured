@@ -279,6 +279,7 @@ end
 ---------------------------------------------------------------------------
 -- client
 ---------------------------------------------------------------------------
+hg.PukeDrop = function(...) return hg.PukeDropReal and hg.PukeDropReal(...) end
 local cvOn = CreateClientConVar("hg_puke_effects", "1", true, false, "Vomit is drawn (0 = only heard)", 0, 1)
 -- on the floor it is the small splats of the blood (lua/zcblood, the same shapes and sizes, no
 -- puddles), without their colour: that is put on when one is laid down
@@ -375,6 +376,12 @@ local function Drop(o, pos, vel, size, linked)
 	air[#air + 1] = { o = o, pos = pos, vel = vel, w = size, c = tone[1]:Lerp(tone[2], math.random()), t = CurTime(), link = linked }
 end
 
+-- (a drop off a string in the mouth: cl_mouth_drips.lua)
+hg.PukeDropReal = function(o, pos, vel, size)
+	o.light, o.skip, o.spots, o.marks = Light(pos), o.skip or {}, o.spots or {}, o.marks or 0
+	Drop(o, pos, vel, size, false)
+end
+
 local function Fly(dt)
 	local now, n = CurTime(), 0
 	for i = 1, #air do
@@ -449,6 +456,7 @@ hook.Add("Think", "hg_puke", function()
 		if o.masked or not cvOn:GetBool() then continue end
 		local pos, dir, body = Mouth(ply)
 		if not pos or pos:DistToSqr(EyePos()) > 1800 * 1800 then continue end
+		if flow > 0 and hg.MouthDrips then hg.MouthDrips(ply, o.kind, 0.45 + 0.55 * o.much) end
 		-- a stream, and strings of it for a moment after
 		local rate = flow * (120 + 130 * o.much)
 		if flow <= 0 and i >= 0 and t > FIRST then rate = 5 end

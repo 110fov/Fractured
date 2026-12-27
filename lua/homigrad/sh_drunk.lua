@@ -12,7 +12,7 @@ function hg.Drunk(ply)
 	local till = ply:GetNWFloat("hgDrunkTill", 0)
 	local left = till - CurTime()
 	if left <= 0 or not ply:Alive() then return 0 end
-	return clamp(left / math.max(ply:GetNWFloat("hgDrunkFade", 30), 1), 0, 1)
+	return clamp(left / math.max(ply:GetNWFloat("hgDrunkFade", 30), 1), 0, 1) * ply:GetNWFloat("hgDrunkK", 1)
 end
 
 -- which way they are being pulled right now: sideways and forwards, -1 .. 1
@@ -37,6 +37,8 @@ if SERVER then
 	function hg.MakeDrunk(ply, secs)
 		if not IsValid(ply) then return end
 		secs = secs or 100
+		ply.hgDrunkKSent = nil
+		ply:SetNWFloat("hgDrunkK", 1)
 		ply:SetNWFloat("hgDrunkFade", secs / 3)
 		ply:SetNWFloat("hgDrunkTill", CurTime() + secs)
 		ply.hgDrunkTrip = CurTime() + math.Rand(8, 16)

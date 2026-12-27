@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_base"
 SWEP.PrintName = "Curare vial"
-SWEP.Instructions = "Curare only becomes active when it contaminates a wound or is introduced directly to the bloodstream; it is not active when ingested orally. This poison causes weakness of the skeletal muscles and, when administered in a sufficient dose, eventual death by asphyxiation due to paralysis of the diaphragm."
+SWEP.Instructions = "Curare only becomes active when it contaminates a wound or is introduced directly to the bloodstream; it is not active when ingested orally. This poison causes weakness of the skeletal muscles and, when administered in a sufficient dose, eventual death by asphyxiation due to paralysis of the diaphragm.\n\nNote: one of Dante's favorite weapons."
 SWEP.Category = "ZCity Other"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -125,7 +125,7 @@ local whitelist = {
 	["weapon_drill"] = true,
 	["weapon_hatchethmcd"] = true,
 	["weapon_hg_cleaver"] = true,
-	["weapon_hg_boxcutter"] = true, ["weapon_hg_swissknife"] = true, ["weapon_hg_sickle"] = true, ["weapon_hg_hookedwrench"] = true,
+	["weapon_hg_boxcutter"] = true, ["weapon_hg_pushdagger"] = true, ["weapon_hg_swissknife"] = true, ["weapon_hg_sickle"] = true, ["weapon_hg_hookedwrench"] = true,
 	["weapon_hg_bottlebroken2"] = true, ["weapon_hg_bottlebroken3"] = true, ["weapon_hg_bottlebroken4"] = true,
 	["weapon_hg_crovel"] = true,
 	["weapon_hg_crowbar_gordon"] = true,
@@ -147,11 +147,19 @@ local whitelist = {
 	["weapon_fury16"] = true,
 }
 
+-- everything else that cuts or goes in (Curare only works from a blade)
+local function CanLace(wep)
+	local class = wep:GetClass()
+	if whitelist[class] then return true end
+	if not (wep.ismelee2 or wep.Base == "weapon_melee" or class == "weapon_melee") then return false end
+	return wep.DamageType == DMG_SLASH or wep.DamageTypeSecondary == DMG_SLASH or wep.DamageSecondaryType == DMG_SLASH
+end
+
 if CLIENT then
 	-- pick what to lace (homigrad/hud/cl_frac_look_ui.lua)
 	OpenMenu = function()
 		if hg.OpenCurareMenu then
-			hg.OpenCurareMenu(function(wep) return whitelist[wep:GetClass()] or false end)
+			hg.OpenCurareMenu(CanLace)
 		end
 	end
 
@@ -177,11 +185,13 @@ if SERVER then
 		end
 
 		local plywep = ply:GetActiveWeapon()
-		if table.HasValue(weps, wep) and IsValid(plywep) and plywep ~= NULL and plywep ~= nil and plywep:GetClass() == "weapon_traitor_poison4" and plywep:GetOwner() == ply and whitelist[wep:GetClass()] then
-			plywep:DoPoison(wep)
-			if hg.PoisonDone then hg.PoisonDone(ply, wep, "Laced with curare") end
-			-- (something on the floor stays there)
-			if wep:GetOwner() == ply then ply:SelectWeapon(wep:GetClass()) end
+		if table.HasValue(weps, wep) and IsValid(plywep) and plywep ~= NULL and plywep ~= nil and plywep:GetClass() == "weapon_traitor_poison4" and plywep:GetOwner() == ply and CanLace(wep) then
+			hg.Drugs.PourStart(plywep, wep, function()
+				plywep:DoPoison(wep)
+				if hg.PoisonDone then hg.PoisonDone(ply, wep, "Laced with curare") end
+				-- (something on the floor stays there)
+				if wep:GetOwner() == ply then ply:SelectWeapon(wep:GetClass()) end
+			end)
 		end
 	end)
 end

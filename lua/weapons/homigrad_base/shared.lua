@@ -666,6 +666,7 @@ end
 function SWEP:PrimaryAttack(broadcast)
 	if CLIENT and not IsFirstTimePredicted() then return end
 	if CLIENT and not self:IsClient() then return end
+	if hg.Dual and not self.hgDualFire and hg.Dual.Side(self) then return end
 	if self:KeyDown(IN_USE) and !IsValid(self:GetOwner().FakeRagdoll) then return false end
 	
 	local huy = self:Shoot() ~= false
@@ -1429,6 +1430,8 @@ local gamemod = engine.ActiveGamemode()
 function SWEP:CoreStep()
 	local owner = self:GetOwner()
 	local actwep = owner.GetActiveWeapon and owner:GetActiveWeapon() or nil
+	-- held in the left hand it is in use as well
+	if hg.Dual and actwep ~= self and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self then actwep = self end
 	
 	if CLIENT and IsValid(self:GetWeaponEntity()) then self:GetWeaponEntity():SetLOD(0); end
 

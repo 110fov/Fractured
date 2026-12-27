@@ -717,6 +717,7 @@ local function FateText(s)
 end
 
 local function DrawBack(card, w, h)
+	if hg.Cards and hg.Cards.Back(card, w, h) then hg.Cards.Face(card, w, h) return end
 	local x0, y0 = 0, 0
 	surface.SetDrawColor(8, 8, 8, 255)
 	surface.DrawRect(x0, y0, w, h)
@@ -807,6 +808,7 @@ local function ClassicPaper(card, w, h)
 	surface.DrawRect(0, 0, w, h)
 	K.Grad("u", 0, 0, w, h * 0.5, 255, 252, 240, 120)
 	K.Grad("d", 0, h * 0.4, w, h * 0.6, 84, 60, 28, 78)
+	if hg.Cards then hg.Cards.Paint(card, w, h) end
 	-- a stain, somewhere else on every card
 	local sx, sy = (card.slot * 0.37) % 1, 0.62 + (card.slot * 0.23) % 0.3
 	K.Glow(w * sx, h * sy, w * 0.34, w * 0.27, 96, 66, 30, 46)
@@ -978,6 +980,7 @@ local function PolaroidPaper(card, w, h)
 	surface.SetDrawColor(POL_WHITE)
 	surface.DrawRect(0, 0, w, h)
 	K.Grad("d", 0, h * 0.45, w, h * 0.55, 70, 58, 36, 30)
+	if hg.Cards then hg.Cards.Paint(card, w, h) end
 	draw.NoTexture()
 	for _, g in ipairs(card.grain or {}) do
 		if g[4] then surface.SetDrawColor(90, 75, 50, g[3] * 0.6) else surface.SetDrawColor(255, 255, 255, g[3] * 2) end
@@ -1116,7 +1119,8 @@ local function DrawFrontCard(card, w, h, now)
 
 	CardRounded(0, 0, w, h, r, Color(236, 234, 228))
 	local e = math.max(3, math.floor(w * 0.035))
-	CardRounded(e, e, w - e * 2, h - e * 2, r * 0.7, Color(13, 13, 14))
+	local dk = hg.Cards and hg.Cards.Dark(card) or Color(13, 13, 14)
+	CardRounded(e, e, w - e * 2, h - e * 2, r * 0.7, dk)
 	local pad = e + math.floor(w * 0.05)
 	local iw = w - pad * 2
 
@@ -1142,7 +1146,7 @@ local function DrawFrontCard(card, w, h, now)
 	end
 	K.Inset(px, py, pw, ph, pw * 0.12, 110)
 	if traitor then K.Grad("d", px, py + ph * 0.3, pw, ph * 0.7, 130, 16, 14, 130) end
-	K.Grad("d", px, py + ph * 0.45, pw, ph * 0.55 + 1, 13, 13, 14, 255)
+	K.Grad("d", px, py + ph * 0.45, pw, ph * 0.55 + 1, dk.r, dk.g, dk.b, 255)
 	draw.NoTexture()
 
 	if card.tag or card.mvp then PaintedTag(card.tag or "MVP", F.tag, pad, pad, false) end
@@ -1226,6 +1230,7 @@ local function DrawPhoto(card, w, h)
 		card.size = "L"
 		DrawFrontCard(card, w, h, RealTime())
 		card.size = sz
+		if hg.Cards then hg.Cards.Face(card, w, h) end
 		return
 	end
 	local pol = Polaroid()
@@ -1316,6 +1321,7 @@ local function DrawPhoto(card, w, h)
 	if not pol then Tape(w / 2 + ((card.slot % 3) - 1) * w * 0.05, 0, w * 0.3, h * 0.04, ((card.slot % 5) - 2) * 1.4) end
 
 	CardLight(card, w, h, nil, 32)
+	if hg.Cards then hg.Cards.Face(card, w, h) end
 end
 
 -- a card at x, y (its centre); sx = horizontal squash for the flip, face(card, w, h)
@@ -1331,7 +1337,7 @@ local function DrawCardRaw(card, x, y, w, h, rot, sx, lift, face, shadow)
 		local m0 = Matrix()
 		m0:Translate(Vector(x + w * 0.02 * lift * (1 + hk * 1.4), y + h * 0.022 * lift * (1 + hk * 1.6), 0))
 		m0:Rotate(Angle(0, rot, 0))
-		m0:Scale(Vector(math.max(sx, 0.001) * lift, lift, 1))
+		m0:Scale(Vector(math.max(sx, 0.001) * lift, math.max(card.sy or 1, 0.001) * lift, 1))
 		m0:Translate(Vector(-w / 2, -h / 2, 0))
 		cam.PushModelMatrix(m0, true)
 			K.Shadow(0, 0, w, h, w * (0.055 + 0.05 * math.min(hk, 1)), 190 - 50 * math.min(hk, 1))
@@ -1341,7 +1347,7 @@ local function DrawCardRaw(card, x, y, w, h, rot, sx, lift, face, shadow)
 	local m = Matrix()
 	m:Translate(Vector(x, y, 0))
 	m:Rotate(Angle(0, rot, 0))
-	m:Scale(Vector(math.max(sx, 0.001) * lift, lift, 1))
+	m:Scale(Vector(math.max(sx, 0.001) * lift, math.max(card.sy or 1, 0.001) * lift, 1))
 	m:Translate(Vector(-w / 2, -h / 2, 0))
 	cam.PushModelMatrix(m, true)
 		local dim = card.dim
@@ -1366,6 +1372,7 @@ end
 -- the front in whichever look the player picked
 local function DrawFrontStyled(c, w, h, now)
 	if Polaroid() then DrawFrontPolaroid(c, w, h, now) elseif CardStyle() then DrawFrontCard(c, w, h, now) else DrawFront(c, w, h, now) end
+	if hg.Cards then hg.Cards.Face(c, w, h) end
 end
 
 -- draws a card at x, y with rotation / scale; flip 0..1 (0.5 = edge-on)
@@ -1373,7 +1380,10 @@ local function DrawCard(card, x, y, w, h, rot, scale, flip, now, shadow)
 	local sx = math.abs(math.cos(flip * math.pi)) * (card.turn or 1)
 	local lift = scale * (1 + math.sin(flip * math.pi) * 0.06)
 	card.dX, card.dY, card.dW, card.dH, card.dRot = x, y, w * scale, h * scale, rot
-	DrawCardRaw(card, x, y, w, h, rot, sx, lift, flip >= 0.5 and function(c, cw, ch) DrawFrontStyled(c, cw, ch, now) end or DrawBack, shadow)
+	local front, own = flip >= 0.5, hg.Cards and hg.Cards.Flip(card, flip)
+	card.sy = own and own.sy or nil
+	if own then sx, front, rot, lift, y = own.sx * (card.turn or 1), own.front, rot + own.rot, scale * own.lift, y + own.dy * h end
+	DrawCardRaw(card, x, y, w, h, rot, sx, lift, front and function(c, cw, ch) DrawFrontStyled(c, cw, ch, now) end or DrawBack, shadow)
 end
 
 ---------------------------------------------------------------------------
@@ -1524,6 +1534,9 @@ local function SummaryLines(traitors)
 			lines[#lines + 1] = who .. (#names > 1 and " got away" or " got away")
 		end
 	end
+	-- a traitor who killed the other one (libraries/guilt/cl_karma_rules.lua)
+	local fu = hg.FracFumbles
+	if fu and CurTime() - fu.time < 60 then for i = 1, math.min(#fu.lines, 2) do lines[#lines + 1] = fu.lines[i] end end
 	if Fresh() then
 		lines[#lines + 1] = "Round duration = " .. Duration(RE.duration)
 		lines[#lines + 1] = "Casualties = " .. (RE.casualties or 0)
@@ -1900,7 +1913,7 @@ OpenRoundEndNow = function(traitors, gunners)
 			if not c then return end
 			if not c.dealSnd and now >= c.dealAt then c.dealSnd = true if loud then surface.PlaySound(SND.deal) end end
 			if not c.flipSnd and now >= c.flipAt + 0.15 then c.flipSnd = true if loud then surface.PlaySound(SND.flip) end end
-			if not c.flipDoneAt and now >= c.flipAt + 0.32 then c.flipDoneAt = now end
+			if not c.flipDoneAt and now >= c.flipAt + (hg.Cards and hg.Cards.FlipLen(c) or 0.32) then c.flipDoneAt = now end
 		end
 		Sounds(yours, true)
 		Sounds(mvpCard, true)
@@ -2235,7 +2248,7 @@ OpenRoundEndNow = function(traitors, gunners)
 					local pmx = self:CursorPos()
 					c.hoverU = math.Clamp((pmx - dx) / (stackW * sc * turn) + 0.5, 0, 1)
 					local fade = math.Clamp((2.3 - ang) / 0.5, 0, 1)
-					local flip = math.Clamp((now - c.flipAt) / 0.32, 0, 1)
+					local flip = math.Clamp((now - c.flipAt) / (hg.Cards and hg.Cards.FlipLen(c) or 0.32), 0, 1)
 					c.turn = Lerp(hk, turn, 1)
 					c.dim = (1 - depth) * 0.3 * (1 - hk)
 					surface.SetAlphaMultiplier(fade * a)
@@ -2269,7 +2282,7 @@ OpenRoundEndNow = function(traitors, gunners)
 			c.x, c.y = x, y
 			local pmx = self:CursorPos()
 			c.hoverU = math.Clamp((pmx - x) / cw + 0.5, 0, 1)
-			local flip = math.Clamp((now - c.flipAt) / 0.32, 0, 1)
+			local flip = math.Clamp((now - c.flipAt) / (hg.Cards and hg.Cards.FlipLen(c) or 0.32), 0, 1)
 			-- straightens up and leans a little towards the cursor while lifted
 			local lean = (c.hoverU - 0.5) * 3 * hk
 			DrawCard(c, x, y, cw, ch, Lerp(Ease(dk), rot - 18, rot) * (1 - hk * 0.85) + lean, 1 + c.hov * 0.045, flip, now)

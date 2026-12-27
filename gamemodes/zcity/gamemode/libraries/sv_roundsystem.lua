@@ -2,12 +2,12 @@ local player_GetAll = player.GetAll
 zb.modes = zb.modes or {}
 
 -- Modes that must never enter the random/queued rotation. `pathowogen` is the
--- infection/zombie mode; `strange` was also requested removed; `tension` was
+-- infection/zombie mode; `tension` was
 -- requested removed from the queue. Keep the mode files intact so an admin can
 -- still force them manually, but the queue skips them completely.
 zb.BlockedModes = zb.BlockedModes or {}
 zb.BlockedModes.pathowogen = true
-zb.BlockedModes.strange = true
+zb.BlockedModes.strange = nil -- back in (2026-12-26)
 zb.BlockedModes.zombie = true
 zb.BlockedModes.tension = true
 -- Fear: taken out of the queue for now (still forceable by an admin).
@@ -22,7 +22,7 @@ zb.BlockedModes.criresp = true
 zb.BlockedModes.nwar = true
 -- NPC Defense: taken out on request (2026-12-23). An admin can still force it.
 zb.BlockedModes.defense = true
-if SERVER then print("[zcity] queue filters: pathowogen/strange/tension/fear/shooter/criresp/nwar/defense blocked, indian_war rare") end
+if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])

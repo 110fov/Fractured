@@ -219,6 +219,11 @@ hook.Add("Think", "HNS_Music", function()
 	end
 end)
 
+-- the round went on: the last song starts over and ends with the new time (cl_hns_escape.lua)
+function MODE.HNSNewEnding() StopEnding() end
+MODE.HNSPopup = function(...) return MODE.HNSPopupFn and MODE.HNSPopupFn(...) end
+function MODE.HNSRole() return role end
+
 local function ResetMusic()
 	pursuit = false
 	StopEnding()
@@ -415,9 +420,11 @@ local function Popup(cap, name, sub, col, snd)
 	if snd then surface.PlaySound(snd) end
 end
 
+MODE.HNSPopupFn = Popup
+
 hook.Add("DrawOverlay", "HNS_Popups", function()
 	if #popups == 0 then return end
-	if IsValid(hg.FracRoundEndPanel) then popups = {} return end
+	if IsValid(hg.FracRoundEndPanel) or MODE.HNSOutUI and MODE.HNSOutUI.fin then popups = {} return end
 	local K = hg.Kit
 	local w = ScrW()
 	local ph, gap = TU(116), TU(6)
@@ -724,8 +731,9 @@ hook.Add("HUDPaint", "HNS_Timers", function()
 		K.Text(label, "HNS_Cap", cx, y + TU(10), Color(184, 180, 172), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		K.Text(secs and string.FormattedTime(secs, "%01i:%02i") or "--:--", "HNS_Med", cx, y + TU(38), Color(col.r + (255 - col.r) * pulse, col.g, col.b), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
+	-- the ones who hide win, or have to get out
 	local endPulse = winLeft <= 60 and math.abs(math.sin(now * 2)) * 0.5 or 0
-	Clock(x1, "Hiders win in", winLeft, winLeft <= 60 and Color(92, 148, 240) or Color(234, 230, 222), endPulse)
+	Clock(x1, GetGlobalFloat("hns_out_end", 0) > 0 and "Get out within" or "Ways out open in", winLeft, winLeft <= 60 and Color(92, 148, 240) or Color(234, 230, 222), endPulse)
 	local soon = pingLeft and pingLeft <= 5
 	Clock(x2, "Next reveal", pingLeft, soon and Color(238, 66, 58) or Color(214, 92, 84), soon and math.abs(math.sin(now * 6)) * 0.6 or 0)
 
@@ -887,9 +895,11 @@ hg.HNSResult = hg.HNSResult or {}
 
 local function BannerText(winner, reason)
 	if winner == 1 then
+		if reason == "allout" then return Color(40, 110, 220), "The hiders got away", "The police did the rest." end
+		if reason == "out" then return Color(40, 110, 220), "Some got away", "Not every hider made it out." end
 		return Color(40, 110, 220), "The hiders survived", reason == "wiped" and "Every seeker is dead." or "The seekers ran out of time."
 	elseif winner == 0 then
-		return Color(200, 35, 35), "The seekers win", "Every hider was found."
+		return Color(200, 35, 35), "The seekers win", reason == "caught" and "Nobody got out in time." or "Every hider was found."
 	end
 	return Color(150, 150, 150), "Nobody made it", "There is no one left."
 end
@@ -961,13 +971,15 @@ end
 
 net.Receive("hns_end", function()
 	local winner = net.ReadUInt(2)
+	local how = net.ReadUInt(2)
 	local lasted, wait = net.ReadUInt(12), net.ReadUInt(9)
 	local roster = {}
 	for i = 1, net.ReadUInt(8) do
 		local r = { ply = net.ReadEntity(), seeker = net.ReadBool(), lead = net.ReadBool(), alive = net.ReadBool() }
 		if r.seeker then
 			r.found, r.execs = net.ReadUInt(8), net.ReadUInt(8)
-		elseif net.ReadBool() then
+		else r.out = net.ReadBool() end
+		if not r.seeker and net.ReadBool() then
 			r.fate = { t = net.ReadUInt(12), by = net.ReadString(), exec = net.ReadBool(), how = net.ReadString() }
 		end
 		roster[i] = r
@@ -983,6 +995,7 @@ net.Receive("hns_end", function()
 		for _, r in ipairs(roster) do if r.seeker and r.alive then anySeeker = true break end end
 		reason = anySeeker and "time" or "wiped"
 	end
+	if how > 0 then reason = how == 1 and "allout" or how == 2 and "out" or "caught" end
 
 	local seeker = IsSeeker()
 	local mine

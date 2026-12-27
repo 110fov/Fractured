@@ -10,9 +10,10 @@ SWEP.WorldModel = "models/fractured/scissors.mdl"
 SWEP.WorldModelReal = "models/zac/c_kitchenknife.mdl"
 SWEP.WorldModelExchange = "models/fractured/scissors.mdl"
 
-SWEP.basebone = 39
-SWEP.weaponPos = Vector(0, 0, 0)
-SWEP.weaponAng = Angle(0, 90, 180)
+-- on the hand itself: the fingers through one ring, the thumb through the other
+SWEP.basebone = 4
+SWEP.weaponPos = Vector(5.4, -1.2, 0.2)
+SWEP.weaponAng = Angle(0, 158.2, 180)
 SWEP.modelscale = 1.12
 SWEP.modelscale2 = 1.12
 
@@ -29,6 +30,51 @@ if CLIENT then
 	SWEP.WepSelectIcon = Material("vgui/fractured/scissors.png")
 	SWEP.IconOverride = "vgui/fractured/scissors.png"
 	SWEP.BounceWeaponIcon = false
+end
+
+if CLIENT then
+	local HALVES = { "models/fractured/scissors_a.mdl", "models/fractured/scissors_b.mdl" }
+	local SNIPS = { 1.02, 1.46, 3.62 } -- shut at these moments of the inspect
+	-- how far they are open, -0.42 shut .. 1
+	local function Open(self)
+		local want = -0.42
+		local look = self.hgLook
+		if look and look.t then
+			for i = 1, #SNIPS do
+				local d = look.t - SNIPS[i]
+				if d > -0.36 and d < 0.16 then
+					want = math.max(want, d < 0 and math.ease.InOutSine(math.Clamp((d + 0.36) / 0.24, 0, 1)) * (1 - math.Clamp((d + 0.08) / 0.08, 0, 1)) or -0.42)
+				end
+			end
+		end
+		self.fracOpen = math.Approach(self.fracOpen or 0, want, FrameTime() * 12)
+		return self.fracOpen
+	end
+	-- two halves that turn about their screw
+	function SWEP:DrawExchange(model, pos, ang)
+		self.fracHalves = self.fracHalves or {}
+		local open, scale = Open(self), self.modelscale or 1
+		local at = pos + ang:Up() * (3.2 * scale)
+		for i = 1, 2 do
+			local h = self.fracHalves[i]
+			if not IsValid(h) then
+				h = ClientsideModel(HALVES[i])
+				if not IsValid(h) then return true end
+				h:SetNoDraw(true)
+				self.fracHalves[i] = h
+				self:CallOnRemove("frac_half" .. i, function() if IsValid(h) then h:Remove() end end)
+			end
+			local a = Angle(ang)
+			a:RotateAroundAxis(ang:Right(), (i == 1 and 1 or -1) * open * 15)
+			h:SetModelScale(scale)
+			h:SetRenderOrigin(at)
+			h:SetRenderAngles(a)
+			h:SetPos(at)
+			h:SetAngles(a)
+			h:SetupBones()
+			h:DrawModel()
+		end
+	end
 end
 
 SWEP.setlh = false

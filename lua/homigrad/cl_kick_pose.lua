@@ -242,7 +242,8 @@ local function KickTime(ply, start, len)
 	end
 	if ply.hgHitstopOffset and not ply.hgKickHitAt then ply.hgKickHitAt = CurTime() end
 	local now = ply.hgHitstopOffset and hg.HitstopVisualTime(ply) or CurTime()
-	return (now - start) / (len * 0.33)
+	local style = hg.KickStyles[ply:GetNWInt("hg_KickStyle", 1)]
+	return (now - start) / (style and style.unit or len * 0.33)
 end
 
 -- what comes back up the leg: a hard knock out of what it hit, hardly anything out of

@@ -16,8 +16,7 @@ local LIST = {}
 hg.PigeonList = LIST
 local MOST = 3 -- people at once
 local GRAB, UP = 2.4, 2.0 -- they are on you; you are up there
-local EAT = 2.4 -- how long they leave it on the floor
-local FLY = 10 -- and how long it lasts up there
+local EAT = 5.5 -- how long they are at it on the floor
 
 -- which limb hangs on which bones; the second row of numbers is where it is pulled to
 -- (right, forward, up from the chest)
@@ -46,7 +45,7 @@ local function Quiet(s)
 	s.cries = nil
 end
 
-local TELL = { start = 0, peck = 1, tug = 2, torn = 3, stop = 4, eat = 5, lift = 6 }
+local TELL = { start = 0, peck = 1, tug = 2, torn = 3, stop = 4, eat = 5 }
 local function Tell(s, what, n)
 	net.Start("hg_pigeons", what == "peck")
 	net.WriteUInt(TELL[what], 3)
@@ -167,6 +166,9 @@ local function Behead(s, rag)
 	local org = Org(s, rag)
 	if org then org.headOpened = true end
 	if IsValid(ply) and not s.newLife and ply:Alive() then ply:Kill() end
+	-- a head like any other that was cut off (sv_heads.lua): it lies there, and can be picked up
+	local head = hg.SpawnHead and hg.SpawnHead(rag, Vector(0, 0, 300), 0)
+	if IsValid(head) then s.head, s.headUntil = head, CurTime() + math.Rand(1.4, 2.2) end
 	rag.hgHeadCut, rag.hgHeadWhole = true, true
 	Gib_Input(rag, bone, Vector(0, 0, 400))
 	rag.headexploded = true
@@ -188,8 +190,7 @@ local function Behead(s, rag)
 end
 
 ---------------------------------------------------------------------------
--- the second flight: they take the rest up once more, whirl it about and rip it to pieces,
--- which come down all over the place
+-- what comes out of the belly
 ---------------------------------------------------------------------------
 local BITS = {}
 for i = 1, 3 do BITS[i] = "models/mosi/fnv/props/gore/meatbit0" .. i .. ".mdl" util.PrecacheModel(BITS[i]) end
@@ -243,153 +244,23 @@ local function Gush(at, count, mist)
 	if mist and hg.BloodMist then hg.BloodMist(NULL, at, VectorRand(), mist, false, 4) end
 end
 
--- what is still on it after the arms, the legs and the head; the number is its place in
--- hgTorn (cl_pigeons.lua leaves it out of the body from then on)
-local REST = { "L_UpperArm", "R_UpperArm", "L_Thigh", "R_Thigh", "Pelvis" }
-local TRUNK = 5
-local function RipOff(s, rag, n)
-	local b = rag:LookupBone("ValveBiped.Bip01_" .. REST[n])
-	local at = b and rag:GetBonePosition(b) or rag:WorldSpaceCenter()
-	s.torn = bit.bor(s.torn or 0, bit.lshift(1, n - 1))
-	rag:SetNWInt("hgTorn", s.torn)
-	local vel = rag:GetVelocity()
-	if n == TRUNK then
-		if IsValid(rag.StomachGoreEnt) then rag.StomachGoreEnt:Remove() end
-		Rain(at, vel, 8, 4, 190)
-		Gush(at, 12, 31)
-	else
-		Rain(at, vel, 4, 0, 170)
-		Gush(at, 7, 24)
-	end
-	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 95, math.random(70, 100), 1)
-	sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 92, math.random(75, 105), 1)
-	local chest = Phys(rag, "Spine2")
-	if chest then chest:AddVelocity(VectorRand() * 420) chest:AddAngleVelocity(VectorRand() * 900) end
-end
 
--- the last of it bursts in the air. The things it carried come down with one of the pieces
-local function Burst(rag)
-	local at, vel = rag:WorldSpaceCenter(), rag:GetVelocity()
-	Rain(at, vel, 16, 4, 260)
-	Gush(at, 16, 31)
-	for i = 1, 3 do if hg.BloodMist then hg.BloodMist(NULL, at + VectorRand() * 14, VectorRand(), 28, false, 4) end end
-	local main = Piece(BITS[math.random(#BITS)], at, vel * 0.2, 3.2, true)
-	if IsValid(main) and hg.MoveBodyItems then hg.MoveBodyItems(main, rag) end
-	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 100, 62, 1)
-	sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", at, 95, 70, 1)
-	sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 95, 65, 1)
-	-- (it stays for whoever watches it as the dead, unseen: like in sv_implode.lua)
-	if IsValid(rag.StomachGoreEnt) then rag.StomachGoreEnt:Remove() end
-	rag.mapGibbed = true
-	for _, c in ipairs(rag:GetChildren()) do c:SetNoDraw(true) end
-	rag:SetNoDraw(true)
-	rag:DrawShadow(false)
-	rag:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
-	for i = 0, rag:GetPhysicsObjectCount() - 1 do
-		local phys = rag:GetPhysicsObjectNum(i)
-		if IsValid(phys) then phys:EnableMotion(false) end
-	end
-	SafeRemoveEntityDelayed(rag, 14)
-end
-
--- up again: as high as there is room, and how far out it can go to every side
-local AROUND = 12
-local function Lift(s, rag, now)
-	local from = rag:WorldSpaceCenter()
-	local mins, maxs = Vector(-12, -12, -8), Vector(12, 12, 8)
-	local tr = util.TraceHull({ start = from, endpos = from + Vector(0, 0, 230), mins = mins, maxs = maxs, mask = MASK_SOLID_BRUSHONLY })
-	local high = from + Vector(0, 0, math.max(tr.Fraction * 230 - 50, 8))
-	s.room = {}
-	for i = 1, AROUND do
-		local out = Angle(0, (i - 1) * 360 / AROUND, 0):Forward()
-		s.room[i] = math.max(util.TraceHull({ start = high, endpos = high + out * 130, mins = mins, maxs = maxs, mask = MASK_SOLID_BRUSHONLY }).Fraction * 130 - 20, 0)
-	end
-	s.fly, s.eat, s.from, s.high, s.hold = now, nil, from, high, high
-	s.round, s.way, s.nextTurn, s.nextPeck = math.Rand(0, 6), 1, now + 2, now + 0.3
-	s.swing = math.min(30, (high.z - from.z) * 0.4)
-	s.order = { 1, 2, 3, 4 }
-	for i = 4, 2, -1 do local j = math.random(i) s.order[i], s.order[j] = s.order[j], s.order[i] end
-	s.order[5], s.rips = TRUNK, 0
-	-- (nobody is to be run over by it)
-	rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
-	Tell(s, "lift")
-	Gush(from, 6, 20)
-end
-
-local RIPS = { 0.14, 0.27, 0.4, 0.53, 0.72 } -- when each of them goes
-local function Fly(s, now, dt)
+-- on the floor: they come down on it and open the belly. What they leave lying there is a trunk
+-- without a head, arms or legs, torn open, for somebody to come across
+local LEFT = { "Pelvis", "Spine", "Spine1", "Spine2", "Spine4", "L_UpperArm", "R_UpperArm", "L_Thigh", "R_Thigh" }
+local function Eat(s, now)
 	local rag = s.rag
 	if not IsValid(rag) or rag:GetNoDraw() then return false end
-	local t = now - s.fly
-	local e = t / FLY
-	if e >= 1 then Burst(rag) return false end
-
-	-- round and round, faster and faster, and all at once the other way
-	if now >= s.nextTurn then s.way, s.nextTurn = -s.way, now + math.Rand(0.9, 2.2) end
-	s.round = (s.round + s.way * dt * (3.2 + 3.4 * e)) % (math.pi * 2)
-	local at = s.round / (math.pi * 2) * AROUND
-	local i = math.floor(at) % AROUND
-	local far = Lerp(at - math.floor(at), s.room[i + 1], s.room[(i + 1) % AROUND + 1])
-	far = math.min(far, 95) * (0.7 + 0.3 * math.sin(t * 2.9))
-	local out = Vector(math.cos(s.round), math.sin(s.round), 0)
-	local rise = math.Clamp(t / 1.1, 0, 1)
-	rise = rise * rise * (3 - 2 * rise)
-	local to = LerpVector(rise, s.from, s.high + out * far + Vector(0, 0, math.sin(t * 4.3) * s.swing))
-	local up = -physenv.GetGravity() * dt
-	local function Pull(p, where, k, most)
-		p:Wake()
-		local d = (where - p:GetPos()) * k
-		local l = d:Length()
-		if l > most then d:Mul(most / l) end
-		p:SetVelocity(LerpVector(0.5, p:GetVelocity(), d) + up)
-	end
-	local chest = Phys(rag, "Spine2")
-	if chest then
-		Pull(chest, to, 13, 850)
-		chest:AddAngleVelocity(VectorRand() * 60)
-	end
-	-- the other end is dragged somewhere else all the time
-	local hips = Phys(rag, "Pelvis")
-	if hips then Pull(hips, to + (VectorRand() * 0.8 + Vector(-out.y, out.x, 0) * -s.way):GetNormalized() * 17, 13, 900) end
-
-	-- the belly goes first, and what was in it hangs out
-	if not s.belly and e > 0.07 then
+	if now - s.eat > EAT then return false end
+	if not s.belly and now - s.eat > EAT * 0.4 then
 		s.belly = true
 		if hg.AttachStomachGore then pcall(hg.AttachStomachGore, rag) end
 		local b = rag:LookupBone("ValveBiped.Bip01_Spine1")
 		local from = b and rag:GetBonePosition(b) or rag:WorldSpaceCenter()
 		Gush(from, 8, 26)
-		Rain(from, rag:GetVelocity(), 2, 1, 120)
-		sound.Play("physics/flesh/flesh_bloody_break.wav", from, 90, 88, 1)
+		Rain(from, vector_origin, 4, 2, 130)
+		sound.Play("physics/flesh/flesh_bloody_break.wav", from, 90, 82, 1)
 	end
-	if RIPS[s.rips + 1] and e >= RIPS[s.rips + 1] then
-		s.rips = s.rips + 1
-		RipOff(s, rag, s.order[s.rips])
-	end
-
-	-- and all the while bits of it come down
-	if now >= s.nextPeck then
-		s.nextPeck = now + math.Rand(0.1, 0.24) * (1.15 - 0.4 * e)
-		s.bites = (s.bites or 0) + 1
-		local from = (chest and chest:GetPos() or rag:WorldSpaceCenter()) + VectorRand() * 7
-		Blood(from, VectorRand():GetNormalized(), math.Rand(1, 2.2))
-		Blood(from, Vector(0, 0, -1), math.Rand(1.2, 2.4))
-		sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", from, 82, math.random(90, 135), 0.8)
-		if s.bites % 2 == 0 then Rain(from, rag:GetVelocity(), 1, 0, 110) end
-		if s.bites % 3 == 0 and hg.BloodMist then hg.BloodMist(NULL, from, VectorRand(), math.random(12, 20), false, 4) end
-		if s.bites % 11 == 0 then Rain(from, rag:GetVelocity(), 0, 1, 90) end
-		if s.bites % 7 == 0 then sound.Play("bones/bone" .. math.random(8) .. ".mp3", from, 82, math.random(85, 120), 0.8) end
-		Tell(s, "peck", 0)
-	end
-	return true
-end
-
--- on the floor, only for a moment: they come down on it, and take hold
-local LEFT = { "Pelvis", "Spine", "Spine1", "Spine2", "Spine4", "L_UpperArm", "R_UpperArm", "L_Thigh", "R_Thigh" }
-local function Eat(s, now)
-	local rag = s.rag
-	if not IsValid(rag) or rag:GetNoDraw() then return false end
-	if now - s.eat > EAT then Lift(s, rag, now) return true end
 	if now < s.nextPeck then return true end
 	s.nextPeck = now + math.Rand(0.1, 0.26)
 	local b = rag:LookupBone("ValveBiped.Bip01_" .. LEFT[math.random(#LEFT)])
@@ -418,7 +289,6 @@ end
 local function Step(s, now, dt)
 	local t = now - s.at
 	local ply = s.ply
-	if s.fly then return Fly(s, now, dt) end
 	if s.eat then return Eat(s, now) end
 	if t < GRAB then
 		if not IsValid(ply) or not ply:Alive() then return false end
@@ -446,6 +316,12 @@ local function Step(s, now, dt)
 		s.panic = true
 		if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "pigeons") end
 		if hg.Motor then pcall(hg.Motor.Start, rag, "panic", { time = 12, prio = 20 }) end
+	end
+
+	-- some of them have it for a moment, then it slips out of their claws
+	if IsValid(s.head) and now < s.headUntil and not IsValid(s.head.hgBy) then
+		local p = s.head:GetPhysicsObject()
+		if IsValid(p) then p:Wake() p:SetVelocity(LerpVector(0.3, p:GetVelocity(), (s.hold + Vector(0, 0, 34) + VectorRand() * 14 - p:GetPos()) * 6)) end
 	end
 
 	local h = t - GRAB

@@ -24,8 +24,8 @@ MODE.BehindCheckInterval = 3
 MODE.BehindChance = 0.12
 MODE.BehindCooldown = 30
 -- Configuration
-MODE.EntityActivationTime = 20
-MODE.EntityKillCooldown = 35
+MODE.EntityActivationTime = 60
+MODE.EntityKillCooldown = 90
 MODE.DoorCryChance = 0.015
 MODE.DoorCryInterval = 8
 MODE.GroupSize = 2
@@ -1143,6 +1143,7 @@ local function StartSmartDrag(ply, keepAlive, dest, force)
     end)
 end
 
+local StrangeDisappearPlayer -- (below: it was not there yet for the two places that need it here)
 hook.Add("Think", "Strange_DragController", function()
     for ply, st in pairs(MODE.ActiveDrags) do
         if not IsValid(ply) or not st then MODE.ActiveDrags[ply] = nil continue end
@@ -1341,20 +1342,40 @@ hook.Add("Think", "Strange_DragController", function()
     end
 end)
 
-local function StrangeDisappearPlayer(ply)
+-- cut up into little pieces by something that is not there. It can be heard a long way; there is
+-- nothing to be found afterwards but blood
+StrangeDisappearPlayer = function(ply)
     if not IsValid(ply) then return end
-    
-    if ply:Alive() then
-        ply:Kill()
+    local body = hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) or ply
+    local at = IsValid(body) and body:WorldSpaceCenter() or ply:WorldSpaceCenter()
+    if ply:Alive() then ply:Kill() end
+    local rag
+    local function Rag()
+        if IsValid(rag) then return rag end
+        rag = IsValid(ply) and (IsValid(ply:GetNWEntity("RagdollDeath")) and ply:GetNWEntity("RagdollDeath") or ply:GetRagdollEntity()) or nil
+        if not IsValid(rag) and IsValid(body) and body:IsRagdoll() then rag = body end
+        return rag
     end
-    GibCorpseHeadOrRandomLimb(ply)
-    
-    timer.Simple(0.1, function()
-        if not IsValid(ply) then return end
-        local rag = ply:GetRagdollEntity()
-        if IsValid(rag) then
-            rag:Remove()
-        end
+    local voice = "vo/npc/" .. (ThatPlyIsFemale and ThatPlyIsFemale(ply) and "female01/" or "male01/")
+    for i = 0, 9 do
+        timer.Simple(0.15 + i * math.Rand(0.24, 0.34), function()
+            if i % 3 == 0 and i < 8 then sound.Play(voice .. "pain0" .. math.random(7, 9) .. ".wav", at, 98, math.random(104, 118), 1) end
+            local r = Rag()
+            if IsValid(r) then at = r:WorldSpaceCenter() end
+            sound.Play(i % 3 == 0 and "ambient/machines/slicer" .. math.random(1, 4) .. ".wav" or "physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav", at, 92, math.random(78, 100), 1)
+            if i % 2 == 0 then sound.Play("bones/bone" .. math.random(8) .. ".mp3", at, 88, math.random(80, 105), 1) end
+            local limb = ({ "larm", "rleg", "rarm", "lleg" })[(i - 1) / 2]
+            local org = IsValid(r) and (r.organism or ply.organism)
+            if limb and org and not org[limb .. "amputated"] and hg.organism.AmputateLimb then pcall(hg.organism.AmputateLimb, org, limb) end
+            if hg.BloodMist then hg.BloodMist(NULL, at + VectorRand() * 10, VectorRand(), 22, false, 4) end
+            util.Decal("Blood", at, at + VectorRand() * 90 - Vector(0, 0, 60), r)
+        end)
+    end
+    timer.Simple(3.7, function()
+        local r = Rag()
+        sound.Play("physics/flesh/flesh_bloody_break.wav", at, 95, 74, 1)
+        -- the pieces go as well (they belong to the body)
+        if IsValid(r) then r:Remove() end
     end)
 end
 
@@ -1674,42 +1695,10 @@ local function StartBehindEvent(ply)
     local last = MODE.BehindLast[ply] or 0
     if last > 0 and CurTime() < last + MODE.BehindCooldown then return end
 
-    local yaw = ply:EyeAngles().y
-    MODE.BehindActive[ply] = {start = CurTime(), yaw = yaw}
-
-    ply:EmitSound("behind.ogg", 75, 100)
-
-    local id = "BehindCheck_" .. ply:EntIndex()
-    timer.Create(id, 0.05, math.floor(MODE.BehindWindow / 0.05), function()
-        if not IsValid(ply) or not ply:Alive() then
-            timer.Remove(id)
-            MODE.BehindActive[ply] = nil
-            MODE.BehindLast[ply] = CurTime()
-            return
-        end
-
-        local data = MODE.BehindActive[ply]
-        if not data then
-            timer.Remove(id)
-            return
-        end
-
-        local dyaw = math.abs(math.AngleDifference(ply:EyeAngles().y, data.yaw))
-        if dyaw >= 135 then
-            BreakAllBones(ply)
-            timer.Remove(id)
-            MODE.BehindActive[ply] = nil
-            MODE.BehindLast[ply] = CurTime()
-        end
-    end)
-
-    timer.Simple(MODE.BehindWindow, function()
-        if not IsValid(ply) then return end
-        if MODE.BehindActive and MODE.BehindActive[ply] then
-            MODE.BehindActive[ply] = nil
-            MODE.BehindLast[ply] = CurTime()
-        end
-    end)
+    -- somebody says "behind you", and for whoever turns round there is something
+    -- (homigrad/sv_frac_mind.lua)
+    MODE.BehindLast[ply] = CurTime()
+    if hg.MindDo and not ply:IsBot() then hg.MindDo(ply, "behind") end
 end
 
 hook.Add("PlayerUse", "HorrorEntity_DoorOpen", function(ply, ent)
@@ -1776,6 +1765,7 @@ function MODE:Intermission()
     MODE.NoTargetUntil = {}
     
     net.Start("strange_start")
+    net.WriteUInt(math.min(player.GetCount(), 126) + 1, 7) -- one more than there are
     net.Broadcast()
 end
 
@@ -1931,6 +1921,18 @@ end
         SelectNewTarget()
     end)
     
+    -- now and then somebody is taken away, whoever is standing next to them
+    MODE.NextTaken = CurTime() + math.Rand(80, 150)
+    timer.Create("Strange_Taken", 2, 0, function()
+        if CurTime() < MODE.NextTaken then return end
+        MODE.NextTaken = CurTime() + math.Rand(90, 170)
+        if #MODE:CheckAlivePlayers() < 3 then return end
+        local who = GetRandomAlivePlayer(nil)
+        if IsValid(who) and not who.BeingKilled then
+            MODE.LastKillTime = CurTime()
+            StartSmartDrag(who, false, nil, true)
+        end
+    end)
     timer.Create("HorrorEntity_Think", 2, 0, EntityThink)
     timer.Create("HorrorEntity_EscapeCheck", 1, 0, CheckEscapeTargets)
     timer.Create("HorrorEntity_DoorCry", MODE.DoorCryInterval, 0, DoorCryThink)
@@ -1987,6 +1989,7 @@ hook.Add("PlayerSpawn", "Strange_ApplyAppearanceOnSpawn", function(ply)
 end)
 
 function MODE:EndRound()
+    timer.Remove("Strange_Taken")
     timer.Remove("HorrorEntity_Think")
     timer.Remove("HorrorEntity_EscapeCheck")
     timer.Remove("HorrorEntity_DoorCry")

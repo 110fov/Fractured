@@ -77,8 +77,9 @@ hook.Add("StartCommand", "hg_help_up", function(ply, cmd)
 	if quit then cmd:AddKey(IN_JUMP) end
 	local t = CurTime() - o.at
 	local to
-	if WAYS[o.way].lift then
-		local want, speed, low = HU.LiftFeet(o, t)
+	if WAYS[o.way].lift or o.stage == HU.BETRAY then
+		local want, speed, low
+		if o.stage == HU.BETRAY then want, speed, low = HU.BetrayFeet(t) else want, speed, low = HU.LiftFeet(o, t) end
 		to = o.lip - o.n * want - ply:GetPos()
 		to.z = 0
 		local far = to:Length()
@@ -282,7 +283,10 @@ if SERVER then
 		v.hgHelp = nil
 		if IsValid(o.rag) then o.rag.hgHelped = nil end
 		v.hgHelpNext = CurTime() + 0.8
-		if why == "up" then
+		if why == "betrayed" then
+			-- (no catching the edge on the way past it)
+			v.hgLedgeNext, v.hgHelpNext = CurTime() + 3, CurTime() + 3
+		elseif why == "up" then
 			v.hgLedgeNext = CurTime() + 3
 			-- (lifted onto their feet already)
 			if WAYS[o.way].lift then
@@ -410,6 +414,7 @@ if SERVER then
 			o.air = o.air or now
 			if now - o.air > 0.12 then return "no ground" end
 		end
+		if o.stage == HU.BETRAY then return HU.BetrayStep(o, now, dt) end
 		if o.quit and now - o.born > 0.5 then return "let go" end
 		if not v:IsBot() then
 			if v:KeyDown(IN_DUCK) then if o.duckFree then return "let go" end else o.duckFree = true end
@@ -567,7 +572,8 @@ if SERVER then
 	end)
 
 	hook.Add("KeyPress", "hg_help_up", function(ply, key)
-		if key ~= IN_USE or ply.hgHelp then return end
+		if key ~= IN_USE then return end
+		if ply.hgHelp then HU.Betray(ply, Go) return end
 		local who = ply:GetNWEntity("hgHelpWho")
 		if IsValid(who) and who:IsPlayer() then HU.Start(ply, who) end
 	end)
@@ -648,6 +654,13 @@ function HU.Body(ply)
 	if not o then return end
 	local t, u = Phase(o)
 	local lean, drop
+	if o.stage == HU.BETRAY then
+		local twist, roll, across, nod, foot
+		lean, drop, twist, roll, across, nod, foot = HU.BetrayBody(t)
+		-- (out of what they were bent into)
+		o.need = math.Approach(o.need or 0, 0, FrameTime() * 24)
+		return (lean + o.need) * w, drop * w, twist * w, roll * w, across * w, nod * w, w, foot * w
+	end
 	if WAYS[o.way].lift then
 		local twist, roll, across, nod, foot
 		lean, drop, twist, roll, across, nod, foot = HU.LiftBody(o)
@@ -710,7 +723,7 @@ function HU.Hands(ply, ent, wpn)
 	local body = v:GetNWEntity("FakeRagdoll")
 	body = IsValid(body) and body or v
 	local W = WAYS[o.way]
-	if W.lift then return HU.LiftHands(ply, wpn, o, w) end
+	if W.lift or o.stage == HU.BETRAY then return HU.LiftHands(ply, wpn, o, w) end
 	local t, u = Phase(o)
 	-- reached for it, holding it, let go of
 	w = w * (o.stage == REACH and Smooth(t / 0.3) or 1)
@@ -779,7 +792,7 @@ hook.Add("CreateMove", "hg_help_up", function(cmd)
 	local ply = LocalPlayer()
 	local o = IsValid(ply) and Of(ply)
 	if not o or not IsValid(o.victim) then return end
-	local k = o.stage == REACH and 7 or o.stage == PULL and 3.5 or o.stage == BACK and 2 or WAYS[o.way].lift and 1 or 0
+	local k = o.stage == REACH and 7 or o.stage == PULL and 3.5 or o.stage == BACK and 2 or (WAYS[o.way].lift or o.stage == HU.BETRAY) and 1 or 0
 	if k == 0 then return end
 	local body = o.victim:GetNWEntity("FakeRagdoll")
 	body = IsValid(body) and body or o.victim
@@ -793,6 +806,7 @@ hook.Add("CreateMove", "hg_help_up", function(cmd)
 		want.p = HU.LiftLook(o) or want.p
 		k = o.stage == REACH and 7 or 4.5
 	end
+	if o.stage == HU.BETRAY then want.y, want.p, k = o.n:Angle().y, HU.BetrayLook(CurTime() - o.at), 13 end
 	k = 1 - math.exp(-RealFrameTime() * k)
 	a.p, a.y = math.ApproachAngle(a.p, want.p, abs(math.AngleDifference(want.p, a.p)) * k), math.ApproachAngle(a.y, want.y, abs(math.AngleDifference(want.y, a.y)) * k)
 	cmd:SetViewAngles(a)
@@ -803,7 +817,9 @@ hook.Add("HUDPaint", "hg_help_up", function()
 	local ply = LocalPlayer()
 	if not IsValid(ply) then return end
 	local who = ply:GetNWEntity("hgHelpWho")
-	local on = IsValid(who) and who:IsPlayer() and ply:Alive() and not ply.hgHelp
+	local mine = Of(ply)
+	local turn = mine and ply:Alive() and HU.CanBetray(mine)
+	local on = turn or IsValid(who) and who:IsPlayer() and ply:Alive() and not ply.hgHelp
 	shown = math.Approach(shown, on and 1 or 0, RealFrameTime() * 6)
 	if shown <= 0 then return end
 	local K = hg.Kit
@@ -811,8 +827,8 @@ hook.Add("HUDPaint", "hg_help_up", function()
 	local U, y = K.U, ScrH() * 0.64
 	local a = 1 - (1 - shown) ^ 3
 	y = y + U(10) * (1 - a)
-	if on then name = "HELP UP" end
-	local text = K.Say and K.Say("helpup" .. (on and who:EntIndex() or 0), name) or name
+	if on then name = turn and "BETRAY" or "HELP UP" end
+	local text = K.Say and K.Say("helpup" .. (turn and "b" or on and who:EntIndex() or 0), name) or name
 	surface.SetFont("FracPull")
 	local tw = surface.GetTextSize(name)
 	local x = ScrW() / 2 - (U(44) + tw) / 2

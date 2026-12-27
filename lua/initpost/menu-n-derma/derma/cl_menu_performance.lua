@@ -7,7 +7,10 @@ local PRESET = {
 	abl_max_traces              = { 40, 80, 120, 150 },
 	abl_draw_distance           = { 1200, 2000, 2800, 3500 },
 	abl_wound_max               = { 4, 8, 12, 14 },
-	hg_blood_fps                = { 10, 16, 20, 24 },
+	hg_blood_fps                = { 12, 16, 20, 24 },
+	hg_blood_quality            = { 1, 1, 1, 1 },
+	hg_mouth_drips              = { 0, 1, 2, 2 },
+	hg_weapon_blood             = { 0, 1, 1, 1 },
 	hg_blood_draw_distance      = { 400, 700, 1024, 1024 },
 	hg_artery_decals            = { 0, 1, 1, 1 },
 	hg_perf_pose_reuse          = { 1, 1, 1, 1 },
@@ -52,6 +55,16 @@ cvars.AddChangeCallback("hg_perf_preset", function(_, old, new)
 	end
 end, "hg_perf_preset")
 
+-- The game leaves this off, and with it a third of the frames. Switched on once; whoever
+-- turns it off afterwards keeps it off.
+hook.Add("InitPostEntity", "hg_mcore_once", function()
+	timer.Simple(8, function()
+		if cookie.GetString("fractured_mcore") == "1" then return end
+		cookie.Set("fractured_mcore", "1")
+		RunConsoleCommand("gmod_mcore_test", "1")
+	end)
+end)
+
 local n = 0
 local function Add(group, convar, title, desc, typ, min, max, dec)
 	n = n + 1
@@ -77,6 +90,11 @@ Add(G, "hg_walk_pose", "Detailed walking", "Steps while turning, leaning into co
 Add(G, "hg_dynamic_fabric", "Moving clothes", "Cloth that swings with the body.", "bool")
 
 G = "Blood and bodies"
+-- (all of it is yours alone: two people with the same numbers here see the same blood)
+n = n + 1
+hg.settings:Add({ category = "Performance", convar = "hg_blood_quality", title = "Blood detail", type = "choice", min = 1, max = 2, order = n, choices = { { 1, "Normal" }, { 2, "Maximum" } },
+	desc = "Maximum: blood runs down bodies and faces, drips, pools and stays. Costs a lot of frames." })
+hg.settings.tbl.Performance.hg_blood_quality.group = G
 Add(G, "abl_quality", "Blood quality", "The heaviest setting in a big fight. 0 is low, 3 is ultra, 4 is extreme.", "int", 0, 4)
 Add(G, "abl_max_traces", "Blood calculations per frame", "How much flying blood is checked against walls and floors.", "int", 10, 400)
 Add(G, "abl_max_droplets", "Most blood drops", "0 lets the blood quality decide.", "int", 0, 4000)
@@ -87,7 +105,14 @@ Add(G, "abl_wound_max", "Detailed wounds per body", "Wounds you can look into.",
 Add(G, "hg_blood_fps", "Bleeding rate", "Drops per second out of a wound.", "int", 5, 60)
 Add(G, "hg_blood_draw_distance", "Bleeding up to", "Further away people do not visibly drip.", "int", 200, 4096)
 Add(G, "hg_artery_decals", "Cut arteries on the skin", "The open cut on necks and limbs.", "bool")
+Add(G, "hg_old_blood", "Old blood marks", "The simpler marks the game used to have on walls and floors.", "bool")
+Add(G, "hg_blood_sprites", "Blood drops as pictures", "Off, flying blood is drawn as thin trails instead.", "bool")
 Add(G, "hg_screen_blood", "Blood on your screen", "Drops on the glass when you are hit up close.", "bool")
+Add(G, "hg_screen_blood_intensity", "How much of it", "1 is normal.", "float", 0, 2, 1)
+Add(G, "hg_weapon_blood", "Blood on weapons", "Blades and clubs get bloodier the more they are used, and stay that way.", "bool")
+Add(G, "hg_puke_effects", "Vomit", "Off, it is only heard.", "bool")
+Add(G, "hg_foam_effects", "Foam at the mouth", "Seizures, overdoses and poison.", "bool")
+Add(G, "hg_mouth_drips", "Strings hanging from the mouth", "Spit, vomit and blood that hang from the lips. 0 is off, 1 only near you, 2 everywhere.", "int", 0, 2)
 Add(G, "hg_perf_max_corpses", "Corpses drawn at once", "Only the nearest ones. 0 draws all of them.", "int", 0, 40)
 
 G = "Fire, smoke and guns"

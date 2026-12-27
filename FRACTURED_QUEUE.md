@@ -1395,95 +1395,102 @@ Files sent: Downloads/Help is here.mp3, Downloads/BD spectate.mp3, Downloads/nek
 
 ### Checklist (short titles only, the words above count)
 
-- [ ] **232** The arm-holding pose is weird and happens too easily.
-- [ ] **233** Buck 120 knife is held wrong.
-- [ ] **234** Hold left click with a head in hand: grab it with one hand for an overhead throw, release throws; full-body animations.
-- [ ] **235** Foaming at the mouth shouldn't have a sound (strings of small popping sounds).
-- [ ] **236** Rivalry round-end screen is broken.
-- [ ] **237** Fractured round end: end music glitching, end screen glitching with errors.
-- [ ] **238** Rifle picture: stupid pose after seizure; and they still rotate slowly while posturing – never been fixed.
-- [ ] **239** Beatdown powers: bind middle mouse instead of G; bottom text "middle mouse button to use power"; when you gain a power, a power-up on-screen cover telling them so.
-- [ ] **240** Beatdown: never the card round end; new end screen after the winner screen showing all team stats (and further), winners doing emotes (act robot, dance, muscle, wave…).
-- [ ] **241** Better stabbing sounds: realistic, cloth when stabbing clothes, a little quieter.
-- [ ] **242** Two-handed slashing weapons (katana…): own cool animations separate from two-handed heavy ones; charged slash to the neck with a katana 75% behead (head comes off, not the "amputate" gib); guns can only amputate heads, never behead; harder with smaller weapons (must stab the neck a while). Also "beheading people is too easy in general".
-- [ ] **243** Move all blood settings into performance settings, all client-sided; same settings → same view.
-- [ ] **244** Scissors: new attacks, held in the finger holes, forward thrust, same for charge; inspect = little snip.
-- [ ] **245** Weapon models get progressively bloodier with use and keep the blood when unequipped.
-- [ ] **246** Pocket knife stab mode forward thrust (keep slashes).
-- [ ] **247** Torso slashes must not open the neck.
-- [ ] **248** More realistic blood gurgling sounds for neck slash ("find them online").
-- [ ] **249** Vomit drips from the mouth; performance settings for such things client and server side.
-- [ ] **250** Lodged objects hurt while moving and notify to get someone to remove them, or Q menu to remove it yourself: new animation and pull-out minigame on yourself; same for glass shards etc.
-- [ ] **251** Wheelbarrow fully remade: no clipping, realistic, running into someone knocks them over, collides with ragdolls so they fall in, friends can jump in and ride.
-- [ ] **252** Mace model broken while standing, fine in fake.
-- [ ] **253** Performance still bad: find out why (user 20 FPS as host, friend 70), tips, PC optimizations allowed (see section 1).
-- [ ] **254** Combo animations for consecutive hits with melees with alternates.
-- [ ] **255** Two-handed weapon (FUBAR): 2 extra arms in own shadow – bug is back.
-- [ ] **256** Unequipping two-handed weapons from the melee belt: improve, with animations.
-- [ ] **257** While charging a melee, mouse wheel changes the holding position (top/bottom/side).
-- [ ] **258** Brawl: unconscious 2 s = die, no timer shown.
-- [ ] **259** Beheaded heads despawn/disintegrate with the corpse.
-- [ ] **260** Push dagger in a traitor loadout: handle in the fist, blade through the knuckles; silent/very quiet equip (later: one probably exists in the files with broken animations → remake completely, add charge, alternates, block).
-- [ ] **261** Thrown into a wall at insane speed on the jaw → decapitation with the spinal cord connecting head and stump; grab it to pull it out.
-- [ ] **262** Grab intestines and pull them out: intense bleeding and pain.
-- [ ] **263** Holding someone + left click to beat them no longer works (it throws them).
-- [ ] **264** Voice module doesn't work for people hosting (listen server) → fix.
-- [ ] **265** Hide and seek: 5 min in, supply drops with melee weapons for hiders; when the timer runs out, escape areas (circle, like VIP); if all remaining hiders escape, an animation of police shooting the seekers.
-- [ ] **266** All bladed items poisonable with Curare vial.
-- [ ] **267** Jump while charging a kick allowed: jump+side = both-feet side kick, land on your side, get up quickly; jump+roundhouse = cool jumping roundhouse landing on your ass; same for the spinning hook.
-- [ ] **268** Hide-and-seek combat music for hiders in danger or attacking a seeker, hiders only.
-- [ ] **269** Stumbling against a wall >1 s → fall and slide down the wall.
-- [ ] **270** Out of breath walking: slightly slouched, full body; limping when in severe pain or with a cut artery in ankle/leg.
-- [ ] **271** New mode **"strange"**: start says Homicide but off/plain (plain font and colours, no model on the right, text in the middle); `strangeround.wav` intro; subtle horror: people crying near you, someone speaking behind you (turn → may be a black-figure jumpscare), picture ALLSEER in game files works like the FNAF3 marionette puppet (only you see it, follows your eyes, plane sounds); random player snatched (existing snatch feature) to somewhere secluded and cut to little pieces by an invisible ghost while screaming, body never found, only heard; after a few dead bodies you become schizophrenic: `Schizophrenia.mp3` (quiet, with black vignette, tension), many fake players, unreal phrases, questioning; black figure watches from afar and disappears instantly when seen; another attacks only if schizophrenic; players see their own appearance watching from afar, gone 0.5–1 s after coming on screen; faint distant laughing; dead players' bodies crawling client-side, stop and return when you come close with a slight hallucination; more subtle features allowed.
-- [ ] **272** Fractured homicide: more random events; fake players use real player animations; mode not very common, not super rare; pigeons use the new decapitated head feature; fix random bleeding from the sky after pigeons; pigeons leave the body limbless, headless, with torn stomach instead of eating it whole; police music corrupted/glitching.
-- [ ] **273** Normal homicide/submodes: with karma 0–15 a chance to spawn schizophrenic (jumpscares, cry a lot, no karma loss for killing them).
-- [ ] **274** Alcohol: loot/medicine, soothes pain, too much = drunk (stumbling, can be dragged; like overdose but less deadly), animation, TPIK, custom model, pop the cork, foams, pour into the mouth, harmless mouth foam.
-- [ ] **275** Tab menu shows the mode; Strange/Deception/Disguised show as "Homicide Regular", other submodes "Homicide <mode>".
-- [ ] **276** Broken arms while standing break at the elbow, not the shoulder.
-- [ ] **277** Broken limbs stay visible during get-up animations.
-- [ ] **278** Karma: gain back half of what's dealt to you; retaliation within 2 min of substantial damage costs nothing, killing them later costs half; traitor killing teammate gets sarcastic text ("Oh shit, I just killed my husband") also on round end (either way traitor/assistant), loses 30; client UI setting: arrow above the traitor teammate; police killing a bystander −35, shooting an attacker free; add other precautions.
-- [ ] **279** Charged kick: tap A/D switches to spinning hook, W back to side kick; more stomp variations: two-foot stomp only when fully charged (higher head chance), partial charge = one giant stomp with leg held high, very high chance to dislocate jaw/break mouth; more brutal stomp sounds.
-- [ ] **280** Dropkicks: less stumble, more launch.
-- [ ] **281** Loot in homicide modes: ammo and attachments fitting traitor/hero loadout guns, not common.
-- [ ] **282** Looting: boxes at random places instead of left to right; more things in lootables.
-- [ ] **283** Bots still recover from a slashed neck.
-- [ ] **284** Neck slash animation changes dynamically when the player is kicked/disrupted.
-- [ ] **285** Curb stomping should amputate the head, not decapitate.
-- [ ] **286** Pepper spray: realistic animations/reactions (existing blinded ones), TPIK, police spawn with it, very rare loot.
-- [ ] **287** Cigarettes: animations/TPIK, medicine tab, calm you (emotions, adrenaline), thoughts, cigarette in one hand + pistol in the other, too much = cough and worse aim, normal = slightly better aim.
-- [ ] **288** Carrying/working animations for the prop melees, sickle, rolling pin are bad → improve.
-- [ ] **289** Thrown blunt weapons disappear → fix.
-- [ ] **290** TPIK animations for applying poison/curare to weapons and cyanide to food.
-- [ ] **291** Physgun pickup scream/wiggle no longer works.
-- [ ] **292** Items lodged in players don't show correctly when standing (float around), e.g. spears.
-- [ ] **293** Thebaine and oxymorphone (rare; effects as described, realistic, positive small/negative large; insertable into food, alcohol, cigarettes).
-- [ ] **294** Potassium cyanide and other poisonables insertable into alcohol and cigarettes, not curare.
-- [ ] **295** Curare vial description: add "one of Dante's favorite weapons".
-- [ ] **296** Revamp forgiveness menu.
-- [ ] **297** Revamp bottom-right voice chat menu.
-- [ ] **298** Pistol equip animation like untrained street people.
-- [ ] **299** Replace gang war intro/end music; Bloods/Crips use the gangster over one-handed pose, better aim with those, worse with default.
-- [ ] **300** Emojis in text don't work.
-- [ ] **301** Helping up from a ledge: prompt E again to betray: lift over the shoulder and slam/throw off the ledge.
-- [ ] **302** Dual wielding pistols: prompt "E to dual wield, R to change gun", more recoil, right click fires right, left the other, can't reload ("I don't have any free hands"), also knives; losing/throwing the right one swaps the left over smoothly.
-- [ ] **303** More kicking variations and ways to put more kicks into charged kicks.
-- [ ] **304** More bruise decal variations.
-- [ ] **305** Vomit strings from the mouth, more disgusting face (not the decals).
-- [ ] **306** F6 commands: overdose, drunk etc.
-- [ ] **307** Landmine in traitor loadout (TPIK, model, price, level lock): step → animation, notification, sound; stay = fine; scissors disarm (self or others, animated); stepping off = small explosion that wrecks legs/feet.
-- [ ] **308** PFM-1 mine (picture) in traitor loadout: amputates feet, jumps up and flips, only hits who steps on it/extremely close, not overpowered; research it.
-- [ ] **309** Slasher mode: looks like Homicide Regular until the slasher spawns; more health/endurance, ghost-face costume, briefcase weapon.
-- [ ] **310** Card customization settings menu, bought with in-game money: flip animations, visuals, gold plating; not vibe coded.
-- [ ] **311** Choking someone + knife: prompt to slit the neck, realistic, held in the chokehold and laid down slowly.
-- [ ] **312** Infiltrators: knife behind = slit neck prompt; snap necks only with hands out; blunt = smash head prompt (immense brain damage).
-- [ ] **313** Small chain in traitor loadout: cheaper, nerfed fiber wire, own model, louder, no neck cutting, wraps and squeezes.
-- [ ] **314** Catching kicks (parry with fists then grab the leg, pull → they fall on their ass) should be easier.
-- [ ] **315** Charge kick UI a little nicer.
-- [ ] **316** "Improve the Indian War UI. It looks way too vibe coded." (work out which mode: likely the Lunatic Invasion or Neighborhood War `cl_nwar.lua`).
-- [ ] **317** `weapon_traitor_poison1`: from behind grab shoulder with left hand, syringe into the neck; stumble ~10 s, fall, convulse, survivors paralysed with brain damage; throwable syringe.
-- [ ] **318** Context menu amputate: add torso (splits in half).
-- [ ] **319** RTV music (sent file).
-- [ ] **320** More stumble variations and fist combat animations (punched in back of head, back, etc.; "sexy as hell").
-- [ ] **321** Players' eyes track you/combat realistically without performance cost.
-- [ ] **322** Ketamine (own design, see Wikipedia page).
-- [ ] **323** Friends must not be able to join while they sleep.
+- [x] **232** The arm-holding pose is weird and happens too easily. (tested in game)
+- [x] **233** Buck 120 knife is held wrong. (tested in game)
+- [x] **234** Hold left click with a head in hand: grab it with one hand for an overhead throw, release throws; full-body animations. (one-hand overhead throw, photographed)
+- [x] **235** Foaming at the mouth shouldn't have a sound (strings of small popping sounds). (tested in game)
+- [x] **236** Rivalry round-end screen is broken. (tested in game)
+- [x] **237** Fractured round end: end music glitching, end screen glitching with errors. (tested in game)
+- [x] **238** Rifle picture: stupid pose after seizure; and they still rotate slowly while posturing – never been fixed. (tested in game)
+- [x] **239** Beatdown powers: bind middle mouse instead of G; bottom text "middle mouse button to use power"; when you gain a power, a power-up on-screen cover telling them so. (middle mouse, POWER UP cover then a strip saying how to use it; own end: winners, team stats, standouts, winners dance/robot/flex/wave, never the cards; photographed)
+- [x] **240** Beatdown: never the card round end; new end screen after the winner screen showing all team stats (and further), winners doing emotes (act robot, dance, muscle, wave…). (middle mouse, POWER UP cover then a strip saying how to use it; own end: winners, team stats, standouts, winners dance/robot/flex/wave, never the cards; photographed)
+- [x] **241** Better stabbing sounds: realistic, cloth when stabbing clothes, a little quieter. (sounds mixed from recordings; played in game, not judged by ear)
+- [x] **242** Two-handed slashing weapons (katana…): own cool animations separate from two-handed heavy ones; charged slash to the neck with a katana 75% behead (head comes off, not the "amputate" gib); guns can only amputate heads, never behead; harder with smaller weapons (must stab the neck a while). Also "beheading people is too easy in general". (tested in game)
+- [x] **243** Move all blood settings into performance settings, all client-sided; same settings → same view. (tested in game)
+- [x] **244** Scissors: new attacks, held in the finger holes, forward thrust, same for charge; inspect = little snip. (tested in game)
+- [x] **245** Weapon models get progressively bloodier with use and keep the blood when unequipped. (photographed)
+- [x] **246** Pocket knife stab mode forward thrust (keep slashes). (tested in game)
+- [x] **247** Torso slashes must not open the neck. (tested in game)
+- [x] **248** More realistic blood gurgling sounds for neck slash ("find them online"). (heard working by log, not judged by ear)
+- [x] **249** Vomit drips from the mouth; performance settings for such things client and server side. (photographed)
+- [x] **250** Lodged objects hurt while moving and notify to get someone to remove them, or Q menu to remove it yourself: new animation and pull-out minigame on yourself; same for glass shards etc. (played and photographed)
+- [x] **251** Wheelbarrow fully remade: no clipping, realistic, running into someone knocks them over, collides with ragdolls so they fall in, friends can jump in and ride. (new entity ent_hg_wheelbarrow; tested in game: push, scoop up, ride, leave)
+- [x] **252** Mace model broken while standing, fine in fake. (tested in game)
+- [x] **253** Performance still bad: find out why (user 20 FPS as host, friend 70), tips, PC optimizations allowed (see section 1). (tested in game)
+- [x] **254** Combo animations for consecutive hits with melees with alternates. (tested in game)
+- [x] **255** Two-handed weapon (FUBAR): 2 extra arms in own shadow – bug is back. (tested in game)
+- [x] **256** Unequipping two-handed weapons from the melee belt: improve, with animations. (over the shoulder into the belt, slides in handle up, left hand helps; same way out; tested by picture)
+- [x] **257** While charging a melee, mouse wheel changes the holding position (top/bottom/side). (tested in game)
+- [x] **258** Brawl: unconscious 2 s = die, no timer shown. (dead 2.35 s after passing out, tested in game)
+- [x] **259** Beheaded heads despawn/disintegrate with the corpse. (tested in game)
+- [x] **260** Push dagger in a traitor loadout: handle in the fist, blade through the knuckles; silent/very quiet equip (later: one probably exists in the files with broken animations → remake completely, add charge, alternates, block). (new weapon_hg_pushdagger, own model, punches, guard, charge; traitor loadout Handshake; tested in game)
+- [x] **261** Thrown into a wall at insane speed on the jaw → decapitation with the spinal cord connecting head and stump; grab it to pull it out. (jaw first into a wall above ~800 units/s; head hangs on its spine, E takes it and pulling draws 17 bones out; tested by picture)
+- [x] **262** Grab intestines and pull them out: intense bleeding and pain. (bare hands, right button on an open belly; new ent_hg_gut; bleeds, hurts, tears off; hand-over-hand animation; tested)
+- [x] **263** Holding someone + left click to beat them no longer works (it throws them). (tested in game)
+- [x] **264** Voice module doesn't work for people hosting (listen server) → fix. (host message in chat, tab menu name)
+- [x] **265** Hide and seek: 5 min in, supply drops with melee weapons for hiders; when the timer runs out, escape areas (circle, like VIP); if all remaining hiders escape, an animation of police shooting the seekers. (supply drops from minute 5, way-out circles at time up, police scene when all got out, chase music when a hider hits a seeker)
+- [x] **266** All bladed items poisonable with Curare vial. (tested in game)
+- [x] **267** Jump while charging a kick allowed: jump+side = both-feet side kick, land on your side, get up quickly; jump+roundhouse = cool jumping roundhouse landing on your ass; same for the spinning hook. (tested in game)
+- [x] **268** Hide-and-seek combat music for hiders in danger or attacking a seeker, hiders only. (supply drops from minute 5, way-out circles at time up, police scene when all got out, chase music when a hider hits a seeker)
+- [x] **269** Stumbling against a wall >1 s → fall and slide down the wall. (tested in game)
+- [x] **270** Out of breath walking: slightly slouched, full body; limping when in severe pain or with a cut artery in ankle/leg. (tested in game)
+- [x] **271** New mode **"strange"**: start says Homicide but off/plain (plain font and colours, no model on the right, text in the middle); `strangeround.wav` intro; subtle horror: people crying near you, someone speaking behind you (turn → may be a black-figure jumpscare), picture ALLSEER in game files works like the FNAF3 marionette puppet (only you see it, follows your eyes, plane sounds); random player snatched (existing snatch feature) to somewhere secluded and cut to little pieces by an invisible ghost while screaming, body never found, only heard; after a few dead bodies you become schizophrenic: `Schizophrenia.mp3` (quiet, with black vignette, tension), many fake players, unreal phrases, questioning; black figure watches from afar and disappears instantly when seen; another attacks only if schizophrenic; players see their own appearance watching from afar, gone 0.5–1 s after coming on screen; faint distant laughing; dead players' bodies crawling client-side, stop and return when you come close with a slight hallucination; more subtle features allowed. (plain start screen, figures, Allseer, crawling body, snatch, schizophrenic after three bodies: all photographed)
+- [x] **272** Fractured homicide: more random events; fake players use real player animations; mode not very common, not super rare; pigeons use the new decapitated head feature; fix random bleeding from the sky after pigeons; pigeons leave the body limbless, headless, with torn stomach instead of eating it whole; police music corrupted/glitching. (pigeons photographed, real-player gait, extra figures; police song breaks up harder in Fractured; low karma start seen live)
+- [x] **273** Normal homicide/submodes: with karma 0–15 a chance to spawn schizophrenic (jumpscares, cry a lot, no karma loss for killing them). (pigeons photographed, real-player gait, extra figures; police song breaks up harder in Fractured; low karma start seen live)
+- [x] **274** Alcohol: loot/medicine, soothes pain, too much = drunk (stumbling, can be dragged; like overdose but less deadly), animation, TPIK, custom model, pop the cork, foams, pour into the mouth, harmless mouth foam. (tested in game 27 Dec)
+- [x] **275** Tab menu shows the mode; Strange/Deception/Disguised show as "Homicide Regular", other submodes "Homicide <mode>". (host message in chat, tab menu name)
+- [x] **276** Broken arms while standing break at the elbow, not the shoulder. (photographed on the host, with a gun, and in the side_leg get-up)
+- [x] **277** Broken limbs stay visible during get-up animations. (photographed on the host, with a gun, and in the side_leg get-up)
+- [x] **278** Karma: gain back half of what's dealt to you; retaliation within 2 min of substantial damage costs nothing, killing them later costs half; traitor killing teammate gets sarcastic text ("Oh shit, I just killed my husband") also on round end (either way traitor/assistant), loses 30; client UI setting: arrow above the traitor teammate; police killing a bystander −35, shooting an attacker free; add other precautions. (numbers checked live, text and arrow photographed)
+- [x] **279** Charged kick: tap A/D switches to spinning hook, W back to side kick; more stomp variations: two-foot stomp only when fully charged (higher head chance), partial charge = one giant stomp with leg held high, very high chance to dislocate jaw/break mouth; more brutal stomp sounds. (tested in game)
+- [x] **280** Dropkicks: less stumble, more launch. (tested in game)
+- [x] **281** Loot in homicide modes: ammo and attachments fitting traitor/hero loadout guns, not common. (boxes photographed, 4000 rolls counted)
+- [x] **282** Looting: boxes at random places instead of left to right; more things in lootables. (boxes photographed, 4000 rolls counted)
+- [x] **283** Bots still recover from a slashed neck. (tested in game)
+- [x] **284** Neck slash animation changes dynamically when the player is kicked/disrupted. (built and tested in game 27 Dec)
+- [x] **285** Curb stomping should amputate the head, not decapitate. (tested in game)
+- [x] **286** Pepper spray: realistic animations/reactions (existing blinded ones), TPIK, police spawn with it, very rare loot. (tested in game 27 Dec)
+- [x] **287** Cigarettes: animations/TPIK, medicine tab, calm you (emotions, adrenaline), thoughts, cigarette in one hand + pistol in the other, too much = cough and worse aim, normal = slightly better aim. (tested in game 27 Dec)
+- [x] **288** Carrying/working animations for the prop melees, sickle, rolling pin are bad → improve. (tested in game)
+- [x] **289** Thrown blunt weapons disappear → fix. (tested in game)
+- [x] **290** TPIK animations for applying poison/curare to weapons and cyanide to food. (tested in game 27 Dec)
+- [x] **291** Physgun pickup scream/wiggle no longer works. (tested in game)
+- [x] **292** Items lodged in players don't show correctly when standing (float around), e.g. spears. (tested in game)
+- [x] **293** Thebaine and oxymorphone (rare; effects as described, realistic, positive small/negative large; insertable into food, alcohol, cigarettes). (tested in game 27 Dec)
+- [x] **294** Potassium cyanide and other poisonables insertable into alcohol and cigarettes, not curare. (tested in game 27 Dec)
+- [x] **295** Curare vial description: add "one of Dante's favorite weapons". (tested in game)
+- [x] **296** Revamp forgiveness menu. (tested in game)
+- [x] **297** Revamp bottom-right voice chat menu. (tested in game)
+- [x] **298** Pistol equip animation like untrained street people. (photographed on a bot: gun swung out sideways, free hand joins late)
+- [x] **299** Replace gang war intro/end music; Bloods/Crips use the gangster over one-handed pose, better aim with those, worse with default. (both songs copied into fractured content 2; gang classes hold pistols sideways, 0.55 sway/recoil, other holds 1.9; checked on a bot, music not heard)
+- [x] **300** Emojis in text don't work. (tested in game)
+- [x] **301** Helping up from a ledge: prompt E again to betray: lift over the shoulder and slam/throw off the ledge. (E again while pulling somebody up: hoist over the shoulder, overhead, slammed down and forwards off the ledge; photographed from outside and own eyes, damage on landing)
+- [x] **302** Dual wielding pistols: prompt "E to dual wield, R to change gun", more recoil, right click fires right, left the other, can't reload ("I don't have any free hands"), also knives; losing/throwing the right one swaps the left over smoothly. (pistols and knives in pairs, prompt E/R, LMB left RMB right, no reload, throw + hand over; photographed)
+- [x] **303** More kicking variations and ways to put more kicks into charged kicks. (tested in game)
+- [x] **304** More bruise decal variations. (tested in game)
+- [x] **305** Vomit strings from the mouth, more disgusting face (not the decals). (photographed)
+- [x] **306** F6 commands: overdose, drunk etc. (built and tested in game 27 Dec)
+- [x] **307** Landmine in traitor loadout (TPIK, model, price, level lock): step → animation, notification, sound; stay = fine; scissors disarm (self or others, animated); stepping off = small explosion that wrecks legs/feet. (built and tested in game 27 Dec)
+- [x] **308** PFM-1 mine (picture) in traitor loadout: amputates feet, jumps up and flips, only hits who steps on it/extremely close, not overpowered; research it. (built and tested in game 27 Dec)
+- [x] **309** Slasher mode: looks like Homicide Regular until the slasher spawns; more health/endurance, ghost-face costume, briefcase weapon. (built and tested 27 Dec)
+- [x] **310** Card customization settings menu, bought with in-game money: flip animations, visuals, gold plating; not vibe coded. (Settings > Cards, built and tested 27 Dec)
+- [x] **311** Choking someone + knife: prompt to slit the neck, realistic, held in the chokehold and laid down slowly. (built and tested in game 27 Dec)
+- [x] **312** Infiltrators: knife behind = slit neck prompt; snap necks only with hands out; blunt = smash head prompt (immense brain damage). (built and tested in game 27 Dec)
+- [x] **313** Small chain in traitor loadout: cheaper, nerfed fiber wire, own model, louder, no neck cutting, wraps and squeezes. (built and tested in game 27 Dec)
+- [x] **314** Catching kicks (parry with fists then grab the leg, pull → they fall on their ass) should be easier. (tested in game)
+- [x] **315** Charge kick UI a little nicer. (tested in game)
+- [x] **316** "Improve the Indian War UI. It looks way too vibe coded." (work out which mode: likely the Lunatic Invasion or Neighborhood War `cl_nwar.lua`). (tested in game)
+- [x] **317** `weapon_traitor_poison1`: from behind grab shoulder with left hand, syringe into the neck; stumble ~10 s, fall, convulse, survivors paralysed with brain damage; throwable syringe. (built and tested in game 27 Dec)
+- [x] **318** Context menu amputate: add torso (splits in half). (built and tested in game 27 Dec)
+- [x] **319** RTV music (sent file). (tested in game)
+- [x] **320** More stumble variations and fist combat animations (punched in back of head, back, etc.; "sexy as hell"). (tested in game)
+- [x] **321** Players' eyes track you/combat realistically without performance cost. (tested in game)
+- [x] **322** Ketamine (own design, see Wikipedia page). (tested in game 27 Dec)
+- [x] **323** Friends must not be able to join while they sleep. (tested in game)
+
+### Finished 27 Dec 2026
+Everything in the seventh list (232-323) is made, tested in game and copied to Fractured-main. Left for the user: upload "fractured content 2" again (1845 MB).
+Test commands: forgive_test (while dead), voice_list_test, mouth_drips_test [0-4] [0-1], abl_wound_test blunt, hg_cards.
+
+### 27 Dec, after the seventh list (done)
+Melee weapons hang on the drawn hand (weapon_melee.lua), less walking wobble; plain stab sounds; beer, vials and PFM-1 remodelled; beer is drunk from the neck; one fentanyl needle staggers; slasher enters silently, shown after his first kill.

@@ -89,6 +89,7 @@ end
 local function Reset()
 	timer.Remove("Beatdown_Tick")
 	hook.Remove("Think", "Beatdown_Raise")
+	MODE.OutAt = {}
 	MODE.Places, MODE.Gone, MODE.NextDrop, MODE.Late, MODE.Blood = {}, {}, nil, nil, nil
 	for _, e in ipairs(ents.FindByClass("ent_hg_supplydrop")) do e:Remove() end
 	for _, ply in player.Iterator() do
@@ -101,6 +102,7 @@ local function Reset()
 		SetTeam(ply, 0) SetLives(ply, 0) SetBack(ply, nil) SetStreak(ply, 0) SetOut(ply, nil)
 		ply:SetNWInt("bd_kills", 0) ply:SetNWInt("bd_deaths", 0)
 		ply.bdHit, ply.bdSpot, ply.bdKills, ply.bdDeaths = nil, nil, 0, 0
+	ply.bdSum = { hits = 0, heads = 0, dealt = 0, took = 0, best = 0, used = 0, raised = 0 } -- for the end
 		ply.bdNemesis, ply.bdLast, ply.bdBeat, ply.bdCombo, ply.bdHelp = nil, nil, 0, nil, nil
 		ply:SetNWBool("bd_last", false) ply:SetNWEntity("bd_helps", NULL) ply:SetNWFloat("bd_help", 0)
 		SetSafe(ply, nil) ShowBeat(ply)
@@ -419,6 +421,8 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	local with = dmg:GetInflictor()
 	local now = CurTime()
 	local hit = math.max(dmg:GetDamage(), v.bdRawAt == now and v.bdRaw * 0.8 or 0)
+	if a.bdSum then a.bdSum.dealt = a.bdSum.dealt + hit end
+	if v.bdSum then v.bdSum.took = v.bdSum.took + hit end
 	if IsValid(with) and with:IsRagdoll() or hit < 0.5 then return end
 	v.bdHit = { by = a, at = now }
 	local ko
@@ -472,6 +476,10 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	local c = a.bdCombo
 	if not c or now - c.at > MODE.BD_COMBO then c = { n = 0 } a.bdCombo = c end
 	c.n, c.at = c.n + 1, now
+	if a.bdSum then
+		a.bdSum.hits, a.bdSum.best = a.bdSum.hits + 1, math.max(a.bdSum.best, c.n)
+		if hitgroup == HITGROUP_HEAD then a.bdSum.heads = a.bdSum.heads + 1 end
+	end
 	net.Start("bd_hit")
 	net.WriteEntity(v)
 	net.WriteUInt(math.min(c.n, 255), 8)
@@ -504,6 +512,8 @@ local function TeamOut(n)
 	if #list == 0 then return end
 	for _, p in ipairs(list) do if Left(p) then return end end
 	MODE.Gone[n] = true
+	MODE.OutAt = MODE.OutAt or {}
+	MODE.OutAt[n] = CurTime()
 	table.insert(MODE.Places, 1, n)
 	net.Start("bd_out")
 	net.WriteUInt(n, 3)
@@ -737,6 +747,7 @@ local function UsePower(ply, n)
 	local P = May(ply, n)
 	if not P then return false end
 	SetStreak(ply, ply.bdStreak - P.cost)
+	if ply.bdSum then ply.bdSum.used = ply.bdSum.used + 1 end
 	if P.id == "fury" then StartCharge(ply) return true end
 	SetPower(ply, n)
 	ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, CurTime() + P.len + 0.2)
@@ -1001,6 +1012,7 @@ local function Helping(ply, now)
 	ply.bdBeat = math.min(ply.bdBeat or 0, 35)
 	ShowBeat(ply)
 	SetSafe(ply, now + 1.9)
+	if ply.bdHelper and ply.bdHelper.bdSum then ply.bdHelper.bdSum.raised = ply.bdHelper.bdSum.raised + 1 end
 	ply.bdHelp, ply.bdHelper = nil, nil
 	ply:SetNWFloat("bd_help", 0)
 	ply:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 70, 110)
@@ -1261,6 +1273,7 @@ function MODE:EndRound()
 			return a.bdDeaths < b.bdDeaths
 		end)
 		net.WriteUInt(n, 3)
+		net.WriteUInt(math.Clamp(math.Round((MODE.OutAt and MODE.OutAt[n] or CurTime()) - (MODE.Began or CurTime())), 0, 4095), 12)
 		net.WriteUInt(math.min(#list, 63), 6)
 		for i = 1, math.min(#list, 63) do
 			local p = list[i]
@@ -1268,6 +1281,8 @@ function MODE:EndRound()
 			net.WriteString(p:Nick())
 			net.WriteUInt(math.min(p.bdKills or 0, 255), 8)
 			net.WriteUInt(math.min(p.bdDeaths or 0, 15), 4)
+			local s = p.bdSum or {}
+			for _, key in ipairs(MODE.BD_SUMS) do net.WriteUInt(math.Clamp(math.floor(s[key] or 0), 0, 65535), 16) end
 		end
 	end
 	net.WriteUInt(math.Clamp(math.Round(CurTime() - (MODE.Began or CurTime())), 0, 4095), 12)

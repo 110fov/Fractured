@@ -128,12 +128,7 @@ hg.settings:AddOpt("Performance","hg_attachment_draw_distance", "Attachment Draw
 hg.settings:AddOpt("Performance","hg_maxsmoketrails", "Maximum Smoke Trails", nil, nil, "int")
 hg.settings:AddOpt("Performance","hg_tpik_distance", "TPIK Render Distance", true, nil, "int")
 
-hg.settings:Add({ category = "Blood", convar = "hg_blood_quality", title = "Blood detail", type = "choice", min = 1, max = 2, order = 1, choices = { { 1, "Normal" }, { 2, "Maximum" } },
-	desc = "Maximum: blood runs down bodies and faces, drips, pools and stays. Only on your screen, and it costs a lot of frames." })
-hg.settings:AddOpt("Blood","hg_blood_draw_distance", "Blood Draw Distance")
-hg.settings:AddOpt("Blood","hg_blood_fps", "Blood FPS")
-hg.settings:AddOpt("Blood","hg_blood_sprites", "Blood Sprites (DISABLED FOR EVERYONE)")
-hg.settings:AddOpt("Blood","hg_old_blood", "Old blood")
+-- (everything about blood is under Performance: cl_menu_performance.lua)
 
 hg.settings:AddOpt("UI","hg_font", "Set Custom Font", false, true)
 -- hg_roundend_cardstyle is read by homigrad/roundend/cl_roundend.lua

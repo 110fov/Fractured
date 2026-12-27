@@ -37,10 +37,10 @@ local FLESH = {
 	"physics/flesh/flesh_squishy_impact_hard2.wav",
 	"physics/flesh/flesh_squishy_impact_hard3.wav",
 	"physics/flesh/flesh_squishy_impact_hard4.wav",
-	"weapons/knife/knife_hit1.wav",
-	"weapons/knife/knife_hit2.wav",
-	"weapons/knife/knife_hit3.wav",
-	"weapons/knife/knife_hit4.wav"
+	"snd_jack_hmcd_knifestab.wav",
+	"weapons/awoi/melee/knife_hitflesh.wav",
+	"snd_jack_hmcd_knifestab.wav",
+	"weapons/awoi/melee/knife_hitflesh.wav"
 }
 
 local BLUNT = {

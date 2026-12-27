@@ -119,9 +119,9 @@ function E.Has(text) return string.find(text, E.Pattern) ~= nil end
 function E.Index(ch) return utf8.codepoint(ch) - BASE end
 
 -- :names: and pasted ones into the private character
-function E.In(text)
-	-- nobody gets to send the private ones themselves
-	text = string.gsub(text, E.Pattern, "")
+function E.In(text, keep)
+	-- nobody gets to send the private ones themselves (keep: it has been through here before)
+	if not keep then text = string.gsub(text, E.Pattern, "") end
 	if string.find(text, ":", 1, true) then
 		text = string.gsub(text, ":([%w_]+):", function(name)
 			local e = byName[string.lower(name)]
@@ -350,3 +350,47 @@ function E.Open(parent, x, y, pick)
 	return p
 end
 function E.Close() if IsValid(E.panel) then E.panel:Remove() end end
+---------------------------------------------------------------------------
+-- The words over people's heads come from another addon (zc_chatvoice), which types them out
+-- byte by byte in plain text. While it draws, its text goes through here
+---------------------------------------------------------------------------
+local function Typed(text)
+	-- a character of which only the first half is there yet, a :name that is still being typed
+	for i = 1, 3 do
+		if text == "" or utf8.len(text) then break end
+		text = string.sub(text, 1, -2)
+	end
+	text = E.In(text)
+	text = string.gsub(text, ":[%w_]*%-[%w_%-]*:", "-") -- too far away to be made out
+	return (string.gsub(text, "([%s%p]):[%w_]*$", "%1"):gsub("^:[%w_]*$", ""))
+end
+local function Over(paint)
+	return function(...)
+		local size, simple = surface.GetTextSize, draw.SimpleText
+		surface.GetTextSize = function(text) return E.Size(Typed(text)) end
+		draw.SimpleText = function(text, font, x, y, color, ax, ay)
+			local was = surface.GetTextSize
+			surface.GetTextSize = size
+			text = Typed(text)
+			if E.Has(text) then
+				surface.SetFont(font)
+				local w, h = E.Size(text)
+				E.Text(text, x - (ax == TEXT_ALIGN_CENTER and w / 2 or 0), y - (ay == TEXT_ALIGN_CENTER and h / 2 or 0), color.a, function(piece, at)
+					surface.SetTextColor(color.r, color.g, color.b, color.a)
+					surface.SetTextPos(at, y - h / 2)
+					surface.DrawText(piece)
+				end)
+			else simple(text, font, x, y, color, ax, ay) end
+			surface.GetTextSize = was
+		end
+		local ok, err = pcall(paint, ...)
+		surface.GetTextSize, draw.SimpleText = size, simple
+		if not ok then ErrorNoHalt(err .. "\n") end
+	end
+end
+timer.Create("hg_emoji_heads", 3, 0, function()
+	local f = (hook.GetTable().HUDPaint or {}).zc_chatvoice
+	if not isfunction(f) or f == E.HeadPaint then return end
+	E.HeadPaint = Over(f)
+	hook.Add("HUDPaint", "zc_chatvoice", E.HeadPaint)
+end)

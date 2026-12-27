@@ -285,7 +285,7 @@ function HU.LiftHands(ply, wpn, o, w)
 	body = IsValid(body) and body or v
 	local t = CurTime() - o.at
 	local stage = o.stage
-	w = w * (stage == REACH and Smooth(t / 0.4) or stage == LAID and 1 - Smooth((t - 0.12) / 0.4) or 1)
+	w = w * (stage == REACH and Smooth(t / 0.4) or stage == LAID and 1 - Smooth((t - 0.12) / 0.4) or stage == HU.BETRAY and 1 - Smooth((t - HU.BetrayLen + 0.06) / 0.2) or 1)
 	if w <= 0.01 then return end
 	local spine, pelvis = H.BoneMat(body, B .. "Spine2"), H.BoneMat(body, B .. "Pelvis")
 	if not spine or not pelvis then return end
@@ -305,7 +305,7 @@ function HU.LiftHands(ply, wpn, o, w)
 			side3 = side3 - su * side3:Dot(su) - sf * side3:Dot(sf)
 			side3:Normalize()
 			local late = side == "R" and 0 or 0.32
-			local go = stage == GRIP and Smooth((t - late) / 0.42) or (stage == BACK or stage == LAID) and 1 or 0
+			local go = stage == GRIP and Smooth((t - late) / 0.42) or (stage == BACK or stage == LAID) and 1 or stage == HU.BETRAY and Smooth((t - late * 0.5) / 0.35) or 0
 			local open = stage == REACH and 1 - Smooth((t - 0.5) / 0.12) or stage == GRIP and sin(clamp((t - late) / 0.42, 0, 1) * pi) * 0.7 or stage == LAID and Smooth(t / 0.15) or 0
 			-- round the shoulder: the fingers behind it, the heel of the hand in the armpit
 			local at1 = sm:GetTranslation() + side3 * (2.6 + 2.5 * open) - su * 1.6 - sf * (0.4 - 3 * open)

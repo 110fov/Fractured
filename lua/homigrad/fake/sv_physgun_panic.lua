@@ -135,7 +135,7 @@ local function KeepInBeam(ply, who, far)
 	end)
 end
 
-hook.Add("PhysgunPickup", "hg_physgun_panic", function(ply, ent)
+local function Lift(ply, ent)
 	if not cvOn:GetBool() or not ent:IsPlayer() or not ent:Alive() or ent:InVehicle() then return end
 	if ent:GetMoveType() ~= MOVETYPE_WALK or IsValid(ent.FakeRagdoll) or not MayLift(ply, ent) then return end
 	if (ent.hgLiftFakeAt or 0) < CurTime() then
@@ -149,7 +149,12 @@ hook.Add("PhysgunPickup", "hg_physgun_panic", function(ply, ent)
 		end)
 	end
 	return false
-end, -2) -- before ULX says yes
+end
+-- before ULX says yes. ULib brings its own hook library, and what was there before it comes
+-- (Fractured often is) loses its place in the line: so once more when everything is loaded
+local function Hook() hook.Remove("PhysgunPickup", "hg_physgun_panic") hook.Add("PhysgunPickup", "hg_physgun_panic", Lift, -2) end
+Hook()
+hook.Add("InitPostEntity", "hg_physgun_panic", function() timer.Simple(0, Hook) end)
 
 concommand.Add("hg_physgun_panic_test", function(ply, _, args)
 	if IsValid(ply) and not ply:IsAdmin() then return end

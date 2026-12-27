@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_hg_prop"
 SWEP.PrintName = "Wheelbarrow"
-SWEP.Instructions = "A wheelbarrow. Hold it with both hands and run into people to knock them down. Watch out for walls.\n\nLet go of it to leave it standing."
+SWEP.Instructions = "A wheelbarrow. Take it by the handles and run into people: they end up in it. Somebody can jump into it and ride along. Watch out for walls.\n\nLet go of it to leave it standing."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -86,68 +86,30 @@ SWEP.MeleeSize = 5
 SWEP.MeleeCharge = false
 SWEP.IsWheelbarrow = true
 SWEP.Turn = 0.45       -- how fast it lets itself be turned
-SWEP.RamSpeed = 170    -- people fall from here
-SWEP.WallSpeed = 110   -- and it bounces off walls from here
-SWEP.RamDamage = 28
-SWEP.RamPush = 420
-SWEP.RamStun = 2
 
 function SWEP:CanPrimaryAttack() return false end
 function SWEP:CanSecondaryAttack() return false end
 function SWEP:CanBlock() return false end
 function SWEP:PrimaryAttack() end
 function SWEP:SecondaryAttack() end
-if CLIENT then
-	function SWEP:AdjustMouseSensitivity() return self.Turn end
-end
+function SWEP:Barrow() local w = self:GetNWEntity("hgBarrow") return IsValid(w) and w or nil end
 
 local function Pushing(ply)
 	local wep = ply:GetActiveWeapon()
 	return IsValid(wep) and wep.IsWheelbarrow and ply:Alive() and not IsValid(ply.FakeRagdoll) and not ply:InVehicle() and wep or nil
 end
 
-function SWEP:PropPlace(pos, ang)
-	local ply = self.lastPusher
-	if not IsValid(ply) or ply:GetPos():DistToSqr(pos) > 22500 then return pos, ang end
-	local yaw = Angle(0, ply:EyeAngles().y, 0)
-	return ply:GetPos() + yaw:Forward() * 40 + vector_up * 22, yaw
-end
-
--- it rocks with the steps, and leans the other way in a turn
-function SWEP:ModelAnimAdd(model, pos, ang)
-	local ply = self:GetOwner()
-	if not IsValid(ply) then return pos, ang end
-	local dt = FrameTime()
-	self.sway = Lerp(math.min(dt * 8, 1), self.sway or 0, math.Clamp(ply:GetVelocity():Length2D() / 250, 0, 1))
-	local s, t = self.sway, CurTime() * 9
-	pos = pos + ang:Up() * (math.abs(math.sin(t)) * 0.8 * s)
-	ang:RotateAroundAxis(ang:Forward(), math.sin(t) * 3 * s)
-	ang:RotateAroundAxis(ang:Right(), math.sin(t * 2) * 1.5 * s)
-	if CLIENT and dt > 0 then
-		local yaw = ply:EyeAngles().y
-		local diff = math.AngleDifference(yaw, self.lastYaw or yaw) / dt / 60
-		self.lastYaw = yaw
-		self.turning = Lerp(math.min(dt * 10, 1), self.turning or 0, math.Clamp(diff, -12, 12))
-		pos = pos - ang:Right() * (self.turning * 0.4)
-		ang:RotateAroundAxis(ang:Up(), self.turning * 1.2)
-	end
-	return pos, ang
-end
-
 -- nobody ducks behind it, and it does not go through a wall
 hook.Add("StartCommand", "hg_wheelbarrow", function(ply, cmd)
-	if Pushing(ply) then cmd:RemoveKey(IN_DUCK) end
+	if Pushing(ply) then cmd:RemoveKey(IN_DUCK) cmd:RemoveKey(IN_JUMP) end
 end)
 
 local function Wall(ply, yaw, far)
-	local start = ply:GetPos() + vector_up * 26
+	local start = ply:GetPos() + vector_up * 24
 	return util.TraceHull({
-		start = start,
-		endpos = start + yaw * far,
-		mins = Vector(-16, -16, -12),
-		maxs = Vector(16, 16, 22),
+		start = start, endpos = start + yaw * far, mins = Vector(-10, -10, -4), maxs = Vector(10, 10, 14),
 		filter = function(ent)
-			if ent == ply or ent.IsWheelbarrowPhys or ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon() then return false end
+			if ent == ply or ent.IsWheelbarrowEnt or ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon() then return false end
 			local group = ent:GetCollisionGroup()
 			if group == COLLISION_GROUP_DEBRIS or group == COLLISION_GROUP_WEAPON then return false end
 			local phys = ent:GetPhysicsObject()
@@ -157,146 +119,114 @@ local function Wall(ply, yaw, far)
 end
 
 hook.Add("SetupMove", "hg_wheelbarrow", function(ply, mv)
-	if not Pushing(ply) then return end
+	local wep = Pushing(ply)
+	if not wep then return end
+	-- what lies in it has to be pushed as well
+	local w = wep:Barrow()
+	local load = w and w:GetNWFloat("hgLoad", 0) or 0
+	if load > 5 then
+		local k = Lerp(math.Clamp(load / 90, 0, 1), 1, 0.72)
+		mv:SetMaxClientSpeed(mv:GetMaxClientSpeed() * k)
+		mv:SetMaxSpeed(mv:GetMaxSpeed() * k)
+	end
 	local yaw = Angle(0, mv:GetAngles().y, 0):Forward()
 	if mv:GetForwardSpeed() <= 0 and mv:GetVelocity():Dot(yaw) <= 0 then return end
-	local tr = Wall(ply, yaw, 50)
+	local tr = Wall(ply, yaw, 76)
 	if not tr.Hit or tr.HitNormal.z > 0.5 then return end
 	local into = mv:GetVelocity():Dot(yaw)
 	if into > 0 then mv:SetVelocity(mv:GetVelocity() - yaw * into) end
 	if mv:GetForwardSpeed() > 0 then mv:SetForwardSpeed(0) end
 end)
 
-if CLIENT then return end
-
--- (what stands in front of them is a real prop, so loose things are pushed out of the way)
-hook.Add("ShouldCollide", "hg_wheelbarrow", function(a, b)
-	local barrow = a.IsWheelbarrowPhys and a or b.IsWheelbarrowPhys and b
-	if not barrow then return end
-	local other, ply = barrow == a and b or a, barrow.holder
-	if IsValid(ply) and (other == ply or other == ply.FakeRagdoll) then return false end
-end)
-
-function SWEP:LeaveBody()
-	if IsValid(self.body) then self.body:Remove() end
-	self.body = nil
-	if self.wheel then self.wheel:Stop() self.wheel = nil end
-end
-
-function SWEP:MoveBody(ply)
-	local yaw = Angle(0, ply:EyeAngles().y, 0)
-	local at = ply:GetPos() + yaw:Forward() * 44 + vector_up * 20
-	local body = self.body
-	if not IsValid(body) then
-		body = ents.Create("prop_physics")
-		if not IsValid(body) then return end
-		body:SetModel(self.WorldModelExchange)
-		body:SetPos(at)
-		body:SetAngles(yaw)
-		body.dontPickup, body.IsWheelbarrowPhys, body.holder = true, true, ply
-		body:Spawn()
-		body:SetNoDraw(true)
-		body:DrawShadow(false)
-		body:SetCustomCollisionCheck(true)
-		body:CollisionRulesChanged()
-		local phys = body:GetPhysicsObject()
-		if IsValid(phys) then
-			phys:SetMass(45)
-			phys:EnableDrag(false)
-			phys:EnableGravity(false)
-		end
-		self.body = body
+if CLIENT then
+	function SWEP:AdjustMouseSensitivity() return self.Turn end
+	-- (what is seen is the real one in front of them)
+	function SWEP:DrawWorldModel2(...)
+		self.hgDrawHide = true
+		return baseclass.Get("weapon_hg_prop").DrawWorldModel2(self, ...)
 	end
-	local phys = body:GetPhysicsObject()
-	if not IsValid(phys) then return end
-	phys:Wake()
-	phys:ComputeShadowControl({
-		secondstoarrive = 0.05, pos = at, angle = yaw, maxangular = 5000, maxangulardamp = 10000, maxspeed = 2500,
-		maxspeeddamp = 10000, dampfactor = 0.85, teleportdistance = 120, deltatime = FrameTime(),
-	})
-end
 
-function SWEP:Crash(ply, dir, speed)
-	if (self.nextCrash or 0) > CurTime() then return end
-	local tr = Wall(ply, dir, 58)
-	if not tr.Hit or tr.HitSky or tr.HitNormal.z > 0.5 then return end
-	self.nextCrash = CurTime() + 0.55
-	local back = tr.HitNormal - dir * 0.4
-	back.z = 0
-	back:Normalize()
-	ply:SetVelocity(-ply:GetVelocity() + back * math.Clamp(speed * 1.1, 180, 340) + vector_up * 95)
-	ply:ViewPunch(Angle(-4, math.random(-3, 3), 0))
-	ply:EmitSound("physics/metal/metal_barrel_impact_hard" .. math.random(1, 3) .. ".wav", 75, math.random(92, 108))
-end
-
-function SWEP:Ram(ply, dir)
-	local start = ply:GetPos() + vector_up * 20
-	local tr = util.TraceHull({ start = start, endpos = start + dir * 55, mins = Vector(-20, -20, -10), maxs = Vector(20, 20, 45), filter = { ply, self, self.body } })
-	local hit = tr.Entity
-	if not IsValid(hit) or not (hit:IsPlayer() and hit:Alive() or hit:IsNPC()) or (hit.hgRammed or 0) > CurTime() then return end
-	hit.hgRammed = CurTime() + 1.2
-	local push = dir * self.RamPush + vector_up * 150
-	local dmg = DamageInfo()
-	dmg:SetAttacker(ply)
-	dmg:SetInflictor(self)
-	dmg:SetDamage(self.RamDamage)
-	dmg:SetDamageType(DMG_CRUSH)
-	dmg:SetDamagePosition(tr.HitPos)
-	dmg:SetDamageForce(push)
-	hit:TakeDamageInfo(dmg)
-	hit:EmitSound("physics/metal/metal_barrel_impact_hard" .. math.random(1, 3) .. ".wav", 72, math.random(90, 110))
-	hit:SetVelocity(push)
-	ply:SetVelocity(ply:GetVelocity() * -0.35)
-	if not hit:IsPlayer() then return end
-	if hg.NoteKnock then hg.NoteKnock(hit, dir, 90) end
-	hg.LightStunPlayer(hit, self.RamStun)
-	timer.Simple(0.05, function()
-		local rag = IsValid(hit) and hit.FakeRagdoll
-		if not IsValid(rag) then return end
-		for i = 0, rag:GetPhysicsObjectCount() - 1 do
-			local phys = rag:GetPhysicsObjectNum(i)
-			if IsValid(phys) then phys:Wake() phys:SetVelocity(push) end
+	-- both hands round the handles (cl_tpik.lua)
+	function hg.WheelbarrowHands(ply, ent, wpn)
+		local w = wpn.Barrow and wpn:Barrow()
+		if not w or ent ~= ply then return end
+		local H = hg.FracHands
+		local fr = H and H.Frame(ply)
+		if not fr then return end
+		local r, l = w:Grips()
+		local along = w:GetForward()
+		for side, at in pairs({ R = r, L = l }) do
+			if side == "R" and hg.CanUseRightHand(ply) or side == "L" and hg.CanUseLeftHand(ply) then
+				ply[side == "R" and "lerp_rh" or "lerp_lh"] = 1
+				local s = side == "R" and 1 or -1
+				-- fingers from outside under it, the palm turned in and up
+				local palm = (-fr.right * s * 0.72 + fr.up * 0.55):GetNormalized()
+				local fingers = (-fr.up * 0.62 - fr.right * s * 0.5 + along * 0.4):GetNormalized()
+				fingers = (fingers - palm * fingers:Dot(palm)):GetNormalized()
+				local ang = H.PalmAngle(fingers, palm)
+				H.ElbowOut(ply, fr, side, 7, 13, -5)
+				H.Place(ply, wpn, side, H.Reach(fr, side, H.WristFor(at - palm * 1.2, ang), 24), ang, 1)
+				H.Fingers(ply, side, { -60, -72, -46, w = 1, tuck = 0.8 })
+			end
 		end
-	end)
+	end
+
+	-- the whole body behind it: leaning in, harder with the pace and the load
+	function SWEP:FracBody()
+		local ply = self:GetOwner()
+		if not IsValid(ply) or not self:Barrow() then return end
+		local yaw = Angle(0, ply:EyeAngles().y, 0)
+		local v = ply:GetVelocity()
+		local push = math.Clamp(v:Dot(yaw:Forward()) / 220, -0.6, 1)
+		local load = math.Clamp(self:Barrow():GetNWFloat("hgLoad", 0) / 90, 0, 1)
+		self.push = Lerp(1 - math.exp(-FrameTime() * 6), self.push or 0, push)
+		local p, step = self.push, math.sin(CurTime() * 9) * math.abs(self.push)
+		return 9 + 13 * p + 6 * load * math.max(p, 0), 3 + 2.5 * math.max(p, 0) + 1.5 * load, 3.5 * step, 1.6 * step
+	end
+	return
 end
 
 function SWEP:Think()
 	baseclass.Get("weapon_hg_prop").Think(self)
 	local ply = self:GetOwner()
-	if not IsValid(ply) or not ply:IsPlayer() or Pushing(ply) ~= self then self:LeaveBody() return end
-	self.lastPusher = ply
-	self:MoveBody(ply)
-	local vel = ply:GetVelocity()
-	local speed = vel:Length2D()
-	if ply:OnGround() and speed > 40 then
-		if not self.wheel then
-			self.wheel = CreateSound(ply, "physics/metal/metal_box_scrape_smooth_loop1.wav")
-			self.wheel:PlayEx(0, 80)
-		end
-		local f = math.Clamp(speed / 250, 0, 1)
-		self.wheel:ChangeVolume(f * 0.8, 0.1)
-		self.wheel:ChangePitch(70 + f * 60, 0.1)
-	elseif self.wheel then
-		self.wheel:Stop()
-		self.wheel = nil
-	end
-	if speed < self.WallSpeed then return end
-	local dir = Vector(vel.x, vel.y, 0):GetNormalized()
-	self:Crash(ply, dir, speed)
-	if ply:OnGround() and speed >= self.RamSpeed then self:Ram(ply, dir) end
+	if not IsValid(ply) or not ply:IsPlayer() or self.gone then return end
+	if self:Barrow() then self.had = true return end
+	-- (somebody took it away)
+	if self.had then self.gone = true ply:StripWeapon(self:GetClass()) return end
+	-- given to them (a menu, an admin): it comes with a wheelbarrow
+	if Pushing(ply) ~= self then return end
+	local yaw = Angle(0, ply:EyeAngles().y, 0)
+	local w = ents.Create("ent_hg_wheelbarrow")
+	if not IsValid(w) then return end
+	w:SetPos(ply:GetPos() + yaw:Forward() * 52 + vector_up * 22)
+	w:SetAngles(yaw)
+	w:Spawn()
+	w:Grab(ply)
+	self:SetNWEntity("hgBarrow", w)
+	self.had = true
+end
+
+function SWEP:Leave()
+	local w = self:Barrow()
+	if w and w:GetNWEntity("hgHolder") ~= NULL then w:LetGo() end
+	return w
+end
+
+-- let go of (homigrad/sh_prop_weapons.lua): the one that stands there is the thing
+function SWEP:ReplaceDrop()
+	local w = self:Leave()
+	self.gone = true
+	return w
 end
 
 function SWEP:Holster(...)
-	self:LeaveBody()
+	self:Leave()
+	local ply = self:GetOwner()
+	timer.Simple(0, function() if IsValid(self) and IsValid(ply) and self:GetOwner() == ply then ply:StripWeapon(self:GetClass()) end end)
 	return baseclass.Get("weapon_hg_prop").Holster(self, ...)
 end
 
-function SWEP:OwnerChanged(...)
-	self:LeaveBody()
-	return baseclass.Get("weapon_hg_prop").OwnerChanged(self, ...)
-end
-
 function SWEP:OnRemove(...)
-	self:LeaveBody()
+	self:Leave()
 	return baseclass.Get("weapon_hg_prop").OnRemove(self, ...)
 end

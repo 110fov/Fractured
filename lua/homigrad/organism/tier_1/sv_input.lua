@@ -768,6 +768,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 
 	if not org then return end
 
+	-- (the slasher, modes/slasher)
+	if org.hgTough then dmgInfo:ScaleDamage(org.hgTough) end
+
 	if IsValid(attacker) and attacker:GetClass() == "npc_zombie" then
 		--if not org then return end 
 		dmgInfo:SetDamageType( org and org.immobilization > 50 and DMG_BLAST or DMG_SLASH )
@@ -1403,19 +1406,20 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	local gibbed = stack[1] > gib_damage
 	if hitgroup == HITGROUP_HEAD then
 		local headOff = gibbed and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER + DMG_BLAST)
-		local cut = dmgInfo:IsDamageType(DMG_SLASH)
+		-- (a bullet never takes a head off in one piece, whatever else it is marked as)
+		local cut = dmgInfo:IsDamageType(DMG_SLASH) and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER)
 		-- (a blast tears it off as often as it takes it apart)
 		if headOff and blast and math.random(100) <= 45 then cut = true end
 
 		-- a heavy hit with an axe, a sledgehammer... has a small chance
-		if dmgInfo:IsDamageType(DMG_CLUB + DMG_SLASH) and rawDamage >= 15 and IsValid(inf)
+		if not cut and dmgInfo:IsDamageType(DMG_CLUB) and rawDamage >= 15 and IsValid(inf)
 			and (inf.Base == "weapon_melee" or inf.ismelee2) and (inf.TwoHanded or (inf.weight or 0) >= 1.4)
-			and math.random(cut and 6 or 10) == 1 then
+			and math.random(inf.hgSwing and 9 or 20) == 1 then
 			headOff = true
 		end
 		-- a blade gets through the neck after a few blows, soon with somebody who lies there (gib/sv_heads.lua)
 		if cut and not headOff and dmgInfo:IsDamageType(DMG_SLASH) and hg.ChopNeck then
-			headOff = hg.ChopNeck(ent, org, rawDamage, inf, org.alive ~= false and not org.otrub)
+			headOff = hg.ChopNeck(ent, org, rawDamage, inf, org.alive ~= false and not org.otrub, dmgInfo:GetDamagePosition())
 		end
 
 		if headOff and not ent.headexploded and not org.headamputated then

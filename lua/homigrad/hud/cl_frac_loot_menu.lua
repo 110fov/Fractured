@@ -204,7 +204,50 @@ local function Collect(ent, mine)
 end
 
 -- first-fit packing, biggest first; c / r are cell coordinates
-local function Pack(list, cols)
+-- What you go through lies about in it: every box somewhere, not in rows. A box stays where it is
+-- while others come and go. (rows it needs, or nil: no room, then they are packed)
+local function Scatter(list, cols, rows)
+	table.sort(list, function(a, b)
+		local aa, ba = a.w * a.h, b.w * b.h
+		if (a.sc ~= nil) ~= (b.sc ~= nil) then return a.sc ~= nil end
+		if aa ~= ba then return aa > ba end
+		return a.order < b.order
+	end)
+	local area = 0
+	for _, it in ipairs(list) do area = area + it.w * it.h end
+	rows = math.max(rows, math.ceil(area * 2.1 / cols))
+	for n, it in ipairs(list) do
+		local w = math.min(it.w, cols)
+		local function Free(c, r)
+			for i = 1, n - 1 do
+				local o = list[i]
+				if c < o.sc + o.cw and c + w > o.sc and r < o.sr + o.h and r + it.h > o.sr then return false end
+			end
+			return true
+		end
+		it.cw = w
+		if not (it.sc and it.sr + it.h <= rows and Free(it.sc, it.sr)) then
+			it.sc = nil
+			for try = 1, 140 do
+				-- (quarters of a box: they do not line up)
+				local c, r = math.random(0, (cols - w) * 4) / 4, math.random(0, math.max(rows - it.h, 0) * 4) / 4
+				if Free(c, r) then it.sc, it.sr = c, r break end
+			end
+			if not it.sc then
+				for _, o in ipairs(list) do o.sc = nil end
+				return
+			end
+		end
+		it.c, it.r = it.sc, it.sr
+	end
+	return rows
+end
+
+local function Pack(list, cols, loose)
+	if loose then
+		local rows = Scatter(list, cols, 5)
+		if rows then return rows end
+	end
 	table.sort(list, function(a, b)
 		local aa, ba = a.w * a.h, b.w * b.h
 		if aa ~= ba then return aa > ba end
@@ -368,7 +411,7 @@ function hg.OpenLootMenu(ent)
 			for _, it in pairs(byId) do
 				if not it.pending then list[#list + 1] = it end
 			end
-			side.rows = Pack(list, COLS)
+			side.rows = Pack(list, COLS, side.key == "loot")
 			side.list = list
 		end
 	end
@@ -378,7 +421,7 @@ function hg.OpenLootMenu(ent)
 		for _, it in pairs(side.byId or {}) do
 			if not it.pending then list[#list + 1] = it end
 		end
-		side.rows = Pack(list, COLS)
+		side.rows = Pack(list, COLS, side.key == "loot")
 		side.list = list
 	end
 	P.Repack = Repack
@@ -461,7 +504,7 @@ function hg.OpenLootMenu(ent)
 
 	local function ItemRect(G, side, it)
 		local gx, gy = GridOrigin(G, side)
-		return gx + it.c * G.step, gy + it.r * G.step - side.scroll, (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
+		return gx + math.floor(it.c * G.step), gy + math.floor(it.r * G.step) - side.scroll, (it.cw or it.w) * G.step - G.gap, it.h * G.step - G.gap
 	end
 
 	local function SideAt(G, mx, my)

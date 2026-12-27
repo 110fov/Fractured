@@ -218,6 +218,8 @@ end
 local ARM = { "arm", "hand", "finger", "clavicle", "wrist", "ulna", "thumb" }
 -- models made for the first person carry a pair of arms, painted away for the eye but not
 -- for a shadow
+-- (the two-handed ones call theirs something else again)
+local OTHER = { "fps_arms", "spheregizmo", "^thumb%d", "^index%d", "^middle%d", "^ring%d", "^pinky%d" }
 local function Arms(e, model)
 	local hidden
 	for i = 0, 31 do
@@ -230,6 +232,8 @@ local function Arms(e, model)
 		local name = (e:GetBoneName(i) or ""):lower()
 		if name:find("bip01", 1, true) or name:find("^[lr][_%s%.]") or name:find("[_%s%.][lr]$") then
 			for _, a in ipairs(ARM) do if name:find(a, 1, true) then out = out or {} out[i] = true break end end
+		else
+			for _, a in ipairs(OTHER) do if name:find(a) then out = out or {} out[i] = true break end end
 		end
 	end
 	return out

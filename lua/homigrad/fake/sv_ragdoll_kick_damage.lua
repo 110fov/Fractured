@@ -423,11 +423,13 @@ local function ApplyKickDamage(attacker, target, damage, hitPos, force, physBone
     if knockback and hg.NoteHitKind then hg.NoteHitKind(victim, "drop", 1) end
     target:TakeDamageInfo(dmginfo)
 
-    -- a dropkick that lands always takes them off their feet
-    if knockback and target:IsPlayer() then
+    -- a dropkick that lands always takes them off their feet and sends them flying (sh_kick_charge.lua)
+    if knockback then
+        local way, hard = force * 1, math.Clamp((knockback - 300) / 1200, 0.2, 1)
         timer.Simple(0, function()
-            if IsValid(target) and target:Alive() and not IsValid(target.FakeRagdoll)
-                and not (hg.NeckCutStanding and hg.NeckCutStanding(target)) then hg.Fake(target) end
+            if not IsValid(target) then return end
+            if target:IsPlayer() and (not target:Alive() or hg.NeckCutStanding and hg.NeckCutStanding(target)) then return end
+            hg.DropLaunch(target, way, hard)
         end)
     end
 

@@ -282,7 +282,7 @@ local function Along(keys, t, out)
 	local x2, x3 = x * x, x * x * x
 	local h00, h10, h01, h11 = 2 * x3 - 3 * x2 + 1, x3 - 2 * x2 + x, 3 * x2 - 2 * x3, x3 - x2
 	for j = 1, N do
-		local s = (b[j] - a[j]) / h
+		local s = ((b[j] or 0) - (a[j] or 0)) / h
 		-- the speed at each key: between that of its two neighbours, none where it turns back
 		local function Slope(p, q, d1, d2)
 			if p * q <= 0 then return 0 end
@@ -851,6 +851,13 @@ function M.Draw(wep, owner)
 		model:SetModel(MODEL)
 		model:SetSequence(0)
 		wep.mcOwnModel = true
+	end
+	-- it has a second material that does not exist, and what was painted away on the other model must not be missing here
+	if wep.mcPainted ~= model or model:GetSubMaterial(1) == "" then
+		wep.mcPainted = model
+		model:SetSubMaterial()
+		model:SetSubMaterial(1, "NULL")
+		model:SetLOD(0)
 	end
 	if wep.hgDrawHide then return end
 	local b = owner:LookupBone("ValveBiped.Bip01_R_Hand")

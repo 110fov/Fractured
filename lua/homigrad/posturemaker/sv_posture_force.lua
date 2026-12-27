@@ -700,7 +700,7 @@ hook.Add("Org Think", "hg_posture_force", function(owner, org)
 			org.hgPostureBrainBase = org.brain or 0
 			org.hgPostureForced = true
 			org.hgPostureWant = nil
-		elseif hg.HasHeadTrauma and hg.HasHeadTrauma(org) and not org.headamputated then
+		elseif hg.HasHeadTrauma and hg.HasHeadTrauma(org) and not org.headamputated and (org.hgPostureOff or 0) < CurTime() then
 			org.hgPostureVariant = ChooseVariant(org)
 			org.hgPostureSub = org.hgPostureVariant and ChooseSubVariant(org.hgPostureVariant) or nil
 			org.hgPostureTrauma = 0

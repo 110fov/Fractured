@@ -501,7 +501,7 @@ local function DrawEnd(w, h)
 	local t = RealTime() - f.at
 	local a = math.min(K.Out(t / 0.4), 1 - math.Clamp((t - END + 0.5) / 0.5, 0, 1))
 	if a <= 0 then return end
-	surface.SetDrawColor(6, 5, 5, 252 * a)
+	surface.SetDrawColor(6, 5, 5, 255 * (t > 1 and 1 or a))
 	surface.DrawRect(0, 0, w, h)
 	local n = #f.who
 	local reveal = 1.7
@@ -512,7 +512,7 @@ local function DrawEnd(w, h)
 		local win = IsValid(f.best) and r.ply == f.best
 		local side = left and 1 or -1
 		local lit = K.Out((t - reveal) / 0.6)
-		local light = win and 1 or IsValid(f.best) and 0.55 or 0.8
+		local light = win and 1.25 or IsValid(f.best) and 0.7 or 1
 		K.Glow(cx, h * 0.4, w * 0.22, h * 0.62, 170, 26 + 80 * lit, 18 + 70 * lit, (110 - 60 * lit) * a)
 		if t < reveal then
 			Shade(cx - bw / 2, 0, bw, h, { light = a, yaw = 40 * side, head = 16 * side, span = 64, z = 44, blend = a }, 0.2 + 0.4 * (t / reveal) ^ 2, i * 4)
@@ -556,7 +556,7 @@ local function DrawEnd(w, h)
 	local under = t > reveal + 1.6 and (best and (best.alive and "and walked away from it" or "without living to see it") or f.why == 1 and "The others can breathe again" or f.why == 3 and "The same number, and nobody finished it" or "The time ran out") or nil
 	K.Text(K.Say("riv_head", head, 0, 0.5), "FracK_Title", w / 2 - K.TextW(head, "FracK_Title") / 2, h * 0.1, Alpha(PALE, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	if under then K.Text(under, "FracK_Large", w / 2, h * 0.1 + U(58), Alpha(GREY, 255 * a * K.Out((t - reveal - 1.6) / 0.5)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
-	K.Grain(0, 0, w, h, 9 * a)
+	K.Grain(0, 0, w, h, 2.5 * a)
 end
 
 hook.Add("HUDPaint", "Rivals_Page", function()
@@ -574,6 +574,11 @@ hook.Add("FracRadialOverlay", "Rivals_Page", DrawPage)
 hook.Add("PostRenderVGUI", "Rivals_End", function()
 	if S.fin and Active() then
 		cam.Start2D()
+		-- (dark until the cards are there, not the world for a second in between)
+		if S.finDone and not IsValid(hg.FracRoundEndPanel) and RealTime() - S.fin.at < END + 2.6 then
+			surface.SetDrawColor(6, 5, 5, 255)
+			surface.DrawRect(0, 0, ScrW(), ScrH())
+		end
 		local ok, err = pcall(DrawEnd, ScrW(), ScrH())
 		cam.End2D()
 		if not ok then S.finDone = true ErrorNoHalt("[rivals] " .. tostring(err) .. "\n") end

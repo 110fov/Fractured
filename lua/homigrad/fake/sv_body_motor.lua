@@ -153,6 +153,55 @@ local function Strength(m, v, key)
 	return 0.05 + 0.6 * tone
 end
 
+-- A body that trembles on the floor creeps round: every little push of an arm or a heel
+-- finds more hold one way than the other. What it turns and slides as a whole is taken out
+-- of it, and it goes back to how it lay. Being kicked, dragged or thrown is not touched.
+local STILL = { fence = 1, decort = 1, decereb = 1, tuck = 1, clutch = 0.8, seizure = 0.5, spent = 1, gone = 1, hold = 1 }
+local function Still(m, now, dt)
+	local much = STILL[m.name]
+	if not much or m.falling then m.rag.hgLay = nil return end
+	if now - m.start < 0.8 and not m.rag.hgLay then return end
+	-- (between two waves nothing holds it: a lie of long ago does not count)
+	if m.rag.hgLay and now - (m.rag.hgLayAt or 0) > 12 then m.rag.hgLay = nil end
+	m.rag.hgLayAt = now
+	local mass, x, y, vx, vy = 0, 0, 0, 0, 0
+	for _, part in pairs(m.parts) do
+		local p = part.phys
+		local kg, at, v = p:GetMass(), p:GetPos(), p:GetVelocity()
+		mass, x, y = mass + kg, x + at.x * kg, y + at.y * kg
+		vx, vy = vx + v.x * kg, vy + v.y * kg
+	end
+	x, y, vx, vy = x / mass, y / mass, vx / mass, vy / mass
+	local turn, wide = 0, 0
+	for _, part in pairs(m.parts) do
+		local p = part.phys
+		local kg, at, v = p:GetMass(), p:GetPos(), p:GetVelocity()
+		local rx, ry = at.x - x, at.y - y
+		turn = turn + kg * (rx * (v.y - vy) - ry * (v.x - vx))
+		wide = wide + kg * (rx * rx + ry * ry)
+	end
+	if wide < mass * 30 then m.rag.hgLay = nil return end -- stood on end
+	turn = turn / wide -- radians a second
+	local held = m.rag:IsPlayerHolding() or IsValid(m.rag.hgHeldBy) or (m.rag.hgStillOff or 0) > now
+	if held or math.abs(turn) > 1.6 or vx * vx + vy * vy > 55 * 55 or math.abs(m.parts.pelvis.phys:GetVelocity().z) > 70 then m.rag.hgLay = nil return end
+	local from = m.parts.pelvis.phys:GetPos()
+	local to = m.parts[m.parts.head and "head" or "spine"].phys:GetPos()
+	local yaw = math.deg(math.atan2(to.y - from.y, to.x - from.x))
+	local lay = m.rag.hgLay
+	if not lay then m.rag.hgLay = { yaw, x, y } return end
+	local off = math.AngleDifference(lay[1], yaw)
+	-- (a head that only turns, or a body somebody has pulled round: this is how it lies now)
+	if math.abs(off) > 25 or (lay[2] - x) ^ 2 + (lay[3] - y) ^ 2 > 144 then m.rag.hgLay = nil return end
+	local back = math.rad(clamp(off * 1.5, -14, 14)) - turn
+	local dx, dy = clamp((lay[2] - x) * 2, -6, 6) - vx, clamp((lay[3] - y) * 2, -6, 6) - vy
+	back, dx, dy = back * much, dx * much, dy * much
+	for _, part in pairs(m.parts) do
+		local p = part.phys
+		local at = p:GetPos()
+		p:AddVelocity(Vector(dx - back * (at.y - y), dy + back * (at.x - x), 0))
+	end
+end
+
 local function ApplyPose(m, v, dt)
 	local P = m.parts
 	local pu, pf, pl = PelvisFrame(P.pelvis)
@@ -1084,6 +1133,7 @@ local function Step(rag, m, now, dt)
 	m.pose = pose
 	for key, value in pairs(v) do pose[key] = value + (add[key] or 0) end
 	ApplyPose(m, pose, dt)
+	Still(m, now, dt)
 end
 
 hook.Add("Think", "hg_body_motor", function()

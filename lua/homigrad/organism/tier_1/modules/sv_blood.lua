@@ -332,6 +332,7 @@ function hg.organism.CoughBlood(org)
 	local bone = ent:LookupBone(bon)
 	local mat = bone and ent:GetBoneMatrix(bone)
 	local phr = "zcitysnd/real_sonar/" .. (ThatPlyIsFemale(ply) and "female" or "male") .. "_cough" .. math.random(4) .. ".mp3"
+	ply:SetNWFloat("hgMouthBlood", CurTime()) -- (strings of it: cl_mouth_drips.lua)
 	ply:EmitSound(phr)
 	ply.phrCld = CurTime() + 2
 	ply.lastPhr = phr

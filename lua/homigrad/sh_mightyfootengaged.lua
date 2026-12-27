@@ -585,7 +585,10 @@ if SERVER then
                 -- acid in the eyes, stumbling about: down they go, with a fall of its own (sh_acid.lua)
                 local acidDown = hg.Acid and hg.Acid.KickDown and hg.Acid.KickDown(victim, dir, ply)
                 -- 75% chance to knock the victim into a brief ragdoll (they can get back up)
-                if not acidDown and victim:Alive() and not IsValid(victim.FakeRagdoll) and math.random() < 0.75 then
+                if dropkicking and not acidDown and hg.DropLaunch then
+                    local way = dir * 1
+                    timer.Simple(0, function() if IsValid(ent) then hg.DropLaunch(ent, way, math.Clamp(velocity / 420, 0.15, 1)) end end)
+                elseif not acidDown and victim:Alive() and not IsValid(victim.FakeRagdoll) and math.random() < 0.75 then
                     hg.Fake(victim)
                 end
 
@@ -594,7 +597,7 @@ if SERVER then
                 local launchDir = (dir + Vector(0, 0, 1) * (dropkicking and 0.18 or 0.06)):GetNormalized()
                 local launchPower = (dropkicking and (620 + velocity * 1.8) or 360)
                 timer.Simple(0, function()
-                    if not IsValid(victim) or acidDown then return end
+                    if not IsValid(victim) or acidDown or dropkicking and hg.DropLaunch then return end
                     if IsValid(victim.FakeRagdoll) then
                         local vphys = victim.FakeRagdoll:GetPhysicsObject()
                         if IsValid(vphys) then

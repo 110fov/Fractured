@@ -104,7 +104,8 @@ end)
 timer.Create("hg_perf_corpses", 0.5, 0, function()
 	local max = cvMax:GetInt()
 	if max <= 0 and not P.hiding then return end
-	local at, list = EyePos(), {}
+	-- (EyePos is wherever something was drawn from last: a mirror, a scope)
+	local at, list = hg.viewAt or LocalPlayer():EyePos(), {}
 	for _, rag in ipairs(hg.ragdolls or {}) do
 		if IsValid(rag) then
 			local ply = rag:GetNWEntity("ply")
@@ -116,7 +117,7 @@ timer.Create("hg_perf_corpses", 0.5, 0, function()
 	table.sort(list, function(a, b) return a[2] < b[2] end)
 	P.hiding = false
 	for i, e in ipairs(list) do
-		local hide = max > 0 and i > max
+		local hide = max > 0 and i > max and e[2] > 660 * 660 -- never one that lies near you
 		if hide then P.hiding = true end
 		if hide and not e[1].hgPerfHid then
 			e[1].hgPerfHid = true

@@ -32,6 +32,7 @@ SWEP.weaponAng = Angle(90, 0, 170)
 SWEP.setlh = false
 SWEP.TwoHanded = false
 SWEP.weight = 1
+SWEP.FracCarry = true
 
 SWEP.AttackTime = 0.15
 SWEP.AnimTime1 = 0.5

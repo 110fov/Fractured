@@ -93,7 +93,7 @@ local CLASSES = {
 	-- these have their own attack logic, are thrown, or make no sense wound up
 	weapon_drill = false,
 	weapon_kabar = false,
-	weapon_fiberwire = false,
+	weapon_fiberwire = false, weapon_hg_chain = false,
 	weapon_hg_faultywiring = false,
 	weapon_ballistic_shield = false,
 	weapon_hg_shuriken = false,
@@ -211,7 +211,7 @@ function CH.Think(wep, ply)
 	end
 	-- (the two-handed ones ask for this themselves)
 	local V = hg.HeavySwing
-	if V and V.KNIVES[wep:GetClass()] then V.Choose(wep) end
+	if V and (V.KNIVES[wep:GetClass()] or V.ClipWays(wep)) then V.Choose(wep) end
 end
 
 -- ── the swing ───────────────────────────────────────────────────────────────────

@@ -51,7 +51,7 @@ local GRIP_BOUNCE_KNIVES = {
 	weapon_bayonet = true,
 	weapon_scalpel = true,
 	weapon_pocketknife = true,
-	weapon_hg_boxcutter = true, weapon_hg_swissknife = true,
+	weapon_hg_boxcutter = true, weapon_hg_swissknife = true, weapon_hg_pushdagger = true,
 	weapon_kitchenknife = true,
 	weapon_sogknife = true,
 	weapon_screwdriver = true, weapon_hg_scissors = true,
@@ -255,7 +255,12 @@ function ENT:Think()
 	-- excluded: this branch removes the projectile after resolving the hit,
 	-- which made thrown pipes/hammers vanish at point-blank range. Blunt
 	-- objects bounce clear through their normal PhysicsCollide instead.
-	if not IsSpearThrowable(self) and not self.BluntThrow and not self.hgCloseChecked then
+	-- (what is blunt says so itself, or its damage does: bricks, mugs, pans)
+	if not self.hgBluntAsked then
+		self.hgBluntAsked = true
+		self.hgBlunt = self.BluntThrow or self.noStuck or self.shouldntlodge or bit.band(self.DamageType or DMG_SLASH, DMG_SLASH) == 0
+	end
+	if not IsSpearThrowable(self) and not self.hgBlunt and not self.hgCloseChecked then
 		self.hgCloseChecked = true
 		local vel = self:GetPhysicsObject():GetVelocity()
 		if vel:LengthSqr() > 400 * 400 then
@@ -278,7 +283,9 @@ function ENT:Think()
 					OurOldVelocity = aim * vel:Length(),
 					HitNormal = tr.Normal,
 				}, self:GetPhysicsObject())
-				if IsValid(self) and not self.hgGripBounced and not self.BluntThrow and not self.removed then self:Remove() end
+				-- (it did not stay in them: it falls down in front of them, it is not gone)
+				local own = IsValid(self) and not self.removed and self:GetPhysicsObject()
+				if IsValid(own) and not self.hgGripBounced then own:SetVelocity(aim * -90 + Vector(0, 0, 40)) end
 				self.hgGripBounced = nil
 				return
 			end
@@ -567,6 +574,13 @@ function ENT:PhysicsCollide(data, phys)
 			lodge = bone
 		end
 		if not mat then return end
+		-- somebody on their feet: not on the box around them but in the body (homigrad/sv_lodge_spot.lua)
+		local at = tr.HitPos
+		if hitent:IsPlayer() and hg.LodgeSpot then
+			local spot, b = hg.LodgeSpot(hitent, data.HitPos or tr.HitPos, data.OurOldVelocity)
+			local m = b and hitent:GetBoneMatrix(b)
+			if m then at, lodge, mat = spot, b, m end
+		end
 
 		-- how it sits and comes out again: homigrad/sh_pullout.lua
 		local into = data.OurOldVelocity:GetNormalized()
@@ -575,7 +589,7 @@ function ENT:PhysicsCollide(data, phys)
 			ang = into:Angle()
 			ang:RotateAroundAxis(into, kind.chop and math.Rand(-35, 35) or math.Rand(-180, 180))
 		end
-		local lpos, lang = WorldToLocal(tr.HitPos, ang, mat:GetTranslation(), mat:GetAngles())
+		local lpos, lang = WorldToLocal(at, ang, mat:GetTranslation(), mat:GetAngles())
 
 		local org = hitent.organism
 		local isGlass = self.wep == "weapon_hg_glassshard" or self.wep == "weapon_hg_glassshard_taped"
@@ -621,6 +635,7 @@ function ENT:Use(ply)
 		wep:SetPos(self:GetPos())
 		wep:SetAngles(self:GetAngles())
 		wep.poisoned2 = self.poisoned2
+		wep:SetNWFloat("hgBlood", self:GetNWFloat("hgBlood", 0))
 		self:Remove()
 
 		if constraint.FindConstraint( self, "Weld" ) then

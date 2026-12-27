@@ -358,6 +358,7 @@ local function Gait(st, f)
 	return st.p, st.q, g
 end
 
+local Slouch -- (below)
 -- the more people walk about in front of you, the nearer they have to be for all of this
 local count, counted, reach = 0, 0, 1200
 local function Seen(ply)
@@ -372,11 +373,60 @@ local function Seen(ply)
 	return clamp((reach - d) / (reach * 0.2), 0, 1)
 end
 
+-- Out of breath: the back is bent and heaves with every breath, the shoulders hang forward and
+-- go up and down, the head droops and comes up for air; empty arms dangle. Walking it sways
+-- over the leg that stands
+function Slouch(ent, ply)
+	local st = ply.hgWinded
+	local want = ply:GetNWFloat("hg_Winded", 0)
+	if want <= 0 and not st then return end
+	if ent ~= ply or IsValid(ply:GetNWEntity("FakeRagdoll")) or ply:InVehicle() then ply.hgWinded = nil return end
+	local now = CurTime()
+	if not st then st = { at = now, w = 0, way = math.Rand(0, 6), swing = 0 } ply.hgWinded = st end
+	if st.frame ~= FrameNumber() then
+		st.frame = FrameNumber()
+		local dt = clamp(now - st.at, 0, 0.1)
+		st.at = now
+		local speed = ply:GetVelocity():Length2D()
+		-- (somebody who runs or fights pulls themself together)
+		local busy = speed > 230 or not ply:IsOnGround() or ply:GetNWFloat("InLegKick", 0) > now
+		st.w = Near(st.w, busy and want * 0.3 or want, 2.2, dt)
+		st.way = st.way + dt * (4.2 + 2.6 * st.w)
+		st.step = Near(st.step or 0, clamp(speed / 90, 0, 1), 5, dt)
+		st.swing = st.swing + dt * clamp(speed * 0.062, 0, 9)
+	end
+	local w = st.w
+	if w < 0.02 then if want <= 0 then ply.hgWinded = nil end return end
+	if ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes() then return end
+	local T = hg.PoseTools
+	local flat = Angle(0, ply:EyeAngles().y, 0)
+	local f, r = flat:Forward(), flat:Right()
+	-- in is quicker than out
+	local breath = sin(st.way + 0.5 * sin(st.way))
+	local free = FreeArms(ply)
+	local k = w * (free and 1 or 0.55)
+	local side = sin(st.swing) * st.step * w
+	local at = T.PosOf(ent, B .. "Spine1")
+	if at then T.TurnBone(ent, B .. "Spine1", at, r, -11 * k + 1.6 * breath * w, side * 4, r * (side * 0.9), false, f, side * 3.4) end
+	at = T.PosOf(ent, B .. "Spine2")
+	if at then T.TurnBone(ent, B .. "Spine2", at, r, -10 * k + 3.4 * breath * w, -side * 3, UP * (0.5 * breath * w), false, f, side * 1.6) end
+	at = T.PosOf(ent, B .. "Neck1")
+	if at then T.TurnBone(ent, B .. "Neck1", at, r, (free and 6 or 11) * k + (2.5 * breath - 1.5) * w, -side * 2, vector_origin, false, f, -side * 3) end
+	if free then
+		-- the shoulders come up with the breath, the arms hang straight down in front of them
+		for i, s in ipairs({ "L", "R" }) do
+			local lag = sin(st.swing - 0.9) * st.step * (i == 1 and 1 or -1)
+			Arm(ent, s, f, r, (7 + 5 * lag + 1.5 * breath) * w, (2 + breath) * w, (9 - 3 * breath) * w)
+		end
+	end
+end
+
 -- the hips and the back, before the hands are put on what they hold
 function hg.WalkBody(ent, ply)
 	if not hg.PoseTools then return end
 	if ply.hgHopAt then InAir(ent, ply) end
 	if ply.hgJump or not ply:IsOnGround() then Jumping(ent, ply) end
+	Slouch(ent, ply)
 	if hg.Limping and hg.Limping(ply) then return end -- (cl_limp_pose.lua)
 	if not May(ent, ply) then return end
 	local st = Think(ply)

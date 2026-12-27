@@ -1,7 +1,7 @@
 local MODE = MODE
 
 --[[ Beatdown. Four teams, fists, three lives each, last team standing.
-	Teams are dealt at random. Every kill without dying is something to spend: hold G, pick
+	Teams are dealt at random. Every kill without dying is something to spend: hold the middle mouse button, pick
 	a power, and it happens when you want it to (BD_POWERS). Three of them buy Fury 13 for
 	fifteen seconds. Supply drops bring something against the pain, once they are broken open.
 	Unconscious for five seconds is dead. Fifteen seconds until you are back, and what
@@ -15,10 +15,11 @@ MODE.ForBigMaps = false
 MODE.Chance = 0.05
 MODE.ROUND_TIME = 720
 MODE.start_time = 10
-MODE.end_time = 25
+MODE.end_time = 38 -- the winners (13), then what everybody did (cl_beatdown_stats.lua)
 MODE.NoDeathScreen = true  -- its own (cl_death_shatter.lua, cl_death_report.lua)
 MODE.NoSpectChoice = true  -- you watch what you are shown (init.lua)
 
+MODE.BD_SUMS = { "hits", "heads", "dealt", "took", "best", "used", "raised" } -- counted for the end
 MODE.BD_LIVES = 3
 MODE.BD_BACK = 15      -- seconds until you are back
 MODE.BD_OUT = 5        -- seconds unconscious until it is over

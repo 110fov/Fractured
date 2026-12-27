@@ -607,6 +607,12 @@ function hg.SeizureThink(owner, org)
 	local z = org.hgSeizure
 	local rag = IsValid(owner) and owner.FakeRagdoll
 	if not z or not IsValid(rag) or CurTime() >= z.start + z.len then return end
+	-- once the whole body goes, the hands cannot keep hold of anything
+	if z.spread and not z.let and CurTime() > z.start + z.spread + 0.5 then
+		z.let = true
+		local w = owner:GetActiveWeapon()
+		if IsValid(w) and w:GetClass() ~= "weapon_hands_sh" and not w.NoDrop then owner:DropWeapon(w) owner:SelectWeapon("weapon_hands_sh") end
+	end
 	local m = M.Get(rag)
 	if m and (m.name == "seizure" or m.prio > PRIO.seizure) then return end
 	M.Start(rag, "seizure", { info = z })
@@ -614,6 +620,12 @@ end
 
 function hg.SeizureEnd(owner, org)
 	org.hgSeizure = nil
+	-- it is over, and so is the body: slack, not stiffened into a pose straight after.
+	-- Only clearly more damage to the brain brings one on again
+	org.hgPostureDone = math.max(org.hgPostureDone or 0, org.brain or 0)
+	org.hgPostureOff = CurTime() + 45
+	if org.otrub then org.hgWasOtrub = true end
+	if hg.ClearPosture and not org.hgPostureForced then hg.ClearPosture(org) end
 	local over = (org.hgSeizureOver or 0) > CurTime()
 	local rag = IsValid(owner) and owner.FakeRagdoll
 	local m = IsValid(rag) and M.Get(rag)

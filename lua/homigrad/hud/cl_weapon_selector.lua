@@ -380,6 +380,8 @@ local function canUseSelector(ply)
 end
 
 function WS.ChangeSelectionWep( ply, key )
+    -- winding up a blow, the wheel takes it to another side (melee_combat/sh_heavy_swing.lua)
+    if hg.HeavySwing and hg.HeavySwing.Wheel and hg.HeavySwing.Wheel( ply, key ) then return true end
     if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
     if ply.organism and ply.organism.otrub then return end
     if canUseSelector( ply ) then return end

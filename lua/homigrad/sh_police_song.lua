@@ -28,6 +28,11 @@ net.Receive("frac_police_song", function()
 	-- (the siren is first)
 	song = hg.PlayFadeSound(PATH, 0.6 * (slider and slider:GetFloat() or 1), 1.2, false)
 	timer.Create("frac_police_song", STAY, 1, function() Out(FADE) end)
+	-- a round that comes apart takes the song with it (cl_frac_end.lua)
+	local mine = song
+	if hg.BreakSong and hg.FracDecay and hg.FracDecay() > 0 then
+		hg.BreakSong("police", function() return mine.ch end, function() return not mine.stopped end, 0.8 + 0.2 * hg.FracDecay())
+	end
 	local playing = zb and zb.ROUND_STATE == 1
 	hook.Add("Think", "frac_police_song", function()
 		if playing and zb.ROUND_STATE ~= 1 then Out(1.5) end

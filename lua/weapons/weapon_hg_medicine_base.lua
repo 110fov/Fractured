@@ -478,6 +478,7 @@ if SERVER then
 		local org = ent.organism
 		
 		if(org and IsValid(org.owner))then
+			if hg.Drugs and hg.Drugs.Swallowed then hg.Drugs.Swallowed(self, org) end
 			local organism_owner = org.owner
 			
 			if(organism_owner.SubRole == "traitor_chemist")then

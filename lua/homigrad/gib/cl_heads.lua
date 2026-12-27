@@ -172,6 +172,90 @@ local function Swing(S, n, top, down, now)
 	return P
 end
 
+-- still joined to the body: held at both ends, the middle hangs
+local CORD = CreateMaterial("hg_flesh_strand", "UnlitGeneric", { ["$basetexture"] = "models/fractured/torn_strand", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$translucent"] = 1, ["$nocull"] = 1 })
+local function Joined(S, n, top, down, rag, now)
+	local b = rag:LookupBone(B .. "Neck1")
+	local m = b and rag:GetBoneMatrix(b)
+	if not m then return end
+	local stump, out = m:GetTranslation() + m:GetForward() * 0.6, m:GetForward()
+	local step = STEP * S.size * S.cut[3]
+	local J = S.J
+	if not J or J.P[0]:DistToSqr(top) > 3600 then
+		J = { P = {}, Q = {}, n = 0, at = now }
+		S.J = J
+		J.P[0], J.Q[0] = Vector(top), Vector(top)
+	end
+	local P, Q = J.P, J.Q
+	-- a new one comes out of the neck (never with big gaps between them)
+	n = max(n, min(17, math.floor(top:Distance(stump) / (step * 1.4))))
+	while J.n < n do
+		J.n = J.n + 1
+		P[J.n] = J.n == 1 and Vector(stump) or P[J.n - 1] + (stump - P[J.n - 1]) * 0.5
+		Q[J.n] = Vector(P[J.n])
+	end
+	n = J.n
+	local dt = min(now - J.at, 0.05)
+	if dt <= 0 then return P, n end
+	J.at = now
+	if (J.floorAt or 0) < now then
+		J.floorAt = now + 0.12
+		local mid = (top + stump) * 0.5
+		tr.start, tr.endpos = mid + UP * 8, mid - UP * 60
+		local t = util.TraceLine(tr)
+		J.floor = t.Hit and not t.StartSolid and t.HitPos.z or nil
+	end
+	for i = 1, n - 1 do
+		local v = (P[i] - Q[i]) * 0.92
+		local l = v:LengthSqr()
+		if l > 25 then v = v * (5 / math.sqrt(l)) end
+		Q[i] = P[i]
+		P[i] = P[i] + v - UP * (430 * dt * dt)
+	end
+	local len = max(step, top:Distance(stump) / n)
+	for _ = 1, 10 do
+		P[0], P[n] = top, stump
+		P[1] = LerpVector(0.35, P[1], top + down * len)
+		if n > 2 then P[n - 1] = LerpVector(0.35, P[n - 1], stump + out * len) end
+		for i = 1, n do
+			local d = P[i] - P[i - 1]
+			local l = d:Length()
+			if l > 0.01 then
+				d:Mul((l - len) / l * 0.5)
+				if i > 1 then P[i - 1] = P[i - 1] + d end
+				if i < n then P[i] = P[i] - d end
+			end
+			-- bones do not fold up
+			if i < n then
+				local want = (P[i - 1] + P[i + 1]) * 0.5
+				P[i] = LerpVector(0.12, P[i], want)
+				if J.floor and P[i].z < J.floor + 0.9 then P[i].z = J.floor + 0.9 Q[i] = LerpVector(0.4, Q[i], P[i]) end
+			end
+		end
+	end
+	P[0], P[n] = top, stump
+	return P, n
+end
+
+local function Cord(S, P, n, now)
+	if (S.cordAt or 0) < now then
+		S.cordAt = now + 0.2
+		local l = render.ComputeLighting(P[0], UP) + render.ComputeDynamicLighting(P[0], UP)
+		local r = render.ComputeLighting(P[0], UP * -1)
+		local k = max((l.x + l.y + l.z + r.x + r.y + r.z) / 5, 0.04)
+		S.cord = Color(min(255 * k, 255), min(205 * k, 220), min(195 * k, 215))
+	end
+	render.SetMaterial(CORD)
+	for s = 1, 3 do
+		render.StartBeam(n + 1)
+		for i = 0, n do
+			local a = i * 1.1 + s * 2.1
+			render.AddBeam(P[i] + Vector(cos(a), sin(a), sin(a * 0.7)) * (s == 1 and 0 or 0.75), s == 1 and 1 or 0.45, i * 0.3 + s * 0.3, S.cord)
+		end
+		render.EndBeam()
+	end
+end
+
 ---------------------------------------------------------------------------
 -- all of it
 ---------------------------------------------------------------------------
@@ -220,8 +304,19 @@ function hg.DrawHead(ent, pos, ang)
 
 	-- and what hangs out of it
 	if d.n > 0 and far < NEAR * 2 then
-		local P = Swing(S, d.n, cut + up * 0.2 * size - face * (1.05 * size), -up, now)
-		for i = 1, d.n do
+		local top, count, P = cut + up * 0.2 * size - face * (1.05 * size), d.n, nil
+		local rag = ent:GetNWEntity("hgStump")
+		if IsValid(rag) and not rag:IsDormant() then
+			P, count = Joined(S, ent:GetNWInt("hgSpine", 5), top, -up, rag, now)
+			if P then Cord(S, P, count, now) end
+		elseif S.J then
+			-- drawn right out: from now on it only hangs from the head
+			S.P, S.Q, S.still, S.swung = S.J.P, S.J.Q, 0, now
+			for i = S.J.n + 1, d.n do S.P[i] = S.P[i - 1] - up * STEP S.Q[i] = Vector(S.P[i]) end
+			S.J = nil
+		end
+		if not P then count = d.n P = Swing(S, count, top, -up, now) end
+		for i = 1, count do
 			local dir = P[i] - P[i - 1]
 			dir:Normalize()
 			local back = -face
@@ -229,7 +324,7 @@ function hg.DrawHead(ent, pos, ang)
 			if back:LengthSqr() < 0.01 then back = side:Cross(dir) end
 			back:Normalize()
 			-- (z along the neck, y to the back)
-			Bit(i == d.n and "head_vert_end" or "head_vert", P[i - 1], back:Cross(dir):AngleEx(dir), size * S.cut[3])
+			Bit(i == count and "head_vert_end" or "head_vert", P[i - 1], back:Cross(dir):AngleEx(dir), size * S.cut[3])
 		end
 	end
 
@@ -237,7 +332,7 @@ function hg.DrawHead(ent, pos, ang)
 	local age = now - (d.at or now)
 	if age < 75 and far < NEAR and (S.drip or 0) < now and hg.addBloodPart then
 		S.drip = now + math.Rand(0.12, 0.3) + age * 0.02
-		local from = d.n > 0 and S.P and S.P[d.n] or cut
+		local from = d.n > 0 and not S.J and S.P and S.P[d.n] or cut
 		hg.addBloodPart(from - up * 0.8 + VectorRand(-1.2, 1.2), VectorRand(-7, 7), nil, 1.3, 1.3, false)
 	end
 end
@@ -287,19 +382,39 @@ function hg.HeadBody(ent, ply)
 	local yaw = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = yaw:Forward(), yaw:Right()
 	-- leaning back a little under it, bent down to pick it up, drawn back and thrown with the whole back
-	local lean = -4 * st.on + 58 * st.bend - 17 * st.k + 24 * st.go * st.after
+	local lean = -4 * st.on + 58 * st.bend - 15 * st.k + 30 * st.go * st.after
+	-- one hand takes it back over the shoulder: the chest turns away with it, then all of it comes round
+	local twist = -34 * st.k + 30 * st.go * st.after
 	local breath = sin(CurTime() * 1.7 + ply:EntIndex()) * 0.7 * st.on
 	local function Turn(name, k, extra)
 		local at = T.PosOf(ent, B .. name)
-		if at then T.TurnBone(ent, B .. name, at, r, -(lean * k + (extra or 0)), 0, vector_origin, false, f, 0) end
+		if at then T.TurnBone(ent, B .. name, at, r, -(lean * k + (extra or 0)), twist * k, vector_origin, false, f, 0) end
 	end
 	local own = ply == LocalPlayer() and hg.ThroughOwnEyes and hg.ThroughOwnEyes()
+	-- the feet: the left one stands forward, the weight sinks onto the right one and is then thrown over the left
+	local stand = ply:OnGround() and 1 - clamp(ply:GetVelocity():Length2D() / 70, 0, 1) or 0
+	local put, over = max(st.k, st.go * st.after) * stand, st.go * st.after * stand
+	if put > 0.01 and not ply:Crouching() then
+		local lf, rf = T.PosOf(ent, B .. "L_Foot"), T.PosOf(ent, B .. "R_Foot")
+		local hip = T.PosOf(ent, B .. "Pelvis")
+		if lf and rf and hip then
+			local la = ent:GetBoneMatrix(ent:LookupBone(B .. "L_Foot")):GetAngles()
+			local ra = ent:GetBoneMatrix(ent:LookupBone(B .. "R_Foot")):GetAngles()
+			T.TurnBone(ent, B .. "Pelvis", hip, r, 0, twist * 0.45 * stand, f * (-5 * st.k * stand + 9 * over) - UP * (4.5 * put), false, f, 0)
+			lf, rf = lf + f * (9 * put) - r * put, rf - f * (11 * put - 5 * over) + r * (2 * put) + UP * (4 * over)
+			hg.ReachLimb(ent, B .. "L_Thigh", B .. "L_Calf", B .. "L_Foot", lf, f * 30, 0.995)
+			hg.ReachLimb(ent, B .. "R_Thigh", B .. "R_Calf", B .. "R_Foot", rf, f * 30, 0.995)
+			ra:RotateAroundAxis(r, -38 * over)
+			T.TurnFoot(ent, ent:LookupBone(B .. "L_Foot"), la)
+			T.TurnFoot(ent, ent:LookupBone(B .. "R_Foot"), ra)
+		end
+	end
 	Turn("Spine", 0.36)
 	Turn("Spine1", 0.34, breath)
 	Turn("Spine2", 0.3)
 	if own then return end
-	Turn("Neck1", -0.25, 10 * st.look * st.on)
-	Turn("Head1", -0.3, 20 * st.look * st.on)
+	Turn("Neck1", -0.45, 10 * st.look * st.on)
+	Turn("Head1", -0.5, 20 * st.look * st.on)
 end
 
 local HOLD = { -16, -24, -18, w = 1, spread = { 8, 2, -4, -11 } }
@@ -321,18 +436,18 @@ local function Place(ent, ply, st)
 	local f = (face + look * 0.8):GetNormalized()
 	local r = f:Cross(UP)
 	local belly = sm:GetTranslation() + f * 12.5 + UP * 3.5
-	local over = hm:GetTranslation() + UP * 13 - f * 5
-	local front = cm:GetTranslation() + f * 25 + UP * 9
+	local over = hm:GetTranslation() + UP * 10 - f * 11 + r * 11 -- (in the right hand, behind the ear)
+	local front = cm:GetTranslation() + f * 27 + r * 2 + UP * 6
 	local pos, tilt = belly, -6
 	if st.k > 0.001 then
 		-- round in front of the chest, not through the face
-		local by = cm:GetTranslation() + f * 21 + UP * 6
+		local by = cm:GetTranslation() + f * 15 + r * 21 + UP * 3
 		local k = st.k
 		pos = LerpVector(k, LerpVector(k, belly, by), LerpVector(k, by, over))
 		tilt = Lerp(k, tilt, -38)
 	end
 	if st.go > 0 and st.after > 0 then
-		local via = hm:GetTranslation() + UP * 14 + f * 12
+		local via = hm:GetTranslation() + UP * 17 + f * 6 + r * 7
 		local g = st.go
 		pos = LerpVector(g, LerpVector(g, pos, via), LerpVector(g, via, front))
 		tilt = Lerp(g, tilt, 40)
@@ -364,11 +479,30 @@ function hg.HeadArms(ent, ply)
 			local fingers = face * 0.8 + up * 0.42 + left * (s * 0.1)
 			local palm = H.PalmAngle(fingers, left * s + up * 0.28)
 			local at = pos - left * (s * (3.5 + 2.5 * free)) - up * 1.7 - face * 0.4
-			local wrist = H.WristFor(at, palm)
 			local pole = r * (s * 0.75) - UP * 0.75 - f * 0.25
-			if st.k > 0 then pole = pole + (UP * 0.5 + f * 1.1) * st.k end
+			-- drawn back it lies in the right hand alone, the left one points where it is going
+			local one = max(st.k, st.go * st.after)
+			if one > 0.001 then
+				local turn = Ease(one * 1.6)
+				if s > 0 then
+					local push = LerpVector(st.go, f * 0.75 + UP * 0.65, f * 0.35 - UP * 0.6)
+					local grip = H.PalmAngle(LerpVector(st.go, UP * 0.7 - f * 0.65, f * 0.9 + UP * 0.2), push)
+					palm = LerpAngle(turn, palm, grip)
+					at = LerpVector(turn, at, pos - push:GetNormalized() * (4.6 * (1 - st.go)))
+					pole = LerpVector(turn, pole, r * 0.9 - UP * 0.35 + f * 0.25)
+				else
+					local sm = BoneAt(ent, "L_UpperArm")
+					local from = sm and sm:GetTranslation() or pos
+					local out = LerpVector(st.go * st.after, from + f * 21 + UP * 5 - r * 2, from - f * 5 - UP * 14 - r * 9)
+					turn = Ease((one - 0.12) * 1.9)
+					at = LerpVector(turn, at, out)
+					palm = LerpAngle(turn, palm, H.PalmAngle(LerpVector(st.go, f + UP * 0.15, f * 0.6 - UP), UP * -1 + r * 0.3))
+					pole = LerpVector(turn, pole, r * -0.8 - UP * 0.6)
+				end
+			end
+			local wrist = H.WristFor(at, palm)
 			L.PutArm(ent, side, wrist, palm, pole, w)
-			H.Curl(ent, side, free > 0 and OPEN or HOLD)
+			H.Curl(ent, side, (free > 0 or s < 0 and one > 0.3) and OPEN or HOLD)
 		end
 	end
 end
@@ -391,7 +525,7 @@ hook.Add("HUDPaint", "hg_heads", function()
 	if not since then since = CurTime() told = told + 1 end
 	local t = CurTime() - since
 	if told > 3 or t > 6 then return end
-	hint = hint or markup.Parse("<font=ZCity_SuperTiny><colour=215,210,205>LMB</colour><colour=140,135,130>  throw, hold to throw further     </colour><colour=215,210,205>RMB</colour><colour=140,135,130>  put down</colour></font>")
+	hint = hint or markup.Parse("<font=ZCity_SuperTiny><colour=215,210,205>LMB</colour><colour=140,135,130>  hold to draw back, let go to throw     </colour><colour=215,210,205>RMB</colour><colour=140,135,130>  put down</colour></font>")
 	hint:Draw(ScrW() * 0.5, ScrH() * 0.86, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 255 * Ease(t / 0.4) * (1 - Ease((t - 5) / 1)))
 end)
 

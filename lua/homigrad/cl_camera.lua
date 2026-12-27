@@ -129,7 +129,7 @@ function HGAddView(ply, origin, angles, velLen)
 
 		-- View sway toned down a little from the 1:1 meleecity v1 port
 		-- (0.6 = 40% less eye shake / breathing sway, punch inherits the scale).
-		local sway = 0.6
+		local sway = 0.6 * (hg.NicotineSway and hg.NicotineSway() or 1)
 		local ang = AngleRand(-0.1, 0.1) * math.Rand(0, math.min(adrenaline, 1)) * sway
 		ang[1] = ang[1] + breathing_amount * sway
 		ang[3] = 0

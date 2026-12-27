@@ -46,9 +46,29 @@ function hg.SpawnHead(rag, force, bones)
 	if IsValid(phys) then
 		local dir = force and force:LengthSqr() > 0 and force:GetNormalized() or VectorRand()
 		dir.z = 0
+		if hg.HeadSpineForced then dir = dir * 0.4 end
 		phys:SetVelocity(rag:GetVelocity() * 0.7 + dir * math.Rand(70, 130) + Vector(0, 0, math.Rand(130, 210)))
 		phys:AddAngleVelocity(VectorRand(-320, 320))
 	end
+	-- torn off by a wall: the spine still joins it to the stump
+	if hg.HeadSpineForced then
+		hg.HeadSpineForced = nil
+		ent.hgStump = rag
+		ent:SetNWEntity("hgStump", rag)
+		ent:SetNWInt("hgSpine", bones)
+		hg.TieHead(ent)
+	end
+	-- it goes when the body goes, and the same way
+	rag:CallOnRemove("hg_head", function() SafeRemoveEntity(ent) end)
+	local watch = "hg_head_body" .. ent:EntIndex()
+	timer.Create(watch, 0.2, 0, function()
+		if not IsValid(ent) or not IsValid(rag) then timer.Remove(watch) return end
+		if not rag:IsFlagSet(FL_DISSOLVING) then return end
+		timer.Remove(watch)
+		rag:RemoveCallOnRemove("hg_head")
+		if IsValid(ent.hgBy) then hg.LetHeadGo(ent.hgBy) end
+		if IsValid(ent:GetPhysicsObject()) then ent:Dissolve(0, 100, ent:GetPos()) else ent:Remove() end
+	end)
 	if hg.TrackGib then hg.TrackGib(ent, 8) end
 	if hg.MakeGibBloodTrail then hg.MakeGibBloodTrail(ent) end
 	sound.Play("physics/flesh/flesh_bloody_break.wav", at, 82, math.random(88, 100), 1)
@@ -60,15 +80,134 @@ function hg.SpawnHead(rag, force, bones)
 end
 
 ---------------------------------------------------------------------------
+-- thrown into a wall insanely fast, jaw first: the head comes off, but the spinal cord and the bones
+-- round it still join it to the stump. Whoever takes the head and pulls draws the whole spine out
+---------------------------------------------------------------------------
+local BONE, WHOLE = 1.6, 17
+function hg.StumpPos(rag)
+	local b = rag:LookupBone(B .. "Neck1") or rag:LookupBone(B .. "Spine2")
+	local m = b and rag:GetBoneMatrix(b)
+	if m then return m:GetTranslation() + m:GetForward() * 1.5, m:GetForward() end
+	return rag:GetPos(), vector_up
+end
+
+local function StumpPhys(rag)
+	local b = rag:LookupBone(B .. "Spine2") or 0
+	local n = rag:TranslateBoneToPhysBone(b)
+	return n, rag:GetPhysicsObjectNum(n)
+end
+
+-- lying about it cannot go further than what is out of the neck
+function hg.TieHead(ent)
+	local rag = ent.hgStump
+	if not IsValid(rag) or not IsValid(ent:GetPhysicsObject()) then return end
+	local n, phys = StumpPhys(rag)
+	if not IsValid(phys) then return end
+	local at = phys:WorldToLocal((hg.StumpPos(rag)))
+	constraint.Rope(ent, rag, 0, n, Vector(0, 0, -3), at, ent:GetNWInt("hgSpine", 5) * BONE + 1, 0, 0, 0, "", false)
+end
+
+local function PullSpine(ent, ply, now)
+	local rag = ent.hgStump
+	if not IsValid(rag) then ent.hgStump = nil ent:SetNWEntity("hgStump", NULL) return end
+	local n = ent:GetNWInt("hgSpine", 5)
+	-- (where the hands are: the middle of the belly, cl_heads.lua Place)
+	local hand = ply:GetPos() + Angle(0, ply:EyeAngles().y, 0):Forward() * 13 + Vector(0, 0, ply:Crouching() and 26 or 41)
+	local stump, up = hg.StumpPos(rag)
+	local dir = hand - stump
+	local d = dir:Length() - 4
+	if d < n * BONE then return end
+	dir:Normalize()
+	local _, phys = StumpPhys(rag)
+	if n < WHOLE then
+		-- one bone after the other
+		if (ent.hgPullAt or 0) > now then return end
+		ent.hgPullAt = now + math.Rand(0.1, 0.2)
+		ent:SetNWInt("hgSpine", n + 1)
+		sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav", stump, 68, math.random(105, 130), 0.5)
+		if n % 2 == 0 then sound.Play("bones/bone" .. math.random(8) .. ".mp3", stump, 66, math.random(95, 115), 0.6) end
+		if hg.SpawnBloodCloud and n % 4 == 0 then hg.SpawnBloodCloud(stump, dir, 0.35, 1) end
+		if IsValid(phys) then phys:ApplyForceCenter(dir * phys:GetMass() * 60) end
+		return
+	end
+	-- all of it is out: a last tug
+	if d < WHOLE * BONE + 5 then
+		if IsValid(phys) then phys:ApplyForceCenter(dir * phys:GetMass() * 25) end
+		return
+	end
+	ent.hgStump = nil
+	ent:SetNWEntity("hgStump", NULL)
+	local data = ent:GetNetVar("Head")
+	if data then
+		data = table.Copy(data)
+		data.n = WHOLE - 3
+		ent.hgBones = data.n
+		ent:SetNetVar("Head", data)
+	end
+	sound.Play("physics/flesh/flesh_bloody_break.wav", stump, 80, 92, 1)
+	if hg.SpawnBloodCloud then hg.SpawnBloodCloud(stump, dir, 1, 2) end
+	if hg.MakeGibBloodTrail then hg.MakeGibBloodTrail(ent) end
+	ply:ViewPunch(Angle(-3, math.Rand(-1, 1), 0))
+end
+
+local FAST = 780 -- (a good throw is about 500, a car at full speed or an explosion gets there)
+hook.Add("Ragdoll Collide", "hg_head_wall", function(rag, data)
+	local v = data.OurOldVelocity
+	if not v or v:LengthSqr() < FAST * FAST or rag.noHead or rag.hgWallHead then return end
+	local hit = data.HitEntity
+	if IsValid(hit) and hit:GetMoveType() == MOVETYPE_VPHYSICS and IsValid(hit:GetPhysicsObject()) and hit:GetPhysicsObject():IsMotionEnabled() and hit:GetPhysicsObject():GetMass() < 300 then return end
+	local n = data.HitNormal
+	if math.abs(n.z) > 0.65 or math.abs(v:Dot(n)) < FAST * 0.9 then return end
+	local h = rag:LookupBone(B .. "Head1")
+	if not h or rag:GetPhysicsObjectNum(rag:TranslateBoneToPhysBone(h)) ~= data.PhysObject then return end
+	-- the jaw, not the back of the skull
+	local m = rag:GetBoneMatrix(h)
+	if not m or m:GetRight():Dot(v:GetNormalized()) < 0.15 then return end
+	rag.hgWallHead = true
+	local back = v * -1
+	timer.Simple(0, function()
+		if not IsValid(rag) or rag.noHead then return end
+		hg.HeadBonesForced, hg.HeadSpineForced = 5, true
+		hg.ExplodeHead(rag, back, true)
+		hg.HeadSpineForced = nil
+	end)
+end)
+
+---------------------------------------------------------------------------
 -- a blade does not always get through at once: it is chopped off. Goes much quicker with somebody who
 -- lies there and does not move. Returns true when this blow was the last one
 ---------------------------------------------------------------------------
-function hg.ChopNeck(ent, org, dmg, wep, alive)
-	if dmg < 9 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2) then return false end
-	local big = wep.TwoHanded or (wep.weight or 0) >= 1.4
-	if not big and dmg < 14 then return false end
-	local need = not alive and 75 or ent:IsRagdoll() and 110 or 190
-	org.neckChop = (org.neckChop or 0) + dmg * (big and 1.25 or 0.6)
+-- was it the neck, or the skull above it
+function hg.NeckHit(ent, pos)
+	local n, h = ent:LookupBone("ValveBiped.Bip01_Neck1"), ent:LookupBone("ValveBiped.Bip01_Head1")
+	n, h = n and ent:GetBoneMatrix(n), h and ent:GetBoneMatrix(h)
+	if not n or not h or not pos then return false end
+	local neck, head = n:GetTranslation(), h:GetTranslation()
+	local up = (head - neck):GetNormalized()
+	return (pos - neck):Dot(up) < (head - neck):Length() + 1.6
+end
+
+-- a sword drawn right back and let go at the neck does it three times out of four. Everything else has
+-- to go at it for a while, a small blade for a long while, and only in the neck itself
+function hg.ChopNeck(ent, org, dmg, wep, alive, pos)
+	if dmg < 6 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2 or wep.ismelee) then return false end
+	local sword = wep.HeavyGeo and wep.HeavyGeo.sword
+	local big = sword or wep.TwoHanded or (wep.weight or 0) >= 1.4
+	local neck = hg.NeckHit(ent, pos)
+	local swing = wep.hgSwing
+	local full = swing and (swing.power or 0) > 0.6
+	if full and neck and big then
+		-- (one roll for one blow, however often it touches)
+		if swing.neckRolled ~= ent then
+			swing.neckRolled = ent
+			if math.random(100) <= (sword and 75 or 30) then return true end
+		end
+	end
+	if not neck and not (big and full) then return false end
+	local need
+	if big then need = not alive and 90 or ent:IsRagdoll() and 170 or 280
+	else need = not alive and 130 or ent:IsRagdoll() and 230 or 360 end
+	org.neckChop = (org.neckChop or 0) + dmg * (big and 1.2 or 0.6) * (neck and 1 or 0.5)
 	return org.neckChop >= need
 end
 
@@ -131,6 +270,7 @@ function hg.LetHeadGo(ply, vel, from)
 	ent:SetPos(tr.HitPos)
 	ent:SetAngles(ang)
 	ent:Solid()
+	if ent.hgStump then hg.TieHead(ent) end
 	local phys = ent:GetPhysicsObject()
 	if IsValid(phys) then
 		phys:SetVelocity(vel or (IsValid(ply) and ply:GetVelocity() or vector_origin))
@@ -178,6 +318,7 @@ hook.Add("Think", "hg_heads", function()
 			if IsValid(ent) then ent:Remove() end
 		else
 			ent.hgGibAt = now -- (nobody clears it away meanwhile)
+			if ent.hgStump then PullSpine(ent, ply, now) end
 			local out = ply.hgHeadOut
 			local wep = ply:GetActiveWeapon()
 			if not CanHold(ply) or now - ply:GetNWFloat("hgHeadAt", 0) > 0.8 and not (IsValid(wep) and HANDS[wep:GetClass()]) then
@@ -197,6 +338,7 @@ concommand.Add("hg_head", function(ply, _, args)
 	if not IsValid(ply) or not ply:IsAdmin() then return end
 	local bones = tonumber(args[1])
 	local ent = ply:GetEyeTrace().Entity
+	if args[2] == "spine" then hg.HeadSpineForced, bones = true, 5 end
 	if args[2] == "me" then
 		local rag = ents.Create("prop_ragdoll")
 		rag:SetModel(ply:GetModel())

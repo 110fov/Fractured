@@ -319,10 +319,16 @@ if SERVER then
 		local into = isvector(tr.Normal) and tr.Normal:LengthSqr() > 0.01 and tr.Normal:GetNormalized() or owner:GetAimVector()
 		local ang = into:Angle()
 		ang:RotateAroundAxis(into, kind.chop and rand(-35, 35) or rand(-180, 180))
-		local lpos, lang = WorldToLocal(tr.HitPos, ang, m:GetTranslation(), m:GetAngles())
+		local at = tr.HitPos
+		if body:IsPlayer() and hg.LodgeSpot then
+			local spot, b = hg.LodgeSpot(body, at, into)
+			local bm = b and body:GetBoneMatrix(b)
+			if bm then at, bone, m = spot, b, bm end
+		end
+		local lpos, lang = WorldToLocal(at, ang, m:GetTranslation(), m:GetAngles())
 		local exchange = isstring(wep.WorldModelExchange) and wep.WorldModelExchange ~= ""
 		local entry = {
-			PhysBoneID = body:TranslateBoneToPhysBone(bone),
+			PhysBoneID = math.max(body:TranslateBoneToPhysBone(bone), 0),
 			LodgedBone = body:GetBoneName(bone),
 			OffsetPos = lpos, OffsetAng = lang,
 			model = wep.ResolveLodgedModel and wep:ResolveLodgedModel() or wep.WorldModel,
@@ -609,10 +615,14 @@ if SERVER then
 				e:SetPos((pos or ply:EyePos()) + (out or UP) * 10)
 				e.IsSpawned = true
 				e:Spawn()
+				if hg.WeaponBlood then hg.WeaponBlood(e, 0.45) end
 			end
 		else
 			local w = ply:Give(class)
-			if IsValid(w) then ply:SelectWeapon(class) end
+			if IsValid(w) then
+				ply:SelectWeapon(class)
+				if hg.WeaponBlood then hg.WeaponBlood(w, 0.45) end
+			end
 		end
 	end
 

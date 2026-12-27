@@ -741,6 +741,8 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 
 		-- getting a weapon out of somebody (sh_pullout.lua)
 		if hg.Pullout then hg.Pullout.Hands(ply, ent, wpn) end
+	if hg.PullSelf then hg.PullSelf.Hands(ply, ent, wpn) end
+	if IsValid(wpn) and wpn.IsWheelbarrow and hg.WheelbarrowHands then hg.WheelbarrowHands(ply, ent, wpn) end
 
 		-- wiping a bloody nose (autorun/sh_nosebleed.lua)
 		if hg.NoseHands then

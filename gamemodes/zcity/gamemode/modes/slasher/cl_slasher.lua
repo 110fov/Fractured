@@ -12,9 +12,32 @@ local teams = {
     [2] = { name = "Killer", color1 = Color(228, 49, 49), color2 = Color(228, 49, 49) },
 }
 
+-- what this player is: 0 bystander, 1 has a gun, 2 traitor, 3 the slasher
+local mine = 0
+local INTRO_LEN = 7.9
+local KILLER_AT, DAWN_AT = 90, 340
+local inAt -- when he had killed the first of them: only then does anything give him away
+
+-- the tab screen and the rest say "Homicide Regular" while this is true
+function hg.SlasherSecret() return not inAt and mine ~= 3 end
+
+local function Homicide() return zb.modes and zb.modes["hmcd"] end
+
 net.Receive("slasher_start", function()
-    roundEnding = false
+    mine, KILLER_AT, DAWN_AT = net.ReadUInt(2), net.ReadUInt(10), net.ReadUInt(10)
+    roundEnding, inAt = false, nil
+    INTRO_LEN = mine == 3 and 10 or 7.9
+    for _, ply in player.Iterator() do ply.isTraitor, ply.isGunner = false, false end
+    LocalPlayer().isTraitor, LocalPlayer().isGunner, LocalPlayer().MainTraitor = mine == 2, mine == 1, mine == 2
     if IsValid(preSong) then preSong:Stop() preSong = nil end
+    if mine ~= 3 then
+        if mine == 2 then chat.AddText("You are alone on your mission.") end
+        local hmcd = Homicide()
+        local snd = hmcd and hmcd.TypeSounds and hmcd.TypeSounds["standard"]
+        if istable(snd) then snd = table.Random(snd) end
+        if snd then surface.PlaySound(snd) end
+        return
+    end
     sound.PlayFile("sound/conclusion.mp3", "mono noblock", function(station)
         if IsValid(station) then
             station:Play()
@@ -24,9 +47,9 @@ net.Receive("slasher_start", function()
     end)
 end)
 
-local INTRO_LEN = 10
-local KILLER_AT, DAWN_AT = 60, 300
-
+net.Receive("slasher_in", function()
+    inAt = CurTime()
+end)
 function MODE:RenderScreenspaceEffects()
     zb.RemoveFade()
     -- the intro (HUDPaint) brings its own black; spectators get a plain fade
@@ -39,7 +62,7 @@ end
 local ROLES = {
     [0] = { name = "SWAT", col = Color(70, 105, 190), obj = "Dawn is here. Find the survivors and put the killer down." },
     [1] = { name = "Bystander", col = Color(225, 222, 214), obj = "Survive until dawn. Something is coming for you." },
-    [2] = { name = "Killer", col = Color(190, 30, 26), obj = "Hunt them all down before the sun comes up." },
+    [2] = { name = "The slasher", col = Color(190, 30, 26), obj = "Hunt them all down before the sun comes up." },
 }
 
 -- a clock in the bottom left: what it counts to, and the time
@@ -59,16 +82,14 @@ function MODE:HUDPaint()
     local team_ = lply:Team()
     local w, h = ScrW(), ScrH()
 
-    -- countdowns, sliding in once the intro is gone
-    if t < DAWN_AT then
-        slide = K.To(slide, t > INTRO_LEN - 0.6 and 1 or 0, 6)
+    -- countdowns; nobody is told about anything before he is in
+    if t < DAWN_AT and (inAt or team_ == 2) then
+        slide = K.To(slide, (team_ == 2 and t > INTRO_LEN - 0.6 or inAt and now - inAt > 5) and 1 or 0, 6)
         local a = 255 * slide
         local x = K.U(56) - (1 - slide) * K.U(260)
-        local y = h * 0.86
-        if t < KILLER_AT and team_ ~= 2 then
-            Countdown("The killer arrives in", KILLER_AT - t, x, y - K.U(110), a, KILLER_AT - t < 10)
-        end
-        Countdown("Dawn in", DAWN_AT - t, x, y, a)
+        Countdown("Dawn in", DAWN_AT - t, x, h * 0.86, a, DAWN_AT - t < 20)
+    else
+        slide = 0
     end
 
     -- the killer waits in the dark until they're let in
@@ -105,6 +126,25 @@ function MODE:HUDPaint()
     -- the intro
     if t >= 0 and t < INTRO_LEN and team_ ~= TEAM_SPECTATOR then
         local role = ROLES[team_] or ROLES[1]
+        local hmcd = Homicide()
+        local objs = hmcd and hmcd.TypeObjectives and hmcd.TypeObjectives["standard"]
+        if mine ~= 3 and objs then
+            local o = mine == 2 and objs.traitor or mine == 1 and objs.gunner or objs.innocent
+            local lines = {}
+            if mine == 2 and hmcd.SubRoles and hmcd.SubRoles["traitor_custom"] then lines[1] = { text = hmcd.SubRoles["traitor_custom"].Name or "Traitor", col = Color(225, 222, 214) } end
+            local job = hg.occs and hg.occs.DisplayName(lply)
+            if job then lines[#lines + 1] = { text = "Occupation: " .. job, col = Color(170, 166, 160), small = true } end
+            K.Intro(t, {
+                len = INTRO_LEN,
+                title = "Homicide",
+                kind = hmcd.TypeNames and hmcd.TypeNames["standard"] or nil,
+                role = string.gsub(string.gsub(o.name, "^[Aa]n? ", ""), "^[Tt]he ", ""),
+                col = o.color1,
+                lines = lines,
+                goal = o.objective,
+            })
+            return
+        end
         K.Intro(t, {
             len = INTRO_LEN,
             title = "Slasher",

@@ -192,6 +192,47 @@ local function HasNails(tab, depth)
 	return false
 end
 
+-- homicide: now and then something for one of the guns out of the traitor's and the hero's
+-- loadout. Rounds, or a part that goes on it
+local GUN_AMMO, GUN_PART = 0.045, 0.02
+local guns
+local function LoadoutGuns()
+	if guns then return guns end
+	guns = {}
+	local seen = {}
+	for _, side in pairs(XP and XP.Loadouts or {}) do
+		for class in pairs(istable(side) and side.items or {}) do
+			local w = not seen[class] and weapons.Get(class)
+			seen[class] = true
+			local ammo = w and istable(w.Primary) and hg.ammotypeshuy[w.Primary.Ammo or ""]
+			if not ammo or not hg.ammoents[ammo.name] then continue end
+			local parts = {}
+			for place, fits in pairs(w.availableAttachments or {}) do
+				local all = istable(fits) and hg.validattachments[place]
+				if not all then continue end
+				local types = istable(fits.mountType) and fits.mountType or { fits.mountType }
+				for att, data in pairs(all) do
+					local ok = data.mountType and table.HasValue(types, data.mountType)
+					for _, own in pairs(fits) do ok = ok or istable(own) and own[1] == att end
+					if ok and scripted_ents.GetStored("ent_att_" .. att) then parts[#parts + 1] = "ent_att_" .. att end
+				end
+			end
+			guns[#guns + 1] = { class = class, ammo = "ent_ammo_" .. ammo.name, parts = parts }
+		end
+	end
+	return guns
+end
+hg.LoadoutGuns = LoadoutGuns
+local function GunLoot(round)
+	if not (round.name == "hmcd" or zb.IsHomicideFamily and zb.IsHomicideFamily(round.name, round.base)) then return end
+	local r = math.random()
+	if r > GUN_AMMO + GUN_PART then return end
+	local gun = LoadoutGuns()[math.random(math.max(#LoadoutGuns(), 1))]
+	if not gun then return end
+	if r <= GUN_AMMO then return gun.ammo end
+	return gun.parts[1] and gun.parts[math.random(#gun.parts)]
+end
+
 function hg.GenerateLoot(ply,ent,func)
 	local curRound, rtype = CurrentRound()
 	
@@ -279,6 +320,7 @@ function hg.GenerateLoot(ply,ent,func)
 
 	pool = pool or tab
 	if not any and istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
+	if not any then entName = GunLoot(curRound) or entName end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then
 		entName = "weapon_pluviska"
@@ -355,6 +397,7 @@ function hg.GenerateLoot(ply,ent,func)
 		if string.find(entName,"*") then return end
 
 		if string.find(entName,"ent_armor_") then Tab = "Armor" end
+		if string.find(entName,"ent_att_") then Tab = "Attachments" end
 
 		if func then
 			return func(entName, AmmoCount, Tab)

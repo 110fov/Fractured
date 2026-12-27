@@ -76,6 +76,9 @@ XP.Loadouts = {
 			["weapon_hg_smokenade_tpik"] = Unlock(2),
 			["weapon_hg_briefcase"] = {points = 3, price = 4500, level = 4},
 			["weapon_hg_beartrap"] = {points = 5, price = 5000, level = 5},
+			["weapon_hg_landmine"] = {points = 6, price = 7500, level = 8},
+			["weapon_hg_pfm1"] = {points = 4, price = 5000, level = 6},
+			["weapon_hg_chain"] = {points = 2, price = 1500, level = 2},
 			["weapon_hg_faultywiring"] = {points = 4, price = 4500, level = 6},
 			["weapon_fiberwire"] = {points = 4, price = 5000, level = 5},
 			["weapon_hg_grenade_impact"] = {points = 7, price = 7000, level = 10},
@@ -84,6 +87,7 @@ XP.Loadouts = {
 			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},
 			["weapon_medkit_sh"] = {points = 5, price = 5000, level = 5},
 			["weapon_hg_razor"] = Unlock(2, true),
+			["weapon_hg_pushdagger"] = {points = 2, price = 900, level = 2},
 			["weapon_hg_boxcutter"] = {points = 1, price = 1000, free = true},
 			["weapon_osapb"] = Unlock(3, true),
 			["weapon_traitor_ied"] = Unlock(5),
@@ -336,6 +340,8 @@ end
 
 function XP.GetUnlockEntry(id, roleId)
 	if not isstring(id) then return end
+	-- (autorun/sh_frac_cards.lua)
+	if hg.Cards and hg.Cards.Entry[id] then return hg.Cards.Entry[id] end
 
 	local roleIds = roleId and {roleId} or {"traitor", "hero"}
 	for _, rid in ipairs(roleIds) do
@@ -412,6 +418,7 @@ XP.Presets = {
 		{name = "Saboteur", loadout = {skillset = "none", weapons = {"weapon_hg_faultywiring", "weapon_traitor_ied", "weapon_traitor_ied_shitty", "weapon_hg_jam", "weapon_hardballer", "weapon_drill", "weapon_traitor_poison_consumable", "weapon_walkie_talkie", "weapon_buck200knife"}}},
 		{name = "Slasher", loadout = {skillset = "brawler", weapons = {"weapon_sogknife", "weapon_hg_razor", "weapon_drill", "weapon_adrenaline", "weapon_hg_beartrap", "weapon_hg_throwingknife"}}},
 		{name = "Gunslinger", loadout = {skillset = "none", weapons = {"weapon_hardballer", "weapon_hardballer_ammo", "weapon_p22", "weapon_p22_silencer", "weapon_p22_ammo", "weapon_mp-80", "weapon_adrenaline", "weapon_hg_smokenade_tpik", "weapon_medkit_sh"}}},
+		{name = "Handshake", loadout = {skillset = "assassin", weapons = {"weapon_hg_pushdagger", "weapon_traitor_poison4", "weapon_fiberwire", "weapon_traitor_suit", "weapon_hg_jam", "weapon_adrenaline"}}},
 		{name = "Bad Doctor", loadout = {skillset = "chemist", weapons = {"weapon_medkit_sh", "weapon_drill", "weapon_hg_razor", "weapon_tranquilizer", "weapon_traitor_poison2", "weapon_traitor_poison3", "weapon_adrenaline"}}},
 	},
 	hero = {

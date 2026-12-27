@@ -527,6 +527,8 @@ hook.Add("PlayerSpawn", "Fake", function(ply)
 		ply:SetNWEntity("RagdollDeath", NULL)
 		ply.gottarespawn = nil
 	end
+	-- (only the kill that happens while joining leaves no body, not the first real death)
+	timer.Simple(0.5, function() if IsValid(ply) and ply:Alive() then ply.zc_joinkill = nil end end)
 	--NET_Fake2(0, ply)
 	timer.Simple(.1, function()
 		if IsValid(ply.organism) then

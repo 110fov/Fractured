@@ -3,7 +3,7 @@
 --     only stood on for a moment, the hips sink over it and the good leg catches them;
 --     the hand of that side goes to the thigh, the other arm swings out for the balance
 --   a dislocated leg: the same, less of it, the knee turned in
---   a broken arm: it only hangs on the shoulder and swings about, and what the hand still
+--   a broken arm: broken at the elbow. The forearm only hangs there and swings about, and what the hand still
 --     has hold of swings with it. With nothing else to do the good hand takes it by the wrist,
 --     lifts it up in front of the belly and carries it there; running, or as soon as that
 --     hand is needed, it drops and dangles again. The whole body is bent round it: that
@@ -35,7 +35,10 @@ local function Bad(ply, limb)
 	local org = ply.organism
 	if not istable(org) or org[limb .. "amputated"] then return 0 end
 	local v = tonumber(org[limb]) or 0
-	return v >= 1 and 1 or org[limb .. "dislocation"] and 0.5 or 0
+	local bad = v >= 1 and 1 or org[limb .. "dislocation"] and 0.5 or 0
+	-- a cut artery in it, or so much pain that one leg is spared (autorun/server/sv_walk_state.lua)
+	if limb == "lleg" or limb == "rleg" then bad = max(bad, ply:GetNWFloat(limb == "lleg" and "hg_LimpL" or "hg_LimpR", 0)) end
+	return bad
 end
 
 local function May(ent, ply)
@@ -224,7 +227,8 @@ end
 -- the hand hangs from the shoulder on a string as long as the arm: it swings when the
 -- body moves, falls against the side and is late for everything
 local LENGTH = 21.8
-local function Hang(ply, side, shoulder, start, key)
+local function Hang(ply, side, shoulder, start, key, long, ribs)
+	local LENGTH, RIBS = long or LENGTH, ribs or 2.6
 	key = key or "hgLimpArm"
 	local all = ply[key]
 	if not all then all = {} ply[key] = all end
@@ -260,7 +264,7 @@ local function Hang(ply, side, shoulder, start, key)
 		local off = st.p - at
 		-- the ribs and the hip are in the way
 		local out, front = off:Dot(r) * s, off:Dot(f)
-		local least = 2.6 - math.min(abs(front) * 0.16, 2.2)
+		local least = RIBS - math.min(abs(front) * 0.16, 2.2)
 		if out < least then
 			st.p = st.p + r * (s * (least - out))
 			local vr = (st.v - move):Dot(r) * s
@@ -273,8 +277,8 @@ local function Hang(ply, side, shoulder, start, key)
 			st.p = at + off * LENGTH
 			local vr = (st.v - move):Dot(off)
 			if vr > 0 then st.v = st.v - off * vr end
-		elseif len < 15 and len > 0.1 then
-			st.p = at + off * (15 / len)
+		elseif len < LENGTH * 0.69 and len > 0.1 then
+			st.p = at + off * (LENGTH * 0.69 / len)
 		end
 	end
 	st.s = Vector(shoulder)
@@ -290,6 +294,23 @@ local function Hang(ply, side, shoulder, start, key)
 		st.roll = clamp(st.roll + st.rollV * h, -45, 45)
 	end
 	return st
+end
+
+-- A broken arm is broken at the elbow: the upper arm is held away from the body and a bit
+-- forward, and from there on nothing is held any more. The forearm hangs straight down from
+-- it, past where an elbow can go, and swings by itself
+local UPPER, FORE = 11.7, 11.2
+local function Elbow(ply, side, shoulder)
+	local s = side == "R" and 1 or -1
+	local flat = Angle(0, ply:EyeAngles().y, 0)
+	local breath = sin(CurTime() * 2.2 + ply:EntIndex()) * 0.03
+	local dir = flat:Forward() * (0.62 + breath) + flat:Right() * (s * 0.4) - UP * 0.74
+	dir:Normalize()
+	return shoulder + dir * UPPER
+end
+local function HangFore(ply, side, shoulder, start)
+	local elbow = Elbow(ply, side, shoulder)
+	return Hang(ply, side, elbow, start, nil, FORE, -3), elbow
 end
 
 -- where that hand is and how it hangs
@@ -346,8 +367,8 @@ function hg.LimpGun(wep, ply, pos, ang)
 			wep.hgLimpRel = rel
 		elseif not rel then return pos, ang end
 	end
-	local st = Hang(ply, "R", shoulder, (LocalToWorld(rel[3], rel[4], pos, ang)))
-	local hp, ha = HandOf(ply, st, "R", shoulder)
+	local st, elbow = HangFore(ply, "R", shoulder, (LocalToWorld(rel[3], rel[4], pos, ang)))
+	local hp, ha = HandOf(ply, st, "R", elbow)
 	local gp, ga = LocalToWorld(rel[1], rel[2], hp, ha)
 	local w = Smooth(st.w)
 	return LerpVector(w, pos, gp), LerpAngle(w, ang, ga)
@@ -438,7 +459,7 @@ function hg.BrokenArmBody(ent, ply)
 		local mine = side == "R" and g.R or g.L
 		local at = T.PosOf(ent, B .. side .. "_Clavicle")
 		-- it hangs with the weight of the arm; carried, both shoulders are drawn up
-		if at then T.TurnBone(ent, B .. side .. "_Clavicle", at, f, 0, 0, f * (0.8 * mine), false, f, m * (13 * mine * (1 - held) - 7 * mine * held - 5 * much * held - 10 * g.pang)) end
+		if at then T.TurnBone(ent, B .. side .. "_Clavicle", at, f, 0, 0, f * (0.8 * mine), false, f, m * (4 * mine * (1 - held) - 7 * mine * held - 5 * much * held - 10 * g.pang)) end
 	end
 	local down = g.glance * much
 	Turn("Neck1", bent * 0.55 - 9 * down - 5 * g.pang, -s * 11 * down, s * 1.5 - s * 4 * much)
@@ -471,6 +492,9 @@ function hg.LimpArms(ent, ply, wep)
 	local helps = worse == "R" and "L" or worse == "L" and "R" or nil
 	local canCarry = helps and hands and not fists and not ply.fracItem and not ply.hgTooth and not ply.hgGesture and not ply.hgODPose
 		and (helps == "L" and hg.CanUseLeftHand(ply) or helps == "R" and hg.CanUseRightHand(ply)) and not IsValid(ply:GetNetVar("carryent")) and not IsValid(ply:GetNetVar("carryent2"))
+	-- (not where it was left when they fell over)
+	if now - (ply.hgCradleAt or now) > 0.4 then ply.hgCradle = nil end
+	ply.hgCradleAt = now
 	local carry = ply.hgCradle or 0
 	if ply.hgCradleFrame ~= FrameNumber() then
 		ply.hgCradleFrame = FrameNumber()
@@ -499,11 +523,10 @@ function hg.LimpArms(ent, ply, wep)
 			local hand = BoneAt(ent, B .. side .. "_Hand")
 			if shoulder and hand then
 				shoulder = shoulder:GetTranslation()
-				local st = Hang(ply, side, shoulder, hand:GetTranslation())
-				local p, ang = HandOf(ply, st, side, shoulder)
-				-- the elbow falls back and out; it bends whichever way it likes when it swings
-				local swing = clamp((st.v - ply:GetVelocity()):Dot(f) / 120, -0.8, 0.8)
-				local bend = f * (-1 + swing) + r * (s * 0.55)
+				local st, elbow = HangFore(ply, side, shoulder, hand:GetTranslation())
+				local p, ang = HandOf(ply, st, side, elbow)
+				-- (the elbow stays where the upper arm holds it)
+				local bend = elbow - (shoulder + p) * 0.5
 				if cr == side and lift > 0 then
 					-- As in a sling: the elbow at the side, the forearm level across the belly, the hand
 					-- drooping off the end of it. It trembles, goes up and down with the breath, gives
@@ -516,6 +539,7 @@ function hg.LimpArms(ent, ply, wep)
 					-- on a curve, away from the body
 					p = LerpVector(lift, p, want) + f * (1.8 * sin(lift * math.pi))
 					ang = LerpAngle(lift, ang, limp)
+					bend:Normalize()
 					bend = LerpVector(lift, bend, r * (s * 0.35) - UP - f * 0.4)
 					-- (so that it falls from here when it is let go)
 					st.p, st.v = LerpVector(lift, st.p, p), LerpVector(lift, st.v, ply:GetVelocity())

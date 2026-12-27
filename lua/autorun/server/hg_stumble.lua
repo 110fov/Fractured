@@ -208,6 +208,25 @@ local function TakeHit(st, hit)
 			st.flung = "lurch"
 		end
 	end
+	-- where it came from decides how they go: from behind, from the side, from below
+	if not st.flung and dir ~= ZERO and not st.neck and not st.fire and d >= 8 and (hit.kind == "punch" or hit.kind == "blunt" or hit.kind == "kick") then
+		local along = dir:Dot(st.front)
+		if part == "head" and (hit.dir.z or 0) > 0.4 and along < 0 then
+			st.flung = "heels"
+			st.nodV = st.nodV - 160
+		elseif part == "head" and along > 0.55 then
+			st.flung = "pitch"
+			st.leanV = st.leanV + st.front * 1.6
+			st.nodV = st.nodV + 190
+		elseif part == "head" and abs(across) > 0.72 and random() < 0.65 then
+			st.flung = "spinout"
+			st.twistV = st.twistV + (across > 0 and 1 or -1) * 120
+		elseif (part == "body" or part == "chest" or part == "gut") and along > 0.55 then
+			st.flung = "arch"
+			st.leanV = st.leanV - st.front * 0.9
+			st.nodV = st.nodV - 170
+		end
+	end
 	st.slopeKick = hit.kind == "kick" and st.slope and st.slope:Dot(dir) > 0.06 or st.slopeKick
 	if st.slopeKick and hit.kind == "kick" then st.flung = "downhill" end
 
@@ -482,9 +501,11 @@ end
 
 -- the balance is gone: from here on it is a fall, with the hands out
 -- trip: what they fell over (fake/sv_stumble_trip.lua)
-local function StartFall(st, time, why, trip)
+local function StartFall(st, time, why, trip, wall)
 	if st.fall then return end
 	if hg.Balance then hg.Balance.Stop(st) end
+	-- losing it with a wall there anyway: down along that
+	wall = wall or not trip and not st.neck and not st.over and (st.wallHeld or 0) > 0.15 and st.wallAt or nil
 	-- hurt on the way down is one thing, standing still and then dropping another:
 	-- it goes where they are already going
 	local dir = st.V + st.lean * 110 + (st.go or ZERO) * 0.6
@@ -514,6 +535,19 @@ local function StartFall(st, time, why, trip)
 	st.fall = {at = time, dir = dir, why = why, name = name, path = path, secs = secs * (1.1 - 0.15 * st.daze) * (name ~= "kneel" and 1 - 0.45 * st.low or 1), z0 = max(st.z - st.floor, st.crouch and 15 or 20), off = 0,
 		roll = rand(-32, 32), sink = clamp(st.weak.L + st.weak.R + st.daze * 0.6, 0, 1), side = random(2) == 1 and "L" or "R", hand = random(3) > 1 and (random(2) == 1 and "L" or "R") or nil}
 	st.fall.trip = trip
+	if wall then
+		local F = hg.StumbleMoves.Falls.wall
+		local along = WUP:Cross(wall)
+		if along:Dot(st.V) < 0 then along = -along end
+		wall = Flat2(wall) wall:Normalize()
+		st.fall.name, st.fall.path, st.fall.secs = "wall", F.f, rand(unpack(F.secs))
+		st.fall.dir, st.fall.wall = (along - wall * 0.45):GetNormalized(), wall
+		st.fall.roll = clamp(math.AngleDifference(wall:Angle().y, st.front:Angle().y), -120, 120)
+		st.V = st.V * 0.25
+		st.rag:EmitSound("physics/body/body_medium_scrape_smooth_loop1.wav", 58, 88, 0.35)
+		local rag = st.rag
+		timer.Simple(st.fall.secs * 0.75, function() if IsValid(rag) then rag:StopSound("physics/body/body_medium_scrape_smooth_loop1.wav") end end)
+	end
 	-- one hand may stay on a bad wound all the way down, the other one meets the floor
 	local WH = hg.WoundHold
 	if WH then
@@ -1342,6 +1376,8 @@ local function Update(rag, st, time, dt)
 			return
 		end
 		local tip = clamp(deg / 80, 0, 1)
+		-- (leaning on it all the way down)
+		if fall.wall and u < 0.8 then st.V = st.V - fall.wall * (260 * dt) end
 		-- the way they were going carries on under it
 		st.V = st.V * exp(-dt * (fall.edge and 0.2 or fall.name == "dive" and 1.6 or 2.8))
 		st.X = st.X + st.V * dt + d * (off - fall.off)
@@ -1430,6 +1466,24 @@ local function Update(rag, st, time, dt)
 	if st.wall then
 		local into = -st.V:Dot(st.wall.normal)
 		if into > 0 then st.V = st.V + st.wall.normal * (into * Near(dt, st.wall.dist < 18 and 16 or 5)) end
+		if st.wall.dist < 30 then st.wallAt = st.wallAt or st.wall.normal end
+	end
+	-- Against it for longer than a second there is no getting off it any more: the back comes
+	-- round to the wall and they slide down it
+	if st.wallAt and time >= (st.wallLook or 0) then
+		st.wallLook = time + 0.1
+		local from = P.spine.phys:GetPos()
+		local tr = util.TraceLine({start = from, endpos = from - st.wallAt * 33, filter = BD.Ground, mask = MASK_SOLID})
+		if tr.Hit and not tr.StartSolid and abs(tr.HitNormal.z) < 0.35 then
+			st.wallAt, st.wallHeld = tr.HitNormal, (st.wallHeld or 0) + 0.1
+			if st.wallHeld > 1 and not st.neck then
+				StartFall(st, time, "slid down the wall", nil, st.wallAt)
+				return
+			end
+		else
+			st.wallHeld = max((st.wallHeld or 0) - 0.15, 0)
+			if st.wallHeld <= 0 then st.wallAt = nil end
+		end
 	end
 
 	-- how high the hips can be: weak knees, tired legs, and never higher than the legs reach

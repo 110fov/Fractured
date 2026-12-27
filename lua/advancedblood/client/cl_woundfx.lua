@@ -108,7 +108,7 @@ local K_FLUSH = 8
 W.Kinds = { entry = true, exit = true, graze = true, cut = true, stab = true, blunt = true, soak = true }
 
 -- variants per texture family (tools/texgen)
-local NV = { bruise = 3, soot = 2, stipple = 3, collar = 3, wipe = 2, defect = 4, stellate = 2, tear = 4, blood = 4, crust = 3, furrow = 2, imprint = 2, clothhole = 3, clothtear = 3, soak = 2 }
+local NV = { bruise = 3, knock = 6, soot = 2, stipple = 3, collar = 3, wipe = 2, defect = 4, stellate = 2, tear = 4, blood = 4, crust = 3, furrow = 2, imprint = 2, clothhole = 3, clothtear = 3, soak = 2 }
 
 local function Layer(layers, tex, pass, kind, half, st, rot, ox, oy, alpha, detail)
 	local l = { mat = LayerMat("wounds/" .. tex, pass), tex = tex, pass = pass, kind = kind, half = half, half0 = half, st = st or 1, rot = rot or 0, ox = ox or 0, oy = oy or 0, a = alpha or 1, detail = detail or false }
@@ -178,7 +178,9 @@ local function BuildLayers(mk, r, rng)
 			-- (the damage of a blunt blow as it arrives is small: 1 to about 8. sh_config.lua, bluntMin)
 			local size = Clamp(1.0 + dmg * 0.28 + wide * 0.14, 1.2, 3.2)
 			local a = Clamp(0.5 + dmg * 0.07, 0.55, 0.95)
-			Layer(layers, Pick(rng, "bruise"), PASS_COLOUR, K_BRUISE, size, obl, rng:Range(-3, 3), 0, 0, a)
+			-- (knock: knuckles, a stick, a ring, spotted, fingers, spread wide)
+		local family = rng:Next() < 0.72 and "knock" or "bruise"
+		Layer(layers, Pick(rng, family), PASS_COLOUR, K_BRUISE, size * (family == "knock" and 1.15 or 1), obl, rng:Range(-3, 3), 0, 0, a)
 			Layer(layers, Pick(rng, "bruise"), PASS_COLOUR, K_BRUISE, size * 0.55, obl, rng:Range(-3, 3), rng:Range(-0.2, 0.2) * size, rng:Range(-0.2, 0.2) * size, 0.75, true)
 			local fl = Layer(layers, Pick(rng, "bruise"), PASS_COLOUR, K_FLUSH, size * 0.7, obl, rng:Range(-3, 3), 0, 0, 0.6)
 			fl.cr, fl.cg, fl.cb = 1.3, 0.62, 0.6
