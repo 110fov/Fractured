@@ -350,6 +350,7 @@ concommand.Add("hg_head", function(ply, _, args)
 		rag:SetNWVector("PlayerColor", ply:GetPlayerColor())
 		rag:SetNetVar("Accessories", ply:GetNetVar("Accessories"))
 		local head = hg.SpawnHead(rag, nil, bones)
+		rag:RemoveCallOnRemove("hg_head") -- (or the head goes with it)
 		rag:Remove()
 		if IsValid(head) then hg.TakeHead(ply, head) end
 	elseif IsValid(ent) and (ent:IsRagdoll() or ent:IsPlayer() or ent:IsNPC()) then

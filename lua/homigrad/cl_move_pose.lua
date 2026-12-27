@@ -7,6 +7,7 @@
 hg = hg or {}
 
 function hg.MoveBody(ent, ply, wep)
+	if hg.GunDraw and ent == ply then hg.GunDraw.Track(ply, wep) end
 	if hg.LimpBody then hg.LimpBody(ent, ply) end
 	if hg.BrokenArmBody then hg.BrokenArmBody(ent, ply) end
 	if hg.OverdoseBody then hg.OverdoseBody(ent, ply, wep) end
@@ -48,4 +49,5 @@ function hg.MoveArms(ent, ply, wep)
 	if hg.Smoke and hg.Smoke.Arms then hg.Smoke.Arms(ent, ply, wep) end
 	if hg.BackKill and hg.BackKill.Arms then hg.BackKill.Arms(ent, ply) end
 	if hg.Mines and hg.Mines.Arms then hg.Mines.Arms(ent, ply, wep) end
+	if hg.GunDraw and ent == ply then hg.GunDraw.Note(ply, wep) end
 end

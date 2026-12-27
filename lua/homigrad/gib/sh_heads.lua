@@ -22,13 +22,34 @@ end
 
 -- both hands are full: none of the buttons does what it does otherwise. Whatever is still held down
 -- when the head is gone does nothing either until it is let go of
+-- (what is taken off the command here never gets to the server, so the client says it by itself)
+if SERVER then
+	util.AddNetworkString("hg_head_keys")
+	net.Receive("hg_head_keys", function(_, ply)
+		local a, b = net.ReadBool(), net.ReadBool()
+		if not IsValid(ply:GetNWEntity("hgHead")) then return end
+		ply.hgHeadA, ply.hgHeadB = a, b
+		if hg.HeadKeys then hg.HeadKeys(ply, a, b) end
+	end)
+end
+local sentA, sentB = false, false
+
 hook.Add("StartCommand", "hg_heads", function(ply, cmd)
 	local has = IsValid(ply:GetNWEntity("hgHead"))
+	if not has then sentA, sentB, ply.hgHeadA, ply.hgHeadB = false, false, nil, nil end
 	if not has and not ply.hgHeadMute then return end
 	local a, b = cmd:KeyDown(IN_ATTACK), cmd:KeyDown(IN_ATTACK2)
 	if has then
 		ply.hgHeadMute = true
-		if SERVER and hg.HeadKeys then hg.HeadKeys(ply, a, b) end
+		if CLIENT then
+			if a ~= sentA or b ~= sentB then
+				sentA, sentB = a, b
+				net.Start("hg_head_keys")
+				net.WriteBool(a)
+				net.WriteBool(b)
+				net.SendToServer()
+			end
+		elseif hg.HeadKeys then hg.HeadKeys(ply, a or ply.hgHeadA, b or ply.hgHeadB) end
 	elseif not a and not b then ply.hgHeadMute = nil return end
 	cmd:RemoveKey(IN_ATTACK)
 	cmd:RemoveKey(IN_ATTACK2)

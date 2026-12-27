@@ -17,7 +17,9 @@ MODE.LootSpawn = true
 MODE.LootOnTime = true
 MODE.LootDivTime = 200
 MODE.GuiltDisabled = true
-MODE.Chance = 0.04 -- fractured: mcity had 0 (never picked at random)
+MODE.Chance = 0.01 -- fractured: mcity had 0 (never picked at random)
+-- (data/zbattle/modeschances.json still remembers the 0.04 it had before)
+if zb.ModesChances and math.abs((tonumber(zb.ModesChances.strange) or 0) - 0.04) < 0.0001 then zb.ModesChances.strange = MODE.Chance end
 
 MODE.BehindWindow = 4
 MODE.BehindCheckInterval = 3

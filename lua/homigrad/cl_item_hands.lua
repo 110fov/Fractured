@@ -385,7 +385,7 @@ end
 function hg.ItemHands(ply, ent, wpn)
 	local a = ply.fracItem
 	-- (hgOneHand: it is out, the other hand is on its way to it)
-	if ent == ply and IsValid(wpn) and (wpn.deploy or ply.hgOneHand) and wpn.DeployLen and not (a and not a.toss) then
+	if ent == ply and IsValid(wpn) and (wpn.deploy or ply.hgOneHand or wpn.DeployLen and hg.GunDraw and hg.GunDraw.Waits(wpn, ply)) and wpn.DeployLen and not (a and not a.toss) then
 		if not (hg.GunDraw and hg.GunDraw.Hands(ply, wpn)) then BackDraw(ply, wpn) end
 	end
 	if not a then return end

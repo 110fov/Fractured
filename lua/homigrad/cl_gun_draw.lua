@@ -1,47 +1,67 @@
--- Taking a handgun out: small ones come out of the trouser pocket, the others out of the
--- waistband, with the free hand lifting the shirt off them first. It is drawn with one hand;
--- the other one comes to it once the gun is all the way out. Long guns come over the
--- shoulder (BackDraw in cl_item_hands.lua), melee weapons have cl_melee_draw.lua.
--- The gun hangs on the hand the whole way: up out of the clothes with the muzzle down, tipped
--- level next to the ribs, then pushed out to where it is held.
+-- Taking a handgun out of the waistband with one hand. The free hand takes the shirt and holds it up
+-- on the chest; the elbow of the other one goes up and back behind the shoulder and the gun is pulled
+-- straight up out of the trousers, muzzle down, along the ribs. There it is tipped level and pushed
+-- out, and only then the free hand lets go of the shirt and comes to it.
+-- Long guns come over the shoulder (BackDraw in cl_item_hands.lua), melee weapons have cl_melee_draw.lua.
 -- How long it takes is the weapon's business: SWEP:DeployLen (homigrad_base/sh_holster_deploy.lua).
+-- Everything below hangs on one clock (p: 0 to 1, the free hand goes on a little longer) and on S(),
+-- which starts and stops without a jerk. The parts overlap, so nothing ever stands still in between.
 hg = hg or {}
 hg.GunDraw = hg.GunDraw or {}
 local GD = hg.GunDraw
 local H
 
-local POCKET = {
-	weapon_p22 = true, weapon_makarov = true, weapon_p99 = true, weapon_osapb = true, ["weapon_mp-80"] = true,
-	weapon_pm9 = true, weapon_zoraki = true, weapon_taser = true, weapon_tokarev = true,
-}
--- reach: the part of it until the fingers are round the grip
-local WAY = {
-	pocket = { reach = 0.36, tilt = -84, roll = -8 },
-	waist = { reach = 0.32, tilt = -80, roll = 12 },
-}
+local REACH = 0.3 -- until the fingers are round the grip
+local FREE, JOINED = 0.7, 1.22 -- the free hand: lets go of the shirt, is on the gun
 
-local function E(x) x = math.Clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+local function S(x) x = math.Clamp(x, 0, 1) return x * x * x * (x * (x * 6 - 15) + 10) end
 
--- Only who learned it draws it straight and tidily. Everybody else does it like on the street: the
--- shirt is yanked right up, the gun is ripped out with the elbow in the air, swung round sideways in
--- one hand, thrown forward too far, and comes back to where it should be
-local TRAINED = { police = true, swat = true, nationalguard = true, Combine = true, Metrocop = true, terrorist = true, commanderforces = true, Gordon = true, sc_infiltrator = true }
-function GD.Street(owner) return not TRAINED[owner.PlayerClassName or ""] end
+-- from one way of lying to another by the shortest turn (LerpAngle takes detours)
+local function Turned(k, a, b)
+	if k <= 0 then return a elseif k >= 1 then return b end
+	local f = LerpVector(k, a:Forward(), b:Forward())
+	local u = LerpVector(k, a:Up(), b:Up())
+	if f:LengthSqr() < 0.01 or u:LengthSqr() < 0.01 then return LerpAngle(k, a, b) end
+	f:Normalize()
+	return f:AngleEx(u)
+end
 
--- how far it is, and which way it goes; nil: not drawn like this
+-- It takes a moment until the server's word that it is being drawn is here. Until then it is not in the
+-- hand yet, or it would be seen ready to fire for a blink. (every frame from cl_move_pose.lua)
+function GD.Track(ply, wep)
+	local now = CurTime()
+	local t = ply.hgGunNow
+	if not t then t = {} ply.hgGunNow = t end
+	if t.wep ~= wep then
+		-- (not when they only walk into sight)
+		t.new = t.seen and now - t.seen < 0.3 and now or nil
+		t.wep = wep
+	end
+	t.seen = now
+	if IsValid(wep) and wep.deploy then t.new = nil end
+end
+function GD.Waits(wep, owner)
+	local t = owner.hgGunNow
+	if wep.deploy or not t then return false end
+	if t.wep ~= wep then return owner:GetActiveWeapon() == wep and t.seen and CurTime() - t.seen < 0.1 and CurTime() - owner:GetNWFloat("hgDualPass", 0) > 1 end
+	return t.new and CurTime() - t.new < 0.25 and CurTime() - owner:GetNWFloat("hgDualPass", 0) > 1 and not (hg.Dual and hg.Dual.Left(owner)) or false
+end
+
+-- how far it is; nil: not drawn like this
 function GD.State(wep, owner)
 	local d = wep.deploy
-	if not d or not wep.shouldntDrawHolstered or not owner:IsPlayer() or IsValid(owner.FakeRagdoll) or owner:InVehicle()
+	if not d and not GD.Waits(wep, owner) or not wep.shouldntDrawHolstered or not owner:IsPlayer() or IsValid(owner.FakeRagdoll) or owner:InVehicle()
 		or not owner:Alive() or owner.suiciding or wep:FromHands() or not hg.CanUseRightHand(owner) then return end
+	if not d then return 0 end
 	local p = 1 - (d - CurTime()) / math.max(wep:DeployLen(), 0.05)
 	if p < 0 or p >= 1 then return end
-	return p, WAY[POCKET[wep:GetClass()] and "pocket" or "waist"], POCKET[wep:GetClass()]
+	return p
 end
 
 -- where the hand has it: called once the gun is where it will be held (sh_worldmodel.lua).
 -- true: it is still in the clothes, nothing to be seen
 function GD.Place(wep, owner, model)
-	local p, way, pocket = GD.State(wep, owner)
+	local p = GD.State(wep, owner)
 	if not p then return end
 	local bone = owner:LookupBone("ValveBiped.Bip01_Pelvis")
 	local m = bone and owner:GetBoneMatrix(bone)
@@ -50,34 +70,18 @@ function GD.Place(wep, owner, model)
 	local yaw = Angle(0, owner:EyeAngles().y, 0)
 	local f, r, u = yaw:Forward(), yaw:Right(), vector_up
 
-	local kept = pocket and hips + r * 8.4 + f * 3 - u * 2 or hips + r * 4 + f * 7 + u * 5.5
-	local clear = pocket and kept + r * 2.2 - f * 1.5 + u * 11 or kept + r * 3 + f * 1 + u * 9
-	local q = (p - way.reach) / (1 - way.reach)
-	local pull, push = E(q / 0.42), E((q - 0.3) / 0.7)
-	local at = LerpVector(push, LerpVector(pull, kept, clear), wep.handPos)
-	-- getting it loose: it sticks for a moment
-	if pocket and q > 0 and q < 0.2 then at = at - u * (0.9 * math.sin(q / 0.2 * math.pi)) end
-	local tip = 1 - E((q - 0.2) / 0.5)
-	local side = 0
-	if GD.Street(owner) then
-		local clear = kept + r * (pocket and 4 or 7) - f * 3 + u * (pocket and 15 or 14)
-		local wide = LerpVector(0.55, clear, wep.handPos) + r * 9 + f * 3 + u * 7
-		local out = E((q - 0.22) / 0.62)
-		local a, b = LerpVector(E(q / 0.3), kept, clear), LerpVector(out, wide, wep.handPos)
-		at = LerpVector(E((q - 0.16) / 0.42), a, b)
-		-- too far forward, and back; it shakes a little on the way
-		local over = math.sin(math.Clamp((q - 0.58) / 0.42, 0, 1) * math.pi)
-		at = at + f * (4.5 * over) - u * (1.6 * over) + u * (math.sin(q * 34) * 0.35 * (1 - out))
-		tip = 1 - E((q - 0.12) / 0.42)
-		tip = tip - 0.16 * over
-		side = E((q - 0.1) / 0.3) * (1 - E((q - 0.62) / 0.36))
-	end
+	-- in front of the right hip, up beside the ribs, and out
+	local kept = hips + r * 5 + f * 4.2 + u * 6.5
+	local q = (p - REACH) / (1 - REACH)
+	local pull, push = S(q / 0.56), S((q - 0.34) / 0.66)
+	local at = LerpVector(push, kept + u * (13 * pull) + r * (3.2 * pull) + f * (1.5 * pull), wep.handPos)
+	local tip = 1 - S((q - 0.3) / 0.46)
 
 	local rel, relAng = WorldToLocal(model:GetPos(), model:GetAngles(), wep.handPos, wep.handAng)
 	local ang = Angle(wep.handAng.p, wep.handAng.y, wep.handAng.r)
 	-- (looking down or up: that has no part in it while it is at the belt)
-	ang:RotateAroundAxis(r, (way.tilt + math.NormalizeAngle(owner:EyeAngles().p)) * tip)
-	ang:RotateAroundAxis(f, way.roll * tip - 82 * side)
+	ang:RotateAroundAxis(r, (-82 + math.NormalizeAngle(owner:EyeAngles().p)) * tip)
+	ang:RotateAroundAxis(f, 10 * tip)
 	local pos, mang = LocalToWorld(rel, relAng, at, ang)
 	wep.handPos, wep.handAng = at, ang
 	wep.desiredPos, wep.desiredAng = pos, mang
@@ -85,120 +89,106 @@ function GD.Place(wep, owner, model)
 	model:SetRenderAngles(mang)
 	model:SetPos(pos)
 	model:SetAngles(mang)
-	return p < way.reach - 0.03
+	return p < REACH - 0.05
 end
 
--- the hands (hg.ItemHands): there first, then round the grip. The gun's own pose has the
--- right hand on the grip already, wherever that is
--- the free hand while it has nothing to do: beside the body, a little ahead of it
-local function Hang(fr)
-	return fr.L - fr.up * 19 + fr.fwd * 5.5 - fr.right * 2.5, H.PalmAngle(-fr.up + fr.fwd * 0.45, fr.right)
+-- where both hands were before it began, seen from the player: they set out from there
+function GD.Note(ply, wep)
+	if ply.hgOneHand or IsValid(wep) and wep.DeployLen and (wep.deploy or GD.State(wep, ply)) then return end
+	local r, l = ply:LookupBone("ValveBiped.Bip01_R_Hand"), ply:LookupBone("ValveBiped.Bip01_L_Hand")
+	r, l = r and ply:GetBoneMatrix(r), l and ply:GetBoneMatrix(l)
+	if not r or not l then return end
+	local n = ply.hgHandsWere
+	if not n then n = {} ply.hgHandsWere = n end
+	local pos, yaw = ply:GetPos(), Angle(0, ply:EyeAngles().y, 0)
+	n.at = CurTime()
+	n.rp, n.ra = WorldToLocal(r:GetTranslation(), r:GetAngles(), pos, yaw)
+	n.lp, n.la = WorldToLocal(l:GetTranslation(), l:GetAngles(), pos, yaw)
 end
-local JOIN = 0.34 -- seconds from there onto the gun
+local function From(ply, key, pos, ang)
+	local n, o = ply.hgHandsWere, ply.hgOneHand
+	if not n or (o and o.till - o.len or CurTime()) - n.at > 0.5 then return pos, ang end
+	return LocalToWorld(n[key .. "p"], n[key .. "a"], ply:GetPos(), Angle(0, ply:EyeAngles().y, 0))
+end
 
--- the gun is out: now the other hand goes to it, up in front of the belly
-local function Join(ply, wpn)
-	local o = ply.hgOneHand
-	if not o then return end
-	local t = (CurTime() - o.till) / JOIN
-	if o.wep ~= wpn or t >= 1 or t < -0.3 or not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:InVehicle() then ply.hgOneHand = nil return end
-	H = H or hg.FracHands
-	local fr = H and H.Frame(ply)
-	if not fr or hg.ArmLimp(ply, "L") or IsValid(ply.flashlight) then return end
-	t = math.max(t, 0)
-	local at, la = Hang(fr)
-	local go = E(t)
-	at = at + (fr.fwd * 5 + fr.right * 2 + fr.up * 2) * math.sin(go * math.pi)
+-- the free hand, from the side of the leg to the shirt, up with it, and onto the gun
+local function Free(ply, wpn, fr, p)
+	if hg.ArmLimp(ply, "L") or IsValid(ply.flashlight) or ply:GetNetVar("handcuffed", false) then return end
+	local org = ply.organism
+	if org and org.larmamputated then return end
+	local hips, m = H.BoneMat(ply, "ValveBiped.Bip01_Pelvis"), H.BoneMat(ply, "ValveBiped.Bip01_L_Hand")
+	if not hips or not m then return end
+	local fwd, right, up = fr.fwd, fr.right, fr.up
+	local come, lift, go = S(p / 0.2), S((p - 0.1) / 0.24), S((p - FREE) / (JOINED - FREE))
+
+	-- a fist with the hem in it, on the breastbone
+	local la = H.PalmAngle(right * 0.85 + up * Lerp(lift, -0.4, 0.3) + fwd * 0.25, -fwd)
+	local at = H.WristFor(hips:GetTranslation() + fwd * (8 + math.sin(lift * math.pi) * 1.5) - right * 1.5 + up * Lerp(lift, 3.5, 17), la)
+	local side = fr.L - up * 20 + fwd * 4 - right * 2
+	local was, wasAng = From(ply, "l", side, H.PalmAngle(-up + fwd * 0.4, right))
+	at = LerpVector(come, was, at) + fwd * (2 * math.sin(come * math.pi))
+	la = Turned(come, wasAng, la)
+	-- (in front of the chest, not through it)
+	at = LerpVector(go, H.Reach(fr, "L", at, 22), m:GetTranslation()) + (fwd * 2.5 - up * 1.5) * math.sin(go * math.pi)
+	la = Turned(go, la, m:GetAngles())
+
+	-- (nobody else gets the left arm while a weapon is being drawn: cl_tpik.lua)
 	ply.hgHemAt = FrameNumber()
 	ply.lerp_lh = 1
-	H.ElbowOut(ply, fr, "L", 8 * (1 - go), 9 * (1 - go), -3 * (1 - go))
-	H.Place(ply, wpn, "L", H.Reach(fr, "L", at, 22), la, 1 - go)
-	-- open on the way, shut round the other hand
-	local open = math.sin(math.Clamp(t * 1.15, 0, 1) * math.pi)
-	H.Fingers(ply, "L", { Lerp(open, -14, 4), Lerp(open, -20, -4), Lerp(open, -14, -2), w = 1 - E((t - 0.62) / 0.38) })
-	return true
+	H.ElbowOut(ply, fr, "L", 11, 11, 1, come * (1 - go))
+	H.Place(ply, wpn, "L", at, la, 1)
+	-- shut round the hem, open on the way over, and round the other hand
+	local grip = S((p - 0.09) / 0.09) * (1 - S((p - FREE + 0.03) / 0.12))
+	H.Fingers(ply, "L", { -12 - 34 * grip, -16 - 42 * grip, -11 - 25 * grip, w = 1 - S((go - 0.45) / 0.5) })
 end
 
 function GD.Hands(ply, wpn)
-	local p, way, pocket = GD.State(wpn, ply)
-	if not p then return Join(ply, wpn) end
+	local p = GD.State(wpn, ply)
 	H = H or hg.FracHands
+	if not p then
+		-- it is out: the free hand is still on its way
+		local o = ply.hgOneHand
+		if not o then return end
+		p = 1 + (CurTime() - o.till) / o.len
+		if o.wep ~= wpn or p >= JOINED or p < 0.9 or not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:InVehicle() then ply.hgOneHand = nil return end
+		local fr = H and H.Frame(ply)
+		if fr then Free(ply, wpn, fr, p) end
+		return true
+	end
 	local fr = H and H.Frame(ply)
 	local m = fr and H.BoneMat(ply, "ValveBiped.Bip01_R_Hand")
 	if not m then return true end
 	local fwd, right, up = fr.fwd, fr.right, fr.up
+	ply.hgOneHand = wpn.deploy and { wep = wpn, till = wpn.deploy, len = math.max(wpn:DeployLen(), 0.05) } or nil
 
-	local on = p / way.reach
-	if on < 1.35 then
-		local go = E(on / 0.85)
-		local to, toAng = m:GetTranslation(), m:GetAngles()
-		-- from the side of the leg, a little out and over it, and down into it
-		local from = fr.R - up * 20 + fwd * 3 + right * 3
-		local fromAng = H.PalmAngle(-up + fwd * 0.35, -right)
-		local at = LerpVector(go, from, to) + (up * (pocket and 5 or 3) + (pocket and right or fwd) * 2.5) * math.sin(go * math.pi)
+	-- the elbow: up and back, and down again behind the gun as it goes out
+	local k = S(p / (REACH * 0.9)) * (1 - S((p - 0.56) / 0.4))
+	if k > 0 then H.ElbowOut(ply, fr, "R", 9, 1.5 + 9 * S((p - 0.36) / 0.26), -11, k) end
+	-- the hand comes down on the grip from above
+	if p < REACH then
+		local go = S(p / REACH)
+		local was, wasAng = From(ply, "r", fr.R - up * 20 + fwd * 3 + right * 3, H.PalmAngle(-up + fwd * 0.35, -right))
+		local at = LerpVector(go, was, m:GetTranslation()) + (up * 6 + right * 3 - fwd * 1.5) * math.sin(go * math.pi)
 		ply.lerp_rh = 1
-		if on < 1 then
-			H.Place(ply, wpn, "R", H.Reach(fr, "R", at, 22.5), LerpAngle(E((on - 0.15) / 0.7), fromAng, toAng), 1)
-		end
-		local shut = E((on - 0.72) / 0.3)
-		H.Fingers(ply, "R", { Lerp(shut, 2, -30), Lerp(shut, -7, -40), Lerp(shut, -5, -26), w = E(on / 0.25) * (1 - E((on - 1.05) / 0.3)), thumb = Angle(0, -8 * (1 - shut), 0) })
+		H.Place(ply, wpn, "R", at, Turned(S((p / REACH - 0.1) / 0.8), wasAng, m:GetAngles()), 1)
 	end
-	-- the elbow goes up and back with it
-	if p < 0.8 then
-		local k = E(p / (way.reach * 0.8)) * (1 - E((p - 0.55) / 0.25))
-		H.ElbowOut(ply, fr, "R", 9, 5, -10, k)
+	local shut = S((p / REACH - 0.68) / 0.36)
+	local w = S(p / REACH / 0.3) * (1 - S((p / REACH - 1) / 0.4))
+	if w > 0 then
+		H.Fingers(ply, "R", { Lerp(shut, 2, -30), Lerp(shut, -7, -40), Lerp(shut, -5, -26), w = w, thumb = Angle(0, -8 * (1 - shut), 0) })
 	end
 
-	-- the free hand: takes the hem and lifts it
-	local org = ply.organism
-	if org and org.larmamputated or hg.ArmLimp(ply, "L") or IsValid(ply.flashlight) or ply:GetNetVar("handcuffed", false) then return true end
-	ply.hgOneHand = { wep = wpn, till = wpn.deploy }
-	local w = E(p / 0.16)
-	if w > 0 then
-		local hips = H.BoneMat(ply, "ValveBiped.Bip01_Pelvis")
-		if not hips then return true end
-		if pocket then
-			-- nothing to do for it: it hangs, a little away from the body
-			local at, la = Hang(fr)
-			ply.hgHemAt = FrameNumber()
-			ply.lerp_lh = math.min((ply.lerp_lh or 0) + FrameTime() * 7, 1)
-			H.ElbowOut(ply, fr, "L", 7, 11, -3)
-			H.Place(ply, wpn, "L", H.Reach(fr, "L", at, 22), la, w)
-			H.Fingers(ply, "L", { -14, -20, -14, w = w })
-			return true
-		end
-		local lift = E((p - 0.14) / 0.13)
-		local at = hips:GetTranslation() + fwd * (8.5 + 0.8 * lift) - right * 0.5 + up * (4 + (GD.Street(ply) and 12 or 6) * lift)
-		local la = H.PalmAngle(right * 0.8 - up * 0.35 + fwd * 0.2, -fwd)
-		-- (nobody else gets the left arm while a weapon is being drawn: cl_tpik.lua)
-		ply.hgHemAt = FrameNumber()
-		ply.lerp_lh = math.min((ply.lerp_lh or 0) + FrameTime() * 7, 1)
-		-- the shirt falls back as the gun is clear of it, and the hand stays down there
-		local rest = E((p - 0.46) / 0.24)
-		local down, da = Hang(fr)
-		local wild = GD.Street(ply)
-		-- (flung out to the side by the swing)
-		if wild then down = down - right * (7 * rest) + up * (5 * rest) end
-		H.ElbowOut(ply, fr, "L", 10, wild and 16 or 10, wild and 4 or -2)
-		H.Place(ply, wpn, "L", H.Reach(fr, "L", LerpVector(rest, H.WristFor(at, la), down), 22), LerpAngle(rest, la, da), w)
-		local grip = E((p - 0.08) / 0.08) * (1 - E((p - 0.44) / 0.1))
-		H.Fingers(ply, "L", { -12 - 32 * grip, -16 - 40 * grip, -11 - 23 * grip, w = w })
-	end
+	Free(ply, wpn, fr, p)
 	return true
 end
 
--- lean, twist, drop for hg.BodyDip: the hip goes to the hand a little, and back
+-- lean, twist, drop for hg.BodyDip: the right shoulder goes back with the elbow, then after the gun
 function GD.Body(wep)
 	local owner = wep:GetOwner()
 	if not IsValid(owner) then return end
-	local p, way, pocket = GD.State(wep, owner)
+	local p = GD.State(wep, owner)
 	if not p then return end
-	local k = E(p / way.reach) * (1 - E((p - way.reach) / 0.45))
-	if GD.Street(owner) then
-		-- hips forward and leaned back while it is pulled, then the shoulder is thrown after it
-		local s = E((p - way.reach) / 0.22) * (1 - E((p - 0.74) / 0.26))
-		return -5 * k + 8 * s, (pocket and -12 or -9) * k + 17 * s, 0.8 * k + 1.6 * s
-	end
-	if pocket then return 4 * k, -9 * k, 0.9 * k end
-	return 6 * k, 5 * k, 0.6 * k
+	local back = S(p / 0.34) * (1 - S((p - 0.5) / 0.36))
+	local out = S((p - 0.55) / 0.25) * (1 - S((p - 0.76) / 0.24))
+	return 4 * back + 3 * out, -13 * back + 5 * out, 0.9 * back + 0.5 * out
 end

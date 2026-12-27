@@ -360,7 +360,7 @@ local function DrawWorldModel(self, force)
 			self:WorldModel_Transform()
 			
 			local hidden
-			if self.deploy and not self:FromHands() then
+			if (self.deploy or hg.GunDraw and owner:IsPlayer() and hg.GunDraw.Waits(self, owner) and hg.GunDraw.State(self, owner)) and not self:FromHands() then
 				-- a handgun out of the clothes (homigrad/cl_gun_draw.lua), a long one off the back
 				if hg.GunDraw and owner:IsPlayer() and hg.GunDraw.State(self, owner) then
 					hidden = IsValid(self.worldModel) and hg.GunDraw.Place(self, owner, self.worldModel)

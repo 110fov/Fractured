@@ -641,8 +641,21 @@ hook.Add( "PlayerCanPickupWeapon", "CanPickup", function( ply, weapon )
 	end
 end )
 
+-- a second pistol or blade: asks first (sh_dual_wield.lua). Not carried about meanwhile, that
+-- would put the gun in the hand away and draw it again
+hook.Add("AllowPlayerPickup", "hg_dual", function(ply, wep)
+	if not hg.Dual or not wep:IsWeapon() or not wep.IsSpawned then return end
+	if (hgCheckDuctTapeObjects(wep) or 0) > 0 or (hgCheckBindObjects(wep) or 0) > 0 then return end
+	if hg.Dual.Offer(ply, wep) then return false end
+end)
+
 hook.Add( "OnPlayerPhysicsPickup", "CanPickup", function( ply, weapon )
 	if !IsValid(weapon) or !weapon:IsWeapon() then return end
+	-- a second pistol or blade: asks first, and it stays on the ground meanwhile (sh_dual_wield.lua)
+	if hg.Dual and weapon.IsSpawned and (hgCheckDuctTapeObjects(weapon) or 0) <= 0 and (hgCheckBindObjects(weapon) or 0) <= 0 and hg.Dual.Offer(ply, weapon) then
+		timer.Simple(0, function() if IsValid(ply) then ply:DropObject() end end)
+		return
+	end
 
 	if weapon.IsSpawned then
 		local ductcount = hgCheckDuctTapeObjects(weapon)

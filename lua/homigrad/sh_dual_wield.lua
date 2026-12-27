@@ -162,7 +162,10 @@ hook.Add("Initialize", "hg_dual_twins", function()
 			local full = weapons.Get(class)
 			if full and weapons.IsBasedOn(class, "homigrad_base") and (full.weaponInvCategory == 2 or full.weaponInvCategory == 4)
 				and (full.IsPistol or full.HoldType == "revolver" or full.HoldType == "pistol") or BLADES[class] then
-				weapons.Register({ Base = class, PrintName = full.PrintName, Category = full.Category, Spawnable = false, AdminOnly = true, hgTwinOf = class }, class .. "_twin")
+				-- (a copy of it and not one based on it: a weapon that calls self.BaseClass would call itself for ever)
+				local twin = table.Copy(weapons.GetStored(class))
+				twin.PrintName, twin.Category, twin.Spawnable, twin.AdminOnly, twin.hgTwinOf = full.PrintName, full.Category, false, true, class
+				weapons.Register(twin, class .. "_twin")
 			end
 		end
 	end
@@ -171,6 +174,16 @@ end)
 ---------------------------------------------------------------------------
 -- E or R while it is asked. Neither does anything else then
 ---------------------------------------------------------------------------
+-- (what is taken off the command here never gets to the server, so the client says it by itself)
+if SERVER then
+	util.AddNetworkString("hg_dual_key")
+	net.Receive("hg_dual_key", function(_, ply)
+		local yes = net.ReadBool()
+		if ply:GetNWFloat("hgDualAsk", 0) > CurTime() then D.Answer(ply, yes) end
+	end)
+end
+local free, said = false, 0
+
 hook.Add("StartCommand", "hg_dual", function(ply, cmd)
 	local ends = ply:GetNWFloat("hgDualAsk", 0)
 	if ends > CurTime() then
@@ -181,9 +194,18 @@ hook.Add("StartCommand", "hg_dual", function(ply, cmd)
 			-- (the E that picked it up has to be let go of first)
 			if not e then ply.hgDualFree = true end
 			if r then D.Answer(ply, false) elseif e and ply.hgDualFree then D.Answer(ply, true) end
+		else
+			if not e then free = true end
+			if said ~= ends and (r or e and free) then
+				said = ends
+				net.Start("hg_dual_key")
+				net.WriteBool(not r)
+				net.SendToServer()
+			end
 		end
 		ply.hgDualMute = true
 	elseif ply.hgDualMute then
+		free = false
 		if not cmd:KeyDown(IN_USE) and not cmd:KeyDown(IN_RELOAD) then ply.hgDualMute = nil return end
 		cmd:RemoveKey(IN_USE)
 		cmd:RemoveKey(IN_RELOAD)
