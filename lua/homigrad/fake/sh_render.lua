@@ -82,7 +82,7 @@ if CLIENT then
 					walk = ent:GetBoneParent(walk)
 				end
 
-				bones[#bones + 1] = { index = i, parent = parent, rest = rest, depth = depth }
+				bones[#bones + 1] = { index = i, parent = parent, rest = rest, depth = depth, neck = name == "ValveBiped.Bip01_Head1" or nil }
 			end
 
 			table.sort(bones, function(a, b)
@@ -94,6 +94,8 @@ if CLIENT then
 			ent.hgGetupBoneKey = cacheKey
 		end
 
+		-- a neck that is being torn gets longer (gib/sh_neck_rip.lua)
+		local torn = ent:GetNWFloat("hgNeck", 0) * 4.5
 		for _, b in ipairs(bones) do
 			local m = ent:GetBoneMatrix(b.index)
 			local pm = ent:GetBoneMatrix(b.parent)
@@ -102,8 +104,9 @@ if CLIENT then
 			local parentPos = pm:GetTranslation()
 			local diff = m:GetTranslation() - parentPos
 			local dist = diff:Length()
-			if dist > b.rest * 1.04 and dist > 0.01 then
-				m:SetTranslation(parentPos + diff:GetNormalized() * b.rest)
+			local rest = b.neck and b.rest + torn or b.rest
+			if dist > rest * 1.04 and dist > 0.01 then
+				m:SetTranslation(parentPos + diff:GetNormalized() * rest)
 				ent:SetBoneMatrix(b.index, m)
 			end
 		end
@@ -238,6 +241,7 @@ end
 			pcall(hg.BonePass, ent, hg.ApplyKickPose, ent, ply, wep)
 		end
 		if CLIENT and hg.DrunkPose and not inGetup and ply:GetNWFloat("hgDrunkTill", 0) > CurTime() then pcall(hg.BonePass, ent, hg.DrunkPose, ent, ply, wep) end
+		if CLIENT and hg.NeckPullPose and not inGetup and (ply.hgNeckK or ply:GetNWBool("hgNeckPull", false)) then pcall(hg.BonePass, ent, hg.NeckPullPose, ent, ply) end
 		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
 		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.BonePass, ent, hg.MoveArms, ent, ply, wep) end
 		-- both hands on what is being pulled out of them (cl_pullout_pose.lua)

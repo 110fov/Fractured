@@ -1025,6 +1025,8 @@ hook.Add("HUDPaint", "hg_kick_charge", function()
 	local K, KC = hg.Kit, hg.KickCharge
 	local ply = LocalPlayer()
 	local c = K and KC and IsValid(ply) and ply:Alive() and KC.Of(ply)
+	-- kicks in the air belong to the brawler: nobody else gets to see one offered
+	if c and not ply:IsOnGround() and not KC.Brawler(ply) then c = nil end
 	shown = math.Approach(shown, c and 1 or 0, FrameTime() * (c and 5 or 7))
 	if shown <= 0 then kind = nil return end
 	local on = c and true or false
