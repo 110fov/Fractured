@@ -143,6 +143,12 @@ local function poolAt(pos)
 	end
 end
 
+-- Used by the decal guards to stop bullet/impact decals being painted on top
+-- of a blood pool.
+function ZCBlood.IsInPool(pos)
+	return poolAt(pos) ~= nil
+end
+
 local function startPool(ent, from)
 	local trace = util_TraceLine({start = from + vector_up * 16, endpos = from - vector_up * 128, mask = MASK_DEADSOLID, filter = ent})
 	if not trace.Hit then return end
@@ -163,6 +169,17 @@ local function startPool(ent, from)
 
 	local pool = {particles = {base, wet}, pos = trace.HitPos, size = size, volume = 0, shown = 0, grown = CurTime()}
 	pools[#pools + 1] = pool
+
+	-- Tell the server where this blood pool is so bullet impact decals can be
+	-- suppressed there. The pool itself is client-side, but the server owns
+	-- the bullet effect/decals.
+	pcall(function()
+		net.Start("HG_BloodPoolPos")
+		net.WriteVector(pool.pos)
+		net.WriteFloat(pool.size)
+		net.SendToServer()
+	end)
+
 	return pool
 end
 
@@ -232,9 +249,13 @@ local function mergePools()
 	end
 end
 
+local nextMerge = 0
 local function holdPools(dt)
 	local time = CurTime()
-	mergePools()
+	if time >= nextMerge or nextMerge - time > 1 then
+		nextMerge = time + 0.1
+		mergePools()
+	end
 
 	for i = #pools, 1, -1 do
 		local pool = pools[i]
@@ -248,10 +269,16 @@ local function holdPools(dt)
 			local frac = math.min(math.sqrt(pool.shown) * poolSizePerMl / pool.size, 0.999)
 			local fade = age > poolLife and 1 - (age - poolLife) / poolFade or 1
 
+			-- blood detail at maximum draws pools of its own (homigrad/cl_max_blood.lua): this one is
+			-- then only there for footprints and for the guard against bullet marks
+			local hide = hg and hg.MaxBlood and hg.MaxBlood() or false
+			local turned = hide ~= (pool.hidden or false)
+			pool.hidden = hide
+
 			for n, particle in ipairs(pool.particles) do
 				particle:SetLifeTime(frac * poolDieScale)
-				if fade < 1 then
-					local alpha = (n == 1 and poolAlpha or poolWetAlpha) * fade
+				if fade < 1 or turned then
+					local alpha = (n == 1 and poolAlpha or poolWetAlpha) * (hide and 0 or fade)
 					particle:SetStartAlpha(alpha)
 					particle:SetEndAlpha(alpha)
 				end
@@ -261,11 +288,21 @@ local function holdPools(dt)
 end
 
 local lastPoolThink = CurTime()
+local lastPoolFeed = CurTime()
 
 hook.Add("Think", "zcblood_pools", function()
 	local time = CurTime()
-	local dt = time - lastPoolThink
+	local frameDt = time - lastPoolThink
 	lastPoolThink = time
+
+	-- the pools grow every frame; who is bleeding into them is checked 20 times
+	-- a second (it walks every player and ragdoll)
+	local dt = time - lastPoolFeed
+	if dt >= 0 and dt < 0.05 then
+		holdPools(frameDt)
+		return
+	end
+	lastPoolFeed = time
 
 	local fakes = {}
 
@@ -293,7 +330,7 @@ hook.Add("Think", "zcblood_pools", function()
 		if not IsValid(ent) or time - land.time > landMemory then landings[ent] = nil end
 	end
 
-	holdPools(dt)
+	holdPools(frameDt)
 end)
 
 local printMats = {[0] = Material("zcblood/footprints/left"), [1] = Material("zcblood/footprints/right")}

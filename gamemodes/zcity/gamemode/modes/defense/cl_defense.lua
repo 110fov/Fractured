@@ -45,7 +45,7 @@ function MODE:HUDPaint()
 		draw.SimpleText( "Next wave in ".. time.m ..":" .. time.s, "ZB_HomicideMedium", sw * 0.5, sh * (0.9 + timePos), Color(87,146,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 
-    if (zb.ROUND_START or 0) + 8.5 < CurTime() then return end
+    if (zb.ROUND_START or 0) + 10 < CurTime() then return end
 
 	if not IsValid(lply) or not lply:Alive() then return end
     local fade = math.Clamp((zb.ROUND_START or 0) + 8 - CurTime(), 0, 1)
@@ -145,11 +145,13 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 
     surface.PlaySound("ambient/alarms/warningbell1.wav")
@@ -501,8 +503,8 @@ local function CreateVoteMenu()
         end
     end
 
-    local gradientDown = Material("gui/gradient_down")
-    local gradientUp = Material("gui/gradient_up")
+    local gradientDown = hg.GradMat("gui/gradient_down")
+    local gradientUp = hg.GradMat("gui/gradient_up")
     
     voteMenu.Paint = function(self, w, h)
 

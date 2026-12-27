@@ -88,9 +88,9 @@ local tbl = {
     ['2903472153'] = {
         Name = "Human Realm Reanimations",
         BaseSlot = '039',
-        Male = true,
-        Female = true,
-        Zombie = true,
+        Male = false,
+        Female = false,
+        Zombie = false,
     },  
     ['2918092137'] = {
         Name = "COD Modern Warfare Reanimations",

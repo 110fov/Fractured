@@ -87,6 +87,8 @@ local validBone = {
 	["ValveBiped.Bip01_R_Foot"] = true
 }
 
+local SetupHeadGibPhysics
+
 function SpawnGore(ent, pos, headpos)
 	local owner = ent
 
@@ -126,6 +128,7 @@ end
 local headpos_male, headpos_female, headang = Vector(0,0,5), Vector(-2,0,4), Angle(0,0,-0)
 
 -- Модели кусков головы (можно добавлять свои модели)
+-- (no plain gorehead.mdl: it is a whole neck/spine/jaw lump, not a head piece)
 local headGibModels = {
 	"models/mosi/fnv/props/gore/gorehead02.mdl",
 	"models/mosi/fnv/props/gore/gorehead03.mdl",
@@ -135,12 +138,42 @@ local headGibModels = {
 	"models/mosi/fnv/props/gore/gorehead01.mdl",
 }
 
+-- loaded with the map: the first head to come apart stopped the server for a tenth of a second
+for _, mdl in ipairs(headGibModels) do util.PrecacheModel(mdl) end
+util.PrecacheModel("models/gleb/zcity/headboom.mdl")
+
+-- what is left of the neck: the old model in five shapes. 1 cut off clean, 2 the neck bones
+-- pulled out of it, 3 the lower jaw is still there, 4 torn off with the skin hanging down,
+-- 5 blown away, the back of the skull still on. (admin) head_stump_test <1-5|0> [explode the
+-- head of whoever you look at]
+local STUMP_OLD = "models/gleb/zcity/headboom.mdl"
+local STUMPS, STUMP_CUT, STUMP_BLOWN = {}, { 1, 1, 1, 2, 4 }, { 2, 3, 3, 4, 4, 5, 5 }
+local STUMP_PULLED = { 1, 4 } -- (the bones went with the head: gib/sv_heads.lua)
+for i = 1, 5 do
+	STUMPS[i] = "models/fractured/headboom_" .. i .. ".mdl"
+	util.PrecacheModel(STUMPS[i])
+end
+local stumpForced
+local function StumpModel(rag)
+	local list = rag.hgNeckOut and STUMP_PULLED or rag.hgHeadCut and STUMP_CUT or STUMP_BLOWN
+	local mdl = STUMPS[stumpForced or list[math.random(#list)]]
+	return util.IsValidModel(mdl) and mdl or STUMP_OLD
+end
+concommand.Add("head_stump_test", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	local n = tonumber(args[1]) or 0
+	stumpForced = STUMPS[n] and n or nil
+	if not args[2] or not IsValid(ply) then return end
+	local ent = ply:GetEyeTrace().Entity
+	if IsValid(ent) and (ent:IsRagdoll() or ent:IsPlayer() or ent:IsNPC()) then hg.ExplodeHead(ent) end
+end)
+
 -- Wiley's ZCBlood decals (materials/zcblood, registered in
 -- lua/zcblood/sh_zcblood_decals.lua). Normal1/2 are the smallest droplet
 -- tiers, which is what little head gibs should leave when they hit.
 local GORE_DECALS = {
-	"ZCBlood.Normal1",
-	"ZCBlood.Normal2",
+	"ZCBlood.GibDrop1",
+	"ZCBlood.GibDrop2",
 }
 
 local goreDecalBudget, goreDecalTime = 0, 0
@@ -152,7 +185,7 @@ local function LeaveBloodDecal(pos, normal, owner)
 		goreDecalTime = CurTime() + 0.1
 		goreDecalBudget = 0
 	end
-	if goreDecalBudget >= 6 then return end
+	if goreDecalBudget >= 3 then return end
 	goreDecalBudget = goreDecalBudget + 1
 
 	local offset = normal * 2
@@ -183,7 +216,8 @@ local function PlayGibFleshSound(pos, speed)
 	if gibSndBudget >= 3 then return end
 	gibSndBudget = gibSndBudget + 1
 
-	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 70, math.random(90, 110), 0.8)
+	-- "flesh1-10.wav" does not exist, so this was silent (sv_headgib_sound.lua)
+	if hg.GibChunkSound then hg.GibChunkSound(pos) end
 end
 
 -- Stuck head gibs drip for a short while and then release themselves. This
@@ -260,10 +294,11 @@ timer.Create("hg_headgib_stuck", 0.25, 0, function()
 	end
 end)
 
-local function SetupHeadGibPhysics(gib, owner)
+SetupHeadGibPhysics = function(gib, owner)
 	if not IsValid(gib) then return end
 
 	gib:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
+	if hg.TrackGib then hg.TrackGib(gib) end -- goes away on its own (headgib/init_sv.lua)
 
 	local phys = gib:GetPhysicsObject()
 	if IsValid(phys) then
@@ -333,18 +368,9 @@ function Gib_Input(rag, bone, force, quiet)
 	local phys_obj = rag:GetPhysicsObjectNum(phys_bone)
 	
 	if (not gibRemove[phys_bone]) and (bone == headBone) then
-		if not quiet then
-			timer.Simple(0.05,function()
-				if not IsValid(rag) then return end
-
-				rag:EmitSound("physics/flesh/flesh_bloody_break.wav", 90, 75, 2)
-			end)
-
-			-- the rest of the stock gib sounds were commented out, leaving the
-			-- head gib nearly silent; player/headshot1-2.wav does not exist
-			-- anywhere, so only the squishy impact + bone break are restored
-			rag:EmitSound("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", 90, 75, 2)
-			rag:EmitSound("physics/body/body_medium_break" .. math.random(2, 4) .. ".wav", 85, 100, 1)
+		-- (pulled off in one piece: gib/sv_pigeons.lua)
+		if not quiet and not rag.hgHeadWhole and hg.HeadGibSound then
+			hg.HeadGibSound(rag)
 		end
 
 		Gib_RemoveBone(rag, bone, phys_bone)
@@ -390,7 +416,7 @@ function Gib_Input(rag, bone, force, quiet)
 
 		if not quiet then
 			local ent = ents.Create("prop_dynamic")
-			ent:SetModel("models/gleb/zcity/headboom.mdl")
+			ent:SetModel(StumpModel(rag))
 			ent:SetPos(pos)
 			ent:SetAngles(ang)
 			if att then
@@ -406,12 +432,20 @@ function Gib_Input(rag, bone, force, quiet)
 
 		-- Создаем куски головы
 		local headGibPos = headPos or pos
-		local numGibs = #headGibModels > 0 and #headGibModels or 3
+		-- 6 stock chunks + the extra layer was a large one-frame prop/physics
+		-- spike on every decapitation. Four still reads as an exploded head.
+		-- every head piece once, in random order, so the head clearly comes apart
+		local order = {}
+		for i = 1, #headGibModels do order[i] = headGibModels[i] end
+		for i = #order, 2, -1 do
+			local j = math.random(i)
+			order[i], order[j] = order[j], order[i]
+		end
+		local numGibs = rag.hgHeadWhole and 0 or math.min(hg.GibCount and hg.GibCount(6) or 6, #order)
 		for i = 1, numGibs do
 			local gib = ents.Create("prop_physics")
-			if #headGibModels > 0 then
-				local modelIndex = ((i - 1) % #headGibModels) + 1
-				gib:SetModel(headGibModels[modelIndex])
+			if #order > 0 then
+				gib:SetModel(order[i])
 			else
 				gib:SetModel("models/mosi/fnv/props/gore/gorehead06.mdl")
 			end
@@ -451,26 +485,41 @@ function Gib_Input(rag, bone, force, quiet)
 		rag:SetNWBool("HG_HeadAmputated", true)
 		rag:SetNWBool("HG_NoHead", true)
 		rag:SetNWBool("HG_Amputated_head", true)
-		local owner = (hg.RagdollOwner and hg.RagdollOwner(rag)) or rag.ply
-		if IsValid(owner) and owner:IsPlayer() then
+		-- only the player this body belongs to right now. An old corpse still knows
+		-- its player: shooting its head off marked the respawned player as headless,
+		-- and their next body lay there without a head.
+		local owner = rag.ply
+		if IsValid(owner) and owner:IsPlayer()
+			and (owner.FakeRagdoll == rag or (not owner:Alive() and owner:GetNWEntity("RagdollDeath") == rag)) then
 			owner:SetNWBool("HG_HeadAmputated", true)
 			owner:SetNWBool("HG_NoHead", true)
 			owner:SetNWBool("HG_Amputated_head", true)
 		end
 		rag:SetNWString("PlayerName", "Beheaded body")
 
+		-- Every decapitation throws a big blood cloud out of the neck, whichever
+		-- path cut the head off (headshot, admin amputation, mode kills...).
+		-- hg.SpawnExtraHeadGibs skips its own cloud when this one just fired.
+		if hg.SpawnBloodCloud then
+			local cloudDir = (force and force:LengthSqr() > 0.0001) and force:GetNormalized() or vector_up
+			cloudDir = Vector(cloudDir.x, cloudDir.y, math.max(cloudDir.z, 0) + 0.6)
+			cloudDir:Normalize()
+			rag.hgDecapCloudAt = CurTime()
+			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.4, 2)		end
+
+		-- The stump spews arterial blood: an initial burst (addfountain) and then
+		-- a main stream plus a side stream, each pulsing with the heartbeat on
+		-- the client (cl_main.lua). Pulse runs down as the body bleeds out.
 		net.Start("addfountain")
 		net.WriteEntity(rag)
 		net.WriteVector(force or vector_origin)
 		net.Broadcast()
 
-		-- the stump pours a main arterial stream plus one side stream with a
-		-- slightly different offset/angle (each pulses on its own timing client side)
 		local stumpBone = (neckBone and neckBone >= 0) and neckBone or headBone
-		local lposMain = ThatPlyIsFemale(rag) and Vector(4,0,0) or Vector(5,0,0)
+		local lposMain = ThatPlyIsFemale(rag) and Vector(4, 0, 0) or Vector(5, 0, 0)
+		-- one stream, straight out of the middle of the neck
 		hg.fountains[rag] = {
-			{bone = stumpBone, lpos = lposMain, lang = Angle(0,0,0)},
-			{bone = stumpBone, lpos = lposMain + Vector(0, 2, 0), lang = Angle(0, 25, 0)},
+			{bone = stumpBone, lpos = lposMain, lang = Angle(0, 0, 0)},
 		}
 
 		rag:CallOnRemove("removefountain", function()
@@ -497,7 +546,6 @@ local intestineChunkModels = {
     "models/mosi/fnv/props/gore/meatbit02.mdl",
     "models/mosi/fnv/props/gore/meatbit03.mdl",
     "models/mosi/fnv/props/gore/meatbit01.mdl",
-    "models/mosi/fnv/props/gore/goreintestine.mdl",
 }
 
 -- Same lifetime the stock gib/headgib cleanup uses. This used to reference an
@@ -529,10 +577,19 @@ local function SpawnIntestineChunks(parentEnt, basePos)
 
         -- loose gut chunks are added on top of the stock gibs; expire them so
         -- a long round cannot accumulate hundreds of permanent physics props
-        chunk:DrawShadow(false)
-        chunk:SetModelScale(0, life)
-        SafeRemoveEntityDelayed(chunk, life)
+        if hg.TrackGib then hg.TrackGib(chunk) else SafeRemoveEntityDelayed(chunk, life) end
     end
+end
+
+-- The intestines themselves are drawn by every client (gib/cl_guts.lua). What hangs on the
+-- body here only says whose they are: the old lump of a model is not seen any more
+local gutsId = 0
+local function MarkGuts(gore, id)
+    if not id then gutsId = gutsId + 1 id = gutsId end
+    gore:SetNWInt("hgGuts", id)
+    gore:SetNW2Int("hgGuts", id) -- (this one is there the moment the thing is)
+    gore:SetRenderMode(RENDERMODE_NONE)
+    gore:DrawShadow(false)
 end
 
 function hg.AttachStomachGore(target)
@@ -569,6 +626,7 @@ function hg.AttachStomachGore(target)
         end
     end
     gore:Spawn()
+    MarkGuts(gore)
 
     do
         if not gore._hgStomachExploded then
@@ -626,7 +684,7 @@ function hg.AttachStomachGore(target)
     -- zcity content pack, so fall back to the flesh impacts (the same ones
     -- the head gibs use) when they are missing
     local snd = "dismember" .. math.random(1,3) .. ".wav"
-    if not file.Find(snd, "GAME") then snd = "flesh" .. math.random(1,10) .. ".wav" end
+    if not file.Exists("sound/" .. snd, "GAME") then snd = "zcitysnd/player/footsteps/flesh" .. math.random(1,10) .. ".wav" end
     gore:EmitSound(snd, 75, 100, 0.9)
 
     -- simple drip effect similar to head gib
@@ -724,7 +782,7 @@ concommand.Add("hg_disembowel", function(ply, cmd, args)
         owner:SetNetVar("wounds", owner.organism.wounds)
     end
 end)
-local function CreateStomachGoreOnRagdoll(rag)
+local function CreateStomachGoreOnRagdoll(rag, old)
     if not IsValid(rag) then return end
     local gore = ents.Create("prop_physics")
     gore:SetModel(stomachGoreModel)
@@ -750,6 +808,7 @@ local function CreateStomachGoreOnRagdoll(rag)
         end
     end
     gore:Spawn()
+    MarkGuts(gore, IsValid(old) and old:GetNWInt("hgGuts", 0) or nil)
 
     rag.StomachGoreEnt = gore
 end
@@ -758,16 +817,15 @@ hook.Add("RagdollDeath", "HG_ConvertStomachGoreToPhysics", function(ply, rag)
     if not IsValid(ply) or not IsValid(rag) then return end
     if IsValid(ply.StomachGoreEnt) then
         local old = ply.StomachGoreEnt
-        CreateStomachGoreOnRagdoll(rag)
+        CreateStomachGoreOnRagdoll(rag, old)
         old:Remove()
         ply.StomachGoreEnt = nil
         return
     end
     if IsValid(rag.StomachGoreEnt) then
         local old = rag.StomachGoreEnt
-        CreateStomachGoreOnRagdoll(rag)
+        CreateStomachGoreOnRagdoll(rag, old)
         old:Remove()
-        rag.StomachGoreEnt = nil
         return
     end
 end)

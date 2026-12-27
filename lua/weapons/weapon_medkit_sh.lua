@@ -138,9 +138,9 @@ if SERVER then
 				entOwner:EmitSound("snds_jack_gmod/ez_medical/" .. math.random(16, 18) .. ".wav", 60, math.random(95, 105))
 			end
 		elseif self.mode == 1 then
-			self:Bandage(ent, bone)
+			self:Bandage(ent)
 		elseif self.mode == 4 then
-			if self:Tourniquet(ent, bone) then self.modeValues[4] = 0 end
+			if self:Tourniquet(ent) then self.modeValues[4] = 0 end
 		elseif self.mode == 5 then
 			//if ((org.lungsL[2] + org.lungsR[2]) / 2 >= 0.5) and not org.needle then
 				if self.modeValues[5] == 0 then return end

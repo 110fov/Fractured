@@ -33,6 +33,15 @@ local MAX_ANGULAR_SQR = MAX_ANGULAR * MAX_ANGULAR
 local vecZero = Vector(0, 0, 0)
 local vecBuffer = Vector(0, 0, 0)
 
+-- Neck-cut priority: a severed throat's procedural pose owns the ragdoll, so
+-- head-hit and death stiffening must not freeze it into another posture.
+local function NeckCutOwns(org)
+	if not org then return false end
+	if org.hgNeckSlashActive then return true end
+	local at = org.hgNeckSlashAt
+	return at ~= nil and (CurTime() - at) < 3
+end
+
 local BONES = {
 	"ValveBiped.Bip01_Pelvis", "ValveBiped.Bip01_Spine", "ValveBiped.Bip01_Spine1",
 	"ValveBiped.Bip01_Spine2", "ValveBiped.Bip01_Spine4", "ValveBiped.Bip01_Head1",
@@ -435,13 +444,20 @@ hook.Add("Tick", "hg_euphoria_fade", function()
 end)
 
 -- The animation owns the body: no fake control and no getup while it runs.
+-- A stumble's hunched upper body (hg_stumble.lua) is no posture: the player
+-- keeps control of the arms.
+local function Blocks(rag)
+	local drive = E.Active[rag]
+	return drive ~= nil and not (rag.hgStumblePose and drive.seq == rag.hgStumblePose)
+end
+
 hook.Add("CanControlFake", "hg_euphoria", function(ply, rag)
-	if E.Active[rag] then return false end
+	if Blocks(rag) then return false end
 end)
 
 hook.Add("Should Fake Up", "hg_euphoria", function(ply)
 	local rag = IsValid(ply) and ply.FakeRagdoll or nil
-	if IsValid(rag) and E.Active[rag] then return false end
+	if IsValid(rag) and Blocks(rag) then return false end
 end)
 
 -- A stiffened body should not be fought by the normal fake control loop.
@@ -466,45 +482,17 @@ end)
 -- Optional joint stiffener (the Euphoria-style part)
 -- ---------------------------------------------------------------------------
 
+-- Stiffening is muscle tension (homigrad/fake/sv_body_motor.lua): the joints
+-- hold the pose the body has, but they give way and sag like flesh does. It used
+-- to tie every bone to the hips, and people froze like planks.
 local function Unstiffen(rag, smooth)
 	if not rag then return end
 
 	E.Stiffened[rag] = nil
 	if not IsValid(rag) then return end
 
-	-- Cancel a release that is already in progress.
-	rag.hgStiffReleaseToken = nil
-
-	local stiff = rag.hgEuphoriaStiff
 	rag.hgEuphoriaStiff = nil
-
-	local constraints = (stiff and stiff.constraints) or rag.hgStiffReleasing
-	rag.hgStiffReleasing = nil
-	if not constraints or #constraints == 0 then return end
-
-	smooth = smooth or 1.8
-	if smooth <= 0 then
-		for _, c in ipairs(constraints) do
-			if IsValid(c) then c:Remove() end
-		end
-		return
-	end
-
-	local token = {}
-	rag.hgStiffReleaseToken = token
-	rag.hgStiffReleasing = constraints
-
-	local step = smooth / #constraints
-	for i, c in ipairs(constraints) do
-		timer.Simple(step * (i - 1), function()
-			if not IsValid(rag) or rag.hgStiffReleaseToken ~= token then return end
-			if IsValid(c) then c:Remove() end
-			if i == #constraints then
-				rag.hgStiffReleaseToken = nil
-				rag.hgStiffReleasing = nil
-			end
-		end)
-	end
+	if hg.Motor then hg.Motor.Release(rag, smooth or 1.8) end
 end
 
 E.Unstiffen = Unstiffen
@@ -553,56 +541,26 @@ end, "hg_euphoria_stiffen_toggle")
 
 local function ApplyStiffen(rag, seconds, bones, soft)
 	if (rag.hgStiffenSuppressedUntil or 0) > CurTime() then return end
+	local owner = rag.ply
+	-- a corpse has its own organism, its player may already have a fresh one
+	local living = IsValid(owner) and owner:Alive() and owner.FakeRagdoll == rag
+	local org = living and owner.organism or rag.organism
+	if NeckCutOwns(org) then return end
+	if org and living and org.seizureActive then return end
+	-- the organism is moving this body; sv_tonic.lua asks for the lock once the
+	-- pose is reached, and an old pose that has eased out is free to lock
+	if org and org.brainfuckv2Posture and not rag.hgDecerebrateRigidity
+		and not (rag.hgTonic and rag.hgTonic.phase == "hold")
+		and (not rag.brainfuckv2PoseStart or CurTime() - rag.brainfuckv2PoseStart < 8) then return end
 	if rag.noHead or (rag.GetNWBool and rag:GetNWBool("HG_NoHead")) then return end
 	Unstiffen(rag, 0)
 
-	local count = rag:GetPhysicsObjectCount()
-	if count <= 1 then return end
 
-	local rootBone = rag:TranslatePhysBoneToBone(0)
-	if not rootBone or rootBone == -1 then return end
-
-	local rootPos, rootAng = rag:GetBonePosition(rootBone)
-	if not rootPos or not rootAng then return end
-
-	local constraints = {}
-
-	for i = 1, count - 1 do
-		local phys = rag:GetPhysicsObjectNum(i)
-		if IsValid(phys) then
-			local bone = rag:TranslatePhysBoneToBone(i)
-			local name = bone and bone ~= -1 and rag:GetBoneName(bone) or nil
-			local bonePos = bone and bone ~= -1 and rag:GetBonePosition(bone) or nil
-
-			-- Full-body stiffening keeps feet locked so the legs stay stable, but
-			-- leaves hands and toes free so the body is not a perfect statue.
-			-- The soft stage also frees the elbows a little.
-			local distal = name and (string.find(name, "Hand", 1, true)
-				or string.find(name, "Toe", 1, true))
-			local softDistal = soft and name and string.find(name, "Forearm", 1, true)
-			local skipDistal = (distal or softDistal) and not bones
-
-			if bonePos and not skipDistal and (not bones or (name and bones[name])) then
-				-- Anchor each bone at its current offset from the pelvis so the
-				-- pose is preserved instead of collapsing onto the root. Mass and
-				-- damping are left alone so the body keeps its normal weight.
-				local localPos = WorldToLocal(bonePos, rootAng, rootPos, rootAng)
-				local ok, c = pcall(constraint.AdvBallsocket, rag, rag, 0, i,
-					localPos, nil, 0, 0,
-					-180, -180, -180, 180, 180, 180,
-					0, 0, 0, 0, 1)
-
-				if ok and IsValid(c) then constraints[#constraints + 1] = c end
-			end
-		end
-	end
-
+	if not hg.Motor then return end
 	local token = {}
-	rag.hgEuphoriaStiff = {
-		constraints = constraints,
-		token = token,
-	}
+	rag.hgEuphoriaStiff = { token = token }
 	E.Stiffened[rag] = true
+	hg.Motor.Hold(rag, { bones = bones, tone = soft and 0.38 or living and 0.62 or 0.8, corpse = not living })
 
 	if seconds and seconds > 0 then
 		timer.Simple(seconds, function()
@@ -638,6 +596,7 @@ hook.Add("Think", "hg_euphoria_stiffen_hit", function()
 		local org = ply.organism
 		if org and org.hgHeadHitAt and org.hgHeadHitAt ~= stiffSeen[org] then
 			stiffSeen[org] = org.hgHeadHitAt
+			if NeckCutOwns(org) then continue end
 
 			-- ply:Alive() stops the killing head hit from stiffening the fresh
 			-- corpse; that made every headshot death look like a death stiffen.
@@ -666,8 +625,38 @@ local cvDecerebrateRigidityChance = ConVarExists("hg_euphoria_decerebrate_rigidi
 	"hg_euphoria_decerebrate_rigidity_chance", "0.03", FCVAR_ARCHIVE,
 	"Decerebrate rigidity chance on death (0-1)", 0, 1)
 
+-- fractured: master switch for every kind of corpse stiffening (decerebrate
+-- rigidity, rigor mortis, and the brain-death stiffen in hg_stiffening_test).
+-- corpse_stiffening 0 turns them all off and relaxes corpses already stiff.
+-- Living bodies (head-hit / seizure stiffening) are not affected.
+local cvCorpseStiff = ConVarExists("corpse_stiffening") and GetConVar("corpse_stiffening") or CreateConVar(
+	"corpse_stiffening", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+	"Corpse stiffening (rigor mortis, death rigidity): 1 on, 0 off", 0, 1)
+
+function hg.CorpseStiffeningEnabled()
+	return cvCorpseStiff:GetBool()
+end
+
+local function IsCorpse(rag)
+	local owner = rag.ply
+	return not (IsValid(owner) and owner:IsPlayer() and owner:Alive() and owner.FakeRagdoll == rag)
+end
+
+cvars.AddChangeCallback("corpse_stiffening", function(_, _, new)
+	if tonumber(new) == 1 then print("[hg_euphoria] corpse stiffening on") return end
+	local n = 0
+	for rag in pairs(E.Stiffened) do
+		if IsValid(rag) and IsCorpse(rag) then Unstiffen(rag) n = n + 1 end
+	end
+	for rag in pairs(E.Frozen) do
+		if IsValid(rag) and IsCorpse(rag) then E.UnfreezeCorpse(rag) n = n + 1 end
+	end
+	print("[hg_euphoria] corpse stiffening off (" .. n .. " corpses relaxed)")
+end, "hg_corpse_stiffening")
+
 hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 	if not cv:GetBool() or not cvDecerebrateRigidity:GetBool() or not cvStiffen:GetBool() then return end
+	if not cvCorpseStiff:GetBool() then return end
 	if math.random() >= cvDecerebrateRigidityChance:GetFloat() then return end
 
 	timer.Simple(0.2, function()
@@ -676,11 +665,14 @@ hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 			or nil
 
 		if IsValid(body) and body:IsRagdoll() then
+			local org = (IsValid(ply) and ply.organism) or body.organism
+			-- The neck cut's pose wins over a death-rigidity roll.
+			if NeckCutOwns(org) then return end
+
 			print("[hg_euphoria] decerebrate rigidity: " .. tostring(ply))
 
 			-- Decerebrate rigidity owns the corpse: no posture on top of it.
 			body.hgDecerebrateRigidity = true
-			local org = (IsValid(ply) and ply.organism) or body.organism
 			if org then
 				org.hgDecerebrateRigidity = true
 				if hg.ClearPosture then hg.ClearPosture(org) end
@@ -700,27 +692,7 @@ hook.Add("RagdollDeath", "hg_euphoria_decerebrate_rigidity", function(ply, rag)
 	end)
 end)
 
--- Normal rigor mortis: after the body has been dead for a few minutes it
--- stiffens on its own. This is the only delayed death stiffener; ordinary
--- deaths are left limp.
-local cvRigor = ConVarExists("hg_euphoria_rigor") and GetConVar("hg_euphoria_rigor") or CreateConVar(
-	"hg_euphoria_rigor", "1", FCVAR_ARCHIVE,
-	"Rigor mortis after being dead: 0 off, 1 on", 0, 1)
-
-local cvRigorDelay = ConVarExists("hg_euphoria_rigor_delay") and GetConVar("hg_euphoria_rigor_delay") or CreateConVar(
-	"hg_euphoria_rigor_delay", "180", FCVAR_ARCHIVE,
-	"Seconds dead before rigor mortis stiffens the corpse", 0, 1800)
-
-hook.Add("RagdollDeath", "hg_euphoria_rigor", function(ply, rag)
-	if not cv:GetBool() or not cvStiffen:GetBool() or not cvRigor:GetBool() then return end
-
-	timer.Simple(cvRigorDelay:GetFloat(), function()
-		local body = IsValid(rag) and rag
-			or (IsValid(ply) and (ply.FakeRagdoll or ply:GetRagdollEntity()))
-			or nil
-
-		if IsValid(body) and body:IsRagdoll() and not E.Stiffened[body] then
-			E.Stiffen(body, nil)
-		end
-	end)
-end)
+-- Rigor mortis (homigrad/fake/sv_rigor.lua): slowly, joint by joint. This is its switch.
+if not ConVarExists("hg_euphoria_rigor") then
+	CreateConVar("hg_euphoria_rigor", "1", FCVAR_ARCHIVE, "Rigor mortis after being dead: 0 off, 1 on", 0, 1)
+end

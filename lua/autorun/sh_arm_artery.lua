@@ -20,12 +20,14 @@ local CFG = {
     ADRENALINE_START  = 1.6,
     ADRENALINE_ADD    = 2.0,
 
-    HOLD_EASE         = 0.9,
-    HOLD_RELEASE      = 0.45,
+    HOLD_EASE         = 1.15,
+    HOLD_RELEASE      = 0.7,
     FINGER_EASE       = 2.0,
     FIST_EASE         = 0.5,
-    HOLD_ARM_SECONDS  = 9.0,
-    HOLD_ARM_COOLDOWN = 20.0,
+    -- a grab at the wrist, then the arm comes down again: held for a whole
+    -- round it only looked odd
+    HOLD_ARM_SECONDS  = 6.0,
+    HOLD_ARM_COOLDOWN = 30.0,
 
     THOUGHT_MIN       = 4.0,
     THOUGHT_MAX       = 7.0,
@@ -151,19 +153,18 @@ if CLIENT then
         if ply == LocalPlayer() then music.want = false end
     end)
 
-    timer.Simple(0, function()
-        if not hg or not hg.ShouldTPIK then return end
-        local oldShould = hg.ShouldTPIK
-        hg.ShouldTPIK = function(ply)
-            if IsValid(ply) and ply:GetNWBool("ZC_AA_Hold", false) then
-                return false
-            end
-            return oldShould(ply)
-        end
-    end)
+    -- A weapon is drawn where it is aimed and the arm IK brings the hands to it.
+    -- Clutching the wrist used to switch that IK off with the weapon still out:
+    -- the arms went to the wound and the weapon stayed hanging in the air.
+    -- Now the wrist is only held with empty hands (hg.WristHands in
+    -- homigrad/cl_frac_hands.lua) and the IK is never switched off.
+    local function ArmedC(ply)
+        local wep = ply:GetActiveWeapon()
+        return IsValid(wep) and not (hg.FracHands and hg.FracHands.EMPTY[wep:GetClass()])
+    end
 
     hook.Add("PreDrawViewModel", "ZC_ArmHideVM", function(vm, ply, wep)
-        if IsValid(ply) and ply:GetNWBool("ZC_AA_Hold", false) then
+        if IsValid(ply) and ply:GetNWBool("ZC_AA_Hold", false) and not ArmedC(ply) then
             return true
         end
     end)
@@ -520,8 +521,10 @@ if CLIENT then
                 end
             end
 
+            -- fractured: an open throat owns the arms (sh_neck_slash poses
+            -- them in PrePlayerDraw); both poses on one arm bent it
             local holding = alive and ply:GetNWBool("ZC_AA_Hold", false)
-                and not fumble
+                and not fumble and not ply:GetNWBool("ZC_NeckStagger", false)
             local ease = ply.ZC_AA_Ease or 0
             local gripEase = ply.ZC_AA_GripEase or 0
             local fistEase = ply.ZC_AA_FistEase or 0
@@ -544,11 +547,24 @@ if CLIENT then
                 gripEase = math.max(0, gripEase - FrameTime() / CFG.HOLD_RELEASE)
                 fistEase = math.max(0, fistEase - FrameTime() / CFG.HOLD_RELEASE)
             end
+            local neckOwns = ply:GetNWBool("ZC_NeckStagger", false) or (alive and ArmedC(ply))
+            if neckOwns then ease, gripEase, fistEase = 0, 0, 0 end -- let go at once, no fade fighting the neck pose
             ply.ZC_AA_Ease = ease
             ply.ZC_AA_GripEase = gripEase
             ply.ZC_AA_FistEase = fistEase
 
-            if ease > 0 and alive and not fumble then
+            if neckOwns then
+                if ply.ZC_AA_Posed then
+                    ply.ZC_AA_Posed = false
+                    ResetArmsC(ply)
+                end
+            elseif ease > 0 and alive and not fumble and hg.WristUsesIK and hg.WristUsesIK(ply) then
+                -- posed by the arm IK (hg.WristHands)
+                if ply.ZC_AA_Posed then
+                    ply.ZC_AA_Posed = false
+                    ResetArmsC(ply)
+                end
+            elseif ease > 0 and alive and not fumble then
                 local side = ply:GetNWBool("ZC_AA_SideR", false)
                     and "R" or "L"
                 HoldPoseC(ply, side, SmoothC(ease), SmoothC(gripEase),
@@ -997,9 +1013,8 @@ local function ShouldHoldPose(ply, st)
     if not IsValid(ply) or not ply:Alive() then return false end
     if IsValid(ply.FakeRagdoll) then return false end
     if not ply:OnGround() or ply:InVehicle() then return false end
-    -- an opened wrist artery is severe enough to clutch even with a weapon
-    -- still in the other hand; plain arm damage still requires empty hands
-    if not IsUnarmed(ply) and not (st and st.arterial) then return false end
+    -- both hands are needed for this: whoever keeps a weapon out does not hold it
+    if not IsUnarmed(ply) then return false end
 
     local speed = ply:GetVelocity():Length2D()
     local walk = ply:GetWalkSpeed() or 200
@@ -1019,6 +1034,7 @@ local function ShouldHoldPose(ply, st)
     if ply:KeyDown(IN_ATTACK) then return false end
 
     if OtherPoseActive(ply) then return false end
+    if ply.fracLootEnt ~= nil then return false end -- both hands are searching something
     if not st.sides then return false end
     local cut = st.side
     local other = cut == "L" and "R" or "L"
@@ -1570,17 +1586,29 @@ local function UpdatePlayer(ply, st, now, dt)
     end
     st.floorAge = fallen and ((st.floorAge or 0) + dt) or 0
 
+    -- the weapon arm is cut open: the fingers let go of whatever they had
+    if not st.slipped and HasArmArtery(org, "R") then
+        st.slipAt = st.slipAt or now + math.Rand(0.12, 0.45)
+        if out or fallen or now > st.slipAt + 1.5 then
+            st.slipped = true
+        elseif now >= st.slipAt then
+            st.slipped = true
+            local wep = ply:GetActiveWeapon()
+            if IsValid(wep) and not IsHands(wep) and not wep.NoDrop and not ply:InVehicle() then
+                DropFumbledWeapon(ply, st, wep, ply:GetVelocity() * 0.6 + ply:GetForward() * 45 + Vector(0, 0, 20), IsMelee(wep))
+            end
+        end
+    end
+
     local wantHold = not out and not fallen and not st.swapTo
         and ShouldHoldPose(ply, st)
 
     -- a damaged but NOT cut-open arm is only held for a while: after
     -- HOLD_ARM_SECONDS the player lowers it again and won't raise it back up
-    -- for HOLD_ARM_COOLDOWN seconds. An open artery keeps being held.
-    if st.arterial then
-        st.armHoldSince = nil
-    elseif st.hold then
+    -- for HOLD_ARM_COOLDOWN seconds. An open artery is held a little longer.
+    if st.hold then
         st.armHoldSince = st.armHoldSince or now
-        if now - st.armHoldSince >= CFG.HOLD_ARM_SECONDS then
+        if now - st.armHoldSince >= CFG.HOLD_ARM_SECONDS * (st.arterial and 1.5 or 1) then
             wantHold = false
             st.armHoldCooldown = now + CFG.HOLD_ARM_COOLDOWN
         end
@@ -1847,9 +1875,12 @@ local function SeverArm(ply, side, hit)
     return true
 end
 
-local armMeleeChance = CreateConVar("hg_armartery_melee_chance", "8",
+-- glass shards open a wrist through this (homigrad/fake/sv_glass_shards.lua)
+if SERVER and hg then hg.SeverWristArtery = SeverArm end
+
+local armMeleeChance = CreateConVar("hg_armartery_melee_chance2", "4",
     FCVAR_ARCHIVE + FCVAR_NOTIFY,
-    "Percent chance a glancing sharp melee hit near the wrist opens its artery. A direct wrist hit always opens it.")
+    "Percent chance a sharp melee hit near the wrist opens its artery. A cut right across the wrist has nine times this chance.")
 
 hook.Add("HomigradDamage", "ZC_ArmMeleeArtery", function(ent, dmgInfo, hitgroup)
     if not IsValid(ent) or not dmgInfo then return end
@@ -1871,13 +1902,16 @@ hook.Add("HomigradDamage", "ZC_ArmMeleeArtery", function(ent, dmgInfo, hitgroup)
 
     local wep = GetWeaponFromDamage(dmgInfo)
     if not IsSharpClass(IsValid(wep) and wep:GetClass() or nil) then return end
-    if (tonumber(dmgInfo:GetDamage()) or 0) < 2 then return end
+    -- the damage the blade came in with: hitting the arm bone first scales
+    -- what is left in dmgInfo to almost nothing
+    local rawDmg = hg and hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+    if (tonumber(rawDmg) or 0) < 2 then return end
 
     -- plain values only in the deferred roll: DamageInfo objects are not
     -- guaranteed to survive into the next tick
     local hit = {
         attacker = IsValid(dmgInfo:GetAttacker()) and dmgInfo:GetAttacker() or nil,
-        dmg = tonumber(dmgInfo:GetDamage()) or 0,
+        dmg = tonumber(rawDmg) or 0,
         pos = dmgInfo.GetDamagePosition and dmgInfo:GetDamagePosition() or nil,
     }
     timer.Simple(0, function()
@@ -1886,14 +1920,13 @@ hook.Add("HomigradDamage", "ZC_ArmMeleeArtery", function(ent, dmgInfo, hitgroup)
         if type(org) ~= "table" then return end
         if HasArmArtery(org, side) then return end
 
-        -- A stab that actually lands on the wrist always opens it. The
-        -- percentage roll is only for glancing cuts near the wrist; otherwise
-        -- a deliberate wrist stab would do nothing ~92% of the time after the
-        -- organ trace was told to stop opening limb arteries for slashes.
-        local precise = wristDistSqr and wristDistSqr <= 8 * 8
+        -- Hands hang beside the hips and are raised in front of the chest, so
+        -- eight units was nearly every body slash: only the wrist itself counts.
+        local precise = wristDistSqr and wristDistSqr <= 3.5 * 3.5
 
         local chance = math.Clamp(armMeleeChance:GetFloat(), 0, 100)
-        if not precise and (chance <= 0 or math.Rand(0, 100) > chance) then return end
+        if precise then chance = math.min(chance * 9, 100) end
+        if chance <= 0 or math.Rand(0, 100) > chance then return end
 
         SeverArm(ply, side, hit)
     end)

@@ -5,6 +5,26 @@ SWEP.HolsterSnd = {"homigrad/weapons/holster_rifle.mp3", 55, 100, 110}
 SWEP.CooldownDeploy = 1
 SWEP.DeploySnd = {"homigrad/weapons/draw_rifle.mp3", 65, 100, 110}
 
+-- Seconds it takes to get it out. Assassins are quicker, with guns only: a blade that
+-- jumps into the hand would give them away.
+-- ply.hgDrawRate: a mode can hand out its own (1 is normal, 0.55 nearly twice as fast)
+local ASSASSIN = { traitor_assasin = true, traitor_assassin = true }
+function hg.DrawRate(ply)
+	if not IsValid(ply) or not ply:IsPlayer() then return 1 end
+	return ply.hgDrawRate or ASSASSIN[ply.SubRole or ""] and 0.55 or 1
+end
+-- (sent along with the time it is ready, so that everybody sees it at the right speed)
+function SWEP:DeployLen()
+	local l = self.GetDeployTook and self:GetDeployTook() or 0
+	return l > 0 and l or self.CooldownDeploy / self.Ergonomics
+end
+function SWEP:StartDeploy(time)
+	local len = self.CooldownDeploy / self.Ergonomics * hg.DrawRate(self:GetOwner())
+	self:SetDeployTook(len)
+	self.deploy = time + len
+	self:SetDeploy(self.deploy)
+end
+
 --!! fix ts shit
 function SWEP:Step_HolsterDeploy(time)
 	self.deploy = self:GetDeploy() != 0 and self:GetDeploy() or nil
@@ -85,8 +105,7 @@ function SWEP:Deploy()
 	--[[self.holster = nil
 	self:SetHolster(0)]]
 
-	self.deploy = time + self.CooldownDeploy / self.Ergonomics
-	self:SetDeploy(self.deploy)
+	self:StartDeploy(time)
 
 	return true
 end

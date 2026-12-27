@@ -9,27 +9,6 @@ if language and language.Add then
 	language.Add("HL2_Bugbait_desc", "A warm handful of poop. Throw it at people.")
 end
 
-surface.CreateFont("ZB_IndianWarIntroTitle", {
-	font = "Bahnschrift",
-	size = ScreenScale(60),
-	weight = 500,
-	antialias = true
-})
-
-surface.CreateFont("ZB_IndianWarIntroPhrase", {
-	font = "Bahnschrift",
-	size = ScreenScale(30),
-	weight = 500,
-	antialias = true
-})
-
-surface.CreateFont("ZB_IndianWarKills", {
-	font = "Bahnschrift",
-	size = ScreenScale(23),
-	weight = 500,
-	antialias = true
-})
-
 -- Rename both possible bugbait classes on the client too, so the weapon
 -- selector and pickup prompt show "Poop" instead of the HL2 name.
 local function RenamePoop()
@@ -63,10 +42,10 @@ end
 -- fade to transparent across their width, so they read as haze instead of the
 -- hard rectangular fog bands the old edge layers produced.
 local zoneVignette = {
-	l = Material("vgui/gradient-l"),
-	r = Material("vgui/gradient-r"),
-	u = Material("vgui/gradient-u"),
-	d = Material("vgui/gradient-d"),
+	l = hg.GradMat("vgui/gradient-l"),
+	r = hg.GradMat("vgui/gradient-r"),
+	u = hg.GradMat("vgui/gradient-u"),
+	d = hg.GradMat("vgui/gradient-d"),
 }
 
 local zoneFogAmount = 0
@@ -253,7 +232,12 @@ net.Receive("HG_IndianWarStart", function()
 	-- The round transition fades the screen to black. The green intro is
 	-- meant to replace that fade, so clear it as soon as the intro begins.
 	if zb then zb.fade = 0 end
-	if not IsValid(station) then StartIndianMusic() end
+	if not IsValid(station) then
+		StartIndianMusic()
+	else
+		-- already going since the intermission: keep it loud through the intro
+		stationStart = CurTime()
+	end
 end)
 
 -- If this client missed the dm_start broadcast (joined late, loaded slowly or
@@ -275,14 +259,16 @@ hook.Add("Think", "HG_IndianWarMusic", function()
 		StopIndianMusic()
 		return
 	end
-	if zb and zb.ROUND_STATE and zb.ROUND_STATE ~= 1 then
+	-- the intro now starts during the intermission (state 0), so the music
+	-- plays from there too; only the round end stops it
+	if zb and zb.ROUND_STATE and zb.ROUND_STATE ~= 1 and zb.ROUND_STATE ~= 0 then
 		StopIndianMusic()
 		return
 	end
 
 	if not IsValid(station) then
 		if not stationLoading and CurTime() >= stationRetryAt
-			and (not zb or zb.ROUND_STATE == 1) then
+			and (not zb or zb.ROUND_STATE == 1 or zb.ROUND_STATE == 0) then
 			StartIndianMusic()
 		end
 		return
@@ -357,26 +343,19 @@ function MODE:PostDrawTranslucentRenderables(bDepth, bSkybox, isDraw3DSkybox)
 	-- Only draw the boundary from outside. When the camera is inside the zone,
 	-- any sphere shell can end up tinting the whole viewport; the HUD haze
 	-- already handles the inside cue. Two close shells soften the edge.
+	-- The gas wall, seen from both sides: from inside it's drawn inside-out
+	-- (negative radius, like deathmatch) so you can see where it is.
 	local lply = LocalPlayer()
-	if IsValid(lply) and lply:GetPos():Distance(ZonePos) > radius then
-		render.SetColorMaterial()
-		render.DrawSphere(ZonePos, radius, 64, 64, Color(120, 166, 82, 26))
-		render.DrawSphere(ZonePos, radius * 1.01, 64, 64, Color(120, 166, 82, 12))
+	if not IsValid(lply) then return end
+	local pulse = 0.85 + 0.15 * math.sin(CurTime() * 1.3)
+	render.SetColorMaterial()
+	if EyePos():Distance(ZonePos) > radius then
+		render.DrawSphere(ZonePos, radius, 64, 64, Color(105, 170, 60, 70 * pulse))
+		render.DrawSphere(ZonePos, radius * 1.01, 64, 64, Color(140, 190, 70, 30 * pulse))
+	else
+		render.DrawSphere(ZonePos, -radius, 64, 64, Color(105, 170, 60, 60 * pulse))
+		render.DrawSphere(ZonePos, -radius * 0.99, 64, 64, Color(140, 190, 70, 25 * pulse))
 	end
-end
-
-local function IndianMusicEnergy()
-	if not IsValid(station) then return 0.25 end
-	local level = 0
-	if station.GetLevel then
-		local ok, l, r = pcall(station.GetLevel, station)
-		if ok then
-			level = math.Clamp((tonumber(l) or 0) + (tonumber(r) or 0), 0, 1)
-		end
-	end
-	local t = station:GetTime() or 0
-	local beat = 0.5 + 0.5 * math.cos((t * 2.15) * math.pi * 2)
-	return math.max(level, beat)
 end
 
 -- The inherited deathmatch screenspace effect paints a full black rect over
@@ -385,6 +364,22 @@ end
 function MODE:RenderScreenspaceEffects()
 end
 
+-- ---------------------------------------------------------------------------
+-- look: the intro every round has, in saffron; in the round a painted tally
+-- with the three colours brushed under it
+-- ---------------------------------------------------------------------------
+local SAFFRON, PALE, LEAF = Color(222, 128, 38), Color(228, 222, 208), Color(44, 118, 62)
+
+local function DrawIntro(age, len)
+	hg.Kit.Intro(age, {
+		len = len,
+		title = "Indian War",
+		kind = "Everyone for themselves",
+		role = "Fighter",
+		col = SAFFRON,
+		goal = "Kill whoever you meet. Stay out of the gas: the clean air keeps shrinking.",
+	})
+end
 function MODE:HUDPaint()
 	local w, h = ScrW(), ScrH()
 
@@ -395,9 +390,14 @@ function MODE:HUDPaint()
 		-- The round system fades to black during intermission. If Indian War
 		-- is the next round, replace that black screen with the same green
 		-- field the intro uses, so there is no dead black pre-intro frame.
+		-- The intro starts here already, so the intermission isn't an empty
+		-- field; the real round start just carries it on.
 		if zb.ROUND_STATE == 0 then
-			surface.SetDrawColor(22, 78, 40, 255)
-			surface.DrawRect(0, 0, w, h)
+			local now = CurTime()
+			self._iwPreStart = self._iwPreStart or now
+			DrawIntro(now - self._iwPreStart, 600)
+		else
+			self._iwPreStart = nil
 		end
 		return
 	end
@@ -413,15 +413,17 @@ function MODE:HUDPaint()
 	if introRemaining <= 0 then
 		-- Never draw the normal in-round header over the round-transition
 		-- black fade. Wait for HG_IndianWarStart to replace it with green.
+		local function HoldIntro() if self._iwPreStart then DrawIntro(CurTime() - self._iwPreStart, 600) end end
 		if zb and (zb.fade or 0) > 0.01 then
 			self._introWaitUntil = nil
+			HoldIntro()
 			return
 		end
 
 		if introStart <= 0 then
 			-- RoundInfo state 1 can arrive a frame before the intro event.
 			self._introWaitUntil = self._introWaitUntil or (CurTime() + 1.5)
-			if CurTime() < self._introWaitUntil then return end
+			if CurTime() < self._introWaitUntil then HoldIntro() return end
 
 			-- Late join or missed event: keep the persistent kill HUD, but
 			-- never replay the intro for someone who joined mid-round.
@@ -432,59 +434,43 @@ function MODE:HUDPaint()
 	self._introWaitUntil = nil
 	introRemaining = introStart > 0 and (introStart + introDuration - CurTime()) or 0
 	local introActive = introRemaining > 0
-	local introAlpha = math.Clamp(introRemaining / fadeDuration, 0, 1)
+	if not introActive then self._iwPreStart = nil end
+
+	local now = CurTime()
+	if not introActive then DrawIndianZoneFog() end
 
 	if introActive then
-		-- Green Indian War intro field. The old green gas puffs and black
-		-- blackout are gone; the text sits directly on this field.
-		surface.SetDrawColor(22, 78, 40, 255 * introAlpha)
-		surface.DrawRect(0, 0, w, h)
-	else
-		DrawIndianZoneFog()
+		-- carry on from the intermission's intro instead of slamming it twice
+		local from = introStart
+		if self._iwPreStart and introStart - self._iwPreStart < 20 then from = math.min(introStart, self._iwPreStart) end
+		DrawIntro(now - from, introStart + introDuration - from)
+		return
 	end
 
-	local energy = IndianMusicEnergy()
-	local vibration = 1.3 + energy * 3.2
-	local ox = math.sin(CurTime() * 37) * vibration
-	local oy = math.cos(CurTime() * 31) * vibration * 0.65
-
-	local titleFont = introActive and "ZB_IndianWarIntroTitle" or "ZB_HomicideMediumLarge"
-	local phraseFont = introActive and "ZB_IndianWarIntroPhrase" or "ZB_HomicideMedium"
-	local titleY = introActive and (h * 0.40) or (h * 0.075)
-	local phraseY = introActive and (h * 0.52) or (h * 0.125)
-	local killY = h * 0.17
-
-	local titleColor = Color(
-		math.Clamp(230 + energy * 25, 0, 255),
-		math.Clamp(175 + energy * 40, 0, 255),
-		math.Clamp(65 + energy * 30, 0, 255),
-		255
-	)
-	local phraseColor = Color(
-		math.Clamp(235 + energy * 20, 0, 255),
-		math.Clamp(210 + energy * 25, 0, 255),
-		math.Clamp(120 + energy * 25, 0, 255),
-		255
-	)
-
-	draw.SimpleTextOutlined("INDIAN WAR", titleFont,
-		w / 2 + ox, titleY + oy, titleColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER,
-		2 + energy * 2.5, Color(20, 45, 24, 220))
-	draw.SimpleTextOutlined("keel dem all bradarrr!!", phraseFont,
-		w / 2 - ox * 0.6, phraseY + oy * 0.8, phraseColor,
-		TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1 + energy * 1.5,
-		Color(20, 45, 24, 220))
-
-	if not introActive then
-		local lply = LocalPlayer()
-		local kills = IsValid(lply) and lply:GetNWInt("IndianWarKills", 0) or 0
-		draw.SimpleTextOutlined("Jeets killed " .. tostring(kills), "ZB_IndianWarKills",
-			w / 2, killY + oy * 0.5, phraseColor,
-			TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1 + energy,
-			Color(20, 45, 24, 220))
+	-- in the round: how many you have, brushed on; it lands harder when it goes up
+	local K = hg.Kit
+	local lply = LocalPlayer()
+	if not IsValid(lply) or not lply:Alive() then return end
+	local kills = lply:GetNWInt("IndianWarKills", 0) or 0
+	if kills ~= (self._iwLastKills or 0) then self._iwLastKills, self._iwKillAt = kills, now end
+	local pop = self._iwKillAt and math.max(0, 1 - (now - self._iwKillAt) / 0.45) or 0
+	self._iwShow = K.To(self._iwShow or 0, 1, 4)
+	local a = 255 * self._iwShow
+	local x, y = w / 2, K.U(26)
+	local num = tostring(kills)
+	local m = Matrix()
+	m:Translate(Vector(x, y + K.U(34), 0))
+	m:Scale(Vector(1 + pop ^ 2 * 0.5, 1 + pop ^ 2 * 0.5, 1))
+	m:Translate(Vector(-x, -y - K.U(34), 0))
+	cam.PushModelMatrix(m)
+		K.Text(num, "FracK_Head", x, y, Color(Lerp(pop, PALE.r, 255), Lerp(pop, PALE.g, 176), Lerp(pop, PALE.b, 84), a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+	cam.PopModelMatrix()
+	local sw = K.U(120)
+	for i, c in ipairs({ SAFFRON, PALE, LEAF }) do
+		K.Stroke(x - sw / 2 + (i - 2) * K.U(6), y + K.U(62) + i * K.U(7), sw, K.U(8), self._iwShow, c.r, c.g, c.b, a * 0.92)
 	end
+	K.Text(kills == 1 and "kill" or "kills", "FracK_Small", x, y + K.U(100), Color(196, 190, 178, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 end
-
 print("[indian_war] client v5 zone fog loaded")
 
 

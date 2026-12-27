@@ -160,7 +160,7 @@ local function CreateFallingAirdrop(items, requester)
     smoke:Spawn()
     smoke:Activate()
 
-    crate:EmitSound("ambient/machines/train_horn_distant1.wav", 100, 100)
+    crate:EmitSound("ambient/alarms/train_horn_distant1.wav", 100, 100)
     
 
     local fallTimer = "airdrop_fall_" .. crate:EntIndex()

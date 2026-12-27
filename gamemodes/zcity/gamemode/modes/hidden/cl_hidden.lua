@@ -168,7 +168,7 @@ local hiddenEndHUD = nil
 surface.CreateFont("HiddenHUDLarge", {font = "Bahnschrift", size = ScreenScale(22), weight = 600, antialias = true})
 surface.CreateFont("HiddenHUDMedium", {font = "Bahnschrift", size = ScreenScale(16), weight = 400, antialias = true})
 surface.CreateFont("HiddenHUDHumongous", {font = "Bahnschrift", size = ScreenScale(72), weight = 600, antialias = true})
-local matGradient = Material("vgui/gradient_down")
+local matGradient = hg.GradMat("vgui/gradient_down")
 -- removed logo
 
 net.Receive("hidden_start", function()

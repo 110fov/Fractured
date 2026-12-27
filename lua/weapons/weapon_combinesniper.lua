@@ -121,7 +121,7 @@ SWEP.ReloadSoundes = {
 	"none",
 	"weapons/ar2/ar2_reload_rotate.wav",
 	"none",
-	"weapons/ar2/ar2_push.wav",
+	"weapons/ar2/ar2_reload_push.wav",
 	"none",
 	"none",
 	"none",

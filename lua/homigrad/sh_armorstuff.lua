@@ -2,6 +2,17 @@
 hg.armor = {}
 local hg_gopro = ConVarExists("hg_gopro") and GetConVar("hg_gopro") or CreateClientConVar("hg_gopro", "0", true, false, "Toggle GoPro-like first-person camera view", 0, 1)
 
+-- The first-person helmets are placed for the default FOV (75). A wider view would shrink
+-- them until their outside edges show, so they are never drawn wider than that. Zooming in
+-- still carries through. view.fov is already widened for the screen's shape, so the limit is too.
+local HELMET_FOV_TAN = math.tan(math.rad(75 / 2)) * 0.75
+
+function hg.HelmetOverlayFov(view)
+	local aspect = ScrW() / math.max(ScrH(), 1)
+
+	return math.min(view.fov, math.deg(math.atan(HELMET_FOV_TAN * aspect)) * 2)
+end
+
 local vecAdjust2 = Vector(5, -6.3, -5)
 local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 	if ply:GetNetVar("headcrab") then return end
@@ -34,6 +45,7 @@ local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 	
 	if setMat and !mdl.matseted1 then
 		mdl:SetSubMaterial(0,setMat)
+		if hg.FixArmorSkin then hg.FixArmorSkin(mdl, strModel) end
 		mdl.matseted = false
 		mdl.matseted1 = true
 		--print('huy')
@@ -44,9 +56,11 @@ local function DrawFirstPersonHelmet(ply, strModel, vecAdjust, fFov, setMat)
 		mdl.matseted1 = false
 	end
 
-	local gp = hg_gopro:GetBool()
+	local gp = hg.LensOn and hg.LensOn()
 	local view = render.GetViewSetup()
-	cam.Start3D(view.origin,view.angles,view.fov + fFov,nil,nil,nil,nil,1,10)
+	-- (the GoPro camera sits outside the helmet and keeps the full view)
+	local overlayFov = math.max((gp and view.fov or hg.HelmetOverlayFov(view)) + fFov, 5)
+	cam.Start3D(view.origin,view.angles,overlayFov,nil,nil,nil,nil,1,10)
 		--cam.IgnoreZ(true)
 		local viewpunching = GetViewPunchAngles() / 2
 		local ang = view.angles + viewpunching
@@ -813,6 +827,46 @@ local armorIcons = {
 }
 hg.armorIcons = armorIcons
 
+-- some armour models ask for textures nobody ships (Kevlar IIIA, ACH III: purple and
+-- black). Any part of the model that has none gets one of the armour's own cloths instead
+if CLIENT then
+	local ok = {}
+	local function Works(path)
+		if ok[path] == nil then
+			local mat = Material(path)
+			local tex = mat and not mat:IsError() and mat:GetTexture("$basetexture")
+			ok[path] = tex ~= nil and tex ~= false and not tex:IsError()
+		end
+		return ok[path]
+	end
+	-- the first cloth of this armour that is really there
+	function hg.ArmorCloth(data)
+		local list = istable(data.material) and data.material or { data.material }
+		for _, path in ipairs(list) do if Works(path) then return path end end
+	end
+	function hg.FixArmorSkin(ent, mdl)
+		mdl = mdl or ent:GetModel()
+		local cloth
+		for i, path in ipairs(ent:GetMaterials()) do
+			local set = ent:GetSubMaterial(i - 1)
+			if not Works(set ~= "" and set or path) then
+				if cloth == nil then
+					cloth = false
+					for _, group in pairs(hg.armor or {}) do
+						for _, data in pairs(group) do
+							if istable(data) and data.material and (data[2] == mdl or data.model == mdl) then cloth = hg.ArmorCloth(data) or false end
+							if cloth then break end
+						end
+						if cloth then break end
+					end
+				end
+				if not cloth then return end
+				ent:SetSubMaterial(i - 1, cloth)
+			end
+		end
+	end
+end
+
 local entityMeta = FindMetaTable("Entity")
 function entityMeta:SyncArmor()
 	if self.armors then
@@ -882,6 +936,7 @@ function hg.GetArmorPlacementNum(armor)
 	return stringToNum[hg.GetArmorPlacement(armor)]
 end
 
+hg.InitArmor = initArmor
 initArmor()
 hook.Add("Initialize", "init-atts", initArmor)
 

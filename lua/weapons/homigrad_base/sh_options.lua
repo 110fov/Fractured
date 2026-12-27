@@ -149,8 +149,16 @@ if CLIENT then
 		if not IsValid(gun) or gun.AllowedInspect == false then return end
 
 		local time = CurTime() + 5
+		if gun.ismelee2 then
+			-- melee weapons: homigrad/cl_melee_inspect.lua
+			if ply.suiciding or IsValid(ply.FakeRagdoll) or (gun.hgLook and gun.hgLook.t < 4) then return end
+			time = CurTime() + 8
+			net.Start("hg_melee_inspect")
+			net.SendToServer()
+		end
 		gun.inspect = time
-		gun.hudinspect = time
+		-- (the lines hang on the weapon: they are gone before the hand has put it back)
+		gun.hudinspect = gun.ismelee2 and (hg.MeleeInspect and CurTime() + hg.MeleeInspect.Length(gun) - 0.5 or time - 2.4) or time
 	end)
 end
 
@@ -171,6 +179,9 @@ if CLIENT then
 		}
 
         if !IsValid(wep) or !ishgweapon(wep) then
+			if IsValid(wep) and wep.ismelee2 and wep.AllowedInspect ~= false then
+				hg.radialOptions[#hg.radialOptions + 1] = { [1] = function() RunConsoleCommand("hg_inspect") end, [2] = "Inspect" }
+			end
 			if #hg.GetAttachmentsInv() > 0 then
 				hg.radialOptions[#hg.radialOptions + 1] = attmenu
 			end

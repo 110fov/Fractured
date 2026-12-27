@@ -14,6 +14,7 @@ end
 
 local PLAYER = FindMetaTable("Player")
 function PLAYER:CanSpawn()
+	if hg.IsHidden and hg.IsHidden(self) then return false end -- hidden owner stays in spectator (adminlog/sv_undercover.lua)
 	return ( CurrentRound and CurrentRound() and CurrentRound().CanSpawn and CurrentRound():CanSpawn(self)) or (zb.ROUND_STATE == 0)
 end
 
@@ -260,6 +261,9 @@ util.AddNetworkString("ZB_ChooseSpecPly")
 
 net.Receive("ZB_ChooseSpecPly",function(len,ply)
 	if ply:Alive() then return end
+	-- a mode that shows the dead what it wants them to see (Beatdown)
+	local round = CurrentRound()
+	if round and round.NoSpectChoice then return end
 	
 	local key = net.ReadInt(32)
 	local tbl = zb:CheckAlive()
@@ -421,6 +425,12 @@ end
 util.AddNetworkString("ZB_SpecMode")
 net.Receive("ZB_SpecMode",function(len,ply)
 	local bool = net.ReadBool()
+
+	-- a hidden owner stays in spectator, and nothing is printed about them
+	if hg.IsHidden and hg.IsHidden(ply) then
+		ply:ChatPrint("You're hidden. Press SHOW MYSELF in the admin logs first.")
+		return
+	end
 
 	local enable = !hook.Run("ZB_JoinSpectators", ply)
 

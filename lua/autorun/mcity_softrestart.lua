@@ -34,7 +34,7 @@ if CLIENT then
     surface.CreateFont("MC_TypewriterLarge",{font="Courier New",size=42,weight=700})
     surface.CreateFont("MC_Typewriter",{font="Courier New",size=24,weight=700})
     
-    local grad = Material("vgui/gradient-d")
+    local grad = hg.GradMat("vgui/gradient-d")
     local codePool = {
         "hg = hg or {}",
         "hg.Apperance = hg.Apperance or {}",

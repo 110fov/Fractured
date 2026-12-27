@@ -86,6 +86,19 @@ if SERVER then
 				end
 			end
 		end
+		-- Server-side bone positions of a walking player can be stale (the
+		-- server only sets bones up when something needs them), so a player
+		-- stepping straight onto the trap could walk through it. Fall back to
+		-- the feet: whichever foot is on the trap's side.
+		if not bestLimb and ent:IsPlayer() and ent:IsOnGround() then
+			local feet = ent:GetPos()
+			local flat = Vector(pos.x - feet.x, pos.y - feet.y, 0)
+			if flat:LengthSqr() < 18 * 18 and math.abs(pos.z - feet.z) < 24 then
+				local right = ent:GetRight()
+				local name = flat:Dot(right) >= 0 and "ValveBiped.Bip01_R_Foot" or "ValveBiped.Bip01_L_Foot"
+				bestLimb, bestBone = LIMB_BONES[name], ent:LookupBone(name)
+			end
+		end
 		return bestLimb, bestBone
 	end
 
@@ -179,7 +192,7 @@ if SERVER then
 		end
 
 		playSeq(self, { "snap", "Snap", "close" }, { "closedidle", "ClosedIdle" })
-		self:EmitSound("physics/metal/metal_solid_impact_hard2.wav", 80, 95)
+		self:EmitSound("physics/metal/metal_solid_impact_hard4.wav", 80, 95)
 		self:EmitSound("physics/flesh/flesh_impact_bullet1.wav", 75, 90)
 
 		local dmg = DamageInfo()
@@ -260,7 +273,10 @@ if SERVER then
 
 		if self.IsTrapped then
 			local victim = self.TrappedEntity
-			if not IsValid(victim) then
+			if not IsValid(victim) or (victim:IsPlayer() and not victim:Alive()) then
+				-- A dead victim must be let go: the player entity outlives the
+				-- death, and holding on to it re-faked the RESPAWNED player and
+				-- welded their new body back to the trap from across the map.
 				self:ReleaseTrap()
 			else
 				-- pin the player: no getting up while the trap holds them

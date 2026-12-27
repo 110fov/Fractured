@@ -19,7 +19,7 @@ local function PaintPanel(self,w,h)
 	surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
 end
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = hg.GradMat("vgui/gradient-l")
 
 local function PaintPanel1(self,w,h)
 	surface.SetDrawColor(0, 0, 0,155)

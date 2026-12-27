@@ -25,13 +25,20 @@ hook.Add( "OnPlayerChat", "HGPlayerChat", function( ply, strText, bTeam, bDead, 
 end )
 
 hook.Add("HG_OnPlayerChat", "TextModificationBasedOnStuff", function(ply, text, bTeam, bDead, plyColor, plyName, bWhisper)
-	local txt = text[1]
+	-- an emoji is one letter of it, and a GIF is seen or not (zchat/cl_emoji.lua, cl_gifs.lua)
+	local txt = hg.Emoji and hg.Emoji.In(text[1]) or text[1]
+	text[1] = txt
 	
 	local dist = ply:GetPos():Distance(lply:GetPos())
 	local checkdist = bWhisper and 64 or 512
 	if dist > checkdist then
 		local cutdist = math.Clamp((dist - checkdist) / (checkdist), 0, 1)
-		local cutamt = math.Round(cutdist * #txt)
+		if hg.ChatGifs and hg.ChatGifs.In(txt) then
+			local rest, gif = hg.ChatGifs.Take(txt)
+			if cutdist < 0.9 then return end
+			txt = rest
+		end
+		local cutamt = math.Round(cutdist * (utf8.len(txt) or #txt))
 		
 		local iter = utf8.codes(txt)
 		local len = 0

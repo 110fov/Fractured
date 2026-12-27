@@ -21,7 +21,12 @@ function ENT:Initialize()
 	self.Prev, self.Vel = {}, {}
 end
 
-function ENT:Play(seq)
+function ENT:Play(seq, model)
+	if model and self:GetModel() ~= model then
+		self:SetModel(model)
+		-- its foot targets are only solved on a client: here they fold the legs up
+		self:SetIK(model == MH.MODEL)
+	end
 	local id = self:LookupSequence(seq)
 	if !id or id < 0 then return false end
 
@@ -29,6 +34,20 @@ function ENT:Play(seq)
 	self:SetCycle(0)
 	self:SetPlaybackRate(1)
 	return true
+end
+
+-- the pose the body had when it was grabbed: the scene eases in from there
+-- (from = the living entity, before anything moved it)
+local BLEND = 0.22
+function ENT:BlendFrom(pose)
+	self.From, self.BlendAt = pose, CurTime()
+end
+
+-- a hit landing: the picture sticks for a moment, then catches up again
+function ENT:HitStop(sec)
+	self.StopUntil = math.max(self.StopUntil or 0, CurTime() + sec)
+	self.Owe = (self.Owe or 0) + sec
+	self:SetPlaybackRate(0)
 end
 
 function ENT:Drive(rag)
@@ -86,6 +105,22 @@ function ENT:Think()
 	local rag = self.Rag
 	if !IsValid(rag) then self:Remove() return end
 
+	if self.StopUntil and CurTime() >= self.StopUntil then
+		self.StopUntil = nil
+		self:SetPlaybackRate(1.3)
+		self.CatchUp = CurTime() + (self.Owe or 0) / 0.3
+		self.Owe = 0
+	elseif self.CatchUp and CurTime() >= self.CatchUp and not self.StopUntil then
+		self.CatchUp = nil
+		self:SetPlaybackRate(1)
+	end
+
+	local blend
+	if self.From then
+		blend = (CurTime() - self.BlendAt) / BLEND
+		if blend >= 1 then self.From, blend = nil, nil else blend = blend * blend * (3 - 2 * blend) end
+	end
+
 	local cycle = self:GetCycle()
 
 	while self.Hits and self.Hits[1] and cycle >= self.Hits[1].c do
@@ -108,11 +143,18 @@ function ENT:Think()
 		local phys = rag:GetPhysicsObjectNum(i)
 		if !IsValid(phys) then continue end
 
-		local b = self:LookupBone(rag:GetBoneName(rag:TranslatePhysBoneToBone(i)) or "")
+		local name = rag:GetBoneName(rag:TranslatePhysBoneToBone(i)) or ""
+		local b = self:LookupBone(name)
 		if !b then continue end
 
 		local pos, ang = self:GetBonePosition(b)
 		if !pos then continue end
+
+		local was = blend and self.From[name]
+		if was then
+			pos = LerpVector(blend, was[1], pos)
+			ang = LerpAngle(blend, was[2], ang)
+		end
 
 		if self.CRISP then
 			if self.Prev[i] then self.Vel[i] = (pos - self.Prev[i]) / dt end

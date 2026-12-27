@@ -575,6 +575,88 @@ hg.amputeetable = hg.amputeetable or {
     ["ValveBiped.Bip01_R_Foot"] = "rleg",
 }
 
+-- The models have no hitbox on the neck. A bullet went between the box of the head and the one
+-- of the chest, or it was stopped by one of the two far away from the neck. So the neck is looked
+-- for here: a round piece from the collar to under the jaw. Gives back the trace that ends on it,
+-- or nil when the bullet does not go through a neck (shared, sh_neck_slash.lua: hg.IsNeckHit).
+-- wide: how thick the bullet is
+local NECK = 2.9
+local neckMins, neckMaxs = Vector(-7, -7, -7), Vector(7, 7, 7)
+local function Skips(filter, ent)
+	if not filter then return false end
+	if isentity(filter) then return filter == ent end
+	if isfunction(filter) then return filter(ent) == false end
+	return istable(filter) and table.HasValue(filter, ent)
+end
+
+function hg.NeckTrace(tr, from, to, filter, wide)
+	if tr.StartSolid then return end
+	local dir = to - from
+	local len = dir:Length()
+	if len < 1 then return end
+	dir:Div(len)
+	local stop = from:Distance(tr.HitPos)
+	local best, bestEnt, bestAt, bestAxis
+	for _, ent in ipairs(ents.FindAlongRay(from, tr.HitPos + dir * 12, neckMins, neckMaxs)) do
+		if not ent.organism or ent:IsNPC() or not (ent:IsPlayer() or ent:IsRagdoll()) or Skips(filter, ent) then continue end
+		if ent:IsPlayer() and (not ent:Alive() or IsValid(ent.FakeRagdoll)) then continue end
+		local nb, hb = ent:LookupBone("ValveBiped.Bip01_Neck1"), ent:LookupBone("ValveBiped.Bip01_Head1")
+		if not nb or not hb or hg.BoneLost and hg.BoneLost(ent.organism, "ValveBiped.Bip01_Head1") then continue end
+		local base, head = ent:GetBonePosition(nb), ent:GetBonePosition(hb)
+		if not base or not head then continue end
+		local axis = head - base
+		local long = axis:Length()
+		if long < 1 then continue end
+		axis:Div(long)
+
+		-- where the line comes nearest to the middle of the neck
+		local lean = dir:Dot(axis)
+		if math.abs(lean) > 0.85 then continue end
+		local rel = from - base
+		local a, b = rel:Dot(dir), rel:Dot(axis)
+		local flat = 1 - lean * lean
+		local s = (lean * b - a) / flat
+		local along = (b - lean * a) / flat
+		if s < 0 or along < -0.6 or along > long + 0.2 then continue end
+		local off = (from + dir * s):Distance(base + axis * along)
+		local r = NECK + (wide or 0)
+		if off > r then continue end
+		s = s - math.sqrt((r * r - off * off) / flat)
+		if s < 0 then continue end
+
+		if stop < s then
+			-- something is in the way. Their own boxes stand out over the neck: only through those
+			if tr.Entity ~= ent then continue end
+			local group = tr.HitGroup
+			local over = s - stop
+			if group == HITGROUP_HEAD then
+				if over > 5 or along > long - 0.2 then continue end
+			elseif over > 8 or group ~= HITGROUP_CHEST and group ~= HITGROUP_GENERIC then
+				continue
+			end
+		end
+		if not best or s < best then best, bestEnt, bestAt, bestAxis = s, ent, hb, base + axis * along end
+	end
+	if not best then return end
+
+	local out = table.Copy(tr)
+	out.Entity = bestEnt
+	out.HitPos = from + dir * best
+	out.HitNormal = (out.HitPos - bestAxis):GetNormalized()
+	out.Normal = dir
+	out.StartPos = from
+	out.Fraction = best / len
+	out.Hit, out.HitNonWorld, out.HitWorld, out.HitSky, out.HitNoDraw = true, true, false, false, false
+	out.HitGroup = HITGROUP_HEAD
+	out.HitBox = 0
+	out.MatType = MAT_FLESH
+	out.HitTexture = "**studio**"
+	out.SurfaceProps = util.GetSurfaceIndex("flesh")
+	out.PhysicsBone = math.max(bestEnt:TranslateBoneToPhysBone(bestAt) or 0, 0)
+	out.hgNeck = true
+	return out
+end
+
 function ENTITY:FireLuaBullets(tInfo)
     if (hook.Run("EntityFireBullets", self, tInfo) == false) then
 		return
@@ -791,8 +873,11 @@ function ENTITY:FireLuaBullets(tInfo)
 					filter = Filter
 				})
 			
+			tr = hg.NeckTrace(tr, vNewSrc, vEnd, Filter, bHullTrace and iShot % 2 == 0 and 1.5 or 0) or tr
+			-- (read by RecordHit in sh_neck_slash.lua)
+			if (SERVER and tr.hgNeck) then tr.Entity.hgNeckShot = { CurTime(), tr.HitPos } end
 			local tries = 50
-			while (tries > 0 and IsValid(tr.Entity) and tr.Entity.organism) do
+			while (tries > 0 and IsValid(tr.Entity) and tr.Entity.organism and not tr.hgNeck) do
 				local ent = tr.Entity
 				tries = tries - 1
 
@@ -802,7 +887,7 @@ function ENTITY:FireLuaBullets(tInfo)
                 local hitgroup = (hg.bonetohitgroup and hg.bonetohitgroup[bonename]) or (tr.HitGroup or 0)
                 if hitgroup and hitgroup > 0 then tr.HitGroup = hitgroup end
 				
-				if !(armsbones[bonename] and hg.RagdollOwner(tr.Entity) == pInflictor:GetOwner()) and !IsValid(tr.Entity.OldRagdoll) and (tr.PhysicsBone != 0 or !tr.StartSolid) and (!hg.amputeetable[bonename] or !ent.organism[hg.amputeetable[bonename].."amputated"]) then break end
+				if !(armsbones[bonename] and hg.RagdollOwner(tr.Entity) == pInflictor:GetOwner()) and !IsValid(tr.Entity.OldRagdoll) and (tr.PhysicsBone != 0 or !tr.StartSolid) and !hg.BoneLost(ent.organism, bonename) then break end
 
 				tr = bHullTrace and iShot % 2 == 0 and
 					// Half of the shotgun pellets are hulls that make it easier to hit targets with the shotgun.
@@ -877,7 +962,7 @@ function ENTITY:FireLuaBullets(tInfo)
 				break // we didn't hit anything, stop tracing shoot
 			end
 			
-			Damage(bDoDebugHit, bStartedWater, bEndNotWater, iFlags, iDamage, iPlayerDamage, iNPCDamage, iAmmoDamage, pAttacker, pInflictor, iAmmoDamageType,
+			Damage(bDoDebugHit, bStartedInWater, bEndNotWater, iFlags, iDamage, iPlayerDamage, iNPCDamage, iAmmoDamage, pAttacker, pInflictor, iAmmoDamageType,
 				tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect, tInfo)
 			// do damage, paint decals
 			-- https://github.com/Facepunch/garrysmod-issues/issues/2741
@@ -1213,7 +1298,7 @@ function PLAYER:FireCSSBullets(tInfo)
 			flCurrentPlayerDamage = flCurrentPlayerDamage * flDecay
 			flCurrentNPCDamage = flCurrentNPCDamage * flDecay
 			
-			Damage(bDoDebugHit, bStartedWater, bEndNotWater, iFlags, flCurrentDamage, flCurrentPlayerDamage, flCurrentNPCDamage, bIsPlayer and iAmmoPlayerDamage or iAmmoNPCDamage, pAttacker,
+			Damage(bDoDebugHit, bStartedInWater, bEndNotWater, iFlags, flCurrentDamage, flCurrentPlayerDamage, flCurrentNPCDamage, bIsPlayer and iAmmoPlayerDamage or iAmmoNPCDamage, pAttacker,
 				pInflictor, iAmmoDamageType, tr, bWeaponValid and pWeapon, vShotDir, flAmmoForce, flForce, flPhysPush, iAmmoType, vSrc, fCallback, bFirstTimePredicted, bDrop, sImpactEffect, sRagdollImpactEffect, tInfo)
 			
 			// check if we reach penetration distance, no more penetrations after that

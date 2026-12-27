@@ -167,6 +167,11 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	self.setlhik = !self:IsPistolHoldType() or !ply.suiciding
 	self.setlhik = !self:IsResting() and (not (ply.posture == 7 or ply.posture == 8 or ( (self:IsPistolHoldType() or self.CanEpicRun) and self:IsSprinting() and !(ply.organism and ply.organism.rarmamputated) ) or (self:IsPistolHoldType() and ply.posture == 9) or (self:IsPistolHoldType() and ply.suiciding) ) or self.reload and self.setlhik or false)
 	self.setlhik = !(self:IsPistolHoldType() and (self:GetButtstockAttack() - CurTime() > -0.5)) and self.setlhik
+
+	-- stumbling: a small gun is held in one hand, the other one is for the balance
+	local SA = ent ~= ply and hg.StumbleArm
+	SA = SA and SA.Strength(ply) > 0 and SA
+	if SA and SA.On(ply) and !self.reload and SA.OneHand(self) and !(ply.organism and ply.organism.rarmamputated) then self.setlhik = false end
 	
 	local tr = hg.eyeTrace(ply, 60, ent)
 	if not tr then return end
@@ -212,12 +217,19 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 		self.prankang[1] = 2 * math.sin(pranktime) * math.sin(pranktime - 5) * math.cos(pranktime + 15)
 	end
 
-	if ply.posture == 7 or ply.posture == 8 then
-		self.prankang = self.prankang * 2
-	end
+	local wander = hg.PoseAim and hg.PoseAim(ply, self) or 1
+	if wander ~= 1 then self.prankang = self.prankang * wander end
 
 	ang[2] = ang[2] + self.prankang[2]
 	ang[1] = math.Clamp(ang[1] + self.prankang[1], -90, 90)
+
+	if SA then
+		-- it goes where the body throws it. ang is lying on its side here (+90)
+		ang[3] = ang[3] - 90
+		ang = SA.Turn(ply, ang, SA.OneHand(self) and 1 or 0.7)
+		pos = pos + SA.Shift(ply, ang)
+		ang[3] = ang[3] + 90
+	end
 
 	if CLIENT and self:IsLocal() then
 		ang[3] = ang[3] + position_difference3[2] * -4 - GetViewPunchAngles2()[2] * 0.25
@@ -279,6 +291,16 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	--matr:Invert()
 	desiredPos, desiredAng = LocalToWorld(matr:GetTranslation(), matr:GetAngles(), desiredPos, desiredAng)
 
+	-- down on the knees with a long one (homigrad/sh_kneel_gun.lua)
+	if CLIENT and ply.hgKneel and ent == ply and hg.KneelGunPlace then desiredPos, desiredAng = hg.KneelGunPlace(self, ply, desiredPos, desiredAng) end
+
+	if CLIENT and hg.LimpGun then
+		if ent == ply and hg.ArmLimp(ply, "R") then self.setlhik = false end
+		desiredPos, desiredAng = hg.LimpGun(self, ply, desiredPos, desiredAng)
+	end
+
+	if hg.Dual then desiredPos, desiredAng = hg.Dual.Place(self, ply, desiredPos, desiredAng) end
+
     return desiredPos, desiredAng
 end
 
@@ -318,7 +340,11 @@ local function DrawWorldModel(self, force)
 	//self.worldModel:SetPos(self:GetPos())
 	
 	if not localdraw then
-		if IsValid(owner) and (owner.GetActiveWeapon and (owner:GetActiveWeapon() ~= self) or owner:IsRagdoll()) then
+		local inleft = hg.Dual and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self
+		if inleft then
+			self:WorldModel_Transform()
+			willdraw = true
+		elseif IsValid(owner) and (owner.GetActiveWeapon and (owner:GetActiveWeapon() ~= self) or owner:IsRagdoll()) then
 			if not self.shouldntDrawHolstered then
 				self:WorldModel_Transform_Holstered()
 				willdraw = true
@@ -333,10 +359,17 @@ local function DrawWorldModel(self, force)
 		elseif owner:IsNPC() or (owner.GetActiveWeapon and owner:GetActiveWeapon() == self) then
 			self:WorldModel_Transform()
 			
-			if self.deploy then
-				self:WorldModel_Transform_Holstered()
+			local hidden
+			if (self.deploy or hg.GunDraw and owner:IsPlayer() and hg.GunDraw.Waits(self, owner) and hg.GunDraw.State(self, owner)) and not self:FromHands() then
+				-- a handgun out of the clothes (homigrad/cl_gun_draw.lua), a long one off the back
+				if hg.GunDraw and owner:IsPlayer() and hg.GunDraw.State(self, owner) then
+					hidden = IsValid(self.worldModel) and hg.GunDraw.Place(self, owner, self.worldModel)
+				else
+					self:WorldModel_Transform_Holstered()
+				end
 			end
-			willdraw = true
+			willdraw = not hidden
+			if hidden then self.worldModel:SetupBones() end
 		elseif not IsValid(owner) then
 			self:WorldModel_Transform()
 			willdraw = true
@@ -454,30 +487,12 @@ local function DrawWorldModel(self, force)
 		--hg.StartCaptureRender()
 		self.worldModel:SetupBones()
 		self.worldModel:DrawModel()
+		if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, self.worldModel) end
 
-		-- Three quick white flashes at the start of the inspect animation.
-		local flashStart = self.hgInspectFlashStart
-		local hasInspectAnim = (#(self.InspectAnimWepAng or {}) > 1)
-			or (#(self.InspectAnimLH or {}) > 1) or (#(self.InspectAnimRH or {}) > 1)
-			or (#(self.InspectAnimLHAng or {}) > 1) or (#(self.InspectAnimRHAng or {}) > 1)
-		if flashStart and hasInspectAnim then
-			local FLASH_TIME = 0.6
-			local t = CurTime() - flashStart
-			if t >= 0 and t < FLASH_TIME then
-				local pulse = math.abs(math.sin(t / FLASH_TIME * math.pi * 3))
-				if pulse > 0.02 then
-					local oldMat = self.worldModel:GetMaterial()
-					self.worldModel:SetMaterial("models/debug/debugwhite")
-					render.SuppressEngineLighting(true)
-					render.SetBlend(math.Clamp(pulse, 0, 1) * 0.9)
-					render.OverrideDepthEnable(true, false)
-					self.worldModel:DrawModel()
-					render.OverrideDepthEnable(false)
-					render.SetBlend(1)
-					render.SuppressEngineLighting(false)
-					self.worldModel:SetMaterial(oldMat or "")
-				end
-			end
+		-- white / black flash when an inspect starts (local only; set by
+		-- hg_weapon_inspect_hud.lua)
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then
+			hg.InspectFlashOverlay(self, self.worldModel)
 		end
 		
 		if self.GetDebug and LocalPlayer():IsSuperAdmin() and self:ShouldUseFakeModel() and IsValid(self:GetWM()) then
@@ -694,7 +709,8 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		model:SetRenderAngles(newAng)
 		model:SetPos(newPos)
 		model:SetAngles(newAng)
-		self:DrawShadow(true)
+		local holder = self:GetOwner()
+		self:DrawShadow(not (IsValid(holder) and holder:IsPlayer())) -- a player's is part of their body (homigrad/cl_shadows.lua)
 	else
 		local pos, ang = self:GetPos(), self:GetAngles()
 
@@ -706,7 +722,7 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		model:SetRenderAngles(ang)
 		model:SetPos(pos)
 		model:SetAngles(ang)
-		self:DrawShadow(false)
+		self:DrawShadow(not IsValid(self:GetOwner())) -- lying on the ground it has one
 	end
 end
 
@@ -721,6 +737,40 @@ SWEP.holsteredAng = Angle(210, 0, 180)
 SWEP.addAngle = Angle(0, 0, 0)
 local addAngle = Angle(0, 0, 0)
 local addHolsterPos = Vector(0, 1, 0)
+
+-- Long guns hang on the back. Most of them were written down for the chest
+-- (holsteredPos.y > 0 is in front of the spine): those are carried round the body,
+-- the stock ending up behind the right shoulder, where the hand can get at it.
+local SPINE = "ValveBiped.Bip01_Spine2"
+function SWEP:HolsterSpot()
+	local pos, ang = self.holsteredPos, self.holsteredAng
+	if self.holsteredBone ~= SPINE or pos.y <= 2 or self.shouldntDrawHolstered then return pos, ang end
+	if self.hgBackOf ~= pos then
+		self.hgBackOf = pos
+		local a, p = Angle(ang), Vector(pos.x, -math.max(pos.y - 3.6, 3.2), -pos.z)
+		a:RotateAroundAxis(Vector(1, 0, 0), 180)
+		-- it crosses the back the other way round then: turn it over its middle
+		local dir = a:Forward()
+		local turn = math.NormalizeAngle(2 * math.deg(math.atan2(dir.z, dir.x)))
+		a:RotateAroundAxis(Vector(0, 1, 0), turn)
+		local off = p - Vector(3, p.y, 0)
+		off:Rotate(Angle(turn, 0, 0))
+		self.hgBackPos, self.hgBackAng = Vector(3 + off.x, p.y, off.z), a
+	end
+	return self.hgBackPos, self.hgBackAng
+end
+
+-- picked up just now (homigrad/cl_item_hands.lua): it is in front of the chest already
+function SWEP:FromHands()
+	local owner = self:GetOwner()
+	return IsValid(owner) and owner.fracGrabHide == self:EntIndex() and CurTime() - (owner.fracGrabHideAt or 0) < 1.5
+end
+
+-- is it drawn from the back? Not when it was picked up off the floor just now
+function SWEP:FromBack()
+	if self.shouldntDrawHolstered or self.holsteredBone ~= SPINE then return false end
+	return not self:FromHands()
+end
 
 function SWEP:WorldModel_Transform_Holstered()
 	local model, owner = self.worldModel, self:GetOwner()
@@ -743,8 +793,7 @@ function SWEP:WorldModel_Transform_Holstered()
 		--local pos = noSling and noSlingPos or self.holsteredPos
 		--local ang = noSling and noSlingAng or self.holsteredAng
 		local bone = self.holsteredBone
-		local pos = self.holsteredPos
-		local ang = self.holsteredAng
+		local pos, ang = self:HolsterSpot()
 
 		local matrix = ent:GetBoneMatrix(ent:LookupBone(bone))
 		if not matrix then return end
@@ -777,13 +826,19 @@ function SWEP:WorldModel_Transform_Holstered()
 			newPos, newAng = LocalToWorld(self.FakePos, self.FakeAng, newPos, newAng)
 		end
 		local booba = self.deploy
-		local booba2 = self.deploy and (self.CooldownDeploy / self.Ergonomics)
+		local booba2 = self.deploy and self:DeployLen()
 		
 		local lerp = (not booba) and 0 or math.Clamp(1 - ((booba - CurTime()) / booba2) * 1.2, 0, 1)
 		lerp = math.ease.InOutExpo(lerp)
 		
 		local newPos = LerpVector(lerp, newPos, model:GetPos())
 		local newAng = LerpAngle(lerp, newAng, model:GetAngles())
+		if booba and self:FromBack() then
+			-- over the shoulder, not through the chest
+			local yaw = Angle(0, owner:EyeAngles().y, 0)
+			local arc = math.sin(lerp * math.pi)
+			newPos = newPos + yaw:Up() * (13 * arc) + yaw:Right() * (7 * arc)
+		end
 		
 		local matrix = Matrix()
 		matrix:SetTranslation(self.WorldPos)
@@ -889,11 +944,16 @@ function hg.RenderWeapons(ent, owner)
 		DrawWorldModel(wep)
     end
 
+	-- only what is in the hands is wanted in the shadow
+	if hg.ShadowTwin and hg.ShadowTwin.Held() == 1 then hg.ShadowTwin.Rest() end
+
 	if owner.GetWeapons then
 		local weps = owner:GetWeapons()
+		-- still being picked up: it is in the hand (cl_item_hands.lua)
+		local hide = (owner.fracGrabHideAt or 0) > CurTime() and owner.fracGrabHide or -1
 		for i = 1, #weps do
 			local wep2 = weps[i]
-			if wep2.ishgweapon and wep2 ~= wep then
+			if wep2.ishgweapon and wep2 ~= wep and wep2:EntIndex() ~= hide then
 				DrawWorldModel(wep2)
 			end
 		end

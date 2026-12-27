@@ -1,0 +1,4 @@
+-- Empty on purpose. The workshop addon "Artery Overhaul" has a file at this path
+-- that moves the bodies of people who lost a limb or their head. Fractured has
+-- its own (homigrad/gib, homigrad/fake/sv_head_amp_reaction.lua) and the two
+-- fought over the ragdoll. A folder addon's file wins over a workshop one.

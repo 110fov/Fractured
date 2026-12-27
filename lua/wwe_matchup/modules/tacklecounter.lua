@@ -39,7 +39,7 @@ WWE.RegisterMove("tacklecounter", {
 
 		timer.Simple(math.max(dur - 3, 0.1), function()
 			if IsValid(ply) then WWE.StandUp(ply) end
-			if IsValid(ragT) then ragT.WWE_FakeVel = Vector(0, 0, 0) end
+			if IsValid(ragT) then ragT.WWE_FakeVel = nil end
 		end)
 	end,
 })

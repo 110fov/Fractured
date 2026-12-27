@@ -676,16 +676,16 @@ MODE.LootTable = {
 		{8,"weapon_bandage_sh"},
 		{7,"weapon_ducttape"},
 		{6,"weapon_painkillers"},
+		{2,"weapon_tzp"},
 		{5,"weapon_bloodbag"},
 		{5,"weapon_hammer"},
 		{4,"weapon_walkie_talkie"},
 		{3,"hg_flashlight"},
-		{2,"weapon_pocketknife"},
+		{2,"weapon_pocketknife"}, {4,"weapon_hg_scissors"},
 		{2,"weapon_medkit_sh"},
 		{1,"weapon_bat"},
 		{1,"weapon_leadpipe"},
 		{0.65,"weapon_hg_extinguisher"},
-		{0.65,"ent_armor_mask2"},
 
 		{1,"weapon_matches"},--for dumbasses
 
@@ -695,6 +695,7 @@ MODE.LootTable = {
 		{0.4,"weapon_hg_spear"},
 		{0.25,"weapon_hg_axe"},
 		{0.25,"weapon_hg_sledgehammer"},
+		{0.12,"weapon_hg_mace"},
 		{0.27, "ent_armor_helmet2"},
 	}},
 	{16, {
@@ -740,6 +741,7 @@ MODE.LootTable = {
 		{0.15,"weapon_hatchet"},
 		{0.1,"weapon_hg_axe"},
 		{0.1,"weapon_hg_sledgehammer"},
+		{0.05,"weapon_hg_mace"},
 	}},
 	{8, {
 		{5,"weapon_doublebarrel"},
@@ -764,7 +766,6 @@ MODE.LootTable = {
 		{3,"ent_armor_helmet1"},
 
 		{2,"weapon_mp7"},
-		{2,"weapon_sks"},
 		{2,"weapon_ar15"},
 
 		{2,"ent_armor_vest4"},

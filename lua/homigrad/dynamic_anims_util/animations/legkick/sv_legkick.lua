@@ -1,7 +1,47 @@
 --
 local PLAYER = FindMetaTable("Player")
 
-local vpang = Angle(2, -1, 1)
+-- Which way the kick looks, never how hard it is (drawn by homigrad/cl_kick_pose.lua):
+-- 1 the recorded animation (crouched), 2 the push kick, leaning well back
+-- with the hands up, 3 the big straight one, standing tall, 8 the side kick. They take turns.
+-- Stomps: 4 the heel driven straight down, 5 the leg swung up and dropped, 6 a jump
+-- onto it with all your weight, 7 two quick stamps with the second one landing.
+function hg.PickKickStyle(ply, anim)
+    local style = 1
+    if anim ~= "curbstomp_base" and anim ~= "kick_pistol_base_crouch" then
+        style = ply.hgLastKickStyle == 2 and 3 or ply.hgLastKickStyle == 3 and 8 or 2
+        ply.hgLastKickStyle = style
+    elseif anim == "curbstomp_base" then
+        style = math.random(4, 7)
+        if style == ply.hgLastStomp then style = style == 7 and 4 or style + 1 end
+        ply.hgLastStomp = style
+
+        -- the spot the foot comes down on
+        local rag = hg.StompTarget and hg.StompTarget(ply)
+        local head = IsValid(rag) and rag:LookupBone("ValveBiped.Bip01_Head1")
+        local spot = head and rag:GetBonePosition(head)
+        if not spot then
+            local eye, look = ply:EyePos(), ply:EyeAngles()
+            look.p = math.max(look.p, 10)
+            spot = util.TraceHull({ start = eye, endpos = eye + look:Forward() * 90, mins = Vector(-4, -4, -4), maxs = Vector(4, 4, 4),
+                filter = { ply, hg.GetCurrentCharacter(ply) }, mask = MASK_SHOT }).HitPos
+        end
+        local feet = ply:GetPos()
+        local off = spot - feet
+        off.z = 0
+        if off:Length() > 30 then off = off:GetNormalized() * 30 end
+        ply:SetNWVector("hg_StompAt", Vector(feet.x + off.x, feet.y + off.y, math.Clamp(spot.z, feet.z - 10, feet.z + 24)))
+    end
+    ply:SetNWInt("hg_KickStyle", style)
+end
+
+-- the foot landed on a body: a moment where everything stands still
+function hg.StompStop(ply, ent, pos, long)
+    if not IsValid(ent) or not (ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC()) then return end
+    hg.Hitstop(ply, ent, long or 0.13, pos)
+    util.ScreenShake(pos, 3, 25, 0.25, 90)
+    ply:ViewPunch(Angle(3.5, math.Rand(-1, 1), math.Rand(-1.5, 1.5)))
+end
 function PLAYER:LegAttack()
     if not self:Alive() or hg.GetCurrentCharacter(self):IsRagdoll() or self:GetNWFloat("InLegKick",0) > CurTime() or not self:IsOnGround() or self:IsSprinting() then return end
     if self.InLegKick and self.InLegKick > CurTime() then return end
@@ -20,12 +60,18 @@ function PLAYER:LegAttack()
         self:Notify("Where is your hands swep???", 1, "WHERE YOUR HANDS AT??", 0)
     return end
 
+    -- the head of someone on the ground, under the crosshair (homigrad/sv_curbstomp.lua)
+    local stompRag = hg.StompTarget and hg.StompTarget(self) or nil
     local anim = "kick_pistol_base"
-    anim = (self:KeyDown(IN_DUCK) or self:Crouching()) and "kick_pistol_base_crouch" or self:EyeAngles()[1] > 60 and "curbstomp_base" or self:EyeAngles()[1] > 35 and "kick_pistol_25_base" or self:EyeAngles()[1] > 20 and "kick_pistol_45_base" or anim
+    anim = (self:KeyDown(IN_DUCK) or self:Crouching()) and "kick_pistol_base_crouch" or (self:EyeAngles()[1] > 60 or stompRag) and "curbstomp_base" or self:EyeAngles()[1] > 35 and "kick_pistol_25_base" or self:EyeAngles()[1] > 20 and "kick_pistol_45_base" or anim
+
+    -- crouched: the leg sweep (homigrad/sh_kick_charge.lua)
+    if anim == "kick_pistol_base_crouch" and not stompRag and self.LegSweep then return self:LegSweep() end
 
     self:EmitSound("player/clothes_generic_foley_0" .. math.random(1,5) .. ".wav",65)
 
     local org = self.organism
+    if not org or not org.stamina then return end
     org.stamina.subadd = org.stamina.subadd + (anim == "curbstomp_base" and 12 or 20) / (org.superfighter and 2 or 1)
     local speedmul = (2 - (org.stamina[1] / org.stamina.max))
     local speed = 1.5 * speedmul
@@ -35,6 +81,7 @@ function PLAYER:LegAttack()
     dmg = dmg * (org.legstrength or 1)
     --print(dmg)
     --print(speedmul)
+    hg.PickKickStyle(self, anim)
     self:PlayCustomAnims(anim, true, speed, true, animstopAdjust, {
         [0.12] = function(self)
             if hg.GetCurrentCharacter(self):IsRagdoll() then return end
@@ -57,12 +104,8 @@ function PLAYER:LegAttack()
             if hg.GetCurrentCharacter(self):IsRagdoll() then return end
             if !self:IsOnGround() then self:PlayCustomAnims("") return end
             local ang = self:EyeAngles()
-            if ang[1] > 55 and not (self:KeyDown(IN_DUCK) or self:Crouching()) then
-				self:ViewPunch(vpang)
-				return
-			else
-				self:ViewPunch(-vpang)
-			end
+            -- (the view: hg.KickView in homigrad/cl_kick_pose.lua)
+            if (ang[1] > 55 or stompRag) and not (self:KeyDown(IN_DUCK) or self:Crouching()) then return end
             ang[1] = 0
             local reportPos = self:GetPos() + self:OBBCenter()
             local tr = util.TraceLine({
@@ -84,6 +127,8 @@ function PLAYER:LegAttack()
             self:EmitSound("player/shove_0" .. math.random(1,5) .. ".wav",65)
 
             local inDuck = (self:KeyDown(IN_DUCK) or self:Crouching())
+            if not inDuck and hg.TryStompHead and hg.TryStompHead(self, stompRag) then return end
+
             ang = self:EyeAngles()
             ang[1] = inDuck and 0 or math.max(ang[1],10)
 
@@ -114,6 +159,9 @@ function PLAYER:LegAttack()
                     org.painadd = org.painadd + 20
                 end
                 self:EmitSound("weapons/melee/blunt_light" .. math.random(1,8) .. ".wav")
+                -- walls, doors and props knock back too (people: PostEntityTakeDamage in sh_hitstop.lua)
+                local e = tr.Entity
+                if not (IsValid(e) and (e:IsPlayer() or e:IsNPC() or e:IsRagdoll())) then hg.Hitstop(self, game.GetWorld(), 0.06, tr.HitPos) end
             end
 
             if tr.Entity.fires then
@@ -131,7 +179,8 @@ function PLAYER:LegAttack()
             for k,ent in ipairs(entss) do
                 if IsValid(ent) and not blacklist[ent] then
                     local normal = ang:Forward()
-                    local phys = ent:GetPhysicsObjectNum(tr.PhysicsBone or 0)
+                    local hitBone = hg.HitPhysBone(ent, tr.HitPos, tr.HitGroup) or tr.PhysicsBone or 0
+                    local phys = ent:GetPhysicsObjectNum(hitBone)
                     if !ent:IsPlayer() and not IsValid(phys) then continue end
                     if not soundplayed then
                         soundplayed = true
@@ -153,9 +202,12 @@ function PLAYER:LegAttack()
                     dmginfo:SetDamageType((ent:GetClass() == "func_breakable_surf") and DMG_SLASH or DMG_CLUB)
                     dmginfo:SetDamagePosition(tr.HitPos)
 
+                    if anim == "curbstomp_base" then hg.StompStop(self, ent, tr.HitPos) end
                     PenetrationGlobal = 1
 					MaxPenLenGlobal = 1
-                    hg.AddForceRag(ent, tr.PhysicsBone or 0, normal * dmg * 1000, 0.25)
+                    hg.AddForceRag(ent, hitBone, normal * dmg * 1000, 0.25)
+                    -- three kicks out of four end on the floor (autorun/server/hg_stumble.lua)
+                    if hg.NoteHitKind then hg.NoteHitKind(ent:IsPlayer() and ent or hg.RagdollOwner(ent), "kick", 0.75) end
                     ent:TakeDamageInfo(dmginfo)
                     
                     if IsValid(phys) then
@@ -163,15 +215,15 @@ function PLAYER:LegAttack()
                     end
 
 					if ent:IsPlayer() or ent:GetClass() == "prop_ragdoll" then
-						ent:EmitSound("physics/body/body_medium_impact_hard"..math.random(6)..".wav", 60, math.random(85, 105), 0.6)
+						hg.HitSound("physics/body/body_medium_impact_hard" .. math.random(6) .. ".wav", tr.HitPos, 68, math.random(85, 105), 0.8)
 					end
 
                     if ent:IsPlayer() then
-                        if math.random(1,5) > 1 then
-                            timer.Simple(0,function()
-                                hg.Fake(ent)
-                            end)
-                        end
+                        -- crouched there is nothing to brace with: down, even right after getting up
+                        local low = ent:Crouching() and not ent:InVehicle()
+                        timer.Simple(0,function()
+                            if IsValid(ent) and ent:Alive() and not IsValid(ent.FakeRagdoll) then hg.Fake(ent, nil, nil, low) end
+                        end)
 
                         ent:SetVelocity(normal * 150)
                     end
@@ -181,10 +233,10 @@ function PLAYER:LegAttack()
                         ent:EmitSound( "physics/wood/wood_crate_impact_hard" .. math.random(1,4) .. ".wav" )
                         
                         if DoorIsOpen(ent) then
+                            local oldname = self:GetName()
                             if !DoorIsOpen2(ent) then
                                 ent:FastOpenDoor(self, 5, true)
                                 --ent:Use(self)
-                                local oldname = self:GetName()
                                 self:SetName(oldname..self:EntIndex())
                                 if ent:GetClass() == "func_door_rotating" then
                                     ent:Fire("open", self:GetName(), 0, self, self)
@@ -234,6 +286,10 @@ hook.Add("HG_MovementCalc_2","HG-LegKickAnim",function(mul, ply, cmd, mv)
     end
 end)
 
-concommand.Add("hg_kick_legacy",function(ply)
+concommand.Add("hg_kick",function(ply)
+    if not IsValid(ply) then return end
+    -- ragdolled there is only the charged kick, CTRL + LMB / RMB (homigrad/fake/sv_ragdoll_kicks.lua)
+    if IsValid(ply.FakeRagdoll) then return end
+    if hg.KickCharge and hg.KickCharge.Stop then hg.KickCharge.Stop(ply) end
     ply:LegAttack()
 end)

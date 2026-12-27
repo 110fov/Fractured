@@ -2,18 +2,44 @@ local player_GetAll = player.GetAll
 zb.modes = zb.modes or {}
 
 -- Modes that must never enter the random/queued rotation. `pathowogen` is the
--- infection/zombie mode; `strange` was also requested removed. Keep the mode
--- files intact so an admin can still force them manually, but the queue skips
--- them completely.
-zb.BlockedModes = zb.BlockedModes or {
-	pathowogen = true,
-	strange = true,
-	zombie = true,
-}
-if SERVER then print("[zcity] queue filters: pathowogen/strange blocked, indian_war rare") end
+-- infection/zombie mode; `tension` was
+-- requested removed from the queue. Keep the mode files intact so an admin can
+-- still force them manually, but the queue skips them completely.
+zb.BlockedModes = zb.BlockedModes or {}
+zb.BlockedModes.pathowogen = true
+zb.BlockedModes.strange = nil -- back in (2026-12-26)
+zb.BlockedModes.zombie = true
+zb.BlockedModes.tension = true
+-- Fear: taken out of the queue for now (still forceable by an admin).
+zb.BlockedModes.fear = true
+zb.BlockedModes.standard2 = true -- fear's own round key (sv_fear.lua)
+-- Active Shooter: was picked by the random rotation and soft-locked the game
+-- (everyone stuck in spectator, the round could not be force-ended).
+zb.BlockedModes.shooter = true
+-- Crisis Response: soft-locked a round (2026-12-19 report). Out of the queue.
+zb.BlockedModes.criresp = true
+-- Neighborhood War: not used right now.
+zb.BlockedModes.nwar = true
+-- NPC Defense: taken out on request (2026-12-23). An admin can still force it.
+zb.BlockedModes.defense = true
+if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense blocked, indian_war rare") end
+
+function zb.CanQueueMode(key)
+	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])
+end
+
+function zb.FilterQueuedModes(list)
+	local out = {}
+	for _, key in ipairs(list or {}) do
+		if zb.CanQueueMode(key) then
+			out[#out + 1] = key
+		end
+	end
+	return out
+end
 
 -- Mode variants are reachable through several paths: the base homicide's
--- Types table (standard, soe, disguised, ...), the separate variant mode
+-- Types table (standard, fragile, disguised, ...), the separate variant mode
 -- registrations, and SubModes. Deduplicate by the stable round key so the F6
 -- menu, random pool, and round queue never contain the same mode twice.
 local function DedupeModeKeys(list)
@@ -44,6 +70,30 @@ local function GetRoundSafe()
 
 	return mode
 end
+
+-- Runs one step of the round cycle protected. A rare error in any single step
+-- (XP, achievements, team balance, a mode's own EndRound/ShouldRoundEnd/CanLaunch,
+-- equipment...) used to abort the rest of that step: players were left dead
+-- between rounds, the round never started, or the next mode was never picked.
+-- Failures are printed once and written to garrysmod/data/zc_round_errors.txt.
+local roundErrSeen = {}
+function zb.SafeCall(label, fn, ...)
+	if not isfunction(fn) then return false end
+	local res = { xpcall(fn, debug.traceback, ...) }
+	if not res[1] then
+		local err = tostring(res[2])
+		local key = label .. "|" .. err
+		if not roundErrSeen[key] then
+			roundErrSeen[key] = true
+			local msg = "[zcity round] " .. label .. " failed (" .. tostring(zb.CROUND) .. "): " .. err .. "\n"
+			ErrorNoHalt(msg)
+			file.Append("zc_round_errors.txt", os.date("%Y-%m-%d %H:%M:%S ") .. msg .. "\n")
+		end
+		return false
+	end
+	return true, unpack(res, 2, table.maxn(res))
+end
+local SafeCall = zb.SafeCall
 
 util.AddNetworkString("FadeScreen")
 
@@ -117,7 +167,7 @@ end
 function zb:RoundThink()
 	if zb.ROUND_STATE == 1 then
 		local mode = CurrentRound()
-		if mode and mode.RoundThink then mode:RoundThink(mode) end
+		if mode and mode.RoundThink then SafeCall("RoundThink", mode.RoundThink, mode, mode) end
 	end
 end
 
@@ -138,11 +188,13 @@ function zb:EndRound()
 	net.Broadcast()
 
 	--PrintMessage(HUD_PRINTTALK, "Раунд закончен.")
-	mode:EndRound()
-	hook.Run("ZB_EndRound")
+	if mode.EndRound then SafeCall("mode EndRound", mode.EndRound, mode) end
+	SafeCall("ZB_EndRound hooks", hook.Run, "ZB_EndRound")
 	zb.AddFade()
 
-	hg.achievements.SavePlayerAchievements()
+	if hg.achievements and hg.achievements.SavePlayerAchievements then
+		SafeCall("save achievements", hg.achievements.SavePlayerAchievements)
+	end
 end
 
 function zb:CheckWinner(tbl)
@@ -168,14 +220,15 @@ function zb:ShouldRoundEnd()
 	local mode = GetRoundSafe()
 	if not mode then return true end
 
-	local shouldroundend = mode:ShouldRoundEnd()
+	local srOk, shouldroundend = SafeCall("mode ShouldRoundEnd", mode.ShouldRoundEnd, mode)
+	if not srOk then shouldroundend = nil end -- broken check: fall back to the round timer
 	if shouldroundend ~= false then
-		local boringround = (zb.ROUND_START + time) < CurTime()
+		local boringround = ((zb.ROUND_START or CurTime()) + time) < CurTime()
 
 		if boringround and mode.BoringRoundFunction then
 			PrintMessage(HUD_PRINTTALK, "Stopping round because it was TOO boring.")
 
-			mode:BoringRoundFunction()
+			SafeCall("BoringRoundFunction", mode.BoringRoundFunction, mode)
 		end
 
 		return (shouldroundend and true) or (boringround)
@@ -190,7 +243,9 @@ function zb:EndRoundThink()
 		local mode = GetRoundSafe()
 
 		if not zb.END_TIME then
-			zb.END_TIME = (CurTime() + ((mode and mode.end_time) or 5))
+			-- every mode ends on the round-end card screen (lua/homigrad/roundend), which
+			-- needs ~20s on screen; modes asking for less used to cut it off
+			zb.END_TIME = (CurTime() + math.max((mode and mode.end_time) or 5, zb.MIN_END_TIME or 23.5))
 			if zb.nextround == "coop" and GetGlobalVar("coop_first_round_timer", 0) == 0 then
 
 				zb.END_TIME = (CurTime() + (GetConVar("zb_dev"):GetBool() and 5 or 60))
@@ -213,8 +268,8 @@ function zb:EndRoundThink()
 
 			zb.SHOULD_FADE = true
 
-			hook.Run("ZB_PreRoundStart")
-			hook.Run("TTTPrepareRound") -- stormfox2 random_round_weather
+			SafeCall("ZB_PreRoundStart hooks", hook.Run, "ZB_PreRoundStart")
+			SafeCall("TTTPrepareRound hooks", hook.Run, "TTTPrepareRound") -- stormfox2 random_round_weather
 
 			local nextModeKey = zb.nextround or "hmcd"
 			if not zb:GetMode(nextModeKey) then nextModeKey = "hmcd" end
@@ -223,7 +278,7 @@ function zb:EndRoundThink()
 			mode = GetRoundSafe()
 			if not mode then return end
 
-			if mode.shouldfreeze then zb:Freeze() end
+			if mode.shouldfreeze then SafeCall("Freeze", zb.Freeze, zb) end
 
 			--PrintMessage(HUD_PRINTTALK, "Gamemode: " .. mode.PrintName or "None")
 
@@ -232,12 +287,12 @@ function zb:EndRoundThink()
 				net.WriteInt(zb.ROUND_STATE, 4)
 			net.Broadcast()
 
-			hg.UpdateRoundTime(mode.ROUND_TIME, CurTime(), CurTime() + (mode.start_time or 5))
+			SafeCall("UpdateRoundTime", hg.UpdateRoundTime, mode.ROUND_TIME, CurTime(), CurTime() + (mode.start_time or 5))
 
-			self:KillPlayers()
-			self:AutoBalance()
+			SafeCall("KillPlayers", self.KillPlayers, self)
+			SafeCall("AutoBalance", self.AutoBalance, self)
 
-			if hg.PluvTown.Active then
+			if hg.PluvTown and hg.PluvTown.Active then
 				for _, ply in player.Iterator() do
 					ply:SetNetVar("CurPluv", "pluv")
 				end
@@ -249,7 +304,7 @@ function zb:EndRoundThink()
 			if not interOk then
 				ErrorNoHalt("[zcity] Intermission failed for " .. tostring(zb.CROUND) .. ": " .. tostring(interErr) .. "\n")
 			end
-			if mode.GiveEquipment then mode:GiveEquipment() end
+			if mode.GiveEquipment then SafeCall("GiveEquipment", mode.GiveEquipment, mode) end
 		end
 	end
 end
@@ -277,9 +332,24 @@ util.AddNetworkString("RoundInfo")
 function zb:Think(time)
 	if (zb.thinkTime or CurTime()) > time then return end
 	zb.thinkTime = time + 1
-	zb:PreRound()
-	zb:RoundThink()
-	zb:EndRoundThink()
+	SafeCall("PreRound", zb.PreRound, zb)
+	SafeCall("RoundThink", zb.RoundThink, zb)
+	SafeCall("EndRoundThink", zb.EndRoundThink, zb)
+	zb.RoundWatchdog(time)
+end
+
+-- Last line of defence against a stuck cycle.
+function zb.RoundWatchdog(time)
+	-- sitting on the end screen far longer than it lasts: push the next round on
+	if zb.ROUND_STATE == 3 and zb.END_TIME and time > zb.END_TIME + 30 then
+		ErrorNoHalt("[zcity round] watchdog: stuck after round end, forcing the next round\n")
+		zb.END_TIME = time - 1
+	end
+	-- a live round running way past its time limit: end it
+	if zb.ROUND_STATE == 1 and zb.ROUND_START and time > zb.ROUND_START + (zb.ROUND_TIME or 300) + 180 then
+		ErrorNoHalt("[zcity round] watchdog: round ran far past its time limit, ending it\n")
+		SafeCall("watchdog EndRound", zb.EndRound, zb)
+	end
 end
 
 hook.Add("Think", "zb-think", function() zb:Think(CurTime()) end)
@@ -295,11 +365,15 @@ function zb:KillPlayers()
 	for i, ply in player.Iterator() do
 		if ply:Team() == TEAM_SPECTATOR then continue end
 
-		ply:GiveExp(math.random(4,15))
+		if ply.GiveExp then SafeCall("GiveExp", ply.GiveExp, ply, math.random(4,15)) end
 
-		if ply:Alive() and mode.DontKillPlayer and mode:DontKillPlayer(ply) then
-			hg.organism.Clear(ply.organism)
-			hg.FakeUp(ply,true,true)
+		local okKeep, keep = true, false
+		if ply:Alive() and mode.DontKillPlayer then okKeep, keep = SafeCall("DontKillPlayer", mode.DontKillPlayer, mode, ply) end
+		if okKeep and keep then
+			SafeCall("keep player alive", function()
+				hg.organism.Clear(ply.organism)
+				hg.FakeUp(ply,true,true)
+			end)
 
 			continue
 		end
@@ -307,8 +381,8 @@ function zb:KillPlayers()
 		if ply:FlashlightIsOn() then ply:Flashlight(false) end
 
 		ply:KillSilent()
-		ply:Spawn()
-		ply:SetPlayerClass()
+		SafeCall("Spawn", ply.Spawn, ply)
+		SafeCall("SetPlayerClass", ply.SetPlayerClass, ply)
 	end
 end
 
@@ -366,7 +440,7 @@ zb.BigMaps = {
 }
 
 function zb.GetAvailableModes()
-	zb.tdm_checkpoints()
+	if zb.tdm_checkpoints then SafeCall("tdm_checkpoints", zb.tdm_checkpoints) end
 
 	local newtbl = {}
 
@@ -374,13 +448,17 @@ function zb.GetAvailableModes()
 		if zb.BlockedModes and zb.BlockedModes[name] then continue end
 
 		local tbl = zb.modes[name]
-		if (tbl.CanLaunch and tbl:CanLaunch()) and
+		if not tbl or tbl.AdminOnly then continue end
+		local canOk, canLaunch = false, false
+		if tbl.CanLaunch then canOk, canLaunch = SafeCall("CanLaunch " .. tostring(name), tbl.CanLaunch, tbl) end
+		if (canOk and canLaunch) and
 		(
 			( not tbl.ForBigMaps ) or
 			( zb.GetWorldSize() > ZBATTLE_BIGMAP )
 		) then
 			if tbl.SubModes then
-				for i, name2 in pairs(tbl:SubModes()) do
+				local subOk, subModes = SafeCall("SubModes " .. tostring(name), tbl.SubModes, tbl)
+				for i, name2 in pairs((subOk and istable(subModes)) and subModes or {}) do
 					if not (zb.BlockedModes and zb.BlockedModes[name2]) then
 						table.insert(newtbl, name2)
 					end
@@ -440,11 +518,33 @@ function zb.GetChance(name, addtbl)
 	if name == "indian_war" then return 0.01 end
 
 	local mode = zb:GetMode(name)
-	local tbl = zb.modes[mode]
+	local tbl = mode and zb.modes[mode]
+	if tbl and tbl.AdminOnly then return 0 end
+	if not tbl then return 0 end -- unknown key (e.g. a removed mode): never pick it
 
 	local newtbl = tbl.Types and tbl.Types[name] or tbl
 
-	return newtbl.ChanceFunction and newtbl:ChanceFunction(addtbl or {}) or zb.ModesChances[name] or newtbl.Chance or 0.1
+	local chance
+	if newtbl.ChanceFunction then
+		local ok, c = SafeCall("ChanceFunction " .. tostring(name), newtbl.ChanceFunction, newtbl, addtbl or {})
+		if ok and isnumber(c) then chance = c end
+	end
+	chance = chance or (zb.ModesChances and zb.ModesChances[name]) or newtbl.Chance or 0.1
+
+	-- Homicide and its submodes come up far more often than everything else.
+	if zb.IsHomicideFamily(name, mode, tbl) then chance = chance * zb.HomicideWeight end
+	return chance
+end
+
+-- how much more likely a Homicide-family mode is than its own chance says
+zb.HomicideWeight = 5
+zb.HomicideSubmodes = {
+	confusion = true, disguised = true, framed = true, meleecity = true,
+	tension = true, fractured = true, fear = true,
+}
+function zb.IsHomicideFamily(name, mode, tbl)
+	if mode == "hmcd" or name == "hmcd" then return true end -- Homicide and all its types
+	return zb.HomicideSubmodes[name] or zb.HomicideSubmodes[mode] or false
 end
 
 function zb.GetModesChances()
@@ -468,7 +568,8 @@ function zb.WeightedChanceMode(modes_chances)
 		weight = weight + newchance * 100
 	end
 
-	local random = math.random(weight)
+	if weight <= 0 then return "hmcd" end
+	local random = math.random() * weight
 
 	local count = 0
 	for name, chance in RandomPairs(modes_chances) do
@@ -511,7 +612,7 @@ function zb.GetRoundName(name)
 end
 
 zb.RoundList = zb.RoundList or {}
-zb.QueuedModes = zb.QueuedModes or {}
+zb.QueuedModes = zb.FilterQueuedModes(zb.QueuedModes or {})
 
 function zb.CheckChances()
 	if #zb.RoundList == 0 then
@@ -751,11 +852,12 @@ function zb:RoundStart()
 
 	local nextMode
 
+	zb.RoundList = zb.RoundList or {}
 	if #zb.RoundList == 0 then
-		zb.RerollChances()
+		SafeCall("RerollChances", zb.RerollChances)
 	end
 
-	nextMode = table.remove(zb.RoundList, 1)
+	nextMode = table.remove(zb.RoundList or {}, 1)
 	if nextMode and not zb:GetMode(nextMode) then nextMode = "hmcd" end
 
 	local chosenMode = (forcemode ~= "random" and forcemode) or (nextMode or "hmcd")
@@ -766,10 +868,10 @@ function zb:RoundStart()
 	NextRound(chosenMode)
 
 	if mode.RoundStartPost then
-		mode:RoundStartPost()
+		SafeCall("RoundStartPost", mode.RoundStartPost, mode)
 	end
 
-	hook.Run("ZB_StartRound")
+	SafeCall("ZB_StartRound hooks", hook.Run, "ZB_StartRound")
 
 	//zb.GetAllPoints(true)
 
@@ -811,7 +913,7 @@ net.Receive("AdminSetGameMode", function(len, ply)
 		ply:ChatPrint("Game mode set to: " .. modeKey)
 
 		if addToQueue then
-			if not table.HasValue(zb.QueuedModes, modeKey) then
+			if zb.CanQueueMode(modeKey) and not table.HasValue(zb.QueuedModes, modeKey) then
 				table.insert(zb.QueuedModes, modeKey)
 				zb.NotifyQueueModified(ply, "added " .. modeKey .. " to")
 			end
@@ -835,7 +937,7 @@ net.Receive("AdminSetGameMode", function(len, ply)
 		zb.SyncForceModeToAdmins()
 
 		if addToQueue then
-			if not table.HasValue(zb.QueuedModes, modeKey) then
+			if zb.CanQueueMode(modeKey) and not table.HasValue(zb.QueuedModes, modeKey) then
 				table.insert(zb.QueuedModes, modeKey)
 				zb.NotifyQueueModified(ply, "added " .. modeKey .. " to")
 			end
@@ -863,7 +965,7 @@ end
 net.Receive("AdminSetGameQueue", function(len, ply)
 	if not ply:IsAdmin() then return end
 
-	local modeQueue = DedupeModeKeys(net.ReadTable())
+	local modeQueue = zb.FilterQueuedModes(DedupeModeKeys(net.ReadTable()))
 	zb.QueuedModes = modeQueue
 
 	if #modeQueue == 0 then
@@ -997,7 +1099,7 @@ if SERVER then
 			ply:ChatPrint("Game mode set to: " .. modeKey)
 
 			if addToQueue then
-				if not table.HasValue(zb.QueuedModes, modeKey) then
+				if zb.CanQueueMode(modeKey) and not table.HasValue(zb.QueuedModes, modeKey) then
 					table.insert(zb.QueuedModes, modeKey)
 					zb.NotifyQueueModified(ply, "added " .. modeKey .. " to")
 				end
@@ -1018,7 +1120,7 @@ if SERVER then
 			zb.SyncForceModeToAdmins()
 
 			if addToQueue then
-				if not table.HasValue(zb.QueuedModes, modeKey) then
+				if zb.CanQueueMode(modeKey) and not table.HasValue(zb.QueuedModes, modeKey) then
 					table.insert(zb.QueuedModes, modeKey)
 					zb.NotifyQueueModified(ply, "added " .. modeKey .. " to")
 				end
@@ -1039,7 +1141,7 @@ if SERVER then
 	net.Receive("AdminSetGameQueue", function(len, ply)
 		if not ply:IsAdmin() then return end
 
-		local modeQueue = DedupeModeKeys(net.ReadTable())
+		local modeQueue = zb.FilterQueuedModes(DedupeModeKeys(net.ReadTable()))
 		zb.QueuedModes = modeQueue
 
 		if #modeQueue == 0 then
@@ -1060,3 +1162,4 @@ if SERVER then
 	end)
 
 end
+

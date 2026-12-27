@@ -87,14 +87,17 @@ function SWEP:PrimaryAttackAdd(ent,trace)
 
     local phys = ent:GetPhysicsObjectNum(trace.PhysicsBone)
 
-	if phys and not ent:IsRagdoll() then
+	if IsValid(phys) and not ent:IsRagdoll() then
         local pushvec = trace.Normal * 1000
         local pushpos = trace.HitPos
         
         phys:ApplyForceOffset(pushvec, pushpos)
     end
 
-    if ent:IsConstrained() and math.random(5) > 3 then
+    -- barricades only: on a body this tore off the joint stiffener / grab
+    -- welds mid-fall (the "deflating balloon" launch), so never on people
+    if not ent:IsRagdoll() and not ent:IsPlayer() and not ent:IsNPC()
+        and ent:IsConstrained() and math.random(5) > 3 then
         constraint.RemoveAll( ent )
         ent:EmitSound("physics/wood/wood_furniture_break"..math.random(1,2)..".wav")
     end

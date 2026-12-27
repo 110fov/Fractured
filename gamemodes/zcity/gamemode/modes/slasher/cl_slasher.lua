@@ -12,9 +12,32 @@ local teams = {
     [2] = { name = "Killer", color1 = Color(228, 49, 49), color2 = Color(228, 49, 49) },
 }
 
+-- what this player is: 0 bystander, 1 has a gun, 2 traitor, 3 the slasher
+local mine = 0
+local INTRO_LEN = 7.9
+local KILLER_AT, DAWN_AT = 90, 340
+local inAt -- when he had killed the first of them: only then does anything give him away
+
+-- the tab screen and the rest say "Homicide Regular" while this is true
+function hg.SlasherSecret() return not inAt and mine ~= 3 end
+
+local function Homicide() return zb.modes and zb.modes["hmcd"] end
+
 net.Receive("slasher_start", function()
-    roundEnding = false
+    mine, KILLER_AT, DAWN_AT = net.ReadUInt(2), net.ReadUInt(10), net.ReadUInt(10)
+    roundEnding, inAt = false, nil
+    INTRO_LEN = mine == 3 and 10 or 7.9
+    for _, ply in player.Iterator() do ply.isTraitor, ply.isGunner = false, false end
+    LocalPlayer().isTraitor, LocalPlayer().isGunner, LocalPlayer().MainTraitor = mine == 2, mine == 1, mine == 2
     if IsValid(preSong) then preSong:Stop() preSong = nil end
+    if mine ~= 3 then
+        if mine == 2 then chat.AddText("You are alone on your mission.") end
+        local hmcd = Homicide()
+        local snd = hmcd and hmcd.TypeSounds and hmcd.TypeSounds["standard"]
+        if istable(snd) then snd = table.Random(snd) end
+        if snd then surface.PlaySound(snd) end
+        return
+    end
     sound.PlayFile("sound/conclusion.mp3", "mono noblock", function(station)
         if IsValid(station) then
             station:Play()
@@ -24,66 +47,113 @@ net.Receive("slasher_start", function()
     end)
 end)
 
-local posadd = 0
+net.Receive("slasher_in", function()
+    inAt = CurTime()
+end)
 function MODE:RenderScreenspaceEffects()
     zb.RemoveFade()
-    if zb.ROUND_START + 7.5 < CurTime() then return end
+    -- the intro (HUDPaint) brings its own black; spectators get a plain fade
+    if zb.ROUND_START + 7.5 < CurTime() or lply:Team() ~= TEAM_SPECTATOR then return end
     local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(), 0, 1)
     surface.SetDrawColor(0, 0, 0, 255 * fade)
     surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
 end
 
+local ROLES = {
+    [0] = { name = "SWAT", col = Color(70, 105, 190), obj = "Dawn is here. Find the survivors and put the killer down." },
+    [1] = { name = "Bystander", col = Color(225, 222, 214), obj = "Survive until dawn. Something is coming for you." },
+    [2] = { name = "The slasher", col = Color(190, 30, 26), obj = "Hunt them all down before the sun comes up." },
+}
+
+-- a clock in the bottom left: what it counts to, and the time
+local function Countdown(label, left, x, y, a, urgent)
+    local K = hg.Kit
+    local beat = urgent and left > 0 and (left % 1) ^ 3 or 0
+    local col = urgent and Color(225, 60 + 60 * (1 - beat), 54 + 60 * (1 - beat), a) or Color(232, 229, 221, a)
+    K.Text(label, "FracK_Text", x, y, Color(176, 172, 165, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+    K.Text(string.FormattedTime(math.max(left, 0), "%01i:%02i"), "FracK_Title", x, y - K.U(6), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+end
+
+local slide = 0
 function MODE:HUDPaint()
-    local arriveKiller = zb.ROUND_START + 60
-    local arriveSWAT = zb.ROUND_START + 300
+    local K = hg.Kit
+    local now = CurTime()
+    local t = now - zb.ROUND_START
+    local team_ = lply:Team()
+    local w, h = ScrW(), ScrH()
 
-    if zb.ROUND_START + 60 > CurTime() then
-        posadd = Lerp(FrameTime() * 5,posadd or 0, zb.ROUND_START + 7.3 < CurTime() and 0 or -sw * 0.4)
-        local blink = math.sin(CurTime()*3) >= 0 and Color(255,0,0) or Color(0,0,0)
-        draw.SimpleText( "Killer will arrive in: "..string.FormattedTime(arriveKiller - CurTime(), "%02i:%02i"), "ZB_HomicideMedium", sw * 0.02 + posadd, sh * 0.91, Color(0,0,0), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        draw.SimpleText( "Killer will arrive in: "..string.FormattedTime(arriveKiller - CurTime(), "%02i:%02i"), "ZB_HomicideMedium", (sw * 0.02) - 2 + posadd, (sh * 0.91) - 2, blink, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    -- countdowns; nobody is told about anything before he is in
+    if t < DAWN_AT and (inAt or team_ == 2) then
+        slide = K.To(slide, (team_ == 2 and t > INTRO_LEN - 0.6 or inAt and now - inAt > 5) and 1 or 0, 6)
+        local a = 255 * slide
+        local x = K.U(56) - (1 - slide) * K.U(260)
+        Countdown("Dawn in", DAWN_AT - t, x, h * 0.86, a, DAWN_AT - t < 20)
+    else
+        slide = 0
     end
 
-    -- killer positional music handled server-side
+    -- the killer waits in the dark until they're let in
+    if team_ == 2 and t >= INTRO_LEN and t < KILLER_AT + K.INTRO_OPEN then
+        local left = math.max(KILLER_AT - t, 0)
+        local open = math.Clamp((t - KILLER_AT) / K.INTRO_OPEN, 0, 1)
+        if open > 0 then
+            
+            K.Reveal(open)
+        else
+            surface.SetDrawColor(0, 0, 0, 255)
+            surface.DrawRect(0, 0, w, h)
+        end
+        local a = (1 - math.Clamp((t - KILLER_AT) / 0.25, 0, 1)) * math.Clamp((t - INTRO_LEN) / 0.8, 0, 1)
+        if a > 0 then
+            -- a slow red heartbeat behind you, faster near the end
+            local rate = Lerp(math.Clamp(1 - left / 50, 0, 1), 1.1, 2.6)
+            local beat = math.max(math.sin(now * rate * math.pi), 0) ^ 6
+            local mx = math.floor(w * 0.075)
+            K.Glow(w * 0.74, h * 0.52, w * 0.4, h * 0.8, 150, 14, 10, (40 + 60 * beat) * a)
+            K.Person(w * 0.5, 0, w * 0.5, h, { light = (0.22 + 0.5 * beat) * a, yaw = -16, span = 40, z = 55, tint = ROLES[2].col })
+            K.Grad("l", w * 0.45, 0, w * 0.2, h, 0, 0, 0, 230)
+            K.Grad("d", 0, h * 0.7, w, h * 0.3, 0, 0, 0, 255)
 
-    if zb.ROUND_START + 300 > CurTime() then
-        posadd = Lerp(FrameTime() * 5,posadd or 0, zb.ROUND_START + 7.3 < CurTime() and 0 or -sw * 0.4)
-        local color = Color(255*-math.sin(CurTime()*3),25,255*math.sin(CurTime()*3))
-        draw.SimpleText( string.FormattedTime(arriveSWAT - CurTime(), "%02i:%02i").." Until it becomes dawn", "ZB_HomicideMedium", sw * 0.02 + posadd, sh * 0.95, Color(0,0,0), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        draw.SimpleText( string.FormattedTime(arriveSWAT - CurTime(), "%02i:%02i").." Until it becomes dawn", "ZB_HomicideMedium", (sw * 0.02) - 2 + posadd, (sh * 0.95) - 2, color, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(), 0, 1)
-        surface.SetDrawColor(0, 0, 0, 255 * fade)
-        surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
-    end
-
-    if lply:Team() == 2 then
-        local t = CurTime()
-        local active = t < arriveKiller
-        local fadeout = math.Clamp((arriveKiller + 1.5 - t) / 1.5, 0, 1)
-        local revealEnd = zb.ROUND_START + 8.5
-        if (active or fadeout > 0) and t >= revealEnd then
-            local alpha = active and 255 or math.floor(255 * fadeout)
-            surface.SetDrawColor(0, 0, 0, alpha)
-            surface.DrawRect(0, 0, sw, sh)
-            local fade = active and 1 or fadeout
-            local colRed = Color(228, 49, 49, 255 * fade)
-            local colWhite = Color(255, 255, 255, 255 * fade)
-            draw.SimpleText("You are the killer", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.4, colRed, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            draw.SimpleText("You will arrive in " .. string.FormattedTime(math.max(arriveKiller - t, 0), "%02i:%02i"), "ZB_HomicideMedium", sw * 0.5, sh * 0.5, colWhite, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText("They don't know you're coming.", "FracK_Large", mx, h * 0.34, Color(190, 184, 176, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+            local urgent = left < 10
+            local g = urgent and 70 * (1 - beat) + 40 or 232
+            draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "FracK_Huge", mx - K.U(4), h * 0.35, Color(232, g, g * 0.96, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            draw.SimpleText("until you are let in", "FracK_Text", mx, h * 0.35 + K.U(132), Color(150, 145, 138, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+            K.Grain(0, 0, w, h, 9 * a)
         end
     end
 
-    if zb.ROUND_START + 8.5 > CurTime() then
-        if not lply:Alive() and not lply:Team() == 0 then return end
-        local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
-        local team_ = lply:Team()
-        draw.SimpleText("Slasher", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0, 162, 255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        local Rolename = teams[team_].name
-        local ColorRole = teams[team_].color1
-        ColorRole.a = 255 * fade
-        draw.SimpleText("You are " .. Rolename, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        local ColorObj = teams[team_].color2
-        ColorObj.a = 255 * fade
+    -- the intro
+    if t >= 0 and t < INTRO_LEN and team_ ~= TEAM_SPECTATOR then
+        local role = ROLES[team_] or ROLES[1]
+        local hmcd = Homicide()
+        local objs = hmcd and hmcd.TypeObjectives and hmcd.TypeObjectives["standard"]
+        if mine ~= 3 and objs then
+            local o = mine == 2 and objs.traitor or mine == 1 and objs.gunner or objs.innocent
+            local lines = {}
+            if mine == 2 and hmcd.SubRoles and hmcd.SubRoles["traitor_custom"] then lines[1] = { text = hmcd.SubRoles["traitor_custom"].Name or "Traitor", col = Color(225, 222, 214) } end
+            local job = hg.occs and hg.occs.DisplayName(lply)
+            if job then lines[#lines + 1] = { text = "Occupation: " .. job, col = Color(170, 166, 160), small = true } end
+            K.Intro(t, {
+                len = INTRO_LEN,
+                title = "Homicide",
+                kind = hmcd.TypeNames and hmcd.TypeNames["standard"] or nil,
+                role = string.gsub(string.gsub(o.name, "^[Aa]n? ", ""), "^[Tt]he ", ""),
+                col = o.color1,
+                lines = lines,
+                goal = o.objective,
+            })
+            return
+        end
+        K.Intro(t, {
+            len = INTRO_LEN,
+            title = "Slasher",
+            kind = "The night is long",
+            role = role.name,
+            col = role.col,
+            goal = role.obj,
+            keep = team_ == 2, -- straight into the wait above
+        })
     end
 end
 
@@ -101,7 +171,7 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function(whowin)
-    if IsValid(hmcdEndMenu) then
+    if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
         hmcdEndMenu:Remove()
         hmcdEndMenu = nil
     end
@@ -114,6 +184,8 @@ CreateEndMenu = function(whowin)
     local colSpect1 = Color(75, 75, 75, 255)
     local colSpect2 = Color(255, 255, 255)
 
+    -- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+    if hg.OpenRoundEndScreen then return end
     hmcdEndMenu = vgui.Create("ZFrame")
     surface.PlaySound( (whowin == 1) and "zbattle/criresp/failedSWAT.mp3" or "ambient/alarms/warningbell1.wav")
     local sizeX, sizeY = ScrW() / 2.5, ScrH() / 1.2

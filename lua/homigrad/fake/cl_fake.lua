@@ -95,6 +95,7 @@ local rollang = 0
 local ctime
 local vecUpX, vecUpY, vecUpZ = Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1)
 hook.Add("HG.InputMouseApply", "fakeCameraAngles2", function(tbl)
+	if not IsValid(lply) then return end
 	if IsValid(follow) and ctime != CurTime() then
 		ctime = CurTime()
 
@@ -108,9 +109,9 @@ hook.Add("HG.InputMouseApply", "fakeCameraAngles2", function(tbl)
 
 	local wep = lply:GetActiveWeapon()
 
-	local consmul = 1 - hg.CalculateConsciousnessMul()
+	local consmul = lply.organism and (1 - hg.CalculateConsciousnessMul()) or 0
 
-	if (wep.weight or wep.visualweight) and ((wep.weight and wep.weight > 0 or wep.visualweight and wep.visualweight > 0) or lply.organism.larmamputated or consmul > 0.3) then
+	if lply.organism and (wep.weight or wep.visualweight) and ((wep.weight and wep.weight > 0 or wep.visualweight and wep.visualweight > 0) or lply.organism.larmamputated or consmul > 0.3) then
 		ViewPunch3(Angle(-y / 50 / 16, x / 50 / 16, 0) * math.min(((wep.visualweight ~= nil and wep.visualweight > 0) and wep.visualweight) or wep.weight, 10) / 3 / (1 - consmul * 0.5) * (lply.organism.larmamputated and 4 or 1) * (lply.organism.rarmamputated and 2 or 1))
 	end
 
@@ -212,7 +213,7 @@ local angleZero = Angle(0,0,0)
 local deathlerp = 0
 local tblfollow = {}
 local lerpasad = 0
-local hg_allow_gopro = GetConVar("hg_allow_gopro_pos")
+local hg_allow_gopro = GetConVar("hg_allow_gopro")
 CalcView = function(ply, origin, angles, fov, znear, zfar)
 	if GetViewEntity() ~= (ply or LocalPlayer()) then return end
 	local oldorigin = -(-origin)
@@ -326,7 +327,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (fakeTimer and fakeTimer > CurTime()) then
 		local ownFakeRag = IsValid(lply.FakeRagdoll) and lply.FakeRagdoll or lply:GetNWEntity("FakeRagdoll")
 		local ownFake = IsValid(ownFakeRag) and follow == ownFakeRag
-		if hg_firstperson_death:GetBool() then
+		if hg_firstperson_death:GetBool() or (hg.ForceFirstPersonDeath and not lply:Alive()) then -- dead: always first person (cl_death_shatter.lua)
 			deathlerp = LerpFT(0.05,deathlerp,1)
 			local angdeath = LerpAngle(deathlerp,deathLocalAng,att_Ang)
 
@@ -360,6 +361,12 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 			end
 
 			view.angles = ang
+
+			-- fractured: the camera is behind your own fake body this frame
+			-- (sh_render shows the head, accessories draw on it)
+			if ownFake and not hg_firstperson_ragdoll:GetBool() and (hg_thirdperson:GetBool() or lerpasad > 0.9) then
+				hg.OwnFakeCamOutsideFrame = FrameNumber()
+			end
 		end
 	else
 		view.origin = pos
@@ -378,9 +385,10 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	view.fov = math.Clamp(hg_fov:GetFloat(),75,120) + lerpfovadd + lerpfovadd2
 	view.znear = 1
 
-	if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 then
-		local k = 1 - (ply.gettingup + 1 - CurTime())
-		local k2 = math.max(k - 0.5, 0) * 2
+	local fade = ply.hgUpFade or 1
+	if ply.gettingup and (ply.gettingup + fade - CurTime()) > 0 then
+		local k2 = math_Clamp((CurTime() - ply.gettingup) / fade, 0, 1)
+		k2 = k2 * k2 * (3 - 2 * k2)
 		//view.origin = LerpVector(k2, view.origin, oldorigin)
 		view.angles = LerpAngle(k2, view.angles, oldangles)
 	end
@@ -408,8 +416,9 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	
 	if ply.organism and ply.organism.otrub then view.angles = att_Ang end
 
-	if hg_gopro:GetBool() and hg_allow_gopro:GetBool() then
-		return GoProCam(follow, origin, angles, fov, znear, zfar)
+	if hg.LensOn and hg.LensOn() then
+		local cam = GoProCam(ply, origin, view.angles, lerpfovadd2, nil, nil, follow)
+		if cam then return cam end
 	end
 
 	hook.Run("PostHGCalcView", ply, view)
@@ -448,15 +457,92 @@ net.Receive("Player Ragdoll", function()
 	local ragdoll = IsValid(ragdoll) and ragdoll
 	--print(ragdoll)
 
+	if ragdoll_index == 0 and IsValid(ply) then
+		local fade = net.ReadFloat()
+		hg.KeepLastPose(ply, fade > 0 and fade or 0.8)
+	end
+
 	ply.ragdoll_index = ragdoll_index
+end)
+
+-- Getting up ends with the body handed over to the player. The last pose of the
+-- body is kept and carried along with the player, so it changes into their own
+-- pose wherever they walk. (Following the old ragdoll instead dragged the body
+-- behind, or back to where it had been.)
+function hg.KeepLastPose(ply, fade)
+	local rag = ply.FakeRagdoll
+	ply.hgUpFade, ply.hgUpBody, ply.hgUpPose = fade, rag, nil
+	if not IsValid(rag) or rag:IsDormant() then return end
+	local pose, some = {}, false
+	for i = 0, rag:GetBoneCount() - 1 do
+		local m = rag:GetBoneMatrix(i)
+		if m then pose[i] = {m:GetTranslation(), m:GetAngles()} some = true end
+	end
+	if some then ply.hgUpPose = pose end
+end
+
+local fadeMat, fadeA, fadeB = Matrix(), Matrix(), Matrix()
+local headSmall = Vector(0.01, 0.01, 0.01)
+-- true when it did the job of hg.SmoothUnfake (sh_render.lua)
+function hg.UnfakeBlend(ent, ply)
+	local pose, from = ply.hgUpPose, ply.gettingup
+	if not pose or not from or ply.hgUpBody ~= ent or ent == ply then return end
+	local fade = ply.hgUpFade or 0.8
+	-- where they stood when it began: walking on takes the kept pose along
+	if ply.hgUpFrom ~= from then
+		ply.hgUpFrom, ply.hgUpAnchor = from, ply:GetPos()
+	end
+	local moved = ply:GetPos() - ply.hgUpAnchor
+	-- faster than anybody walks: the position was only put right, nobody went there
+	if moved:Length2D() > 40 + 260 * math.max(CurTime() - from, 0) then
+		ply.hgUpAnchor = ply:GetPos()
+		moved = Vector(0, 0, 0)
+	end
+	local k = math_Clamp((CurTime() - from) / fade, 0, 1)
+	k = k * k * (3 - 2 * k)
+
+	local head = ply == lply and lply == GetViewEntity() and not hg.OtherEye and ent:LookupBone("ValveBiped.Bip01_Head1")
+	for i = 0, ent:GetBoneCount() - 1 do
+		local a, m2 = pose[i], ply:GetBoneMatrix(i)
+		if not a or not m2 then continue end
+		fadeA:SetAngles(a[2])
+		fadeB:SetAngles(m2:GetAngles())
+		local q1, q2 = Quaternion(), Quaternion()
+		q1:SetMatrix(fadeA)
+		q2:SetMatrix(fadeB)
+		fadeMat:Identity()
+		fadeMat:SetTranslation(LerpVector(k, a[1] + moved, m2:GetTranslation()))
+		fadeMat:SetAngles(q1:SLerp(q2, k):Angle())
+		fadeMat:SetScale(i == head and headSmall or m2:GetScale())
+		ent:SetBoneMatrix(i, fadeMat)
+		ply:SetBoneMatrix(i, fadeMat)
+	end
+	return true
+end
+
+-- The game leaves out what it takes to be off the screen, going by a box around the physics
+-- of the body. Arms, legs and what it wears reach out of that box, and with the box just out
+-- of view all of it was gone. A box with room for a whole person, however they lie
+local ROOM = Vector(76, 76, 76)
+local function GiveRoom(rag)
+	if rag.hgRoom == rag:GetModel() then return end
+	if not rag:LookupBone("ValveBiped.Bip01_Pelvis") then return end
+	rag.hgRoom = rag:GetModel()
+	rag:SetRenderBounds(-ROOM, ROOM)
+end
+timer.Create("hg_body_room", 0.5, 0, function()
+	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+		if rag:IsDormant() then rag.hgRoom = nil else GiveRoom(rag) end
+	end
 end)
 
 hook.Add("NetworkEntityCreated", "HG_GiveRenderOverride", function(ragdoll)
 	if ragdoll:GetClass() == "prop_ragdoll" then
+		GiveRoom(ragdoll)
 		if !IsValid(ragdoll:GetNWEntity("ply")) then
 			ragdoll.RenderOverride = function(self, flags)
 				if not IsValid(self) or self:IsDormant() then return end
-				if not self:GetBonePosition(1) or self:GetBonePosition(1):IsEqualTol(self:GetPos(), 0.01) then return end
+				if not hg.BodyPosed(self) then return end
 				if not self:GetNWString("PlayerName") then return end
 				local ply = self:GetNWEntity("ply")
 				local ply = (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == self) and ply or self
@@ -489,7 +575,7 @@ hook.Add("RagdollEntityCreated", "RagdollFinder", function(ply, ent, key)
 	if IsValid(ent) then
 		ent.RenderOverride = function(self, flags)
 			if not IsValid(self) or self:IsDormant() then return end
-			if not self:GetBonePosition(1) or self:GetBonePosition(1):IsEqualTol(self:GetPos(), 0.01) then return end
+			if not hg.BodyPosed(self) then return end
 			local ply = (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == self) and ply or self
 			
 			hg.renderOverride(ply, self, flags)
@@ -645,6 +731,23 @@ hook.Add("InitPostEntity","fuckyou",function()
 	end
 end)
 
+-- (somebody who joined after you had nobody watching for their first fall: until they spawned
+-- again everything done to the lying body went to where they had stood)
+hook.Add("NetworkEntityCreated", "hg_watch_falls", function(ent)
+	if not ent:IsPlayer() then return end
+	ent:SetNWVarProxy("RagdollDeath", funcrag)
+	ent:SetNWVarProxy("FakeRagdoll", funcrag)
+end)
+timer.Create("hg_watch_falls", 0.3, 0, function()
+	for _, ply in player.Iterator() do
+		local rag = ply:GetNWEntity("FakeRagdoll")
+		if not IsValid(ply.FakeRagdoll) and IsValid(rag) and ply:Alive() and rag:GetNWEntity("ply") == ply then
+			-- (twice in a row: it may be on its way)
+			if ply.hgMissedFall == rag then funcrag(ply, "FakeRagdoll", nil, rag) else ply.hgMissedFall = rag end
+		else ply.hgMissedFall = nil end
+	end
+end)
+
 hook.Add("Player Getup", "Fake", function(ply)
 	if ply == lply then
 		ply.bGetUp = true
@@ -654,6 +757,14 @@ hook.Add("Player Getup", "Fake", function(ply)
 	ply:SetNWVarProxy("RagdollDeath", funcrag)
 	ply:SetNWVarProxy("FakeRagdoll", funcrag)
 end)
+
+-- true while the local player's camera is outside their own fake body
+-- (set each frame by the fake CalcView; stale = false, so another camera
+-- taking over can't leave it on)
+function hg.OwnFakeCamOutside()
+	local f = hg.OwnFakeCamOutsideFrame
+	return f ~= nil and FrameNumber() - f <= 1
+end
 
 function hg.RagdollOwner(ragdoll)
 	if not IsValid(ragdoll) then return end
@@ -695,6 +806,20 @@ hook.Add("Player Spawn", "fuckingremoveragdoll", function(ply)
 	if ply == lply then
 		fakeTimer = nil
 		follow = nil
+		-- fractured: the own fake body / death camera shrinks the head bone to
+		-- vecPochtiZero (first person). When you die that body stays behind as
+		-- your corpse, but only the NW FakeRagdoll was restored above, so old
+		-- corpses kept a shrunk head bone and every head / face accessory on
+		-- them was skipped (DrawAccesories hides accessories on a shrunk bone).
+		-- Restore every corpse that still has the first-person shrink (exactly
+		-- vecPochtiZero; a removed head is vecZero and stays as it is).
+		for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+			local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+			if bone and (rag.HG_HeadHidden or rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001)) then
+				rag:ManipulateBoneScale(bone, vecFull)
+				rag.HG_HeadHidden = nil
+			end
+		end
 	end
 
 	ply:SetNWEntity("FakeRagdoll", NULL)
@@ -721,8 +846,9 @@ end)
 hook.Add("PlayerFootstep", "CustomFootstep", function(ply) if IsValid(ply.FakeRagdoll) then return true end end)
 
 hook.Add("EntityRemoved", "ragdollmodelsnatchinstance", function(ent)
-	if IsValid(ent.ply) then
+	if IsValid(ent.ply) and not ent.HG_DecalTransferred then
 		ent.ply:SnatchModelInstance(ent)
+		ent.HG_DecalTransferred = true
 	end
 end)
 
@@ -768,6 +894,27 @@ hook.Add("Move","PushAwayRagdolls",function(ply) --// lagging
 		ent.pushCooldown = CurTime() + 0.1
     end
 end)]]
+-- fractured: a body keeps the first-person head shrink (vecPochtiZero) after
+-- the camera has left it, e.g. your fake body became your corpse and you
+-- respawned. That hides the head bone's accessories on the corpse for good.
+-- Twice a second, give every ragdoll that is not the body the camera is in
+-- (or your own live fake body) its head back. A removed head (vecZero) and
+-- decapitation flags are left alone.
+timer.Create("HG_CorpseHeadRestore", 0.5, 0, function()
+	local lp = lply
+	if not IsValid(lp) then return end
+	local ownFake = lp:Alive() and (IsValid(lp.FakeRagdoll) and lp.FakeRagdoll or lp:GetNWEntity("FakeRagdoll")) or nil
+	local viewing = (not lp:Alive()) and follow or nil
+	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
+		if rag == ownFake or rag == viewing then continue end
+		local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+		if bone and rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001) then
+			rag:ManipulateBoneScale(bone, vecFull)
+			rag.HG_HeadHidden = nil
+		end
+	end
+end)
+
 -- The local player's own fake ragdoll must never show its head, in first or
 -- third person. CalcView only covers first person and early-returns while the
 -- ragdoll is being created, so close the gap every frame.
@@ -791,4 +938,3 @@ hook.Add("Think", "HG_FakeHeadHide", function()
 		end
 	end
 end)
-

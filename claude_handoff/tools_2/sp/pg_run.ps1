@@ -1,0 +1,7 @@
+. "C:\Users\Dante\AppData\Local\Temp\claude\s\512067049400\scratchpad\boot.ps1"
+$n0=(gc "$gd\out_sv.txt").Count; Clear-Shots 'pg'
+Invoke-Game sv 'local h,b=CT.Host(),CT.Bot(1) for _,r in ipairs(ents.FindByClass("prop_ragdoll")) do if not IsValid(hg.RagdollOwner(r)) then r:Remove() end end if IsValid(b.FakeRagdoll) then b:KillSilent() b:Spawn() end b:GodEnable() h:StripWeapons() h:Give("weapon_physgun") h:SelectWeapon("weapon_physgun") h:SetPos(Vector(850,150,-140)) b:SetPos(Vector(850,20,-140)) h:SetEyeAngles((b:GetPos()+Vector(0,0,45)-h:EyePos()):Angle()) timer.Simple(1.9,function() CT.up=true end) hook.Add("StartCommand","ct_pg",function(p,c) if p==h and CT.up then local a=c:GetViewAngles() a.p=math.max(a.p-0.5,-12) p:SetEyeAngles(a) c:SetViewAngles(a) end end) for i=1,9 do timer.Simple(0.8+i*0.5,function() local r=b.FakeRagdoll CT.Log("PG",i,tostring(r),IsValid(r) and tostring(r.hgPhysgunBy),IsValid(r) and hg.Motor.Get(r) and hg.Motor.Get(r).name,"z",IsValid(r) and math.Round(r:GetPos().z),"scr",hg.IsBurnScreaming(b),"fear",b:GetNWFloat("HG_FaceFear"),b.hgBurnLast) end) end' 0.6 | sls ERR
+Invoke-Game cl 'CT.third=nil CT.Key("attack",4) for i=0,11 do timer.Simple(1.2+i*0.33,function() CT.Screen(string.format("pg_%02d",i)) end) end' 5.6 | sls ERR
+Invoke-Game sv 'CT.up=nil hook.Remove("StartCommand","ct_pg")' 0.1 | out-null
+gc "$gd\out_sv.txt" | select -Skip $n0 | sls 'PG|rror' | select -First 40
+Full-Sheet 'pg' "$sp\pg.jpg" 480 4

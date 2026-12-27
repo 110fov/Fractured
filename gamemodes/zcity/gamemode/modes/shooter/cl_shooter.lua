@@ -112,7 +112,7 @@ function MODE:HUDPaint()
         local t = CurTime()
         local active = t < arrive
         local fadeout = math.Clamp((arrive + 1.5 - t) / 1.5, 0, 1)
-        local revealEnd = zb.ROUND_START + 8.5
+        local revealEnd = zb.ROUND_START + 10
         if (active or fadeout > 0) and t >= revealEnd then
             local alpha = active and 255 or math.floor(255 * fadeout)
             surface.SetDrawColor(0, 0, 0, alpha)
@@ -126,7 +126,7 @@ function MODE:HUDPaint()
         end
     end
 
-	if zb.ROUND_START + 8.5 > CurTime() then
+	if zb.ROUND_START + 10 > CurTime() then
 		if not lply:Alive() and not lply:Team() == 0 then return end
 		local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
 		local team_ = lply:Team()
@@ -175,12 +175,14 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function(whowin)
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 	surface.PlaySound( (whowin == 1) and "zbattle/criresp/failedSWAT.mp3" or "ambient/alarms/warningbell1.wav")
 	local sizeX, sizeY = ScrW() / 2.5, ScrH() / 1.2

@@ -131,7 +131,7 @@ end
 function SWEP:CanPrimaryAttack()
     self.DamageType = DMG_SLASH
     self.AttackHit = "snd_jack_hmcd_knifehit.wav"
-    self.AttackHitFlesh = "stab_gib" .. math.random(1, 3) .. ".wav"
+    self.AttackHitFlesh = "physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav"
     return true
 end
 
@@ -242,3 +242,7 @@ SWEP.holsteredAng = Angle(195, 75, 230) -- Adjust rotation
 SWEP.Concealed = false -- wont show up on the body
 SWEP.HolsterIgnored = true -- the holster system will ignore
 SWEP.Ignorebelt = true
+
+-- every cut with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1.3, hit = 0.5, dmg = 2, stam = 1.4, whoosh = hg.HeavySwing.CUT, geo = { sword = true, axis = Vector(0.046, 0.106, -0.993), line = Vector(-0.75, -1.69, 0), edge = Vector(0.977, 0.204, 0.067), r = 3, l = -4.5, l2 = -4.5 } })

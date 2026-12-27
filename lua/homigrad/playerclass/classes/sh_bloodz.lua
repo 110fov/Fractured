@@ -21,6 +21,7 @@ function CLASS.On(self)
     ApplyAppearance(self,nil,nil,nil,true)
     local Appearance = self.CurAppearance or hg.Appearance.GetRandomAppearance()
     Appearance.AAttachments = ""
+    self:SetNetVar("Accessories", "") -- set outfit: none of the player's own hats / masks
     Appearance.AColthes = ""
     self:SetNWString("PlayerName",subnames[math.random(#subnames)] .. Appearance.AName)
     self:SetPlayerColor(Color(165,0,0):ToVector())

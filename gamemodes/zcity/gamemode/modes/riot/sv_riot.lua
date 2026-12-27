@@ -13,7 +13,8 @@ local riotWeapons = {
     "weapon_pocketknife",
     "weapon_pan",
     "weapon_hg_shovel",
-    "weapon_bat"
+    "weapon_bat",
+    "weapon_hg_rollingpin"
 }
 
 local riotConsumables = {
@@ -116,7 +117,7 @@ function MODE:GiveEquipment()
     
         ply:SetupTeam(0)
 
-        ply:SetPlayerClass("terrorist")
+        ply:SetPlayerClass("terrorist", {keepAccessories = true}) -- own look + mask + armband
     
     
         zb.GiveRole(ply, "Rioter", Color(190, 0, 0))

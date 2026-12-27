@@ -95,25 +95,32 @@ if SERVER then
 		if not self:GetOwner():KeyPressed(IN_ATTACK2) then return end
 		local ent = hg.eyeTrace(self:GetOwner()).Entity
 		if ent:IsPlayer() or ent:IsRagdoll() then
-			self.sndcd = CurTime() + 1
+			self.sndcd = CurTime() + 1.4
 			self:GetOwner():EmitSound("zcity/healing/bloodbag_spear_0.wav")
 			self:SetNextSecondaryFire(CurTime() + 1)
 		end
 	end
 
 	function SWEP:PrimaryAttack()
-		local owner = self:GetOwner()
-		if hg_healanims:GetBool() then
-			self:SetHolding(math.min(self:GetHolding() + 50, 100))
-
-			if self:GetHolding() < 100 then return end
-		end
-
+		-- (the needle goes in and the bag up or down first: SWEP:Reach below, sh_medscenes.lua)
 		if not self:GetOwner():KeyPressed(IN_ATTACK) then return end
 
-		self.sndcd = CurTime() + 1
+		self.sndcd = CurTime() + 1.4
 		self:GetOwner():EmitSound("zcity/healing/bloodbag_spear_0.wav")
 		self:SetNextPrimaryFire(CurTime() + 1)
+	end
+
+	-- how long the key is held already: true once the needle is in and the bag where it has to be
+	function SWEP:Reach(owner)
+		local anims = hg_healanims:GetBool()
+		local own = owner:KeyDown(IN_ATTACK) and not owner.hgDress
+		local ent = not own and owner:KeyDown(IN_ATTACK2) and hg.eyeTrace(owner).Entity
+		ent = IsValid(ent) and ent.organism and hg.GetCurrentCharacter(ent) ~= hg.GetCurrentCharacter(owner) and ent or nil
+		self:SetHolding(math.Clamp(self:GetHolding() + (own and 105 or -160) * FrameTime(), 0, 100))
+		if ent and hg.Give then hg.Give.Mark(owner, ent) end
+		self.other = ent and (self.other or 0) + FrameTime() or 0
+		if not anims or not own and not ent or IsValid(owner.FakeRagdoll) then return true end
+		return own and self:GetHolding() >= 100 or self.other > 0.95
 	end
 
 	function SWEP:Reload()
@@ -132,13 +139,11 @@ if SERVER then
 		self.net_cooldown = self.net_cooldown or CurTime()
 		local owner = self:GetOwner()
 
-		if not owner:KeyDown(IN_ATTACK) and hg_healanims:GetBool() then
-			self:SetHolding(math.max(self:GetHolding() - 12, 0))
-		end
+		local ready = self:Reach(owner)
 		
 		if self:GetNetVar("mode",2) == 2 then
 			if self.modeValues[1] != 1 then
-				if owner:KeyDown(IN_ATTACK) or owner:KeyDown(IN_ATTACK2) then
+				if ready and (owner:KeyDown(IN_ATTACK) or owner:KeyDown(IN_ATTACK2)) then
 					local ent = owner:KeyDown(IN_ATTACK) and owner or hg.eyeTrace(self:GetOwner()).Entity
 					if not ent.organism then return end
 					local ent = hg.GetCurrentCharacter(ent)
@@ -167,7 +172,7 @@ if SERVER then
 			end
 		else
 			if self.modeValues[1] > 0 then
-				if owner:KeyDown(IN_ATTACK) or owner:KeyDown(IN_ATTACK2) then
+				if ready and (owner:KeyDown(IN_ATTACK) or owner:KeyDown(IN_ATTACK2)) then
 					local ent = owner:KeyDown(IN_ATTACK) and owner or hg.eyeTrace(self:GetOwner()).Entity
 					if not ent.organism then return end
 					local ent = hg.GetCurrentCharacter(ent)

@@ -80,19 +80,6 @@ function SWEP:CustomAttack2()
     ent.DamageType = DMG_CLUB
     ent.AttackHit = "GlassBottle.ImpactHard"
     ent.AttackHitFlesh = "GlassBottle.ImpactHard"
-    ent:PrecacheGibs()
-
-    ent.func = function(data)
-        if ent.removed then return end
-        ent.removed = true
-        timer.Simple(0, function()
-            ent:GibBreakServer(vector_origin)
-            ent:EmitSound("physics/glass/glass_pottery_break"..math.random(1,4)..".wav")
-            ent:Remove()
-        end)
-    end
-
-    ent.noStuck = true
 
     local phys = ent:GetPhysicsObject()
 

@@ -142,7 +142,7 @@ SWEP.AnimList = {
 SWEP.AnimsSounds = {
 	["Reload_Start"] = {
 		[0.3] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltback.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltback.wav")
 		end,
 	},
 	["Reload_Insert"] = {
@@ -157,12 +157,12 @@ SWEP.AnimsSounds = {
 	},
 	["Reload_End"] = {
 		[0.2] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltforward.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltforward.wav")
 		end,
 	},
 	--[[["cycle"] = {
 		[0.0] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltback.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltback.wav")
 			--
 			--self:GetWM():ManipulateBoneScale(47, vector_full)
 		end,
@@ -172,19 +172,19 @@ SWEP.AnimsSounds = {
 			--self:GetWM():ManipulateBoneScale(47, vector_full)
 		end,
 		[0.2] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltforward.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltforward.wav")
 			--
 			--self:GetWM():ManipulateBoneScale(47, vector_full)
 		end
 	},]]
 	["base_Fire_end"] = {
 		[0.0] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltback.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltback.wav")
 			--
 			--self:GetWM():ManipulateBoneScale(47, vector_full)
 		end,
 		[0.3] = function(self)
-			self:EmitSound("weapons/tfa_ins2/k98/mosin_boltforward.wav")
+			self:EmitSound("weapons/tfa_ins2/k98/m40a1_boltforward.wav")
 			--
 			--self:GetWM():ManipulateBoneScale(47, vector_full)
 		end

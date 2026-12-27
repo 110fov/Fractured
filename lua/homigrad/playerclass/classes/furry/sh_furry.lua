@@ -16,10 +16,6 @@ function CLASS.Off(self)
 		hg.ClearArmorRestrictions(self)
 	end
 
-	if eightbit and eightbit.EnableEffect and self.UserID then
-		eightbit.EnableEffect(self:UserID(), 0)
-	end
-
 	self.JumpPowerMul = nil
 	self.SpeedGainClassMul = nil
 	self:SetNWInt("SpeedGainClassMul", nil)
@@ -84,10 +80,6 @@ local col1 = Color(121, 97, 217)
 function CLASS.On(self, data)
 	data = data or {}
 	if SERVER then
-		if eightbit and eightbit.EnableEffect and self.UserID then
-            eightbit.EnableEffect(self:UserID(), eightbit.EFF_PROOT)
-		end
-
 		if self.organism then
 			self.oldbloodtype = self.organism.bloodtype
 			self.organism.bloodtype = "c-"
@@ -212,7 +204,7 @@ function CLASS.On(self, data)
 				self:SetFlexWeight(i, 0)
 			end
 
-			hg.Fake(self, nil, true)
+			hg.Fake(self, nil, true, true)
 			hg.ApplyPoses(self)
 
 			hg.organism.Clear( self.organism )
@@ -313,7 +305,7 @@ end
 local xbars = 17
 local ybars = 30
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = (CLIENT and hg.GradMat or Material)("vgui/gradient-l")
 local assimilation = 0
 local alpha = 0
 

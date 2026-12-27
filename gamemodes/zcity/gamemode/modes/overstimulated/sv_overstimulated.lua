@@ -58,7 +58,7 @@ end
 -- The client round intro (victim / threat screens) runs for 8.5 seconds from
 -- ROUND_START. The threat timer starts after that, so threats arrive a full
 -- 20 seconds after the intro is gone.
-local ROUND_INTRO_TIME = 8.5
+local ROUND_INTRO_TIME = 10
 local THREAT_SPAWN_DELAY = 20
 local SWAT_TRIGGER_DELAY = 15
 local DETONATION_DELAY = 120
@@ -990,9 +990,10 @@ MODE.LootTable = {
 		{10,"weapon_bigconsumable"},
 		{10,"weapon_smallconsumable"},
 		{8,"weapon_painkillers"},
+		{2,"weapon_tzp"},
 		{8,"weapon_bandage_sh"},
 		{5,"weapon_medkit_sh"},
-		{5,"weapon_pocketknife"},
+		{5,"weapon_pocketknife"}, {4,"weapon_hg_scissors"},
 		{5,"weapon_bat"},
 		{5,"weapon_leadpipe"},
 		{1,"weapon_hammer"},

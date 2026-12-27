@@ -1,5 +1,5 @@
 -- sv_fractured.lua
--- Server-side code for "Homicide Fractured": an unlimited loot pool, random
+-- Server-side code for "Homicide Fractured": every item in the game in every container, random
 -- fear-style events (the killer himself, hallucination figures), random props,
 -- vehicles and NPCs spawning through the round, uneasy contextual thoughts and
 -- a 1-in-10 chance for your head to explode when you go unconscious.
@@ -13,29 +13,6 @@ MODE.GuiltDisabled = true
 resource.AddSingleFile("sound/fractured.mp3")
 
 --\\ Loot pool
-
--- Traitor loadout items leak into the pool (same list as confusion homicide).
--- These weights are only a starting point: every entry's chance is re-rolled
--- fresh each round (see BuildFracturedLoot).
-local TRAITOR_ITEMS = {
-	{4, "weapon_buck200knife"},
-	{4, "weapon_sogknife"},
-	{4, "weapon_hg_shuriken"},
-	{2.5, "weapon_hg_smokenade_tpik"},
-	{2, "weapon_adrenaline"},
-	{2, "weapon_traitor_suit"},
-	{2.5, "weapon_hg_jam"},
-	{4, "weapon_walkie_talkie"},
-	{1.5, "weapon_hg_rgd_tpik"},
-	{1.5, "weapon_traitor_poison1"},
-	{1.5, "weapon_traitor_poison2"},
-	{1.5, "weapon_traitor_poison4"},
-	{1.2, "weapon_traitor_poison_consumable"},
-	{1.2, "weapon_p22"},
-	{1, "weapon_taser"},
-	{1, "weapon_traitor_poison3"},
-	{1, "weapon_traitor_ied"},
-}
 
 -- The spawnmenu (the Tablet's order menu) whitelist: its exact allowed
 -- categories and blacklist decide what counts as a spawnmenu item. Armor and
@@ -68,11 +45,15 @@ local SpawnCategoresAllowed = {
 	["ZCity Ammo"] = true,
 }
 
--- Broken/system entries the order menu refuses to hand out.
+-- What is no item at all: tools, hands, bases and what does not work in somebody's hands.
+-- Everything else that is in the game can be found, the things only admins can spawn as well
 local SpawnBlackList = {
 	["weapon_fists"] = true,
 	["weapon_medkit"] = true,
 	["gmod_tool"] = true,
+	["gmod_camera"] = true,
+	["weapon_flechettegun"] = true,
+	["manhack_welder"] = true,
 	["weapon_physgun"] = true,
 	["npc_swarm"] = true,
 	["hg_brassknuckles"] = true,
@@ -83,22 +64,14 @@ local SpawnBlackList = {
 	["necrosis"] = true,
 	["necrosisrange"] = true,
 	["ent_hg_cyanide_plotnypih"] = true,
-	["weapon_traitor_poison3"] = true,
-	["weapon_shield"] = true,
-	["weapon_traitor_poison1"] = true,
-	["weapon_traitor_poison2"] = true,
-	["weapon_traitor_suit"] = true,
-	["weapon_musket"] = true,
-	["weapon_flintlock"] = true,
 	["weapon_spawnmenu_pda"] = true,
-	["weapon_tpik1_base"] = true,
 	["weapon_thaumaturgic_arm"] = true,
-	["weapon_hg_slam"] = true,
-	["weapon_claymore"] = true,
-	["weapon_ash12"] = true,
-	["weapon_hands_sh"] = true,
+	["weapon_airstriketool"] = true,
+	["weapon_airstriketool2"] = true,
+	["weapon_airstriketool3"] = true,
+	["ent_hg_supplydrop"] = true,
 }
-
+local NO_ITEM = { "base", "hands", "^glide_", "^weapon_zb_", "^weapon_zbase", "simf", "^arc9_" }
 -- Resolve an inherited flag so the pool matches the spawnmenu's exact
 -- listing, including classes that only inherit it from their base (same
 -- resolution dm_melee uses for its melee pool).
@@ -116,16 +89,11 @@ local function getRegisteredField(class, listedTable, field, getStored)
 	end
 end
 
--- Spawnmenu filters: only what a player could actually order or spawn
--- (admins-only and blacklisted entries excluded).
-local function isSpawnMenuWeapon(class, listedWeapon)
-	if SpawnBlackList[class] then return false end
-	if getRegisteredField(class, listedWeapon, "Spawnable", weapons.GetStored) == false then return false end
-	if getRegisteredField(class, listedWeapon, "AdminOnly", weapons.GetStored) then return false end
-	local category = getRegisteredField(class, listedWeapon, "Category", weapons.GetStored)
-	return SpawnCategoresAllowed[category] == true
+local function isLootWeapon(class, listed)
+	if not class or SpawnBlackList[class] then return false end
+	for _, p in ipairs(NO_ITEM) do if class:find(p) then return false end end
+	return getRegisteredField(class, listed, "Spawnable", weapons.GetStored) ~= false
 end
-
 local function isSpawnMenuEntity(class, listedEntity)
 	if SpawnBlackList[class] then return false end
 	-- scripted_ents.Get returns the entity table itself, while GetStored returns
@@ -137,90 +105,73 @@ local function isSpawnMenuEntity(class, listedEntity)
 	return SpawnCategoresAllowed[category] == true
 end
 
-local function BuildFracturedLoot()
-	local loot = {}
-
-	-- Medical/consumables keep spawning (players still need to heal), but
-	-- their share of the pool rolls fresh every round AND every item inside
-	-- re-rolls its own chance too.
-	local medical = {}
-	for _, entry in ipairs(MODE.LootTableStandard[1][2]) do
-		medical[#medical + 1] = {math.Rand(1, 15), entry[2]}
+-- Everything there is, once each: nothing is rarer than anything else and nothing depends on
+-- the time or on who opens it. The kind is rolled first, then the item, or the hundreds of
+-- sights would drown the rest
+local KINDS = { { 68, "weapons" }, { 11, "armor" }, { 8, "ammo" }, { 7, "attachments" }, { 6, "things" } }
+local everything
+local function Everything()
+	if everything then return everything end
+	local e = { weapons = {}, armor = {}, ammo = { "*ammo*" }, attachments = { "*attachments*" }, things = {} }
+	for _, w in ipairs(weapons.GetList()) do
+		if isLootWeapon(w.ClassName, w) then e.weapons[#e.weapons + 1] = w.ClassName end
 	end
-	table.insert(loot, {math.Rand(30, 55), medical})
-
-	-- Melee weapons are all included in the everything tier below with the
-	-- same weight as every gun, so a separate weighted melee tier would make
-	-- them spawn more often than the rest of the weapons.
-
-	-- Traitor loadout items: a random slice leaks into the pool each round
-	-- (shuffle the list, keep a random chunk, and re-roll every chance).
-	local traitor = {}
-	for _, item in ipairs(TRAITOR_ITEMS) do
-		traitor[#traitor + 1] = {math.Rand(1, 4), item[2]}
-	end
-	for i = #traitor, 2, -1 do
-		local j = math.random(i)
-		traitor[i], traitor[j] = traitor[j], traitor[i]
-	end
-	local keep = math.max(math.ceil(#traitor * math.Rand(0.4, 1)), 1)
-	while #traitor > keep do table.remove(traitor) end
-	table.insert(loot, {math.Rand(6, 14), traitor})
-
-	-- The headline feature: every weapon in the spawn menu is always in the
-	-- pool, and every single one of them has the exact same weight (1). No
-	-- gun, melee weapon or otherwise is rarer than any other.
-	local anything = {}
-	for _, wepTbl in ipairs(weapons.GetList()) do
-		local class = wepTbl.ClassName
-
-		-- Bases and the hands never belong in a loot box.
-		if class == "homigrad_base" or class:find("base", 1, true) or class:find("hands", 1, true) then continue end
-
-		if not isSpawnMenuWeapon(class, wepTbl) then continue end
-
-		anything[#anything + 1] = {1, class}
-	end
-
-	-- Entities from the spawnmenu join too: every armor piece, ammo type and
-	-- gear entity rolls for inclusion with its own random chance. Armor and
-	-- ammo flow through their dedicated "ent_armor_"/"ent_ammo_" loot paths,
-	-- the rest lands in the inventory like the medical tier's flashlight.
-	-- scripted_ents.GetList() is keyed by class name (weapons.GetList() is an
-	-- array), so this must use pairs() with the key as the class.
-	for class, entTbl in pairs(scripted_ents.GetList()) do
-		local entTable = entTbl.t or entTbl
-		if not class or not entTable then continue end
-
-		if not isSpawnMenuEntity(class, entTable) then continue end
-
-		if math.random(100) <= 60 then
-			anything[#anything + 1] = {math.Rand(0.8, 2), class}
+	for class, t in pairs(scripted_ents.GetList()) do
+		if string.StartsWith(class, "ent_armor_") then
+			e.armor[#e.armor + 1] = class
+		elseif not string.StartsWith(class, "ent_ammo_") and not string.StartsWith(class, "ent_att_") and isSpawnMenuEntity(class, t.t or t) then
+			e.things[#e.things + 1] = class
 		end
 	end
-
-	-- Guarantee the tier is never empty (weapons may not be registered yet on
-	-- the very first build before any round).
-	if #anything == 0 then
-		for _, wepTbl in ipairs(weapons.GetList()) do
-			local class = wepTbl.ClassName
-			if class == "homigrad_base" or class:find("base", 1, true) or class:find("hands", 1, true) then continue end
-			anything[#anything + 1] = {1, class}
-		end
-	end
-
-	-- Dynamic ammo/attachment entries each roll for inclusion too.
-	if math.random(100) <= 70 then anything[#anything + 1] = {math.Rand(2, 5), "*ammo*"} end
-	if math.random(100) <= 60 then anything[#anything + 1] = {math.Rand(1.5, 4), "*attachments*"} end
-	if math.random(100) <= 50 then anything[#anything + 1] = {math.Rand(1, 3), "*sight*"} end
-	if math.random(100) <= 50 then anything[#anything + 1] = {math.Rand(1, 3), "*barrel*"} end
-
-	-- The weapon pool dominates: guns and gear are the point of the mode.
-	table.insert(loot, {math.Rand(45, 70), anything})
-
-	return loot
+	-- (asked before the weapons were registered: nothing to keep)
+	if #e.weapons > 50 then everything = e end
+	return e
 end
 
+-- one item out of the whole game (hg.GenerateLoot in libraries/sv_lootspawn.lua asks for every
+-- crate, barrel, fridge, drawer and everything lying about)
+local lately = {}
+function hg.FracturedItem()
+	local e = Everything()
+	local roll = math.Rand(0, 100)
+	local list
+	for _, k in ipairs(KINDS) do
+		roll = roll - k[1]
+		if roll <= 0 then list = e[k[2]] break end
+	end
+	if not list or #list == 0 then list = e.weapons end
+	if #list == 0 then return end
+	-- never one of the last twenty again
+	local item
+	for _ = 1, 6 do
+		item = list[math.random(#list)]
+		if #list < 30 or not table.HasValue(lately, item) then break end
+	end
+	table.insert(lately, 1, item)
+	lately[21] = nil
+	return item
+end
+
+-- hg_frac_loot [n]: how many items there are, and n of them as the crates would give them
+concommand.Add("hg_frac_loot", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() then return end
+	local e, out = Everything(), {}
+	for k, l in pairs(e) do out[#out + 1] = k .. " " .. #l end
+	for _ = 1, tonumber(args[1]) or 12 do out[#out + 1] = tostring(hg.FracturedItem()) end
+	local s = table.concat(out, "\n")
+	if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, s .. "\n") else print(s) end
+end)
+
+-- the same as a table, for whoever wants one
+local function BuildFracturedLoot()
+	local all = {}
+	for _, class in ipairs(Everything().weapons) do all[#all + 1] = { 1, class } end
+	for _, class in ipairs(Everything().armor) do all[#all + 1] = { 1, class } end
+	for _, class in ipairs(Everything().things) do all[#all + 1] = { 1, class } end
+	all[#all + 1] = { math.max(#all * 0.08, 1), "*ammo*" }
+	all[#all + 1] = { math.max(#all * 0.07, 1), "*attachments*" }
+	return { { 100, all } }
+end
 --\\ Mode type
 
 function MODE:AfterBaseInheritance()
@@ -233,7 +184,7 @@ function MODE:AfterBaseInheritance()
 
 	-- self.Types resolves through the inheritance metatable (table.Inherit)
 	-- to the BASE homicide's Types table: wiping it deleted homicide's own
-	-- standard/fragile/soe/... types, so every homicide round then failed
+	-- standard/fragile/wildwest/... types, so every homicide round then failed
 	-- with "attempt to index a nil value" in SpawnPlayers. Detach instead:
 	-- give this mode its own Types/Roles tables built from copies.
 	local standard = self.Types.standard
@@ -256,8 +207,7 @@ function MODE:AfterBaseInheritance()
 	self.Types.fractured.SkillIssue = 4
 	self.Types.fractured.PoliceAllowed = true
 
-	-- Randomised loot pool: rolled fresh every round (see BuildFracturedLoot)
-	-- so the available guns, gear and consumables differ from round to round.
+	-- Every item there is (see Everything)
 	self.Types.fractured.LootTable = BuildFracturedLoot()
 
 	if roles then
@@ -386,8 +336,7 @@ end
 function hg.FracHallucinate(ply, duration, laugh)
 	if not IsValid(ply) then return end
 
-	ply.FracHallucinating = true
-	ply.FracHallucinatingUntil = math.max(ply.FracHallucinatingUntil or 0, CurTime() + (duration or 60))
+	if hg.FracStartHallu then hg.FracStartHallu(ply, duration or 60) end
 
 	-- Seeing something that isn't there is funny to a mind that is coming
 	-- apart: the player laughs at their own hallucination.
@@ -401,22 +350,15 @@ end
 
 function hg.FracIsHallucinating(ply)
 	if not IsValid(ply) or not ply.FracHallucinating then return false end
-	return (ply.FracHallucinatingUntil or 0) > CurTime()
+	return (ply.ZC_HalluUntil or 0) > CurTime()
 end
 
-timer.Create("HGFrac_HallucinationExpire", 1, 0, function()
-	for _, ply in player.Iterator() do
-		if not IsValid(ply) then continue end
-		if ply.FracHallucinating and (ply.FracHallucinatingUntil or 0) <= CurTime() then
-			ply.FracHallucinating = nil
-			ply.FracHallucinatingUntil = nil
-		end
-	end
-end)
+-- (the clock lives in sh_weirdevents.lua: the director ends it)
 
 local function FracNearCorpses(ply)
 	for _, ent in ipairs(ents.FindInSphere(ply:GetPos(), 350)) do
-		if ent:GetClass() == "prop_ragdoll" then return true end
+		-- not one of your own making (sv_emotion.lua)
+		if ent:GetClass() == "prop_ragdoll" and not (ent.hgEmoHurtBy and ent.hgEmoHurtBy[ply]) then return true end
 	end
 
 	return false
@@ -457,7 +399,7 @@ timer.Create("HGFrac_Thoughts", 24, 0, function()
 
 	for _, ply in player.Iterator() do
 		if not IsValid(ply) or not ply:Alive() then continue end
-		if math.random(100) > 40 then continue end
+		if math.random(100) > 34 + 36 * (hg.FracDecay and hg.FracDecay() or 0) then continue end
 
 		local now = CurTime()
 		local pool
@@ -1057,7 +999,8 @@ timer.Create("HGFrac_WeirdStuff", 32, 0, function()
 	for _, ply in player.Iterator() do
 		if not IsValid(ply) or not ply:Alive() then continue end
 
-		local roll = math.random(100)
+		-- (from 101 on nothing happens; that becomes rarer)
+		local roll = math.random(math.floor(Lerp(hg.FracDecay and hg.FracDecay() or 0, 130, 72)))
 
 		if roll <= 16 then
 			-- A door near the player opens or shuts on its own.
@@ -1183,15 +1126,16 @@ timer.Create("HGFrac_Stare", 0.5, 0, function()
 	end
 end)
 
---\\ Fear-style random events (scary figure / hallucination figure)
+--\\ Fear-style random events: the black figure, and people who are not there
 
-timer.Create("HGFrac_Events", 50, 0, function()
+timer.Create("HGFrac_Events", 25, 0, function()
 	local mtable, CROUND = CurrentRound()
 	if CROUND ~= "fractured" then return end
 	if not mtable or not mtable.Events then return end
 
 	-- Give the intro time to settle.
 	if CurTime() - (zb.ROUND_BEGIN or CurTime()) < 20 then return end
+	local decay = hg.FracDecay and hg.FracDecay() or 0
 
 	for _, ply in player.Iterator() do
 		if not IsValid(ply) or not ply:Alive() then continue end
@@ -1203,26 +1147,18 @@ timer.Create("HGFrac_Events", 50, 0, function()
 		local hallucinating = hg.FracIsHallucinating(ply)
 		local org = ply.organism
 
-		if not hallucinating and (not org or ((org.pain or 0) < 20 and (org.shock or 0) < 20 and (org.fear or 0) < 20)) then continue end
+		local stressed = org and ((org.pain or 0) >= 20 or (org.shock or 0) >= 20 or (org.fear or 0) >= 20)
 
-		if math.random(100) > (hallucinating and 45 or 22) then continue end
+		-- Later on nobody needs a reason any more.
+		if math.random(100) > (hallucinating and 45 or stressed and 22 or 0) + 40 * decay then continue end
 
-		-- The killer himself is the rarer sighting: 1-in-4 against the
-		-- harmless hallucinations.
-		local name = math.random(4) == 1 and "scary_black_guy" or "hallucination"
-
-		-- If the chosen event cannot place its figure, try the other one
-		-- instead of burning the player's cooldown for nothing.
-		local started = mtable.Events[name] and mtable:StartEvent(name, ply)
-		if not started then
-			local other = name == "scary_black_guy" and "hallucination" or "scary_black_guy"
-			started = mtable.Events[other] and mtable:StartEvent(other, ply)
+		-- The killer himself does not show up before the round is a third gone, and then
+		-- more and more. (Anybody can have a turn: it used to be one person each time)
+		if decay > 0.3 and math.random() < 0.15 + 0.35 * decay and mtable.Events.scary_black_guy and mtable:StartEvent("scary_black_guy", ply) then
+			ply.FracEventCD = CurTime() + Lerp(decay, 150, 80)
+		elseif hg.FracGhost and hg.FracGhost(ply) then
+			hg.FracHallucinate(ply, math.Rand(20, 30 + 35 * decay), math.random(3) == 1)
+			ply.FracEventCD = CurTime() + Lerp(decay, 75, 40)
 		end
-
-		if started then
-			ply.FracEventCD = CurTime() + 150
-		end
-
-		break
 	end
 end)

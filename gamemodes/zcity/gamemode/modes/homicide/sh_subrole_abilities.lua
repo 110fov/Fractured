@@ -185,30 +185,33 @@ function MODE.DisarmOther(ply, other_ply, aim_ent)
 			ply:PickupWeapon(weapon, false)
 		end
 
-		hg.LightStunPlayer(other_ply)
-		timer.Simple(0,function()
-			local rag = hg.GetCurrentCharacter(other_ply)
-			if IsValid(rag) and rag ~= other_ply then
-				-- Carry the victim by their weapon arm, upright: carrying by the
-				-- head with the old -90 pitch rotation flipped them upside down,
-				-- which looked like being grabbed by the legs.
-				local bon = rag:LookupBone("ValveBiped.Bip01_R_Forearm")
-					or rag:LookupBone("ValveBiped.Bip01_R_Hand")
-					or rag:LookupBone("ValveBiped.Bip01_Head1")
-				if not bon then return end
-
-				local physnum = rag:TranslateBoneToPhysBone(bon)
-				if not physnum or physnum < 0 then return end
-
-				local phys = rag:GetPhysicsObjectNum(physnum)
-				local dist = 25
-
-				hg.SetCarryEnt2(ply, rag, bon, phys:GetMass(), Vector(-2,0,0), ply:GetAimVector() * dist + ply:EyeAngles():Up() * 5 + ply:GetShootPos(), ply:EyeAngles())
+		-- The gun is wrenched out and the leg swept: they go down, and nobody holds on to
+		-- them. (It used to stand them up in the attacker's hands by whatever was aimed at.)
+		local side = ply:EyeAngles():Right() * (math.random(2) == 1 and 1 or -1)
+		local on = (other_ply:GetPos() - ply:GetPos()):GetNormalized()
+		on.z = 0
+		other_ply.hgNoStumble = CurTime() + 3
+		if hg.ForceDown then hg.ForceDown(other_ply, 1.6, "disarmed") end
+		hg.LightStunPlayer(other_ply, 1.6)
+		other_ply:ViewPunch(Angle(-6, 9, 14))
+		ply:ViewPunch(Angle(3, -4, 2))
+		ply:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 60, math.random(95, 108), 0.7)
+		timer.Simple(0, function()
+			local rag = IsValid(other_ply) and hg.GetCurrentCharacter(other_ply)
+			if not IsValid(rag) or rag == other_ply or not rag:IsRagdoll() then return end
+			-- the upper body goes over one way, the legs are taken away the other
+			local low = rag:GetPos().z
+			local tall = math.max(other_ply:EyePos().z - low, 30)
+			for i = 0, rag:GetPhysicsObjectCount() - 1 do
+				local phys = rag:GetPhysicsObjectNum(i)
+				if IsValid(phys) then
+					local h = math.Clamp((phys:GetPos().z - other_ply:GetPos().z) / tall, 0, 1)
+					phys:AddVelocity(side * Lerp(h, -150, 165) + on * Lerp(h, 10, 85) + Vector(0, 0, Lerp(h, 55, -70)))
+				end
 			end
 		end)
 	end
 end
-
 function MODE.StartDisarmingOther(ply, other_ply)
 	ply.Ability_Disarm = {
 		Victim = other_ply,

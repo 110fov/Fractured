@@ -371,8 +371,15 @@ end
 --\\ nocollide player
 	function ActivateNoCollision(target, min) // gmodwiki my beloved
 		if !IsValid(target) then return end
+		-- knocked down or seated already: what they have now belongs to that
+		if IsValid(target.FakeRagdoll) or target:InVehicle() then return end
 
 		local oldCollision = target:GetCollisionGroup()
+		-- spawned again before the last one was over: what is set now is ours, not theirs
+		-- (they stayed walk-through for good)
+		if oldCollision == COLLISION_GROUP_PASSABLE_DOOR then oldCollision = target.hgOldCollision or COLLISION_GROUP_PLAYER end
+		if oldCollision == COLLISION_GROUP_IN_VEHICLE then oldCollision = COLLISION_GROUP_PLAYER end
+		target.hgOldCollision = oldCollision
 		target:SetCollisionGroup(COLLISION_GROUP_PASSABLE_DOOR)
 
 		timer.Simple(min or 0, function()
@@ -397,7 +404,7 @@ end
 
 				if (!penetrating and !tooNearPlayer) or i >= (math.Round(time / checkdtime) - 1) then
 					if target:GetCollisionGroup() == COLLISION_GROUP_PASSABLE_DOOR then -- if it somehow changed, we shouldn't touch it
-						target:SetCollisionGroup(oldCollision)
+						target:SetCollisionGroup(target.hgOldCollision or COLLISION_GROUP_PLAYER)
 					end
 
 					timer.Destroy(target:SteamID64().."_checkBounds_cycle")
@@ -421,9 +428,45 @@ end
 	local gamemod = engine.ActiveGamemode()
 	local hg_movement_runspeed = CreateConVar("hg_movement_runspeed", 280, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes run speed, new default - 280 old - 350", 0, 9999)
 	local hg_movement_walkspeed = CreateConVar("hg_movement_walkspeed", 85, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes walk speed, new default - 85 old - 100", 0, 9999)
-	local hg_movement_slowwalkspeed = CreateConVar("hg_movement_slowwalkspeed", 40, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes slowwalk speed, new default - 40 old - 60", 0, 9999)
+	local hg_movement_slowwalkspeed = CreateConVar("hg_movement_slowwalkspeed", 55, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes slowwalk (alt walk) speed, default - 55 (was 40)", 0, 9999)
+	-- one-time move of the old saved default (40) to the new one; a value set on purpose afterwards is kept
+	if SERVER and not file.Exists("zc_slowwalk_55.txt", "DATA") then
+		if hg_movement_slowwalkspeed:GetInt() == 40 then hg_movement_slowwalkspeed:SetInt(55) end
+		file.Write("zc_slowwalk_55.txt", "1")
+	end
 	local hg_movement_ladderclimbspeed = CreateConVar("hg_movement_ladderclimbspeed", 100, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes leader climb speed, new default - 100 old - 150", 0, 9999)
 	local hg_movement_crouchwalkspeed = CreateConVar("hg_movement_crouchwalkspeed", 60, FCVAR_REPLICATED + FCVAR_ARCHIVE + FCVAR_NOTIFY, "Changes crouch walk speed, default 60", 0, 9999)
+
+	-- are its bones where they belong? Until something sets them up they all sit on its feet.
+	-- (It used to be left out of the picture until something else did, so it was gone from some
+	-- sides and there from others.) Only a brand new one waits for its first pose
+	function hg.BodyPosed(ent)
+		local p = ent:GetBonePosition(1)
+		if p and not p:IsEqualTol(ent:GetPos(), 0.01) then return true end
+		ent:SetupBones()
+		p = ent:GetBonePosition(1)
+		if p and not p:IsEqualTol(ent:GetPos(), 0.01) then return true end
+		return CurTime() - ent:GetCreationTime() > 0.3 and ent:GetBoneMatrix(0) ~= nil
+	end
+
+	local function DrawBody(self, flags)
+		if not IsValid(self) or self:IsDormant() then return end
+		if not hg.BodyPosed(self) then return end
+		local ent = self.FakeRagdoll
+		if IsValid(ent) then return end
+
+		hg.renderOverride(self, ent, flags)
+	end
+
+	-- whoever had spawned before you joined was drawn without any of it (no hands on the
+	-- weapon, no poses) until they died
+	if CLIENT then
+		timer.Create("hg_draw_everybody", 2, 0, function()
+			for _, ply in player.Iterator() do
+				if not ply.RenderOverride and ply:Alive() and not ply:IsDormant() then ply.RenderOverride = DrawBody end
+			end
+		end)
+	end
 
 	hook.Add("player_spawn", "homigrad-spawn3", function(data)
 		local ply = Player(data.userid)
@@ -494,23 +537,11 @@ end
 		ply:RemoveFlags(FL_NOTARGET)
 
 
-		ply.RenderOverride = function(self, flags)
-			if not IsValid(self) or self:IsDormant() then return end
-			local p,a = self:GetBonePosition(1)
-			if not p or p:IsEqualTol(self:GetPos(), 0.01) then return end
-			local ent = self.FakeRagdoll
-			if IsValid(ent) then return end
-
-			hg.renderOverride(self, ent, flags)
-		end
+		ply.RenderOverride = DrawBody
 
 		hook.Run("Player Getup", ply)
 
 		local override = (CLIENT and hg.override[ply]) or (SERVER and OverrideSpawn)
-
-		if eightbit and eightbit.EnableEffect and ply.UserID then
-			eightbit.EnableEffect(ply:UserID(), ply.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-		end
 
 		if not override then
 			hook.Run("Player Spawn", ply)
@@ -542,35 +573,39 @@ end
 		--hg.addbonecallback(ply)
 
 		if IsValid(ply) and ply:Alive() and not IsValid(ply.bull) and SERVER then
-			timer.Simple(1, function()
-				if not IsValid(ply) or not ply:Alive() then return end
-				ply.bull = ents.Create("npc_bullseye")
-				local bull = ply.bull
-				local bon = ply:LookupBone("ValveBiped.Bip01_Head1")
-				local mat = bon and ply:GetBoneMatrix(bon)
-				local pos = mat and mat:GetTranslation() or ply:EyePos()
-				local ang = mat and mat:GetAngles() or ply:EyeAngles()
-				bull:SetPos(pos)
-				bull:SetAngles(ang)
-				bull:SetMoveType(MOVETYPE_OBSERVER)
-				bull:SetKeyValue("targetname", "Bullseye")
-				bull:SetParent(ply, ply:LookupBone("ValveBiped.Bip01_Head1"))
-				bull:SetKeyValue("health", "9999")
-				bull:SetKeyValue("spawnflags", "256")
-				bull:Spawn()
-				bull:Activate()
-				bull:SetNotSolid(true)
-				--bull:SetSolidFlags(FSOLID_TRIGGER)
-				--bull:SetCollisionGroup(COLLISION_GROUP_PLAYER)
-
-				bull.ply = ply
-				for i, ent in ipairs(ents.FindByClass("npc_*")) do
-					if not IsValid(ent) or not ent.AddEntityRelationship then continue end
-					ent:AddEntityRelationship(bull, ent:Disposition(ply))
-				end
-			end)
+			-- (only with NPCs on the map, fake/sv_tier_0.lua)
+			timer.Simple(1, function() if hg.NPCsAbout then hg.GiveBull(ply) end end)
 		end
 	end)
+--//
+--\\ what NPCs shoot at while somebody stands
+	function hg.GiveBull(ply)
+		if not IsValid(ply) or not ply:Alive() or IsValid(ply.bull) then return end
+		ply.bull = ents.Create("npc_bullseye")
+		local bull = ply.bull
+		local bon = ply:LookupBone("ValveBiped.Bip01_Head1")
+		local mat = bon and ply:GetBoneMatrix(bon)
+		local pos = mat and mat:GetTranslation() or ply:EyePos()
+		local ang = mat and mat:GetAngles() or ply:EyeAngles()
+		bull:SetPos(pos)
+		bull:SetAngles(ang)
+		bull:SetMoveType(MOVETYPE_OBSERVER)
+		bull:SetKeyValue("targetname", "Bullseye")
+		bull:SetParent(ply, ply:LookupBone("ValveBiped.Bip01_Head1"))
+		bull:SetKeyValue("health", "9999")
+		bull:SetKeyValue("spawnflags", "256")
+		bull:Spawn()
+		bull:Activate()
+		bull:SetNotSolid(true)
+		--bull:SetSolidFlags(FSOLID_TRIGGER)
+		--bull:SetCollisionGroup(COLLISION_GROUP_PLAYER)
+
+		bull.ply = ply
+		for i, ent in ipairs(ents.FindByClass("npc_*")) do
+			if not IsValid(ent) or not ent.AddEntityRelationship then continue end
+			ent:AddEntityRelationship(bull, ent:Disposition(ply))
+		end
+	end
 --//
 --\\ addbonecallback
 	function hg.addbonecallback(ent)
@@ -657,11 +692,53 @@ local IsValid = IsValid
 	end
 --//
 --\\ Render Override
+	local hg_shadow_debug = CLIENT and CreateClientConVar("hg_shadow_debug", "0", false, false, "Print which render passes reach the player body", 0, 1)
+	local shadowDebugSeen, shadowDebugNext = {}, 0
+	-- A body on the ground is there when the body is. The player it belongs to stands unseen
+	-- inside it, a single point that can be behind a wall from where you are: asking for them
+	-- made the body disappear from that side
+	local function Here(self, ent)
+		if IsValid(ent) and ent:IsRagdoll() then return not ent:IsDormant() end
+		return self.shouldTransmit
+	end
 	hg.renderOverride = function(self, ent, flags)
-		if bit.band(flags, STUDIO_RENDER) != STUDIO_RENDER then return end
+		if hg.KillCam and hg.KillCam.Hides and hg.KillCam.Hides() then return end
+		if hg_shadow_debug and hg_shadow_debug:GetBool() and self == LocalPlayer() then
+			shadowDebugSeen[flags] = (shadowDebugSeen[flags] or 0) + 1
+			if RealTime() > shadowDebugNext then
+				shadowDebugNext = RealTime() + 2
+				local parts = {}
+				for f, n in pairs(shadowDebugSeen) do parts[#parts + 1] = string.format("0x%X x%d", f, n) end
+				print("[shadow debug] body draw passes (flags): " .. table.concat(parts, ", "))
+				shadowDebugSeen = {}
+			end
+		end
+
+		if bit.band(flags, STUDIO_RENDER) != STUDIO_RENDER then
+			-- Shadow passes (render-to-texture shadows, flashlight depth). These
+			-- used to return without drawing, so the body's shadow came out in
+			-- the raw animation pose: no TPIK arms, no melee swing, no weapon.
+			-- Pose and draw the body here too so the shadow matches what is on
+			-- screen. hg.InShadowPass keeps the first-person head hide off.
+			if not Here(self, ent) then return end
+			ent = IsValid(ent) and ent or self
+			if ent:GetMaterial() == "NULL" then return end
+			-- too far off to see the pose in it: the plain one
+			if hg.Perf and not hg.Perf.Shadow(ent) then ent:DrawModel(flags) return end
+			hg.InShadowPass = true
+			local ok, err = pcall(function()
+				DrawPlayerRagdoll(ent, self)
+				ent:DrawModel(flags)
+				DrawAppearance(ent, self)
+			end)
+			hg.InShadowPass = nil
+			if hg.WriteWorn then hg.WriteWorn() end
+			if not ok and hg_shadow_debug and hg_shadow_debug:GetBool() then print("[shadow debug] error: " .. tostring(err)) end
+			return
+		end
 		--if self == lply and !selfdraw then return end
 		--debug.Trace()
-		if !self.shouldTransmit then return end
+		if not Here(self, ent) then return end
 
 		ent = IsValid(ent) and ent or self
 		if ent:GetMaterial() == "NULL" then ent:DrawShadow( false ) return end
@@ -670,19 +747,38 @@ local IsValid = IsValid
 		--local drawornot = hook_Run("PreDrawPlayer2", ent, self) // true means nodraw
 		--if drawornot then return end
 
+		-- A mirror, a camera or a screen that shows one: this picture is not taken from your
+		-- own eyes, so your head, your face and all you wear on it belong in it, and the body
+		-- moves the way the others see it.
+		hg.OtherEye = isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 or nil
+
+		local twin = hg.ShadowTwin and hg.ShadowTwin.Begin(ent)
+		if hg.LightBegin then hg.LightBegin(ent) end -- (cl_rip_halves.lua)
 		DrawPlayerRagdoll(ent, self)
+		if twin then hg.ShadowTwin.End(ent, self) end
 		RenderAccessoriesCool(ent, self)
 		hook_Run("CoolPostDrawAppearance", ent, self)
 		//hg.HomigradBones(self, CurTime(), FrameTime())
 
 		if IsValid(self.OldRagdoll) then DrawAppearance(ent, self, true) end
 		if !hg.converging[self] then
-			ent:DrawModel()
+			-- pale, a little blue: an overdose (homigrad/sh_overdose.lua)
+			local od = self:GetNWFloat("hgOD", 0)
+			if od > 0.05 then
+				render.SetColorModulation(1 - 0.24 * od, 1 - 0.1 * od, 1 - 0.02 * od)
+				ent:DrawModel()
+				render.SetColorModulation(1, 1, 1)
+			else
+				ent:DrawModel()
+			end
 		else
 			DrawConversion(ent, self)
 		end
 		DrawAppearance(ent, self)
+		if hg.WriteWorn then hg.WriteWorn() end
 		hook_Run("PostDrawAppearance", ent, self)
+		if hg.LightEnd then hg.LightEnd() end
+		hg.OtherEye = nil
 	end
 --//
 
@@ -692,17 +788,7 @@ local IsValid = IsValid
 		lean_lerp = lean_lerp or 0
 		curlean = curlean or 0
 		unmodified_angle = unmodified_angle or 0
-		local time = SysTime() - 0.01
-		hook.Add("HUDPaint", "leanin", function()
-			local ply = LocalPlayer()
-			local angles = ply:EyeAngles()
-
-			local dtime = SysTime() - time
-			time = SysTime()
-
-			local lean = (ply.lean or 0)
-			lean_lerp = LerpFT(hg.lerpFrameTime2(1,dtime), lean_lerp, lean)
-		end)
+		-- (lean_lerp follows ply.lean: homigrad/movement/sh_lean.lua)
 	end
 --//
 --\\ Player Spawn - Override Spawn
@@ -1328,8 +1414,18 @@ local IsValid = IsValid
 	end
 --//
 --\\ Can use hands
+	-- a broken arm hangs (cl_limp_pose.lua). Down on the floor the ragdoll sees to that itself;
+	-- somebody bandaging or making something uses it all the same
+	function hg.ArmLimp(ply, side)
+		local limb = side == "L" and "larm" or "rarm"
+		if CLIENT and hg.LimpTest and hg.LimpTest[limb] and ply == LocalPlayer() then return hg.LimpTest[limb] >= 1 end
+		local org = ply.organism
+		if not istable(org) or not isnumber(org[limb]) or org[limb] < 1 or org[limb .. "amputated"] then return false end
+		return not IsValid(ply.FakeRagdoll) and not ply.hgDress and not ply.hgCraft
+	end
+
 	function hg.CanUseLeftHand(ply)
-		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+		if hg.ArmLimp(ply, "L") then return false end		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
 		if ent.organism and ent.organism.larmamputated then
 			return false
@@ -1342,7 +1438,8 @@ local IsValid = IsValid
 			holdingwheel = hg.GetCarSteering(Car) > 0
 		end
 
-		local deploying = wep and (wep.deploy and (wep.deploy - CurTime()) > (wep.CooldownDeploy / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
+		-- (picked up just now: both hands are on it already)
+		local deploying = wep and not (wep.FromHands and wep:FromHands()) and (wep.deploy and (wep.deploy - CurTime()) > ((wep.DeployLen and wep:DeployLen() or wep.CooldownDeploy or 1) / 2) or wep.holster and (wep.holster - CurTime()) < (wep.CooldownHolster / 2))
 
 		return (not ((((ply:GetTable().ChatGestureWeight or 0) > 0.1 or
 			(ply:GetNWBool("TauntLeftHand", false) and ply:GetNWFloat("StartTaunt", 0) + 0.1 < CurTime()) or
@@ -1353,6 +1450,7 @@ local IsValid = IsValid
 	end
 
 	function hg.CanUseRightHand(ply)
+		if hg.ArmLimp(ply, "R") then return false end
 		local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
 		if ent.organism and ent.organism.rarmamputated then
@@ -1498,7 +1596,13 @@ local IsValid = IsValid
 			if wep.DontEquipInstantly then wep.DontEquipInstantly = nil return end
 			if not ply.noSound and IsValid(wep) then
 				local oldwep = ply:GetActiveWeapon()
-				timer.Simple(0,function()
+				-- picked up by hand: it is raised once the hand has brought it in (sv_item_hands.lua)
+				local delay = SERVER and hg.ItemGrabDelay and hg.ItemGrabDelay(ply, wep) or 0
+				timer.Simple(delay,function()
+					if not IsValid(ply) or not IsValid(wep) or wep:GetOwner() ~= ply then return end
+					if wep.hgShockHold then return end -- a live wire has the hand (sv_electrocution.lua)
+					if delay > 0 and (not ply:Alive() or (ply.organism and ply.organism.otrub)
+						or (ply:GetActiveWeapon() ~= oldwep and ply:GetActiveWeapon() ~= wep)) then return end
 					hook.Run("PlayerSwitchWeapon",ply,oldwep,wep)
 					ply:SelectWeapon(wep:GetClass())
 					ply:SetActiveWeapon(wep)
@@ -1678,8 +1782,9 @@ duplicator.Allow( "homigrad_base" )
 --//
 
 --\\ Just shared freelook limits
-	hg.MaxLookX,hg.MinLookX = 55,-55 
-	hg.MaxLookY,hg.MinLookY = 45,-45
+	-- (over the shoulder: the whole upper body turns with it, homigrad/cl_look_pose.lua)
+	hg.MaxLookX,hg.MinLookX = 105,-105
+	hg.MaxLookY,hg.MinLookY = 55,-55
 --//
 --\\ Give ammo on weapon spawn
 	local hg_giveammomul = CreateConVar("hg_giveammomul", 0, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Multiply given ammo for weapon spawned from spawnmenu")
@@ -1876,7 +1981,8 @@ if CLIENT then
 				end
 			end
 		end
-		return view
+		-- (returns nothing: a value here would end the hook, and whatever else moves the
+		-- view after it would never run)
 	end)
 end
 --//

@@ -1,0 +1,4 @@
+function Film-Draw($w,$tag,$yaw=-60){ Clear-Shots $tag
+ Invoke-Game cl "local rt=GetRenderTarget('ct_small',64,64) local at,was,k=nil,nil,0 local T={0.04,0.16,0.28,0.38,0.48,0.6,0.75,1.0} hook.Add('PostRender','keepdrawn',function() local p=CT.P('Tester1') if not IsValid(p) then return end render.PushRenderTarget(rt) cam.Start2D() render.RenderView({origin=p:GetPos()+Vector(-90,0,50),angles=Angle(0,0,0),x=0,y=0,w=64,h=64,drawviewmodel=false}) cam.End2D() render.PopRenderTarget() local w=p:GetActiveWeapon() if w~=was then if was~=nil then at=CurTime() k=k==0 and 0 or 8 end was=w end if at then local i=k%8+1 if k<16 and CurTime()-at>=T[i] and (k<8 or at>0) then k=k+1 if k%8==0 then at=nil end CT.Shot(string.format('${tag}_%02d',k),p,$yaw,75,22) end end end) timer.Simple(5,function() hook.Remove('PostRender','keepdrawn') end)" 0.6
+ Invoke-Game sv "DRW('$w')" 4.6
+ Full-Sheet $tag "$sp\x_$tag.jpg" 380 4 | Out-Null }

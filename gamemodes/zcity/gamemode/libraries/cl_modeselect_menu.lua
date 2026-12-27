@@ -533,15 +533,14 @@ if CLIENT then
             ["strange"] = true,
             ["fear"] = true,
             ["standard2"] = true,
-            ["soe2"] = true,
-            ["gwars_melee"] = true,
+           ["gwars_melee"] = true,
             ["dm_melee"] = true,
             ["hidden"] = true,
             ["slasher"] = true,
             ["shooter"] = true,
-            ["standard"] = true, ["soe"] = true, ["wildwest"] = true,
+            ["standard"] = true, ["wildwest"] = true,
             ["disguised"] = true, ["confusion"] = true, ["meleecity"] = true, ["fractured"] = true,
-            ["gunfreezone"] = true, ["supermario"] = true, ["suicidelunatic"] = true,
+            ["supermario"] = true, ["suicidelunatic"] = true,
             ["brawl"] = true, ["dm"] = true, ["coop"] = true,
             ["defense"] = true, ["sc"] = true, ["pathowogen"] = true,
             ["midnight_horrors"] = true, ["insurgency_conflict"] = true,
@@ -663,6 +662,9 @@ if CLIENT then
         frame.OnClose = function()
             isMenuOpen = false
         end
+
+        -- extras such as the owner's hidden "logs" button (lua/homigrad/adminlog/cl_adminlog.lua)
+        hook.Run("ZC_AdminMenuBuilt", frame, "zcity")
     end
 
     hook.Add("InitPostEntity", "RequestModeData", function()
@@ -678,8 +680,8 @@ if CLIENT then
 
     hook.Add("PlayerButtonDown", "OpenAdminMenuF6", function(ply, key)
         if key == f6Key and LocalPlayer():IsAdmin() and not IsValid(isMenuOpen) then
-            -- superadmins get the skeet abuse panel on F6 instead (lua/autorun/client/cl_zc_abusepanel.lua);
-            -- plain admins, who can't use that panel, keep this menu
+            -- F6 is the skeet panel now for admins and operators as well, with what their rank
+            -- may do in it (lua/autorun/sh_zc_abuse_ranks.lua); this menu is still zb_modemenu
             if ZC_AbuseHasAccess and ZC_AbuseHasAccess(LocalPlayer()) then return end
             OpenAdminMenu()
         end

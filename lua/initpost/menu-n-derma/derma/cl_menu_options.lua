@@ -5,6 +5,33 @@ function hg.settings:AddOpt( strCategory, strConVar, strTitle, bDecimals, bStrin
     self.tbl[strCategory] = self.tbl[strCategory] or {}
     self.tbl[strCategory][strConVar] = { strCategory, strConVar, strTitle, bDecimals or false, bString or false, category }
 end
+
+-- Table form for new options (used by the full-screen menu in cl_settings_menu.lua):
+-- hg.settings:Add({ category = "Gameplay", convar = "hg_x", title = "X", desc = "Does X",
+--                   type = "bool"|"int"|"float"|"string", min = 0, max = 10, decimals = 2, order = 1 })
+-- Everything except category and convar is optional.
+function hg.settings:Add( t )
+    local typ = t.type
+    local data = {
+        t.category, t.convar, t.title or t.convar,
+        typ == "float" or (t.decimals or 0) > 0,
+        typ == "string",
+        (typ == "float" or typ == "choice" or typ == "volume") and "int" or typ, -- old panel has no "float"/"choice"
+    }
+    data.choices = t.choices
+    data.title = t.title
+    data.desc = t.desc
+    data.type = typ
+    data.min = t.min
+    data.max = t.max
+    data.decimals = t.decimals
+    data.order = t.order
+    data.group = t.group
+    data.mute = t.mute
+
+    self.tbl[t.category] = self.tbl[t.category] or {}
+    self.tbl[t.category][t.convar] = data
+end
 local hg_firstperson_death = CreateClientConVar("hg_firstperson_death", "0", true, false, "Toggle first-person death camera view", 0, 1)
 local hg_font = CreateClientConVar("hg_font", "Bahnschrift", true, false, "change every text font to selected because ui customization is cool")
 local hg_attachment_draw_distance = CreateClientConVar("hg_attachment_draw_distance", 0, true, nil, "distance to draw attachments", 0, 4096)
@@ -12,7 +39,7 @@ local hg_attachment_draw_distance = CreateClientConVar("hg_attachment_draw_dista
 xbars = 17
 ybars = 30
 
-gradient_l = Material("vgui/gradient-l")
+gradient_l = hg.GradMat("vgui/gradient-l")
 
 local blur = Material("pp/blurscreen")
 local blur2 = Material("effects/shaders/zb_blur" )
@@ -52,8 +79,18 @@ hg.settings:AddOpt("Gameplay","hg_cheats", "Enable Cheats")
 hg.settings:AddOpt("Gameplay","hg_showthoughts", "Show thoughts")
 hg.settings:AddOpt("Gameplay","hg_newthoughts", "New thoughts")
 hg.settings:AddOpt("Gameplay","hg_hints", "Show hints")
+hg.settings:AddOpt("Gameplay","hg_bandage_minigame", "Bandage and tourniquet minigame (do it by hand yourself)")
+hg.settings:AddOpt("UI","zchat_gifs", "Show GIFs that people link in the chat")
 hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")
 hg.settings:AddOpt("Gameplay","hg_deathfadeout", "Death fade out")
+-- hg_death_style is created in homigrad/hud/cl_death_shatter.lua
+hg.settings:Add({ category = "UI", convar = "hg_death_style", title = "Death screen",
+    desc = "Cracked glass: your vision shatters and floods with light. Text: fade to black, your name gets crossed out. Death report: your round stats, killer and wounds are shown on a report screen in every mode, then fade out when you press space.",
+    type = "choice", min = 0, max = 2, choices = { { 0, "Cracked glass" }, { 1, "Text" }, { 2, "Death report" } } })
+-- hg_death_report_detail is created in homigrad/hud/cl_death_report.lua
+hg.settings:Add({ category = "UI", convar = "hg_death_report_detail", title = "Death screen detail",
+    desc = "For the death report. Detailed: full medical wound descriptions. Simplified: shorter, plain-English descriptions that are easier to understand.",
+    type = "choice", min = 0, max = 1, choices = { { 0, "Detailed" }, { 1, "Simplified" } } })
 --hg_gary
 --hg_deathfadeout
 if not game.IsDedicated() then
@@ -62,7 +99,7 @@ if not game.IsDedicated() then
 	hg.settings:AddOpt("Server-side settings","hg_legacycam", "Legacy camera")
 	hg.settings:AddOpt("Server-side settings","hg_ragdollcombat", "Ragdoll combat mode")
 	hg.settings:AddOpt("Server-side settings","hg_movement_stamina_debuff", "Movement stamina debuff")
-	hg.settings:AddOpt("Server-side settings","hg_furcity", "Furcity")
+	hg.settings:AddOpt("Server-side settings","hg_furcity", "Furcity for everyone (players can also turn it on for themselves under UI)")
 	hg.settings:AddOpt("Server-side settings","hg_appearance_access_for_all", "Appearance full access for all", nil, nil, "bool")
 	hg.settings:AddOpt("Server-side settings","hg_healanims", "Heal & food animations")
 	hg.settings:AddOpt("Server-side settings","hg_aimtoshoot", "Toggle DarkRP-like shooting system (aim to shoot): 0 - disabled; 1 - hipfire only; 2 - aiming only", nil, nil, "int")
@@ -84,19 +121,21 @@ hg.settings:AddOpt("Debug","hg_show_hitposmuzzle", "Show weapon hitpos")
 hg.settings:AddOpt("Debug","hg_setzoompos", "Edit weapon zoompos, check console for results")
 hg.settings:AddOpt("Debug","hg_show_hitbox", "Show hitboxes")
 
-hg.settings:AddOpt("Optimization","hg_potatopc", "Potato PC Mode")
-hg.settings:AddOpt("Optimization","hg_anims_draw_distance", "Animations Draw Distance", true, nil, "int")
-hg.settings:AddOpt("Optimization","hg_anim_fps", "Animations FPS", nil, nil, "int")
-hg.settings:AddOpt("Optimization","hg_attachment_draw_distance", "Attachment Draw Distance", true, nil, "int")
-hg.settings:AddOpt("Optimization","hg_maxsmoketrails", "Maximum Smoke Trails", nil, nil, "int")
-hg.settings:AddOpt("Optimization","hg_tpik_distance", "TPIK Render Distance", true, nil, "int")
+hg.settings:AddOpt("Performance","hg_potatopc", "Potato PC Mode")
+hg.settings:AddOpt("Performance","hg_anims_draw_distance", "Animations Draw Distance", true, nil, "int")
+hg.settings:AddOpt("Performance","hg_anim_fps", "Animations FPS", nil, nil, "int")
+hg.settings:AddOpt("Performance","hg_attachment_draw_distance", "Attachment Draw Distance", true, nil, "int")
+hg.settings:AddOpt("Performance","hg_maxsmoketrails", "Maximum Smoke Trails", nil, nil, "int")
+hg.settings:AddOpt("Performance","hg_tpik_distance", "TPIK Render Distance", true, nil, "int")
 
-hg.settings:AddOpt("Blood","hg_blood_draw_distance", "Blood Draw Distance")
-hg.settings:AddOpt("Blood","hg_blood_fps", "Blood FPS")
-hg.settings:AddOpt("Blood","hg_blood_sprites", "Blood Sprites (DISABLED FOR EVERYONE)")
-hg.settings:AddOpt("Blood","hg_old_blood", "Old blood")
+-- (everything about blood is under Performance: cl_menu_performance.lua)
 
 hg.settings:AddOpt("UI","hg_font", "Set Custom Font", false, true)
+-- hg_roundend_cardstyle is read by homigrad/roundend/cl_roundend.lua
+CreateClientConVar("hg_roundend_cardstyle", "0", true, false, "Round-end card look: 0 = polaroid, 1 = classic, 2 = card", 0, 2)
+hg.settings:Add({ category = "UI", convar = "hg_roundend_cardstyle", title = "Round end cards",
+    desc = "Polaroid: instant photos with the name written in marker. Classic: the paper cards with a form of stats. Card: a black playing card with your numbers.",
+    type = "choice", min = 0, max = 2, choices = { { 0, "Polaroid" }, { 1, "Classic" }, { 2, "Card" } } })
 
 hg.settings:AddOpt("Weapons","hg_weaponshotblur_enable", "Shooting Blur")
 hg.settings:AddOpt("Weapons","hg_dynamic_mags", "Dynamic Ammo Inspect")
@@ -112,6 +151,9 @@ hg.settings:AddOpt("View","hg_gun_cam", "Gun Camera (ADMIN ONLY)")
 hg.settings:AddOpt("View","hg_nofovzoom", "Disable/Enable FOV Zoom")
 hg.settings:AddOpt("View","hg_realismcam", "Realism camera (shitty)")
 hg.settings:AddOpt("View","hg_gopro", "GoPro camera")
+hg.settings:AddOpt("View","hg_gopro_lens", "GoPro: curved wide lens")
+hg.settings:AddOpt("View","hg_gopro_overlay", "GoPro: recording text")
+hg.settings:AddOpt("View","hg_impactframes", "Impact frames when your head is hit")
 hg.settings:AddOpt("View","hg_newfakecam", "New fake camera")
 hg.settings:AddOpt("View","hg_leancam_mul", "Lean camera mul", true, nil, "int")
 hg.settings:AddOpt("View","hg_gun_cam", "Gun camera (WIP Admin only)")
@@ -123,9 +165,23 @@ hg.settings:AddOpt("Sound","hg_quietshots", "Enable/Disable Quietshoot Sounds")
 
 -- Shown in the settings tab only to players who unlocked the achievement; the
 -- draw pass hides this category until hg.HasVGolovu() is true.
-hg.settings:AddOpt("v golovu","hg_vgolovu_effect", "v golovu headshot icon/sound")
-hg.settings:AddOpt("v golovu","hg_vgolovu_clientside", "v golovu for yourself only")
-hg.settings:AddOpt("v golovu","hg_vgolovu_icon_only", "v golovu icon without the sound")
+local who = { { 0, "Nobody" }, { 1, "Only me" }, { 2, "Everybody near" } }
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_effect", title = "Headshot effect", type = "bool", order = 1,
+    desc = "All of it on or off." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_sound", title = "Who hears it", type = "choice", order = 2, choices = who,
+    desc = "The sound of your headshots. Everybody near: it plays where it happened, for people close enough to hear it." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_look", title = "Who sees it", type = "choice", order = 3, choices = who,
+    desc = "The icon over the head. Set it to nobody to keep only the sound." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_volume", title = "Volume", type = "float", min = 0, max = 1, order = 4,
+    desc = "How loud it is for you, yours and everybody else's." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_others", title = "Headshots of other people", type = "bool", order = 5,
+    desc = "Hear and see it when somebody else gets one." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_size", title = "Size of the icon", type = "float", min = 0.4, max = 3, decimals = 1, order = 6,
+    desc = "1 is the normal size." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_time", title = "How long the icon stays", type = "float", min = 0.5, max = 4, decimals = 1, order = 7,
+    desc = "In seconds." })
+hg.settings:Add({ category = "v golovu", convar = "hg_vgolovu_far", title = "Same size from far away", type = "bool", order = 8,
+    desc = "The icon does not shrink with the distance, so you can read it on a long shot." })
 
 
 function hg.CreateCategory(ctgName, ParentPanel, yPos)
@@ -378,3 +434,6 @@ function hg.DrawSettings(ParentPanel)
     pppanel23:SetSize(0, 0)
     pppanel23:SetPos(0,yOffset+12)
 end
+hg.settings:Add({ category = "View", convar = "mh_static", title = "Execution static", desc = "Video static while an execution plays. It flickers: turn it down or off if that bothers you.", type = "float", min = 0, max = 1, decimals = 2 })
+hg.settings:Add({ category = "View", convar = "mh_static_sound", title = "Execution static noise", desc = "The hiss that comes with it.", type = "bool" })
+hg.settings:Add({ category = "View", convar = "hg_fall_effects", title = "Deadly fall effects", desc = "What you see while you fall to your death. 0 turns it off.", type = "float", min = 0, max = 1, decimals = 2 })

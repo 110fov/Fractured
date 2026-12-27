@@ -325,7 +325,7 @@ function hg._DeprecatedDoTPIK(ply, ent, rhmat, lhmat)
     local ply_head_matrix = ent:GetBoneMatrix(ply_head_index)
 
 	local self = ply:GetActiveWeapon()
-    local lhik2 = ((IsValid(self) and self.lhandik) or ply:InVehicle()) and hg.CanUseLeftHand(ply)
+    local lhik2 = ((IsValid(self) and self.lhandik) or ply:InVehicle()) and (hg.CanUseLeftHand(ply) or ply.hgHemAt == FrameNumber())
     local rhik2 = ((IsValid(self) and self.rhandik) or ply:InVehicle()) and hg.CanUseRightHand(ply)
     
     ply.lerp_lh = LerpFT(0.1, ply.lerp_lh or 1, lhik2 and 1 or 0.001)
@@ -626,23 +626,13 @@ local durachok = "models/epangelmatikes/e3_elite_suit.mdl"
 
 --hook.Add("PostDrawPlayerRagdoll", "!!!!!!!zcity_PostDrawPlayerRagdollmain", function(ent, ply)
 local ang_head1, ang_head2 = Angle(-90, 0, 220), Angle(-90, 0, -30)
--- True while a player is in the stuck-weapon pull minigame. The pull owns the
--- arm pose (the late attack gesture), so the normal weapon hand IK must not run
--- on top of it and drag the arms back to the idle hold.
-local function IsStuckPulling(ply)
-    return IsValid(ply) and ply.GetNWFloat
-        and (ply:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()
-end
-
 function hg.MainTPIKFunction(ent, ply, wpn)
     if not IsValid(ply) then return end
     if not ply:IsPlayer() then return end
     if not ply.InVehicle then return end
-    if ply:GetNWFloat("InGetup", 0) > CurTime() then return end
+    -- getting up: the animation has the arms, unless E is held to use the gun
+    if ply:GetNWFloat("InGetup", 0) > CurTime() and not ply:GetNWBool("GetupAim", false) then return end
     if ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime() then return end
-    -- The pull pose owns the arms; applying weapon hand IK here would snap
-    -- them back to the idle hold and hide the frozen attack gesture.
-    if IsStuckPulling(ply) then return end
     
     //local systime = SysTime()
     local should = hg.ShouldTPIK(ply)
@@ -667,6 +657,9 @@ function hg.MainTPIKFunction(ent, ply, wpn)
             wpn.rhandik = false
             wpn.lhandik = false
         end
+
+        -- bending down to something, or giving at the knees (cl_item_hands.lua)
+        if hg.BodyDip and ent == ply then hg.BonePass(ply, hg.BodyDip, ply, ent, wpn) end
 
         //print("sethandpos: ", SysTime() - systime)
         
@@ -718,24 +711,104 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 		if hg.KickCatchHands then
 			hg.KickCatchHands(ply, ent, wpn)
 		end
+
+		-- looting: one hand holds the body / box, the other digs in and pulls
+		-- things out (cl_frac_loot_menu.lua)
+		if hg.LootHands then
+			hg.LootHands(ply, ent, wpn)
+		end
+
+		-- Evaluate: looking over the palms (cl_evaluate.lua)
+		if hg.EvalHands then
+			hg.EvalHands(ply, ent, wpn)
+		end
+
+		-- clutching an opened wrist / a slit throat (cl_frac_hands.lua)
+		if hg.WristHands then
+			hg.WristHands(ply, ent, wpn)
+			hg.NeckHands(ply, ent, wpn)
+		end
+
+		-- an arm round someone's neck (fake/cl_chokehold.lua)
+		if hg.ChokeHands then
+			hg.ChokeHands(ply, ent, wpn)
+		end
+
+		-- looking over a melee weapon (cl_melee_inspect.lua)
+		if hg.MeleeInspectHands then
+			hg.MeleeInspectHands(ply, ent, wpn)
+		end
+
+		-- getting a weapon out of somebody (sh_pullout.lua)
+		if hg.Pullout then hg.Pullout.Hands(ply, ent, wpn) end
+	if hg.PullSelf then hg.PullSelf.Hands(ply, ent, wpn) end
+	if IsValid(wpn) and wpn.IsWheelbarrow and hg.WheelbarrowHands then hg.WheelbarrowHands(ply, ent, wpn) end
+
+		-- wiping a bloody nose (autorun/sh_nosebleed.lua)
+		if hg.NoseHands then
+			hg.NoseHands(ply, ent, wpn)
+		end
+
+		-- a tooth that came loose (cl_toothspit.lua)
+		if ply.hgTooth and hg.ToothHands then hg.ToothHands(ply, ent, wpn) end
+
+		-- easing a door (sh_door_ease.lua)
+		if hg.DoorHand and not ply.fracItem then hg.DoorHand(ply, ent, wpn) end
+		-- on the knees with a long gun (sh_kneel_gun.lua)
+		if ply.hgKneel then hg.KneelGunHands(ply, ent, wpn) end
+		-- leading somebody by the arm (cl_overdose_pose.lua)
+		if hg.LeadHands then hg.LeadHands(ply, ent, wpn) end
+
+		-- talking with the hands (sh_gestures.lua)
+		if ply.hgGesture and hg.GestureHands then hg.GestureHands(ply, ent, wpn) end
+
+		-- throwing up (sh_puke.lua)
+		if ply.hgPuke and hg.PukePose then hg.PukePose.Hands(ply, ent, wpn) end
+
+		-- an item with hands of its own (weapon_tzp.lua and others)
+		if wpn.FracHold then wpn:FracHold(ply, ent) end
+
+		-- sneezing (sh_sneeze.lua)
+		if ply.hgSneeze and hg.Sneezing then hg.Sneezing.Hands(ply, ent, wpn) end
+
+		-- turning it over in the hand (melee_combat/cl_melee_swap.lua)
+		if (wpn.hgSwapAt or wpn.hgStance) and hg.MeleeSwap then
+			hg.MeleeSwap.Hands(ply, wpn)
+		end
+
+		-- picking something up, letting something go (cl_item_hands.lua)
+		if hg.ItemHands then
+			hg.ItemHands(ply, ent, wpn)
+		end
+
+		-- pulling somebody up over an edge (movement/sh_help_up.lua)
+		if (ply.hgHelp or ply.hgHelpOut) and hg.HelpUp then hg.HelpUp.Hands(ply, ent, wpn) end
+
+		-- making something with both hands (sh_craft_hands.lua)
+		if ply.hgCraft and hg.CraftHands then hg.CraftHands(ply, ent, wpn) end
         
         //print("DragHands: ", SysTime() - systime)
         hg.DoZManip(ent, ply)
         //local systime = SysTime()
         hg.DoTPIK(ply, ent)
+        if hg.EvalFingers then hg.EvalFingers(ply, ent) end
+        if hg.FracHands then hg.FracHands.AfterIK(ply, ent) end
         --hg._DeprecatedDoTPIK(ply, ent)
         //print("DoTPIK: ", SysTime() - systime)
     end
 
     if ent ~= ply and ent.organism and ent.organism.stamina and ent.organism.stamina[1] then
-        local stammul = math_Clamp(1 - ent.organism.stamina[1] / 90, 0, 1)
+        -- (hanging on with the last of their strength: a tremor in the hand, not a new place on every frame)
+        local stammul = math_Clamp(1 - ent.organism.stamina[1] / 60, 0, 1)
+        local now = CurTime()
+        local jit = Vector(math.sin(now * 41), math.sin(now * 47 + 1), math.sin(now * 53 + 2)) * (0.1 * stammul * stammul)
 
         local holdingrh = ent:GetManipulateBoneAngles(ent:LookupBone("ValveBiped.Bip01_R_Finger11"))[2] < 0
         if holdingrh then
             local rh = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             local rhmat = ent:GetBoneMatrix(rh)
 
-            rhmat:SetTranslation(rhmat:GetTranslation() + VectorRand(-0.2, 0.2) * stammul)
+            rhmat:SetTranslation(rhmat:GetTranslation() + jit)
 
             hg.bone_apply_matrix(ent, rh, rhmat)
         end
@@ -745,7 +818,7 @@ function hg.MainTPIKFunction(ent, ply, wpn)
             local lh = ent:LookupBone("ValveBiped.Bip01_L_Hand")
             local lhmat = ent:GetBoneMatrix(lh)
 
-            lhmat:SetTranslation(lhmat:GetTranslation() + VectorRand(-0.2, 0.2) * stammul)
+            lhmat:SetTranslation(lhmat:GetTranslation() + jit)
 
             hg.bone_apply_matrix(ent, lh, lhmat)
         end
@@ -759,7 +832,7 @@ end)--]]
 function hg.CoolGloves(ent, ply)
     if not hg_coolgloves:GetBool() then return end
 
-    local huy = (GetViewEntity() == ply) or (not lply:Alive() and lply:GetNWEntity("spect") == ply and lply:GetNWInt("viewmode",0) == 1)
+    local huy = (GetViewEntity() == ply) or (not lply:Alive() and lply:GetNWEntity("spect") == ply and lply:GetNWInt("viewmode",0) == 1 and (hg.spectOutside or 0) < FrameNumber() - 2)
     
     if ply.GetPlayerClass and ply:GetPlayerClass() and ply:GetPlayerClass().NoGloves or ThatPlyIsFemale(ply) then return end
 
@@ -894,6 +967,26 @@ local function solve(segments, iter, turn)
     return final
 end
 
+-- fractured: the elbow only needs to know about walls near it. For other
+-- players that is looked up 10 times a second instead of every frame (the
+-- result was already smoothed); your own arms still check every frame.
+local cvDeveloper = GetConVar("developer")
+local function ElbowTrace(ply, ent, key, from, to)
+    local now = CurTime()
+    local store = ply.hgElbowTrace
+    if not store then store = {} ply.hgElbowTrace = store end
+    local c = store[key]
+    if c and ply ~= lply and c.untilT > now and c.untilT - now < 1 then return c.tr end
+    local tr = util.TraceLine({
+        start = from,
+        endpos = to,
+        filter = {ent, ply},
+        mask = MASK_SOLID_BRUSHONLY,
+    })
+    store[key] = { tr = tr, untilT = now + 0.08 + math.random() * 0.04 }
+    return tr
+end
+
 function hg.DoTPIK(ply, ent)
     local ply_spine_index = ent:LookupBone("ValveBiped.Bip01_Head1")
     if !ply_spine_index then return end
@@ -960,12 +1053,16 @@ function hg.DoTPIK(ply, ent)
     if not ply_r_hand_matrix or not ply_l_hand_matrix then return end
 
 	local self = ply:GetActiveWeapon()
+	-- (still busy putting the last one away: homigrad/cl_melee_draw.lua)
+	if ply.hgPut and IsValid(ply.hgPut.wep) then self = ply.hgPut.wep end
 
-    local lhik2 = ((IsValid(self) and self.lhandik) or ply:InVehicle()) and hg.CanUseLeftHand(ply)
+    local lhik2 = ((IsValid(self) and self.lhandik) or ply:InVehicle()) and (hg.CanUseLeftHand(ply) or ply.hgHemAt == FrameNumber())
     local rhik2 = ((IsValid(self) and self.rhandik) or ply:InVehicle()) and hg.CanUseRightHand(ply)
     
     local shouldrebuild = false
-    if (ply.nextrebuild or 0) < CurTime() then
+    -- (a mirror or the water shows other arms than your own eyes, in the same moment)
+    if (ply.nextrebuild or 0) < CurTime() or ply.rebuiltOther ~= hg.OtherEye then
+        ply.rebuiltOther = hg.OtherEye
         ply.nextrebuild = CurTime() + 0.0
 
         shouldrebuild = true
@@ -1033,7 +1130,7 @@ function hg.DoTPIK(ply, ent)
     if lerp_rh != 0 then
         local segments = ply.segmentsr
 
-        if shouldrebuild then
+        if shouldrebuild or not segments[3] then -- (the arm can start being posed between rebuilds)
             local old = segments[2] and ((segments[2].Pos - segments[1].Pos):GetNormalized() * 2) or vector_origin
 
             local eyeang = -(-eyeang)
@@ -1043,12 +1140,7 @@ function hg.DoTPIK(ply, ent)
             segments[2].Pos = spinepos + eyeang:Right() * 25 - eyeang:Up() * 20 - eyeang:Forward() * 20
             segments[2].Len = limblength
 
-            local tr = util.TraceLine({
-                start = segments[1].Pos,
-                endpos = segments[2].Pos,
-                filter = {ent, ply},
-                mask = MASK_SOLID_BRUSHONLY,
-            })
+            local tr = ElbowTrace(ply, ent, "R", segments[1].Pos, segments[2].Pos)
             
             ply.lerpedsegmenthit = LerpFT(0.1, ply.lerpedsegmenthit or 0, (1 - tr.Fraction))
             ply.oldhitnormal = LerpAngleFT(0.1, ply.oldhitnormal or tr.HitNormal:Angle(), tr.Hit and tr.HitNormal:Angle() or ply.oldhitnormal or Angle())
@@ -1075,10 +1167,10 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = segments[3] or {Pos = hand, Len = limblength}
                 segments[3].Pos = LerpVector(ply.leftClicking, segments[3].Pos + (-vector_up * 0.8 + eyeang:Forward() * 0.4 + ent:GetVelocity() / 400) * 0.5, hand)
             else
-                segments[3] = {Pos = Lerp(1 - lerp_rh, ply.last_rh and ply.last_rh:GetTranslation() or segments[3].Pos, ply_r_hand_matrix_old and ply_r_hand_matrix_old:GetTranslation() or hand), Len = 12}
+                segments[3] = {Pos = Lerp(1 - lerp_rh, ply.last_rh and ply.last_rh:GetTranslation() or segments[3] and segments[3].Pos or hand, ply_r_hand_matrix_old and ply_r_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
-            if lply:IsSuperAdmin() then
+            if cvDeveloper:GetBool() and lply:IsSuperAdmin() then
                 for i = 2, #segments do
                     debugoverlay.Line(segments[i - 1].Pos, segments[i].Pos, 0, color_white, true)
                 end
@@ -1184,7 +1276,7 @@ function hg.DoTPIK(ply, ent)
     if lerp_lh != 0 then
         local segments = ply.segmentsl
         
-        if shouldrebuild then
+        if shouldrebuild or not segments[3] then -- (the arm can start being posed between rebuilds)
             local old = segments[2] and ((segments[2].Pos - segments[1].Pos):GetNormalized() * 2) or vector_origin
             local eyeang = -(-eyeang)
             eyeang.p = math.NormalizeAngle(eyeang.p) * 0.5
@@ -1193,12 +1285,7 @@ function hg.DoTPIK(ply, ent)
             segments[2].Pos = spinepos + eyeang:Right() * -25 - eyeang:Up() * 20
             segments[2].Len = limblength
             
-            local tr = util.TraceLine({
-                start = segments[1].Pos,
-                endpos = segments[2].Pos,
-                filter = {ent, ply},
-                mask = MASK_SOLID_BRUSHONLY,
-            })
+            local tr = ElbowTrace(ply, ent, "L", segments[1].Pos, segments[2].Pos)
 
             ply.lerpedsegmenthit2 = LerpFT(0.1, ply.lerpedsegmenthit2 or 0, (1 - tr.Fraction))
             
@@ -1224,10 +1311,10 @@ function hg.DoTPIK(ply, ent)
                 segments[3] = segments[3] or {Pos = hand, Len = limblength}
                 segments[3].Pos = LerpVector(!(ishgweapon(self) and self:IsPistolHoldType()) and 0.05 or 0.01, segments[3].Pos + (-vector_up * 0.6 + eyeang:Forward() * 0.4 + ((ishgweapon(self) and !self:IsPistolHoldType()) and eyeang:Right() * 0.7 or vector_origin) + ent:GetVelocity() / 400) * 0.5, hand)
             else
-                segments[3] = {Pos = Lerp(1 - lerp_lh, ply.last_lh and ply.last_lh:GetTranslation() or segments[3].Pos, ply_l_hand_matrix_old and ply_l_hand_matrix_old:GetTranslation() or hand), Len = 12}
+                segments[3] = {Pos = Lerp(1 - lerp_lh, ply.last_lh and ply.last_lh:GetTranslation() or segments[3] and segments[3].Pos or hand, ply_l_hand_matrix_old and ply_l_hand_matrix_old:GetTranslation() or hand), Len = 12}
             end
 
-            if lply:IsSuperAdmin() then
+            if cvDeveloper:GetBool() and lply:IsSuperAdmin() then
                 for i = 2, #segments do
                     debugoverlay.Line(segments[i - 1].Pos, segments[i].Pos, 0, color_white, true)
                 end
@@ -1477,13 +1564,9 @@ local vec1 = Vector(0, 2, 0)
 local vec2 = Vector(0, -2, 0)
 local ang1 = Angle(-30,5,70)
 local ang2 = Angle(-30,-5,110)
--- During the stuck-weapon pull, ApplyStuckPullPose keeps the body on the
--- frozen attack gesture. The weapon/fist/carry IK paths bail out (see
--- IsStuckPulling above) so nothing drags the arms away from it.
 
 function hg.DragHands(ply,self)
     if not IsValid(ply) then return end
-    if IsStuckPulling(ply) then return end
     	
     local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
         or ply:LookupBone("ValveBiped.Bip01_Spine2")
@@ -1501,6 +1584,8 @@ function hg.DragHands(ply,self)
 	--local twohands = (ply:GetNetVar("carrymass",0) ~= 0 and ply:GetNetVar("carrymass",0) or ply:GetNetVar("carrymass2",0)) > 15
 	local wep = IsValid(ply:GetActiveWeapon()) and ply:GetActiveWeapon()
 	local twohands = ply:GetNetVar("carrymass",0) > 15 or (!hg.CanUseLeftHand(ply) and wep and wep:GetClass() == "weapon_hands_sh")
+	-- the right hand is busy hitting them
+	if twohands and wep and wep.PoundReady and wep:PoundReady() and hg.CanUseLeftHand(ply) then twohands = false end
 
 	local norm
     local dist
@@ -1611,7 +1696,6 @@ end
 
 function hg.DragRightHand(ply,self,pos,norm,anglh)
     if not IsValid(ply) then return end
-    if IsStuckPulling(ply) then return end
 
 	local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
 	if !ply_spine_index then return end
@@ -1650,7 +1734,6 @@ end
 
 function hg.DragLeftHand(ply, self, pos, norm, anglh, force)
     if not IsValid(ply) then return end
-    if not force and IsStuckPulling(ply) then return end
 
 	local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
 	if !ply_spine_index then return end
@@ -1689,7 +1772,6 @@ end
 
 function hg.DragLeftHand_Ex(ply, self, pos, ang, anglh)
     if not IsValid(ply) then return end
-    if IsStuckPulling(ply) then return end
 
 	local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
 	if !ply_spine_index then return end
@@ -1720,7 +1802,6 @@ end
 
 function hg.DragRightHand_Ex(ply, self, pos, ang, angrh)
     if not IsValid(ply) then return end
-    if IsStuckPulling(ply) then return end
 
 	local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
 	if !ply_spine_index then return end
@@ -1751,7 +1832,6 @@ end
 
 function hg.DragHandsToPos(ply,self,pos,twohanded,twohanddist,norm,angrh,anglh)
     if not IsValid(ply) then return end
-    if IsStuckPulling(ply) then return end
     	
     local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
     if !ply_spine_index then return end
@@ -1859,182 +1939,52 @@ function meta:PullLHTowards(towards, timetopull, mdl, offsets, callback)
     end
 end
 
--- Stuck-pull animation: the whole minigame animation IS the attack
--- animation. The weapon keeps its normal held rendering with its attack clip
--- held at the late stage (weapon_melee ApplyPullTiming). While pulling,
--- MainTPIKFunction skips the weapon IK and only runs the hg_left carry IK for
--- the victim, so this gesture owns the right arm and the world model follows
--- the animated hand bone.
-local function EnsurePullGesture(ply, act)
-    local slot = GESTURE_SLOT_ATTACK_AND_RELOAD
-    if ply.HG_PullGestureOn then return end
-    ply.HG_PullGestureOn = true
-    act = act or ACT_HL2MP_GESTURE_RANGE_ATTACK_KNIFE
-
-    if isfunction(ply.SetLayerCycle) then
-        -- autokill off: the pull owns this gesture until it ends
-        pcall(ply.AnimRestartGesture, ply, slot, act, false)
-        pcall(ply.AnimSetGestureWeight, ply, slot, 1)
-    else
-        pcall(ply.AnimRestartGesture, ply, slot, act, true)
-        ply.HG_PullGestureAct = act
-        ply.HG_PullGestureRestart = CurTime() + 1.1
-    end
+-- Rotates a bone, with everything attached to it, so that direction "from" ends
+-- up pointing along "to".
+local function SwingBone(ent, bone, from, to)
+    local mat = ent:GetBoneMatrix(bone)
+    if not mat then return end
+    from, to = from:GetNormalized(), to:GetNormalized()
+    local axis = from:Cross(to)
+    if axis:LengthSqr() < 0.000001 then return end
+    local scale = mat:GetScale()
+    local ang = mat:GetAngles()
+    ang:RotateAroundAxis(axis:GetNormalized(), math.deg(math.acos(math.Clamp(from:Dot(to), -1, 1))))
+    mat:SetAngles(ang)
+    mat:SetScale(scale)
+    hg.bone_apply_matrix(ent, bone, mat)
 end
 
-local function DrivePullGesture(ply, tugActive, act, baseCycle)
-    EnsurePullGesture(ply, act)
-    local slot = GESTURE_SLOT_ATTACK_AND_RELOAD
-    if isfunction(ply.SetLayerCycle) then
-        pcall(ply.SetLayerCycle, ply, slot,
-            math.Clamp((baseCycle or 0.9) + tugActive * 0.08, 0, 1))
-    else
-        act = ply.HG_PullGestureAct or act or ACT_HL2MP_GESTURE_RANGE_ATTACK_KNIFE
-        if CurTime() >= (ply.HG_PullGestureRestart or 0) then
-            pcall(ply.AnimRestartGesture, ply, slot, act, true)
-            ply.HG_PullGestureRestart = CurTime() + 1.1
-        end
-    end
+-- Bends a limb of two bones so that its end is at target, the joint between them
+-- pointing along bendDir.
+-- straight: how far of its length it may stretch (never quite all, or the joint pops)
+function hg.ReachLimb(ent, upper, lower, tip, target, bendDir, straight)
+    local thigh, calf, foot = ent:LookupBone(upper), ent:LookupBone(lower), ent:LookupBone(tip)
+    local mt, mc, mf = thigh and ent:GetBoneMatrix(thigh), calf and ent:GetBoneMatrix(calf), foot and ent:GetBoneMatrix(foot)
+    if not mt or not mc or not mf then return end
+    local hip, knee, ankle = mt:GetTranslation(), mc:GetTranslation(), mf:GetTranslation()
+    local l1, l2 = math.max((knee - hip):Length(), 1), math.max((ankle - knee):Length(), 1)
+    local dir = target - hip
+    local dist = dir:Length()
+    if dist < 0.01 then return end
+    dir = dir / dist
+    dist = math.Clamp(dist, math.abs(l1 - l2) + 2, (l1 + l2) * (straight or 0.99))
+    local a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+    local bend = bendDir - dir * bendDir:Dot(dir)
+    if bend:LengthSqr() < 0.0001 then return end
+    bend:Normalize()
+    local newKnee = hip + dir * a + bend * math.sqrt(math.max(l1 * l1 - a * a, 0))
+    SwingBone(ent, thigh, knee - hip, newKnee - hip)
+    mc, mf = ent:GetBoneMatrix(calf), ent:GetBoneMatrix(foot)
+    if not mc or not mf then return end
+    knee = mc:GetTranslation()
+    SwingBone(ent, calf, mf:GetTranslation() - knee, hip + dir * dist - knee)
 end
 
-local function StopPullGesture(ply)
-    if not ply.HG_PullGestureOn then return end
-    ply.HG_PullGestureOn = nil
-    pcall(ply.AnimResetGestureSlot, ply, GESTURE_SLOT_ATTACK_AND_RELOAD)
-end
-
--- A pull can end on a frame where the body render pass never runs (weapon
--- switch, death, HUD-only update). Clear the gesture flag then too, otherwise
--- the next pull thinks its attack gesture is already running and reuses a
--- stale slot instead of restarting on the contact frame.
-hook.Add("Think", "HG_StuckPullGestureReset", function()
-    local ply = LocalPlayer()
-    if not IsValid(ply) or not ply.HG_PullGestureOn then return end
-    if (ply.GetNWFloat and (ply:GetNWFloat("HG_StuckPullUntil", 0) or 0) or 0) > CurTime() then return end
-    StopPullGesture(ply)
-end)
-
--- Pin the right grip hand to the lodged weapon's world transform. Shared by the
--- body render pass and the local camera/weapon draw so the held weapon is at
--- the wound in both first and third person.
-function hg.PinStuckPullHand(ent, ply, wpn)
-    if not IsValid(ent) or not IsValid(ply) then return end
-    if not IsValid(wpn) or not wpn.GetStuckPullTransform then return end
-
-    local gripPos, gripAng = wpn:GetStuckPullTransform(ply)
-    if not gripPos or not gripAng then return end
-
-    local hand = ent:LookupBone("ValveBiped.Bip01_R_Hand")
-    if hand then
-        local mat = ent:GetBoneMatrix(hand)
-        if mat then
-            -- The pull no longer teleports the player next to the wound, so the
-            -- grip can sit beyond the arm's physical reach and stretch the
-            -- sleeve. Clamp the hand target to the arm length. The forearm
-            -- length is cached on the first pull frame, before the hand is
-            -- pinned, so a stretched pose cannot inflate the value later.
-            local upper = ent:LookupBone("ValveBiped.Bip01_R_UpperArm")
-            local fore = ent:LookupBone("ValveBiped.Bip01_R_Forearm")
-            -- Custom playermodels sometimes rename the arm bones. Fall back
-            -- to the actual bone hierarchy so the reach clamp still applies
-            -- instead of stretching the whole sleeve across the room.
-            if hand then
-                if not fore or fore < 0 then fore = ent:GetBoneParent(hand) end
-                if fore and fore >= 0 and (not upper or upper < 0) then
-                    upper = ent:GetBoneParent(fore)
-                end
-            end
-            if upper and fore and upper >= 0 and fore >= 0 then
-                local upMat = ent:GetBoneMatrix(upper)
-                local foreMat = ent:GetBoneMatrix(fore)
-                if upMat and foreMat then
-                    local shoulder = upMat:GetTranslation()
-                    local elbow = foreMat:GetTranslation()
-                    local foreLen = ply.HG_StuckPullForearmLen
-                    if not foreLen then
-                        foreLen = (mat:GetTranslation() - elbow):Length()
-                        -- Player forearms are roughly 11-16 units. A value
-                        -- outside that range means the pose was already
-                        -- stretched, so fall back to the normal length.
-                        if foreLen < 4 or foreLen > 18 then foreLen = 14 end
-                        ply.HG_StuckPullForearmLen = foreLen
-                    end
-
-                    local maxReach = math.max((elbow - shoulder):Length() + foreLen, 1)
-                    local diff = gripPos - shoulder
-                    local len = diff:Length()
-                    if len > maxReach then
-                        gripPos = shoulder + diff * (maxReach / len)
-                    end
-                end
-            end
-
-            -- Last-resort clamp for models where the arm bones cannot be
-            -- resolved at all: never draw the hand farther than a normal arm
-            -- from the chest.
-            if not (upper and fore and upper >= 0 and fore >= 0) then
-                local chest = ent:LookupBone("ValveBiped.Bip01_Spine4")
-                    or ent:LookupBone("ValveBiped.Bip01_Spine2")
-                local chestPos = chest and ent:GetBonePosition(chest)
-                if chestPos then
-                    local diff = gripPos - chestPos
-                    if diff:Length() > 32 then
-                        gripPos = chestPos + diff:GetNormalized() * 32
-                    end
-                end
-            end
-
-            mat:SetTranslation(gripPos)
-            mat:SetAngles(gripAng)
-            -- Move the hand's child finger bones with it; a raw SetBoneMatrix
-            -- leaves the fingers at the old position.
-            if hg.bone_apply_matrix then
-                hg.bone_apply_matrix(ent, hand, mat)
-            else
-                ent:SetBoneMatrix(hand, mat)
-            end
-        end
-    end
-
-    -- Keep the hand visibly wrapped around the handle instead of leaving the
-    -- attack gesture's open fingers.
-    if hg.ClenchHandC then
-        pcall(hg.ClenchHandC, ent, "R", 1)
-    end
-end
-
--- Runs after every default/TPIK animation pass. While pulling this only holds
--- the weapon's real attack gesture on its contact frame; no arm/hand is pinned
--- and no extra pull animation is layered on top.
-function hg.ApplyStuckPullPose(ent, ply, wpn)
-    if not IsValid(ply) or not IsValid(ent) then return end
-
-    local pulling = ply.GetNWFloat and (ply:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()
-    if not pulling then
-        if ent.HG_PullPoseOn then
-            ent.HG_PullPoseOn = nil
-            StopPullGesture(ply)
-        end
-        return
-    end
-
-    ent.HG_PullPoseOn = true
-
-    -- Knives use the dedicated knife range-attack gesture (the stab); other
-    -- melee keeps the SLAM swing. Hold that gesture at the time offset where
-    -- the hit landed - no extra pull pose and no hand pinning.
-    local act = wpn and wpn.PullGestureAct
-    if not act then
-        if wpn and (wpn.HoldType == "knife"
-            or (hg.IsPullKnife and hg.IsPullKnife(wpn:GetClass()))) then
-            act = ACT_HL2MP_GESTURE_RANGE_ATTACK_KNIFE
-        else
-            act = ACT_HL2MP_GESTURE_RANGE_ATTACK_SLAM
-        end
-    end
-    EnsurePullGesture(ply, act)
-    local cycle = hg.StuckPullBodyCycle and hg.StuckPullBodyCycle(ply, wpn) or 0.33
-    DrivePullGesture(ply, 0, act, math.Clamp(cycle, 0.02, 0.95))
+-- the same for a leg (cl_item_hands.lua bends the knees with it)
+function hg.ReachLeg(ent, side, target, kneeDir)
+    local pre = "ValveBiped.Bip01_" .. side
+    hg.ReachLimb(ent, pre .. "_Thigh", pre .. "_Calf", pre .. "_Foot", target, kneeDir)
 end
 -- Procedural right-leg kick for player models that do not own the extended
 -- DynaBase kick sequences (the common case: models/player/group01/*.mdl).
@@ -2042,6 +1992,10 @@ end
 -- fallback keeps the kick visible instead of silently playing nothing.
 function hg.ApplyKickPose(ent, ply, wep)
     if not IsValid(ent) or not IsValid(ply) then return end
+    if not ply:Alive() then
+        ply.HG_KickFallback = nil
+        return
+    end
     -- The fake ragdoll is physics-driven; the procedural pose is a render-time
     -- override only (ragdoll-combat mode uses it for the living body).
     local fakeBody = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll
@@ -2049,13 +2003,42 @@ function hg.ApplyKickPose(ent, ply, wep)
     local isOwnerBody = ent == ply or (IsValid(fakeBody) and ent == fakeBody)
     if not isOwnerBody then return end
 
-    local kick = ply.HG_KickFallback
-    if not kick then return end
+    -- wound up for a charged one (cl_kick_charge.lua)
+    if ent == ply and hg.KickChargePose then hg.KickChargePose(ent, ply, wep) end
 
-    local now = CurTime()
-    if now >= kick.endTime then
+    local endTime = ply:GetNWFloat("InLegKick", 0)
+    if endTime <= CurTime() then
         ply.HG_KickFallback = nil
         return
+    end
+
+    local style = ent == ply and hg.KickStyleOf and hg.KickStyleOf(ply)
+    if style then return hg.StyledKick(ent, ply, wep, style) end -- cl_kick_pose.lua
+
+    -- Prefer the authored DynaBase kick sequence when the client model has it.
+    -- If the sequence is missing (custom player model / kick model not mounted),
+    -- drive the right leg procedurally so hg_kick still visibly kicks.
+    local anim = ply:GetNWString("hg_CustomAnim", "")
+    if anim ~= "" then
+        local seq, dur = ply:LookupSequence(anim)
+        if seq and seq >= 0 and (not dur or dur > 0.05) then
+            ply.HG_KickFallback = nil
+            return
+        end
+    end
+
+    local kick = ply.HG_KickFallback
+    if not kick or kick.endTime ~= endTime then
+        local delay = ply:GetNWFloat("hg_CustomAnimDelay", 0)
+        if delay <= 0 then delay = 1.2 end
+        kick = {
+            start = endTime - delay,
+            endTime = endTime,
+            crouch = ply:Crouching(),
+            air = not ply:OnGround(),
+            stomp = ply:EyeAngles().p > 60,
+        }
+        ply.HG_KickFallback = kick
     end
 
     local thigh = ent:LookupBone("ValveBiped.Bip01_R_Thigh")
@@ -2069,6 +2052,7 @@ function hg.ApplyKickPose(ent, ply, wep)
     if not thighMat or not calfMat or not footMat then return end
 
     local duration = math.max(kick.endTime - kick.start, 0.01)
+    local now = CurTime()
     local t = math.Clamp((now - kick.start) / duration, 0, 1)
 
     -- Fast extension, brief full-extension hold, slower retraction. The hold
@@ -2128,17 +2112,13 @@ function hg.ApplyKickPose(ent, ply, wep)
     bend:Normalize()
     local knee = base + bend * h
 
-    local thighAng = (knee - hip):Angle()
-    local calfAng = (target - knee):Angle()
-
-    thighMat:SetAngles(thighAng)
-    ent:SetBoneMatrix(thigh, thighMat)
-
-    calfMat:SetTranslation(knee)
-    calfMat:SetAngles(calfAng)
-    ent:SetBoneMatrix(calf, calfMat)
-
-    footMat:SetTranslation(target)
-    footMat:SetAngles(calfAng)
-    ent:SetBoneMatrix(foot, footMat)
+    -- Turn the bones from where they point now instead of giving them fresh
+    -- angles (that lost their roll and twisted the trousers), and carry every
+    -- child bone along: the toe bone used to stay on the ground, which stretched
+    -- the shoe from the raised foot down to the floor.
+    SwingBone(ent, thigh, kneeRest - hip, knee - hip)
+    local calfNow, footNow = ent:GetBoneMatrix(calf), ent:GetBoneMatrix(foot)
+    if not calfNow or not footNow then return end
+    knee = calfNow:GetTranslation()
+    SwingBone(ent, calf, footNow:GetTranslation() - knee, target - knee)
 end

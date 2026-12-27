@@ -67,10 +67,14 @@ concommand.Add("hg_create_pipebomb", function(ply)
 
 	local have_pipe = ply:HasWeapon("weapon_leadpipe")
 	if have_ammo and have_pipe and have_nails then
-		ply:SetAmmo(ply:GetAmmoCount("Nails") - 3, "Nails")
-		ply:SetAmmo(math.Round((hg.ammotypeshuy[have_ammo[1]].BulletSettings.Mass * have_ammo[2] - 50) / hg.ammotypeshuy[have_ammo[1]].BulletSettings.Mass), have_ammo[1])
-		ply:StripWeapon("weapon_leadpipe")
-		ply:Give("weapon_hg_pipebomb_tpik")
+		local mass = hg.ammotypeshuy[have_ammo[1]].BulletSettings.Mass
+		local left = math.Round((mass * have_ammo[2] - 50) / mass)
+		-- made by hand (sh_craft_scenes.lua): all of it comes back if it is called off
+		hg.Craft.Make(ply, "pipebomb", {
+			take = { "weapon_leadpipe" },
+			ammo = { Nails = 3, [have_ammo[1]] = have_ammo[2] - left },
+			give = function(p) hg.Craft.Give(p, "weapon_hg_pipebomb_tpik") end,
+		})
 	end
 end)
 
@@ -79,10 +83,24 @@ concommand.Add("hg_create_shitty_ied", function(ply)
 
 	local tr = hg.eyeTrace(ply)
 	if ply:GetAmmoCount("Nails") >= 9 and ply:HasWeapon("weapon_ducttape") and tr and IsCardboardBox(tr.Entity) then
-		ply:SetAmmo(ply:GetAmmoCount("Nails") - 9, "Nails")
-		ply:StripWeapon("weapon_ducttape")
-		tr.Entity:Remove()
-		ply:Give("weapon_traitor_ied_shitty")
+		local box = tr.Entity
+		local mdl, pos, ang, skin = box:GetModel(), box:GetPos(), box:GetAngles(), box:GetSkin()
+		local ok = hg.Craft.Make(ply, "ied", {
+			take = { "weapon_ducttape" },
+			ammo = { Nails = 9 },
+			give = function(p) hg.Craft.Give(p, "weapon_traitor_ied_shitty") end,
+			-- the box is put back where it stood
+			off = function()
+				local new = ents.Create("prop_physics")
+				if not IsValid(new) then return end
+				new:SetModel(mdl)
+				new:SetSkin(skin or 0)
+				new:SetPos(pos)
+				new:SetAngles(ang)
+				new:Spawn()
+			end,
+		})
+		if ok then box:Remove() end
 	end
 end)
 
@@ -101,12 +119,9 @@ concommand.Add("hg_create_molotov", function(ply)
 	end
 
 	if have_barrel_nearby and have_bandage and have_bottle then
-		if ply:HasWeapon("weapon_bandage_sh") then
-			ply:StripWeapon("weapon_bandage_sh")
-		else
-			ply:StripWeapon("weapon_bigbandage_sh")
-		end
-		ply:StripWeapon("weapon_hg_bottle")
-		ply:Give("weapon_hg_molotov_tpik")
+		hg.Craft.Make(ply, "molotov", {
+			take = { ply:HasWeapon("weapon_bandage_sh") and "weapon_bandage_sh" or "weapon_bigbandage_sh", "weapon_hg_bottle" },
+			give = function(p) hg.Craft.Give(p, "weapon_hg_molotov_tpik") end,
+		})
 	end
 end)

@@ -22,8 +22,8 @@ util.AddNetworkString("blood particle explode")
 -- Wiley's ZCBlood decals (registered in lua/zcblood/sh_zcblood_decals.lua).
 -- Normal1/2 are the smallest droplet tiers.
 local GORE_DECALS = {
-	"ZCBlood.Normal1",
-	"ZCBlood.Normal2",
+	"ZCBlood.GibDrop1",
+	"ZCBlood.GibDrop2",
 }
 
 local function LeaveBloodDecal(pos, normal)
@@ -47,7 +47,13 @@ local GORE = "models/mosi/fnv/props/gore/"
 local GIBS = "models/Gibs/"
 
 local headPool, torsoPool, armPool, legPool, gutPool
-if file.Exists(GORE .. "gorehead.mdl", "GAME") then
+-- loose debris is only ever the little meat balls (no intestine strands, ribs
+-- or spines flying out)
+local meatBits = { GORE .. "meatbit01.mdl", GORE .. "meatbit02.mdl", GORE .. "meatbit03.mdl" }
+-- Whole-body gibs: meat balls only, no head/torso/arm/leg pieces either.
+-- Flip this to true to bring the gore-pack body-part pieces back.
+local USE_BODY_PART_PIECES = false
+if USE_BODY_PART_PIECES and file.Exists(GORE .. "gorehead.mdl", "GAME") then
 	headPool = {
 		GORE .. "gorehead.mdl",
 		GORE .. "gorehead01.mdl",
@@ -80,16 +86,9 @@ if file.Exists(GORE .. "gorehead.mdl", "GAME") then
 		GORE .. "gorelegb01.mdl",
 		GORE .. "gorelegb02.mdl",
 	}
-	gutPool = { GORE .. "goreintestine.mdl" }
-elseif file.Exists(GIBS .. "HGIBS.mdl", "GAME") then
-	headPool = { GIBS .. "HGIBS.mdl" }
-	torsoPool = { GIBS .. "HGIBS_rib.mdl", GIBS .. "HGIBS_scapula.mdl" }
-	armPool = { GIBS .. "HGIBS_spine.mdl", GIBS .. "HGIBS_rib.mdl" }
-	legPool = { GIBS .. "HGIBS_spine.mdl", GIBS .. "HGIBS_rib.mdl" }
-	gutPool = {}
+	gutPool = meatBits
 else
-	local meat = { GORE .. "meatbit01.mdl", GORE .. "meatbit02.mdl", GORE .. "meatbit03.mdl" }
-	headPool, torsoPool, armPool, legPool, gutPool = meat, meat, meat, meat, meat
+	headPool, torsoPool, armPool, legPool, gutPool = meatBits, meatBits, meatBits, meatBits, meatBits
 end
 
 -- same cleanup rule the other gib systems use: outside hmcd rounds (and in
@@ -138,7 +137,7 @@ local function spawnGibPiece(pool, pos, vel, scale, spread, up, angleSpin)
 		end
 		if squelchBudget < 4 then
 			squelchBudget = squelchBudget + 1
-			ent:EmitSound("flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
+			ent:EmitSound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", 70, math.random(90, 110), 0.7)
 		end
 
 		if data.HitWorld then
@@ -170,7 +169,7 @@ function hg.SpawnFullBodyGibs(pos, vel)
 	-- meaty burst on the pile itself
 	hg.PlaySound("physics/flesh/flesh_bloody_break.wav", pos, 90, 85, 1)
 	hg.PlaySound("physics/flesh/flesh_squishy_impact_hard" .. math.random(2, 4) .. ".wav", pos, 85, 95, 1)
-	hg.PlaySound("flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
+	hg.PlaySound("zcitysnd/player/footsteps/flesh" .. math.random(1, 10) .. ".wav", pos, 80, math.random(90, 110), 1)
 
 	local main = spawnGibPiece(torsoPool, pos, vel, 1.0, 120, math.Rand(60, 140))
 	spawnGibPiece(torsoPool, pos, vel, math.Rand(0.8, 1.0), 120, math.Rand(40, 100))
@@ -204,7 +203,7 @@ function hg.SpawnFullBodyGibs(pos, vel)
 	for i = 1, 2 do
 		net.Start("hg_bloodimpact")
 		net.WriteVector(pos + VectorRand(-6, 6))
-		net.WriteVector(VectorRand(-0.5, 0.5) + vector_up * math.Rand(0.4, 0.9))
+		net.WriteVector(-(VectorRand(-0.5, 0.5) + vector_up * math.Rand(0.4, 0.9))) -- client flips it
 		net.WriteFloat(math.Rand(2.0, 3.0))
 		net.WriteInt(math.random(4, 6), 8)
 		net.Broadcast()
@@ -289,6 +288,8 @@ local function moveItemsTo(main, from)
 		from:SetNetVar("zc_equipment_slot", {})
 	end
 end
+
+hg.MoveBodyItems = moveItemsTo
 
 hook.Add("PlayerDisconnected", "hg_RemovalGibs", function(ply)
 	local death = ply:GetNWEntity("RagdollDeath", NULL)

@@ -26,7 +26,7 @@ function SWEP:ClearAttachments()
 		end
 	end
 
-	if SERVER then timer.Simple(0.2, function() self:SetNetVar("attachments",self.attachments) end) end
+	if SERVER then timer.Simple(0.2, function() if IsValid(self) then self:SetNetVar("attachments",self.attachments) end end) end
 	self:CallOnRemove("removeAtt", function()
 		self.attachments = nil
 		if self.modelAtt then
@@ -349,6 +349,7 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 			render.SetBlend(1)
 			model:SetMaterial(oldMat or "")
 		end
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then hg.InspectFlashOverlay(self, model) end
 	end
 	render.SetColorModulation(1,1,1)
 
@@ -384,6 +385,7 @@ function SWEP:Attachment_Transform(model,pos,ang,plc,att,attdata,available)
 			render.SetBlend(1)
 			mount:SetMaterial(oldMountMat or "")
 		end
+		if self.hgInspectFlashStart and hg.InspectFlashOverlay then hg.InspectFlashOverlay(self, mount) end
 	end
 
 	if attdata.holotex then--just create a second model with only glass for stencil (why cant i render just the glass bruuh)
@@ -540,7 +542,7 @@ if CLIENT then
 		--]]
 
 		if (self.lasertoggle == 2 or self.lasertoggle == 3) and attachmentData.supportFlashlight and (not attachmentData.nvgFlashlight or (lply.NVGEnabled)) then
-			self.flashlight = self.flashlight or ProjectedTexture()
+			self.flashlight = IsValid(self.flashlight) and self.flashlight or ProjectedTexture()
 			local tr = util.TraceLine({
 				start = pos + ang:Forward() * 10,
 				endpos = pos + ang:Forward() * 400 ,
@@ -576,6 +578,7 @@ if CLIENT then
 				self.flashlight:SetAngles(ang)
 				if (self.flashlightupdate or 0) < CurTime() then 
 					self.flashlightupdate = CurTime() + 0.01
+					if hg.Perf and hg.Perf.Light then hg.Perf.Light(self.flashlight, IsValid(self:GetOwner()) and self:GetOwner() or self, pos) end
 					self.flashlight:Update()
 				end
 				local view = render.GetViewSetup(true)
@@ -797,138 +800,429 @@ if CLIENT then
 	local mat = Material("homigrad/vgui/gradient_left.png")
 	local clr_blackalpha = Color(0, 0, 0, 100)
 
+	-- Fractured equipment menu: black glass, serif type, hairlines
+	local function EqFonts()
+		local face = (hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+		local function mk(name, size, weight, italic)
+			surface.CreateFont(name, { font = face, size = math.max(11, math.floor(size * ScrH() / 1080)), weight = weight or 400, italic = italic, antialias = true, extended = true })
+		end
+		mk("FracEq_Title", 44, 500)
+		mk("FracEq_Sub", 20, 400, true)
+		mk("FracEq_Head", 18, 400)
+		mk("FracEq_Item", 23, 400)
+		mk("FracEq_Small", 17, 400)
+		mk("FracEq_Slot", 16, 400)
+	end
+	EqFonts()
+	hook.Add("OnScreenSizeChanged", "FracEq_Fonts", EqFonts)
+	local function U(n) return math.floor(n * ScrH() / 1080) end
+	local function EOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+
+	-- a pool of light under the weapon
+	local ellipseCache = {}
+	local function Ellipse(cx, cy, rx, ry)
+		local key = math.floor(rx) .. "_" .. math.floor(ry)
+		local base = ellipseCache[key]
+		if not base then
+			base = {}
+			for i = 0, 31 do
+				local a = i / 32 * math.pi * 2
+				base[#base + 1] = { math.cos(a) * rx, math.sin(a) * ry }
+			end
+			ellipseCache[key] = base
+		end
+		local poly = {}
+		for i = 1, #base do poly[i] = { x = cx + base[i][1], y = cy + base[i][2] } end
+		draw.NoTexture()
+		surface.DrawPoly(poly)
+	end
+
+	local SLOT_ORDER = { "sight", "mount", "barrel", "grip", "underbarrel", "magwell" }
+	local SLOT_NAME = { sight = "Sight", mount = "Mount", barrel = "Muzzle", grip = "Grip", underbarrel = "Underbarrel", magwell = "Magazine" }
+	-- where each slot sits along the gun (t: 0 back .. 1 front) and up/down (-1..1)
+	local SLOT_ANCHOR = { sight = { 0.45, 1 }, mount = { 0.68, 0.85 }, barrel = { 1, 0.3 }, grip = { 0.52, -0.95 }, underbarrel = { 0.74, -0.6 }, magwell = { 0.4, -0.85 } }
+	-- box positions on the stage (fractions), for a gun whose muzzle points right
+	local SLOT_BOX = { sight = { 0.28, 0.13 }, mount = { 0.62, 0.13 }, barrel = { 0.84, 0.44 }, grip = { 0.40, 0.84 }, underbarrel = { 0.70, 0.78 }, magwell = { 0.12, 0.72 } }
+
+	-- placement of an attachment name, the same lookup the server uses
+	local function PlacementOf(att)
+		local placement
+		for _, tbl in pairs(hg.attachments or {}) do
+			placement = tbl[att] and tbl[att][1] or placement
+		end
+		return placement
+	end
+
 	CreateMenu = function()
 		if IsValid(hg.attachmentsMenuPanel) then
 			hg.attachmentsMenuPanel:Remove()
 			hg.attachmentsMenuPanel = nil
 		end
-	
-		local tblcpy = refreshtbl()
 
-		local frame = vgui.Create( "ZFrame" )
+		-- stage (weapon + slot boxes) on the left, the list on the right
+		local LIST_W = U(470)
+		local W, H = U(1180), U(660)
+		local frame = vgui.Create("EditablePanel")
 		hg.attachmentsMenuPanel = frame
-		frame:SetTitle("")
-		frame:SetSize( ScrW() / 3, ScrH() / 2 )
-		frame:SetPos( ScrW() * 0.5 - frame:GetWide() * 0.5,ScrH() + 500 )
+		frame:SetSize(W, H)
+		frame:Center()
 		frame:MakePopup()
 		frame:SetKeyboardInputEnabled(false)
+		frame.born = RealTime()
+		local pad = U(28)
 
-		frame:SetAlpha(0)
-	
-		frame:MoveTo(frame:GetX(), ScrH() / 2 - frame:GetTall() / 2, 0.5, 0, 0.3, function() end)
-		frame:AlphaTo( 255, 0.2, 0.1, nil )
+		local wep = IsValid(lply) and lply:GetActiveWeapon()
+		local wepName = IsValid(wep) and ((isstring(wep.PrintName) and wep.PrintName ~= "" and wep.PrintName ~= "Scripted Weapon") and wep.PrintName or string.NiceName((wep:GetClass():gsub("^weapon_", "")))) or "No weapon"
+		if isstring(wepName) and string.sub(wepName, 1, 1) == "#" then wepName = language.GetPhrase(string.sub(wepName, 2)) end
 
-		function frame:First()
-		end 
-
-		local lbl = vgui.Create("DLabel", frame)
-		lbl:SetText( "" )
-		lbl:SetFont("ZCity_Tiny")
-		lbl:SetSize(0, ScreenScaleH(15))
-		lbl:Dock(BOTTOM)
-		lbl:DockMargin(10,0,0,10)
-
-		lbl.Paint = function(self, w, h)
-			draw.SimpleText("LMB - Add attachment | RMB - remove attachment", "ZCity_Tiny", w * 0.5, h * 0.5, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		frame.Paint = function(self, w, h)
+			local k = EOut((RealTime() - self.born) / 0.25)
+			self:SetAlpha(255 * k)
+			local K = hg.Kit
+			K.Plate(0, 0, w, h, 255, 6)
+			K.Glow(w * 0.3, h * 0.5, w * 0.34, h * 0.42, 255, 236, 200, 22)
+			-- header
+			draw.SimpleText(K.Say("attachments", "Attachments", 0.05, 0.5), "FracK_Head", pad, pad, Color(238, 232, 220), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText(tostring(wepName), "FracK_Text", pad + 2, pad + U(54), Color(160, 154, 144), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			draw.SimpleText("Click to fit, right click to take off, click a slot to filter", "FracEq_Small", pad, h - pad, Color(150, 144, 134), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 		end
 
-		local scroll = vgui.Create("DScrollPanel",frame)
-		scroll:Dock(FILL)
-		frame.scroll = scroll
-	
-		local sbar = scroll:GetVBar()
-		sbar:SetHideButtons(true)
-
-		function sbar:Paint(w, h)
-			draw.RoundedBox(0, 0, 0, w, h, clr_blackalpha)
+		local close = vgui.Create("DButton", frame)
+		close:SetText("")
+		close:SetSize(U(30), U(30))
+		close:SetPos(W - pad - U(30) + U(6), pad - U(4))
+		close.Paint = function(self, w, h)
+			local c = self:IsHovered() and 255 or 140
+			surface.SetDrawColor(c, c, c, 255)
+			local m = U(9)
+			for o = 0, 1 do
+				surface.DrawLine(m + o, m, w - m + o, h - m)
+				surface.DrawLine(w - m + o, m, m + o, h - m)
+			end
+		end
+		close.DoClick = function()
+			surface.PlaySound("buttons/lightswitch2.wav")
+			frame:Remove()
 		end
 
-		function sbar.btnGrip:Paint(w, h)
-			self.lerpcolor = Lerp(FrameTime() * 10, self.lerpcolor or 0.2,(self:IsHovered() and 1 or 0.2))
-			draw.RoundedBox(0, 0, 0, w, h, Color(100 * self.lerpcolor, 10, 10))
+		-------------------------------------------------------------------
+		-- stage: the weapon turning slowly, a box per slot with a line to
+		-- roughly where that part sits on the gun. Clicking a box filters
+		-- the list on the right to that slot.
+		-------------------------------------------------------------------
+		frame.filter = nil
+		local stageX, stageY = pad, pad + U(96)
+		local stageW = W - pad * 2 - LIST_W - U(32)
+		local stageH = H - pad * 2 - U(96) - U(34)
+		local stage = vgui.Create("DPanel", frame)
+		stage:SetPos(stageX, stageY)
+		stage:SetSize(stageW, stageH)
+		stage.Paint = function(self, w, h)
+			-- soft pool of light under the weapon
+			local cx, cy = w / 2, h * 0.66
+			for i = 4, 1, -1 do
+				surface.SetDrawColor(255, 255, 255, 3 + (4 - i) * 2)
+				Ellipse(cx, cy, w * 0.13 * i, h * 0.025 * i)
+			end
 		end
 
-		scroll.Think = function()
-			//tblcpy = refreshtbl()
+		local anchors = {} -- slot -> {x, y} in stage coords, filled while the model draws
+		local frontRight = true
+		local mdl = vgui.Create("DModelPanel", stage)
+		mdl:Dock(FILL)
+		mdl:SetMouseInputEnabled(false)
+		mdl:SetFOV(28)
+		mdl:SetAmbientLight(Color(55, 55, 55))
+		mdl:SetDirectionalLight(BOX_TOP, Color(255, 255, 255))
+		mdl:SetDirectionalLight(BOX_FRONT, Color(150, 150, 150))
+		mdl:SetDirectionalLight(BOX_RIGHT, Color(80, 80, 80))
+		local geo -- model geometry, worked out once the model is set
+		local worldModel = IsValid(wep) and isstring(wep.WorldModel) and wep.WorldModel ~= "" and wep.WorldModel or nil
+		if worldModel then
+			mdl:SetModel(worldModel)
+			local ent = mdl:GetEntity()
+			if IsValid(ent) then
+				local mins, maxs = ent:GetRenderBounds()
+				local size = maxs - mins
+				local center = (mins + maxs) * 0.5
+				-- the long horizontal axis is the barrel; the muzzle attachment
+				-- (if the model has one) says which end is the front
+				local L = size.x >= size.y and Vector(1, 0, 0) or Vector(0, 1, 0)
+				local half = (size.x >= size.y and size.x or size.y) * 0.5
+				local front = 1
+				local mz = ent:LookupAttachment("muzzle")
+				if mz and mz > 0 then
+					local a = ent:GetAttachment(mz)
+					if a then
+						local lp = ent:WorldToLocal(a.Pos)
+						if (lp - center):Dot(L) < 0 then front = -1 end
+					end
+				end
+				geo = { center = center, L = L * front, half = half, halfZ = size.z * 0.5, len = size:Length() }
+				local perp = L:Cross(Vector(0, 0, 1))
+				mdl:SetLookAt(vector_origin)
+				mdl:SetCamPos(perp * geo.len * 1.9 + Vector(0, 0, geo.len * 0.18))
+			end
+		end
+
+		function mdl:LayoutEntity(ent)
+			if not geo then return end
+			-- gentle sway instead of a full spin, so the side stays readable
+			local ang = Angle(0, math.sin(RealTime() * 0.45) * 16, 0)
+			ent:SetAngles(ang)
+			local c = Vector(geo.center)
+			c:Rotate(ang)
+			ent:SetPos(-c)
+		end
+
+		function mdl:PostDrawModel(ent)
+			if not geo then return end
+			-- where the slot points are in the picture, worked out from the camera
+			-- (ToScreen gives screen numbers here, not the panel's)
+			local w, h = self:GetSize()
+			local cp = self:GetCamPos()
+			local cam = self.aLookAngle or (self:GetLookAt() - cp):Angle()
+			local fw, rt, up = cam:Forward(), cam:Right(), cam:Up()
+			local lens = w / 2 / math.tan(math.rad(self:GetFOV() / 2))
+			for slot, an in pairs(SLOT_ANCHOR) do
+				local lp = geo.center + geo.L * ((an[1] - 0.5) * 2 * geo.half) + Vector(0, 0, an[2] * geo.halfZ)
+				local d = ent:LocalToWorld(lp) - cp
+				local deep = math.max(d:Dot(fw), 1)
+				local a = anchors[slot] or {}
+				a.x = math.Clamp(w / 2 + d:Dot(rt) / deep * lens, 0, w)
+				a.y = math.Clamp(h / 2 - d:Dot(up) / deep * lens, 0, h)
+				anchors[slot] = a
+			end
+			if anchors.barrel then frontRight = anchors.barrel.x >= w / 2 end
+		end
+
+		-- which slots this weapon has, and what's on them
+		local function SlotState()
+			local fitted = IsValid(wep) and wep:GetNetVar("attachments") or {}
+			local av = IsValid(wep) and wep.availableAttachments or {}
+			local pockets = {}
+			for _, v in ipairs(refreshtbl() or {}) do
+				if not v[2] then
+					local plc = PlacementOf(v[1])
+					if plc then pockets[plc] = (pockets[plc] or 0) + 1 end
+				end
+			end
+			local out = {}
+			for _, slot in ipairs(SLOT_ORDER) do
+				local f = fitted[slot]
+				local fittedName = istable(f) and isstring(f[1]) and f[1] ~= "empty" and f[1] or nil
+				local supported = false
+				if istable(av[slot]) then
+					for k, v in pairs(av[slot]) do
+						if k ~= "empty" and k ~= "noblock" and istable(v) then supported = true break end
+					end
+				end
+				if fittedName or supported or pockets[slot] then
+					out[#out + 1] = { slot = slot, fitted = fittedName, pockets = pockets[slot] or 0 }
+				end
+			end
+			return out
+		end
+
+		mdl.PaintOver = function(self, w, h)
+			if not geo then
+				draw.SimpleText(IsValid(wep) and "" or "Nothing in your hands.", "FracEq_Sub", w / 2, h / 2, Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+				return
+			end
+			-- lines from each box to its point on the gun
+			for _, box in ipairs(stage.boxes or {}) do
+				local an = anchors[box.slot]
+				if IsValid(box) and an and box:IsVisible() then
+					local bx, by = box:GetPos()
+					local bw, bh = box:GetSize()
+					local sx = (an.x < bx) and bx or (an.x > bx + bw and bx + bw or an.x)
+					local sy = (an.y < by) and by or (an.y > by + bh and by + bh or by + bh / 2)
+					local hot = box.hov or 0
+					local sel = frame.filter == box.slot
+					local al = 50 + 120 * math.max(hot, sel and 1 or 0)
+					local K = hg.Kit
+					K.Line(sx, sy, an.x, an.y, math.max(1.2, U(1.6)), 232, 226, 214, al)
+					K.Disc(an.x, an.y, U(3) + math.sin(RealTime() * 2.4 + box.phase) * U(0.8), 236, 230, 218, al + 60)
+				end
+			end
+		end
+
+		local function BuildBoxes()
+			for _, b in ipairs(stage.boxes or {}) do if IsValid(b) then b:Remove() end end
+			stage.boxes = {}
+			if not geo then return end
+			for i, st in ipairs(SlotState()) do
+				local box = vgui.Create("DButton", stage)
+				box:SetText("")
+				box:SetSize(U(176), U(54))
+				box.slot, box.st, box.hov, box.phase = st.slot, st, 0, i * 1.3
+				box.born = RealTime() + i * 0.05
+				box.Think = function(self)
+					local f = SLOT_BOX[self.slot]
+					local fx = frontRight and f[1] or (1 - f[1])
+					local w, h = self:GetSize()
+					self:SetPos(math.Clamp(stageW * fx - w / 2, 0, stageW - w), math.Clamp(stageH * f[2] - h / 2, 0, stageH - h))
+				end
+				box.Paint = function(self, w, h)
+					local a = EOut((RealTime() - self.born) / 0.3)
+					self.hov = Lerp(FrameTime() * 12, self.hov, self:IsHovered() and 1 or 0)
+					local sel = frame.filter == self.slot
+					local open = math.max(self.hov, sel and 1 or 0)
+					local g = 34 + 26 * open
+					hg.Kit.Paper(0, 0, w, h, g, g * 0.97, g * 0.93, 255 * a, self.phase * 10, 1)
+					local s = self.st
+					draw.SimpleText(SLOT_NAME[s.slot] or string.NiceName(s.slot), "FracEq_Slot", U(12), U(9), Color(120, 120, 120, 255 * a))
+					if s.pockets > 0 then
+						draw.SimpleText(s.pockets .. " in pockets", "FracEq_Slot", w - U(10), U(9), Color(150, 150, 150, 255 * a), TEXT_ALIGN_RIGHT)
+					end
+					local name = s.fitted and (hg.attachmentslaunguage[s.fitted] or s.fitted) or "empty"
+					draw.SimpleText(name, "FracEq_Item", U(12), h - U(8), s.fitted and Color(240, 240, 240, 255 * a) or Color(95, 95, 95, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+				end
+				box.DoClick = function(self)
+					surface.PlaySound("buttons/lightswitch2.wav")
+					frame.filter = (frame.filter ~= self.slot) and self.slot or nil
+					frame:RefreshTbl()
+				end
+				stage.boxes[#stage.boxes + 1] = box
+			end
+		end
+
+		local scroll
+		local function Section(text)
+			local p = vgui.Create("DPanel")
+			p:SetTall(U(34))
+			p:Dock(TOP)
+			p.Paint = function(self, w, h)
+				draw.SimpleText(text, "FracEq_Head", 0, h - U(8), Color(120, 120, 120), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+				surface.SetDrawColor(255, 255, 255, 18)
+				surface.DrawRect(0, h - 1, w, 1)
+			end
+			scroll:AddItem(p)
+		end
+
+		local function Row(v, idx)
+			local on = v[2]
+			local name = hg.attachmentslaunguage[v[1]]
+			local row = vgui.Create("DButton")
+			row:SetText("")
+			row:SetTall(U(58))
+			row:Dock(TOP)
+			row.born = RealTime() + idx * 0.03
+			row.hov = 0
+			row.Paint = function(self, w, h)
+				local a = EOut((RealTime() - self.born) / 0.25)
+				self.hov = Lerp(FrameTime() * 14, self.hov, self:IsHovered() and 1 or 0)
+				local hv = self.hov
+				if hv > 0.01 then hg.Kit.Stroke(-U(4), U(2), w - U(80), h - U(4), hg.Kit.Out(hv), 82, 77, 71, 200 * a) end
+				local tx = U(14) + U(42) + U(14)
+				draw.SimpleText(name, "FracEq_Item", tx + hv * U(4), h / 2 - U(2), Color(on and 245 or 200, on and 245 or 200, on and 245 or 200, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+				draw.SimpleText(on and "Fitted" or "In your pockets", "FracEq_Small", tx + hv * U(4), h / 2 + U(3), Color(140 + 60 * hv, 134 + 60 * hv, 125 + 60 * hv, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			end
+
+			local img = vgui.Create("DImage", row)
+			img:SetSize(U(42), U(42))
+			img:SetPos(U(14), U(8))
+			img:SetMouseInputEnabled(false)
+			if hg.attachmentsIcons[v[1]] then img:SetImage(hg.attachmentsIcons[v[1]]) end
+
+			local dropB = vgui.Create("DButton", row)
+			dropB:SetText("")
+			dropB:Dock(RIGHT)
+			dropB:SetWide(U(78))
+			dropB:DockMargin(0, U(14), U(6), U(14))
+			dropB.Paint = function(self, w, h)
+				local hv = self:IsHovered()
+				self.k = hg.Kit.To(self.k or 0, hv and 1 or 0, 14)
+				hg.Kit.Painted("Drop", "FracEq_Small", w / 2, h / 2, 1, hg.Kit.Out(self.k), 1, 160)
+			end
+			dropB.DoClick = function()
+				surface.PlaySound("buttons/lightswitch2.wav")
+				dropAttachment(v[1])
+			end
+
+			row.DoClick = function()
+				if on then return end
+				surface.PlaySound("buttons/lightswitch2.wav")
+				addAttachment(v[1])
+			end
+			row.DoRightClick = function()
+				if not on then return end
+				surface.PlaySound("buttons/lightswitch2.wav")
+				removeAttachment(v[1])
+			end
+			scroll:AddItem(row)
 		end
 
 		function frame:RefreshTbl()
-			tblcpy = refreshtbl()
+			local list = refreshtbl() or {}
+			if IsValid(scroll) then scroll:Remove() end
+			BuildBoxes()
+			scroll = vgui.Create("DScrollPanel", frame)
+			scroll:SetPos(W - pad - LIST_W, pad + U(96))
+			scroll:SetSize(LIST_W, H - pad * 2 - U(96) - U(34))
+			frame.scroll = scroll
+			local sbar = scroll:GetVBar()
+			sbar:SetHideButtons(true)
+			sbar:SetWide(U(4))
+			sbar.Paint = function(_, w, h) surface.SetDrawColor(255, 255, 255, 12) surface.DrawRect(0, 0, w, h) end
+			sbar.btnGrip.Paint = function(s, w, h) surface.SetDrawColor(255, 255, 255, s:IsHovered() and 160 or 70) surface.DrawRect(0, 0, w, h) end
 
-			if IsValid(scroll) then
-				scroll:Remove()
+			local fitted, loose = {}, {}
+			local filter = frame.filter
+			for _, v in ipairs(list) do
+				if hg.attachmentslaunguage[v[1]] and (not filter or PlacementOf(v[1]) == filter) then
+					if v[2] then fitted[#fitted + 1] = v else loose[#loose + 1] = v end
+				end
 			end
 
-			scroll = vgui.Create("DScrollPanel", frame)
-			scroll:Dock(FILL)
-			frame.scroll = scroll
-			
-			table.sort(tblcpy, function(a, b) return ((string.byte(a[1][1], 1, 1) + (a[2] and 9999 or 0)) > (string.byte(b[1][1], 1, 1) + (b[2] and 9999 or 0))) end)
-			for k, v in pairs(tblcpy) do
-				if !hg.attachmentslaunguage[v[1]] then continue end
-				local but = vgui.Create("DButton")
-				but:SetText( hg.attachmentslaunguage[v[1]]..(v[2] and " - on the weapon" or "") )
-				but:SetFont("ZCity_Tiny")
-				but:Dock( TOP )
-				but:DockMargin( 0, 0, 0, 5 )
-				but:SetSize(0, ScreenScaleH(20))
+			-- filtered to one slot: a header that clears the filter when clicked
+			if filter then
+				local hdr = vgui.Create("DButton")
+				hdr:SetText("")
+				hdr:SetTall(U(38))
+				hdr:Dock(TOP)
+				hdr.Paint = function(self, w, h)
+					local hv = self:IsHovered()
+					draw.SimpleText("Showing: " .. (SLOT_NAME[filter] or string.NiceName(filter)), "FracEq_Head", 0, h / 2, Color(220, 220, 220), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					draw.SimpleText("Show all", "FracEq_Small", w - U(4), h / 2, hv and Color(240, 240, 240) or Color(120, 120, 120), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					surface.SetDrawColor(255, 255, 255, 30)
+					surface.DrawRect(0, h - 1, w, 1)
+				end
+				hdr.DoClick = function()
+					surface.PlaySound("buttons/lightswitch2.wav")
+					frame.filter = nil
+					frame:RefreshTbl()
+				end
+				scroll:AddItem(hdr)
+			end
+			local byName = function(a, b) return hg.attachmentslaunguage[a[1]] < hg.attachmentslaunguage[b[1]] end
+			table.sort(fitted, byName)
+			table.sort(loose, byName)
 
-				local but2 = vgui.Create("DButton", but)
-				but2:SetText( "Drop" )
-				but2:SetFont("ZCity_SuperTiny")
-				but2:Dock( RIGHT )
-
-				but2.Paint = function(self, w, h)
-					surface.SetDrawColor(50, 0, 0, 125)
-					surface.DrawRect(0, 0, w, h)
+			if #fitted == 0 and #loose == 0 then
+				local p = vgui.Create("DPanel")
+				p:SetTall(U(120))
+				p:Dock(TOP)
+				p.Paint = function(self, w, h)
+					draw.SimpleText(filter and "Nothing for this slot." or "Nothing to fit.", "FracEq_Item", w / 2, h / 2 - U(6), Color(170, 170, 170), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+					draw.SimpleText("Pick up scopes, grips and the like.", "FracEq_Sub", w / 2, h / 2 + U(4), Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 				end
-
-				but2.DoClick = function()
-					dropAttachment(v[1])
-				end
-
-				but.Paint = function(self, w, h)
-					surface.SetMaterial(mat)
-					local typea = string.byte(v[1], 1, 1) - 100
-					surface.SetDrawColor(v[2] and 50 or 100, v[2] and 0 or typea * 9, 0, 255)
-					surface.DrawTexturedRect(0, 0, w, h)
-				end
-	
-				local img = vgui.Create("DImage", but)
-				img:SetSize(ScreenScaleH(20), ScreenScaleH(20))
-				img:Dock(LEFT)
-				img:DockMargin( 5, 0, 0, 0 )
-				if hg.attachmentsIcons[v[1]] then
-					img:SetImage( hg.attachmentsIcons[v[1]] )
-				end
-
-				/*but.Think = function()
-					if !hg.attachmentslaunguage[tblcpy[k][1]] then return end
-	
-					img:SetImage( hg.attachmentsIcons[tblcpy[k][1]] )
-	
-					but:SetText( hg.attachmentslaunguage[tblcpy[k][1]]..(tblcpy[k][2] and " - on the weapon" or "") )
-				end*/
-	
-				but.DoClick = function()
-					if v[2] then return end
-	
-					addAttachment(v[1])
-				end
-	
-				but.DoRightClick = function()
-					if !v[2] then return end
-	
-					removeAttachment(v[1])
-				end
-	
-				scroll:AddItem(but)
+				scroll:AddItem(p)
+				return
+			end
+			local n = 0
+			if #fitted > 0 then
+				Section("On the weapon")
+				for _, v in ipairs(fitted) do n = n + 1 Row(v, n) end
+			end
+			if #loose > 0 then
+				Section("In your pockets")
+				for _, v in ipairs(loose) do n = n + 1 Row(v, n) end
 			end
 		end
 
 		frame:RefreshTbl()
 	end
-
 	concommand.Add("hg_get_attachments", function(ply, cmd, args)
 		CreateMenu()
 	end)

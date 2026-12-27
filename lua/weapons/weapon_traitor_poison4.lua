@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_base"
 SWEP.PrintName = "Curare vial"
-SWEP.Instructions = "Curare only becomes active when it contaminates a wound or is introduced directly to the bloodstream; it is not active when ingested orally. This poison causes weakness of the skeletal muscles and, when administered in a sufficient dose, eventual death by asphyxiation due to paralysis of the diaphragm."
+SWEP.Instructions = "Curare only becomes active when it contaminates a wound or is introduced directly to the bloodstream; it is not active when ingested orally. This poison causes weakness of the skeletal muscles and, when administered in a sufficient dose, eventual death by asphyxiation due to paralysis of the diaphragm.\n\nNote: one of Dante's favorite weapons."
 SWEP.Category = "ZCity Other"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -115,100 +115,57 @@ local whitelist = {
 	["weapon_hg_glassshard_taped"] = true,
 	["weapon_hg_machete"] = true,
 	["weapon_hg_shovel"] = true,
+	-- anything else with an edge or a point that goes in
+	["weapon_bayonet"] = true,
+	["weapon_kabar"] = true,
+	["weapon_kitchenknife"] = true,
+	["weapon_scalpel"] = true,
+	["weapon_screwdriver"] = true, ["weapon_hg_scissors"] = true,
+	["weapon_tridagger"] = true,
+	["weapon_drill"] = true,
+	["weapon_hatchethmcd"] = true,
+	["weapon_hg_cleaver"] = true,
+	["weapon_hg_boxcutter"] = true, ["weapon_hg_pushdagger"] = true, ["weapon_hg_swissknife"] = true, ["weapon_hg_sickle"] = true, ["weapon_hg_hookedwrench"] = true,
+	["weapon_hg_bottlebroken2"] = true, ["weapon_hg_bottlebroken3"] = true, ["weapon_hg_bottlebroken4"] = true,
+	["weapon_hg_crovel"] = true,
+	["weapon_hg_crowbar_gordon"] = true,
+	["weapon_hg_dragonslayer"] = true,
+	["weapon_hg_fireaxe"] = true,
+	["weapon_hg_katana"] = true,
+	["weapon_hg_kukri"] = true,
+	["weapon_hg_mace"] = true,
+	["weapon_hg_pickaxe"] = true,
+	["weapon_hg_pitchfork"] = true,
+	["weapon_hg_razor"] = true,
+	["weapon_hg_taiga"] = true,
+	["weapon_hg_zweihander"] = true,
+	["weapon_hg_throwingknife"] = true,
+	["weapon_hg_beartrap"] = true,
+	-- injections
+	["weapon_heroin"] = true,
+	["weapon_fury13"] = true,
+	["weapon_fury16"] = true,
 }
 
+-- everything else that cuts or goes in (Curare only works from a blade)
+local function CanLace(wep)
+	local class = wep:GetClass()
+	if whitelist[class] then return true end
+	if not (wep.ismelee2 or wep.Base == "weapon_melee" or class == "weapon_melee") then return false end
+	return wep.DamageType == DMG_SLASH or wep.DamageTypeSecondary == DMG_SLASH or wep.DamageSecondaryType == DMG_SLASH
+end
+
 if CLIENT then
-	local col1 = Color(0, 0, 0, 150)
-	local col2 = Color(0, 0, 0, 200)
-
-	local gradient_u = Material("vgui/gradient-u")
-	local function PaintButton(self,w,h)
-		BlurBackground(self)
-		surface.SetDrawColor(110, 0, 0, 155)
-		surface.SetMaterial(gradient_u)
-		surface.DrawTexturedRect( 0, 0, w, h )
-
-		surface.SetDrawColor( 70, 0, 0, 128)
-		surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-	end
-
-	local gradient_d = Material("vgui/gradient-d")
-	local function PaintFrame(self,w,h)
-		BlurBackground(self)
-		surface.SetDrawColor(50, 0, 0, 155)
-		surface.SetMaterial(gradient_d)
-		surface.DrawTexturedRect( 0, 0, w, h )
-
-		surface.SetDrawColor( 150, 0, 0, 128)
-		surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-	end
+	-- pick what to lace (homigrad/hud/cl_frac_look_ui.lua)
 	OpenMenu = function()
-		local frame = vgui.Create("ZFrame")
-        frame:SetSize(400, 300)
-        frame:Center()
-        frame:SetDraggable(false)
-        frame:MakePopup()
-        frame:SetBackgroundBlur(true)
-        frame:SetSizable(false)
-
-		function frame:Paint( w,h )
-			PaintFrame(self,w,h)
-		end
-        frame:SetDeleteOnClose(true)
-
-        --frame.Paint = function(self, w, h)
-        --    draw.RoundedBox(10, 0, 0, w, h, col1) 
-        --    surface.SetDrawColor(255, 0, 0, 255) 
-        --    surface.DrawOutlinedRect(0, 0, w, h)
-        --end
-
-		local dscroll = vgui.Create("DScrollPanel", frame)
-		dscroll:Dock(FILL)
-
-		local weps = lply:GetWeapons()
-
-		for i, wep in ipairs(ents.FindInSphere(lply:GetPos(), 64)) do
-			if !wep:IsWeapon() or IsValid(wep:GetOwner()) then continue end
-
-			table.insert(weps, wep)
-		end
-		
-		for i, wep in ipairs(weps) do
-			if not whitelist[wep:GetClass()] then continue end
-			
-			local but = vgui.Create("DButton", dscroll)
-			but:SetText("Poison " .. wep.PrintName)
-			but:SetFont("HomigradFontSmall")
-			but:SetPos(50, 150)
-			but:SetSize(300, 50)
-			but:Dock(TOP)
-
-			but.Paint = function(self, w, h)
-				PaintButton(self,w,h)
-				--[[draw.RoundedBox(10, 0, 0, w, h, col2) 
-				surface.SetDrawColor(255, 0, 0, 255) 
-				surface.DrawOutlinedRect(0, 0, w, h)]]
-			end
-
-			but.DoClick = function()
-				net.Start("choose_poison")
-				net.WriteEntity(wep)
-				net.SendToServer()
-
-				frame:Close()
-				lply:ChatPrint((wep.PrintName or "Weapon").." was poisoned!")
-			end
+		if hg.OpenCurareMenu then
+			hg.OpenCurareMenu(CanLace)
 		end
 	end
 
 	function SWEP:DrawHUD()
-		if GetViewEntity() ~= lply then return end
-		if lply:InVehicle() then return end
-        local tr = self:GetEyeTrace()
-        local toScreen = tr.HitPos:ToScreen()
-
-        surface.SetDrawColor(255,255,255,155)
-        surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
+		if GetViewEntity() ~= LocalPlayer() or LocalPlayer():InVehicle() or not hg.PoisonLook then return end
+		hg.PoisonLook(self, { idle = "Attack: choose a weapon to lace" })
 	end
 end
 
@@ -217,7 +174,8 @@ if SERVER then
 
 	net.Receive("choose_poison", function(len, ply)
 		local wep = net.ReadEntity()
-		if not IsValid(ply) or not ply:Alive() or ply.organism.otrub then return end
+		if not IsValid(ply) or not ply:Alive() or not ply.organism or ply.organism.otrub then return end
+		if not IsValid(wep) then return end
 
 		local weps = ply:GetWeapons()
 		for i, wep in ipairs(ents.FindInSphere(ply:GetPos(), 64)) do
@@ -227,19 +185,13 @@ if SERVER then
 		end
 
 		local plywep = ply:GetActiveWeapon()
-		if table.HasValue(weps, wep) and IsValid(plywep) and plywep ~= NULL and plywep ~= nil and plywep:GetClass() == "weapon_traitor_poison4" and plywep:GetOwner() == ply and whitelist[wep:GetClass()] then
-			plywep:DoPoison(wep)
-			plywep:Remove()
-			ply:SelectWeapon(wep)
-		else -- prank
-			if (not org.poison4notificate) and ((org.poison4 + 20) < CurTime()) then
-				org.poison4notificate = true
-				org.owner:Notify("I'm doing.. Something.. Wrong...", true, "poison4", 3)
-				org.owner:EmitSound( ( ThatPlyIsFemale(org.owner) and "vo/npc/female01/moan0"..math.random(5)..".wav" ) or "vo/npc/male01/moan0"..math.random(5)..".wav")
-				org.o2.regen = 0
-				--hg.organism.AmputateLimb(org, "larm") -- жестокие видеоигры
-				--hg.organism.AmputateLimb(org, "rarm")
-			end
+		if table.HasValue(weps, wep) and IsValid(plywep) and plywep ~= NULL and plywep ~= nil and plywep:GetClass() == "weapon_traitor_poison4" and plywep:GetOwner() == ply and CanLace(wep) then
+			hg.Drugs.PourStart(plywep, wep, function()
+				plywep:DoPoison(wep)
+				if hg.PoisonDone then hg.PoisonDone(ply, wep, "Laced with curare") end
+				-- (something on the floor stays there)
+				if wep:GetOwner() == ply then ply:SelectWeapon(wep:GetClass()) end
+			end)
 		end
 	end)
 end

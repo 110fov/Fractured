@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Shovel"
 SWEP.Instructions = "A shovel may be big and slow but it can pack a punch.\n\nLMB to attack.\nRMB to block."
@@ -101,3 +101,7 @@ SWEP.AttackRads2 = 0
 
 SWEP.SwingAng = -5
 SWEP.SwingAng2 = 0
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1, hit = 0.36, dmg = 2, geo = { axis = Vector(-0.043, -0.135, -0.99), line = Vector(2.9, -1.38, 0.06), edge = Vector(0.7, -0.71, 0.07), r = -6, l = -15.5, l2 = -16 } })

@@ -6,6 +6,7 @@ SWEP.Secondary = {}
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Thaumaturgic Arm"
+SWEP.MeleeSize = 4 -- what it can block (melee_combat/sh_melee_combat.lua)
 SWEP.Instructions = [[
 Thaumaturgic arm allows for blood drainage right into user for later use in rituals.
 

@@ -108,7 +108,6 @@ local primary = {
     "weapon_doublebarrel",
     "weapon_mp5",
     "weapon_mp7",
-    "weapon_sks",
     "weapon_vpo136",
     "weapon_winchester",
 }

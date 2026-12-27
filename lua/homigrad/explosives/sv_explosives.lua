@@ -324,6 +324,11 @@ local ExpTypes = {
 function hg.PropExplosion(Ent, ExpType, Force, Mass)
 	if Ent.HasExploded then return end
 	Ent.HasExploded = true
+	-- the clouds of these come from cl_explosives.lua: the extra layers with them, burning oil or shrapnel too
+	local mid = Ent:LocalToWorld(Ent:OBBCenter())
+	if hg.SendBoomFX then hg.SendBoomFX(mid, math.Clamp(Force / 75, 0.9, 1.7), ExpType == "Fire" and 1 or ExpType == "Sharpnel" and 2 or 0) end
+	if hg.Propane and hg.Propane.Kind(Ent) then hg.Propane.Shards(Ent, nil, Ent.owner) end
+	if hg.gas_models and hg.gas_models[Ent:GetModel()] and hg.oil then hg.oil.Splash(mid, Ent.Volume or 20, Ent.owner) end
 	
     ExpTypes[ExpType](Ent,Force, Mass)
 end
@@ -338,6 +343,9 @@ local expItems = {
     ["models/props_c17/canister02a.mdl"] = {ExpType = "Sharpnel", Force = 45},
     ["models/props_c17/canister_propane01a.mdl"] = {ExpType = "Fire", Force = 50}
 }
+
+-- (the engine gives the names back in small letters)
+for mdl, v in pairs(table.Copy(expItems)) do expItems[string.lower(mdl)] = v end
 
 hg.expItems = expItems
 

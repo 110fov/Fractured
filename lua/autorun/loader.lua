@@ -6,7 +6,16 @@ hg.GitHub_ReposName = "Z-City" -- please add your real git fork!
 local hg_loadcontent = CreateConVar("hg_loadcontent", 1, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Toggle loading content to clients using 'resource.AddWorkshop' (need server restart to apply)")
 if SERVER and hg_loadcontent:GetBool() then
 	resource.AddWorkshop("3657897364") -- main content addon
+	-- Fractured content, split into three addons so each stays under the
+	-- ~2 GB GMA limit (bigger ones fail with "failed to parse addon"). They
+	-- replace the old 4.9 GB "fracture compact" (3849239168). Without them,
+	-- joining players miss the menu music, sounds, models and materials.
+	resource.AddWorkshop("3859097607") -- Fractured content 1
+	resource.AddWorkshop("3859101170") -- Fractured content 2
+	resource.AddWorkshop("3837816021") -- FracturedSoundContent
 	resource.AddWorkshop("3257937532") -- distac content
+	resource.AddWorkshop("2143558752") -- xdReanims base (animation base models)
+	resource.AddWorkshop("2916561591") -- wOS DynaBase (m_wos base + pointer models)
 end
 -- if hg.GitHub_ReposOwner and hg.GitHub_ReposOwner != "" then
 -- 	http.Fetch( "https://api.github.com/repos/" .. hg.GitHub_ReposOwner .. "/" .. hg.GitHub_ReposName .. "/commits?sha=" .. hg.GitHub_Branch .. "&per_page=1",

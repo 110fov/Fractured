@@ -1,0 +1,11 @@
+# kicks: -act server lua with h, b; -cl client lua; bot stands -gap in front
+param([string]$act='',[string]$cl='',[string]$tag='kk',[int]$cnt=16,[double]$step=0.1,[double]$at=0,[int]$third=1,[int]$yaw=110,[int]$dist=105,[int]$up=8,[int]$gap=58,[int]$cols=8,[int]$w=300,[string]$wep='weapon_hands_sh',[int]$pitch=0,[double]$x0=0.15,[double]$x1=0.85,[string]$log='')
+. "$PSScriptRoot\boot.ps1"; $n0=(gc "$gd\out_sv.txt").Count; $c0=(gc "$gd\out_cl.txt").Count; Clear-Shots $tag
+Invoke-Game sv "local h,b=CT.Host(),CT.Bot(1) h:KillSilent() b:KillSilent() for _,r in ipairs(ents.FindByClass('prop_ragdoll')) do r:Remove() end timer.Simple(0.1,function() h:Spawn() b:Spawn() h:SetMoveType(MOVETYPE_WALK) h:StripWeapons() h:Give('weapon_hands_sh') h:Give('$wep') h:SetPos(Vector(850,0,-140)) h:SetEyeAngles(Angle($pitch,180,0)) b:SetPos(Vector(850-$gap,0,-140)) b:SetEyeAngles(Angle(0,0,0)) timer.Simple(0.1,function() h:SetActiveWeapon(h:GetWeapon('$wep')) end) end)" 1.0 | sls ERR -ov bad; if($bad){return}
+$t=if($third){'true'}else{'nil'}
+Invoke-Game sv "local h,b=CT.Host(),CT.Bot(1) $act for i=0,8 do timer.Simple($at+i*0.25,function() local o=b.organism CT.Log('L',i,'botfake',IsValid(b.FakeRagdoll),'alive',b:Alive(),'cons',o and math.Round(o.consciousness or -1,2),'otrub',o and o.otrub,'hp',b:Health(),'st',hg.IsStumbling(b),'charge',h:GetNWFloat('hg_KickCharge')>0) $log end) end" 0.05 | sls ERR -ov bad; if($bad){return}
+Invoke-Game cl "CT.third=$t $cl timer.Simple($at,function() for i=0,$($cnt-1) do timer.Simple(0.02+i*$step,function() if $third==1 then CT.Shot(string.format('${tag}_%02d',i),LocalPlayer(),$yaw,$dist,$up) else CT.Screen(string.format('${tag}_%02d',i)) end end) end end) local ok,e=pcall(hg.KickChargePose,LocalPlayer(),LocalPlayer(),LocalPlayer():GetActiveWeapon()) if not ok then CT.Log('ERR',e) end" 0 | sls ERR
+Start-Sleep -Milliseconds ([int](1000*($at+$cnt*$step+0.8)))
+gc "$gd\out_sv.txt" | select -Skip $n0 | sls '^L |rror|^X' | %{$_.Line}
+gc "$gd\out_cl.txt" | select -Skip $c0 | sls 'rror|^X|^L ' | %{$_.Line}
+Full-Sheet $tag "$sp\$tag.jpg" $w $cols $x0 $x1

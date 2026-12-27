@@ -76,6 +76,9 @@ end )
 --]]
 
 hook.Add("OnEntityCreated", "CONV_COMPATIBILITY", function( ent )
+    -- fractured: only when somebody listens
+    local listen = hook.GetTable().OnCreatedEntity
+    if not (listen and next(listen)) and not (GAMEMODE and GAMEMODE.OnCreatedEntity) then return end
     ent:CONV_CallNextTick( function()
         local owner = ent:GetOwner()
         if IsValid(owner) then hook.Run( "OnCreatedEntity", owner, ent ) end

@@ -35,6 +35,7 @@ _prevKnockedOut = false, -- track unconscious transition
         _wasAiming = false, -- track aim state transitions for rescheduling
         windFrac = 0,      -- closure from movement speed (wind simulation)
         windMax = 0.80,    -- more squint at high speed
+        windMaxBhop = 0.32, -- the most of it while bunnyhopping
         windSpeedMin = 200, -- only start squinting at running speed
         windSpeedMax = 500, -- saturate at sprinting speed
         windCurve = 1.4,   -- gentle start at running speed, ramps up at high speed
@@ -419,7 +420,9 @@ local BLINK_COUNT_MAX = 4
             local lp = LocalPlayer()
             local alive = IsValid(lp) and lp:Alive()
             -- no squinting while no-clipping (flying around should not close the eyes)
+            -- while bhopping it is held back: they narrow and flutter, but you still see where you land
             local noclipping = alive and (lp:GetMoveType() == MOVETYPE_NOCLIP)
+            local bhopping = alive and hg and hg.BhopActive and hg.BhopActive(lp)
             local vlen = 0
             if alive and not noclipping then
                 vlen = getEffectiveSpeed()
@@ -431,6 +434,10 @@ local BLINK_COUNT_MAX = 4
                 t = math.Clamp((vlen - minS) / (maxS - minS), 0, 1); t = t ^ (eye.windCurve or 1.4) -- gentle start, ramps up at high speed
             end
             local targetWind = noclipping and 0 or ((eye.windMax or 0.35) * t)
+            if bhopping then
+                local gust = math.sin(now * 23) * math.sin(now * 7.3) * 0.5 + math.sin(now * 3.1) * 0.5
+                targetWind = math.min(targetWind, eye.windMaxBhop) * (1 + 0.22 * gust)
+            end
             local kWind = math.Clamp(ft * 3.0, 0, 1) -- slower, smoother easing
             eye.windFrac = Lerp(kWind, eye.windFrac, targetWind)
         end
@@ -535,7 +542,11 @@ local BLINK_COUNT_MAX = 4
         if TOOL_DISABLE_CLASSES[cls] then return end
         cam.Start2D()
             -- Mouse movement relax reduces the aim squint when aiming
-            drawOverlay(eye.frac, eye.consFrac + eye.waterFrac + eye.waterStutter + eye.windFrac + eye.dazedFrac)
+            -- high on TZP the eyes stay wide open: only a blink or closing them on purpose is left
+            local org = lp.organism
+            local high = lp:Alive() and lp:GetNWFloat("TZP", 0) > 0.3 and not (org and org.otrub)
+            eye.tzp = math.Approach(eye.tzp or 0, high and 1 or 0, FrameTime() * 2)
+            drawOverlay(eye.frac, (eye.consFrac + eye.waterFrac + eye.waterStutter + eye.windFrac + eye.dazedFrac) * (1 - eye.tzp))
         cam.End2D()
     end)
 

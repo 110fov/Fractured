@@ -49,6 +49,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 	local hg_divejump = CreateConVar("hg_divejump", "0", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Toggle dive jumps on crouch jump", 0, 1)
 	local hg_movement_speed_gain_mul = CreateConVar("hg_movement_speed_gain_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed gain", 0.01, 5)
 	local hg_movement_speed_lose_mul = CreateConVar("hg_movement_speed_lose_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed lose", 0.01, 5)
+	local hg_movement_backsprint_scale = CreateConVar("hg_movement_backsprint_scale", "0.5", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Backwards sprint speed as a fraction of forward sprint speed (0 disables sprinting backwards)", 0, 1)
 	local hg_movement_weightmul_mul = CreateConVar("hg_movement_weightmul_mul", "1", {FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY}, "Multiply speed lose", 0.01, 5)
 
 	local vomitVPAng, vecZero = Angle(1, 0, 0), Vector()
@@ -69,22 +70,22 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			return
 		end
 
-		if !hg.RagdollCombatInUse(ply) and (IsValid(ply.FakeRagdoll) or IsValid(ply:GetNWEntity("FakeRagdollOld"))) then
-			if IsValid(ply.FakeRagdoll) then
-				cmd:SetForwardMove(0)
-				cmd:SetSideMove(0)
+		-- Just stood up: the client still shows the old body for a moment, but the
+		-- legs are theirs again. They used to be held (and ducked) until it was gone.
+		local upFor = CurTime() - ply:GetNWFloat("hgUpAt", -10)
+		local risen = upFor >= 0 and upFor < 1
+		if !hg.RagdollCombatInUse(ply) and IsValid(ply.FakeRagdoll) and not (CLIENT and risen and ply.FakeRagdoll == ply.hgUpBody) then
+			cmd:SetForwardMove(0)
+			cmd:SetSideMove(0)
 
-				mv:SetForwardSpeed(0)
-				mv:SetSideSpeed(0)
-			end
-
-			mv:SetForwardSpeed(math.min(mv:GetForwardSpeed(), 50))
-			mv:SetSideSpeed(math.min(mv:GetSideSpeed(), 50))
+			mv:SetForwardSpeed(0)
+			mv:SetSideSpeed(0)
 
 			cmd:RemoveKey(IN_JUMP)
 			mv:RemoveKey(IN_JUMP)
 
-			cmd:AddKey(IN_DUCK)
+			-- (a bot keeps its command from one tick to the next: it would stay crouched for good)
+			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 
 			if ply.MovementInertia then
@@ -103,7 +104,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			return
 		end
 
-		local runnin = ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_FORWARD)
+		-- Sprinting backwards is allowed, but at hg_movement_backsprint_scale of
+		-- the forward sprint speed (see the back running debuff below).
+		local backsprint_mul = hg_movement_backsprint_scale:GetFloat()
+		local back_sprinting = backsprint_mul > 0 and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) and not ply:KeyDown(IN_FORWARD)
+		local runnin = ply:KeyDown(IN_SPEED) and not ply:Crouching() and (ply:KeyDown(IN_FORWARD) or back_sprinting)
 
 		--[[if runnin then
 			mv:SetSideSpeed(0) --meh
@@ -111,7 +116,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			cmd:RemoveKey(IN_BACK)
 		end]]
 
-		if not IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
+		if backsprint_mul <= 0 and not IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
 			cmd:RemoveKey(IN_SPEED)
 		end
 
@@ -176,7 +181,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		end
 
 		if ply:GetNetVar("vomiting", 0) > CurTime() then
-			cmd:AddKey(IN_DUCK)
+			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 			if ply == lply then ViewPunch(vomitVPAng) end
 		end
@@ -276,6 +281,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		--//
 
 		local speed = ply.CurrentSpeed
+		-- the first steps after getting up pick up speed instead of starting at once
+		if risen then
+			local pick = math.min(upFor / 0.6, 1)
+			speed = speed * (0.45 + 0.55 * pick * pick * (3 - 2 * pick))
+		end
 		--\\ Inertia
 		local ply_angles = cmd:GetViewAngles()
 
@@ -292,6 +302,10 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 
 			if(fm < 0)then
 				movement_penalty = math.max(movement_penalty, 1.3)
+				-- Backwards sprint: cap at the configured fraction of a forward sprint.
+				if back_sprinting then
+					movement_penalty = math.max(movement_penalty, 1 / backsprint_mul)
+				end
 			end
 
 			--if(CLIENT)then

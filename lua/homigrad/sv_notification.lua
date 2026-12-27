@@ -327,12 +327,10 @@ local function SCPCBThoughtOwner(ent)
         if IsValid(ply) then return ply end
     end
 
-    local ply = ent.ply
-    if IsValid(ply) and ply:IsPlayer() then return ply end
-
-    for _, ply in ipairs(player.GetAll()) do
-        if IsValid(ply.FakeRagdoll) and ply.FakeRagdoll == ent then return ply end
-        if hg and hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) == ent then return ply end
+    -- Only the body they are in right now. An old corpse still knows whose it
+    -- was, so hitting your own corpse told you that you had been hit.
+    for _, ply in player.Iterator() do
+        if ply.FakeRagdoll == ent then return ply end
     end
 end
 
@@ -570,7 +568,7 @@ hook.Add("EntityFireBullets", "SCPCB_HGThoughtNearMiss", function(entity, data)
     local oldCallback = data.Callback
     local shooter = IsValid(data.Attacker) and data.Attacker or (entity.GetOwner and entity:GetOwner() or entity)
 
-    data.Callback = function(attacker, tr, dmginfo)
+    data.Callback = function(attacker, tr, dmginfo, ...)
         shooter = IsValid(attacker) and attacker or shooter
         local hitPly = SCPCBThoughtOwner(tr.Entity)
         local blocked = false
@@ -601,7 +599,7 @@ hook.Add("EntityFireBullets", "SCPCB_HGThoughtNearMiss", function(entity, data)
             end
         end
 
-        if oldCallback then return oldCallback(attacker, tr, dmginfo) end
+        if oldCallback then return oldCallback(attacker, tr, dmginfo, ...) end
     end
 
 end)

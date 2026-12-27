@@ -6,10 +6,10 @@ local ybars = 30
 local xbars2 = 0
 local ybars2 = 0
 
-local gradient_d = Material("vgui/gradient-d")
-local gradient_u = Material("vgui/gradient-u")
-local gradient_l = Material("vgui/gradient-l")
-local gradient_r = Material("vgui/gradient-r")
+local gradient_d = hg.GradMat("vgui/gradient-d")
+local gradient_u = hg.GradMat("vgui/gradient-u")
+local gradient_l = hg.GradMat("vgui/gradient-l")
+local gradient_r = hg.GradMat("vgui/gradient-r")
 
 local sw, sh = ScrW(), ScrH()
 

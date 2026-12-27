@@ -114,6 +114,8 @@ if SERVER then
 		if wep.init and ((ply:GetUseEntity() ~= wep or not ply:KeyPressed(IN_USE)) and not ply.force_pickup) then return false end
 		if wep.init and wep.IsSpawned and ((ply.cooldown_grab or 0) > CurTime()) and not ply.force_pickup then return false end
 		if wep.PickupFunc and (wep:PickupFunc(ply) == true) then return false end
+		-- a second pistol: both, or change over? (homigrad/sh_dual_wield.lua)
+		if hg.Dual and wep.init and wep.IsSpawned and not ply.force_pickup and hg.Dual.Offer(ply, wep) then return false end
 
 		if ( ply:HasWeapon( wep:GetClass() ) ) then
 			if wep:Clip1() > 0 and ishgweapon(wep) then
@@ -132,8 +134,11 @@ if SERVER then
 			return false
 		end
 		
-		if weaponInv.CanInsert(ply, wep) == false then
-			local wep = ply.weaponInv[wep.weaponInvCategory][1]
+		if weaponInv.CanInsert(ply, wep) == false and not ply.hgDualTake then
+			local slot = ply.weaponInv[wep.weaponInvCategory]
+			local wep = slot[1]
+			-- (not the one in the hand, if there is another)
+			for i = 1, #slot do if slot[i] ~= ply:GetActiveWeapon() then wep = slot[i] break end end
 			
 			if IsValid(wep) then
 				ply:DropWeapon(wep)

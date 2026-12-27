@@ -6,33 +6,42 @@ local MC = hg.MeleeCombat
 
 util.AddNetworkString("hg_meleefx")
 
--- ── sounds ──────────────────────────────────────────────────────────────────────
+local hg_melee_debug = CreateConVar("hg_melee_debug", "0", FCVAR_NONE, "Print how every melee block was decided", 0, 1)
 
-local IMPACT_SOUNDS = {
-	metal = {"physics/metal/metal_solid_impact_hard1.wav", "physics/metal/metal_solid_impact_hard4.wav", "physics/metal/metal_solid_impact_hard5.wav"},
-	wood = {"physics/wood/wood_solid_impact_hard1.wav", "physics/wood/wood_solid_impact_hard2.wav", "physics/wood/wood_solid_impact_hard3.wav"},
-	stone = {"physics/concrete/concrete_impact_hard1.wav", "physics/concrete/concrete_impact_hard2.wav", "physics/concrete/concrete_impact_hard3.wav"},
-	glass = {"physics/glass/glass_impact_hard1.wav", "physics/glass/glass_impact_hard2.wav", "physics/glass/glass_impact_hard3.wav"},
-	flesh = {"physics/body/body_medium_impact_hard1.wav", "physics/body/body_medium_impact_hard3.wav", "physics/body/body_medium_impact_hard5.wav"},
-}
+-- ── effects (particles and weapon recoil are done by cl_melee_combat.lua) ───────
 
-local function impactSound(mat, pos, level, pitch)
-	local list = IMPACT_SOUNDS[mat] or IMPACT_SOUNDS.flesh
-	sound.Play(list[math.random(#list)], pos, level, pitch, 1)
-end
-
--- ── effects (particles are drawn by cl_melee_combat.lua) ───────────────────────
-
-function MC.Fx(tier, pos, normal, blockerMat, attackerMat)
+-- stumbles: 0 nobody, 1 the blocker, 2 the attacker steps back out of balance
+function MC.Fx(tier, pos, normal, blockerMat, attackerMat, blockerWep, attackerWep, stumbles)
 	net.Start("hg_meleefx", true)
 		net.WriteVector(pos)
 		net.WriteNormal(normal)
 		net.WriteUInt(MC.TIER[tier] or 1, 3)
 		net.WriteUInt(MC.MAT[blockerMat] or MC.MAT.flesh, 3)
 		net.WriteUInt(MC.MAT[attackerMat] or MC.MAT.flesh, 3)
+		net.WriteEntity(IsValid(blockerWep) and blockerWep or NULL)
+		net.WriteEntity(IsValid(attackerWep) and attackerWep or NULL)
+		net.WriteUInt(stumbles or 0, 2)
 	net.SendPVS(pos)
 end
 
+-- A step or two backwards, on the feet: three pushes that get weaker, so the legs walk it
+-- off. The body's part of it is drawn by the clients (cl_item_hands.lua: BodyDip)
+function MC.StumbleBack(ply, from, power)
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:InVehicle() then return false end
+	if not ply:OnGround() or (ply.hgStumbledAt or 0) > CurTime() - 0.7 then return false end
+	ply.hgStumbledAt = CurTime()
+	local dir = ply:GetPos() - from
+	dir.z = 0
+	if dir:LengthSqr() < 1 then dir = -ply:GetForward() end
+	dir:Normalize()
+	for i = 0, 2 do
+		timer.Simple(i * 0.1, function()
+			if not IsValid(ply) or not ply:Alive() or IsValid(ply.FakeRagdoll) or not ply:OnGround() then return end
+			ply:SetVelocity(dir * (power or 1) * (190 - i * 50))
+		end)
+	end
+	return true
+end
 -- roughly where the blocking weapon is: in front of the blocker's face
 local function guardPos(ply)
 	local pos, aim = hg.eye(ply)
@@ -73,31 +82,48 @@ end
 
 -- ── block resolution ────────────────────────────────────────────────────────────
 
-local function weaponDamage(wep)
-	return (IsValid(wep) and wep.DamagePrimary) or 8
+-- how hard this hit pushes on the guard; a charged swing pushes harder
+local function chargeMul(wep)
+	return IsValid(wep) and wep.hgSwing and wep.GetInAttack and wep:GetInAttack() and wep.hgSwing.dmg or 1
 end
 
+local function hitForce(wep)
+	return (MC.SizeForce[MC.GetSize(wep)] or 15) * chargeMul(wep)
+end
+
+local KICK = {parry = 2, strong = 4, weak = 9, broken = 11, smash = 14}
+
 --[[ Resolve a hit that a blocking player's guard caught. Returns the damage multiplier (1 = full damage)
-	and the tier ("parry" / "strong" / "weak").
+	and the tier ("parry" / "strong" / "weak", or "broken" / "smash" when the weapon was too big to block).
 	attacker, attackerWep: who swung and with what (attacker may be an NPC)
 	victim, victimWep: the blocking player and their weapon (must be blocking and have GetStartedBlocking)
 	opts.mul: the attack's damage multiplier so far (scales the stamina cost) ]]
 function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 	opts = opts or {}
 
-	local tier = MC.GetBlockTier(victimWep)
+	local timing, held = MC.GetBlockTier(victimWep)
+	local strength = MC.GuardStrength(held)
+	local stumbles = 0
+	local fails, sizeDiff = MC.GuardFails(attackerWep, victimWep)
+	local tier = fails or timing
 	local now = CurTime()
 	local org = victim.organism
 	local stamina = org and org.stamina
 	local isFists = MC.IsFists(victimWep)
 
 	local blockerMat = MC.GetMaterial(victimWep)
-	local attackerMat = attackerWep and IsValid(attackerWep) and MC.GetMaterial(attackerWep) or "flesh"
+	local attackerMat = MC.GetMaterial(attackerWep, true)
 
 	-- how much of the hit the guard stops
 	local stop = 1
 	if tier ~= "parry" then
-		stop = tier == "strong" and MC.StrongStop or MC.WeakStop
+		if fails then
+			stop = (fails == "smash" and MC.SmashStop or MC.BrokenStop)[timing]
+		else
+			stop = Lerp(strength, MC.WeakStop, MC.StrongStop)
+			-- a bigger weapon pushes more of the hit through
+			if sizeDiff > 0 then stop = stop * 0.8 end
+		end
 
 		-- a tired blocker holds the guard worse
 		if stamina and stamina[1] then
@@ -105,9 +131,8 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 			stop = stop * Lerp(frac, 0.5, 1)
 		end
 
-		-- a much heavier weapon pushes more of the hit through
-		local ratio = math.Clamp(weaponDamage(attackerWep) / weaponDamage(victimWep), 0.5, 2.5)
-		if ratio > 1 then stop = stop / math.sqrt(ratio) end
+		-- and so does one facing a charged swing
+		stop = stop / math.sqrt(math.Clamp(chargeMul(attackerWep), 1, 2.5))
 	end
 	local dmgMul = math.Clamp(1 - stop, 0, 1)
 
@@ -121,22 +146,18 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 		end
 
 		MC.Stagger(attacker, attackerWep, MC.ParryStagger)
-
-		if IsValid(attacker) and attacker:IsPlayer() then
-			local push = (attacker:GetPos() - victim:GetPos())
-			push.z = 0
-			attacker:SetVelocity(push:GetNormalized() * 160)
-		end
+		if MC.StumbleBack(attacker, victim:GetPos(), 1) then stumbles = 2 end
 	else
+		victim.hgGuardedAt = now
 		if isFists and victimWep.HandleBlockStamina then
-			victimWep:HandleBlockStamina(attacker, weaponDamage(attackerWep))
+			victimWep:HandleBlockStamina(attacker, hitForce(attackerWep))
 		elseif stamina then
-			local cost = weaponDamage(attackerWep) * 0.2 * (tier == "strong" and 0.6 or 1.4) * (opts.mul or 1)
+			local cost = hitForce(attackerWep) * 0.2 * (fails and 1.4 or Lerp(strength, 1.4, 0.6)) * (opts.mul or 1)
 			stamina.subadd = (stamina.subadd or 0) + cost
 		end
 
-		-- a weak block breaks the guard for a while; a strong one keeps it up
-		if tier == "weak" then
+		-- a weak block (or a guard that couldn't hold) drops the guard for a while; a strong one keeps it up
+		if tier ~= "strong" then
 			if victimWep.SetLastBlocked then
 				-- melee weapons keep the guard down while LastBlocked + 3 > CurTime()
 				victimWep:SetLastBlocked(now)
@@ -145,14 +166,21 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 				if victimWep.SetBlocking then victimWep:SetBlocking(false) end
 			end
 		end
+
+		-- too big to hold: the blocker is driven back, and thrown off balance by a smash
+		if fails then
+			if fails == "smash" then MC.Stagger(victim, victimWep, MC.SmashStagger) end
+			if IsValid(attacker) and MC.StumbleBack(victim, attacker:GetPos(), fails == "smash" and 1.15 or 0.8) then stumbles = 1 end
+		elseif IsValid(attacker) and math.random() < MC.WeakStumble * (1 - strength) * (0.7 + 0.15 * MC.GetSize(attackerWep)) then
+			-- tired arms: it goes through to the body and takes them back a step
+			if MC.StumbleBack(victim, attacker:GetPos(), 0.8) then stumbles = 1 end
+		end
 	end
 
 	-- feedback
-	if victim:IsPlayer() then
-		local kick = tier == "parry" and 2 or (tier == "strong" and 4 or 9)
-		victim:ViewPunch(Angle(-kick, math.Rand(-kick, kick) * 0.5, 0))
-	end
-	if tier ~= "parry" and IsValid(attacker) and attacker:IsPlayer() then
+	local kick = KICK[tier] or 4
+	victim:ViewPunch(Angle(-kick, math.Rand(-kick, kick) * 0.5, 0))
+	if tier ~= "parry" and not fails and IsValid(attacker) and attacker:IsPlayer() then
 		attacker:ViewPunch(Angle(-2, math.Rand(-2, 2), 0))
 	end
 
@@ -160,24 +188,24 @@ function MC.ResolveBlock(attacker, attackerWep, victim, victimWep, hitPos, opts)
 	if hitPos and hitPos:DistToSqr(pos) < 30 * 30 then pos = (pos + hitPos) * 0.5 end
 	local normal = IsValid(attacker) and (attacker:EyePos() - pos):GetNormalized() or victim:GetAimVector()
 
-	local level = tier == "parry" and 75 or 65
-	impactSound(blockerMat, pos, level, tier == "parry" and math.random(110, 125) or math.random(92, 105))
-	if attackerMat ~= blockerMat then impactSound(attackerMat, pos, level - 5, math.random(95, 110)) end
+	MC.ImpactSound(tier, pos, blockerMat, attackerMat, math.max(MC.GetSize(attackerWep), MC.GetSize(victimWep)))
 	if victimWep.BlockImpactSound and tier ~= "parry" then
 		sound.Play(victimWep.BlockImpactSound, pos, 60, math.random(95, 105), 1)
 	end
-	if tier == "parry" then
-		sound.Play("parry.mp3", pos, 70, 130, 1)
-	end
 
-	MC.Fx(tier, pos, normal, blockerMat, attackerMat)
+	MC.Fx(tier, pos, normal, blockerMat, attackerMat, victimWep, attackerWep, stumbles)
 
 	if victimWep.SetLastBlockTime then victimWep:SetLastBlockTime(now) end
 	hook.Run("HG_MeleeBlocked", attacker, victim, tier, dmgMul)
 
+	if hg_melee_debug:GetBool() then
+		print(string.format("[melee block] %s (size %d, %s) hit %s (size %d, %s): timing %s after %.2f s, result %s, %d%% of the damage goes through, stumble %d",
+			IsValid(attackerWep) and attackerWep:GetClass() or "?", MC.GetSize(attackerWep), attackerMat,
+			victimWep:GetClass(), MC.GetSize(victimWep, true), blockerMat, timing, held, tier, math.Round(dmgMul * 100), stumbles))
+	end
+
 	return dmgMul, tier
 end
-
 --[[ A punch (fists) or other attack that isn't a melee trace: is the victim blocking towards the
 	attacker? If so resolve it and return the damage multiplier, otherwise 1. ]]
 function MC.BlockFromFront(attacker, attackerWep, victim, hitPos, opts)
@@ -208,6 +236,8 @@ function MC.TryClash(attacker, attackerWep, victim, victimWep, hitPos)
 	if victimWep.GetBlocking and victimWep:GetBlocking() then return false end
 	if victimWep:GetLastAttack() - CurTime() > MC.ClashLead then return false end
 	if not MC.FacingEachOther(attacker, victim, 0.35) then return false end
+	-- a knife doesn't stop a sledgehammer: both swings go on
+	if MC.cvBlockSize:GetBool() and math.abs(MC.GetSize(attackerWep) - MC.GetSize(victimWep)) >= 2 then return false end
 
 	local now = CurTime()
 	if (attacker.hg_lastClash or 0) > now - 0.3 or (victim.hg_lastClash or 0) > now - 0.3 then return true end
@@ -224,11 +254,10 @@ function MC.TryClash(attacker, attackerWep, victim, victimWep, hitPos)
 	victim:SetVelocity(dir * 140)
 
 	local pos = (guardPos(attacker) + guardPos(victim)) * 0.5
-	local matA, matB = MC.GetMaterial(victimWep), MC.GetMaterial(attackerWep)
-	impactSound(matA, pos, 78, math.random(100, 115))
-	impactSound(matB, pos, 78, math.random(90, 105))
+	local matA, matB = MC.GetMaterial(victimWep, true), MC.GetMaterial(attackerWep, true)
+	MC.ImpactSound("clash", pos, matA, matB, math.max(MC.GetSize(attackerWep), MC.GetSize(victimWep)))
 
-	MC.Fx("clash", pos, -dir, matA, matB)
+	MC.Fx("clash", pos, -dir, matA, matB, victimWep, attackerWep)
 	hook.Run("HG_MeleeClash", attacker, victim)
 
 	return true
@@ -279,7 +308,15 @@ end)
 	in which case the kick does nothing else. ]]
 function MC.TryCatchKick(kicker, ent, trace)
 	if not (IsValid(ent) and ent:IsPlayer() and ent ~= kicker) then return false end
-	if (ent.hg_catchUntil or 0) < CurTime() then return false end
+	-- with the fists up in time the leg is caught as well, no button needed for it
+	local fists = false
+	if (ent.hg_catchUntil or 0) < CurTime() then
+		local wep = ent:GetActiveWeapon()
+		if not (IsValid(wep) and MC.IsFists(wep) and wep.GetBlocking and wep:GetBlocking() and wep.GetStartedBlocking) then return false end
+		local up = CurTime() - wep:GetStartedBlocking()
+		if up > MC.FistCatch and math.random() > MC.FistCatchLate then return false end
+		fists = true
+	end
 	if not canAct(ent) or not canAct(kicker) then return false end
 	if MC.Holds[ent] or MC.GetCaughtBy(kicker) then return false end
 
@@ -290,18 +327,18 @@ function MC.TryCatchKick(kicker, ent, trace)
 	local aim = ent:GetAimVector()
 	aim.z = 0
 	aim:Normalize()
-	if aim:Dot(toKicker) < 0.35 then return false end
+	if aim:Dot(toKicker) < 0.2 then return false end
 
-	MC.BeginLegHold(ent, kicker)
+	MC.BeginLegHold(ent, kicker, fists)
 	return true
 end
 
-function MC.BeginLegHold(catcher, kicker)
+function MC.BeginLegHold(catcher, kicker, pull)
 	local now = CurTime()
-	local holdEnd = now + MC.HoldTime
+	local holdEnd = now + (pull and MC.FistHold or MC.HoldTime)
 
 	catcher.hg_catchUntil = 0
-	MC.Holds[catcher] = {kicker = kicker, ends = holdEnd}
+	MC.Holds[catcher] = {kicker = kicker, ends = holdEnd, pull = pull}
 
 	catcher:SetNW2Entity("hg_catchLeg", kicker)
 	catcher:SetNW2Float("hg_catchEnd", holdEnd)
@@ -347,6 +384,7 @@ end
 
 -- throw the kicker down by the held leg
 function MC.ThrowKicker(catcher)
+	local pull = MC.Holds[catcher] and MC.Holds[catcher].pull
 	local kicker = MC.ReleaseLeg(catcher)
 	if not (canAct(catcher) and canAct(kicker)) then return end
 
@@ -363,12 +401,29 @@ function MC.ThrowKicker(catcher)
 	dir:Normalize()
 	dir = (dir + catcher:GetRight() * 0.6 + Vector(0, 0, 0.25)):GetNormalized()
 
-	hg.Fake(kicker)
+	if pull then kicker.hgNoStumble = CurTime() + 1.5 end
+	hg.Fake(kicker, nil, nil, pull)
 
 	timer.Simple(0, function()
 		if not IsValid(kicker) then return end
 		local rag = kicker.FakeRagdoll
-		if IsValid(rag) then
+		if IsValid(rag) and pull and IsValid(catcher) then
+			-- drawn in by the foot: the legs come up and towards them, the seat drops
+			local to = catcher:GetPos() - kicker:GetPos()
+			to.z = 0
+			to:Normalize()
+			for i = 0, rag:GetPhysicsObjectCount() - 1 do
+				local phys = rag:GetPhysicsObjectNum(i)
+				local bone = rag:GetBoneName(rag:TranslatePhysBoneToBone(i)) or ""
+				local v
+				if bone:find("R_Calf") or bone:find("R_Foot") then v = to * 330 + vector_up * 170
+				elseif bone:find("Thigh") or bone:find("Calf") or bone:find("Foot") then v = to * 190 + vector_up * 40
+				elseif bone:find("Pelvis") then v = to * 130 - vector_up * 60
+				else v = to * 10 - vector_up * 50 end
+				phys:Wake()
+				phys:SetVelocity(v)
+			end
+		elseif IsValid(rag) then
 			local phys = rag:GetPhysicsObject()
 			if IsValid(phys) then
 				phys:ApplyForceCenter(dir * phys:GetMass() * 300)

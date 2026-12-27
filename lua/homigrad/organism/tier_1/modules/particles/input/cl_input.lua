@@ -9,10 +9,8 @@ for i = 1, 6 do
 end
 
 --local mat_huy = Material("sprites/mat_jack_irregularcircle")
--- Wiley's ZCBlood droplet textures first, then the old zcity/base game blood
--- sprites as fallbacks. This texture is used by the blood spray particles and
--- head-gib chunks, not the world decals (those are registered in
--- lua/zcblood/sh_zcblood_decals.lua).
+-- This texture is used by the blood spray particles and head-gib chunks, not
+-- the world decals (those are registered in lua/zcblood/sh_zcblood_decals.lua).
 local function getBloodTexture(name)
 	local m = Material(name)
 	if m and not m:IsError() then return m:GetTexture("$basetexture") end
@@ -36,7 +34,9 @@ if cloudmat:IsError() then cloudmat = mat_huy end
 end]]
 local countmats = #mats
 bloodparticles1 = bloodparticles1 or {}
-bloodparticles2 = bloodparticles2 or {}
+-- must be the same table the cloud renderer (cl_blood2.lua) draws
+bloodparticles2 = (hg and hg.bloodparticles2) or bloodparticles2 or {}
+hg.bloodparticles2 = bloodparticles2
 local vecZero = Vector(0, 0, 0)
 local function addBloodPart(pos, vel, mat, w, h, artery, kishki, owner)
 	pos = pos + vecZero
@@ -62,7 +62,7 @@ local function addBloodPart2(pos, vel, mat, w, h, time, water)
 	local pos2 = Vector()
 	pos2:Set(pos)
 	
-	if #bloodparticles2 > 220 then table.remove(bloodparticles2, 1) end
+	if #bloodparticles2 > 300 then table.remove(bloodparticles2, 1) end
 	--if water and math.random(2) == 1 then return end
 	--if water and math.random(3) > 1 then return end
 
@@ -77,11 +77,10 @@ local Rand = math.Rand
 local function impact(pos,vel,mul)
 	local max = math.min(mul,8)
 	local iters = math.ceil(math.random(1, max) * 2.5)
-	local velnorm = -vel:GetNormalized() * 5
-	
-	addBloodPart2(pos + velnorm, -vel + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
-	addBloodPart2(pos + velnorm, -vel / 2 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
-	addBloodPart2(pos + velnorm, -vel / 3 + Vector(Rand(-10, 10), Rand(-10, 10), Rand(-10, 10)) * 5, nil, 25, 25, 0.3)
+	-- No cloud sprites per hit: these were never drawn before the mist fix
+	-- shared the cloud table, and once visible they added up to ~96 traced
+	-- smoke sprites per shot - laggy, and they smeared over the arterial
+	-- spray. Bullet hits are droplets only, as they always looked.
 
 	for i = 1, iters do
 		local size = 1--math.random(2, 4) * 1
@@ -126,24 +125,23 @@ local function explode(pos, size, force)
 	size = size or 1
 	-- "blood particle explode" sends the position only, so force can be nil
 	force = force or Vector(0, 0, 0)
-	-- 6x6 = 36 cloud sprites + 36 droplets. The old 12x12 dome pushed 288
-	-- particles in one decapitation and immediately filled most of the 300
-	-- particle cap; 8x8 was still heavy on slower clients, so keep a dense
-	-- readable cloud at a lower draw cost.
-	local xx, yy = 6, 6
+	-- meleecityv1 blood mist, at 8x8 (64 puffs) instead of 12x12 (144) so a
+	-- decapitation does not hitch; the puffs are a bit bigger to compensate.
+	local xx, yy = 8, 8
 	local w, h = 360 / xx, 360 / yy
 	for x = 1, xx * size do
 		for y = 1, yy * size do
-			addBloodPart2(pos + VectorRand(-10,10), VectorRand(-100,100) * size, cloudmat, 25, 25, 1)
-			
-			local dir = Vector(0, 0, -1)
-			dir:Rotate(Angle(h * y * Rand(0.9, 1.1), w * x * Rand(0.9, 1.1), 0))
-			dir[3] = dir[3] + Rand(0.5, 1.5)
-			dir:Mul(250 * size)
-			addBloodPart(pos, force * 0.2 + dir, mat_huy, math.Rand(5,10), math.Rand(5,10), false, true)
+			-- mist only: the big "kishki" blob sprites that used to fly out
+			-- here looked like brown lumps, so they are gone
+			addBloodPart2(pos + VectorRand(-10,10), VectorRand(-100,100) * size, cloudmat, 32, 32, 1)
 		end
 	end
 end
+
+net.Receive("hg_skullfracture", function()
+	local pos, force = net.ReadVector(), net.ReadVector()
+	explode(pos, 0.5, force)
+end)
 
 net.Receive("addfountain",function()
 	local ent = net.ReadEntity()

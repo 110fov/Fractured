@@ -366,11 +366,21 @@ local math_random, math_Rand = math.random, math.Rand
 
 --\\ Fall damage for NPCs
 	local vecforce = Vector(5000, 5000, -30000)
+	-- fractured: only the NPCs this is about are kept in a list. Walking every
+	-- entity on the map each tick was the most expensive hook on the server.
+	local fallNPCs = {}
+	local function TrackNPC(ent)
+		if not IsValid(ent) or not ent:IsNPC() or not lootNPCs[ent:GetClass()] then return end
+		fallNPCs[#fallNPCs + 1] = ent
+	end
+	for _, ent in ipairs(ents.GetAll()) do TrackNPC(ent) end
+	hook.Add("OnEntityCreated", "NPCFallDamageTracker", TrackNPC)
+
 	hook.Add("Think", "NPCFallDamageTracker", function()
-		if hg_noorganismnpcs:GetBool() then return end
-		for _, npc in ipairs(ents.GetAll()) do
-			if not IsValid(npc) then continue end
-			if not npc:IsNPC() or not lootNPCs[npc:GetClass()] then continue end
+		if #fallNPCs == 0 or hg_noorganismnpcs:GetBool() then return end
+		for i = #fallNPCs, 1, -1 do
+			local npc = fallNPCs[i]
+			if not IsValid(npc) then table.remove(fallNPCs, i) continue end
 
 			local zPos = npc:GetPos().z
 			if npc:IsOnGround() then

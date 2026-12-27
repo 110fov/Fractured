@@ -176,11 +176,9 @@ function SWEP:DoPrimaryAttack()
     self:EndBlock()
 end
 
--- Override PrimaryAttackAdd to add stab_gib sound when hitting targets
+-- a wet sound on top when it goes into flesh
 function SWEP:PrimaryAttackAdd(ent, trace)
     if SERVER and self:IsEntSoft(ent) then
-        -- Play random stab_gib sound when hitting flesh
-        local stabGibSound = "stab_gib" .. math.random(1, 3) .. ".wav"
-        self:GetOwner():EmitSound(stabGibSound, 50, math.random(95, 105))
+        self:GetOwner():EmitSound("physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav", 50, math.random(95, 105))
     end
 end

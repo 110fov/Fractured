@@ -108,14 +108,7 @@ function CLASS.Think(self)
             end
             
             if not self.pressedasd then
-                --ParticleEffect("pcf_jack_airsplode_small3",self:GetPos(),vector_up:Angle())
-                --hg.ExplosionEffect(self:GetPos(), 100, 80)
-                local effectdata = EffectData()
-                effectdata:SetOrigin(self:GetPos())
-                effectdata:SetMagnitude(1)
-                effectdata:SetScale(1)
-                effectdata:SetFlags(0)
-                util.Effect("Explosion",effectdata,nil,true)
+                ParticleEffect("of_hd_explosion", self:GetPos(), Angle(0, math.random(0, 360), 0))
                 --[[net.Start("hg_booom")
                     net.WriteVector(self:GetPos())
                     net.WriteString("Normal")

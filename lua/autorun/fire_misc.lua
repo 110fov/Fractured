@@ -934,58 +934,37 @@ Decal loading
 ---------------------------------------------------------------------------]]
 
 list.Add("VScorches_Tiny", "Decals/vFireScorch1_Tiny")
-list.Add("VScorches_Tiny", "Decals/vFireScorch2_Tiny")
 list.Add("VScorches_Tiny", "Decals/vFireScorch3_Tiny")
-list.Add("VScorches_Tiny", "Decals/vFireScorch4_Tiny")
-list.Add("VScorches_Tiny", "Decals/vFireScorch5_Tiny")
 game.AddDecal("VScorch_Tiny", list.Get("VScorches_Tiny"))
 
 
 list.Add("VScorches_Small", "Decals/vFireScorch1_Small")
-list.Add("VScorches_Small", "Decals/vFireScorch2_Small")
 list.Add("VScorches_Small", "Decals/vFireScorch3_Small")
-list.Add("VScorches_Small", "Decals/vFireScorch4_Small")
-list.Add("VScorches_Small", "Decals/vFireScorch5_Small")
 game.AddDecal("VScorch_Small", list.Get("VScorches_Small"))
 
 
 list.Add("VScorches_Medium", "Decals/vFireScorch1_Medium")
-list.Add("VScorches_Medium", "Decals/vFireScorch2_Medium")
 list.Add("VScorches_Medium", "Decals/vFireScorch3_Medium")
-list.Add("VScorches_Medium", "Decals/vFireScorch4_Medium")
-list.Add("VScorches_Medium", "Decals/vFireScorch5_Medium")
 game.AddDecal("VScorch_Medium", list.Get("VScorches_Medium"))
 
 
 list.Add("VScorches_Big", "Decals/vFireScorch1_Big")
-list.Add("VScorches_Big", "Decals/vFireScorch2_Big")
 list.Add("VScorches_Big", "Decals/vFireScorch3_Big")
-list.Add("VScorches_Big", "Decals/vFireScorch4_Big")
-list.Add("VScorches_Big", "Decals/vFireScorch5_Big")
 game.AddDecal("VScorch_Big", list.Get("VScorches_Big"))
 
 
 list.Add("VScorches_Huge", "Decals/vFireScorch1_Huge")
-list.Add("VScorches_Huge", "Decals/vFireScorch2_Huge")
 list.Add("VScorches_Huge", "Decals/vFireScorch3_Huge")
-list.Add("VScorches_Huge", "Decals/vFireScorch4_Huge")
-list.Add("VScorches_Huge", "Decals/vFireScorch5_Huge")
 game.AddDecal("VScorch_Huge", list.Get("VScorches_Huge"))
 
 
 list.Add("VScorches_Gigantic", "Decals/vFireScorch1_Gigantic")
-list.Add("VScorches_Gigantic", "Decals/vFireScorch2_Gigantic")
 list.Add("VScorches_Gigantic", "Decals/vFireScorch3_Gigantic")
-list.Add("VScorches_Gigantic", "Decals/vFireScorch4_Gigantic")
-list.Add("VScorches_Gigantic", "Decals/vFireScorch5_Gigantic")
 game.AddDecal("VScorch_Gigantic", list.Get("VScorches_Gigantic"))
 
 
 list.Add("VScorches_Inferno", "Decals/vFireScorch1_Inferno")
-list.Add("VScorches_Inferno", "Decals/vFireScorch2_Inferno")
 list.Add("VScorches_Inferno", "Decals/vFireScorch3_Inferno")
-list.Add("VScorches_Inferno", "Decals/vFireScorch4_Inferno")
-list.Add("VScorches_Inferno", "Decals/vFireScorch5_Inferno")
 game.AddDecal("VScorch_Inferno", list.Get("VScorches_Inferno"))
 
 

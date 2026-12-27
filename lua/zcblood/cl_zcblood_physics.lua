@@ -18,20 +18,117 @@ end)
 
 local stack, stackCount = {}, 0
 
-local function IsBodyHit(trace)
-	local ent = trace and trace.Entity
-	return IsValid(ent) and (ent:IsRagdoll() or ent:IsPlayer() or ent:IsNPC())
+-- Screen blood is allowed only when a falling droplet actually reaches the
+-- local player's face. A nearby head bone is not enough: blood hitting the
+-- neck, shoulder or chest used to cover the screen while standing next to a
+-- body. Require the hit point to be in front of the eyes/head and the surface
+-- normal to point outward from the face.
+local function IsLocalFaceContact(hitEnt, pos, normal, trace)
+	if not IsValid(hitEnt) then return false end
+
+	-- If the trace reports a concrete non-head hitgroup, this was a hand/arm
+	-- or body hit even if it happened close to the camera.
+	if trace and trace.HitGroup and trace.HitGroup ~= 0
+		and trace.HitGroup ~= HITGROUP_HEAD then
+		return false
+	end
+
+	local origin, forward
+	if hitEnt:IsPlayer() then
+		origin = hitEnt:EyePos()
+		forward = hitEnt:EyeAngles():Forward()
+	elseif hitEnt:IsRagdoll() then
+		local head = hitEnt.LookupBone and hitEnt:LookupBone("ValveBiped.Bip01_Head1")
+		local matrix = head and hitEnt:GetBoneMatrix(head)
+		if not matrix then return false end
+		origin = matrix:GetTranslation()
+		forward = matrix:GetAngles():Forward()
+	else
+		return false
+	end
+
+	local delta = pos - origin
+	local maxDist = 8
+	if delta:LengthSqr() > maxDist * maxDist then return false end
+	if delta:Dot(forward) <= 0 then return false end
+	if normal and normal:Dot(forward) < 0.3 then return false end
+
+	return true
 end
 
-local function decalBlood(pos, normal, trace, artery, owner, quiet)
-	-- The owner filter existed to keep blood off the source body, but it also
-	-- made self-splatter skip the victim entirely. Blood that lands on a body
-	-- must be allowed to decal that body.
-	local filter = owner
-	if IsBodyHit(trace) then filter = nil end
+-- Large head/limb explosions land dozens of droplets in the same fraction of a
+-- second. Creating a decal and playing a drip sound for every single one was
+-- the main client hitch on decapitation. Budget both globally.
+local decalBudget, decalBudgetTime = 0, 0
+local dripBudget, dripBudgetTime = 0, 0
+
+-- fractured: blood from SOMEONE ELSE landing on a body mostly soaks in; only
+-- a small share runs off and drips (all of it used to, which looked like the
+-- splashed player was bleeding). A body's own blood is unchanged.
+local OTHER_RUNOFF_CHANCE = 0.2
+local function BodyPlayer(e)
+	if not IsValid(e) then return nil end
+	if e:IsPlayer() then return e end
+	if e:IsRagdoll() and hg and hg.RagdollOwner then
+		local p = hg.RagdollOwner(e)
+		if IsValid(p) then return p end
+	end
+	return e
+end
+local function SameBody(a, b)
+	if not IsValid(a) or not IsValid(b) then return false end
+	return a == b or BodyPlayer(a) == BodyPlayer(b)
+end
+
+local function allowDropDecal()
+	local now = CurTime()
+	if decalBudgetTime < now then
+		decalBudgetTime = now + 0.1
+		decalBudget = 0
+	end
+	if decalBudget >= 4 then return false end
+	decalBudget = decalBudget + 1
+	return true
+end
+
+local function allowDripSound()
+	local now = CurTime()
+	if dripBudgetTime < now then
+		dripBudgetTime = now + 0.1
+		dripBudget = 0
+	end
+	if dripBudget >= 3 then return false end
+	dripBudget = dripBudget + 1
+	return true
+end
+
+local function decalBlood(pos, normal, trace, artery, owner, quiet, hitVel)
+	-- Screen blood only when a blood droplet is actually falling onto the
+	-- local player's face. Side sprays, upward splashes and blood running
+	-- down a wall must not cover the screen.
+	if hg and hg.ScreenBlood then
+		local hitEnt = trace and trace.Entity
+		if IsValid(hitEnt) then
+			local hitOwner = hitEnt:IsPlayer() and hitEnt
+				or (hitEnt:IsRagdoll() and hg.RagdollOwner and hg.RagdollOwner(hitEnt))
+			if hitOwner == LocalPlayer() and IsLocalFaceContact(hitEnt, pos, normal, trace) then
+				local falling = hitVel and hitVel.z < -10
+					and trace.StartPos and trace.StartPos.z > pos.z
+				if falling then
+					hg.ScreenBlood(artery and 0.45 or 0.18)
+				end
+			end
+		end
+	end
+
+	-- a body has its own mark (hg.BodyBloodHit); a floor decal there turns into a flat rectangle
+	local on = trace and trace.Entity
+	local allowDecal = not (IsValid(on) and (on:IsPlayer() or on:IsRagdoll() or on:IsNPC())) and allowDropDecal()
 
 	if quiet then
-		util.Decal(artery and "Arterial.Blood21" or "Normal.Blood21", pos + normal, pos - normal, filter)
+		if allowDecal then
+			util.Decal(artery and "Arterial.Blood21" or "Normal.Blood21", pos + normal, pos - normal, owner)
+		end
 		return
 	end
 
@@ -42,13 +139,18 @@ local function decalBlood(pos, normal, trace, artery, owner, quiet)
 	local count = (stack[key] or 0) + 1
 	stack[key] = count
 
-	if count < 6 then
+	if allowDecal and count < 6 then
 		local tier = math.Clamp(artery and count or count + math_random(0, 2), 1, 5)
-		util.Decal((artery and "Arterial.Blood2" or "Normal.Blood2") .. tier, pos + normal, pos - normal, filter)
+		util.Decal((artery and "Arterial.Blood2" or "Normal.Blood2") .. tier, pos + normal, pos - normal, owner)
 	end
+
+	if not allowDripSound() then return end
 
 	local metal = trace.MatType == MAT_METAL
 	sound.Play("homigrad/blooddrip" .. math_random(1, 4) .. ".wav", pos, math_random(10, 60), metal and math_random(100, 120) or math_random(80, 120))
+	if metal and file.Exists("sound/zbattle/blood_drop_metal.mp3", "GAME") then
+		sound.Play("zbattle/blood_drop_metal.mp3", pos, math_random(10, 40), math_random(100, 120))
+	end
 end
 
 local mat_huy = Material("effects/blood_core")
@@ -275,8 +377,7 @@ local function physics(mul)
 			local ph = ent:TranslatePhysBoneToBone(result.PhysicsBone)
 			ph = ph ~= -1 and ph or 0
 			local nam = ent:GetBoneName(ph)
-			local limb = hg.amputatedlimbs2 and hg.amputatedlimbs2[nam]
-			shouldhit = not (ent.organism and limb and ent.organism[limb .. "amputated"])
+			shouldhit = not hg.BoneLost(ent.organism, nam)
 
 			if result.StartSolid or ent:IsVehicle() then
 				part.ignore = ent
@@ -296,25 +397,38 @@ local function physics(mul)
 			splash(part, hitPos, normal, speed)
 
 			if normal.z >= floorZ or normal.z <= ceilingZ or part.kishki then
-				decalBlood(hitPos, normal, result, part.artery, part.owner)
+				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
 				table_remove(hg.bloodparticles1, i)
 			else
-				decalBlood(hitPos, normal, result, part.artery, part.owner)
+				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
 				startRun(part, hitPos, normal)
 			end
 
 			continue
 		end
 
+		-- first contact with this body: blood mark on the model, screen blood
+		-- if it is the local player's body (util.Decal is blocked on bodies)
+		if part.bodyHit ~= ent then
+			part.bodyHit = ent
+			if hg.BodyBloodHit then hg.BodyBloodHit(ent, hitPos, normal, part.artery) end
+			-- someone else's blood: most of it soaks in instead of running off
+			if not SameBody(part.owner, ent) and math.random() > OTHER_RUNOFF_CHANCE then
+				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
+				table_remove(hg.bloodparticles1, i)
+				continue
+			end
+		end
+
 		if (part.nextput or 0) < time then
 			part.nextput = time + 1
-			decalBlood(hitPos, normal, result, part.artery, part.owner)
+			decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
 		end
 
 		vel:Sub(normal * vel:Dot(normal))
 		vel:Mul(bodyGrip)
 		if vel:LengthSqr() < bodyRest * bodyRest then
-			decalBlood(hitPos, normal, result, part.artery, part.owner)
+			decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
 			table_remove(hg.bloodparticles1, i)
 			continue
 		end

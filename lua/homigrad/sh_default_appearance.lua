@@ -6,7 +6,7 @@ hg = hg or {}
 
 local DEFAULT_APPEARANCE_MODES = {
     -- Homicide and every top-level homicide variant. Subtypes such as
-    -- standard/soe/wildwest resolve to "hmcd" through zb:GetMode, but the
+    -- standard/fragile/wildwest resolve to "hmcd" through zb:GetMode, but the
     -- variants registered in their own mode folder keep their own name.
     hmcd = true,
     fractured = true,
@@ -14,6 +14,12 @@ local DEFAULT_APPEARANCE_MODES = {
     meleecity = true,
     confusion = true,
     disguised = true,
+    tension = true,
+    framed = true,
+    hitman = true,
+    undercover = true,
+    rivals = true,
+    seenoevil = true, -- its shared look comes from MODE:PlayerAppearance
 
     brawl = true,
     dm = true,

@@ -127,7 +127,7 @@ function ENT:ActivateExplosive()
 	local normal = self:GetAngles():Right()
 	local blastdist = self.BlastDis
 	timer.Simple(0.3,function()
-		ParticleEffect("pcf_jack_groundsplode_medium",selfPos+vector_up*1,-normal:Angle())
+		ParticleEffect("of_jb_explosion", selfPos + vector_up * 1, Angle(0, math.random(0, 360), 0))
 		--hg.ExplosionEffect(selfPos, blastdist, 80)
 	end)
 

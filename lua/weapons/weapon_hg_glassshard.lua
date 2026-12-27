@@ -160,16 +160,10 @@ if SERVER then
 			local have_shard = ply:HasWeapon("weapon_hg_glassshard")
 
 			if have_tape and have_shard then
-				if ply:HasWeapon("weapon_ducttape") then
-					ply:StripWeapon("weapon_ducttape")
-				end
-
-				if ply:HasWeapon("weapon_hg_glassshard") then
-					ply:StripWeapon("weapon_hg_glassshard")
-				end
-
-				ply:Give("weapon_hg_glassshard_taped")
-				ply:EmitSound("snd_jack_hmcd_ducttape.wav", 70, math.random(110, 120))
+				hg.Craft.Make(ply, "shard", {
+					take = { "weapon_ducttape", "weapon_hg_glassshard" },
+					give = function(p) hg.Craft.Give(p, "weapon_hg_glassshard_taped") end,
+				})
 			end
 		end
 	end)

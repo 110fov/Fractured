@@ -1,0 +1,36 @@
+if CT.oldOnHit then ABL.WoundFX.OnHit = CT.oldOnHit end
+-- all marks of a sort, newest last
+function CT.Marks()
+	local t = {}
+	for _, src in ipairs(ABL.Sources.list) do for _, mk in ipairs(src.marks or {}) do if mk.kind ~= "soak" and mk.kind ~= "blunt" then t[#t + 1] = { src, mk } end end end
+	table.sort(t, function(a, b) return (a[2].rec.t0 or 0) < (b[2].rec.t0 or 0) end)
+	return t
+end
+function CT.Wound(name, back, dist, fov, side, up)
+	CT.wq = CT.wq or {}
+	CT.wq[#CT.wq + 1] = { name, back, dist, fov, side or 0, up or 0 }
+end
+hook.Add("PostRender", "ct_wound", function()
+	local q = CT.wq and CT.wq[1]
+	if not q then return end
+	q.n = (q.n or 0) + 1
+	if q.n > 3 then table.remove(CT.wq, 1) end
+	local all = CT.Marks()
+	local m = all[#all - q[2]]
+	if not m or not m[1].pose or not m[2].anchor then CT.Log("no mark", #all) return end
+	local x, y, z, a, b, c = m[1].pose:SkinPoint(m[2].anchor)
+	local p, n = Vector(x, y, z), Vector(a, b, c)
+	local r = n:Angle():Right()
+	local at = p + (n + r * q[5] + Vector(0, 0, q[6])):GetNormalized() * q[3]
+	CT.shooting = true
+	local L = ABL.LOD
+	local a1, a2, a3 = L.eyeX, L.eyeY, L.eyeZ
+	L.eyeX, L.eyeY, L.eyeZ = at.x, at.y, at.z
+	render.RenderView({ origin = at, angles = (p - at):Angle(), x = 0, y = 0, w = ScrW(), h = ScrH(), fov = q[4], drawviewmodel = false, drawviewer = true, dopostprocess = false, znear = 1 })
+	CT.shooting = nil
+	L.eyeX, L.eyeY, L.eyeZ = a1, a2, a3
+	if q.n <= 3 then return end
+	local d = render.Capture({ format = "jpg", x = 0, y = 0, w = ScrW(), h = ScrH(), quality = 86 })
+	if d then file.Write("claude_test/" .. q[1] .. ".jpg", d) end
+	CT.Log(q[1], m[2].kind, m[2].skin and "skin" or "cloth", m[2].rec.blade, m[2].rec.damage)
+end)

@@ -4,111 +4,41 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 local IsValid, math_Clamp = IsValid, math.Clamp
 
 --\\ Smooth UnRagdoll
-	local GETUP_BLEND_TIME = 0.5
 	local vecSmall = Vector(0.01, 0.01, 0.01)
 	function hg.SmoothUnfake(ent, ply)
-		-- This only ever runs for the ragdoll that is being handed off. The
-		-- standing player already has a valid skeleton; writing the blended
-		-- matrices onto it (and lerping every bone's world position
-		-- independently) is what visibly stretched the limbs during the
-		-- old 0.5s unfake. Blend the ragdoll only, parent-first, and keep
-		-- every joint at its rest length.
-		if not IsValid(ent) or not IsValid(ply) or ent == ply then return end
-		if not IsValid(ply.OldRagdoll) or ent ~= ply.OldRagdoll then return end
+		if hg.UnfakeBlend and hg.UnfakeBlend(ent, ply) then return end
+		if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 and IsValid(ply) then
+			for i = 0, ent:GetBoneCount() - 1 do
+				local m1 = ent:GetBoneMatrix(i)
+				local m2 = ply:GetBoneMatrix(i)
 
-		local blendUntil = ply.GetNWFloat and ply:GetNWFloat("GetupBlend", 0) or 0
-		local getupStart = ply.gettingup
+				if not m1 or not m2 then continue end
 
-		-- GetupBlend is set by hg.FakeUp on the server and covers exits where
-		-- the client-side ragdoll-index transition is missed.
-		if blendUntil > CurTime() and (not getupStart or getupStart + GETUP_BLEND_TIME < blendUntil) then
-			getupStart = blendUntil - GETUP_BLEND_TIME
-			ply.gettingup = getupStart
-		end
+				-- eased at both ends: a straight fade started and stopped dead
+				local k = math_Clamp(1 - (ply.gettingup + 0.8 - CurTime()) / 0.8, 0, 1)
+				k = k * k * k * (k * (k * 6 - 15) + 10)
 
-		if not getupStart or (getupStart + GETUP_BLEND_TIME - CurTime()) <= 0 then return end
+				local q1 = Quaternion()
+				q1:SetMatrix(m1)
 
-		local k = math_Clamp(1 - (getupStart + GETUP_BLEND_TIME - CurTime()) / GETUP_BLEND_TIME, 0, 1)
-		k = k * k * (3 - 2 * k)
+				local q2 = Quaternion()
+				q2:SetMatrix(m2)
 
-		-- Snapshot both poses before writing anything. SetBoneMatrix can
-		-- invalidate child matrices, which made a read-during-write loop feed
-		-- modified positions back into later bones.
-		local bones = {}
-		for i = 0, ent:GetBoneCount() - 1 do
-			local boneName = ent:GetBoneName(i)
-			if not boneName then continue end
-			local playerBone = ply:LookupBone(boneName)
-			if not playerBone or playerBone < 0 then continue end
+				local q3 = q1:SLerp(q2, k)
 
-			local m1 = ent:GetBoneMatrix(i)
-			local m2 = ply:GetBoneMatrix(playerBone)
-			if not m1 or not m2 then continue end
+				local newmat = Matrix()
+				newmat:SetTranslation(LerpVector(k, m1:GetTranslation(), m2:GetTranslation()))
+				newmat:SetAngles(q3:Angle())
+				newmat:SetScale(m1:GetScale())
 
-			local depth = 0
-			local walk = ent:GetBoneParent(i)
-			for _ = 1, 64 do
-				if not walk or walk < 0 then break end
-				depth = depth + 1
-				walk = ent:GetBoneParent(walk)
-			end
-
-			bones[#bones + 1] = {
-				index = i,
-				parent = ent:GetBoneParent(i),
-				depth = depth,
-				name = boneName,
-				playerBone = playerBone,
-				m1 = m1,
-				m2 = m2,
-			}
-		end
-		table.sort(bones, function(a, b)
-			if a.depth == b.depth then return a.index < b.index end
-			return a.depth < b.depth
-		end)
-
-		local blended = {}
-		for _, b in ipairs(bones) do
-			local q1 = Quaternion()
-			q1:SetMatrix(b.m1)
-			local q2 = Quaternion()
-			q2:SetMatrix(b.m2)
-			local q3 = q1:SLerp(q2, k)
-
-			local pos = LerpVector(k, b.m1:GetTranslation(), b.m2:GetTranslation())
-			local ang = q3:Angle()
-
-			-- Every bone must stay exactly one rest length from its
-			-- already-blended parent. The ragdoll and the player use the same
-			-- model, so BoneLength(b.index) is the true rest offset.
-			if b.parent and b.parent >= 0 then
-				local parentPos = blended[b.parent]
-				local rest = b.playerBone and ply:BoneLength(b.playerBone)
-				if (not rest or rest < 1) and ent.BoneLength then
-					rest = ent:BoneLength(b.index)
+				if i == ent:LookupBone("ValveBiped.Bip01_Head1") and lply == GetViewEntity() and lply == ply and not hg.OtherEye then
+					newmat:SetScale(vecSmall)
+					//ply.headm = newmat
 				end
-				if parentPos and rest and rest > 1 and rest < 64 then
-					local diff = pos - parentPos
-					if diff:LengthSqr() > 0.0001 and diff:Length() > rest then
-						pos = parentPos + diff:GetNormalized() * rest
-					end
-				end
+
+				ent:SetBoneMatrix(i, newmat)
+				ply:SetBoneMatrix(i, newmat)
 			end
-
-			local newmat = Matrix()
-			newmat:SetTranslation(pos)
-			newmat:SetAngles(ang)
-			newmat:SetScale(b.m1:GetScale())
-
-			if b.name == "ValveBiped.Bip01_Head1" and lply == GetViewEntity() and lply == ply
-				and not (GetConVar("hg_thirdperson") and GetConVar("hg_thirdperson"):GetBool())
-				and not (GetConVar("hg_gopro") and GetConVar("hg_gopro"):GetBool()) then
-				newmat:SetScale(vecSmall)
-			end
-
-			ent:SetBoneMatrix(b.index, newmat)
-			blended[b.index] = pos
 		end
 	end
 --//
@@ -152,7 +82,7 @@ if CLIENT then
 					walk = ent:GetBoneParent(walk)
 				end
 
-				bones[#bones + 1] = { index = i, parent = parent, rest = rest, depth = depth }
+				bones[#bones + 1] = { index = i, parent = parent, rest = rest, depth = depth, neck = name == "ValveBiped.Bip01_Head1" or nil }
 			end
 
 			table.sort(bones, function(a, b)
@@ -164,6 +94,8 @@ if CLIENT then
 			ent.hgGetupBoneKey = cacheKey
 		end
 
+		-- a neck that is being torn gets longer (gib/sh_neck_rip.lua)
+		local torn = ent:GetNWFloat("hgNeck", 0) * 4.5
 		for _, b in ipairs(bones) do
 			local m = ent:GetBoneMatrix(b.index)
 			local pm = ent:GetBoneMatrix(b.parent)
@@ -172,21 +104,14 @@ if CLIENT then
 			local parentPos = pm:GetTranslation()
 			local diff = m:GetTranslation() - parentPos
 			local dist = diff:Length()
-			if dist > b.rest * 1.04 and dist > 0.01 then
-				m:SetTranslation(parentPos + diff:GetNormalized() * b.rest)
+			local rest = b.neck and b.rest + torn or b.rest
+			if dist > rest * 1.04 and dist > 0.01 then
+				m:SetTranslation(parentPos + diff:GetNormalized() * rest)
 				ent:SetBoneMatrix(b.index, m)
 			end
 		end
 	end
 
-	function hg.ApplyGetupPose(ent, ply)
-		-- Legacy entry point. The old implementation copied the animation
-		-- ghost's world-space bone rotations over the ragdoll while the
-		-- physics simulation was also driving it; the two poses fought and
-		-- visibly stretched the mesh. Keep the name for compatibility, but
-		-- only apply the safe length guard.
-		if hg.ClampGetupStretch then hg.ClampGetupStretch(ent, ply) end
-	end
 end
 
 --\\ DrawPlayerRagdoll
@@ -206,6 +131,16 @@ end
 	local vector_small = Vector(0.01, 0.01, 0.01)
 	local angfuck = Angle()
 
+	-- what is worn on a body must never keep the body itself from being drawn: an error in there
+	-- is said once, and the rest goes on
+	local told = {}
+	local function Safe(fn, ent, ply)
+		local ok, err = pcall(fn, ent, ply)
+		if ok or told[err] then return end
+		told[err] = true
+		ErrorNoHalt("[Fractured] " .. tostring(err) .. "\n")
+	end
+
 	function DrawPlayerRagdoll(ent, ply) --// actually not only ragdoll render but player too
 		if not IsValid(ent) or not IsValid(ply) then return end
 		-- lply is assigned by the camera's RenderScene path; on the first spawn
@@ -224,6 +159,8 @@ end
 		ply.prevragdoll_index = ply.ragdoll_index
 
 		local wep = ply.GetActiveWeapon and ply:GetActiveWeapon()
+		-- the hands may still be putting the last one away (homigrad/cl_melee_draw.lua)
+		if CLIENT and hg.MeleeDraw and ply:IsPlayer() then wep = hg.MeleeDraw.Weapon(ent, ply, wep) end
 
 		local lkp = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
 		if !ent.GetManipulateBoneScale or !lkp then return end
@@ -232,9 +169,18 @@ end
 			ply:SetupBones()
 		end
 
+		-- what it carries belongs in its shadow (homigrad/cl_shadow_twin.lua)
+		local shade = CLIENT and hg.ShadowTwin or nil
+		local shown = shade and shade.Held() or 0
+		if shown > 0 then shade.Watch() end
 		hg.RenderWeapons(ent, ply)
+		if shown > 0 then shade.Rest() end
 
 		ent:SetupBones()
+
+		-- posed already for another pass of this same frame (cl_perf.lua)
+		local perf = CLIENT and hg.Perf and not IsValid(ply.OldRagdoll) and hg.Perf or nil
+		if not (perf and perf.Reuse(ent, ply)) then
 
 		-- The server already drives the ragdoll physics to the ghost pose
 		-- every tick. Mirroring the ghost's world-space bone angles on the
@@ -243,21 +189,23 @@ end
 
 		local inGetup = ply.GetupAnim ~= nil
 			or (ply.GetNWFloat and (ply:GetNWFloat("InGetup", 0) > CurTime() or ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime() or ply:GetNWFloat("HG_FallAnimUntil", 0) > CurTime()))
-		-- Ctrl while faked is the leg-control mode. Only the unarmed/fake-fist
-		-- target (which sits at the eye) has to be left to physics; a real
-		-- weapon still needs its arm IK. Skipping it for every weapon made the
-		-- first-person arms disappear while Ctrl was held.
+		-- Ctrl while faked is the leg-control mode. Only arms with nothing at all
+		-- in them are left to physics; fists stay up and weapons stay held.
 		local legControl = IsValid(ply.FakeRagdoll) and ply.KeyDown and ply:KeyDown(IN_DUCK)
-		local skipArmPose = legControl
-			and (not IsValid(wep) or (wep.GetFists and wep:GetFists()))
+		local skipArmPose = legControl and not IsValid(wep)
 		if CLIENT and inGetup and hg.ClampGetupStretch then
 			hg.ClampGetupStretch(ent, ply)
 		end
-		-- The wound clutch drives the arm chain with server physics. Running
-		-- weapon/arm TPIK (or fake-fist IK) afterwards overwrites those bones
-		-- and produces the frozen "set animation" arm pose.
-		local woundClutch = CLIENT and ent.GetNWBool and ent:GetNWBool("HG_WoundClutch", false)
-		if not inGetup and not woundClutch and not skipArmPose then
+		-- holding E while standing up: the arms are on the gun (hg_ragdoll_anim)
+		local gunUp = inGetup and ply.GetNWBool and ply:GetNWBool("GetupAim", false)
+		-- knocked about by a hit (autorun/sh_hurt_flinch.lua)
+		if CLIENT and ply.hgJolts and hg.HurtJolt then hg.HurtJolt(ent, ply) end
+		-- (bare hands set the bones up anew and call both of these again themselves,
+		-- weapon_hands_sh.lua: once is enough)
+		local again = CLIENT and ent == ply and IsValid(wep) and wep.GetFists and wep.HasClaws and not wep:HasClaws() and not IsValid(ply.FakeRagdoll)
+			and ply.shouldTransmit and not ply.NotSeen and not skipArmPose and ply.InVehicle and hg.ShouldTPIK and hg.ShouldTPIK(ply)
+		if CLIENT and hg.WholeBody and not inGetup and not again then hg.WholeBody(ent, ply, wep) end
+		if (not inGetup or gunUp) and not skipArmPose then
 			hg.MainTPIKFunction(ent, ply, wep)
 			-- The wrapper in cl_fakefists also calls this; RunPostTPIK
 			-- deduplicates per entity so a replaced wrapper cannot silently
@@ -265,27 +213,10 @@ end
 			if CLIENT and hg.RunPostTPIK then hg.RunPostTPIK(ent, ply, wep) end
 		end
 
-		local getupBlend = ply.GetNWFloat and ply:GetNWFloat("GetupBlend", 0) or 0
-		-- Only blend the old handoff body. A freshly re-faked player also has
-		-- an OldRagdoll reference for a moment; morphing the new body toward
-		-- the standing player pose would pin/stretch it.
-		if IsValid(ply.OldRagdoll) and ent == ply.OldRagdoll
-			and (not inGetup or getupBlend > CurTime()) then
+		if IsValid(ply.OldRagdoll) then
 			hg.SmoothUnfake(ent, ply)
 		end
 
-		-- Direct wound pose. This runs after TPIK/weapon posing on purpose:
-		-- the arm is placed on the wound for this render frame and nothing
-		-- later in this render path is allowed to put it back on the weapon.
-		-- During a getup the animation owns the arm chain; letting the wound
-		-- pose write over it made the stand-up freeze/twist before the clip
-		-- finished.
-		if CLIENT and not inGetup and not legControl and hg.ApplyWoundPose then hg.ApplyWoundPose(ent, ply) end
-
-		-- Stuck-pull: the minigame holds the attack gesture at its late stage
-		-- after every default animation/pose pass, so no locomotion hook can
-		-- replace it.
-		if CLIENT and hg.ApplyStuckPullPose then hg.ApplyStuckPullPose(ent, ply, wep) end
 
 		if ply:GetNetVar("handcuffed", false) then hg.CuffedAnim(ent, ply) end
 
@@ -307,13 +238,36 @@ end
 			or (ply.GetNWEntity and ply:GetNWEntity("FakeRagdoll"))
 		local ownsKickBody = ent == ply or (IsValid(fakeBody) and ent == fakeBody)
 		if CLIENT and ownsKickBody and not inGetup and not legControl and hg.ApplyKickPose then
-			pcall(hg.ApplyKickPose, ent, ply, wep)
+			pcall(hg.BonePass, ent, hg.ApplyKickPose, ent, ply, wep)
 		end
+		if CLIENT and hg.DrunkPose and not inGetup and ply:GetNWFloat("hgDrunkTill", 0) > CurTime() then pcall(hg.BonePass, ent, hg.DrunkPose, ent, ply, wep) end
+		if CLIENT and hg.NeckPullPose and not inGetup and (ply.hgNeckK or ply:GetNWBool("hgNeckPull", false)) then pcall(hg.BonePass, ent, hg.NeckPullPose, ent, ply) end
+		if CLIENT and hg.ChainPose and IsValid(wep) and wep.hgChain and not inGetup then pcall(hg.BonePass, ent, hg.ChainPose, ent, ply, wep) end
+		if CLIENT and hg.FallPose and not inGetup then pcall(hg.FallPose, ent, ply, wep) end
+		if CLIENT and hg.MoveArms and not inGetup then pcall(hg.BonePass, ent, hg.MoveArms, ent, ply, wep) end
+		-- both hands on what is being pulled out of them (cl_pullout_pose.lua)
+		if CLIENT and hg.Pullout and hg.Pullout.VictimHands then pcall(hg.Pullout.VictimHands, ent, ply) end
+		-- what somebody on an overdose makes of other people's faces (cl_overdose_pose.lua)
+		if CLIENT and hg.OverdoseWarp and hg.Overdose.Sight > 0.02 then pcall(hg.OverdoseWarp, ent, ply) end
+
+		if perf then perf.Store(ent, ply) end
+		end
+
+		-- a dead body that crawls, for one pair of eyes only (cl_frac_mind.lua)
+		if CLIENT and ent.hgCrawl then pcall(ent.hgCrawl, ent) end
+
+		if CLIENT and hg.WriteWorn then hg.WriteWorn(ent) end
+
+		if CLIENT and ply.hgSmoke then hg.Smoke.Draw(ply) end
+		if CLIENT and ply.hgBKst then hg.BackKill.Draw(ply) end
 
 		if IsValid(wep) then
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end
 			//if wep.ismelee then hg.RenderMelees(ent, ply, wep) end
+			if shown > 0 then shade.Watch() end
 			if wep.DrawWorldModel2 then wep:DrawWorldModel2() end
+			if CLIENT and hg.Dual and ent == ply then hg.Dual.DrawLeft(ply) end
+			if shown > 0 then shade.Rest() end
 		end
 
 		local armors = ply:GetNetVar("Armor") or ent.PredictedArmor
@@ -322,9 +276,11 @@ end
 			RenderArmors(ply, armors, ent)
 		end
 
-		hg.RenderBandages(ent, ply)
+		Safe(hg.RenderBandages, ent, ply)
 
-		hg.RenderTourniquets(ent, ply)
+		Safe(hg.RenderTourniquets, ent, ply)
+
+		if hg.RenderProsthetics then hg.RenderProsthetics(ent, ply) end
 
 		hg.GoreCalc(ent, ply)
 
@@ -332,21 +288,26 @@ end
 		local fountains = GetNetVar("fountains") or {}
 		local ownFake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
 		local hideOwnFakeHead = IsValid(lply) and lply == ply and IsValid(ownFake) and ent == ownFake
-		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false) or ent:GetNWBool("HG_NoHead", false)))
-			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false) or ply:GetNWBool("HG_NoHead", false)))
-			or (ent.organism and ent.organism.headamputated)
-			or (ply.organism and ply.organism.headamputated)
+		local headGone = hg.HeadGone(ent, ply)
 		-- GetViewEntity() can still be unset on the first spawn render. Treat
 		-- that as first-person instead of "someone else is viewing", otherwise
 		-- the local player's own head is drawn at full scale for that frame.
 		local viewer = GetViewEntity()
-		local viewerIsOther = IsValid(viewer) and viewer ~= ply
-		local thirdPersonView = hg_thirdperson:GetBool() or hg_gopro:GetBool() or viewerIsOther
-		local wawanted = viewerIsOther and !fountains[ent] and (!(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1) and !(hg_firstperson_death:GetBool() and follow == ent)) and vector_full or vector_small
+		-- Shadow passes draw the body as the world sees it (head included).
+		local viewerIsOther = hg.InShadowPass or (IsValid(viewer) and viewer ~= ply)
+		local thirdPersonView = hg_thirdperson:GetBool() or hg.LensOn and hg.LensOn() or viewerIsOther
+			or (hideOwnFakeHead and hg.OwnFakeCamOutside and hg.OwnFakeCamOutside())
+		-- a blood fountain alone (a headshot / neck wound) used to hide the head
+		-- too; only a body that really lost its head may be drawn headless
+		-- you are dead and look out of their eyes (not: at them, with a camera of the mode)
+		local inEyes = !lply:Alive() and viewmode == 1 and lply:GetNWEntity("spect") == ply and (hg.spectOutside or 0) < FrameNumber() - 2
+		local wawanted = viewerIsOther and !(fountains[ent] and headGone) and (!inEyes and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
 		-- Previously the first-person hide scale stayed on the head bone and
 		-- was re-applied every frame, leaving an invisible head on the ragdoll.
 		if hideOwnFakeHead then wawanted = thirdPersonView and vector_full or vector_small end
+		-- seen in a mirror or by a camera, everybody has a head
+		if hg.OtherEye then wawanted = vector_full end
 		--print(ent, wawanted, GetViewEntity(), ply, (GetViewEntity() != ply), !fountains[ent], !(!lply:Alive() and lply:GetNWEntity("spect") == ply and viewmode == 1))
 		--if !current:IsEqualTol(wawanted, 0.01) then
 			--ent:ManipulateBoneScale(lkp, wawanted)
@@ -359,8 +320,9 @@ end
 				elseif IsValid(ply) and ply:IsPlayer() and isfunction(ply.IsBot) and ply:IsBot() then
 					-- Bots sometimes retained a stale collapsed head scale from a
 					-- previous fake/spectate pass; living bots should have a head.
-					mat:SetScale(Vector(1, 1, 1))
-				elseif (!hg_thirdperson:GetBool() and !hg_gopro:GetBool() and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or (hg_firstperson_death:GetBool() and follow == ent) then
+					-- (but not while you look out of it)
+					mat:SetScale(inEyes and wawanted or Vector(1, 1, 1))
+				elseif (!hg_thirdperson:GetBool() and !(hg.LensOn and hg.LensOn()) and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
 					mat:SetScale(wawanted)
 				end
 			end
@@ -370,7 +332,13 @@ end
 			--mat:SetAngles(ang)
 
 			hg.bone_apply_matrix(ent, lkp, mat)
+			-- the head as it is really drawn, bent over and all (hg.DrawnHead, sh_foam.lua)
+			if CLIENT and mat then ent.hgHeadDrawn, ent.hgHeadDrawnAt = Matrix(mat), FrameNumber() end
+			if CLIENT and hg.WornHead then hg.WornHead(ent, lkp, mat) end
 		--end
+
+		-- pigeons are at it (gib/cl_pigeons.lua)
+		if hg.EatenBody and ent:GetNWInt("hgTorn", 0) > 0 then hg.EatenBody(ent) end
 
 		--hg.CoolGloves(ent, ply, wep)
 

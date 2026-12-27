@@ -10,13 +10,26 @@ local NPC = FindMetaTable("NPC")
 
 
 -- Do something next tick/frame
+-- fractured: one timer for everything of a tick. Every new entity asks for about six of these,
+-- after a map cleanup that was thousands of timers at once
+local waiting
+
+local function RunWaiting()
+    local list = waiting
+    waiting = nil
+    for i = 1, #list do
+        local e = list[i]
+        ProtectedCall(function() e[1](unpack(e[2], 1, e[2].n)) end)
+    end
+end
+
 function conv.callNextTick( func, ... )
 
-    local argtbl = table.Pack(...)
-
-    timer.Simple(0, function()
-        func(unpack(argtbl))
-    end)
+    if not waiting then
+        waiting = {}
+        timer.Simple(0, RunWaiting)
+    end
+    waiting[#waiting + 1] = { func, table.Pack(...) }
 
 end
 

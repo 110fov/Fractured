@@ -1,0 +1,6 @@
+﻿# Film-Fury tag yaw dist up @(times) cols : Tester1 powers up, seen from outside
+function Film-Fury($tag,$yaw,$dist,$up,$times,$cols=4,$w=420){ Clear-Shots $tag
+ Invoke-Game sv "local h,b=CT.Host(),CT.Bot(1) for _,p in ipairs({h,b}) do if not p:Alive() then p.bdBack=CurTime() end end timer.Simple(0.3,function() h:SetPos(Vector(760,-240,-143)) h:SetEyeAngles(Angle(0,-90,0)) b:SetPos(Vector(760,-420,-143)) b:SetEyeAngles(Angle(0,-90,0)) b.bdFury=nil b.bdCharge=nil b:SetNWFloat('bd_fury',0) b:SetNWFloat('bd_charge',0) b.bdOwed=CurTime()+0.2 end)" 0.4
+ $n=$times.Count; $t=($times -join ',')
+ Invoke-Game cl "LocalPlayer():SetEyeAngles(Angle(0,-90,0)) CT.fov=50 CT.at='Pelvis' local ts={$t} local i=1 local b for _,p in ipairs(player.GetAll()) do if p:Nick()=='Tester1' then b=p end end print('FFB',b) hook.Add('Think','ff',function() local c=hg.BeatdownCharge(b) if c and ts[i] and c>=ts[i] then CT.Shot(string.format('${tag}_%02d',i),b,$yaw,$dist,$up) i=i+1 end if i>#ts then hook.Remove('Think','ff') end end)" 6.6
+ Full-Sheet $tag "$my2\$tag.jpg" $w $cols }

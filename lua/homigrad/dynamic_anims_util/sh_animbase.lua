@@ -37,6 +37,12 @@ local function isPlayerAnim(ply)
 	return false
 end
 
+-- True only while the Dead Realm alt-walk is playing (see
+-- homigrad/movement/sh_anims.lua); hg_ixanims stands aside during it.
+local function DeadRealmOwns(ply)
+	return hg.DeadRealmPlayerAnimations and hg.DeadRealmPlayerAnimations(ply)
+end
+
 local HOLDTYPE_TRANSLATOR = {}
 HOLDTYPE_TRANSLATOR[""] = "normal"
 HOLDTYPE_TRANSLATOR["physgun"] = "smg"
@@ -78,7 +84,7 @@ hook.Add("PlayerHandleAnimEvent", "IX_AnimPolish_HandleFilter", function(ply, ev
 end)
 
 local function UpdatePlayerHoldType(client, weapon)
-	if isPlayerAnim(client) then return end
+	if isPlayerAnim(client) or DeadRealmOwns(client) then return end
 	client:SetIK(false)
 	weapon = weapon or client:GetActiveWeapon()
 	local holdType = "normal"
@@ -91,7 +97,7 @@ local function UpdatePlayerHoldType(client, weapon)
 end
 
 local function UpdateAnimationTable(client, vehicle)
-	if isPlayerAnim(client) then return end
+	if isPlayerAnim(client) or DeadRealmOwns(client) then return end
 	client:SetIK(false)
 	local baseTable = hg.IXAnims[client.ixAnimModelClass] or {}
 	if IsValid(client) and IsValid(vehicle) then
@@ -117,6 +123,9 @@ end)
 local animationFixOffset = Vector(16.5438, -0.1642, -20.5493)
 hook.Add("TranslateActivity", "TranslateActivity_ix", function(client, act)
 	if isPlayerAnim(client) then return end
+	-- Dead Realm unarmed locomotion owns the movement activity. This hook runs
+	-- in hash order with it and would otherwise put the IX/NPC clip back.
+	if DeadRealmOwns(client) then return end
 
 	UpdateAnimationTable(client)
 
@@ -164,7 +173,7 @@ hook.Add("TranslateActivity", "TranslateActivity_ix", function(client, act)
 end)
 
 hook.Add("DoAnimationEvent", "DoAnimationEvent_ix", function(client, event, data)
-	if isPlayerAnim(client) then return end
+	if isPlayerAnim(client) or DeadRealmOwns(client) then return end
 
 	local class = client.ixAnimModelClass
 	if class ~= "player" then
@@ -194,7 +203,7 @@ hook.Add("DoAnimationEvent", "DoAnimationEvent_ix", function(client, event, data
 end)
 
 hook.Add("PlayerSwitchWeapon", "PlayerSwitchWeapon_ix", function(client, oldWeapon, weapon)
-	if IsValid(client) and not isPlayerAnim(client) then
+	if IsValid(client) and not isPlayerAnim(client) and not DeadRealmOwns(client) then
 		client.ixAnimModelClass = hg.IXAnims.GetModelClass(client:GetModel())
 		client:SetIK(false)
 		UpdatePlayerHoldType(client, weapon)
@@ -203,7 +212,7 @@ hook.Add("PlayerSwitchWeapon", "PlayerSwitchWeapon_ix", function(client, oldWeap
 end)
 
 hook.Add("PlayerSpawn", "PlayerSpawn_ix", function(client)
-	if IsValid(client) and not isPlayerAnim(client) then
+	if IsValid(client) and not isPlayerAnim(client) and not DeadRealmOwns(client) then
 		client.ixAnimModelClass = hg.IXAnims.GetModelClass(client:GetModel())
 		client:SetIK(false)
 		UpdateAnimationTable(client)
@@ -215,6 +224,9 @@ do
 	local normalizeAngle = math.NormalizeAngle
 	hook.Add("CalcMainActivity", "CalcMainActivity_ix", function(client, velocity)
 		if isPlayerAnim(client) then return end
+		-- Dead Realm unarmed locomotion owns CalcMainActivity. Returning here
+		-- lets its hook (or the base gamemode) pick the activity.
+		if DeadRealmOwns(client) then return end
 		local clientInfo = client:GetTable()
 		local forcedSequence = client:GetNW2Var("forcedSequence")
 		if forcedSequence then

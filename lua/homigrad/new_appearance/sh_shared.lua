@@ -455,7 +455,7 @@ function hg.Appearance.GetRandomAppearance()
 			if hg.Accessories[name].placement == data.placement then k = "none" end
 		end
 
-		if data.disallowinappearance then k = "none" end
+		if data.disallowinappearance or data.norandom then k = "none" end
 		randomAppearance.AAttachments[i] = k
 	end
 
@@ -484,27 +484,32 @@ hg.Appearance.ValidateFunctions = {
 		return not IsInvalidName(str)
 	end,
 	AColor = function(clr)
-		--if !IsColor(clr) then return false end
-		return true
+		-- comes from the client: a missing colour used to error half way through dressing
+		return istable(clr) and isnumber(clr.r) and isnumber(clr.g) and isnumber(clr.b)
 	end,
 	AAttachments = function(tbl)
 		if not istable(tbl) then return false end
-		if table.Count(tbl) > 3 then return false, "Too many" end
+		-- slots: 1 headwear, 2 face, 3 body, 4 second face
+		if table.Count(tbl) > 4 then return false, "Too many" end
+		local SLOT_LIMIT = { face = 2 } -- two face accessories may be worn together
 		local occupatedSlots = {}
+		local worn = {}
 		--local removeReasons = ""
 		for k, v in ipairs(tbl) do
-			if not hg.Accessories[v] then
+			if not hg.Accessories[v] or v == "none" then
 				--removeReasons = removeReasons + v + " - invalid accsesory\n" or "\n"  tbl[k] = ""
 				continue
 			end
 
-			if occupatedSlots[hg.Accessories[v].placement] then
+			local place = hg.Accessories[v].placement
+			if worn[v] or (place and (occupatedSlots[place] or 0) >= (SLOT_LIMIT[place] or 1)) then
 				tbl[k] = ""
 				--removeReasons = removeReasons + v + " - removed occupeated slot accsesory\n" or "\n"
 				continue
 			end
 
-			if hg.Accessories[v].placement then occupatedSlots[hg.Accessories[v].placement] = true end
+			worn[v] = true
+			if place then occupatedSlots[place] = (occupatedSlots[place] or 0) + 1 end
 		end
 		return true --, removeReasons
 	end,

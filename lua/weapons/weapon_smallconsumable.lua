@@ -62,7 +62,14 @@ SWEP.FoodModels = {
 	"models/foodnhouseholditems/mcdburgerbox.mdl"
 }
 
+-- the new ones, with bites in them (homigrad/sh_meal.lua)
+if hg.Eating and hg.Eating.Add then hg.Eating.Add(SWEP.FoodModels, { "apple", "banana", "chocolate", "can", "apple", "banana", "chocolate", "can" }) end
+SWEP.FoodModelsKCNNeutralizers["models/fractured/food_can.mdl"] = 10
+SWEP.Feeds = 12 -- all of it together
+SWEP.Breath = 50
+
 SWEP.WaterModel = {
+	["models/fractured/food_can.mdl"] = true,
 	["models/jorddrink/7upcan01a.mdl"] = true, 
 	["models/jorddrink/barqcan1a.mdl"] = true,
 	["models/jorddrink/cozcan01a.mdl"] = true,
@@ -104,17 +111,20 @@ if SERVER then
 		end
 
 		org.satiety = org.satiety + 10/5
+		hg.organism.FeedStamina(org, self.Breath / 6)
 		local ply = self:GetOwner()
 		ply:ViewPunch(ang_eat)
 		
 		ent:EmitSound( self.WaterModel[self.WorldModel] and "snd_jack_hmcd_drink"..math.random(3)..".wav" or "snd_jack_hmcd_eat"..math.random(4)..".wav", 60, math.random(95, 105))
 		
 		self.CDEating = CurTime() + 0.5
+		if hg.Eating then hg.Eating.Before(self) end
 		self.Eating = self.Eating + 1
+		local left = hg.Eating and hg.Eating.After(self) or nil
 		--self:SetHolding(0.98)
 		if self.Eating > 5 then
 			self:GetOwner():SelectWeapon("weapon_hands_sh")
-			self:SpawnGarbage(self:GetCurModel() or nil)
+			self:SpawnGarbage(self:GetCurModel() or nil, nil, nil, nil, left)
 			self:Remove()
 		end
 		

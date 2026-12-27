@@ -60,18 +60,69 @@ local function IsSoundUsable(snd)
 	return ok
 end
 
-function hg.PlayFleshHitSound(ent, snd, pos, cooldown)
+-- What a blade sounds like going into somebody: short and not loud
+local BLADES = { "knifestab", "knife_hit", "knife_stab", "hmcd_slash", "cleaver/hit", "katanahit", "axehit" }
+local BARE = { Head1 = true, Neck1 = true, L_Hand = true, R_Hand = true }
+local function Bare(ent, pos)
+	if not pos then return false end
+	local best, off
+	for i = 0, ent:GetBoneCount() - 1 do
+		local name = ent:GetBoneName(i)
+		if name and string.StartWith(name, "ValveBiped.Bip01_") then
+			local at = ent:GetBonePosition(i)
+			local d = at and at:DistToSqr(pos)
+			if d and (not off or d < off) then best, off = string.sub(name, 18), d end
+		end
+	end
+	return best and (BARE[best] or string.find(best, "Finger", 1, true) ~= nil) or false
+end
+local function Emit(ent, snd, level, pitch, vol)
+	hg.hitSoundOpen = true
+	ent:EmitSound(snd, level, pitch, vol, CHAN_AUTO)
+	hg.hitSoundOpen = nil
+end
+local function BladeSound(ent, snd, pos, wep)
+	local blade
+	for _, part in ipairs(BLADES) do if string.find(snd, part, 1, true) then blade = part break end end
+	if not blade or not (ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC()) then return false end
+	local bare = Bare(ent, pos)
+	local big = blade == "katanahit" or blade == "axehit" or blade == "cleaver/hit"
+	local cut = blade == "hmcd_slash" or big
+	if not cut and IsValid(wep) then
+		local kind = wep.GetAttackType and wep:GetAttackType() or 1
+		cut = wep.allowsec and kind == 2 or wep:GetNetVar("mode") and kind == 1 and false or cut
+	end
+	-- one short, plain recording for each: no mixes, nothing drawn out afterwards
+	local dead = ent:IsRagdoll() and 0.95 or 1
+	if big then
+		Emit(ent, snd, 66, math.random(96, 104) * dead, 0.7)
+	elseif cut then
+		Emit(ent, "snd_jack_hmcd_slash.wav", 62, math.random(95, 105) * dead, 0.6)
+	else
+		Emit(ent, bare and "weapons/awoi/melee/knife_hitflesh.wav" or "snd_jack_hmcd_knifestab.wav", 62, math.random(95, 104) * dead, 0.6)
+	end
+	return true
+end
+
+function hg.PlayFleshHitSound(ent, snd, pos, cooldown, wep)
 	if not snd or snd == "" then return end
 	if not IsSoundUsable(snd) then snd = "Flesh.ImpactHard" end
+	if IsValid(ent) then
+		local now = CurTime()
+		if (fleshSndAt[ent] or 0) + (cooldown or 0.06) > now then return end
+		if BladeSound(ent, snd, pos, wep) then fleshSndAt[ent] = now return end
+	end
 
 	local now = CurTime()
 	cooldown = cooldown or 0.06
 	if IsValid(ent) then
 		if (fleshSndAt[ent] or 0) + cooldown > now then return end
 		fleshSndAt[ent] = now
+		hg.hitSoundOpen = true
 		ent:EmitSound(snd, 72, math.random(95, 108), 1)
+		hg.hitSoundOpen = nil
 	elseif pos then
-		sound.Play(snd, pos, 72, math.random(95, 108), 1)
+		hg.HitSound(snd, pos, 72, math.random(95, 108), 1)
 	end
 end
 
@@ -123,13 +174,23 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			util.Effect("BloodImpact", ed, true, true)
 		end
 
+		if dmg > 2 and hg.WeaponBlood and IsValid(attacker) and attacker.GetActiveWeapon then
+			hg.WeaponBlood(attacker:GetActiveWeapon(), blunt and (headhit and 0.07 or 0.03) or math.Clamp(dmg / 200, 0.06, 0.18))
+		end
+
+		-- a deep cut or a really heavy blow throws a cloud, by how hard it was
+		if hg.BloodMist and not headhit and ((not blunt and dmg > 14) or (blunt and force > 45)) and (ent.hgMistNext or 0) < CurTime() then
+			ent.hgMistNext = CurTime() + 0.3
+			hg.BloodMist(victim, hitpos, -normal, 4 + math.Clamp(force / 6, 0, 9), false, force > 35 and 2 or 0)
+		end
+
 		-- heavy blunt blows crunch
 		if blunt and force > 28 then
-			sound.Play(crunch[math.random(#crunch)], hitpos, 70, math.random(90, 110), math.Clamp(force / 60, 0.4, 1))
+			hg.HitSound(crunch[math.random(#crunch)], hitpos, 70, math.random(90, 110), math.Clamp(force / 60, 0.4, 1))
 		end
 		if force > 15 then
 			local thudVol = blunt and 0.7 or 0.45
-			sound.Play(heavyThud[math.random(#heavyThud)], hitpos, 65, math.random(85, 100), thudVol)
+			hg.HitSound(heavyThud[math.random(#heavyThud)], hitpos, 65, math.random(85, 100), thudVol)
 		end
 
 		-- Blade hits get their own stab sound. Prefer the weapon's configured
@@ -138,11 +199,13 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			local wep = IsValid(attacker) and attacker.GetActiveWeapon and attacker:GetActiveWeapon() or nil
 			local snd = IsValid(wep) and (wep.AttackHitFlesh or wep.Attack2HitFlesh) or nil
 			if not snd or snd == "" then snd = stabSounds[math.random(#stabSounds)] end
-			hg.PlayFleshHitSound(ent, snd, hitpos)
+			hg.PlayFleshHitSound(ent, snd, hitpos, nil, wep)
 		end
 
 		if IsValid(victim) and victim:IsPlayer() and victim:Alive() then
 			local org = victim.organism
+			-- what comes through a guard may shove, but never floors (melee_combat/sv_melee_combat.lua)
+			local guarded = CurTime() - (victim.hgGuardedAt or -1) < 0.1
 
 			-- stagger: push them in the swing direction, heavier weapon = bigger shove
 			if not IsValid(victim.FakeRagdoll) and victim:OnGround() then
@@ -159,7 +222,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 				if headhit and blunt then
 					org.disorientation = (org.disorientation or 0) + math.Clamp(force / 12, 0.3, 4)
 
-					if hg_meleeknockdown:GetBool() and force > 32 and not IsValid(victim.FakeRagdoll) and math.random() < math.Clamp((force - 32) / 40 + 0.25, 0, 0.9) then
+					if hg_meleeknockdown:GetBool() and force > 32 and not guarded and not IsValid(victim.FakeRagdoll) and math.random() < math.Clamp((force - 32) / 40 + 0.25, 0, 0.9) then
 						timer.Simple(0, function()
 							if IsValid(victim) and victim:Alive() and hg.LightStunPlayer then
 								hg.LightStunPlayer(victim, math.Clamp(force / 25, 1, 3))
@@ -171,7 +234,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 							end
 						end)
 					end
-				elseif blunt and force > 40 and not IsValid(victim.FakeRagdoll) and hg_meleeknockdown:GetBool() and math.random() < 0.2 then
+				elseif blunt and force > 40 and not guarded and not IsValid(victim.FakeRagdoll) and hg_meleeknockdown:GetBool() and math.random() < 0.2 then
 					-- huge body blow can floor you too
 					timer.Simple(0, function()
 						if IsValid(victim) and victim:Alive() and hg.LightStunPlayer then
@@ -182,6 +245,22 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			end
 
 			SendHit(victim, force / 15 * (headhit and 1.6 or 1), true, normal)
+
+			-- drawn frames for a blow to the head (cl_impact_frames.lua)
+			if headhit and hg.ImpactFrames then
+				local k = math.Clamp((blunt and 0.24 or 0.16) + force / 42, 0.2, 1)
+				local with = IsValid(attacker) and attacker.GetActiveWeapon and attacker:GetActiveWeapon()
+				local fists = IsValid(with) and with:GetClass() == "weapon_hands_sh"
+				if hg.InBeatdown() then
+					-- hooks and uppercuts
+					if fists and weight > 1 then k = math.max(k, 0.78) end
+					if guarded then k = k * 0.35 end
+				else
+					-- anywhere else only a really heavy one
+					k = not guarded and hg.HardHeadBlow(dmg, blunt, weight, fists)
+				end
+				if k then hg.ImpactFrames(victim, k, normal) end
+			end
 		end
 	else
 		-- world / props

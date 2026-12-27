@@ -22,12 +22,7 @@ SWEP.AutoSwitchTo = false
 SWEP.AutoSwitchFrom = false
 SWEP.DrawAmmo = false
 SWEP.DrawCrosshair = false
-SWEP.WorldModel = "models/mmod/weapons/w_bugbait.mdl"
--- The old custom bugbait content is optional. If it is not mounted, use the
--- stock HL2 poop/bugbait model instead of showing an ERROR prop in the hand.
-if not file.Exists(SWEP.WorldModel, "GAME") then
-	SWEP.WorldModel = "models/weapons/w_bugbait.mdl"
-end
+SWEP.WorldModel = "models/props_junk/rock001a.mdl" -- a lump, painted brown
 SWEP.throwsound = "poop_throw.mp3"
 
 -- Poop is an Indian-class power. Only Indian players may carry or use the
@@ -42,8 +37,12 @@ local function GetPoopOwner(wep)
 	return (IsValid(owner) and owner:IsPlayer()) and owner or nil
 end
 
+-- (and the lunatics of Lunatic Invasion, who throw everything they have)
+function hg.IsLunatic(ply)
+	return IsValid(ply) and ply:IsPlayer() and ply:GetNWInt("lun_side", 0) == 2
+end
 local function IsIndianPoopUser(ply)
-	return IsValid(ply) and ply:IsPlayer() and ply.PlayerClassName == "indian"
+	return IsValid(ply) and ply:IsPlayer() and (ply.PlayerClassName == "indian" or hg.IsLunatic(ply))
 end
 
 local function GivePoopWeapon(ply)
@@ -69,7 +68,7 @@ function SWEP:ConsumePoop()
 	local ply = GetPoopOwner(self)
 	if not IsIndianPoopUser(ply) then return false end
 
-	local regrow = math.random() < POOP_REGROW_CHANCE
+	local regrow = math.random() < (hg.IsLunatic(ply) and 0.5 or POOP_REGROW_CHANCE)
 
 	-- Stop the inherited Holster/OnDrop handlers from lobbing a zero-velocity
 	-- poop while StripWeapon removes the SWEP.

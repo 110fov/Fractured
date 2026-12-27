@@ -87,6 +87,8 @@ SWEP.StaminaPrimary = 25
 local setmodevpang = Angle(0, 0, 5)
 
 local weppos1, wepang1, weppos2, wepang2 = Vector(-2, 4.5, -11), Angle(14, -90, 90), Vector(0.7, -0.5, -12), Angle(-15, 90, 96)
+-- (melee_combat/cl_melee_swap.lua turns it from one to the other)
+SWEP.ModePoses = { { weppos1, wepang1 }, { weppos2, wepang2 } }
 function SWEP:ThinkAdd()
 	local ply = self:GetOwner()
 	if SERVER and ply.suiciding then
@@ -275,7 +277,7 @@ function SWEP:SecondaryAttack(override, forceThrow)
 	-- The hammer overrides SecondaryAttack for nailing, which used to swallow
 	-- the base melee throw input. LMB+RMB (forceThrow) or RMB while LMB is held
 	-- throws it like the other THROWABLE_MELEE weapons; plain RMB still nails.
-	if self:IsThrowableWeapon and self:IsThrowableWeapon() then
+	if self.IsThrowableWeapon and self:IsThrowableWeapon() then
 		local ply = self:GetOwner()
 		if forceThrow or (IsValid(ply) and hg.KeyDown(ply, IN_ATTACK)) then
 			local base = self.BaseClass or weapons.GetStored("weapon_melee")

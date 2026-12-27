@@ -70,8 +70,13 @@ local function IsDeadCorpse(rag)
 	return true
 end
 
+-- fractured: off by default. It drew the zoom eyeball models at the zoom's
+-- popped-out offset on every corpse ("zoom eyeballs on dead players"); the
+-- eyes are meant to come out only for players using hg_zoom.
+local cvClouding = CreateClientConVar("hg_eye_clouding", "0", true, false, "Grey clouded eyeballs on corpses after a minute (draws eyeball models): 0 off, 1 on", 0, 1)
+
 hook.Add("PostDrawTranslucentRenderables", "hg_eye_clouding_draw", function(bDepth, bSkybox)
-	if bDepth or bSkybox then return end
+	if bDepth or bSkybox or not cvClouding:GetBool() then return end
 
 	local now = CurTime()
 

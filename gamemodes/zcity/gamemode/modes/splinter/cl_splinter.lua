@@ -120,7 +120,7 @@ end
 function MODE:AddHudPaint()
 end
 
-local wave = Material( "gui/gradient_up", "noclamp smooth" )
+local wave = hg.GradMat("gui/gradient_up")
 local UpVector = Vector(0, 0, 82)
 function MODE:PostDrawTranslucentRenderables(bDepth, bSkybox, isDraw3DSkybox)
 	local lply, points = LocalPlayer(), zb.ClPoints["SC_ESCAPE"]
@@ -169,11 +169,13 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 
 	surface.PlaySound("sc_roundend.mp3")

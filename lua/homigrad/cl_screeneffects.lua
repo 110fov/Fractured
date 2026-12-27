@@ -75,7 +75,8 @@ hook.Add("RenderScreenspaceEffects", "homigrad", function()
 	//if not brain_motionblur then DrawMotionBlur(addtiveLayer.blur_addalpha, addtiveLayer.blur_drawalpha, addtiveLayer.blur_delay) end
 	//DrawToyTown(addtiveLayer.toytown, addtiveLayer.toytown_h * ScrH())
 	tab["$pp_colour_brightness"] = addtiveLayer.brightness
-	DrawColorModify(tab)
+	-- (with nothing to change it only copied the whole screen onto itself, every frame)
+	if math.abs(addtiveLayer.brightness) > 0.0005 then DrawColorModify(tab) end
 
 	hook_Run("Post Pre Post Processing")
 
@@ -121,7 +122,7 @@ postprs.LayerAdd("water3", {
 	brightness = -0.5
 })
 
-local oldWaterLevel, lastWater = 0, 0
+local oldWaterLevel, lastWater, lastUnder = 0, 0, 0
 local LayerWeight = postprs.LayerWeight
 local LayerSetWeight = postprs.LayerSetWeight
 local CurTime = CurTime
@@ -144,13 +145,16 @@ hook.Add("Post Processing", "Main", function()
 
 	local time = CurTime()
 
-	if oldWaterLevel ~= waterLevel and waterLevel then
-		lastWater = time + 2
+	-- a quick blink on going under. Bobbing at the surface used to start it over
+	-- and over, which kept the screen black
+	if waterLevel then
+		if (lastUnder or 0) + 3 < time then lastWater = time + 0.6 end
+		lastUnder = time
 	end
 
 	local animpos = lastWater - time
 	if animpos > 0 then
-		LayerSetWeight("water3", animpos)
+		LayerSetWeight("water3", math.min(animpos, 0.6))
 	else
 		LayerSetWeight("water3", 0)
 	end
@@ -234,6 +238,7 @@ local heatMat = Material("effects/shaders/zb_heat")
 local blindMat = Material("effects/shaders/zb_blind")
 
 local PainLerp = 0
+local cvPainFx
 local O2Lerp = 0
 local assimilatedLerp = 0
 local tempLerp = 36.6
@@ -452,7 +457,8 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		end
 	end
 
-	if (org.consciousness or 0) < 1 then
+	-- (these ease towards zero and never get there: not drawn once nobody can see them)
+	if (org.consciousness or 0) < 1 and 1 - consciousnessLerp > 0.004 then
 		local consciousness = 1 - consciousnessLerp
 		render.UpdateScreenEffectTexture()
 		render.UpdateFullScreenDepthTexture()
@@ -475,7 +481,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	local tempo = math.Clamp((5 - (tempLerp - 29)) * 0.5 - 5 * ((org.heartbeat or 0) < 1 and 1 or 0), 0, 5)
 	tempolerp = LerpFT(0.01, tempolerp, tempo)
 	
-	if (tempolerp > 0) then
+	if (tempolerp > 0.004) then
 		render.UpdateScreenEffectTexture()
 
 		coldMat:SetFloat("$c0_y", tempolerp)
@@ -484,15 +490,18 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		render.DrawScreenQuad()
 	end
 
-	if (PainLerp > 0.001 or shockLerp > 5) or org.otrub then
+	-- cl_painfx.lua paints the pain now (veins, waves): the old red noise only stays as a trace
+	cvPainFx = cvPainFx or GetConVar("hg_painfx")
+	local trace = (cvPainFx and cvPainFx:GetBool() and not org.otrub) and 0.22 or 1
+	if (PainLerp > 0.05 or shockLerp > 5) or org.otrub then
 		local strobe = math.ease.InOutSine(math.abs(math.cos(CurTime() * 2))) * PainLerp / 2
 		pain = PainLerp + strobe
 		shock = shockLerp
 		render.UpdateScreenEffectTexture()
 
 		vignetteMat:SetFloat("$c2_x", CurTime() + 10000) //Time
-		vignetteMat:SetFloat("$c0_z", org.otrub and 1 or (pain / 40 + math.max(shock - 5, 0) / 6)) //ColorIntensity
-		vignetteMat:SetFloat("$c1_y", org.otrub and 5 or (pain / 40 + math.max(shock - 5, 0) / 6)) //Vignette
+		vignetteMat:SetFloat("$c0_z", org.otrub and 1 or (pain / 40 * trace + math.max(shock - 5, 0) / 6)) //ColorIntensity
+		vignetteMat:SetFloat("$c1_y", org.otrub and 5 or (pain / 40 * trace + math.max(shock - 5, 0) / 6)) //Vignette
 
 		render.SetMaterial(vignetteMat)
 		render.DrawScreenQuad()
@@ -502,8 +511,8 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		painMat:SetFloat("$c2_x", CurTime() + 10000) //Time
 		painMat:SetFloat("$c0_y", 0.3) //Gate
 		painMat:SetFloat("$c0_z", 1) //ColorIntensity
-		painMat:SetFloat("$c1_x", math.Clamp(pain / 90, 0, 0.75)) //Lerp
-		painMat:SetFloat("$c1_y", math.Clamp(pain / 90, 0, 0.75)) //Vignette
+		painMat:SetFloat("$c1_x", math.Clamp(pain / 90, 0, 0.75) * trace) //Lerp
+		painMat:SetFloat("$c1_y", math.Clamp(pain / 90, 0, 0.75) * trace) //Vignette
 
 		render.SetMaterial(painMat)
 		render.DrawScreenQuad()

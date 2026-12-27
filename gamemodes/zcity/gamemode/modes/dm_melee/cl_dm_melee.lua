@@ -103,7 +103,8 @@ end
 
 function MODE:HUDPaint()
 	if zb.ROUND_START + 20 > CurTime() then
-		draw.SimpleText( string.FormattedTime(zb.ROUND_START + 20 - CurTime(), "%02i:%02i:%02i"	), "ZB_HomicideMedium", sw * 0.5, sh * 0.75, Color(255,55,55), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- (not over the round intro)
+		if zb.ROUND_START + 10 < CurTime() then hg.RoundTimer("dm", "Fight in", zb.ROUND_START + 20, 20, sh * 0.72) end
 	else
 		local ply = LocalPlayer()
 		--if IsValid(dmmusic) then
@@ -130,7 +131,7 @@ function MODE:HUDPaint()
 	
 	 
 	if not lply:Alive() then return end
-    if zb.ROUND_START + 8.5 < CurTime() then return end
+    if zb.ROUND_START + 10 < CurTime() then return end
 	zb.RemoveFade()
     local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(),0,1)
     
@@ -145,7 +146,7 @@ function MODE:HUDPaint()
     ColorObj.a = 255 * fade
     draw.SimpleText( Objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 
-	if hg.PluvTown.Active then
+	if hg.PluvTown and hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
 		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fade / 2)
 		surface.DrawTexturedRect(sw * 0.25, sh * 0.44 - ScreenScale(15), sw / 2, ScreenScale(30))
@@ -208,11 +209,13 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 
     surface.PlaySound("ambient/alarms/warningbell1.wav")

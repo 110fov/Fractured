@@ -95,7 +95,7 @@ SWEP.Primary.Automatic = false
 SWEP.Primary.Ammo = ".22 Long Rifle"
 SWEP.Primary.Cone = 0
 SWEP.Primary.Damage = 9
-SWEP.Primary.Sound = {"tacint_extras/woodsman/p228-1.wav", 75, 90, 100}
+SWEP.Primary.Sound = {"weapons/rifle_ruger1022/mkiii_fire_01.wav", 75, 90, 100}
 SWEP.SupressedSound = {"m9/m9_suppressed_fp.wav", 55, 90, 100}
 SWEP.Primary.SoundEmpty = {"zcitysnd/sound/weapons/makarov/handling/makarov_empty.wav", 75, 100, 105, CHAN_WEAPON, 2}
 

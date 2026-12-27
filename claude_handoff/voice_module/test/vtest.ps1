@@ -1,0 +1,9 @@
+# who hears it how: talker bot 1, listeners the host and bot 2. setup = server code with h,b,c ; ends with what everybody got
+function Voice-Test($tag,$setup,$file='in1',$secs=3.1,$after=''){
+ Invoke-Game cl "CT.vv={} CT.vs=0 hook.Add('Think','ct_vv',function() local b for _,x in ipairs(player.GetAll()) do if x:Nick()=='Tester1' then b=x end end if not b then return end CT.vv[#CT.vv+1]=b:VoiceVolume() if b:IsSpeaking() then CT.vs=CT.vs+1 end end)" 0.05 | sls ERR
+ Invoke-Game sv "local h,b,c=CT.Host(),CT.Bot(1),CT.Bot(2) CT.h,CT.b,CT.c=h,b,c $setup" 0.9 | sls 'ERR|NOTE'
+ $p="D:/SteamLibrary/steamapps/common/GarrysMod/garrysmod/data/claude_test/$file.raw"
+ Invoke-Game sv "local h,b,c=CT.h,CT.b,CT.c for _,x in ipairs(file.Find('claude_test/ear_*','DATA')) do file.Delete('claude_test/'..x) end eightbit.TestGot(b:UserID()) CT.p0=select(3,eightbit.GetVoice(b:UserID())) or 0 CT.k=0 timer.Create('ct_talk',0.06,0,function() local n=eightbit.TestSpeak(b:EntIndex()-1,'$p',CT.k) CT.k=CT.k+1 $after if not n then timer.Remove('ct_talk') local s=eightbit.TestGot(b:UserID()) s=string.gsub(s,'(%d+):(%d+)=',function(u,w) local pl=Player(tonumber(u)) local nm=pl==h and 'me' or pl==c and 'bot2' or pl==b and 'self' or u w=tonumber(w) return nm..'('..(w==99 and 'as said' or (bit.band(w,7)>0 and 'radio'..bit.band(w,7) or 'by ear')..(w>=8 and '+ear wet' or ''))..')=' end) local e,p,ch=eightbit.GetVoice(b:UserID()) print('GOT','$tag',s,'| effect',e,'pitch',p,'changed',(ch or 0)) end end)" $secs | Out-Null
+ Invoke-Game cl "hook.Remove('Think','ct_vv') local m=0 for _,x in ipairs(CT.vv) do m=math.max(m,x) end print('HEARD','$tag',math.Round(m,3),CT.vs)" 0.1 | Out-Null }
+
+function Show-Voice($n=60){ gc 'D:\SteamLibrary\steamapps\common\GarrysMod\garrysmod\console.log' -Tail $n | sls 'GOT|HEARD|NOTE|ct:\d|attempt to' | %{ $_.Line } }

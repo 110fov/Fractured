@@ -9,9 +9,10 @@ SWEP.modeValuesdef = {
 	[1] = {150, true},
 }
 
-SWEP.ModelScale = 1.1
-SWEP.offsetVec = Vector(3, -4.5, 0)
-SWEP.offsetAng = Angle(90, 90, 0)
+SWEP.ModelScale = 1
+SWEP.WorldModel = "models/fractured/bandage_big.mdl"
+SWEP.offsetVec = Vector(3.8, -2.7, 0)
+SWEP.offsetAng = Angle(0, 0, 0)
 SWEP.Category = "ZCity Medicine"
 
 if CLIENT then
@@ -23,7 +24,7 @@ end
 function SWEP:OwnerChanged()
 	local owner = self:GetOwner()
 	if IsValid(owner) and owner:IsNPC() then
-		self:NPCHeal(owner, 0.25, "snd_jack_hmcd_bandage.wav")
+		self:NPCHeal(owner, 0.25, "weapons/nmrih/items/bandage/bandage_apply_01.wav")
 	end
 end
 
@@ -31,7 +32,7 @@ function SWEP:Initialize()
 	self.UseMinigame = true
 	self:SetHold(self.HoldType)
 
-	self.ModelScale = 1.1
+	self.ModelScale = 1
 	self.modeValues = {
 		[1] = 150,
 	}
@@ -45,7 +46,7 @@ function SWEP:Think()
 	end
 
 	self:SetHold(self.HoldType)
-	self.ModelScale = math.Clamp((self.modeValues[1] / (self.modeValuesdef[1][1] * 0.8)) * 1.1, 0.5, 1.1)
+	self.ModelScale = math.Clamp((self.modeValues[1] / (self.modeValuesdef[1][1] * 0.8)), 0.55, 1)
 end
 
 SWEP.isFirstDeploy = true
@@ -75,7 +76,7 @@ end
 if SERVER then
 	function SWEP:Heal(ent, mode, bone)
 		if ent:IsNPC() then
-			self:NPCHeal(ent, 0.25, "snd_jack_hmcd_bandage.wav")
+			self:NPCHeal(ent, 0.25, "weapons/nmrih/items/bandage/bandage_apply_01.wav")
 		end
 	
 		local org = ent.organism

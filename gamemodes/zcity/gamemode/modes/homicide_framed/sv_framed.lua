@@ -7,19 +7,11 @@ end
 util.AddNetworkString("HG_FramedTargets")
 util.AddNetworkString("HG_FramedClear")
 
-local INTERVAL = MODE.HintInterval or 480
+local INTERVAL = MODE.HintInterval or 60
 
 -- ============================================================================
 -- Clues
 -- ============================================================================
-
--- skin tone of every citizen model (by model file name); unknown models simply give no skin clue
-local SKIN_TONES = {
-	male_01 = "Dark", male_02 = "Light", male_03 = "Dark", male_04 = "Light", male_05 = "Light",
-	male_06 = "Medium", male_07 = "Dark", male_08 = "Medium", male_09 = "Light",
-	female_01 = "Light", female_02 = "Dark", female_03 = "Medium", female_04 = "Medium",
-	female_06 = "Dark", female_07 = "Light",
-}
 
 local COLOR_NAMES = {
 	{"Red", 200, 30, 30}, {"Dark red", 110, 15, 15}, {"Orange", 230, 120, 20}, {"Yellow", 230, 210, 40},
@@ -39,25 +31,61 @@ local function NearestColorName(r, g, b)
 	return best
 end
 
-local function ModelKey(ply)
+local function TargetModelInfo(ply)
 	local app = ply.CurAppearance
-	local mdl
-
 	local models = hg.Appearance and hg.Appearance.PlayerModels
-	if app and app.AModel and models then
-		local info = models[1][app.AModel] or models[2][app.AModel]
-		mdl = info and info.mdl
+	if not app or not app.AModel or not models then return end
+	return models[1][app.AModel] or models[2][app.AModel]
+end
+
+local function IsFemaleTarget(ply)
+	local info = TargetModelInfo(ply)
+	if info and info.sex ~= nil then return info.sex end
+	if ThatPlyIsFemale then return ThatPlyIsFemale(ply) end
+end
+
+-- Turn a facemap material path such as
+-- models/.../facemaps/van_facemap1 into a readable face-model clue.
+local function FaceLabel(ply)
+	local app = ply.CurAppearance
+	if not app then return nil end
+
+	local face = tostring(app.AFacemap or "")
+	local base = hg.Appearance and hg.Appearance.FacemapsModels
+		and hg.Appearance.FacemapsModels[ply:GetModel()]
+	local slots = base and hg.Appearance.FacemapsSlots
+		and hg.Appearance.FacemapsSlots[base]
+	local material = slots and face ~= "" and slots[face]
+
+	local path = isstring(material) and material ~= "" and material or base
+	if not isstring(path) or path == "" then
+		if face ~= "" and face ~= "Default" then return "Face: " .. face end
+		return nil
 	end
 
-	mdl = mdl or ply:GetModel() or ""
-	return string.GetFileFromFilename(mdl):lower():gsub("%.mdl$", "")
+	local name = string.GetFileFromFilename(path)
+	name = string.gsub(name or "", "%.vmt$", "")
+	name = string.gsub(name, "_facemap", "")
+	name = string.gsub(name, "_cylmap", "")
+	name = string.gsub(name, "^%l", string.upper)
+	if name == "" then name = face ~= "" and face or "Unknown" end
+
+	if face ~= "" and face ~= "Default" then
+		return "Face: " .. name .. " (" .. face .. ")"
+	end
+	return "Face: " .. name
 end
 
 local Clue = {}
 
-function Clue.skin(ply)
-	local tone = SKIN_TONES[ModelKey(ply)]
-	return tone and ("Skin tone: " .. tone) or nil
+function Clue.gender(ply)
+	local female = IsFemaleTarget(ply)
+	if female == nil then return nil end
+	return female and "Gender: Female" or "Gender: Male"
+end
+
+function Clue.face(ply)
+	return FaceLabel(ply)
 end
 
 function Clue.clothes(ply)
@@ -92,7 +120,7 @@ function Clue.letter(ply)
 	return "Name starts with: " .. utf8.char(utf8.codepoint(name, 1)):upper()
 end
 
-local CLUE_KINDS = {"skin", "clothes", "accessory", "letter"}
+local CLUE_KINDS = {"gender", "face", "clothes", "accessory", "letter"}
 
 -- a new clue of a different kind than the current one (only kinds this target actually has)
 local function RollClue(target, exclude)

@@ -1,4 +1,4 @@
-﻿if SERVER then AddCSLuaFile() end
+if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Woodcutting axe"
 SWEP.Instructions = "An axe is an implement that has been used for millennia to shape, split, and cut wood. Can break down doors.\n\nLMB to attack.\nRMB to block."
@@ -131,3 +131,7 @@ SWEP.FakeViewBobBone = "ValveBiped.Bip01_R_Hand"
 SWEP.FakeVPShouldUseHand = false
 SWEP.FakeViewBobBaseBone = "base"
 SWEP.ViewPunchDiv = 50
+
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 0.9, hit = 0.32, dmg = 2, geo = { axis = Vector(0.031, 0.016, -0.999), line = Vector(4.19, -1.49, 0.1), edge = Vector(0.58, 0.81, 0.03), r = -10, l = -14, l2 = -16.8 } })

@@ -3,7 +3,7 @@ local male = {}
 male["ValveBiped.Bip01_Spine1"] = {}
 
 male["ValveBiped.Bip01_Spine"] = {
-	{"liver", nil, Vector(4, 3, -2.5), Angle(0, 0, 0), Vector(2, 2, 3.5), Color(125, 50, 0)},
+	{"liver", nil, Vector(4, 3, -2.5), Angle(0, 0, 0), Vector(2.6, 2.5, 4), Color(125, 50, 0)},
 	{"stomach", nil, Vector(3, 2, 2), Angle(0, 0, 0), Vector(2.5, 2, 3), Color(255, 125, 0)}
 }
 male["ValveBiped.Bip01_Head1"] = {
@@ -25,27 +25,67 @@ male["ValveBiped.Bip01_Head1"] = {
 	},
 	{
 		"jaw", --jaw
-		0.5,
+		0.05,
 		Vector(1, -3, 0),
 		Angle(0, 0, 0),
 		Vector(2, 3, 2),
 		Color(0, 255, 0)
 	},
 	{
-		"brain", --brain
+		"brainFrontal",
 		nil,
-		Vector(5.4, -1.5, 0),
+		Vector(5.5, -3, 0),
 		Angle(0, 0, 0),
-		Vector(2.5, 4.3, 2.8),
-		Color(255, 0, 255)
+		Vector(2.3, 1.5, 2.7),
+		Color(255, 80, 120)
 	},
 	{
-		"brain", --brain niz
+		"brainParietal",
 		nil,
-		Vector(1.7, 0, 0),
+		Vector(6.2, 0, 0),
 		Angle(0, 0, 0),
-		Vector(1.6, 2.1, 1.7),
-		Color(255, 0, 255)
+		Vector(1.7, 1.8, 2.6),
+		Color(255, 180, 40)
+	},
+	{
+		"brainTemporal",
+		nil,
+		Vector(3.8, -0.5, 2.1),
+		Angle(0, 0, 0),
+		Vector(1.8, 2.4, 0.9),
+		Color(80, 160, 255)
+	},
+	{
+		"brainTemporal",
+		nil,
+		Vector(3.8, -0.5, -2.1),
+		Angle(0, 0, 0),
+		Vector(1.8, 2.4, 0.9),
+		Color(80, 160, 255)
+	},
+	{
+		"brainOccipital",
+		nil,
+		Vector(4.5, 2.4, 0),
+		Angle(0, 0, 0),
+		Vector(2, 1.1, 2.4),
+		Color(170, 80, 255)
+	},
+	{
+		"eyeL", --left eye
+		0.3,
+		Vector(4.5, -4.8, 1.2),
+		Angle(0, 0, 0),
+		Vector(0.7, 0.7, 0.7),
+		Color(255, 255, 255)
+	},
+	{
+		"eyeR", --right eye
+		0.3,
+		Vector(4.5, -4.8, -1.2),
+		Angle(0, 0, 0),
+		Vector(0.7, 0.7, 0.7),
+		Color(255, 255, 255)
 	},
 }
 
@@ -178,16 +218,12 @@ male["ValveBiped.Bip01_Pelvis"] = {
 local bone = 0.5
 male["ValveBiped.Bip01_L_UpperArm"] = {{"larmup", bone, Vector(6, 0, 0), Angle(0, 0, 0), Vector(6, 0.8, 0.8), Color(0, 255, 0)}, {"larmartery", 0, Vector(6, 0, -1), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)},}
 male["ValveBiped.Bip01_R_UpperArm"] = {{"rarmup", bone, Vector(6, 0, 0), Angle(0, 0, 0), Vector(6, 0.8, 0.8), Color(0, 255, 0)}, {"rarmartery", 0, Vector(6, 0, 1), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)},}
--- The forearm carries the wrist arteries. The old arm-artery boxes are
--- replaced (not layered) because the organ trace marks the first box it
--- crosses and steps past overlapping ones - a layered wrist box was never
--- reached and the left/right arm artery opened instead.
 male["ValveBiped.Bip01_L_Forearm"] = {{"larmdown", bone, Vector(6, -1, 0), Angle(0, 5, 0), Vector(6, 0.5, 0.5), Color(0, 255, 0)}, {"larmdown", bone, Vector(6, 1, 0), Angle(0, -5, 0), Vector(6, 0.5, 0.5), Color(0, 255, 0)}, {"lwristartery", 0, Vector(6, -0.8, 0), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)}, {"lwristartery", 0, Vector(6, 0.8, 0), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)},}
 male["ValveBiped.Bip01_R_Forearm"] = {{"rarmdown", bone, Vector(6, -1, 0), Angle(0, 5, 0), Vector(6, 0.5, 0.5), Color(0, 255, 0)}, {"rarmdown", bone, Vector(6, 1, 0), Angle(0, -5, 0), Vector(6, 0.5, 0.5), Color(0, 255, 0)}, {"rwristartery", 0, Vector(6, -0.8, 0), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)}, {"rwristartery", 0, Vector(6, 0.8, 0), Angle(0, 0, 0), Vector(6, 0.1, 0.1), Color(255, 0, 0)},}
 male["ValveBiped.Bip01_L_Thigh"] = {{"llegup", bone, Vector(9, 0, 0), Angle(0, 0, 0), Vector(9, 1.5, 1.5), Color(0, 255, 0)}, {"llegartery", 0, Vector(9, 2, -1), Angle(0, 0, 0), Vector(9, 0.2, 0.2), Color(255, 0, 0)},}
 male["ValveBiped.Bip01_R_Thigh"] = {{"rlegup", bone, Vector(9, 0, 0), Angle(0, 0, 0), Vector(9, 1.5, 1.5), Color(0, 255, 0)}, {"rlegartery", 0, Vector(9, 2, 1), Angle(0, 0, 0), Vector(9, 0.2, 0.2), Color(255, 0, 0)},}
-male["ValveBiped.Bip01_L_Calf"] = {{"llegdown", bone, Vector(8, 0, 0), Angle(0, 0, 0), Vector(8, 1.5, 1.5), Color(0, 255, 0)}, {"lfibularartery", 0, Vector(7.4, 2, -1), Angle(0, 0, 0), Vector(1.2, 0.12, 0.12), Color(255, 0, 0)}, {"llegartery", 0, Vector(6, 2, -1), Angle(0, 0, 0), Vector(6, 0.2, 0.2), Color(255, 0, 0)},}
-male["ValveBiped.Bip01_R_Calf"] = {{"rlegdown", bone, Vector(8, 0, 0), Angle(0, 0, 0), Vector(8, 1.5, 1.5), Color(0, 255, 0)}, {"rfibularartery", 0, Vector(7.4, 2, 1), Angle(0, 0, 0), Vector(1.2, 0.12, 0.12), Color(255, 0, 0)}, {"rlegartery", 0, Vector(6, 2, 1), Angle(0, 0, 0), Vector(6, 0.2, 0.2), Color(255, 0, 0)},}
+male["ValveBiped.Bip01_L_Calf"] = {{"llegdown", bone, Vector(8, 0, 0), Angle(0, 0, 0), Vector(8, 1.5, 1.5), Color(0, 255, 0)}, {"lfibularartery", 0, Vector(14.2, 1.4, -0.8), Angle(0, 0, 0), Vector(1.6, 0.12, 0.12), Color(255, 0, 0)}, {"llegartery", 0, Vector(6, 2, -1), Angle(0, 0, 0), Vector(6, 0.2, 0.2), Color(255, 0, 0)},}
+male["ValveBiped.Bip01_R_Calf"] = {{"rlegdown", bone, Vector(8, 0, 0), Angle(0, 0, 0), Vector(8, 1.5, 1.5), Color(0, 255, 0)}, {"rfibularartery", 0, Vector(14.2, 1.4, 0.8), Angle(0, 0, 0), Vector(1.6, 0.12, 0.12), Color(255, 0, 0)}, {"rlegartery", 0, Vector(6, 2, 1), Angle(0, 0, 0), Vector(6, 0.2, 0.2), Color(255, 0, 0)},}
 local models_female = {
 	["models/player/group01/female_01.mdl"] = true,
 	["models/player/group01/female_02.mdl"] = true,
@@ -234,7 +270,7 @@ table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet3", 1, Vector(3.5, -0.9, 0
 table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet5", 1, Vector(6.5, -1, 0), Angle(0, 20, 0), Vector(2.7, 6, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet5"].protection})
 table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet5", 1, Vector(1, 2, 0), Angle(0, 0, 0), Vector(1.5, 1.7, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet5"].protection})
 
-table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet7", 1, Vector(6.5, -0.4, 0), Angle(0, 28, 0), Vector(4.2, 6, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet1"].protection})
+table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet7", 1, Vector(6.5, -0.9, 0), Angle(0, 12, 0), Vector(2.7, 7, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet1"].protection})
 
 table.insert(male["ValveBiped.Bip01_Head1"],1,{"mask1", 1, Vector(3.5, -4, 0), Angle(0, 0, 0), Vector(5, 3, 4.5), Color(255, 0, 221), true, hg.armor.face["mask1"].protection})
 
@@ -260,8 +296,7 @@ table.insert(male["ValveBiped.Bip01_Spine2"],1,{"vest8", 1, Vector(-7, -2.5, 0),
 
 table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet6", 1, Vector(6.5, -1, 0), Angle(0, 15, 0), Vector(2.7, 6, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet6"].protection})
 --table.insert(male["ValveBiped.Bip01_Head1"],1,{"helmet6", 1, Vector(1, 2, 0), Angle(0, 0, 0), Vector(1.5, 1.7, 4.5), Color(250, 255, 0), true, hg.armor.head["helmet6"].protection})
-local female = table.Copy(male)
---table.CopyFromTo(male, female)
+local female = table.Copy(male) -- fractured: a real copy, armor boxes are added to both tables separately
 
 female["ValveBiped.Bip01_Head1"] = {
 	{
@@ -289,20 +324,60 @@ female["ValveBiped.Bip01_Head1"] = {
 		Color(0, 255, 0)
 	},
 	{
-		"brain", --brain
+		"brainFrontal",
 		nil,
-		Vector(4.4, -0, 0),
+		Vector(4.5, -1.8, 0),
 		Angle(0, 0, 0),
-		Vector(2.1, 4.3, 2.8),
-		Color(255, 0, 255)
+		Vector(2.1, 1.5, 2.7),
+		Color(255, 80, 120)
 	},
 	{
-		"brain", --brain niz
+		"brainParietal",
 		nil,
-		Vector(0.5, 2, 0),
+		Vector(5.2, 1.2, 0),
 		Angle(0, 0, 0),
-		Vector(1.6, 2.1, 1.7),
-		Color(255, 0, 255)
+		Vector(1.6, 1.7, 2.6),
+		Color(255, 180, 40)
+	},
+	{
+		"brainTemporal",
+		nil,
+		Vector(2.8, 0.7, 2.1),
+		Angle(0, 0, 0),
+		Vector(1.7, 2.3, 0.9),
+		Color(80, 160, 255)
+	},
+	{
+		"brainTemporal",
+		nil,
+		Vector(2.8, 0.7, -2.1),
+		Angle(0, 0, 0),
+		Vector(1.7, 2.3, 0.9),
+		Color(80, 160, 255)
+	},
+	{
+		"brainOccipital",
+		nil,
+		Vector(3.5, 3.5, 0),
+		Angle(0, 0, 0),
+		Vector(1.9, 1.1, 2.4),
+		Color(170, 80, 255)
+	},
+	{
+		"eyeL", --left eye
+		0.3,
+		Vector(3.5, -3.3, 1.2),
+		Angle(0, 0, 0),
+		Vector(0.7, 0.7, 0.7),
+		Color(255, 255, 255)
+	},
+	{
+		"eyeR", --right eye
+		0.3,
+		Vector(3.5, -3.3, -1.2),
+		Angle(0, 0, 0),
+		Vector(0.7, 0.7, 0.7),
+		Color(255, 255, 255)
 	},
 }
 
@@ -366,7 +441,6 @@ hg.organism.translationTbl = {
 	["heart"] = "Heart",
 	["llegup"] = "Left thigh",
 	["llegartery"] = "Left leg artery",
-	["lfibularartery"] = "Left fibular artery",
 	["spine3"] = "Neck",
 	["mask1"] = "Mask",
 	["helmet3"] = "Helmet",
@@ -375,10 +449,19 @@ hg.organism.translationTbl = {
 	["skull"] = "Skull",
 	["jaw"] = "Jaw",
 	["brain"] = "Brain",
+	["lwristartery"] = "Left wrist artery",
+	["rwristartery"] = "Right wrist artery",
+	["lfibularartery"] = "Left fibular artery",
+	["rfibularartery"] = "Right fibular artery",
+	["brainFrontal"] = "Frontal Lobe",
+	["brainParietal"] = "Parietal Lobe",
+	["brainTemporal"] = "Temporal Lobe",
+	["brainOccipital"] = "Occipital Lobe",
+	["eyeL"] = "Left eye",
+	["eyeR"] = "Right eye",
 	["arteria"] = "Carotid artery",
 	["larmdown"] = "Left forearm",
 	["larmartery"] = "Left arm artery",
-	["lwristartery"] = "Left wrist artery",
 	["larmup"] = "Left upperarm",
 	["rlegdown"] = "Right calf",
 	["liver"] = "Liver",
@@ -386,14 +469,12 @@ hg.organism.translationTbl = {
 	["llegdown"] = "Left calf",
 	["rlegup"] = "Right thigh",
 	["rlegartery"] = "Right leg artery",
-	["rfibularartery"] = "Right fibular artery",
 	["spine1"] = "Lower spine",
 	["pelvis"] = "Pelvis",
 	["intestines"] = "Intestines",
 	["rarmdown"] = "Right forearm",
 	["rarmup"] = "Right upperarm",
 	["rarmartery"] = "Right arm artery",
-	["rwristartery"] = "Right wrist artery",
 }
 
 --[[local gordon = {}
@@ -465,9 +546,11 @@ local cmb_mdls = {
 }
 
 function hg.organism.GetHitBoxOrgans(model, ent)
-	return (ThatPlyIsFemale(ent) and female) or male
+	return ((models_female[model] or ThatPlyIsFemale(ent)) and female) or male
 end
 
+
+-- fractured: the armor system registers its own hitboxes through these
 function hg.organism:HitBox(strBone, strName, nValue, vLocalPos, aLocalAng, vSize, cColor, bBool, nProtect)
 	local HBD = {} --HitBoxData
 	HBD.strBone = strBone

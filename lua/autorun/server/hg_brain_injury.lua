@@ -40,7 +40,7 @@ local function RagOf(org, victim)
 end
 
 local function HasActiveBrainEffect(org, rag)
-	if org.seizure or org.hgPostureVariant or org.hgPostureRag then return true end
+	if org.seizureActive or org.hgPostureVariant or org.hgPostureRag then return true end
 	if org.hgDecerebrateRigidity then return true end
 	if rag and rag.hgDecerebrateRigidity then return true end
 	if rag and rag.hgEuphoriaStiff then return true end
@@ -49,7 +49,7 @@ local function HasActiveBrainEffect(org, rag)
 end
 
 local function ClearBrainEffects(org, rag)
-	if hg.StopSeizure then hg.StopSeizure(org) else org.seizure = nil end
+	if hg.StopSeizure then hg.StopSeizure(org) else org.seizure = 0 end
 	if hg.ClearPosture then hg.ClearPosture(org) end
 
 	org.hgDecerebrateRigidity = nil

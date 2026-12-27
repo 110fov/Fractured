@@ -87,7 +87,7 @@ local function ApplyJamPatch()
 	end
 
 	function base:ZCJam_TryJam()
-		if not CVarBool("zc_jam_enabled", true) then return end
+		do return end -- fractured: weapons do not jam any more
 		if not IsJammable(self) then return end
 		if self:GetNWBool("zcjam_jammed", false) then return end
 

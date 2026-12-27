@@ -111,7 +111,9 @@ if CLIENT then
 
         local gp = false
         local view = render.GetViewSetup()
-        cam.Start3D(view.origin,view.angles,view.fov + fFov,nil,nil,nil,nil,1,10)
+        -- never drawn wider than the default FOV it is tuned for (sh_armorstuff.lua)
+        local overlayFov = math.max(hg.HelmetOverlayFov(view), 30) + fFov
+        cam.Start3D(view.origin,view.angles,overlayFov,nil,nil,nil,nil,1,10)
             --cam.IgnoreZ(true)
             local viewpunching = GetViewPunchAngles() / 2
             viewpunching.r = 0
@@ -164,6 +166,16 @@ if CLIENT then
     end
     
     hg.DrawFirstPersonHelmet = DrawFirstPersonHelmet
+    local scrw, scrh = ScrW() + 1, ScrH() + 1
+
+    local function DrawSimpleOverlay(self, ply)
+        local mat = self.OverlayMaterial
+        surface.SetDrawColor( 255, 255, 255, 255 )
+		surface.SetMaterial( mat )
+		surface.DrawTexturedRect(-1, -1, scrw, scrh)
+    end
+
+    hg.DrawSimpleOverlay = DrawSimpleOverlay
 
     hook.Add("Post Pre Post Processing", "renderEquipmentOverlay", function()
         local Overlay = lply:GetEquipmentBySlot(ZC_ARMOR_SLOT_HEAD)
@@ -182,7 +194,7 @@ end
 
 local function ArmorEffect(placement, armor, dmgInfo, org, hit, prot)
 	if prot < 0 then return end
-	local eff = "Impact"
+	local eff = "MetalSpark" -- ("Impact" stamps a metal bullet hole on the wearer's body)
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()
@@ -191,7 +203,7 @@ local function ArmorEffect(placement, armor, dmgInfo, org, hit, prot)
 	effdata:SetNormal(dir)
 	effdata:SetMagnitude(0.25)
 	effdata:SetRadius(2)
-	effdata:SetScale(0.1)
+	effdata:SetScale(1) -- (whole numbers only: 0.1 would be no sparks at all)
 	effdata:SetNormal(dir)
 	effdata:SetStart((hit and isvector(hit) and hit or dmgInfo:GetDamagePosition()) + dir)
 	effdata:SetEntity(hg.GetCurrentCharacter(org.owner))

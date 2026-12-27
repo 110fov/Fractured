@@ -1,383 +1,308 @@
---[[ Fists while ragdolled ("fake")
-	In fake with empty hands:
-	  R   = raise / lower the fists (the meleecity fists, weapon_hg_coolhands,
-	        or the original weapon_hands_sh when present)
-	  LMB = punch, left and right hand alternate (a right after a pause is an uppercut)
-	  RMB = two-handed shove / push (no blocking while ragdolled)
-	  hold CTRL = the fists stay up but stop punching/shoving; LMB/RMB
-	              become the fake leg kicks, exactly like the melee weapons
-	  while the fists are up the mouse buttons don't grab with the ragdoll hands.
-	The hit is the SWEP's own attack code (same damage, sounds, blocking, brass knuckles, berserk).
-	The fists anim (fists_left / fists_right / fists_uppercut) is played on the ragdoll's arms on every client
-	through its own arm IK (cl_fakefists.lua), and the ragdoll arms follow the fist.
-	Fists drop after a few seconds without punching. The fists state carries over when you get up.
+--[[ Fists while ragdolled ("fake") and while stumbling
+	On the floor with empty hands:
+	  R             raise / lower the fists
+	  LMB           jab, cross, hook, overhand; held: the right hook is drawn back
+	  LMB + RMB     uppercut
+	  RMB           guard
+	  middle mouse  push
+	  hold CTRL     the mouse buttons are the leg kicks, like with every melee weapon; the
+	                fists stay up
+	Everything a blow does is done by weapon_hands_sh.lua, the same as standing.
+
+	Whoever is knocked into a stumble with the fists up keeps them up. They go when the
+	hands are needed to catch the balance and come back when it is caught, and they go
+	for good when it hurts too much: then the hands hold the wound.
+
+	hg_fakepunch 0/1
 ]]
+local cvOn = CreateConVar("hg_fakepunch", "1", {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Allow punching with R while ragdolled", 0, 1)
 
-local hg_fakepunch = CreateConVar("hg_fakepunch", "1", {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Allow punching with R while ragdolled", 0, 1)
+local IsValid, CurTime = IsValid, CurTime
+local clamp = math.Clamp
+local IDLE_LOWER = 15 -- on the floor they come down after this long without a punch
+local PAIN = 58 -- that much and nobody keeps a guard up in a stumble
 
--- the fists SWEPs that work with the fake punch; the meleecity fists used in
--- fractured come first (weapon_hands_sh no longer exists in this build)
-local FIST_CLASSES = { "weapon_hg_coolhands", "weapon_hands_sh" }
-
-local function GetFistsWeapon(ply)
-	-- Prefer the fists the player is actually holding; a player can carry both
-	-- the meleecity fists and the legacy v1 fists, and using the inactive one
-	-- made the raise/punch state desync from the visible hands.
-	local active = ply:GetActiveWeapon()
-	if IsValid(active) then
-		local activeClass = active:GetClass()
-		for _, class in ipairs(FIST_CLASSES) do
-			if activeClass == class then return active end
-		end
-	end
-
-	for _, class in ipairs(FIST_CLASSES) do
-		local wep = ply:GetWeapon(class)
-		if IsValid(wep) then return wep end
-	end
+local function Anim(ply, now)
+	return IsValid(ply.GetupAnim) or ply:GetNWFloat("InGetup", 0) > now or ply:GetNWFloat("WWE_AnimUntil", 0) > now or ply:GetNWFloat("HG_FallAnimUntil", 0) > now
 end
 
-local function IsFistsClass(class)
-	for _, c in ipairs(FIST_CLASSES) do
-		if class == c then return true end
-	end
-	return false
-end
-
-util.AddNetworkString("zc_fakefists")
-
-local ACT_LOWER, ACT_RAISE, ACT_LEFT, ACT_RIGHT, ACT_UPPER, ACT_PUSH = 0, 1, 2, 3, 4, 5
-local IDLE_LOWER = 12
-
-local function Broadcast(ply, action)
-	net.Start("zc_fakefists")
-		net.WritePlayer(ply)
-		net.WriteUInt(action, 3)
-	net.SendPVS(ply:GetPos())
+local function Can(ply, now)
+	if not cvOn:GetBool() or not ply:Alive() or not IsValid(ply.FakeRagdoll) or Anim(ply, now) then return false end
+	local org = ply.organism
+	if not org or org.otrub or org.canmove == false or (org.stun or 0) > now then return false end
+	if org.rarmamputated and org.larmamputated then return false end
+	if ply:GetNetVar("handcuffed", false) or ply.ZC_Neck or ply.suiciding then return false end
+	return hg.FistsFree(ply) ~= nil
 end
 
 local function SetFakeFists(ply, up)
-	if ply:GetNWBool("zc_fakefists", false) == up then return end
-	ply:SetNWBool("zc_fakefists", up)
-
-	local hands = GetFistsWeapon(ply)
-	if IsValid(hands) and hands.SetFists then
-		hands:SetFists(up)
-		if not up and hands.SetBlocking then hands:SetBlocking(false) end
+	local wep = hg.FistsFree(ply)
+	if not wep then return end
+	local rag = IsValid(ply.FakeRagdoll)
+	if up then
+		if ply:GetActiveWeapon() ~= wep then ply:SetActiveWeapon(wep) end
+		if wep:GetFists() then return end
+		wep:SetFists(true)
+		wep:SetNextDown(CurTime() + 7)
+		wep:SetNextPrimaryFire(CurTime() + 0.3)
+		ply.hgFistsUsed = CurTime()
+		return
 	end
-
-	Broadcast(ply, up and ACT_RAISE or ACT_LOWER)
+	if wep:GetFists() then
+		wep:SetFists(false)
+		wep:SetBlocking(false)
+		wep:PowerStop()
+		wep.hgFistHit = nil
+	end
+	-- a moment later: the arms are still on their way down
+	if rag and ply:GetActiveWeapon() == wep then
+		timer.Simple(0.35, function()
+			if IsValid(ply) and IsValid(ply.FakeRagdoll) and IsValid(wep) and ply:GetActiveWeapon() == wep and not wep:GetFists() then ply:SetActiveWeapon(NULL) end
+		end)
+	end
 end
 hg.SetFakeFists = SetFakeFists
 
-local function CanFakePunch(ply)
-	if not hg_fakepunch:GetBool() then return false end
-	local rag = ply.FakeRagdoll
-	if not IsValid(rag) or not ply:Alive() then return false end
-	if IsValid(ply.GetupAnim) or (ply:GetNWFloat("InGetup", 0) > CurTime()) or (ply:GetNWFloat("WWE_AnimUntil", 0) > CurTime()) or (ply:GetNWFloat("HG_FallAnimUntil", 0) > CurTime()) then return false end
-
+-- too much to go on fighting: the hands are needed on what hurts
+local function TooHurt(ply, now)
 	local org = ply.organism
-	if not org or org.otrub or org.canmove == false then return false end
-	if (org.stun or 0) > CurTime() then return false end
-	if org.rarmamputated and org.larmamputated then return false end
-	if ply:GetNetVar("handcuffed", false) then return false end
-
-	local wep = ply:GetActiveWeapon()
-	if IsValid(wep) and not IsFistsClass(wep:GetClass()) then return false end
-
-	local hands = GetFistsWeapon(ply)
-	if not IsValid(hands) or not hands.AttackFront then return false end
-
-	return true, hands, rag, org
+	if (org.pain or 0) > PAIN then return true end
+	local WH = hg.WoundHold
+	local w = WH and WH.Worst and WH.Worst(ply)
+	return w ~= nil and not w.blunt and w.power >= 0.75 and now - w.at < 5
 end
 
--- RMB: two-handed shove. Shorter reach than a standing shove because the
--- body is on the floor, and it never pushes the ragdoll itself - only what is
--- in front of it (no forward bounce when you punch or push).
-local SHOVE_RANGE = 70
-local SHOVE_HULL = Vector(8, 8, 8)
-local shoveFilter = {}
-
-local function FakeShove(ply, hands, rag)
-	if not IsValid(ply) or not ply:Alive() or not IsValid(rag) then return end
-
-	local eye = ply:EyePos()
-	local aim = ply:GetAimVector()
-	shoveFilter[1], shoveFilter[2] = ply, rag
-
-	local tr = util.TraceHull({
-		start = eye,
-		endpos = eye + aim * SHOVE_RANGE,
-		mins = -SHOVE_HULL,
-		maxs = SHOVE_HULL,
-		filter = shoveFilter,
-		mask = MASK_SOLID,
-	})
-
-	local ent = tr.Entity
-	if not IsValid(ent) or ent == ply or ent == rag then return end
-
-	local hitPos = tr.HitPos
-	local soft = ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or hg.RagdollOwner(ent)
-
-	-- shattering thin glass is half the point of a shove
-	if not soft and string.find(ent:GetClass(), "break") then
-		local surf = ent.GetBrushSurfaces and ent:GetBrushSurfaces()
-		local mat = surf and surf[1] and surf[1]:GetMaterial()
-		if mat and string.find(mat:GetName() or "", "glass") then
-			ent:EmitSound("physics/glass/glass_sheet_break" .. math.random(1, 3) .. ".wav", 70, 100, 0.50)
-			ent:Fire("Break")
+-- R raises and lowers them
+hook.Add("KeyPress", "zc_fakepunch", function(ply, key)
+	if key ~= IN_RELOAD or not IsValid(ply.FakeRagdoll) then return end
+	local now = CurTime()
+	if not Can(ply, now) then return end
+	ply.hgFistsBack = nil
+	if hg.FakeFists(ply) then SetFakeFists(ply, false) return end
+	local st = hg.GetStumbleState and hg.GetStumbleState(ply)
+	if st then
+		if TooHurt(ply, now) then
+			ply:Notify("It hurts too much to get my hands up.", 4, "fists_hurt", 0)
 			return
 		end
+		if st.teeter or st.fall or st.over then return end
 	end
-
-	local phys
-	if ent:IsRagdoll() and tr.PhysicsBone then
-		phys = ent:GetPhysicsObjectNum(tr.PhysicsBone)
-	else
-		phys = ent:GetPhysicsObject()
-	end
-	if IsValid(phys) then
-		phys:ApplyForceOffset(aim * (soft and 2600 or 4200) + Vector(0, 0, soft and 60 or 0), hitPos)
-	end
-
-	-- damage the person behind a ragdoll, not the ragdoll itself
-	local victim = ent:IsPlayer() and ent or hg.RagdollOwner(ent)
-	if IsValid(victim) and victim:IsPlayer() then
-		victim:SetVelocity(aim * 120)
-	end
-
-	if soft then
-		local dmgEnt = IsValid(victim) and victim or ent
-		local dmg = DamageInfo()
-		dmg:SetAttacker(ply)
-		dmg:SetInflictor(IsValid(hands) and hands or rag)
-		dmg:SetDamage(math.random(1, 3))
-		dmg:SetDamageType(DMG_CLUB)
-		dmg:SetDamageForce(aim * 900)
-		dmg:SetDamagePosition(hitPos)
-		dmgEnt:TakeDamageInfo(dmg)
-	end
-end
-
-local function FakePush(ply)
-	local ok, hands, rag, org = CanFakePunch(ply)
-	if not ok then return end
-
-	local now = CurTime()
-	if (ply.zc_fakepush_next or 0) > now then return end
-	ply.zc_fakepush_next = now + 1.1
-	ply.zc_fakepunch_next = math.max(ply.zc_fakepunch_next or 0, now + 0.45)
-	ply.zc_fakefists_last = now
-
-	if org.stamina and org.stamina[1] then
-		org.stamina[1] = math.max(org.stamina[1] - 6, 0)
-	end
-
-	sound.Play("player/shove_0" .. math.random(1, 5) .. ".wav", rag:GetPos(), 75, math.random(105, 120), 0.50)
-	Broadcast(ply, ACT_PUSH)
-
-	-- the hit lands as the fists reach the end of the 0.9s Shove thrust
-	timer.Simple(0.35, function()
-		if not IsValid(ply) or not ply:Alive() or ply.FakeRagdoll ~= rag then return end
-		FakeShove(ply, hands, rag)
-	end)
-end
-
--- R: raise / lower the fists
-hook.Add("KeyPress", "zc_fakepunch", function(ply, key)
-	if key ~= IN_RELOAD then return end
-
-	local ok, hands = CanFakePunch(ply)
-	if not ok then return end
-
-	local now = CurTime()
-	if ply:GetNWBool("zc_fakefists", false) then
-		SetFakeFists(ply, false)
-	else
-		SetFakeFists(ply, true)
-		hands:SetNextDown(now + 7)
-		ply.zc_fakepunch_next = now + 0.35
-		ply.zc_fakefists_last = now
-	end
+	ply.hgFistsFloor = not st
+	SetFakeFists(ply, true)
 end)
 
-local function FakePunch(ply)
-	local ok, hands, rag, org = CanFakePunch(ply)
-	if not ok then return end
+---------------------------------------------------------------------------
+-- where the hands are, for the body that has to follow them. Eye space, { forward,
+-- outward, up }: a short version of the poses in homigrad/cl_fist_pose.lua
+---------------------------------------------------------------------------
+local GUARD = { L = { 12, 5, -6 }, R = { 9.5, 5.2, -7.4 } }
+local BLOCK = { L = { 9.5, 3.4, -2 }, R = { 7.5, 3.6, -3.4 } }
+local COCK, LOW = { 6.6, 8.6, -5.6 }, { 8, 6.2, -11 }
+local OUT = { straight = { 21, 1.4, -2.4 }, hook = { 15, 1, -1.4 }, upper = { 13, 1.6, 0 }, push = { 18, 4, -4 } }
 
-	local now = CurTime()
-	if (ply.zc_fakepunch_next or 0) > now then return end
-
-	-- alternate hands every punch (left, right, left...), skip an arm that can't punch
-	local rand = not ply.zc_fakepunch_lastright
-	ply.zc_fakepunch_lastright = rand
-	if rand and (org.rarmamputated or (org.rarm or 0) >= 1) then rand = false end
-	if not rand and (org.larmamputated or (org.larm or 0) >= 1) then rand = true end
-	if rand and (org.rarmamputated or (org.rarm or 0) >= 1) then return end
-
-	-- same rules as weapon_hands_sh:PrimaryAttack: a right after a pause becomes an uppercut
-	local olddown = hands:GetNextDown()
-	hands:SetNextDown(now + 7)
-	local special = rand and (olddown - 5) < now
-
-	local exhaust = org.stamina and org.stamina[1] and math.Clamp((180 - org.stamina[1]) / 90, 1, 2) or 1
-	ply.zc_fakepunch_next = now + 0.35 * exhaust + (special and 0.5 or 0)
-	ply.zc_fakefists_last = now
-
-	sound.Play("weapons/knife/knife_slash1.wav", rag:GetPos(), 65, math.random(110, 120), 0.50)
-
-	Broadcast(ply, special and ACT_UPPER or (rand and ACT_RIGHT or ACT_LEFT))
-
-	-- arm follow so the fist lines up with the swing
-	ply.zc_fakepunch = {start = now, right = rand or special, exhaust = exhaust}
-
-	-- the actual hit is the fists SWEP's own attack, slightly delayed to line up with the swing
-	timer.Simple(special and 0.12 or 0.06, function()
-		if not IsValid(ply) or not IsValid(hands) or not IsValid(ply.FakeRagdoll) or not ply:Alive() then return end
-		hands:AttackFront(special, rand)
-	end)
+-- one hand: its place, and how hard it goes there (0-1: resting, 1: that is the blow)
+local function HandAt(wep, side, eye, ang, now)
+	local p, hard = GUARD[side], 0
+	if wep:GetBlocking() then p, hard = BLOCK[side], 0.25 end
+	local start = wep.GetUpperStart and wep:GetUpperStart() or 0
+	local kind = wep:GetFistKind()
+	if start > 0 and (side == "R" or kind == 2) then p, hard = kind == 1 and LOW or COCK, 0.3 end
+	local act = wep.hgFistAct
+	if act then
+		local t = now - act.at
+		if t < act.hit + 0.16 and (act.push or act.right == (side == "R")) then
+			if t < act.hit * 0.45 then p, hard = act.kind == "upper" and LOW or COCK, 0.5
+			else p, hard = OUT[act.kind], 1 end
+		end
+	end
+	local s = side == "R" and 1 or -1
+	return eye + ang:Forward() * p[1] + ang:Right() * (p[2] * s) + ang:Up() * p[3], hard
 end
 
--- LMB punches while the fists are up, RMB shoves; the mouse buttons don't
--- grab / reach with the ragdoll arms
-hook.Add("StartCommand", "zc_fakepunch", function(ply, cmd)
-	if not ply:GetNWBool("zc_fakefists", false) or not IsValid(ply.FakeRagdoll) then
-		ply.zc_ff_buttons = nil
-		return
-	end
+-- for the stumble (autorun/server/hg_stumble.lua): both wrists, or nil if the fists are down
+function hg.FistGuard(ply, head)
+	local wep = hg.FakeFists(ply)
+	if not wep then return end
+	local now = CurTime()
+	local ang = ply:EyeAngles()
+	ang.p, ang.r = clamp(ang.p, -45, 45), 0
+	local SA = hg.StumbleArm
+	if SA then ang = SA.Turn(ply, ang, 0.8) head = head + SA.Shift(ply, ang) * 0.7 end
+	local R, hardR = HandAt(wep, "R", head, ang, now)
+	local L, hardL = HandAt(wep, "L", head, ang, now)
+	return { ang = ang, R = R, L = L, hardR = hardR, hardL = hardL }
+end
 
-	local lmb, rmb = cmd:KeyDown(IN_ATTACK), cmd:KeyDown(IN_ATTACK2)
-
-	-- Holding Ctrl works exactly like the melee weapons while ragdolled: the
-	-- fists stay up but cannot punch or shove, and the mouse buttons belong to
-	-- the leg kicks instead. The keys are left in the command here so the fake
-	-- kick system in sv_input.lua / sv_control.lua still sees them.
-	if cmd:KeyDown(IN_DUCK) then
-		ply.zc_ff_buttons = (lmb and IN_ATTACK or 0) + (rmb and IN_ATTACK2 or 0)
-		if lmb or rmb then ply.zc_fakefists_last = CurTime() end
-		return
-	end
-
-	local last = ply.zc_ff_buttons or 0
-
-	-- LMB throws the next punch (hands alternate by themselves)
-	if lmb and bit.band(last, IN_ATTACK) == 0 then
-		FakePunch(ply)
-	end
-
-	-- RMB shoves once per press
-	if rmb and bit.band(last, IN_ATTACK2) == 0 then
-		FakePush(ply)
-	end
-
-	ply.zc_ff_buttons = (lmb and IN_ATTACK or 0) + (rmb and IN_ATTACK2 or 0)
-	cmd:RemoveKey(IN_ATTACK)
-	cmd:RemoveKey(IN_ATTACK2)
-end)
-
--- arm + torso follow the punch physically
-local STRIKE_END = 0.22
-
--- The punch drive is a shadow control that persists on the hand until it is
--- replaced. When the punch state expires the hand must be explicitly
--- released, or it stays pinned in front of the last aimed spot (the next
--- punch uses the other hand, so nothing would ever clear it).
-local punchRelease = {}
-local function ReleasePunchHand(rag, right)
+-- a blow goes through all of whoever throws it: the shoulder goes in with it
+hook.Add("HG_FistThrown", "zc_fakepunch", function(ply, wep, act)
+	local rag = ply.FakeRagdoll
 	if not IsValid(rag) then return end
-	local hand = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, right and 7 or 5))
+	ply.hgFistsUsed = CurTime()
+	local aim = ply:GetAimVector()
+	local side = act.push and 0 or act.right and 1 or -1
+	local much = act.push and 1.5 or (act.kind == "straight" and 1 or 1.5)
+	local st = hg.GetStumbleState and hg.GetStumbleState(ply)
+	if st then
+		local flat = Vector(aim.x, aim.y, 0)
+		flat:Normalize()
+		st.twistV = st.twistV + side * 120 * much
+		-- back with the push, forward after the fist: a wild one costs them their balance
+		st.leanV = st.leanV + flat * ((act.push and -0.7 or 0.55) * much)
+		st.V = st.V + flat * ((act.push and -28 or 14) * much)
+		return
+	end
+	timer.Simple(act.hit * 0.5, function()
+		if not IsValid(ply) or not IsValid(rag) or ply.FakeRagdoll ~= rag then return end
+		local BD = hg.realPhysNum
+		local chest, hips = rag:GetPhysicsObjectNum(BD(rag, 1)), rag:GetPhysicsObjectNum(0)
+		if not IsValid(chest) or not IsValid(hips) then return end
+		-- as much back into the hips as goes into the chest: it moves nobody along the floor
+		local push = (aim + ply:EyeAngles():Right() * (-side * 0.35)) * (chest:GetMass() * 55 * much)
+		chest:ApplyForceCenter(push)
+		hips:ApplyForceCenter(-push)
+	end)
+end)
+
+-- a blow caught on the guard still goes into the legs
+hook.Add("HG_MeleeBlocked", "zc_fakepunch", function(attacker, victim, tier)
+	local st = IsValid(victim) and hg.GetStumbleState and hg.GetStumbleState(victim)
+	if not st or not IsValid(attacker) then return end
+	local dir = victim:GetPos() - attacker:GetPos()
+	dir.z = 0
+	dir:Normalize()
+	local k = tier == "strong" and 0.4 or tier == "parry" and 0.15 or 0.8
+	st.V, st.leanV = st.V + dir * (60 * k), st.leanV + dir * (1.4 * k)
+end)
+
+---------------------------------------------------------------------------
+-- every tick: up or down, and on the floor the arms go where the fists are
+---------------------------------------------------------------------------
+local ARM = { R = 7, L = 5 }
+local free = {}
+local function Release(rag, side)
+	if not IsValid(rag) then return end
+	local hand = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, ARM[side]))
 	if not IsValid(hand) then return end
-	punchRelease.secondstoarrive = 0.01
-	punchRelease.pos = hand:GetPos()
-	punchRelease.angle = hand:GetAngles()
-	punchRelease.maxangular = 0
-	punchRelease.maxangulardamp = 0
-	punchRelease.maxspeed = 0
-	punchRelease.maxspeeddamp = 0
-	punchRelease.teleportdistance = 0
-	hand:ComputeShadowControl(punchRelease)
+	free.secondstoarrive, free.pos, free.angle = 0.01, hand:GetPos(), hand:GetAngles()
+	free.maxangular, free.maxangulardamp, free.maxspeed, free.maxspeeddamp, free.teleportdistance = 0, 0, 0, 0, 0
+	hand:ComputeShadowControl(free)
 	hand:Wake()
+end
+
+local function Drop(ply, rag)
+	if not ply.hgFistsDrive then return end
+	ply.hgFistsDrive = nil
+	Release(rag, "R")
+	Release(rag, "L")
+end
+
+local function Stumbling(ply, st, now)
+	ply.hgFistsStum, ply.hgFistsFloor = true, nil
+	local up = hg.FakeFists(ply) ~= nil
+	-- going over, or a blink before it: they feel it coming
+	local lean = st.lean:Length()
+	local lost = st.teeter or st.fall or st.over or st.willFall and now > st.endTime - 0.45
+	if TooHurt(ply, now) then
+		-- hold the wound instead
+		if up then SetFakeFists(ply, false) end
+		ply.hgFistsBack = nil
+	elseif lost or lean > 0.55 then
+		ply.hgFistsBad = ply.hgFistsBad or now
+		if up and (lost or now - ply.hgFistsBad > 0.12) then
+			SetFakeFists(ply, false)
+			ply.hgFistsBack = true
+		end
+		ply.hgFistsGood = nil
+	else
+		ply.hgFistsBad = nil
+		if ply.hgFistsBack and not up and lean < 0.4 then
+			ply.hgFistsGood = ply.hgFistsGood or now
+			if now - ply.hgFistsGood > 0.3 then
+				ply.hgFistsBack, ply.hgFistsGood = nil, nil
+				SetFakeFists(ply, true)
+			end
+		else
+			ply.hgFistsGood = nil
+		end
+	end
 end
 
 hook.Add("Think", "zc_fakepunch", function()
 	local now = CurTime()
-
 	for _, ply in player.Iterator() do
-		if IsValid(ply.GetupAnim) or (ply:GetNWFloat("InGetup", 0) > now) or (ply:GetNWFloat("WWE_AnimUntil", 0) > now) or (ply:GetNWFloat("HG_FallAnimUntil", 0) > now) then
-			if ply.zc_fakepunch then
-				ReleasePunchHand(ply.FakeRagdoll, ply.zc_fakepunch.right)
-				ply.zc_fakepunch = nil
-			end
-			if ply:GetNWBool("zc_fakefists", false) then SetFakeFists(ply, false) end
-			continue
-		end
-
-		-- fists come down by themselves after a while, or when you can't use them
-		if ply:GetNWBool("zc_fakefists", false) then
-			local ok = CanFakePunch(ply)
-			if not ok or (ply.zc_fakefists_last or 0) + IDLE_LOWER < now then
-				-- keep them up if we just stood up, the SWEP takes over then
-				if IsValid(ply.FakeRagdoll) or not ply:Alive() then
-					SetFakeFists(ply, false)
-				else
-					ply:SetNWBool("zc_fakefists", false)
-				end
-			end
-		end
-
-		local p = ply.zc_fakepunch
-		if not p then continue end
-
 		local rag = ply.FakeRagdoll
-		local t = now - p.start
-		if not IsValid(rag) or not ply:Alive() or t > STRIKE_END * p.exhaust then
-			ReleasePunchHand(rag, p.right)
-			ply.zc_fakepunch = nil
+		if not IsValid(rag) then
+			if ply.hgFistsDrive then ply.hgFistsDrive = nil end
 			continue
 		end
+		local st = hg.GetStumbleState and hg.GetStumbleState(ply)
+		local wep = hg.FakeFists(ply)
+		if st then
+			Drop(ply, rag)
+			if (wep or ply.hgFistsBack) and not Can(ply, now) then
+				SetFakeFists(ply, false)
+				ply.hgFistsBack = nil
+			else
+				Stumbling(ply, st, now)
+			end
+			continue
+		end
+		if not wep then Drop(ply, rag) continue end
 
+		if not Can(ply, now) then
+			SetFakeFists(ply, false)
+			continue
+		end
+		-- knocked down with them up, and it did not become a stumble: they are gone
+		if not ply.hgFistsFloor and (ply.hgFistsStum or now - (ply.hgFistsFell or now) > 0.3)
+			or now - (ply.hgFistsUsed or now) > IDLE_LOWER then
+			SetFakeFists(ply, false)
+			continue
+		end
+		if wep:GetBlocking() or hg.FistKey(ply, IN_DUCK) then ply.hgFistsUsed = now end
+
+		if hg.Motor and hg.Motor.Busy and hg.Motor.Busy(rag, 3) then Drop(ply, rag) continue end
 		local head = rag:GetPhysicsObjectNum(hg.realPhysNum(rag, 10))
-		if not IsValid(head) then
-			ReleasePunchHand(rag, p.right)
-			ply.zc_fakepunch = nil
-			continue
-		end
-
-		local aim = ply:GetAimVector()
-		local eyeang = ply:EyeAngles()
-		local power = rag.power or 1
-		local handIdx = p.right and 7 or 5
-
-		if t > 0.05 * p.exhaust then
-			local target = head:GetPos() + aim * 30 + eyeang:Right() * (p.right and 3 or -3) - eyeang:Up() * 3
-			hg.ShadowControl(rag, handIdx, 0.02, nil, nil, nil, target, 2000 * power, 250)
+		if not IsValid(head) then continue end
+		ply.hgFistsDrive = true
+		local org, ang = ply.organism, ply:EyeAngles()
+		for side, num in pairs(ARM) do
+			local arm = side == "R" and "rarm" or "larm"
+			if not org[arm .. "amputated"] and (org[arm] or 0) < 1 then
+				local to, hard = HandAt(wep, side, head:GetPos(), ang, now)
+				hg.ShadowControl(rag, num, hard >= 1 and 0.02 or 0.09, nil, nil, nil, to, 260 + 1700 * hard, 90 + 160 * hard)
+			end
 		end
 	end
 end)
 
-local function Clear(ply)
-	ply.zc_fakepunch = nil
-	ply.zc_fakepush_next = nil
-	ply:SetNWBool("zc_fakefists", false)
-end
+hook.Add("Fake", "zc_fakepunch", function(ply)
+	ply.hgFistsFell, ply.hgFistsFloor, ply.hgFistsStum, ply.hgFistsBad, ply.hgFistsGood, ply.hgFistsBack = CurTime(), nil, nil, nil, nil, nil
+	-- the hands were just taken off them; not if they were up
+	local wep = ply:GetWeapon("weapon_hands_sh")
+	if not IsValid(wep) or not wep.GetFists or not wep:GetFists() then return end
+	timer.Simple(0, function()
+		if not IsValid(ply) or not IsValid(wep) or not IsValid(ply.FakeRagdoll) then return end
+		if IsValid(ply:GetActiveWeapon()) and ply:GetActiveWeapon() ~= wep or not Can(ply, CurTime()) then wep:SetFists(false) return end
+		ply:SetActiveWeapon(wep)
+	end)
+end)
 
+local function Clear(ply)
+	ply.hgFistsBack, ply.hgFistsFloor, ply.hgFistsDrive, ply.hgFistKeys = nil, nil, nil, nil
+end
 hook.Add("PlayerDeath", "zc_fakepunch", Clear)
 hook.Add("PlayerSpawn", "zc_fakepunch", Clear)
 
--- getting up with fists raised: hand over to the normal fists SWEP
+-- back on their feet: fists that were up stay up, and so do the ones that were only
+-- lowered to catch the balance
 hook.Add("Fake Up", "zc_fakepunch", function(ply)
-	ply.zc_fakepunch = nil
-	ply.zc_fakepush_next = nil
-	if ply:GetNWBool("zc_fakefists", false) then
-		ply:SetNWBool("zc_fakefists", false)
-		timer.Simple(0, function()
-			if not IsValid(ply) or not ply:Alive() then return end
-			local hands = GetFistsWeapon(ply)
-			if not IsValid(hands) then return end
-			ply:SelectWeapon(hands:GetClass())
-			hands:SetFists(true)
-			hands:SetNextDown(CurTime() + 7)
-		end)
-	end
+	local back = ply.hgFistsBack or hg.FakeFists(ply) ~= nil or hg.FistsOf(ply) and hg.FistsOf(ply):GetFists()
+	Clear(ply)
+	if not back then return end
+	timer.Simple(0, function()
+		if not IsValid(ply) or not ply:Alive() or IsValid(ply.FakeRagdoll) then return end
+		local wep = hg.FistsOf(ply)
+		if wep then wep:SetFists(true) wep:SetNextDown(CurTime() + 7) end
+	end)
 end)

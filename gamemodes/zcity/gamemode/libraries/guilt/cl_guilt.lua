@@ -64,32 +64,39 @@ local function harmdone(harm)
     end
 end
 
+local K = hg.Kit
+local function U(n) return K.U(n) end
+
 local showstuff = CurTime() + 5
 hook.Add("Player_Death","karmacheck",function(ply)
     if ply != LocalPlayer() then return end
-    
-    showstuff = CurTime() + 5
+
+    showstuff = CurTime() + 6
 end)
 
 local pressed
+local hint = 0
 hook.Add("HUDPaint","shownotification",function()
-    if LocalPlayer():Alive() then return end
+    if LocalPlayer():Alive() then hint = 0 return end
+    -- nobody is guilty of anything in a mode with this switched off
+    local round = CurrentRound and CurrentRound()
+    if round and round.GuiltDisabled and round.NoDeathScreen then return end
 
-    if showstuff > CurTime() then
-        local w, h = ScrW(), ScrH()
-        local x, y = w / 2, h / 25 * 24
-        local txt = "Press F to open forgiveness menu."
-        surface.SetFont( "HomigradFontBig" )
-        surface.SetTextColor(255,255,255,255)
-        local w, h = surface.GetTextSize(txt)
-        surface.SetTextPos(x - w / 2, y - h / 2)
-        surface.DrawText(txt)
+    hint = math.Approach(hint, (showstuff > CurTime() and not IsValid(guiltMenu)) and 1 or 0, FrameTime() * 4)
+    if hint > 0 then
+        local a = 255 * K.InOut(hint)
+        local text = "Forgive who hurt you"
+        local tw = K.TextW(text, "FracK_Text")
+        local kw = K.TextW("F", "FracK_Text") + U(20)
+        local x, y = ScrW() / 2 - (tw + kw + U(12)) / 2, ScrH() * 0.94 + U(12) * (1 - hint)
+        local w = K.Key(x, y - U(13), "F", a, false)
+        K.Text(text, "FracK_Text", x + (isnumber(w) and w or kw) + U(12), y, Color(226, 222, 214, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     end
 
     if input.IsKeyDown(KEY_F) and not gui.IsGameUIVisible() and not IsValid(vgui.GetKeyboardFocus()) then
         if not pressed then
             showstuff = 0
-            RunConsoleCommand("hg_guilt_menu")
+            if IsValid(guiltMenu) then guiltMenu:Leave() else RunConsoleCommand("hg_guilt_menu") end
             pressed = true
         end
     else
@@ -97,94 +104,136 @@ hook.Add("HUDPaint","shownotification",function()
     end
 end)
 
+-- a sheet of paper with everybody on it who hurt you: a line each, and forgiving somebody
+-- crosses them out in red and stamps it
 OpenMenu = function(tbl)
-    if IsValid(guiltMenu) then
-		guiltMenu:Remove()
-		guiltMenu = nil
-	end
-    
-	local sizeX,sizeY = ScrW() / 2 ,ScrH() / 3
-	local posX,posY = ScrW() / 2 - sizeX / 2,ScrH() / 2 - sizeY / 2
+    if IsValid(guiltMenu) then guiltMenu:Remove() end
 
-	guiltMenu = vgui.Create("DScrollPanel")
-	guiltMenu:SetPos(posX, posY)
-	guiltMenu:SetSize(sizeX, sizeY)
-    guiltMenu:MakePopup()
-    guiltMenu:SetKeyboardInputEnabled(false)
-
-    local button = vgui.Create("DButton", guiltMenu)
-    button:SetPos(sizeX - ScreenScale(25),ScreenScale(5))
-    button:SetSize(ScreenScale(20),ScreenScale(10))
-    button:SetText("")
-
-    function button:Paint(w,h)
-        BlurBackground(self)
-
-        surface.SetDrawColor( 255, 0, 0, 128)
-        surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-
-        local x, y = w / 2, h / 2
-        local txt = "Exit"
-        surface.SetFont("HomigradFont")
-        surface.SetTextColor(255,255,255,255)
-        local w, h = surface.GetTextSize(txt)
-        surface.SetTextPos(x - w / 2, y - h / 2)
-        surface.DrawText(txt)
-    end
-
-    function button:DoClick()
-        if IsValid(guiltMenu) then
-            guiltMenu:Remove()
-        end
-    end
-
-	function guiltMenu:Paint( w, h )
-		BlurBackground(self)
-
-		surface.SetDrawColor( 255, 0, 0, 128)
-        surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-	end
-
-    local first = true
+    local rows = {}
     for ply, harm in pairs(tbl) do
-        if not IsValid(ply) then continue end
-        if harm <= 0.01 then continue end
+        if IsValid(ply) and harm > 0.01 then rows[#rows + 1] = { ply = ply, name = ply:Name(), harm = harm } end
+    end
+    table.sort(rows, function(a, b) return a.harm > b.harm end)
 
-        local but = vgui.Create("DButton", guiltMenu)
-		but:SetSize(sizeX / 2,ScreenScaleH(22))
-		but:Dock(TOP)
-        local mg = ScreenScale(5)
-		but:DockMargin(mg, first and ScreenScale(20) or mg / 2, mg, mg / 2)
-        first = false
-		but:SetText("")
-        but.ply = ply
-        but.name = ply:Name()
-        but.harm = harm
-        local txt = "Forgive "..but.name.."? You will forgive him "..math.Round(but.harm,1).." karma."
-        local clr = 255
-        but.Paint = function(self,w,h)
-            BlurBackground(self)
-            clr = LerpFT(0.1, clr, self:IsHovered() and 0 or 255)
-            surface.SetDrawColor( 255, 0, 0, 128)
-            surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
+    local INK, SOFT, RED = Color(34, 30, 26), Color(112, 102, 88), Color(150, 26, 22)
+    local W, rowH = U(640), U(84)
+    local H = U(196) + math.Clamp(#rows, 1, 5) * rowH + U(92)
+    local born, gone = RealTime(), nil
 
-            local x, y = 0, h / 2
-            surface.SetFont("HomigradFont")
-            surface.SetTextColor(clr,255,clr,255)
-            local w, h = surface.GetTextSize(txt)
-            surface.SetTextPos(x + ScreenScale(5), y - h / 2)
-            surface.DrawText(txt)
-		end
+    guiltMenu = vgui.Create("EditablePanel")
+    local fr = guiltMenu
+    fr:SetSize(ScrW(), ScrH())
+    fr:MakePopup()
+    fr:SetKeyboardInputEnabled(false)
+    function fr:Leave() gone = gone or RealTime() self:SetMouseInputEnabled(false) end
+    fr.Think = function(self)
+        if gone and RealTime() - gone > 0.24 then self:Remove() end
+        if LocalPlayer():Alive() then self:Leave() end
+    end
+    fr.OnMousePressed = function(self) self:Leave() end
+    fr.Paint = function(_, w, h)
+        local k = K.Out((RealTime() - born) / 0.3) * (gone and 1 - math.Clamp((RealTime() - gone) / 0.22, 0, 1) or 1)
+        surface.SetDrawColor(0, 0, 0, 150 * k)
+        surface.DrawRect(0, 0, w, h)
+    end
 
-		function but:DoClick()
-            net.Start("forgive_player")
-            net.WriteEntity(ply)
-            net.SendToServer()
-            --self:Remove()
-            tbl[ply] = nil
-            OpenMenu(tbl)
+    local paper = vgui.Create("EditablePanel", fr)
+    paper:SetSize(W, H)
+    paper.Think = function(self)
+        local k = K.Out((RealTime() - born) / 0.38)
+        if gone then k = 1 - math.Clamp((RealTime() - gone) / 0.22, 0, 1) ^ 2 end
+        self:SetPos(ScrW() / 2 - W / 2, ScrH() / 2 - H / 2 + (1 - k) * ScrH() * 0.7)
+    end
+    paper.Paint = function(_, w, h)
+        K.Shadow(0, 0, w, h, U(26), 200)
+        K.Sheet(0, 0, w, h, 222, 213, 194, 255, 4)
+        draw.SimpleText(K.Say("forgive_t", "Forgiveness", 0.15, 0.5), "FracK_Head", U(38), U(30), INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        local line = #rows > 0 and "They hurt you, and it cost them karma. You can give it back." or "Nobody owes you anything this time."
+        draw.SimpleText(line, "FracK_Small", U(40), U(104), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+        surface.SetDrawColor(INK.r, INK.g, INK.b, 120)
+        surface.DrawRect(U(38), U(142), w - U(76), 1)
+    end
+
+    local scroll = vgui.Create("DScrollPanel", paper)
+    scroll:SetPos(U(26), U(154))
+    scroll:SetSize(W - U(52), math.max(#rows > 0 and math.min(#rows, 5) * rowH or 0, 1) + U(4))
+    local bar = scroll:GetVBar()
+    bar:SetWide(U(6))
+    bar.Paint = function() end
+    bar.btnUp.Paint, bar.btnDown.Paint = function() end, function() end
+    bar.btnGrip.Paint = function(_, w, h) surface.SetDrawColor(INK.r, INK.g, INK.b, 110) surface.DrawRect(0, 0, w, h) end
+
+    local function Forgive(row, late)
+        if row.at then return end
+        row.at = RealTime() + (late or 0)
+        net.Start("forgive_player")
+        net.WriteEntity(row.ply)
+        net.SendToServer()
+        tbl[row.ply] = nil
+        timer.Simple(late or 0, function() surface.PlaySound("physics/cardboard/cardboard_box_impact_hard1.wav") end)
+        local left = 0
+        for _, r in ipairs(rows) do if not r.at then left = left + 1 end end
+        if left == 0 then timer.Simple((late or 0) + 1.4, function() if IsValid(fr) then fr:Leave() end end) end
+    end
+
+    for i, row in ipairs(rows) do
+        local b = vgui.Create("DButton", scroll)
+        b:SetText("")
+        b:Dock(TOP)
+        b:SetTall(rowH)
+        b.k = 0
+        b.DoClick = function() Forgive(row) end
+        b.OnCursorEntered = function() if not row.at then surface.PlaySound("ui/buttonrollover.wav") end end
+        b.Paint = function(self, w, h)
+            local in_ = K.Out((RealTime() - born - 0.18 - i * 0.05) / 0.3)
+            self.k = K.To(self.k, self:IsHovered() and not row.at and 1 or 0, 13)
+            local x = U(14) + U(10) * self.k - (1 - in_) * U(30)
+            if self.k > 0.01 then K.Stroke(0, U(8), w * 0.98, h - U(16), self.k, 178, 160, 128, 120) end
+            local a = 255 * in_
+            local done = row.at and math.Clamp((RealTime() - row.at) / 0.28, 0, 1) or 0
+            local ink = Lerp(done, 255, 120) / 255 * a
+            local tw = draw.SimpleText(K.Fit(row.name, "FracK_Sub", w * 0.6), "FracK_Sub", x, h * 0.36, Color(INK.r, INK.g, INK.b, ink), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            draw.SimpleText(string.upper(string.sub(harmdone(row.harm), 1, 1)) .. string.sub(harmdone(row.harm), 2), "FracK_Small", x, h * 0.72, Color(SOFT.r, SOFT.g, SOFT.b, ink), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            if done > 0 then
+                K.Line(x - U(6), h * 0.38, x - U(6) + (tw + U(14)) * done, h * 0.34, U(3), RED.r, RED.g, RED.b, 225)
+                local st = 1 + (1 - K.Out(done)) * 1.2
+                local m = Matrix()
+                local sx, sy = self:LocalToScreen(w - U(96), h / 2)
+                m:Translate(Vector(sx, sy, 0)) m:Rotate(Angle(0, -7 + (i % 3) * 4, 0)) m:Scale(Vector(st, st, 1)) m:Translate(Vector(-sx, -sy, 0))
+                cam.PushModelMatrix(m)
+                    draw.SimpleText("Forgiven", "FracK_Sub", w - U(96), h / 2, Color(RED.r, RED.g, RED.b, 230 * done), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                cam.PopModelMatrix()
+            else
+                draw.SimpleText("+" .. math.Round(row.harm, 1) .. " karma", "FracK_Text", w - U(20), h / 2, Color(RED.r, RED.g, RED.b, a * (0.75 + 0.25 * self.k)), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+            end
+            surface.SetDrawColor(INK.r, INK.g, INK.b, 38 * in_)
+            surface.DrawRect(U(12), h - 1, w - U(24), 1)
+            return true
         end
+    end
 
-		guiltMenu:AddItem(but)
-	end
+    local function Foot(text, right, fn)
+        local b = vgui.Create("DButton", paper)
+        b:SetText("")
+        surface.SetFont("FracK_Sub")
+        local tw, th = surface.GetTextSize(text)
+        b:SetSize(tw + U(40), th + U(18))
+        b:SetPos(right and W - U(26) - b:GetWide() or U(20), H - U(26) - b:GetTall())
+        b.k = 0
+        b.DoClick = fn
+        b.Paint = function(self, w, h)
+            self.k = K.To(self.k, self:IsHovered() and 1 or 0, 14)
+            K.Stroke(U(4), h / 2 - th * 0.54, tw + U(34), th * 1.08, self.k, INK.r, INK.g, INK.b, 235)
+            local v = self.k
+            draw.SimpleText(text, "FracK_Sub", U(20), h / 2, Color(Lerp(v, INK.r, 232), Lerp(v, INK.g, 226), Lerp(v, INK.b, 212)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            return true
+        end
+    end
+    if #rows > 1 then Foot("Forgive everyone", false, function() local n = 0 for _, r in ipairs(rows) do if not r.at then Forgive(r, n * 0.14) n = n + 1 end end end) end
+    Foot("Close", true, function() fr:Leave() end)
 end
+concommand.Add("forgive_test", function()
+    local tbl, n = {}, 0
+    for _, p in player.Iterator() do if p ~= LocalPlayer() and n < 4 then n = n + 1 tbl[p] = ({ 12.4, 6, 2.2, 0.6 })[n] end end
+    OpenMenu(tbl)
+end)

@@ -3,11 +3,22 @@ local MODE = MODE
 
 local playstart
 local ended
+local MeleeIntroHandle
+local MeleeEndHandle
 
 local MusicVolume = GetConVar("snd_musicvolume")
 
 net.Receive("gwars_start", function()
-	surface.PlaySound("zbattle/nigshit.mp3")
+	if zb.CROUND ~= "gwars_melee" then return end
+
+	if MeleeIntroHandle then MeleeIntroHandle:FadeOut(1.0) end
+	if MeleeEndHandle then MeleeEndHandle:FadeOut(1.0) end
+	if IsValid(GWARS_LoopStation) then GWARS_LoopStation:Stop() end
+	if IsValid(GWARS_LoopStation2) then GWARS_LoopStation2:Stop() end
+	GWARS_LoopStation, GWARS_LoopStation2 = nil, nil
+
+	MeleeIntroHandle = hg.PlayFadeSound("sound/fractured/music/gangwarintro.mp3", 0.8, 1.5)
+
 	zb.RemoveFade()
 	playstart = true
 	ended = nil
@@ -102,7 +113,13 @@ function MODE:HUDPaint()
 		end
 
 		lerpsnd = LerpFT(0.01, lerpsnd, !ended and (lply:Alive() and lply.organism and !lply.organism.otrub and lply.organism.fear and math.Clamp(lply.organism.fear + 0.3 + (timeBeforeSWAT <= 0 and 2 or 0), 0, 1) or 0.3) or 0)
-		
+
+		if ended and lerpsnd < 0.004 then
+			if IsValid(GWARS_LoopStation) then GWARS_LoopStation:Stop() end
+			if IsValid(GWARS_LoopStation2) then GWARS_LoopStation2:Stop() end
+			GWARS_LoopStation, GWARS_LoopStation2 = nil, nil
+		end
+
 		if zb.ROUND_START + 12 < CurTime() then
 			if IsValid(GWARS_LoopStation) then
 				GWARS_LoopStation:SetVolume(lerpsnd * MusicVolume:GetFloat())
@@ -130,7 +147,7 @@ function MODE:HUDPaint()
 		end
 	end
 
-	if zb.ROUND_START + 8.5 < CurTime() then return end
+	if zb.ROUND_START + 10 < CurTime() then return end
 
 	if not lply:Alive() then return end
 	zb.RemoveFade()
@@ -157,7 +174,21 @@ end
 
 local CreateEndMenu
 net.Receive("gwars_roundend", function()
+	if zb.CROUND ~= "gwars_melee" then return end
+
 	ended = true
+	if MeleeIntroHandle then MeleeIntroHandle:FadeOut(1.2) end
+	if IsValid(GWARS_LoopStation) and GWARS_LoopStation:GetState() ~= GMOD_CHANNEL_PLAYING then
+		GWARS_LoopStation:Stop()
+		GWARS_LoopStation = nil
+	end
+	if IsValid(GWARS_LoopStation2) and GWARS_LoopStation2:GetState() ~= GMOD_CHANNEL_PLAYING then
+		GWARS_LoopStation2:Stop()
+		GWARS_LoopStation2 = nil
+	end
+	if MeleeEndHandle then MeleeEndHandle:FadeOut(0.8) end
+	MeleeEndHandle = hg.PlayFadeSound("sound/fractured/music/gangwarend.mp3", 0.8, 1.5)
+
 	CreateEndMenu()
 end)
 
@@ -181,12 +212,14 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 	surface.PlaySound("ambient/alarms/warningbell1.wav")
 	local sizeX, sizeY = ScrW() / 2.5, ScrH() / 1.2

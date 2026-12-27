@@ -101,6 +101,61 @@ function MH.HoldGrip(wep, g)
 	if !wep.WorldModelExchange then wep.WorldModelExchange = wep.WorldModel end
 end
 
+-- The newer executions were made with their own weapons in mind: ours goes into
+-- the hand the same way round theirs did, and turns in the hand when theirs does.
+local function hold2(wep, ply)
+	local name = ply:GetNWString("MH_Name", "")
+	local grips, how = MH.Grips and MH.Grips[name], MH.Align and MH.Align[wep:GetClass()]
+	if !grips or !how then return false end
+
+	local mdl = ClientsideModel(how[1])
+	if !IsValid(mdl) then return false end
+	mdl:SetNoDraw(true)
+	local from = CurTime()
+	local mine, off = Matrix(), Matrix()
+	mine:SetTranslation(how[2])
+	mine:SetAngles(how[3])
+	wep.MH_Model = mdl
+	-- (a weapon carries its class' functions itself: this one has to be put back later)
+	if !wep.MH_Draw then wep.MH_Draw = {wep.DrawWorldModel2} end
+	wep.DrawWorldModel2 = function(self)
+		local owner = self:GetOwner()
+		local body = IsValid(owner) and hg.GetCurrentCharacter and hg.GetCurrentCharacter(owner) or owner
+		if !IsValid(body) or !IsValid(mdl) then return end
+		local b = body:LookupBone("ValveBiped.Bip01_R_Hand")
+		local m = b and body:GetBoneMatrix(b)
+		if !m then return end
+		local t, a, c = CurTime() - from, grips[1], nil
+		for i = 2, #grips do
+			if grips[i][1] > t then c = grips[i] break end
+			a = grips[i]
+		end
+		local pos, ang = a[2], a[3]
+		-- turning over in the hand takes a fifth of a second
+		if c and c[1] - t < 0.2 then
+			local f = 1 - (c[1] - t) / 0.2
+			pos, ang = LerpVector(f, pos, c[2]), LerpAngle(f, ang, c[3])
+		end
+		off:SetTranslation(pos)
+		off:SetAngles(ang)
+		local w = m * off * mine
+		mdl:SetRenderOrigin(w:GetTranslation())
+		mdl:SetRenderAngles(w:GetAngles())
+		mdl:SetupBones()
+		mdl:DrawModel()
+	end
+	return true
+end
+
+local function letgo2(wep)
+	if wep.MH_Draw then wep.DrawWorldModel2 = wep.MH_Draw[1] wep.MH_Draw = nil end
+	if IsValid(wep.MH_Model) then wep.MH_Model:Remove() end
+	wep.MH_Model = nil
+end
+hook.Add("EntityRemoved", "manhunt_kills_grip", function(ent)
+	if IsValid(ent.MH_Model) then ent.MH_Model:Remove() end
+end)
+
 local function back(was, i, def, name)
 	local v = was and was[i]
 	if v == nil then v = def and def[name] end
@@ -141,11 +196,12 @@ hook.Add("Think", "manhunt_kills_grip", function()
 		if !IsValid(wep) then continue end
 
 		local on = ply:GetNWFloat("MH_Kill", 0) > CurTime()
-		if on and !wep.MH_Gripped then
-			local g = gripOf(wep)
+		if on and !wep.MH_Gripped and !wep.MH_Model then
+			local g = !hold2(wep, ply) and gripOf(wep)
 			if g then MH.HoldGrip(wep, g) end
-		elseif !on and wep.MH_Gripped then
-			MH.DropGrip(wep)
+		elseif !on then
+			if wep.MH_Model then letgo2(wep) end
+			if wep.MH_Gripped then MH.DropGrip(wep) end
 		end
 	end
 end)

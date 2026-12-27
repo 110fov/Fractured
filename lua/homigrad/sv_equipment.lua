@@ -36,6 +36,10 @@ net.Receive("hg_drop_equipment", function(len, ply)
         ply:ConCommand("hg_dropsling")
     end
 
+    if equipment == "hg_melee_belt" or equipment == "hg_meleeholster" then
+        ply:ConCommand("hg_dropmeleeholster")
+    end
+
     if equipment == "hg_brassknuckles" then
         ply:ConCommand("hg_dropkastet")
     end
@@ -102,12 +106,6 @@ function hg.AddArmor(ply, equipment, ent)
         hg.armor[placement][equipment].AfterPickup(ply)
     end
 
-    if hg.armor[placement][equipment].voice_change then
-        if eightbit and eightbit.EnableEffect and ply.UserID then
-            eightbit.EnableEffect(ply:UserID(), eightbit.EFF_MASKVOICE)
-        end
-    end
-
 	if ent then
 		ent:ApplyData(ply,equipment)
 	else
@@ -155,12 +153,6 @@ function hg.DropArmorForce(ent, equipment)
 
         if IsValid(equipmentEnt) then table.RemoveByValue(ent.armors, equipment) end
         
-        if hg.armor[placement][equipment].voice_change then
-            if eightbit and eightbit.EnableEffect and ent.UserID then
-                eightbit.EnableEffect(ent:UserID(), ent.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-            end
-        end
-
         ent:SyncArmor()
         
         return equipmentEnt
@@ -185,8 +177,7 @@ function hg.DropArmor(ply, equipment)
     if IsValid(ply) and ply.DropCD and ply.DropCD > CurTime() then return false end
 
     if hg.armor[placement][equipment] then
-        ply:DoAnimationEvent((placement == "head" or placement == "ears" or placement == "face") and ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND or ACT_GMOD_GESTURE_MELEE_SHOVE_2HAND)
-	    ply:ViewPunch(Angle(1,-2,1))
+	    ply:ViewPunch(Angle(0.6,-1,0.5))
         ply.DropCD = CurTime() + 0.35
         --timer.Simple(0.3,function()
         if not IsValid(ply) then return end
@@ -202,15 +193,9 @@ function hg.DropArmor(ply, equipment)
         end
         
         local phys = equipmentEnt:GetPhysicsObject()
-        if IsValid(phys) then phys:SetVelocity(ply:EyeAngles():Forward() * 150) end
+        hg.TossItem(ply, equipmentEnt, not (placement == "head" or placement == "ears" or placement == "face"))
         if IsValid(equipmentEnt) then table.RemoveByValue(ply.armors, equipment) end
         
-        if hg.armor[placement][equipment].voice_change then
-            if eightbit and eightbit.EnableEffect and ply.UserID then
-                eightbit.EnableEffect(ply:UserID(), ply.PlayerClassName == "furry" and eightbit.EFF_PROOT or 0)
-            end
-        end
-
         ply:SyncArmor()
         --end)
         return true
@@ -268,9 +253,13 @@ local function protec(org, bone, dmg, dmgInfo, placement, armor, scale, scalepro
 	return 0.9
 end
 
+hg.ArmorProtec = protec
+
 ArmorEffect = function(placement, armor, dmgInfo, org, hit, prot)
 	local armdata = placement and hg.armor[placement] and hg.armor[placement][armor] or {}
-	local eff = prot < 0 and "Impact" or armdata.effect or "Impact"
+	-- ("Impact" stamps a concrete/metal bullet hole on the wearer's body)
+	local eff = armdata.effect or "MetalSpark"
+	if eff == "Impact" then eff = "MetalSpark" end
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()
@@ -290,6 +279,7 @@ ArmorEffect = function(placement, armor, dmgInfo, org, hit, prot)
 end
 
 local ArmorEffectEx = function(ent,dmgInfo,eff,surfaceprop)
+	if not eff or eff == "Impact" then eff = "MetalSpark" end
 	local dir = -dmgInfo:GetDamageForce()
 	dir:Normalize()
 	local effdata = EffectData()

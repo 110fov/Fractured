@@ -1571,7 +1571,8 @@ if SERVER then
         st.poseAnchor = anchor
 
         st.woundPhase = (st.woundPhase or 0)
-            + math.min(dt or 0.05, 0.1) * 1.0 * math.pi * 2
+            + math.Clamp(now - (st.woundPhaseAt or now), 0, 0.1) * 1.0 * math.pi * 2
+        st.woundPhaseAt = now
         local hurtFwd = math.sin(st.woundPhase) * 2.2
         local hurtUp = math.cos(st.woundPhase) * 1.6
         local otherFwd = math.sin(st.woundPhase + math.pi) * 2.2
@@ -2035,7 +2036,9 @@ if SERVER then
             time = CurTime(),
             leg = leg,
             class = class,
-            dmg = tonumber(dmgInfo:GetDamage()) or 0,
+            -- the damage it came in with: the leg bones scale dmgInfo to ~0
+            dmg = tonumber(hg and hg.RawHitDamage and hg.RawHitDamage(dmgInfo)
+                or dmgInfo:GetDamage()) or 0,
             bullet = bullet,
             attacker = IsValid(dmgInfo:GetAttacker()) and
                 dmgInfo:GetAttacker() or nil,
@@ -2066,6 +2069,61 @@ if SERVER then
         end
     end
 
+    -- Fibular / peroneal artery: runs down the outside of the shin to the
+    -- ankle. A bullet or a sharp melee hit on the ankle region (lower third
+    -- of the shin down to the foot) opens it with a 1 in N chance. This is
+    -- the only way it opens (sv_organs' trace box defers to it).
+    local cvFibular = CreateConVar("hg_fibular_chance", "14", FCVAR_ARCHIVE,
+        "1 in N chance that a bullet / sharp hit to the ankle opens the fibular artery (0 = never).", 0, 1000)
+
+    local function SegDistSqr(p, a, b)
+        local ab = b - a
+        local len2 = ab:LengthSqr()
+        if len2 < 0.001 then return p:DistToSqr(a) end
+        local t = Clamp((p - a):Dot(ab) / len2, 0, 1)
+        return p:DistToSqr(a + ab * t)
+    end
+
+    -- which ankle (if any) a hit position is on
+    local function AnkleSide(ply, ent, pos, leg)
+        if not IsVectorValue(pos) then return nil end
+        if IsValid(ent) and ent:IsRagdoll() then
+            -- ragdoll bones are real physics positions
+            for _, side in ipairs(leg and { leg } or LEG_ORDER) do
+                local cb, fb = ent:LookupBone(LEG[side].calf), ent:LookupBone(LEG[side].foot)
+                if cb and fb and cb >= 0 and fb >= 0 then
+                    local cp, fp = ent:GetBonePosition(cb), ent:GetBonePosition(fb)
+                    if IsVectorValue(cp) and IsVectorValue(fp) then
+                        local from = cp + (fp - cp) * 0.6
+                        if SegDistSqr(pos, from, fp) <= 6 * 6 then return side end
+                    end
+                end
+            end
+            return nil
+        end
+        -- standing / crouching player: server-side bones can lag the
+        -- animation, so use height above the feet on the hit leg instead
+        if not leg then return nil end
+        local z = pos.z - ply:GetPos().z
+        if z >= -2 and z <= 13 then return leg end
+    end
+
+    local function FibularRoll(ply, ent, hit)
+        local n = cvFibular:GetInt()
+        if n <= 0 or not hit then return end
+        if not hit.bullet and (not IsSharpClass(hit.class) or (hit.dmg or 0) < 2) then return end
+        local side = AnkleSide(ply, ent, hit.pos, hit.leg)
+        if not side then return end
+        -- one roll per hit even if the damage hook runs for body and ragdoll
+        if ply.hgFibularRollAt == CurTime() then return end
+        ply.hgFibularRollAt = CurTime()
+        local org = GetOrg(ply)
+        if not org or org[LEG[side].amputated] or (tonumber(org[LEG[side].fibular]) or 0) >= 1 then return end
+        if math.random(n) ~= 1 then return end
+        local force = hg and hg.organism and hg.organism.ForceFibular
+        if force then force(org, side, hit.attacker, hit.pos) end
+    end
+
     hook.Add("HomigradDamage", "ZC_LegArteryDamage",
         function(ent, dmgInfo, hitgroup)
             if not Enabled() then return end
@@ -2080,6 +2138,7 @@ if SERVER then
 
             local hit = RecordHit(ply, dmgInfo, hitgroup)
             if not hit then return end
+            FibularRoll(ply, ent, hit)
             if hit.bullet then return end
             if not IsSharpClass(hit.class) then return end
 
@@ -2176,6 +2235,16 @@ if SERVER then
         nil, "Cut one or both leg arteries for testing.")
     concommand.Add("legartery_clear", function(ply) RunLegClear(ply) end,
         nil, "Clear the addon's leg-artery state for testing.")
+    -- fibular_test [l|r]: open your own ankle artery (admin / singleplayer)
+    concommand.Add("fibular_test", function(ply, _, args)
+        if not IsValid(ply) or not CanTest(ply) or not ply:Alive() then return end
+        local side = string.lower(args[1] or "l"):sub(1, 1) == "r" and "rleg" or "lleg"
+        local org = GetOrg(ply)
+        local force = hg and hg.organism and hg.organism.ForceFibular
+        if not org or not force then return end
+        local ok = force(org, side, ply, nil)
+        ply:ChatPrint("[fibular_test] " .. LEG[side].label .. " ankle artery " .. (ok and "opened" or "not opened (already open or amputated)"))
+    end, nil, "Open your own fibular (ankle) artery for testing: fibular_test l|r")
 
     net.Receive("ZC_LegTest", function(_, ply)
         local which = net.ReadString()

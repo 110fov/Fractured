@@ -14,12 +14,19 @@
 
 local EVENTS = {
 	"HUDPaint", "HUDPaintBackground", "PreDrawHUD", "PostDrawHUD", "DrawOverlay",
-	"PostRenderVGUI", "RenderScreenspaceEffects", "HUDShouldDraw",
+	"PostRenderVGUI", "RenderScreenspaceEffects", -- (not HUDShouldDraw: 40 questions a frame, times every hook)
 	"PlayerBindPress", "CreateMove", "Think", "CalcView",
 }
 
 local LOG = "zc_hud_errors.txt"
-local wrappers = setmetatable({}, {__mode = "k"}) -- wrapper fn -> true
+-- Kept across Lua refreshes: a local table here was recreated on refresh, so
+-- the guard no longer recognised its own wrappers and wrapped them again.
+-- ZC_HUDGUARD_INNER maps each wrapper to the function it guards, so other code
+-- (cl_round_intro.lua) can look through the guard instead of stacking layers.
+ZC_HUDGUARD_WRAPPERS = ZC_HUDGUARD_WRAPPERS or setmetatable({}, {__mode = "k"}) -- wrapper fn -> true
+ZC_HUDGUARD_INNER = ZC_HUDGUARD_INNER or setmetatable({}, {__mode = "k"})       -- wrapper fn -> guarded fn
+local wrappers = ZC_HUDGUARD_WRAPPERS
+local innerOf = ZC_HUDGUARD_INNER
 local reported = {}
 
 local function Report(event, id, err)
@@ -33,16 +40,28 @@ local function Report(event, id, err)
 	file.Append(LOG, os.date("%Y-%m-%d %H:%M:%S ") .. msg .. "\n")
 end
 
+-- No table per call: {xpcall(...)} + unpack allocated garbage on every call
+-- of every HUD/Think/CalcView/HUDShouldDraw hook (dozens of times a frame),
+-- and the garbage collector cleared it in visible hitches.
+-- During a round-start profile (zc_hookguard.lua) each call is also timed.
 local function Wrap(event, id, fn)
+	local key = event .. " / " .. tostring(id)
+	local function pass(ok, ...)
+		if ok then return ... end
+		Report(event, id, (...))
+	end
+	local function timed(s, ...)
+		local P = ZC_PROF
+		if P and P.Add then P.Add(key, SysTime() - s) end
+		return pass(...)
+	end
 	local wrapper = function(...)
-		local res = {xpcall(fn, debug.traceback, ...)}
-		if not res[1] then
-			Report(event, id, res[2])
-			return
-		end
-		return unpack(res, 2, table.maxn(res))
+		local P = ZC_PROF
+		if P and P.on then return timed(SysTime(), xpcall(fn, debug.traceback, ...)) end
+		return pass(xpcall(fn, debug.traceback, ...))
 	end
 	wrappers[wrapper] = true
+	innerOf[wrapper] = fn
 	return wrapper
 end
 

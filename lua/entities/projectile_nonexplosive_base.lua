@@ -32,7 +32,7 @@ function hg.BestArrowToTake(ent)
 	for i = #org.LodgedEntities, 1, -1 do
 		local settings = org.LodgedEntities[i]
 
-		if istable(settings) and !settings.CrossbowBolt and !settings.StuckMelee and !IsGlassShard(settings) then
+		if istable(settings) and !settings.CrossbowBolt and !IsGlassShard(settings) then
 			return i
 		end
 	end
@@ -68,6 +68,13 @@ if SERVER then
 		end
 
 		local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(phys_bone_id))
+		-- somebody on their feet: in the body, not on the box around it (homigrad/sv_lodge_spot.lua)
+		local boneName
+		if hg.LodgeSpot and (ent:IsPlayer() or ent:IsRagdoll()) then
+			local spot, b = hg.LodgeSpot(ent, hit_pos, normal)
+			local m = b and ent:GetBoneMatrix(b)
+			if m then hit_pos, mat, boneName = spot, m, ent:GetBoneName(b) end
+		end
 		local offset_pos = Vector()
 		local offset_ang = Angle()
 		
@@ -88,6 +95,7 @@ if SERVER then
 			org.LodgedEntities = org.LodgedEntities or {}
 			org.LodgedEntities[#org.LodgedEntities + 1] = {
 				PhysBoneID = self.phys_bone_id,
+				LodgedBone = boneName,
 				OffsetPos = offset_pos,
 				OffsetAng = offset_ang,
 				CrossbowBolt = self:GetClass() == "crossbow_projectile",
@@ -221,11 +229,11 @@ if SERVER then
 
 		local tbl = table.remove(org.LodgedEntities, i)
 
-		local mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
+		local mat = ent:GetBoneMatrix(tbl.LodgedBone and ent:LookupBone(tbl.LodgedBone) or ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
 		
 		if mat then
 			local lpos, lang = tbl.OffsetPos, tbl.OffsetAng
-			local woundBone = ent:GetBoneName(ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
+			local woundBone = tbl.LodgedBone or ent:GetBoneName(ent:TranslatePhysBoneToBone(tbl.PhysBoneID or 0))
 			
 			for i = 1, 5 do
 				hg.organism.AddWoundManual(org.owner, 50, vector_origin, AngleRand(-180, 180), woundBone, CurTime() + math.Rand(0, 2))
@@ -268,22 +276,10 @@ if SERVER then
 		end
 	end)
 
-	hook.Add("Player Think", "takeArrowFunc", function(ply, ent)
-		if ply.organism and ply.organism.canmove and ply:KeyPressed(IN_USE) then
-			if (ply.GetNWFloat and (ply:GetNWFloat("HG_StuckPullUntil", 0) or 0) > CurTime()) then return end
-
-			local tr = hg.eyeTrace(ply)
-
-			local ent = tr.Entity
-			if hg.TryStartLodgedPull and hg.TryStartLodgedPull(ply, ent) then return end
-			if not IsValid(ent) then return end
-			if ent ~= ply and hg.IsStandingBody and hg.IsStandingBody(ent) then return end
-
-			hg.TakeArrow(ent, ply)
-		end
-	end)
+	-- (E on something that sticks in somebody else: homigrad/sh_pullout.lua)
 elseif CLIENT then
 	hook.Add("radialOptions", "takearrow", function()
+		if hg.PullSelf then return end -- (homigrad/sh_pull_self.lua has it)
 		local ply = LocalPlayer()
 		
 		if ply.organism and ply.organism.canmove and ply.organism.LodgedEntities and #ply.organism.LodgedEntities > 0 then
@@ -307,7 +303,46 @@ elseif CLIENT then
 
 	hg.lodgedmodels = hg.lodgedmodels or {}
 
-	function hg.ProjectilesDraw(ent, ply)
+	-- a splinter of clear glass is as good as not there: one that sticks in somebody catches the
+	-- light, has the colour of its glass, and is bloody where it went in
+	local glassIn
+	local function DrawGlass(shard, settings)
+		if not glassIn then
+			glassIn = CreateMaterial("hg_glass_in_body3", "VertexLitGeneric", {
+				["$basetexture"] = "color/white", ["$model"] = 1, ["$translucent"] = 1, ["$nocull"] = 1,
+				["$envmap"] = "env_cubemap", ["$envmaptint"] = "[0.06 0.07 0.065]",
+			})
+		end
+		local r, g, b = render.GetColorModulation()
+		local blend = render.GetBlend()
+		render.MaterialOverride(glassIn)
+		if settings.Bottle then render.SetColorModulation(0.16, 0.30, 0.17) else render.SetColorModulation(0.62, 0.74, 0.72) end
+		render.SetBlend(0.72)
+		shard:DrawModel()
+		-- the end that is in them, wet with blood
+		if settings.OutDir then
+			local clip = shard:GetPos() - (settings.at or shard:GetForward()) * (11 * (settings.scale or 0.16) * 0.2)
+			local m = settings.LodgedBone and settings.at
+			local n = m and -m or shard:GetForward()
+			local was = render.EnableClipping(true)
+			render.PushCustomClipPlane(n, n:Dot(clip) + 0.15)
+			render.SetColorModulation(0.2, 0.005, 0.008)
+			render.SetBlend(0.8)
+			shard:DrawModel()
+			render.PopCustomClipPlane()
+			render.EnableClipping(was)
+		end
+		render.MaterialOverride()
+		render.SetColorModulation(r, g, b)
+		render.SetBlend(blend)
+	end
+
+	-- (glass you can see through has to come after the body it sits in)
+	hook.Add("PostDrawAppearance", "hg_glass_in_body", function(ent, ply)
+		if IsValid(ent) and ent.hgHasGlass and ent.hgHasGlass > CurTime() then hg.ProjectilesDraw(ent, ply, true) end
+	end)
+
+	function hg.ProjectilesDraw(ent, ply, glass)
 		if !IsValid(arrowasdasd) then
 			arrowasdasd = ClientsideModel("models/z_city/nmrih/items/arrow/ammo_arrow_single.mdl")
 			arrowasdasd:SetNoDraw(true)
@@ -315,12 +350,8 @@ elseif CLIENT then
 
 		if ent.organism and ent.organism.LodgedEntities then
 			for i, settings in ipairs(ent.organism.LodgedEntities) do				
-				-- Held hides the lodged copy while the weapon is still in the
-				-- attacker's hand or while the pull minigame draws the actual
-				-- weapon at the wound. When it becomes a free lodged blade the
-				-- field is nil and this model is the visible blade.
-				if settings.Held then continue end
-
+				if settings.GlassShard then ent.hgHasGlass = CurTime() + 0.5 end
+				if (settings.GlassShard or false) ~= (glass or false) then continue end
 				local arrow = hg.lodgedmodels[settings.model] or arrowasdasd
 				
 				if settings.model then
@@ -348,22 +379,18 @@ elseif CLIENT then
 					mat = ent:GetBoneMatrix(ent:TranslatePhysBoneToBone(settings.PhysBoneID))
 				end
 				if !mat then continue end -- bone not set up yet (or invalid phys bone)
-				local pos, ang = LocalToWorld(settings.OffsetPos, settings.OffsetAng, mat:GetTranslation(), mat:GetAngles())
-
-				-- Per-press tug: the lodged model is pulled slightly out of the
-				-- wound and rattles around, then settles again.
-				if settings.StuckMelee then
-					local jiggleUntil = ent.GetNWFloat and ent:GetNWFloat("HG_StuckJiggle", 0) or 0
-					local left = jiggleUntil - CurTime()
-					if left > 0 then
-						local amp = math.Clamp(left / 0.4, 0, 1)
-						local outward = -ang:Forward()
-						pos = pos + outward * (1.8 * amp)
-						pos = pos + ang:Right() * (math.sin(CurTime() * 78) * 1.2 * amp)
-						ang:RotateAroundAxis(ang:Up(), math.sin(CurTime() * 63) * 5 * amp)
-						ang:RotateAroundAxis(ang:Right(), math.cos(CurTime() * 71) * 3.5 * amp)
+				local lpos = settings.OffsetPos
+				if settings.OutDir then
+					-- (glass from a bottle: sits in the skin with a third of its length)
+					if not settings.skin and settings.LodgedBone == "ValveBiped.Bip01_Head1" and hg.OnHeadSkin then
+						settings.skin = hg.OnHeadSkin(ent:GetModel(), lpos)
 					end
+					lpos = (settings.skin or lpos) + settings.OutDir * (11 * (settings.scale or 0.16) * 0.35)
 				end
+				local pos, ang = LocalToWorld(lpos, settings.OffsetAng, mat:GetTranslation(), mat:GetAngles())
+
+				-- a melee weapon sits by its own shape, and moves while it is pulled
+				if hg.Pullout then pos, ang = hg.Pullout.Draw(ent, settings, pos, ang) end
 	
 				arrow:SetPos(pos)
 				arrow:SetAngles(ang)
@@ -373,7 +400,15 @@ elseif CLIENT then
 				if arrow:GetModelScale() != scale then arrow:SetModelScale(scale, 0) end
 
 				arrow:SetupBones()
-				arrow:DrawModel()
+				if settings.GlassShard then
+					if settings.OutDir then
+						local _, da = LocalToWorld(vector_origin, settings.OutDir:Angle(), vector_origin, mat:GetAngles())
+						settings.at = da:Forward()
+					end
+					DrawGlass(arrow, settings)
+				else
+					arrow:DrawModel()
+				end
 			end
 
 		end

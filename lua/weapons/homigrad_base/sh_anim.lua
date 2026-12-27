@@ -147,7 +147,7 @@ function SWEP:AnimHold()
 	//self.holdtype = self.attachments.grip and #self.attachments.grip ~= 0 and hg.attachments.grip[self.attachments.grip[1]].holdtype or self.HoldType
 	self.holdtype = self.HoldType
 	--self.holdtype = self.holster and (self.holster - CurTime()) / (self.CooldownHolster / self.Ergonomics) < 0.5 and "normal" or self.holdtype
-	self.holdtype = ((self.deploy and (self.deploy - CurTime()) / (self.CooldownDeploy / self.Ergonomics) > 0.5)) and "normal" or self.holdtype
+	self.holdtype = ((self.deploy and (self.deploy - CurTime()) / self:DeployLen() > 0.5)) and "normal" or self.holdtype
 	self.holdtype = ((self:IsPistolHoldType() or self.CanEpicRun) and ((ply.posture == 7 or ply.posture == 8 or self:IsSprinting()) or (self:IsPistolHoldType() and ply.posture == 9) and not self.reload)) and "slam" or self.holdtype
 	self.holdtype = ((ply:IsFlagSet(FL_ANIMDUCKING)) and self.holdtype == "rpg") and "smg" or self.holdtype
 	self.holdtype = (self:IsPistolHoldType() and (self:GetButtstockAttack() - CurTime() > -0.5)) and "melee" or self.holdtype
@@ -348,42 +348,34 @@ local post2_ang1, post2_ang2, post2_ang3, post2_ang4, post2_ang5, post2_ang6 = A
 Angle(3, 0, 0), Angle(2, -5, 0), Angle(4, -5, 0), Angle(-5, -8, 0), Angle(35, -25, 0)
 
 hook.Add("Bones", "homigrad-lean-bone", function(ply, dtime)
-	ply.weightmul = weightmul or hg.CalculateWeight(ply, 140)
-	
-	local mul = ply.weightmul ^ 2
-	local ragdollcombat = hg.RagdollCombatInUse(ply)
-	local isragdoll = IsValid(ply.FakeRagdoll) and !IsValid(ply:GetNWEntity("FakeRagdollOld"))
-	local left = ((isragdoll and !ragdollcombat and hg.KeyDown(ply, IN_MOVERIGHT)) or hg.KeyDown(ply, IN_ALT2)) and not hg.KeyDown(ply, IN_ALT1)
-	local right = ((isragdoll and !ragdollcombat and hg.KeyDown(ply, IN_MOVELEFT)) or hg.KeyDown(ply, IN_ALT1)) and not hg.KeyDown(ply, IN_ALT2)
+	ply.weightmul = hg.CalculateWeight(ply, 140)
 
-	ply.lean = Lerp(
-		hg.lerpFrameTime( ( left or right ) and 0.045 * ply:GetNetVar("leanSpeedMul",1) or 0.075, dtime * game.GetTimeScale()), 
-		ply.lean or 0,
-		hg.IsLocal(ply) and ( (left and right and 0) or (left and 1.3) or (right and -1.3) or 0) or ply:GetNWFloat("PlayerLean", 0)
-	)
+	if ply:IsFlagSet(FL_ANIMDUCKING) and not ply:InVehicle() and not (IsValid(ply.FakeRagdoll) and not IsValid(ply:GetNWEntity("FakeRagdollOld"))) then
+		local normaldist = 80
 
-	if SERVER and !IsValid(ply.FakeRagdoll) then
-		ply.takeOldLeanStamina = ply.takeOldLeanStamina or 0
-		local leanStamina = math.Round(ply.lean,2)
+		local tr = {}
+		tr.start = ply:GetPos() + vector_up * 5
+		tr.endpos = ply:GetPos() + vector_up * normaldist
+		tr.filter = {ply}
+		tr.collisiongroup = COLLISION_GROUP_PLAYER
+		tr = util.TraceLine(tr)
 
-		if ply.takeOldLeanStamina > leanStamina and leanStamina < 0.9 then
-			ply.organism.stamina.subadd = 0.85 * math.max(ply.organism.stamina[1]/ply.organism.stamina.range,0.85)
-		end
-
-		if ply.takeOldLeanStamina != leanStamina then
-			//ply:SetNetVar("leanSpeedMul", ply.organism.stamina[1]/ply.organism.stamina.range)
-		end
-		if (!ply.SetPlayerLeanCD or ply.SetPlayerLeanCD < CurTime()) and ply.lean != ply:GetNWFloat("PlayerLean",0) then
-			ply:SetNWFloat("PlayerLean",ply.lean)
-			ply.SetPlayerLeanCD = CurTime() + 0.15
-		end
-
-		ply.takeOldLeanStamina = leanStamina
+		local dist = tr.HitPos:Distance(ply:GetPos())
+		local frac = math.max(1 - dist / normaldist,0)
+		
+		hg.bone.Set(ply, "spine1", vecZero, Angle(0, frac * (60 + (isMoving(ply) and 30 or 0)), 0), "crouch", 0.2, dtime)
+		hg.bone.Set(ply, "head", vecZero, Angle(0, frac * (30 + (isMoving(ply) and 30 or 0)), 0), "crouch", 0.2, dtime)
 	end
+end)
 
+-- how far they lean is worked out in homigrad/movement/sh_lean.lua: this bends the body
+-- for it. holding: the key is down (only the client asks, for the rustle of the clothes)
+function hg.LeanBones(ply, dtime, holding)
+	if not ply.lean or not ply.manipulated then return end
+	local right, left = holding and ply.lean <= 0, holding and ply.lean > 0
 	local amt = 0.7
 	local div = 0.33
-	local leanspeed = 0.0001
+	local leanspeed -- none: it is smooth already
 	
 	if ply.lean < -0.01 then
 		local self = ply:GetActiveWeapon()
@@ -485,24 +477,7 @@ hook.Add("Bones", "homigrad-lean-bone", function(ply, dtime)
 	hg.bone.Set(ply, "r_calf", vecZero, tbl2[math.Round((CurTime()*10)%#tbl2)])
 	--]]
 	--пинок early access ^^^
-	
-	if ply:IsFlagSet(FL_ANIMDUCKING) and not ply:InVehicle() and not isragdoll then
-		local normaldist = 80
-
-		local tr = {}
-		tr.start = ply:GetPos() + vector_up * 5
-		tr.endpos = ply:GetPos() + vector_up * normaldist
-		tr.filter = {ply}
-		tr.collisiongroup = COLLISION_GROUP_PLAYER
-		tr = util.TraceLine(tr)
-
-		local dist = tr.HitPos:Distance(ply:GetPos())
-		local frac = math.max(1 - dist / normaldist,0)
-		
-		hg.bone.Set(ply, "spine1", vecZero, Angle(0, frac * (60 + (isMoving(ply) and 30 or 0)), 0), "crouch", 0.2, dtime)
-		hg.bone.Set(ply, "head", vecZero, Angle(0, frac * (30 + (isMoving(ply) and 30 or 0)), 0), "crouch", 0.2, dtime)
-	end
-end)
+end
 
 function SWEP:Step_Inspect(time)
 	if self.inspect == nil or self.reload ~= nil then return end

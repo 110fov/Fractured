@@ -211,10 +211,17 @@ function WWE.StandUp(ply)
 		rag.WWE_FakeVel = nil
 	end
 
-	if IsValid(rag) then
-		if not hg.FakeUp(ply, true) then
-			hg.FakeUp(ply, true, true)
-		end
+	if not IsValid(rag) or not ply:Alive() then return end
+
+	-- Stand up with the get-up animation (sv_getup.lua) when the body is
+	-- lying on the ground; otherwise fall back to the normal fake exit.
+	if hg.PlayGetupAnim then
+		local ok, started = pcall(hg.PlayGetupAnim, ply, true, true)
+		if ok and started then return end
+	end
+
+	if not hg.FakeUp(ply, true) then
+		hg.FakeUp(ply, true, true)
 	end
 end
 

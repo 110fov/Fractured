@@ -1,0 +1,28 @@
+-- a fresh tester in front of the host; logs what hits it and how high it goes
+hook.Add("EntityTakeDamage","ct_heavy",function(e,d) if not CT.hvOn then return end local p = hg.RagdollOwner and hg.RagdollOwner(e) or e if p == CT.Bot(1) and d:GetDamage() > 0.5 then CT.hvD[#CT.hvD+1] = string.format("%.0f", d:GetDamage()) end end, HOOK_HIGH)
+function CT.HeavySet(wep, dist)
+	local h, b = CT.Host(), CT.Bot(1)
+	if not h:Alive() then h:Spawn() end
+	if IsValid(h.FakeRagdoll) then hg.FakeUp(h, true) end
+	h:SetPos(Vector(850,0,-143)) h:SetEyeAngles(Angle(0,180,0)) for _, e in ipairs(ents.FindInSphere(h:GetPos(), 260)) do if e:IsWeapon() and not IsValid(e:GetOwner()) then e:Remove() end end
+	if h.organism and h.organism.stamina then h.organism.stamina[1] = h.organism.stamina.max or 180 end
+	if not h:HasWeapon(wep) then h:StripWeapons() h:Give(wep) end
+	h:SelectWeapon(wep)
+	if IsValid(b.FakeRagdoll) or not b:Alive() then if b:Alive() then b:KillSilent() end local r = b.FakeRagdoll if IsValid(r) then r:Remove() end end
+	local rd = b:GetNWEntity("RagdollDeath") if IsValid(rd) then rd:Remove() end
+	b:Spawn() b:StripWeapons()
+	local function put() b:SetPos(Vector(850-(dist or 46),0,-143)) b:SetEyeAngles(Angle(0,0,0)) b:SetLocalVelocity(Vector()) end
+	put() timer.Simple(0.2, put)
+	CT.Bot(2):SetPos(Vector(1100,-120,-140))
+	CT.hvD, CT.hvOn, CT.hvZ, CT.hvV, CT.hvT = {}, true, -999, 0, nil
+	timer.Create("ct_hvz",0.03,140,function()
+		if not IsValid(b) then return end
+		local r = IsValid(b.FakeRagdoll) and b.FakeRagdoll or b:GetNWEntity("RagdollDeath")
+		if IsValid(r) then local ph = r:GetPhysicsObjectNum(0) if IsValid(ph) then CT.hvZ = math.max(CT.hvZ, ph:GetPos().z + 143) CT.hvV = math.max(CT.hvV, ph:GetVelocity().z) CT.hvT = CT.hvT or CurTime() CT.hvE = ph:GetPos() end end
+	end)
+end
+function CT.HeavySay(tag)
+	local b = CT.Bot(1)
+	local w = CT.Host():GetActiveWeapon()
+	CT.Log(tag, "dmg", table.concat(CT.hvD, "+"), "alive", b:Alive(), "hp", b:Health(), "down", CT.hvT ~= nil, "pelvis top", math.Round(CT.hvZ), "vz", math.Round(CT.hvV), "away", CT.hvE and math.Round(CT.hvE:Distance2D(Vector(804,0,0))) or "-", "dir", w.GetSwingDir and w:GetSwingDir() or "?")
+end

@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_base"
 SWEP.PrintName = "Better Ied"
-SWEP.Instructions = "A handmade C4 explosive packed with bolts, nuts, scraps and metal junk and put in a small cardboard box. The detonator is an old nokia phone. The casing is packed with shrapnel, so it always explodes with deadly fragments. It cant be planted into objects. RMB to place the bomb. LMB to activate it after it's placed."
+SWEP.Instructions = "A handmade C4 explosive packed with bolts, nuts, scraps and metal junk and strapped down on a tray, with a proper board to set it off. The detonator is an old nokia phone. The casing is packed with shrapnel, so it always explodes with deadly fragments. It cant be planted into objects. RMB to place the bomb, on the floor or on a wall. LMB to activate it after it's placed."
 SWEP.Category = "Weapons - Explosive"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -17,8 +17,8 @@ SWEP.Secondary.Automatic = false
 SWEP.Secondary.Ammo = "none"
 SWEP.HoldType = "normal"
 if CLIENT then
-	SWEP.WepSelectIcon = Material("vgui/wep_jack_hmcd_ied")
-	SWEP.IconOverride = "vgui/wep_jack_hmcd_ied"
+	SWEP.WepSelectIcon = Material("vgui/fractured/ied_better.png")
+	SWEP.IconOverride = "vgui/fractured/ied_better.png"
 	SWEP.BounceWeaponIcon = false
 end
 
@@ -33,6 +33,8 @@ SWEP.WorkWithFake = true
 SWEP.offsetVec = Vector(3, -3, 0)
 SWEP.offsetAng = Angle(0, 0, 0)
 SWEP.ModelScale = 0.4
+SWEP.CanWallAttach = true
+SWEP.IEDKind = "better"
 
 SWEP.traceLen = 5
 
@@ -56,34 +58,24 @@ function SWEP:DrawWorldModel()
 	end
 end
 
+-- (how it is held, wrapped, put down and dialled: homigrad/sh_ied.lua)
 function SWEP:DrawWorldModel2()
-	self.model = IsValid(self.model) and self.model or ClientsideModel(self.WorldModel)
-	local WorldModel = self.model
-	local owner = self:GetOwner()
-	WorldModel:SetNoDraw(true)
-	WorldModel:SetModelScale(self.ModelScale or 1)
-	local renderGuy = hg.GetCurrentCharacter(owner)
-	if IsValid(owner) then
-		local offsetVec = self.offsetVec
-		local offsetAng = self.offsetAng
-
-		local boneid = renderGuy:LookupBone("ValveBiped.Bip01_R_Hand")
-		if not boneid then return end
-		local matrix = renderGuy:GetBoneMatrix(boneid)
-		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-
-		WorldModel:SetPos(newPos)
-		WorldModel:SetAngles(newAng)
-		WorldModel:SetupBones()
-	else
-		WorldModel:SetPos(self:GetPos())
-		WorldModel:SetAngles(self:GetAngles())
-	end
-
-	WorldModel:DrawModel()
+	hg.IED.Draw(self)
 end
 
+if CLIENT then
+	function SWEP:FracHold(ply, ent)
+		hg.IED.Hands(self, ply, ent)
+	end
+
+	function SWEP:FracBody()
+		return hg.IED.Body(self)
+	end
+
+	function SWEP:OnRemove()
+		hg.IED.Clean(self)
+	end
+end
 function SWEP:SetHold(value)
 	self:SetWeaponHoldType(value)
 	self:SetHoldType(value)
@@ -190,7 +182,7 @@ local function ExplodeTheItem(self,ent)
 			net.Broadcast()
 
 			if self:WaterLevel() == 0 then
-				ParticleEffect("pcf_jack_groundsplode_medium",ent:GetPos(),-vector_up:Angle())
+				ParticleEffect("of_jb_explosion", ent:GetPos(), Angle(0, math.random(0, 360), 0))
 			else
 				local effectdata = EffectData()
 				effectdata:SetOrigin(ent:GetPos())
@@ -331,36 +323,25 @@ function SWEP:SecondaryAttack(calledFrom)
 			end
 		end
 		if not self.Planted then
-			local Owner = self:GetOwner()
-			local Tr = self:GetEyeTrace()
-
-			local bomb = ents.Create("prop_physics")
-			bomb:SetModel("models/props_junk/cardboard_jox004a.mdl")
-			bomb:SetPos(Tr.HitPos + Tr.HitNormal * 4)
-			bomb:SetModelScale(0.4)
-			bomb:Spawn()
-			bomb:Activate()
-
-			if IsValid(bomb:GetPhysicsObject()) then
-				bomb:GetPhysicsObject():SetMass(20)
-			end
-
-			self.Planted = true
-			self.HaveTheBomb = bomb
-
-			self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-
-			net.Start("ied_shrapnel_have_the_bomb")
-			net.WriteEntity(self)
-			net.Broadcast()
-
-			Owner:EmitSound("snd_jack_hmcd_bombrig.wav",60,100,1,CHAN_AUTO)
-			self.nextattackhuy = CurTime() + 2
-			self:SetPlanted(true)
+			-- both hands on it and down with it; from the floor it just goes where you look
+			if not calledFrom and hg.IED.Begin(self) then return end
+			self:PlantBomb(self:GetEyeTrace())
 		end
 	end
 end
 
+if SERVER then
+	function SWEP:PlantBomb(tr)
+		local Owner = self:GetOwner()
+		if self.Planted or not IsValid(Owner) then return end
+		self.HaveTheBomb = hg.SpawnIEDBomb(Owner, tr, self.CanWallAttach, self)
+		self.Planted = true
+		self.WorldModel = hg.IED.PHONE
+		Owner:EmitSound("snd_jack_hmcd_bombrig.wav",60,100,1,CHAN_AUTO)
+		self.nextattackhuy = CurTime() + 2
+		self:SetPlanted(true)
+	end
+end
 function SWEP:Initialize()
 	self:SetHold(self.HoldType)
 	self.Planted = false
@@ -369,28 +350,11 @@ function SWEP:Initialize()
 end
 
 if CLIENT then
-	net.Receive("ied_shrapnel_have_the_bomb",function(len)
-		local self = net.ReadEntity()
-		if not IsValid(self) then return end
-
-		self.WorldModel = "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl"
-		if IsValid(self.model) then
-			self.model:Remove()
-			self.model = nil
-		end
-		self.model = ClientsideModel(self.WorldModel or "models/saraphines/insurgency explosives/ied/insurgency_ied_phone.mdl")
-		self.model:SetSkin(1)
-		self.offsetVec = Vector(5, 0.5, -15)
-		self.offsetAng = Angle(0, 70, 180)
-		self.ModelScale = 1
-	end)
-
 	function SWEP:PrimaryAttack()
 	end
 end
 
 if SERVER then
-	util.AddNetworkString("ied_shrapnel_have_the_bomb")
 	SWEP.nextattackhuy = 0
 	SWEP.PlantedOnSelf = false
 
@@ -410,6 +374,7 @@ if SERVER then
 		end
 
 		if (self.nextattackhuy or 0) <= CurTime() and (self.Planted or self.HaveTheBomb or self.PlantedOnSelf) and not self.KABOOM then
+			hg.IED.Press(self)
 			if self.PlantedOnSelf then
 				ExplodeTheItem(self, self:GetOwner())
 			else

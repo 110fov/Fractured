@@ -63,7 +63,7 @@ net.Receive("zbase_camp_replace_reload", function()
 end)
 
 -- Tick delayed OnEntityCreated
-hook.Add("OnEntityCreated", "ZBaseReplaceSys", function( ent ) conv.callNextTick( function()
+hook.Add("OnEntityCreated", "ZBaseReplaceSys", function( ent ) if !ZBCVAR.CampaignReplace:GetBool() then return end conv.callNextTick( function()
     if !ZBCVAR.CampaignReplace:GetBool() then return end
     if !IsValid(ent) then return end
     if ent.IsZBaseNPC then return end -- Don't replace ZBase NPCs with ZBase NPCs!

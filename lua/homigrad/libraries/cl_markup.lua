@@ -262,6 +262,11 @@ end
           width.
    Usage: markup.Parse("<font=Default>changed font</font>\n<colour=255,0,255,255>changed colour</colour>")
 ]]
+-- (emoji are private characters in the text: zchat/cl_emoji.lua)
+local function Measure(text)
+	if hg.Emoji and hg.Emoji.Size then return hg.Emoji.Size(text) end
+	return surface.GetTextSize(text)
+end
 function hg.markup.Parse(ml, maxwidth)
 
 	ml = utf8.force(ml)
@@ -310,7 +315,7 @@ function hg.markup.Parse(ml, maxwidth)
 					end
 
 					if (string.utf8len(curString) > 0) then
-						local x1,y1 = surface.GetTextSize(curString)
+						local x1,y1 = Measure(curString)
 
 						local new_block = {}
 						new_block.text = curString
@@ -336,7 +341,7 @@ function hg.markup.Parse(ml, maxwidth)
 				elseif (ch == "\t") then
 
 					if (string.utf8len(curString) > 0) then
-						local x1,y1 = surface.GetTextSize(curString)
+						local x1,y1 = Measure(curString)
 
 						local new_block = {}
 						new_block.text = curString
@@ -363,7 +368,7 @@ function hg.markup.Parse(ml, maxwidth)
 						xOffset = xOffset + 50
 					end
 				else
-					local x,y = surface.GetTextSize(ch)
+					local x,y = Measure(ch)
 
 					if (x == nil) then return end
 
@@ -399,7 +404,7 @@ function hg.markup.Parse(ml, maxwidth)
 							end
 							ch = string.utf8sub(ch, m)
 
-							local x1,y1 = surface.GetTextSize(curString)
+							local x1,y1 = Measure(curString)
 
 							if (y1 > thisMaxY) then thisMaxY = y1; ymaxes[yOffset] = thisMaxY; lineHeight = y1; end
 
@@ -420,7 +425,7 @@ function hg.markup.Parse(ml, maxwidth)
 
 							xOffset = 0
 							xSize = 0
-							x,y = surface.GetTextSize(ch)
+							x,y = Measure(ch)
 							yOffset = yOffset + thisMaxY;
 							thisY = 0
 							curString = ""
@@ -439,7 +444,7 @@ function hg.markup.Parse(ml, maxwidth)
 
 			if (string.utf8len(curString) > 0) then
 
-				local x1,y1 = surface.GetTextSize(curString)
+				local x1,y1 = Measure(curString)
 
 				local new_block = {}
 				new_block.text = curString

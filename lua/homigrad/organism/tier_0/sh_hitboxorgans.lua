@@ -45,7 +45,7 @@ function hg.organism.ShootMatrix(ent, organs)
 
 	for nameBone, organs in pairs(organs) do
 		local bone = ent:LookupBone(nameBone)
-		--if not bone then continue end
+		if not bone then continue end
 		matrix = ent:GetBoneMatrix(bone)
 		if not matrix then continue end
 		pos = matrix:GetTranslation()
@@ -55,13 +55,16 @@ function hg.organism.ShootMatrix(ent, organs)
 			local additional = organ[7]
 			if additional then
 				local ent = ent:IsPlayer() and ent or ent:IsRagdoll() and IsValid(hg.RagdollOwner(ent)) and hg.RagdollOwner(ent) or ent
+				-- fractured: the armor system decides whether this piece is worn
 				local result = hook_Run("HG_OrganAvalible", ent, organ[1], organ)
-
-				if result != nil and result != true and not (ent and ent.armors and table.HasValue(ent.armors,organ[1])) then
-					continue 
+				local worn = ent and ent.armors and table.HasValue(ent.armors, organ[1])
+				if result ~= nil then
+					if result ~= true and not worn then continue end
+				elseif ent and ent.armors and not worn then
+					continue
 				end
 			elseif ShowOnlyArmor and ShowOnlyArmor:GetBool() then
-				continue 
+				continue
 			end
 			mins = -organ[5]
 			maxs = -mins

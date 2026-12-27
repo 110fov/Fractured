@@ -8,6 +8,9 @@ ENT.Spawnable = false
 ENT.AdminOnly = true
 ENT.AutomaticFrameAdvance = true -- Must be set on client
 
+-- figures dressed as somebody (sh_weirdevents.lua)
+function ENT:GetPlayerColor() return self:GetNWVector("FracPlyCol", Vector(0.4, 0.4, 0.4)) end
+
 function ENT:SetupDataTables()
 
 	self:NetworkVar( "Bool", 0, "WhiteListToSee" )

@@ -107,7 +107,7 @@ end
 
 function MODE:HUDPaint()
 	if zb.ROUND_START + 5 > CurTime() then
-		draw.SimpleText( string.FormattedTime(zb.ROUND_START + 5 - CurTime(), "%02i:%02i:%02i"	), "ZB_HomicideMedium", sw * 0.5, sh * 0.75, Color(255,55,55), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- (the countdown ran out before the round intro did, so it is not drawn over it)
 	else
 		local ply = LocalPlayer()
 		if IsValid(dmmusic) then
@@ -158,7 +158,7 @@ function MODE:HUDPaint()
 
 	 
 	if not lply:Alive() then return end
-    if zb.ROUND_START + 8.5 < CurTime() then return end
+    if zb.ROUND_START + 10 < CurTime() then return end
 	zb.RemoveFade()
     local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(),0,1)
     
@@ -223,11 +223,13 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 
     surface.PlaySound("ambient/alarms/warningbell1.wav")

@@ -306,6 +306,53 @@ function SWEP:OnRemove()
 end
 
 local hg_aimtoshoot = ConVarExists("hg_aimtoshoot") and GetConVar("hg_aimtoshoot") or CreateConVar("hg_aimtoshoot", 0, {FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED}, "Toggle DarkRP-like shooting system (aim to shoot): 0 - disabled; 1 - hipfire only; 2 - aiming only", 0, 2)
+local hg_gunbase_air_ads = CreateConVar("hg_gunbase_air_ads", 1, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Allow/Disallow aiming down sights while jumping or falling", 0, 1)
+
+-- jumping / falling on foot (not swimming, on a ladder, in noclip or ragdolled)
+local function CanAimInAir(ply)
+	return hg_gunbase_air_ads:GetBool() and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+		and ply:WaterLevel() < 2 and not IsValid(ply.FakeRagdoll)
+end
+
+-- aiming while sprinting: allowed, but slower and with more recoil
+local hg_gunbase_sprint_ads = CreateConVar("hg_gunbase_sprint_ads", 1, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Allow/Disallow aiming down sights while sprinting", 0, 1)
+local hg_gunbase_sprint_ads_speed = CreateConVar("hg_gunbase_sprint_ads_speed", 0.85, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Sprint speed multiplier while aiming down sights", 0.3, 1)
+local hg_gunbase_sprint_ads_recoil = CreateConVar("hg_gunbase_sprint_ads_recoil", 1.4, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Recoil multiplier while aiming down sights and sprinting", 1, 5)
+
+local hg_gunbase_sprint_ads_assassin_sway = CreateConVar("hg_gunbase_sprint_ads_assassin_sway", 0.4, {FCVAR_ARCHIVE,FCVAR_REPLICATED,FCVAR_NOTIFY},"Weapon sway multiplier for Assassin traitors while aiming down sights and sprinting (1 = same as everyone)", 0, 1)
+
+local function CanAimSprinting(ply)
+	return hg_gunbase_sprint_ads:GetBool() and ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+		and not IsValid(ply.FakeRagdoll)
+end
+
+function SWEP:IsSprintAiming()
+	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply:IsPlayer() or IsValid(ply.FakeRagdoll) then return false end
+	if not self:KeyDown(IN_SPEED) or ply:Crouching() or ply:GetVelocity():LengthSqr() <= 150 * 150 then return false end
+	return self:IsZoom()
+end
+
+-- recoil multiplier for the shot being fired (sh_spray.lua)
+function SWEP:GetSprintAimRecoil()
+	return self:IsSprintAiming() and hg_gunbase_sprint_ads_recoil:GetFloat() or 1
+end
+
+-- Assassin traitors hold the gun steadier than others while sprinting with the sights up.
+-- (the server and the traitor's own client both know the SubRole)
+function SWEP:GetSprintAimSway()
+	local ply = self:GetOwner()
+	if not IsValid(ply) or not ply.isTraitor or ply.SubRole ~= "traitor_assasin" then return 1 end
+	return self:IsSprintAiming() and hg_gunbase_sprint_ads_assassin_sway:GetFloat() or 1
+end
+
+hook.Add("HG_MovementCalc_2", "HG_SprintAimSlow", function(mul, ply, cmd, mv)
+	if not ply:KeyDown(IN_SPEED) or not ply:KeyDown(IN_ATTACK2) or ply:Crouching() or IsValid(ply.FakeRagdoll) then return end
+	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) or not ishgweapon(wep) or not wep.IsZoom or not wep:IsZoom() then return end
+	mul[1] = mul[1] * hg_gunbase_sprint_ads_speed:GetFloat()
+end)
+
 local owner
 local CurTime = CurTime
 function SWEP:IsZoom()
@@ -339,7 +386,7 @@ function SWEP:IsZoom()
 		return false
 	end
 
-	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner)) or (owner:IsOnGround() or owner:InVehicle())
+	local canzoom = validrag and (self:KeyDown(IN_USE) or hg.RagdollCombatInUse(owner) or hg.StumbleArm and hg.StumbleArm.On(owner)) or (owner:IsOnGround() or owner:InVehicle() or CanAimInAir(owner))
 
 	if not canzoom then
 		return false
@@ -365,12 +412,17 @@ function SWEP:CanUse()
 		return true
 	end
 
+	-- in a broken arm the gun only hangs (homigrad/cl_limp_pose.lua)
+	if owner:IsPlayer() and hg.ArmLimp(owner, "R") then return false end
+
 	local hasAmputatedArm = owner.organism and owner.organism.rarmamputated and not self:IsPistolHoldType()
 	if hasAmputatedArm then
 		return false
 	end
 
 	local sprinting = owner:IsPlayer() and self:IsSprinting()
+	-- running does not stop you from starting a reload
+	if sprinting and self:KeyDown(IN_RELOAD) and not self:KeyDown(IN_ATTACK) and owner:IsOnGround() then sprinting = false end
 	local otrub = owner.organism and owner.organism.otrub
 
 	local blockedState = self.reload or self.deploy or sprinting or otrub
@@ -387,11 +439,22 @@ function SWEP:IsSprinting()
 		return false
 	end
 
+	-- the hands are busy with the magazine: the gun is not carried the running way
+	if self.reload or self:GetNetVar("shootgunReload", 0) > CurTime() then return false end
+
+	-- stumbling is not running: the gun is up (homigrad/sh_stumble_arm.lua)
+	if hg.StumbleArm and hg.StumbleArm.On(ply) then return false end
+
 	local jumpshoot = hg_gunbase_allow_jumpshoot:GetBool()
 
 	local isfast = ply:GetVelocity():LengthSqr() > 150 * 150
 	local sprinting = self:KeyDown(IN_SPEED)
 	local validrag = IsValid(ply.FakeRagdoll)
+
+	-- holding aim raises the gun, in the air and while sprinting
+	if self:KeyDown(IN_ATTACK2) and (CanAimInAir(ply) or CanAimSprinting(ply)) then
+		return false
+	end
 
 	if not jumpshoot and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK and isfast then
 		return true
@@ -538,6 +601,9 @@ function SWEP:CanPrimaryAttack()
 		return false
 	end
 
+	-- not before they are down there (homigrad/sh_kneel_gun.lua)
+	if owner.suiciding and hg.KneelGun and hg.KneelGun(owner) and not hg.KneelGunReady(owner) then return false end
+
 	//local owner = self:GetOwner()
 	--[[if owner.suiciding then
 		if (owner:GetNetVar("suicide_time",CurTime()) + 8) < CurTime() then if SERVER then owner:SetNetVar("suicide_time",nil) end return true end
@@ -564,7 +630,13 @@ function SWEP:Shoot(override)
 	if owner:IsNPC() then self.drawBullet = true end
 
 	if !override and !self:CanPrimaryAttack() then return false end
-	if !override and !self:CanUse() then return false end
+	if !override and !self:CanUse() then
+		if SERVER and owner:IsPlayer() and hg.ArmLimp(owner, "R") and (self.hgLimpTold or 0) < CurTime() then
+			self.hgLimpTold = CurTime() + 12
+			owner:Notify(table.Random({ "My arm won't do anything I tell it to.", "I can't lift it. The arm is broken.", "The gun just hangs there. I can't raise my arm." }), 10, "limp_arm_gun", 0)
+		end
+		return false
+	end
 	if CLIENT and owner != LocalPlayer() and !override then return false end
 
 	local primary = self.Primary
@@ -594,6 +666,7 @@ end
 function SWEP:PrimaryAttack(broadcast)
 	if CLIENT and not IsFirstTimePredicted() then return end
 	if CLIENT and not self:IsClient() then return end
+	if hg.Dual and not self.hgDualFire and hg.Dual.Side(self) then return end
 	if self:KeyDown(IN_USE) and !IsValid(self:GetOwner().FakeRagdoll) then return false end
 	
 	local huy = self:Shoot() ~= false
@@ -935,7 +1008,8 @@ if CLIENT then
 	local color_bg = Color(0,0,0,150)
 	local ammoLongCheck = 0
 	SWEP.DrawAmmoMetods = {
-		["Default"] = function(self,texture)
+		-- the original bullets HUD, kept for reference / per-weapon use
+		["Legacy"] = function(self,texture)
 			local clipsize = self:GetMaxClip1() + (self.OpenBolt and 0 or 1)
 			local clip = self:Clip1()
 			local owner = self:GetOwner()
@@ -1029,6 +1103,157 @@ if CLIENT then
 		end
 	}
 
+	---------------------------------------------------------------------------
+	-- Fractured ammo panel (inspect / reload / low ammo). Same visibility rules
+	-- as the old HUD and the same realism: no exact count, just the next rounds
+	-- as bullets and a rough fill level. Adds the ammo name and, while
+	-- reloading, a bar with the time left.
+	---------------------------------------------------------------------------
+	local function AU(n) return math.floor(n * ScrH() / 1080) end
+	local fracShown, fracLong, fracKick = 0, 0, 0
+	local fracShowUntil = 0
+	local fracBulletCol = Color(230, 230, 230, 255)
+	local fracShadowCol = Color(0, 0, 0, 255)
+
+	local function AmmoName(self)
+		local name = game.GetAmmoName(self:GetPrimaryAmmoType() or -1) or self.Primary.Ammo or ""
+		if string.sub(name, 1, 1) == "#" then name = language.GetPhrase(string.sub(name, 2)) end
+		return name
+	end
+
+	local function FillText(clip, clipsize, openBolt)
+		if clip <= 0 then return "Empty" end
+		if clip > clipsize - (openBolt and 0 or 1) - 1 then return "Full" end
+		if clip > clipsize / 1.5 then return "Nearly full" end
+		if clip > clipsize / 3.5 then return "About half" end
+		return "Almost empty"
+	end
+
+	SWEP.DrawAmmoMetods["Default"] = function(self, texture)
+		local now = CurTime()
+		local clipsize = self:GetMaxClip1() + (self.OpenBolt and 0 or 1)
+		local clip = self:Clip1()
+		local owner = self:GetOwner()
+		local shoot = now - self:LastShootTime()
+		local ammo = owner:GetAmmoCount(self:GetPrimaryAmmoType())
+		local magCount = self.AnimInsert and ammo or math.ceil(ammo / math.max(clipsize, 1))
+		self.hudinspect = self.hudinspect or 0
+
+		local reloading = self.reload and self.reload > now
+		local reloadDur = math.max(self.StaminaReloadTime or self.ReloadTime or 1, 0.05)
+
+		-- same triggers as before, plus a reload in progress
+		lastShoot = LerpFT(0.5, lastShoot, shoot > 0 and 1 or 0)
+		lastShootFor = lastShoot -- kept: the old global, in case anything reads it
+		local holdR = self:KeyDown(IN_RELOAD)
+		if self.hudinspect > now or holdR or reloading or (clip < clipsize / 3 and lastShoot < 0.9 and dynamicmags:GetBool()) then
+			fracShowUntil = now + 1
+		end
+		fracShown = LerpFT((fracShowUntil > now) and 0.2 or 0.1, fracShown, fracShowUntil > now and 1 or 0)
+		fracLong = LerpFT(0.08, fracLong, (holdR or self.hudinspect > now) and 1 or 0)
+		fracKick = LerpFT(0.25, fracKick, 0)
+		if shoot < 0.03 then fracKick = 1 end
+		if fracShown < 0.01 then return end
+
+		-- fractured: a dark torn strip. Each round lies sideways (tip to the left)
+		-- on its own row, rows going down with a gap so they never overlap; the
+		-- chambered round is the top row. Shell-by-shell weapons show the empty
+		-- tube slots and the shell being loaded slides in. While reloading, paint
+		-- runs over the word at the foot as far as the reload has got.
+		local K = hg.Kit
+		local a = fracShown
+		local ea = math.ease.OutExpo(a)
+		local sw, sh = ScrW(), ScrH()
+		local insert = self.AnimInsert and true or false
+		local ammoName = AmmoName(self)
+		local upName = string.upper(ammoName)
+		local isShell = insert or string.find(upName, "GAUGE", 1, true) or string.find(upName, "BUCK", 1, true)
+		-- tube / cylinder: one row per round it holds. The extra chamber round
+		-- only gets a row when it's actually there, so a full tube doesn't
+		-- show a phantom empty slot under it
+		local slots = insert and math.Clamp(math.max(self:GetMaxClip1(), clip), 1, 10) or 8
+		local shown = math.min(clip, slots)
+
+		local pad = AU(24)
+		local w = AU(214)
+		-- the ammo icons (vgui/hud/bullets/*.png) are square pictures with the
+		-- round lying sideways on the right, at most 28% of the picture tall:
+		-- drawn unrotated at iconS, a row step of 31% of iconS never overlaps
+		local iconS = AU(isShell and 96 or 106)
+		local rowH = math.ceil(iconS * 0.28)
+		local rowGap = AU(3)
+		local rowStep = rowH + rowGap
+		local headH = AU(40)
+		local colH = slots * rowStep - rowGap
+		local footH = AU(70)
+		local h = AU(20) + headH + colH + AU(10) + footH
+		local x = sw - w - AU(48) + (1 - ea) * AU(80)
+		local y = math.max(sh * 0.9 - h, AU(20))
+		K.Plate(x, y, w, h, 255 * a, 5)
+
+		-- one round from the ammo icon, lying sideways in its row. rx = where
+		-- the round's visible part starts, k = brightness 0..1, al = alpha 0..1
+		local tex = texture or matPistolAmmo
+		-- where the round starts inside the picture: high_caliber fills the
+		-- whole width, low / buck start about a third in
+		local texName = (tex and tex.GetName and tex:GetName()) or ""
+		local startFrac = string.find(texName, "high_caliber", 1, true) and 0 or 0.34
+		local function Round(rx, ry, k, al)
+			local x0 = rx - iconS * startFrac
+			local y0 = ry + rowH / 2 - iconS / 2
+			surface.SetMaterial(tex)
+			surface.SetDrawColor(0, 0, 0, 170 * al)
+			surface.DrawTexturedRect(x0 + 2, y0 + 2, iconS, iconS)
+			surface.SetDrawColor(255 * k, 252 * k, 245 * k, 245 * al)
+			surface.DrawTexturedRect(x0, y0, iconS, iconS)
+		end
+
+		draw.SimpleText(K.Fit(ammoName, "FracK_Num", w - pad * 2), "FracK_Num", x + pad, y + AU(18), Color(232, 226, 214, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+		-- rows of rounds
+		local colTop = y + AU(20) + headH
+		local rx = x + pad + AU(6) - fracKick * AU(5)
+		local left = reloading and math.max(self.reload - now, 0) or 0
+		local frac = reloading and (1 - math.Clamp(left / reloadDur, 0, 1)) or 0
+		-- the lamp is on the one in the chamber
+		if shown > 0 then K.Glow(rx + iconS * 0.33, colTop + rowH / 2, iconS * 0.75, rowH * 1.5, 255, 236, 200, (34 + 60 * fracKick) * a) end
+		render.PushFilterMin(TEXFILTER.ANISOTROPIC)
+		render.PushFilterMag(TEXFILTER.ANISOTROPIC)
+		for i = 1, slots do
+			local ry = colTop + (i - 1) * rowStep
+			if i <= shown then
+				local k = (i == 1) and 1 or math.max(0.6, 1 - (i - 1) * 0.05)
+				local fade = (i == 1) and 1 or math.max(0.45, 1 - (i - 1) * 0.07)
+				Round(rx, ry, k, a * fade)
+			elseif insert then
+				-- empty tube slot: a faint round in its place; only the shell
+				-- going in slides in from the right and fades up
+				local loading = reloading and i == shown + 1
+				if loading then
+					local e = math.ease.OutCubic(frac)
+					Round(rx + (1 - e) * AU(40), ry, 1, a * (0.12 + 0.88 * e))
+				else
+					Round(rx, ry, 1, a * 0.12)
+				end
+			end
+		end
+		render.PopFilterMag()
+		render.PopFilterMin()
+		draw.NoTexture()
+
+		-- the foot: how it's going, and what is left in your pockets
+		local by = colTop + colH + AU(10)
+		if reloading then
+			K.Painted(insert and "Loading" or "Reloading", "FracK_Num", x + pad, by + AU(18), 0, frac, a, 190)
+		else
+			local word = clip > 0 and FillText(clip, clipsize, self.OpenBolt) or "Empty"
+			local wa = clip > 0 and fracLong or 1
+			local c = clip > 0 and Color(206, 200, 189, 255 * a * wa) or Color(196, 52, 42, 255 * a)
+			draw.SimpleText(word, "FracK_Num", x + pad, by + AU(18), c, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		end
+		local spare = magCount > 0 and (insert and (magCount .. " loose") or (magCount .. (magCount == 1 and " magazine" or " magazines"))) or "None spare"
+		draw.SimpleText(spare, "FracK_Small", x + pad, by + AU(37), Color(150, 144, 134, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	end
 	SWEP.AmmoDrawMetod = "Default"
 
 	function SWEP:DrawHUD()
@@ -1205,6 +1430,8 @@ local gamemod = engine.ActiveGamemode()
 function SWEP:CoreStep()
 	local owner = self:GetOwner()
 	local actwep = owner.GetActiveWeapon and owner:GetActiveWeapon() or nil
+	-- held in the left hand it is in use as well
+	if hg.Dual and actwep ~= self and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self then actwep = self end
 	
 	if CLIENT and IsValid(self:GetWeaponEntity()) then self:GetWeaponEntity():SetLOD(0); end
 
@@ -1795,14 +2022,37 @@ function SWEP:GetAdditionalValues()
 
 	--self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - ((ply.lean or 0) * 2)
 	
-	local val = math.Clamp((self.deploy and ((self.deploy - CurTime()) * 10) --[[or self.holster and (((self.CooldownDeploy / self.Ergonomics) - (self.holster - CurTime())) * 10)]] or 0) / (self.CooldownDeploy / self.Ergonomics),0,10)
+	local val = math.Clamp((self.deploy and ((self.deploy - CurTime()) * 10) --[[or self.holster and (((self.CooldownDeploy / self.Ergonomics) - (self.holster - CurTime())) * 10)]] or 0) / self:DeployLen(),0,10)
 
-	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - val * 1.5
-	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - val * 2 * (self:IsPistolHoldType() and 0.5 or 0.75)
-	
-	self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + val / 10 * 40
-	self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + val / 10 * -90
-	self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + val / 10 * -90
+	if CLIENT and val > 0 and hg.GunDraw and hg.GunDraw.State(self, ply) then
+		-- out of the pocket or the waistband: the hand has it (homigrad/cl_gun_draw.lua)
+	elseif CLIENT and val > 0 and self:FromBack() then
+		-- off the back: over the right shoulder, muzzle up, and down in front of you
+		local k = val / 10
+		local over = math.sin(math.Clamp(k * 1.25, 0, 1) * math.pi)
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - 17 * k
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - 6 * k
+		self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] + 9 * k + 3 * over
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] - 78 * k
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + 24 * k
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + 30 * k
+	elseif CLIENT and val > 0 and self:FromHands() then
+		-- just picked up: from the chest, muzzle low, up to where it is held
+		local k = math.ease.InOutSine(val / 10)
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - 3 * k
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] + 1.5 * k
+		self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - 4 * k
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + 14 * k
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + 22 * k
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] - 16 * k
+	else
+		self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - val * 1.5
+		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - val * 2 * (self:IsPistolHoldType() and 0.5 or 0.75)
+
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + val / 10 * 40
+		self.AdditionalAngPreLerp[3] = self.AdditionalAngPreLerp[3] + val / 10 * -90
+		self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + val / 10 * -90
+	end
 
 	local animpos = self:GetNWFloat("addAttachment")
 	animpos = 1 - math.Clamp((animpos + 1 - CurTime()) / 1,0,1)
@@ -1965,13 +2215,16 @@ function SWEP:GetAdditionalValues()
 	local x, y = math.cos(huy) * math.sin(huy) * walk * (antiMeta and 1 or 1) * 1.5, math.sin(huy) * walk * (antiMeta and 1 or 1) * 1.5
 	
 	if hg_gopro:GetBool() then
-		x = x * 2
+		x = x * 1.25
 	end
+
+	local swayMul = self:GetSprintAimSway()
+	x, y = x * swayMul, y * swayMul
 
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - walk * lena
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - x * 0.25 * (lena * 3)
 	self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - y * 0.25 * lena
-	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - math.sin(huy) * math.sin(huy) * walk * 1 * lena
+	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] - math.sin(huy) * math.sin(huy) * walk * swayMul * lena
 
 	self.AdditionalAngPreLerp[2] = self.AdditionalAngPreLerp[2] + x * 4 * lena
 	self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] - y * 2 * lena
@@ -2147,6 +2400,9 @@ function SWEP:InUse()
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 	local org = ply.organism
 
+	-- held up through a stumble (homigrad/sh_stumble_arm.lua)
+	if ent != ply and hg.StumbleArm and hg.StumbleArm.On(ply) then return true end
+
 	local power = ply:GetNWFloat("power", 1)
 
 	if power < 0.4 and ent != ply then
@@ -2178,7 +2434,7 @@ function SWEP:SetHandPos(noset)
 		self.lhandik = false
 	end
 	
-	if (ent ~= ply and ent ~= ply.OldRagdoll and !hg.RagdollCombatInUse(ply)) then
+	if (ent ~= ply and ent ~= ply.OldRagdoll and !hg.RagdollCombatInUse(ply)) and not (hg.StumbleArm and hg.StumbleArm.On(ply)) then
 		self.lhandik = self.lhandik and !((hg.KeyDown(ply, IN_FORWARD + IN_BACK) or ent:GetManipulateBoneAngles(ent:LookupBone("ValveBiped.Bip01_L_Finger11"))[2] < 0) and !self.reload and !ply:InVehicle())
 	end
 
@@ -2370,6 +2626,7 @@ function SWEP:SetupDataTables()
 	self:NetworkVar( "Entity", 2, "HolsterWep" )
 	self:NetworkVar( "Angle", 3, "OffsetView" )
 	self:NetworkVar( "Float", 4, "ButtstockAttack" )
+	self:NetworkVar( "Float", 5, "DeployTook" ) -- how long this draw takes (sh_holster_deploy.lua)
 
 	//if (SERVER) then
 		//self:NetworkVarNotify( "OffsetView", self.OnVarChanged )

@@ -202,6 +202,7 @@ elseif CLIENT then
 end
 
 hook.Add("HomigradDamage", "Panic", function(ply, dmgInfo, hitgroup, ent, harm, hitBoxs, inputHole)
+    if not IsValid(ent) then return end
     if ent:IsPlayer() then
         --print(ply,dmgInfo:GetDamage()*5)
         hg.DynaMusic:AddPanic(ply,dmgInfo:GetDamage()*25)

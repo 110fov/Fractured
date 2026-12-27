@@ -106,8 +106,14 @@ hook.Add( "OnEntityCreated", "HelicopterGunshipInit", function( ent )
 	end )
 end )
 
+-- fractured: looking for snipers twice a second is enough (it ran every tick)
+local snipers, nextSniperScan = {}, 0
 hook.Add( "Think", "Dumalkasniper", function()
-	for _, sniper in ipairs( ents.FindByClass( "npc_sniper" ) ) do
+	if nextSniperScan <= CurTime() then
+		nextSniperScan = CurTime() + 0.5
+		snipers = ents.FindByClass( "npc_sniper" )
+	end
+	for _, sniper in ipairs( snipers ) do
 		if not IsValid( sniper ) then continue end
 		
 		if (sniper.NextSuppressionCheck or 0) > CurTime() then continue end
@@ -327,14 +333,14 @@ hook.Add("OnEntityCreated", "PropMassFix", function(v)
 end )
 
 -- Looking Away 
-local MaxLookX,MinLookX = 55,-55
-local MaxLookY,MinLookY = 45,-45
+local MaxLookX,MinLookX = 105,-105
+local MaxLookY,MinLookY = 55,-55
 
 util.AddNetworkString("LookAway")
 net.Receive("LookAway",function(len,ply)
 	if len > 64 or !IsValid(ply) then return end
 	if (ply.cooldown_lookaway or 0) > CurTime() then return end
-	ply.cooldown_lookaway = CurTime() + 0.1
+	ply.cooldown_lookaway = CurTime() + 0.045
 
 	local rf = RecipientFilter()
 	rf:AddPVS(ply:GetPos())
@@ -413,10 +419,13 @@ hook.Add("Player Think", "homigrad-dropholstered", function(ply)
 	local activewep = ply:GetActiveWeapon()
 	local weps = ply:GetWeapons()
 	local wep
+	-- a melee belt holds them (equipment_system/sh_meleeholster.lua)
+	local belt = hg.HasMeleeHolster and hg.HasMeleeHolster(ply)
 	for i = 1, #weps do
 		wep = weps[i]
 		
-		if wep.NoHolster and activewep ~= wep and wep.picked then 
+		-- just picked up: the hand is still bringing it in (sv_item_hands.lua)
+		if wep.NoHolster and activewep ~= wep and wep.picked and (wep.fracComing or 0) < CurTime() and not (belt and wep.ismelee2 and not wep.NoBelt) then 
 			ply:DropWeapon(wep)
 		end
 	end
@@ -424,7 +433,9 @@ end)
 
 util.AddNetworkString( "DoPlayerFlinch" )
 
-hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
+-- Replaced by autorun/sh_hurt_flinch.lua (hitgroup flinches with a cooldown).
+-- Kept here, switched off, for reference.
+if false then hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
 	if IsValid(ply) and ply:Alive() then
 		--could maybe return end,
 		--but would that override other Scale hooks? -- no.
@@ -452,7 +463,7 @@ hook.Add( "ScalePlayerDamage", "FlinchPlayersOnHit", function(ply, grp)
 			net.WriteEntity( ply )
 		net.Broadcast()
 	end
-end )
+end ) end
 
 
 util.AddNetworkString("add_supression")
@@ -504,8 +515,49 @@ end)
 
 --//
 
+-- fractured: the physics bone of the body part nearest to a hit. A trace gives no
+-- useful PhysicsBone for a standing player (it says 0 or a leg whatever was hit).
+-- hitgroup is optional; a head hit is always the head. Returns nil on odd models.
+local HIT_PARTS = {
+	{"Head1", nil, 5}, {"Spine2", "Neck1", 7}, {"Pelvis", "Spine2", 7},
+	{"L_UpperArm", "L_Forearm", 3}, {"R_UpperArm", "R_Forearm", 3},
+	{"L_Forearm", "L_Hand", 2.5}, {"R_Forearm", "R_Hand", 2.5},
+	{"L_Hand", nil, 3}, {"R_Hand", nil, 3},
+	{"L_Thigh", "L_Calf", 4.5}, {"R_Thigh", "R_Calf", 4.5},
+	{"L_Calf", "L_Foot", 3.5}, {"R_Calf", "R_Foot", 3.5},
+	{"L_Foot", nil, 3.5}, {"R_Foot", nil, 3.5},
+}
+
+function hg.HitPhysBone(ent, pos, hitgroup)
+	if not IsValid(ent) or not isvector(pos) or not (ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC()) then return end
+
+	local best, bestDist
+	for i = 1, #HIT_PARTS do
+		local part = HIT_PARTS[i]
+		local a = ent:LookupBone("ValveBiped.Bip01_" .. part[1])
+		local from, ang
+		if a then from, ang = ent:GetBonePosition(a) end
+		if from then
+			if i == 1 then
+				if hitgroup == HITGROUP_HEAD then best = a break end
+				from = from + ang:Forward() * 4 -- the bone sits in the neck, the head is above it
+			end
+
+			local b = part[2] and ent:LookupBone("ValveBiped.Bip01_" .. part[2])
+			local to = b and ent:GetBonePosition(b)
+			local dist = to and util.DistanceToLine(from, to, pos) or from:Distance(pos)
+			dist = dist - part[3]
+			if not bestDist or dist < bestDist then best, bestDist = a, dist end
+		end
+	end
+
+	local phys = best and ent:TranslateBoneToPhysBone(best)
+	if phys and phys >= 0 then return phys end
+end
+
 function hg.StunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end -- the neck cut drops the body on its own timing
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
 
 	ply.organism.stun = CurTime() + (time or 1)
@@ -513,6 +565,7 @@ end
 
 function hg.LightStunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply,nil,true) end
 
 	ply.organism.lightstun = CurTime() + (time or 1)
@@ -526,7 +579,7 @@ end
 local entMeta = FindMetaTable("Entity")
 function EmitSound( soundName, position, entity, channel, volume, soundLevel, soundFlags, pitch, dsp, filter )
 	soundName = soundName or ""
-	position = position or vectorZero
+	position = position or vector_origin
 	entity = entity or 0
 	volume = volume or 1
 	soundLevel = soundLevel or 75
@@ -541,7 +594,7 @@ end
 oldEntEmitSound = oldEntEmitSound or entMeta.EmitSound
 function entMeta.EmitSound(self,soundName,soundLevel,pitch,volume,channel,soundFlags,dsp,filter)
 	soundName = soundName or ""
-	position = position or vectorZero
+	position = position or vector_origin
 	entity = entity or 0
 	volume = volume or 1
 	soundLevel = soundLevel or 75
@@ -588,8 +641,21 @@ hook.Add( "PlayerCanPickupWeapon", "CanPickup", function( ply, weapon )
 	end
 end )
 
+-- a second pistol or blade: asks first (sh_dual_wield.lua). Not carried about meanwhile, that
+-- would put the gun in the hand away and draw it again
+hook.Add("AllowPlayerPickup", "hg_dual", function(ply, wep)
+	if not hg.Dual or not wep:IsWeapon() or not wep.IsSpawned then return end
+	if (hgCheckDuctTapeObjects(wep) or 0) > 0 or (hgCheckBindObjects(wep) or 0) > 0 then return end
+	if hg.Dual.Offer(ply, wep) then return false end
+end)
+
 hook.Add( "OnPlayerPhysicsPickup", "CanPickup", function( ply, weapon )
 	if !IsValid(weapon) or !weapon:IsWeapon() then return end
+	-- a second pistol or blade: asks first, and it stays on the ground meanwhile (sh_dual_wield.lua)
+	if hg.Dual and weapon.IsSpawned and (hgCheckDuctTapeObjects(weapon) or 0) <= 0 and (hgCheckBindObjects(weapon) or 0) <= 0 and hg.Dual.Offer(ply, weapon) then
+		timer.Simple(0, function() if IsValid(ply) then ply:DropObject() end end)
+		return
+	end
 
 	if weapon.IsSpawned then
 		local ductcount = hgCheckDuctTapeObjects(weapon)
@@ -625,14 +691,10 @@ concommand.Add("hg_dropflashlight",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:SetNetVar("enabled",ply:GetNetVar("flashlight",false))
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 150 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent)
 	ply:SetNetVar("flashlight",false)
 	inv["Weapons"]["hg_flashlight"] = nil
 	ply:SetNetVar("Inventory",inv)
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 	--hook.Run("PlayerSwitchFlashlight",ply,false)
 end)
 
@@ -645,10 +707,7 @@ concommand.Add("hg_dropsling",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent, true)
 	inv["Weapons"]["hg_sling"] = nil
 	ply:SetNetVar("Inventory",inv)
 
@@ -658,7 +717,6 @@ concommand.Add("hg_dropsling",function(ply)
 			ply:DropWeapon(wep)
 		end
 	end
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_2HAND)
 end)
 
 concommand.Add("hg_dropkastet",function(ply)
@@ -670,13 +728,9 @@ concommand.Add("hg_dropkastet",function(ply)
 	ent:SetAngles(ply:EyeAngles())
 	ent:Spawn()
 	ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
-	local phys = ent:GetPhysicsObject()
-	if IsValid(phys) then
-		phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-	end
+	hg.TossItem(ply, ent)
 	inv["Weapons"]["hg_brassknuckles"] = nil
 	ply:SetNetVar("Inventory",inv)
-	ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 end)
 
 hook.Add("SetupMove", "SV_SYNC", function(ply)
@@ -1081,8 +1135,18 @@ if util.IsBinaryModuleInstalled("eightbit") then
 		print("If the eightbit module doesn't work, you should update the 32-bit glibc library (and C/C++ related 32-bit libraries in general)")
 	end
 
-	require("eightbit")
+	-- fractured: a module the game cannot load must not stop the rest of this file
+	local ok, err = pcall(require, "eightbit")
+	if not ok or not eightbit then
+		MsgC(Color(255, 0, 0), "Eightbit module could not be loaded: " .. tostring(err) .. "\n")
+	elseif eightbit.Working == false then
+		MsgC(Color(255, 0, 0), "Eightbit module does not know this version of the game: voices stay as they are\n")
+	elseif not eightbit.SetHears then
+		MsgC(Color(255, 160, 0), "Old eightbit module: copy the new one from the lua/bin of Fractured to garrysmod/lua/bin, or gas mask, water, radio and TZP voices do not work\n")
+	end
+end
 
+if eightbit then
 	if eightbit.SetDamp1 then
 		eightbit.SetDamp1(0.85)
 	end
@@ -1096,11 +1160,21 @@ if util.IsBinaryModuleInstalled("eightbit") then
 	end
 else
 	MsgC(Color(255, 0, 0), "Eightbit module is not found! You are furry!\n")
+	-- fractured: the game does not look into the lua/bin of an addon
+	MsgC(Color(255, 160, 0), "For gas mask, water, radio and TZP voices the server needs the gmsv_eightbit file from the lua/bin of Fractured in garrysmod/lua/bin (players need nothing)\n")
 end
 
 hook.Add("InitPostEntity", "ffuckk", function()
 	local perf = physenv.GetPerformanceSettings()
 	perf.MaxVelocity = 100000 -- default 2000
+	-- fractured: how much one step of the physics may cost. Several bodies in a heap touch each other
+	-- in hundreds of places, and the game worked all of it out however long it took: this is the
+	-- limit of the engine it is built on
+	perf.MaxCollisionsPerObjectPerTimestep = math.min(perf.MaxCollisionsPerObjectPerTimestep or 6, 6)
+	perf.MaxCollisionChecksPerTimestep = math.min(perf.MaxCollisionChecksPerTimestep or 5000, 5000)
+	-- (looking ahead for a whole second made pairs of things that never met)
+	perf.LookAheadTimeObjectsVsObject = math.min(perf.LookAheadTimeObjectsVsObject or 0.25, 0.25)
+	perf.LookAheadTimeObjectsVsWorld = math.min(perf.LookAheadTimeObjectsVsWorld or 0.5, 0.5)
 	physenv.SetPerformanceSettings(perf)
 end)
 
@@ -1211,16 +1285,64 @@ TrackedEntsNpc["weapon_stunstick"] = {"weapon_hg_stunstick"}
 TrackedEntsNpc["weapon_shotgun"] = {"weapon_spas12"}
 TrackedEntsNpc["npc_grenade_frag"] = {"ent_hg_grenade_hl2grenade"}
 
+-- fractured: what the things on a map are replaced with is loaded with the map. The first of
+-- each kind was read from the disk in the middle of a round: up to 126 ms of standing still
+hook.Add("InitPostEntity", "hg_replace_load", function()
+	local done = {}
+	local function Load(class)
+		if done[class] or class == "*ammo*" then return end
+		done[class] = true
+		local wep, ent = weapons.GetStored(class), scripted_ents.GetStored(class)
+		local t = wep or ent and ent.t
+		if not t then return end
+		for _, mdl in ipairs({ t.WorldModel or false, t.WorldModelReal or false, t.WorldModelExchange or false, t.Model or false }) do
+			if isstring(mdl) and string.EndsWith(string.lower(mdl), ".mdl") and file.Exists(mdl, "GAME") then util.PrecacheModel(mdl) end
+		end
+	end
+	for _, list in ipairs({ TrackedEnts, TrackedEntsHalfLife, TrackedEntsNpc }) do
+		for _, into in pairs(list) do for _, class in ipairs(into) do Load(class) end end
+	end
+	for _, class in pairs(TrackedModels) do Load(class) end
+	for _, a in pairs(hg.ammotypeshuy or {}) do if istable(a) and a.name then Load("ent_ammo_" .. a.name) end end
+end)
+
 local fuckingwait = 0
 hook.Add("PreCleanupMap","ReplaceEntCD",function()
 	fuckingwait = CurTime() + 5
 end)
 
+-- fractured: after a map cleanup everything on the map used to be looked at in one tick five
+-- seconds later, and every item replaced in it: the game stood still for 150 to 200 ms. They
+-- wait in a line now, a few ms of every tick
+local late, lateFrom = {}, 1
+local LATE_MS = 0.003
+
+local Replace
 hook.Add( "OnEntityCreated", "ReplaceEnt", function( ent )
 	hook.Run("ZB_OnEntCreated",ent)
 	if OverrideWeaponSpawn then return end
-	
-	timer.Simple(fuckingwait > CurTime() and 5 or 0,function()
+	if fuckingwait > CurTime() then
+		late[#late + 1] = { ent, CurTime() + 5 }
+	else
+		timer.Simple(0, function() Replace(ent) end)
+	end
+end )
+hook.Add( "Think", "hg_replace_late", function()
+	local e = late[lateFrom]
+	if not e then return end
+	local now, stop = CurTime(), SysTime() + LATE_MS
+	while e and e[2] <= now do
+		late[lateFrom] = false
+		lateFrom = lateFrom + 1
+		ProtectedCall(function() Replace(e[1]) end)
+		OverrideWeaponSpawn = false -- (also when it broke halfway)
+		if SysTime() > stop then return end
+		e = late[lateFrom]
+	end
+	if not e then late, lateFrom = {}, 1 end
+end )
+
+function Replace(ent)
 		if ( not IsValid(ent) or (not TrackedEnts[ ent:GetClass() ] and not TrackedEntsHalfLife[ ent:GetClass() ] and not TrackedModels[ent:GetModel()]) ) then return end
 		if TrackedModels[string.lower(ent:GetModel())] and not (string.find(ent:GetClass(),"prop_") and not (game.GetMap() == "ttt_clue_2022" and string.lower(ent:GetModel()) == "models/props_canal/mattpipe.mdl") and not ent.notprop) then
 			return
@@ -1290,8 +1412,7 @@ hook.Add( "OnEntityCreated", "ReplaceEnt", function( ent )
 		end
 
 		OverrideWeaponSpawn = false
-	end)
-end )
+end
 
 -- https://www.youtube.com/watch?v=HvtIwUgJgjA
 --\\ Kick on death
@@ -1381,7 +1502,12 @@ end
 
 local entMeta = FindMetaTable( "Entity" )
 
-function entMeta:StealthOpenDoor(user)
+-- slowly and without a sound, for hg.EaseDoor (sh_door_ease.lua), which does the rest
+function entMeta:QuietDoor()
+	if self:GetInternalVariable("m_angRotationOpenBack") and self.openang then
+		self:SetSaveValue("m_angRotationOpenBack", self.openang)
+		self:SetSaveValue("m_angRotationOpenForward", self.openang2)
+	end
 	self.oldspeed = self.oldspeed or self:GetInternalVariable("Speed")
 	self.oldsnd = self.oldsnd or self:GetInternalVariable("noise1")
 	self.oldsnd2 = self.oldsnd2 or self:GetInternalVariable("noise2")
@@ -1390,44 +1516,8 @@ function entMeta:StealthOpenDoor(user)
 	self.oldsnd5 = self.oldsnd5 or self:GetInternalVariable("soundmoveoverride")
 	self.oldsnd6 = self.oldsnd6 or self:GetInternalVariable("soundopenoverride")
 	self.oldsnd7 = self.oldsnd7 or self:GetInternalVariable("soundunlockedoverride")
-	
-	self.firstOpen = 0--((self.firstOpen or -1) + 1)
-	--print(self.firstOpen)
-	local amt = 1 - math.min(math.abs(user:EyeAngles().p) / 60, 1)
-	
-	--local dist = self:GetInternalVariable("distance")
-	--self.distar = dist
-	
-	--[[if self.firstOpen and dist == 90 then
-		self:SetSaveValue( "distance", 10 )
-	else
-		self:SetSaveValue( "distance", self.distar )
-	end--]]
-	
-	--["m_angRotationOpenBack"]	   =	   0.000000 90.000000 0.000000
-	--["m_angRotationOpenForward"]	=	   0.000000 -90.000000 0.000000
-	
-	--["m_vecAngle1"] =	   0.000000 0.000000 0.000000
-	--["m_vecAngle2"] =	   0.000000 -90.000000 0.000000
 
-	self.openang = self.openang or self:GetInternalVariable("m_angRotationOpenBack")
-	self.openang2 = self.openang2 or self:GetInternalVariable("m_angRotationOpenForward")
-	self.openang3 = self.openang3 or self:GetInternalVariable("m_vecAngle1")
-	self.openang4 = self.openang4 or self:GetInternalVariable("m_vecAngle2")
-	
-	if self.openang then
-		self:SetSaveValue("m_angRotationOpenBack", (self.firstOpen == 0) and self.openang * amt or self.openang)
-		self:SetSaveValue("m_angRotationOpenForward", (self.firstOpen == 0) and self.openang2 * amt or self.openang2)
-	end
-
-	if self.openang3 then
-		self:SetSaveValue("m_vecAngle1", (self.firstOpen == 0) and self.openang3 * amt or self.openang3)
-		self:SetSaveValue("m_vecAngle2", (self.firstOpen == 0) and self.openang4 * amt or self.openang4)
-	end
-
-	--self:SetSaveValue( "distance", 10 )
-
-	self:SetSaveValue("Speed", self.oldspeed / 2)
+	self:SetSaveValue("Speed", 26)
 	self:SetSaveValue("noise1", "")
 	self:SetSaveValue("noise2", "")
 	self:SetSaveValue("soundcloseoverride", "")
@@ -1435,10 +1525,26 @@ function entMeta:StealthOpenDoor(user)
 	self:SetSaveValue("soundmoveoverride", "")
 	self:SetSaveValue("soundopenoverride", "")
 	self:SetSaveValue("soundunlockedoverride", "")
-
-	hg.RunZManipAnim(user, !DoorIsOpen2(self) and "door_open_forward" or "door_open_back", nil, 2, {self})
 end
 
+function entMeta:RestoreDoor()
+	if self.oldspeed then self:SetSaveValue("Speed", self.oldspeed) end
+	if self.oldsnd or self.oldsnd3 then
+		self:SetSaveValue("noise1", self.oldsnd)
+		self:SetSaveValue("noise2", self.oldsnd2)
+		self:SetSaveValue("soundcloseoverride", self.oldsnd3)
+		self:SetSaveValue("soundlockedoverride", self.oldsnd4)
+		self:SetSaveValue("soundmoveoverride", self.oldsnd5)
+		self:SetSaveValue("soundopenoverride", self.oldsnd6)
+		self:SetSaveValue("soundunlockedoverride", self.oldsnd7)
+	end
+end
+
+function entMeta:StealthOpenDoor(user)
+	if hg.DoorEased(self) then return end
+	self:QuietDoor()
+	hg.EaseDoor(user, self)
+end
 hook.Add("StartCommand", "kolesiko", function(ply, cmd)
 	local whl = cmd:GetMouseWheel()
 	if ply:KeyDown(IN_WALK) and math.abs(whl) > 0 then
@@ -1544,15 +1650,23 @@ end )
 
 hook.Add("PlayerUse", "DoorClose", function(ply, ent)
 	local getdoor = ply:GetUseEntity()
+	if IsValid(getdoor) and getdoor:SDOIsDoor() then
+		if hg.DoorEased(getdoor) then
+			if ply:KeyPressed(IN_USE) then hg.DoorRegrab(ply, getdoor) end
+			return false
+		end
+		-- eased shut (sh_door_ease.lua)
+		if ply:KeyDown(IN_WALK) and not ply:KeyDown(IN_SPEED) and ply:KeyPressed(IN_USE) and hg.EaseDoorShut(ply, getdoor) then return false end
+	end
 	if string_find(tostring(getdoor), "prop_door_rotating") and getdoor:GetInternalVariable("m_eDoorState") == 2 then
 		if getdoor:GetInternalVariable("m_hMaster") != NULL then
 			getdoor:GetInternalVariable("m_hMaster"):Fire("close")
-			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {self})
+			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {getdoor})
 
 			return false
 		else
 			getdoor:Fire("close")
-			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {self})
+			hg.RunZManipAnim(ply, "door_open_back", nil, 2, {getdoor})
 
 			return false
 		end
@@ -1715,7 +1829,7 @@ hook.Add("Org Think", "BodyTemperature", function(owner, org, timeValue) -- пе
 			owner:Notify(hg.get_phraselist(owner, "heatvomit"), 1, "phrase", 1, nil, Color(255, 85, 85, 255))
 			
 			timer.Simple(3, function()
-				hg.organism.Vomit(org.owner)
+				hg.Puke(org.owner, hg.PUKE_FOOD, math.Rand(0.5, 0.8))
 			end)
 		end
 	end

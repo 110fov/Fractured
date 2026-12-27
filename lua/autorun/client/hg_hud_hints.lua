@@ -13,7 +13,7 @@ if hg and hg.BasicHudHint then return end
 -- Copy the BasicHudHint function from cl_hud.lua if it doesn't exist
 if not hg.BasicHudHint then
     function hg.BasicHudHint(ent, trace)
-        local hint = (IsValid(ent) and ent.HudHintMarkup) or hint
+        local hint = IsValid(ent) and ent.HudHintMarkup
 
         if not hint then return end
 
@@ -49,7 +49,6 @@ end
 -- Add the EntHints hook for sandbox mode
 hook.Add("HUDPaint","EntHints",function()
     -- Debug: Show hook is running
-    print("[EntHints] HUDPaint hook running")
     
     local lply = LocalPlayer()
     if not IsValid(lply) then return end
@@ -69,20 +68,16 @@ hook.Add("HUDPaint","EntHints",function()
     local ent = trace.Entity
     if IsValid(ent) then
         -- Debug: Print what we're looking at
-        print("[EntHints] Looking at:", ent:GetClass(), "Owner:", IsValid(ent:GetOwner()) and ent:GetOwner():GetClass() or "none")
         
         if ent:GetOwner() and ent:GetOwner():IsWeapon() and ent:GetOwner().HudHintMarkup then
             ent = ent:GetOwner()
-            print("[EntHints] Found weapon world model, switching to weapon entity")
         end
     end
 
     -- Only show hint if entity has HudHintMarkup
     if ent.HudHintMarkup then
-        print("[EntHints] Drawing HudHintMarkup for:", ent:GetClass(), "Hint:", ent.HudHintMarkup)
         hg.BasicHudHint(ent.HudHintMarkup)
     elseif ent.HowToUseInstructions then
-        print("[EntHints] Drawing HowToUseInstructions for:", ent:GetClass(), "Hint:", ent.HowToUseInstructions)
         hg.BasicHudHint(ent.HowToUseInstructions)
     end
 end)

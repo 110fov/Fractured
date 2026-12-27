@@ -2,9 +2,9 @@ local MODE = MODE
 
 --[[ Homicide Framed: a homicide round where the police are already on the street when it starts,
 	and the traitor has a list of targets to eliminate. The traitor doesn't know who they are:
-	the F4 traitor panel gives one clue per target (skin tone, clothes color, an accessory they
-	wear or the first letter of their name), and every clue switches to a different kind every
-	8 minutes. Killing every target wins the round for the traitor. ]]
+	the F4 traitor panel gives one clue per target (gender, face model, clothes color, an accessory
+	they wear or the first letter of their name), and every clue switches to a different kind every
+	minute. Killing every target wins the round for the traitor. ]]
 
 MODE.base = "hmcd"
 MODE.name = "framed"
@@ -13,7 +13,7 @@ MODE.GuiltDisabled = false
 MODE.Chance = 0.05
 MODE.ForBigMaps = false
 
-MODE.HintInterval = 480 -- seconds before each target's clue changes to another kind
+MODE.HintInterval = 60 -- seconds before each target's clue changes to another kind
 
 function MODE:AfterBaseInheritance()
 	self.BaseClass = zb.modes[MODE.base]

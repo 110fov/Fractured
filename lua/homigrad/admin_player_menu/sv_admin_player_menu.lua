@@ -10,6 +10,16 @@ hg = hg or {}
 hg.AdminPending = hg.AdminPending or {}
 hg.AdminPendingThreats = hg.AdminPendingThreats or {}
 
+-- the owner's admin log (lua/homigrad/adminlog/sv_adminlog.lua)
+local function ALog(ply, target, action, key, reason)
+	local AL = hg and hg.AdminLog
+	if not (AL and AL.Add) then return end
+	xpcall(AL.Add, ErrorNoHaltWithStack, {
+		actor = ply, target = target, action = action, key = key, reason = reason,
+		source = "tab admin menu",
+	})
+end
+
 local function IsULXAdmin(ply)
 	if not IsValid(ply) or not ply:IsPlayer() then return false end
 
@@ -299,12 +309,14 @@ net.Receive("HG_AdminPlayerAction", function(_, ply)
 			end
 
 			SetTraitor(target, action == "traitor", true)
+			ALog(ply, target, "made them " .. (action == "traitor" and "the traitor" or "a traitor assistant") .. " (now)", action)
 		else
 			local data = hg.AdminPending[target:SteamID64()] or {}
 			data.traitor = action == "traitor" or nil
 			data.assistant = action == "assistant" or nil
 			hg.AdminPending[target:SteamID64()] = data
 			ply:ChatPrint("Queued for next round: " .. (action == "traitor" and "traitor." or "traitor assistant."))
+			ALog(ply, target, "queued them as " .. (action == "traitor" and "the traitor" or "a traitor assistant") .. " next round", action)
 		end
 	elseif action == "occupation" then
 		local round = CurrentRound and CurrentRound()
@@ -318,11 +330,13 @@ net.Receive("HG_AdminPlayerAction", function(_, ply)
 
 		if instant then
 			SetProfession(target, arg1, true)
+			ALog(ply, target, "set occupation to " .. arg1 .. " (now)", "occupation")
 		else
 			local data = hg.AdminPending[target:SteamID64()] or {}
 			data.profession = arg1 ~= "none" and arg1 or nil
 			hg.AdminPending[target:SteamID64()] = data
 			ply:ChatPrint("Queued for next round.")
+			ALog(ply, target, "queued occupation " .. arg1 .. " next round", "occupation")
 		end
 	elseif action == "threat" then
 		local mode = GetThreatMode()
@@ -340,23 +354,37 @@ net.Receive("HG_AdminPlayerAction", function(_, ply)
 		local ok, err = SetThreat(target, arg1, instant)
 		if not ok then
 			ply:ChatPrint(err or "Could not set that threat.")
-		elseif not instant then
-			ply:ChatPrint("Queued for next Overstimulated round.")
+		else
+			if not instant then ply:ChatPrint("Queued for next Overstimulated round.") end
+			ALog(ply, target, (instant and "set threat role " or "queued threat role ") .. arg1 .. (instant and " (now)" or " next round"), "threat")
 		end
 	elseif action == "karma" then
 		local ok, err = CanPunish(ply, target)
 		if not ok then ply:ChatPrint(err) return end
-		if not SetKarma(target, arg1) then ply:ChatPrint("Invalid karma value.") end
+		local AL = hg and hg.AdminLog
+		local before = AL and AL.StatSnapshot and AL.StatSnapshot(target)
+		if not SetKarma(target, arg1) then
+			ply:ChatPrint("Invalid karma value.")
+		elseif before and AL.StatEdit then
+			xpcall(AL.StatEdit, ErrorNoHaltWithStack, ply, target, before, AL.StatSnapshot(target), "tab admin menu", "set karma")
+		end
 	elseif action == "notify" then
 		if arg1 == "" then return end
 		target:Notify(arg1, 0, "hg_admin_notify", 10)
+		ALog(ply, target, "sent a notification", "notify", arg1)
+		local AL = hg and hg.AdminLog
+		if AL and AL.AddPM then xpcall(AL.AddPM, ErrorNoHaltWithStack, "notify", ply, target, arg1) end
 	elseif action == "kick" then
 		local ok, err = CanPunish(ply, target)
 		if not ok then ply:ChatPrint(err) return end
+		-- with ULib, its kick hook records this (with the reason)
+		if not ULib then ALog(ply, target, "kicked", "kick", arg1) end
 		KickTarget(ply, target, arg1)
 	elseif action == "ban" then
 		local ok, err = CanPunish(ply, target)
 		if not ok then ply:ChatPrint(err) return end
+		-- with ULib, its ban hook records this; bots are only kicked (fun ban)
+		if not ULib or target:IsBot() then ALog(ply, target, "banned for " .. arg1 .. " min", "ban", arg2) end
 		BanTarget(ply, target, arg1, arg2)
 	end
 end)

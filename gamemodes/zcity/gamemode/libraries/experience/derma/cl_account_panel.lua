@@ -60,7 +60,7 @@ function PANEL:Udpate(ply)
     end
 end
 
-local gradient_d = Material("vgui/gradient-d")
+local gradient_d = hg.GradMat("vgui/gradient-d")
 
 local blurMat = Material("pp/blurscreen")
 local Dynamic = 0

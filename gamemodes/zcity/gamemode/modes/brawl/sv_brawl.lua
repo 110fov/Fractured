@@ -106,6 +106,16 @@ local function SyncHUD(ply)
         net.WriteString(cw or "")
         net.WriteBool(pr.stage >= (pr.stagesTotal or 1))
     net.Send(ply)
+    if hg.RoundKills then hg.RoundKills.Show(ply, pr.stage, pr.kills) end
+end
+
+-- the last weapon is a gun: loaded, and enough powder for a few more tries
+local function LoadGun(ply, wep)
+    if not IsValid(wep) or not wep.GetMaxClip1 then return end
+    local clip, ammo = wep:GetMaxClip1(), wep:GetPrimaryAmmoType()
+    if not clip or clip <= 0 or not ammo or ammo < 0 then return end
+    wep:SetClip1(clip)
+    ply:SetAmmo(math.max(clip * 4, 8), ammo)
 end
 
 local function GiveMeleeOnly(ply, class)
@@ -121,6 +131,7 @@ local function GiveMeleeOnly(ply, class)
             if wep.NoHolster == true then wep.NoHolster = false end
             -- Prevent ragdoll/death dropping, which caused duplicate weapons
             wep.NoDrop = true
+            LoadGun(ply, wep)
         end
     end
     if IsValid(wep) then ply:SelectWeapon(class)
@@ -137,6 +148,7 @@ local function EnsureWeapon(ply, class)
     if IsValid(wep) then
         if wep.NoHolster == true then wep.NoHolster = false end
         wep.NoDrop = true
+        LoadGun(ply, wep)
         ply:SelectWeapon(class)
     end
 end
@@ -298,6 +310,7 @@ function MODE:CanLaunch() return true end
 function MODE:Intermission()
     game.CleanUpMap()
     ResetProgress()
+    if hg.RoundKills then hg.RoundKills.Reset() end
     self._active = true
     self.ROUND_TIME = roundDuration:GetInt()
     if hg and hg.UpdateRoundTime then hg.UpdateRoundTime(self.ROUND_TIME) end
@@ -389,7 +402,7 @@ function MODE:EndRound()
     if timer.Exists("brawl_top3_announce") then timer.Remove("brawl_top3_announce") end
     local ranks = {}
     for ply, pr in pairs(MODE.PlayerProgress) do
-        ranks[#ranks + 1] = { ply = ply, kills = pr.kills }
+        ranks[#ranks + 1] = { ply = ply, kills = pr.kills, stage = pr.stage }
     end
     table.sort(ranks, function(a, b) return (a.kills or 0) > (b.kills or 0) end)
     MODE._leaderboard = ranks
@@ -409,6 +422,11 @@ function MODE:EndRound()
             for i = 1, #top do
                 net.WriteString(top[i].name)
                 net.WriteUInt(top[i].kills, 16)
+            end
+            -- extra for the round-end leaderboard (old readers just ignore it)
+            for i = 1, #top do
+                net.WriteEntity(IsValid(ranks[i].ply) and ranks[i].ply or NULL)
+                net.WriteUInt(math.Clamp(ranks[i].stage or 0, 0, 4095), 12)
             end
         net.Broadcast()
         net.Start("brawl_round_end") net.Broadcast()
@@ -446,9 +464,13 @@ hook.Add("EntityTakeDamage", "brawl_track_dmg", function(target, dmginfo)
     local attacker = GetRealPlayer(dmginfo:GetAttacker())
     if not attacker or attacker == victim then return end
     if dmginfo:GetDamage() <= 0 then return end
-    local wep = attacker:GetActiveWeapon()
+    local wep = dmginfo:GetInflictor()
+    if not (IsValid(wep) and wep:IsWeapon()) then wep = attacker:GetActiveWeapon() end
     local cls = IsValid(wep) and wep:GetClass() or ""
-    lastHit[victim] = { attacker = attacker, class = cls, time = CurTime() }
+    -- (the same hit may have been told apart just before: see below)
+    local was = lastHit[victim]
+    local same = was and was.attacker == attacker and CurTime() - was.time < 0.1
+    lastHit[victim] = { attacker = attacker, class = cls, time = CurTime(), bullet = dmginfo:IsBulletDamage(), head = same and was.head }
     MODE.DamageLog[victim] = MODE.DamageLog[victim] or {}
     local log = MODE.DamageLog[victim][attacker] or { dmg = 0, weapon = "" }
     log.dmg = log.dmg + dmginfo:GetDamage()
@@ -463,9 +485,10 @@ hook.Add("HomigradDamage", "brawl_track_hg", function(ply, dmgInfo, hitgroup, en
     if not victim then return end
     local attacker = dmgInfo and GetRealPlayer(dmgInfo:GetAttacker())
     if not attacker or attacker == victim then return end
-    local wep = attacker:GetActiveWeapon()
+    local wep = dmgInfo:GetInflictor()
+    if not (IsValid(wep) and wep:IsWeapon()) then wep = attacker:GetActiveWeapon() end
     local cls = IsValid(wep) and wep:GetClass() or ""
-    lastHit[victim] = { attacker = attacker, class = cls, time = CurTime() }
+    lastHit[victim] = { attacker = attacker, class = cls, time = CurTime(), bullet = dmgInfo:IsBulletDamage(), head = hitgroup == HITGROUP_HEAD }
     MODE.DamageLog[victim] = MODE.DamageLog[victim] or {}
     local log = MODE.DamageLog[victim][attacker] or { dmg = 0, weapon = "" }
     log.dmg = log.dmg + harm
@@ -496,9 +519,25 @@ local function Brawl_OnKill(victim, attacker)
     end
     if not IsValid(attacker) or not attacker:IsPlayer() then
         Debug("Death detected but no attacker for %s", IsValid(victim) and victim:Nick() or "?")
+        if hg.RoundKills then hg.RoundKills.Kill(nil, victim) end
         return
     end
-    if attacker == victim then return end
+    if attacker == victim then
+        if hg.RoundKills then hg.RoundKills.Kill(nil, victim) end
+        return
+    end
+    -- what they were hit with, not what is in the hand by now
+    local with, rec = "", lastHit[victim]
+    local dmgLog = MODE.DamageLog[victim]
+    if rec and rec.attacker == attacker then with = rec.class
+    elseif dmgLog and dmgLog[attacker] then with = dmgLog[attacker].weapon or "" end
+    if with == "" and IsValid(attacker:GetActiveWeapon()) then with = attacker:GetActiveWeapon():GetClass() end
+    if hg.RoundKills then
+        local near = rec and rec.attacker == attacker
+        hg.RoundKills.Kill(attacker, victim, with, near and rec.bullet, near and rec.head)
+    end
+    lastHit[victim] = nil
+    MODE.DamageLog[victim] = nil
     local pr = MODE.PlayerProgress[attacker]
     if not pr then Debug("%s got kill but no progress entry", attacker:Nick()) return end
     pr.kills = pr.kills + 1
@@ -511,8 +550,7 @@ local function Brawl_OnKill(victim, attacker)
     end
     attacker:SetHealth(math.min(attacker:GetMaxHealth() or 100, attacker:Health() + 10))
     if pr.stage >= pr.stagesTotal then
-        local wep = attacker:GetActiveWeapon()
-        if IsValid(wep) and wep:GetClass() == pr.finalWeapon then
+        if with == pr.finalWeapon then
             MODE._winner = attacker
             Debug("%s WINS with final weapon!", attacker:Nick())
         end
@@ -565,15 +603,20 @@ hook.Add("Think", "brawl_death_detect", function()
     end
 end)
 
--- Backup: Player Death
-hook.Add("Player Death", "brawl_count_backup", function(victim, inflictor, attacker)
+-- Backup: the death itself. It comes before the Think above sees it, and marks the victim
+-- so that the same death is not counted there again.
+hook.Add("PlayerDeath", "brawl_count_backup", function(victim, inflictor, attacker)
     if not IsBrawlActive() then return end
-    if MODE._respawnDue[victim] then return end
-    Debug("Player Death backup: victim=%s attacker=%s", 
+    if MODE._respawnDue[victim] or victim:Team() == TEAM_SPECTATOR then return end
+    lastAliveState[victim] = false
+    -- nearly every death here is a ply:Kill() by the organism, which names the victim as the
+    -- killer: then it goes to whoever hurt them, like in the Think
+    if not IsValid(attacker) or not attacker:IsPlayer() or attacker == victim then attacker = nil end
+    Debug("PlayerDeath backup: victim=%s attacker=%s", 
         IsValid(victim) and victim:Nick() or "?", 
         IsValid(attacker) and attacker:Nick() or "nil")
     Brawl_OnKill(victim, attacker)
-    MODE:FullDeath("Player Death", victim, inflictor, attacker)
+    MODE:FullDeath("PlayerDeath", victim, inflictor, attacker)
     ScheduleRespawn(victim)
 end)
 
@@ -601,6 +644,11 @@ hook.Add("PlayerPostThink", "brawl_ensure_gear", function(ply)
     for _, w in ipairs(ply:GetWeapons()) do
         if w:GetClass() ~= hands then hasReal = true break end
     end
+    -- thrown away: it has to be picked up again (or 30 s after it is gone)
+    if not hasReal and ply.hgThrewAt then
+        if IsValid(ply.hgThrownEnt) or CurTime() - ply.hgThrewAt < 30 then return end
+    end
+    ply.hgThrewAt, ply.hgThrownEnt = nil, nil
     if not hasReal then EnsureWeapon(ply, expected) end
 end)
 
@@ -616,6 +664,7 @@ hook.Add("StartCommand", "brawl_grace_block", function(ply, mv)
 end)
 
 hook.Add("PlayerSpawn", "brawl_clear_claim", function(ply)
+    if not OverrideSpawn then ply.hgThrewAt, ply.hgThrownEnt = nil, nil end
     if not IsBrawlActive() then return end
     lastHit[ply] = nil
     if MODE.DamageLog then MODE.DamageLog[ply] = nil end
@@ -692,6 +741,27 @@ local function MakeDissolver(ent, position, dissolveType)
     Dissolver:Fire("Kill", "", 0.1)
     return Dissolver
 end
+
+-- knocked out is dead here, two seconds later. Nothing says so
+local outSince = {}
+timer.Create("brawl_knocked_out", 0.25, 0, function()
+    if not IsBrawlActive() then
+        if next(outSince) then outSince = {} end
+        return
+    end
+    for _, ply in player.Iterator() do
+        local org = ply.organism
+        if ply:Alive() and ply:Team() ~= TEAM_SPECTATOR and org and org.otrub and not org.godmode then
+            outSince[ply] = outSince[ply] or CurTime()
+            if CurTime() - outSince[ply] >= 2 then
+                outSince[ply] = nil
+                ply:Kill()
+            end
+        else
+            outSince[ply] = nil
+        end
+    end
+end)
 
 hook.Add("RagdollDeath", "brawl_dissolve_dead", function(ply, rag)
     if not IsBrawlActive() then return end

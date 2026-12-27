@@ -78,6 +78,17 @@ function SWEP:CanSecondaryAttack()
     return false
 end
 
+-- the hand shut round the neck, the thumb over the fingers (cl_tpik.lua)
+if CLIENT then
+	local GRIP = { -74, -76, -52, tuck = 0.85 }
+	function SWEP:FracHold(ply, ent)
+		local H = hg.FracHands
+		if not H or ent ~= ply or self.hgSwapAt then return end
+		GRIP.w = 1
+		H.Fingers(ply, "R", GRIP)
+	end
+end
+
 SWEP.AttackPos = Vector(-3,8,-20)
 
 function SWEP:PrimaryAttackAdd(ent, trace)

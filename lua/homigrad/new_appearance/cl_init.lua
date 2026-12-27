@@ -39,7 +39,7 @@ net.Receive("Get_Appearance", function()
         net.WriteBool(not tbl)
     net.SendToServer()
 
-	if not tbl and not forced_random and reason then lply:ChatPrint("[Appearance] file load failed - " .. reason) end
+	if not tbl and not forced_random and reason and IsValid(LocalPlayer()) then LocalPlayer():ChatPrint("[Appearance] file load failed - " .. reason) end
 end)
 
 local function OnlyGetAppearance()
@@ -55,7 +55,7 @@ local function OnlyGetAppearance()
 
     net.SendToServer()
 
-	if not tbl and not forced_random and reason then lply:ChatPrint("[Appearance] file load failed - " .. reason) end
+	if not tbl and not forced_random and reason and IsValid(LocalPlayer()) then LocalPlayer():ChatPrint("[Appearance] file load failed - " .. reason) end
 end
 
 net.Receive("OnlyGet_Appearance", OnlyGetAppearance)
@@ -73,7 +73,79 @@ local whitelist = {
 
 local islply
 
+-- fractured: the local player's own fake body seen from outside (third
+-- person / ragdoll camera): the head is drawn, so its accessories must be too
+-- (and so must they in a mirror or on the picture of a camera)
+local function OwnFakeSeenFromOutside(ent)
+	local lp, through = LocalPlayer(), GetViewEntity()
+	-- (or you look out of a camera that stands somewhere)
+	if hg.OtherEye or IsValid(through) and through ~= lp then
+		return IsValid(ent) and (ent == lp or ent == follow or ent == lp.FakeRagdoll or ent == lp:GetNWEntity("FakeRagdoll"))
+	end
+	if not IsValid(ent) or not ent:IsRagdoll() then return false end
+	if not (hg.OwnFakeCamOutside and hg.OwnFakeCamOutside()) then return false end
+	local lp = LocalPlayer()
+	local fake = IsValid(lp.FakeRagdoll) and lp.FakeRagdoll or lp:GetNWEntity("FakeRagdoll")
+	return ent == fake
+end
+
 local hg_firstperson_death = ConVarExists("hg_firstperson_death") and GetConVar("hg_firstperson_death") or CreateClientConVar("hg_firstperson_death", "0", "first person death", true, false, 0, 1)
+
+-- Drawing anything the engine merges onto a body puts that body back into its plain
+-- animation, without the punches, kicks and falls that bent it: the head would slide out
+-- of its mask, and whatever is drawn after it would miss as well. So where the bones are
+-- is written down first, and everything worn goes there.
+local wornBones = {} -- which bones that takes, for each body model
+local laid, laidOf = {}, nil
+local shared = {}
+
+local function WriteDown(ent)
+	for k in pairs(laid) do laid[k] = nil end
+	for b in pairs(wornBones[ent:GetModel() or ""] or laid) do laid[b] = ent:GetBoneMatrix(b) end
+	laidOf = ent
+end
+
+-- (fake/sh_render.lua: as soon as the body is posed, before anything at all is drawn on it.
+-- Written down any later it could be the plain pose already, and a hat stayed up in the air
+-- over somebody who is bent double)
+function hg.WriteWorn(ent)
+	if ent then WriteDown(ent) else laidOf = nil end
+end
+function hg.WornHead(ent, bone, mat)
+	if laidOf == ent and laid[bone] then laid[bone]:SetScale(mat:GetScale()) end
+end
+
+local function WornBone(ent, bone)
+	local mdl = ent:GetModel() or ""
+	wornBones[mdl] = wornBones[mdl] or {}
+	wornBones[mdl][bone] = true
+	return laidOf == ent and laid[bone] or ent:GetBoneMatrix(bone)
+end
+
+local function LayOn(model)
+	local ent = laidOf
+	if not IsValid(ent) or model.hgWornBy ~= ent then return end
+	local a, b = model:GetModel() or "", ent:GetModel() or ""
+	shared[a] = shared[a] or {}
+	local list = shared[a][b]
+	if not list then
+		list = {}
+		wornBones[b] = wornBones[b] or {}
+		for i = 0, (model:GetBoneCount() or 0) - 1 do
+			local on = ent:LookupBone(model:GetBoneName(i) or "")
+			if on then
+				list[#list + 1] = { i, on }
+				wornBones[b][on] = true
+			end
+		end
+		if #list > 0 then shared[a][b] = list end
+		return
+	end
+	for i = 1, #list do
+		local m = laid[list[i][2]]
+		if m then model:SetBoneMatrix(list[i][1], m) end
+	end
+end
 
 function RenderAccessories(ply, accessories, setup)
 
@@ -102,7 +174,8 @@ function RenderAccessories(ply, accessories, setup)
 	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
 	
 	local fountains = GetNetVar("fountains") or {}
-	if ent == follow and hg_firstperson_death:GetBool() and !fountains[ent] then islply = true end
+	if ent == follow and (hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and !fountains[ent] then islply = true end
+	if islply and OwnFakeSeenFromOutside(ent) then islply = false end
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end
@@ -126,6 +199,7 @@ function RenderAccessories(ply, accessories, setup)
 		return
 	end
 
+	if laidOf ~= ent then WriteDown(ent) end
 	if istable(accessories) then
 		for k = 1, #accessories do
 			local accessoriess = accessories[k]
@@ -137,11 +211,11 @@ function RenderAccessories(ply, accessories, setup)
 		end
 	else
 		local accessData = hg.Accessories[accessories]
-		if not accessData then return end
-		if accessData.needcoolRender then return end
-
-		DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup)
+		if accessData and not accessData.needcoolRender then
+			DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup)
+		end
 	end
+	laidOf = nil
 end
 
 local huy_addvec = Vector(0.4,0,0.4)
@@ -174,6 +248,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		model.hgParentBone = ent:LookupBone(accessData["bone"])
 		if accessData.bonemerge then
 			model:AddEffects(EF_BONEMERGE)
+			model:AddCallback("BuildBonePositions", LayOn)
 		end
 		if accessData["bSetColor"] then
 			if ply.GetPlayerColor then 
@@ -248,13 +323,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	-- Head hats/face accessories must follow the networked beheading state;
 	-- a stale organism copy would otherwise leave a hat floating on the stump.
 	if accessData["bone"] == "ValveBiped.Bip01_Head1" then
-		local headGone = (ent.GetNWBool and (ent:GetNWBool("HG_HeadAmputated", false)
-			or ent:GetNWBool("HG_NoHead", false)))
-			or (ply.GetNWBool and (ply:GetNWBool("HG_HeadAmputated", false)
-				or ply:GetNWBool("HG_NoHead", false)))
-			or (ent.organism and ent.organism.headamputated)
-			or (ply.organism and ply.organism.headamputated)
-		if headGone then return end
+		if hg.HeadGone(ent, ply) then return end
 	end
 
 	local ampBone = hg.amputatedlimbs2 and hg.amputatedlimbs2[accessData["bone"]]
@@ -265,14 +334,19 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 				or ply:GetNWBool("HG_LegAmputated_" .. ampBone, false)))
 			or (ent.organism and ent.organism[ampBone.."amputated"])
 			or (ply.organism and ply.organism[ampBone.."amputated"])
-		if gone then return end
+		if gone and not hg.LimbCut(ent, ply, ampBone) then return end
 	end
+
+	-- own fake body seen from outside: the fake camera shrinks the head bone
+	-- for first person, but the renderer draws the head back at full size
+	local seenOutside = OwnFakeSeenFromOutside(ent)
+	if seenOutside then islply = false end
 
 	if setup != false then
 		local bone = ent:LookupBone(accessData["bone"])
 		if not bone then return end
-		if ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
-		local matrix = ent:GetBoneMatrix(bone)
+		if not seenOutside and ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
+		local matrix = WornBone(ent, bone)
 		if not matrix then return end
 
 		local bonePos, boneAng = matrix:GetTranslation(), matrix:GetAngles()
@@ -294,6 +368,10 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 			render.SetColorModulation( colorDraw[1],colorDraw[2],colorDraw[3] )
 		end
 		
+		if accessData.bonemerge then
+			model.hgWornBy = ent
+			model:InvalidateBoneCache()
+		end
 		model:DrawModel()
 		
 		if accessData["bSetColor"] then
@@ -389,6 +467,7 @@ function DrawAppearance(ent, ply, setup)
 			flash:SetLinearAttenuation(50)
 			flash:SetPos(ply.flmodel:GetPos() + ply.flmodel:GetAngles():Forward() * (ply:GetVelocity():Length() / 10 + 15))
 			flash:SetAngles(ply.flmodel:GetAngles())
+			if hg.Perf and hg.Perf.Light then hg.Perf.Light(flash, ply, ply.flmodel:GetPos()) end
 			flash:Update()
 		end
 
@@ -463,7 +542,7 @@ function CoolRenderAccessories(ply, accessories)
 
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
-	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
+	islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end
@@ -510,3 +589,47 @@ function RenderAccessoriesCool(ent,ply)
 		CoolRenderAccessories(ent, ent:GetNetVar("Accessories", "none"))
 	end
 end
+
+-- fractured: hg_corpse_acc_debug - look at a corpse and run it: prints every
+-- reason its accessories could be skipped (same checks as DrawAccesories)
+concommand.Add("hg_corpse_acc_debug", function()
+	local lp = LocalPlayer()
+	local tr = util.TraceLine({ start = EyePos(), endpos = EyePos() + EyeAngles():Forward() * 400, filter = lp })
+	local rag = IsValid(tr.Entity) and tr.Entity:IsRagdoll() and tr.Entity or nil
+	if not rag then
+		local best, bd = nil, 200 * 200
+		for _, r in ipairs(ents.FindByClass("prop_ragdoll")) do
+			local d = r:GetPos():DistToSqr(tr.HitPos)
+			if d < bd then best, bd = r, d end
+		end
+		rag = best
+	end
+	if not rag then print("[corpse acc] no ragdoll in front of you") return end
+	local function p(...) print("[corpse acc] " .. string.format(...)) end
+	local owner = rag:GetNWEntity("ply")
+	local nv = rag:GetNetVar("Accessories")
+	p("ragdoll %s  owner %s  owner alive %s  owner fake %s", tostring(rag), tostring(owner),
+		tostring(IsValid(owner) and owner:Alive()), tostring(IsValid(owner) and owner.FakeRagdoll == rag))
+	p("Accessories netvar: %s   PredictedAccessories: %s", istable(nv) and table.concat(nv, ", ") or tostring(nv),
+		istable(rag.PredictedAccessories) and table.concat(rag.PredictedAccessories, ", ") or tostring(rag.PredictedAccessories))
+	p("shouldTransmit %s  NotSeen %s  RenderOverride %s", tostring(rag.shouldTransmit), tostring(rag.NotSeen), tostring(rag.RenderOverride ~= nil))
+	local hb = rag:LookupBone("ValveBiped.Bip01_Head1")
+	p("head bone %s scale %s (accessories skipped below 0.32)", tostring(hb), hb and tostring(rag:GetManipulateBoneScale(hb)) or "-")
+	p("armors %s", rag.armors and table.ToString(rag.armors, "", false) or "nil")
+	p("head gone: NW %s/%s  organism %s", tostring(rag:GetNWBool("HG_HeadAmputated", false)), tostring(rag:GetNWBool("HG_NoHead", false)),
+		tostring(rag.organism and rag.organism.headamputated))
+	local list = rag:GetNetVar("Accessories") or rag.PredictedAccessories
+	if isstring(list) then list = { list } end
+	for _, name in ipairs(istable(list) and list or {}) do
+		local d = hg.Accessories[name]
+		if not d then p("  %s: unknown accessory", name) continue end
+		local why = "should draw"
+		if d.needcoolRender then why = "drawn by the 'cool' path" end
+		if rag.armors and d.placement and rag.armors[d.placement] then why = "hidden by armor in slot " .. d.placement end
+		local slot = d.placement and hg.EquipmentAppearanceSlots and hg.EquipmentAppearanceSlots[d.placement]
+		local eq = slot and rag:GetEquipmentBySlot(slot)
+		if IsValid(eq) then why = "hidden by equipment " .. tostring(eq) .. " in slot " .. d.placement end
+		local m = rag.modelAccess and rag.modelAccess[name]
+		p("  %s (bone %s, placement %s): %s  model %s", name, tostring(d.bone), tostring(d.placement), why, tostring(m))
+	end
+end)

@@ -31,6 +31,14 @@ function SWEP:CanReload()
 		return false
 	end
 
+	if ply:IsPlayer() and (hg.ArmLimp(ply, "L") or hg.ArmLimp(ply, "R")) then
+		if SERVER and (self.hgLimpTold or 0) < CurTime() then
+			self.hgLimpTold = CurTime() + 12
+			ply:Notify("I can't reload with a broken arm...", 10, "limp_arm_reload", 0)
+		end
+		return false
+	end
+
 	if !ply.GetAmmoCount then return true end
 	
 	if self.ReloadNext or not self:CanUse() or ply:GetAmmoCount(self:GetPrimaryAmmoType()) == 0 or self:Clip1() >= self:GetMaxClip1() + (self.drawBullet and not self.OpenBolt and 1 or 0) then --shit

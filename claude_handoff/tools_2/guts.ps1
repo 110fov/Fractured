@@ -1,0 +1,5 @@
+function Film-Guts($tag){
+Clear-Shots $tag; Invoke-Game sv "local b=CT.Bot(1) b:Spawn() b:StripWeapons() b:Give('weapon_hands_sh') b:SetPos(Vector(560,-120,-143)) b:SetEyeAngles(Angle(0,-90,0)) CT.Host():SetPos(Vector(560,-330,-143)) CT.Host():SetEyeAngles(Angle(10,90,0)) timer.Simple(0.6,function() hg.AttachStomachGore(b) end) timer.Simple(4.2,function() hg.ForceDown(b,20,'test') end)" 0.5
+Invoke-Game cl "CT.fov=45 CT.at='ValveBiped.Bip01_Pelvis' local function S(n,y,d,u) CT.Shot('${tag}_'..n,hg.GetCurrentCharacter(CT.Bot(1)),y,d,u) end S('00',180,80,10) timer.Simple(0.5,function() S('01',180,80,10) end) timer.Simple(1,function() S('02',200,80,10) end) timer.Simple(1.8,function() S('03',180,80,10) end) timer.Simple(3,function() S('04',270,80,10) S('05',300,60,5) S('06',240,40,0) end) timer.Simple(6.5,function() S('10',90,90,45) S('11',210,90,45) S('12',330,90,45) end) timer.Simple(8,function() S('13',90,70,60) for id,g in pairs(hg.Guts) do print('GUTS',id,g.n,g.awake,g.still,g.body) end end)" 8.8
+Full-Sheet $tag "$my2\$tag.jpg" 480 5 }
+

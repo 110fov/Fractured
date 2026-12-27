@@ -200,7 +200,7 @@ function ENT:Explode()
 		--if line.Hit then
 		--	ParticleEffect("pcf_jack_groundsplode_small3",selfPos,-vector_up:Angle())
 		--else
-			ParticleEffect("pcf_jack_airsplode_small3",selfPos,-vector_up:Angle())
+			ParticleEffect("of_hd_explosion", selfPos, Angle(0, math.random(0, 360), 0))
 		--end
 	else
 		local effectdata = EffectData()

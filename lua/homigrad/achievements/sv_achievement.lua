@@ -1,7 +1,8 @@
 hg.achievements = hg.achievements or {}
 hg.achievements.achievements_data = hg.achievements.achievements_data or {}
 hg.achievements.achievements_data.player_achievements = hg.achievements.achievements_data.player_achievements or {}
-hg.achievements.achievements_data.created_achevements = {}
+-- keep what other files registered (sv_vgolovu.lua) when this file reloads
+hg.achievements.achievements_data.created_achevements = hg.achievements.achievements_data.created_achevements or {}
 
 local function updatePlayer(ply)
     local name = ply:Name()
@@ -160,6 +161,7 @@ function hg.achievements.SetPlayerAchievement(ply, key, val)
         net.Start("hg_NewAchievement")
             net.WriteString(ach.name)
             net.WriteString(ach.img)
+            net.WriteString(ach.description or "")
         net.Send(ply)
     end
 
@@ -203,9 +205,17 @@ end)
     hg.achievements.CreateAchievementType("bking", 1, 0, "Something terrible happened on that plane...", "Sir please calm down", nil, false)
     -- brawl winner
     hg.achievements.CreateAchievementType("brawler", 1, 0, "Win a brawl round.","Brawler", nil, false)
+    -- v golovu (tracked in sv_vgolovu.lua); registered here too so it's never missing from the menu
+    hg.achievements.CreateAchievementType("vgolovu", 3333, 0, "Reach level 50 or land 3333 headshots.", "v golovu", nil, true)
 
     //hg.init_ach = true
 //end
+
+-- the gamemode / general achievements live in their own file; pull it in from
+-- here so they register (and reload) together with the base list
+if file.Exists("homigrad/achievements/sv_achievements_more.lua", "LUA") then
+    include("homigrad/achievements/sv_achievements_more.lua")
+end
 
 local roundply = 0
 
@@ -268,7 +278,8 @@ hook.Add("HG_OnOtrub","hg_illbeback_Acchivment",function(ply)
     if ply:IsRagdoll() then
         ply = hg.RagdollOwner(ply)
     end
-    if hg.achievements.GetPlayerAchievement(ply,"illbeback")["value"] == 1 and ply.illbeback > CurTime() then
+    if not IsValid(ply) or not ply:IsPlayer() then return end
+    if hg.achievements.GetPlayerAchievement(ply,"illbeback")["value"] == 1 and (ply.illbeback or 0) > CurTime() then
         hg.achievements.SetPlayerAchievement(ply,"illbeback",2)
     end
 end)

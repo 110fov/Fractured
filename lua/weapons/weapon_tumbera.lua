@@ -1,5 +1,5 @@
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: no spawn menu icon
 SWEP.AdminOnly = false
 SWEP.PrintName = "Tumbera"
 SWEP.Author = "Unknown..."
@@ -28,9 +28,9 @@ SWEP.Primary.Cone = 0
 SWEP.Primary.Damage = 16
 SWEP.Primary.Spread = Vector(0.065, 0.065, 0.065)
 SWEP.Primary.Force = 12
-SWEP.Primary.Sound = {"guns/tumbera_shot_sound.wav", 80, 100, 75}
-SWEP.SupressedSound = {"guns/tumbera_shot_sound.wav", 65, 90, 100}
-SWEP.Primary.SoundEmpty = {"guns/tumbera_dry_shot.wav", 75, 100, 105, CHAN_WEAPON, 2}
+SWEP.Primary.Sound = {"tumbera_shot_sound.wav", 80, 100, 75}
+SWEP.SupressedSound = {"tumbera_shot_sound.wav", 65, 90, 100}
+SWEP.Primary.SoundEmpty = {"tumbera_dry_shot.wav", 75, 100, 105, CHAN_WEAPON, 2}
 SWEP.Primary.Wait = 0
 SWEP.OpenBolt = true
 SWEP.WorldModelFake = "models/weapons/w_makeshift/tumbera.mdl"
@@ -57,11 +57,11 @@ SWEP.availableAttachments = {
 }
 
 SWEP.FakeReloadSounds =  {
-	[0.2] = "guns/tumbera_reloading.wav",
+	[0.2] = "tumbera_reloading.wav",
 }
 
 SWEP.FakeEmptyReloadSounds = {
-	[0.2] = "guns/tumbera_reloading.wav",
+	[0.2] = "tumbera_reloading.wav",
 }
 
 --[[
@@ -155,7 +155,7 @@ SWEP.punchspeed = 0.5
 SWEP.NumBullet = 8
 SWEP.AnimShootMul = 3
 SWEP.AnimShootHandMul = 12
-SWEP.ReloadSound = "guns/tumbera_reloading.wav"
+SWEP.ReloadSound = "tumbera_reloading.wav"
 --SWEP.DeploySnd = {"homigrad/weapons/draw_hmg.mp3", 55, 100, 110}
 --SWEP.HolsterSnd = {"homigrad/weapons/hmg_holster.mp3", 55, 100, 110}
 SWEP.holsteredPos = Vector(10.5, 8, -3)
@@ -265,7 +265,7 @@ end
 SWEP.AnimsEvents = {
 		["fire"] = {
 		[0.0] = function(self)
-			self:EmitSound("guns/tumbera_dry_shot.wav",75)
+			self:EmitSound("tumbera_dry_shot.wav",75)
 		end,
 	},
 }

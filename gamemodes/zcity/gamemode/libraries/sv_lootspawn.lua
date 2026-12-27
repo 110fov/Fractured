@@ -179,6 +179,60 @@ for name, tbl in pairs(loot_boxes) do
 end
 
 local developer = GetConVar("developer")
+
+-- nails for the hammer turn up in every mode: a pool that has none of its own
+-- gives them now and then
+local NAILS, NAIL_CHANCE = "ent_ammo_nails", 0.04
+local function HasNails(tab, depth)
+	for _, entry in ipairs(tab) do
+		local what = istable(entry) and entry[2]
+		if what == NAILS then return true end
+		if istable(what) and (depth or 0) < 3 and HasNails(what, (depth or 0) + 1) then return true end
+	end
+	return false
+end
+
+-- homicide: now and then something for one of the guns out of the traitor's and the hero's
+-- loadout. Rounds, or a part that goes on it
+local GUN_AMMO, GUN_PART = 0.045, 0.02
+local guns
+local function LoadoutGuns()
+	if guns then return guns end
+	guns = {}
+	local seen = {}
+	for _, side in pairs(XP and XP.Loadouts or {}) do
+		for class in pairs(istable(side) and side.items or {}) do
+			local w = not seen[class] and weapons.Get(class)
+			seen[class] = true
+			local ammo = w and istable(w.Primary) and hg.ammotypeshuy[w.Primary.Ammo or ""]
+			if not ammo or not hg.ammoents[ammo.name] then continue end
+			local parts = {}
+			for place, fits in pairs(w.availableAttachments or {}) do
+				local all = istable(fits) and hg.validattachments[place]
+				if not all then continue end
+				local types = istable(fits.mountType) and fits.mountType or { fits.mountType }
+				for att, data in pairs(all) do
+					local ok = data.mountType and table.HasValue(types, data.mountType)
+					for _, own in pairs(fits) do ok = ok or istable(own) and own[1] == att end
+					if ok and scripted_ents.GetStored("ent_att_" .. att) then parts[#parts + 1] = "ent_att_" .. att end
+				end
+			end
+			guns[#guns + 1] = { class = class, ammo = "ent_ammo_" .. ammo.name, parts = parts }
+		end
+	end
+	return guns
+end
+hg.LoadoutGuns = LoadoutGuns
+local function GunLoot(round)
+	if not (round.name == "hmcd" or zb.IsHomicideFamily and zb.IsHomicideFamily(round.name, round.base)) then return end
+	local r = math.random()
+	if r > GUN_AMMO + GUN_PART then return end
+	local gun = LoadoutGuns()[math.random(math.max(#LoadoutGuns(), 1))]
+	if not gun then return end
+	if r <= GUN_AMMO then return gun.ammo end
+	return gun.parts[1] and gun.parts[math.random(#gun.parts)]
+end
+
 function hg.GenerateLoot(ply,ent,func)
 	local curRound, rtype = CurrentRound()
 	
@@ -230,24 +284,13 @@ function hg.GenerateLoot(ply,ent,func)
 	//ply.Profession == "cook"
 	
 	local tab
+	local pool -- the whole table the item comes from
 
-	-- Fractured owns a randomised per-round pool. Resolve it straight from
-	-- the running mode instead of going through the generic Type/Types
-	-- lookup: that lookup can fall through to zb.modes["hmcd"].LootTable
-	-- (the default homicide pool) depending on how the round type was
-	-- started, which made map-placed containers and freshly spawned ones
-	-- roll different tables. Every loot container now uses the same pool.
-	if curRound.name == "fractured" then
-		local fractured = curRound.Types and curRound.Types.fractured
-		local chances = fractured and fractured.LootTable
+	-- Fractured has no tables: any item in the game, whatever the container and the time
+	-- (homicide_fractured/core/sv_fractured.lua)
+	local any = (curRound.name == "fractured" or rtype == "fractured") and hg.FracturedItem and hg.FracturedItem() or nil
 
-		if chances then
-			local _, tier = hg.WeightedRandomSelect(chances, mul)
-			tab = tier
-		end
-	end
-
-	tab = tab or (curRound.GetLootTable and curRound:GetLootTable())
+	tab = any and { { 1, any } } or curRound.GetLootTable and curRound:GetLootTable()
 
 	if not tab then
 		local cur = curRound.Type and curRound.Types[rtype] or curRound
@@ -255,6 +298,7 @@ function hg.GenerateLoot(ply,ent,func)
 		local _, tabs = hg.WeightedRandomSelect(chances, mul)
 
 		tab = tabs
+		pool = chances
 		
 		if curRound.name == "pathowogen" and time < 90 then
 			tab = chances[1][2]
@@ -273,6 +317,10 @@ function hg.GenerateLoot(ply,ent,func)
 		entName = inner
 	end
 	if not isstring(entName) then return end
+
+	pool = pool or tab
+	if not any and istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
+	if not any then entName = GunLoot(curRound) or entName end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then
 		entName = "weapon_pluviska"
@@ -323,8 +371,10 @@ function hg.GenerateLoot(ply,ent,func)
 					AmmoCount = math.random(hg.ammoents[ammo].Count or 30)
 				end
 			else
-				local tbl = hg.ammotypeshuy[string.Replace(entName, "ent_ammo_", "")]
-				AmmoCount = math.random(tbl and hg.ammoents[tbl.name] and hg.ammoents[tbl.name].Count or 30)
+				-- fractured: ammoents is keyed by the short name ("nails"); the old lookup
+				-- by display name always missed, so everything rolled 1-30
+				local tbl = hg.ammoents[string.Replace(entName, "ent_ammo_", "")]
+				AmmoCount = math.random(tbl and tbl.Count or 30)
 			end
 		elseif entName == "*attachments*" then
 			local tbl = table.GetKeys(table.Random(hg.validattachments))
@@ -347,6 +397,7 @@ function hg.GenerateLoot(ply,ent,func)
 		if string.find(entName,"*") then return end
 
 		if string.find(entName,"ent_armor_") then Tab = "Armor" end
+		if string.find(entName,"ent_att_") then Tab = "Attachments" end
 
 		if func then
 			return func(entName, AmmoCount, Tab)
@@ -389,7 +440,7 @@ local functions = {
 local functions_break = {
     ["Weapons"] = function(ent, wep)
         local weapon = weapons.Get(wep)
-        if not weapon then return end
+        if not weapon and not scripted_ents.Get(wep) then return end -- (slings, belts... are entities)
 
         local weapon = ents.Create(wep)
         weapon:Spawn()

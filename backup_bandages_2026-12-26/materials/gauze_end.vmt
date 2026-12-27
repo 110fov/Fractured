@@ -1,0 +1,7 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/fractured/gauze_end"
+	"$model" "1"
+	"$bumpmap" "models/fractured/gauze_end_n"
+
+}

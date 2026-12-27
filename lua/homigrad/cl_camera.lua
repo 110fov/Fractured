@@ -118,7 +118,9 @@ function HGAddView(ply, origin, angles, velLen)
 		camera_position_addition[2] = 0
 		camera_position_addition[3] = (math.sin(breathing_amount + math.pi)) * 0.5
 
-		local anga2 = ply:GetBoneMatrix(ply:LookupBone("ValveBiped.Bip01_Spine")):GetAngles()---(-angles)
+		local spine = ply:LookupBone("ValveBiped.Bip01_Spine")
+		local spinem = spine and ply:GetBoneMatrix(spine)
+		local anga2 = spinem and spinem:GetAngles() or Angle(-90, ply:EyeAngles().y, 0)
 		anga2:RotateAroundAxis(anga2:Right(), 90)
 		--anga2[1] = 0
 		camera_position_addition:Rotate(anga2)
@@ -127,7 +129,7 @@ function HGAddView(ply, origin, angles, velLen)
 
 		-- View sway toned down a little from the 1:1 meleecity v1 port
 		-- (0.6 = 40% less eye shake / breathing sway, punch inherits the scale).
-		local sway = 0.6
+		local sway = 0.6 * (hg.NicotineSway and hg.NicotineSway() or 1)
 		local ang = AngleRand(-0.1, 0.1) * math.Rand(0, math.min(adrenaline, 1)) * sway
 		ang[1] = ang[1] + breathing_amount * sway
 		ang[3] = 0
@@ -136,10 +138,15 @@ function HGAddView(ply, origin, angles, velLen)
 
 		-- view sway ported from meleecity v1: temperature / adrenaline
 		-- shaking, the breathing eye sway and the recoil view punch
-		local tmpmul = math.max(36.6 - temp, 0)
-		ang[1] = ang[1] + math.Rand(-tmpmul, tmpmul) / 155 * sway
-		ang[2] = ang[2] + math.Rand(-tmpmul, tmpmul) / 155 * sway
-		ang[3] = ang[3] + math.Rand(-adrenaline, adrenaline) / 15 * sway
+		-- fractured: this was a new random angle on every frame, for everybody a little cold or a little
+		-- excited. The cold has its own shudder (organism/sh_shiver.lua); adrenaline has to be high for
+		-- it, and it is a tremor that comes and goes
+		local high = math.Clamp((adrenaline - 1.2) / 2.5, 0, 1)
+		if high > 0 then
+			local now = CurTime()
+			local wave = math.max(math.sin(now * 0.9) * math.sin(now * 0.37 + 1), 0)
+			ang[3] = ang[3] + (math.sin(now * 37) * 0.6 + math.sin(now * 51 + 2) * 0.4) * 0.11 * high * wave * sway
+		end
 
 		-- Do NOT add the sway to the real eye angles. Every frame used to do
 		-- ply:SetEyeAngles(ply:EyeAngles() + lerped_ang / 2), which integrated
@@ -273,65 +280,8 @@ concommand.Add("hg_zoom",function()
 	SyncZoomEyes()
 end)
 
-surface.CreateFont(
-	"BODYCAMFONT",
-	{
-		font = "Bahnschrift",
-		size = ScreenScale(16),
-		italic = true,
-		weight = 1500
-	}
-)
-
-hook.Add("HUDPaint", "HUDPaint_DrawABox", function() -- этот код старше вас, не судите строго
-	local lply = LocalPlayer()
-	if lply:Alive() and hg_gopro:GetBool() then
-		local specPly = lply
-		if not specPly:IsValid() then return end
-		local Text = "GoPro #" .. math.Round(util.SharedRandom(specPly:SteamID(),1000,9999,1),0)
-		draw.DrawText(Text, "BODYCAMFONT", ScrW() * 0.905 + 2, ScrH() * 0.035 + 2, Color(0, 0, 0), TEXT_ALIGN_CENTER)
-		draw.DrawText(Text, "BODYCAMFONT", ScrW() * 0.905, ScrH() * 0.035, Color(255, 255, 255), TEXT_ALIGN_CENTER)
-		draw.RoundedBox(0, ScrW() * 0.85, ScrH() * 0.085, 50, 28, Color(0, 173, 255))
-		draw.RoundedBox(0, ScrW() * 0.85 + 58, ScrH() * 0.085, 50, 28, Color(0, 173, 255))
-		draw.RoundedBox(0, ScrW() * 0.85 + 58 * 2, ScrH() * 0.085, 50, 28, Color(0, 70, 103))
-		draw.RoundedBox(0, ScrW() * 0.85 + 58 * 3, ScrH() * 0.085, 50, 28, color_white)
-		Text = specPly:GetName()
-		draw.DrawText(Text, "BODYCAMFONT", ScrW() * 0.905 + 2, ScrH() * 0.11 + 2, Color(0, 0, 0), TEXT_ALIGN_CENTER)
-		draw.DrawText(Text, "BODYCAMFONT", ScrW() * 0.905, ScrH() * 0.11, Color(255, 255, 255), TEXT_ALIGN_CENTER)
-		DrawBloom(0.8, 1, 9, 9, 1, 1.2, 0.8, 0.8, 1.2)
-		DrawSharpen(0.2, 1.2)
-	end
-end)
-
+-- (the GoPro: cl_gopro.lua)
 local hg_allow_gopro = GetConVar("hg_allow_gopro")
-local hg_allow_gopro_pos = GetConVar("hg_allow_gopro_pos")
-function GoProCam(ply, vec, ang, fov, znear, zfar)
-	if !ply:Alive() then return end
-	if not hg_allow_gopro:GetBool() then return end
-
-	--local hand = ply:GetAttachment(ply:LookupAttachment("anim_attachment_rh"))
-	local eye = ply:GetAttachment(ply:LookupAttachment("eyes"))
-	--local org = eye.Pos
-	local ang1 = eye.Ang + Angle(5, 2, 0)
-
-	local x = hg_gopro_x:GetFloat()
-	local y = hg_gopro_y:GetFloat()
-	local z = hg_gopro_z:GetFloat()
-	local org1 = eye.Pos + (eye.Ang:Up() * 6) + (eye.Ang:Forward() * -3) + (eye.Ang:Right() * 6.5)
-	if hg_allow_gopro_pos and hg_allow_gopro_pos:GetBool() then
-		org1 = org1 + Vector(x, y, z)
-	end
-
-	local view = {
-		origin = org1,
-		angles = ang1,
-		fov = 110,
-		drawviewer = true,
-		znear = 0.7
-	}
-
-	return view
-end
 
 local hg_coolcamera = ConVarExists("hg_coolcamera") and GetConVar("hg_coolcamera") or CreateConVar("hg_coolcamera", 0, FCVAR_ARCHIVE + FCVAR_REPLICATED, "Cool camera movement", 0, 5)
 
@@ -372,6 +322,17 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	--vpang[3] = 0
 
 
+
+	-- a mode with cameras of its own for the dead (Beatdown)
+	if not lply:Alive() then
+		local round = CurrentRound and CurrentRound()
+		if round and round.SpectView then
+			local own = round:SpectView(lply, origin, angles, fov)
+			-- (seen from outside: whoever is watched keeps head, hat and gloves)
+			hg.spectOutside = own and FrameNumber() or nil
+			if own then return own end
+		end
+	end
 
 	if IsValid(follow) then
 		return hg.CalcViewFake(ply, origin, angles, fov, znear, zfar)
@@ -520,6 +481,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		view.drawviewer = true
 		view.fov = 50 + lerpfovadd + lerpfovadd2 + (lerpaim * 30)
 		view.znear = 0.7
+		if hg.KickView then hg.KickView(ply, view, 0.5) end
 		return view
 	end
 
@@ -553,30 +515,49 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 		angles = view.angles
 	end
 
-	view.angles:RotateAroundAxis(view.angles:Up(),-LookX)
-	view.angles:RotateAroundAxis(view.angles:Right(),-LookY)
+	-- (about the upright axis: looking down and to the side used to lay the view on its side)
+	-- the eyes go round the neck with the head, or the own neck is in the way over the shoulder
+	if LookX ~= 0 then
+		local ent = hg.GetCurrentCharacter(ply)
+		local bone = IsValid(ent) and ent:LookupBone("ValveBiped.Bip01_Neck1")
+		local at = bone and ent:GetBoneMatrix(bone)
+		if at then
+			local off = view.origin - at:GetTranslation()
+			if off:Length2DSqr() < 400 then
+				-- (never closer to the neck than a face is)
+				local flat = Vector(off.x, off.y, 0)
+				local far = flat:Length()
+				local want = math.max(far, 5.5)
+				flat = far > 0.5 and flat * (want / far) or Angle(0, view.angles[2], 0):Forward() * want
+				flat:Rotate(Angle(0, -LookX, 0))
+				local to = at:GetTranslation() + flat
+				local k = math.min(math.abs(LookX) / 30, 1)
+				view.origin = LerpVector(k, view.origin, Vector(to.x, to.y, view.origin.z))
+			end
+		end
+	end
+	view.angles[2] = view.angles[2] - LookX
+	view.angles[1] = math.Clamp(view.angles[1] + LookY, -89, 89)
 	--[[if lply:InVehicle() then
 		local FPersPos =  lply:GetAttachment(lply:LookupAttachment( "eyes" ))
 		view.origin = FPersPos.Pos
 		view.angles = FPersPos.Ang
 		return view
 	end--]]
-	if hg_gopro:GetBool() then
-		if not hg_allow_gopro:GetBool() then
+	if hg.LensOn and hg.LensOn() then -- (the GoPro, or the body cam of the police: cl_gopro.lua)
+		-- (this file can be loaded before the setting exists: looked up here, or the police see nothing)
+		hg_allow_gopro = hg_allow_gopro or GetConVar("hg_allow_gopro")
+		if not hg.GoPro.Worn(ply) and not (hg_allow_gopro and hg_allow_gopro:GetBool()) then
 			RunConsoleCommand("hg_gopro", 0) -- i ain't gonna make over 9999 exceptions for hg_allow_gopro convar
 			return
 		end
 
-		local vpangs = GetAllViewPunchAngles()
-		local anglegopro = Angle(0, vpangs[1], -vpangs[2]) * 1--Angle(vpangs[2], -vpangs[1], vpangs[3])
-		anglegopro[2] = anglegopro[2] + math.sin(CurTime() * 2) * math.cos(CurTime() * 1) * 2
-		anglegopro[1] = anglegopro[1] + math.cos(CurTime() * 1) * math.sin(CurTime() * 1.25) * 3
-		
-		hg.bone.Set(ply, "head", vector_origin, anglegopro, "gopro")
-		return GoProCam(ply, origin, angles, fov, znear, zfa)
+		local cam = GoProCam(ply, origin, view.angles, lerpfovadd2)
+		if cam then return cam end
 	end
 
 	if result == view then
+		if hg.KickView then hg.KickView(ply, view) end
 		traceBuilder.start = origin
 		traceBuilder.endpos = view.origin
 		local trace = hg.hullCheck(ply:EyePos() - vector_up * 10,view.origin,ply)
@@ -590,6 +571,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 	view.origin = eyePos
 	view.angles = angles
+	if hg.KickView then hg.KickView(ply, view) end
 
 	view.angles:Add(-vpang)
 	view.angles[3] = view.angles[3] + GetViewPunchAngles4()[3]
@@ -672,30 +654,8 @@ concommand.Add("-altlook",function()
 	altlook = false
 end)
 
-local MaxLookX,MinLookX = 55,-55 
-local MaxLookY,MinLookY = 45,-45
-
-hook.Add( "HG.InputMouseApply", "FreezeTurning", function( tbl )
-
-	MaxLookX,MinLookX = hg.MaxLookX or MaxLookX, hg.MinLookX or MinLookX
-	MaxLookY,MinLookY = hg.MaxLookY or MaxLookY, hg.MinLookY or MinLookY
-
-	if not altlook then
-		LookY = LerpFT(0.1, LookY, 0)
-		LookY = math.abs(LookY) > 0.01 and LookY or 0
-		LookX = LerpFT(0.1, LookX, 0)
-		LookX = math.abs(LookX) > 0.01 and LookX or 0
-	end
-	
-	if altlook and LocalPlayer():Alive() then
-		LookX = math.Clamp(LookX + tbl.x * 0.015, MinLookX, MaxLookX)
-    	LookY = math.Clamp(LookY + tbl.y * 0.015, MinLookY, MaxLookY)
-		
-		tbl.x = 0
-		tbl.y = 0
-	end
-
-end )
+-- (what the mouse does while it is held, and the body that goes with it: cl_look_pose.lua)
+function hg.AltLooking() return altlook end
 
 hg.CalcView = CalcView
 hook.Add("CalcView", "homigrad-view", function(ply, origin, angles, fov, znear, zfar)
@@ -762,12 +722,22 @@ local eyeangles = entmeta.EyeAngles
 local fLPly = LocalPlayer
 local IsValid = IsValid
 local function renderscene(pos, angle, fov)
+	-- a menu nobody can see through: do not draw the world for nothing
+	if hg.WorldCovered and hg.WorldCovered() then
+		render.Clear(0, 0, 0, 255, true, true)
+		return true
+	end
 	lply = IsValid(lply) and lply or fLPly()
 	
 	pos = eyepos(lply)
 	angle = eyeangles(lply)
-	local view = CalcView(lply, pos, angle, fov)
+	-- somebody else holds the camera (cl_killcam.lua)
+	local other = hg.SceneView and hg.SceneView()
+	if other then fov = other.fov or fov end
+	local view = other or CalcView(lply, pos, angle, fov)
 	viewOverride = view
+	hg.OtherEye = nil
+	hg.viewAt = view and view.origin -- (hg.ThroughOwnEyes in cl_fist_pose.lua)
 	
 	local invert = invertCam:GetBool()
 	
@@ -788,6 +758,10 @@ local function renderscene(pos, angle, fov)
 	if mapswithfog[map] then
 		renderView.zfar = zfar
 	end
+	-- the black start of a round: the HUD has to be drawn, the world behind it does not
+	local black = hg.WorldBlack and hg.WorldBlack()
+	if black then renderView.zfar = 16
+	elseif not mapswithfog[map] then renderView.zfar = nil end
 	//local cur = hg.GetCurrentCharacter(lply)
 	//if cur == lply then hg.renderOverride(cur, lply) end
 
@@ -823,45 +797,6 @@ end, "huynuck")]]
 hook.Add("RenderScene", "jopa", renderscene)
 
 local vector_zero = Vector(0,0,0)
-net.Receive("LookAway",function()
-	local ply = net.ReadEntity()
-	local LookX = net.ReadFloat()
-	local LookY = net.ReadFloat()
-	-- THE MOST TERRRRIBLE EXPPPLOIT EVERRR IS FFFRIXED!!!!!!!!!! :3 -w-
-	ply.LookX1 = math.Clamp(LookX,MinLookX,MaxLookX)
-	ply.LookY1 = math.Clamp(LookY,MinLookY,MaxLookY)
-	ply.LastLookSend = CurTime()
-end)
-
-local angle_use = Angle(0,0,0)
-hook.Add("Bones","HeadTurnAway",function(ply)
-	if (ply.head_netsendtime or 0) < CurTime() and ply == LocalPlayer() and (hg.IsChanged(LookX, "LookX") or hg.IsChanged(LookY, "LookY")) then
-		ply.head_netsendtime = CurTime() + 0.1
-		
-		net.Start("LookAway", true)
-			net.WriteFloat(LookX)
-			net.WriteFloat(LookY)
-		net.SendToServer()
-	end
-
-	local lply = ply == LocalPlayer()
-
-	if not lply and ((ply.LastLookSend or 0) + 1) < CurTime() then
-		ply.LookX = nil
-		ply.LookY = nil
-	end
-
-	ply.LookX = Lerp(0.1, ply.LookX or 0, lply and LookX or ply.LookX1 or 0)
-	ply.LookY = Lerp(0.1, ply.LookY or 0, lply and LookY or ply.LookY1 or 0)
-
-	local angle = angle_use
-	angle[2] = -(ply.LookY or 0) * 0.6
-	angle[3] = -(ply.LookX or 0) * 0.6
-
-	if !angle:IsEqualTol(angle_zero, 0.01) then
-		hg.bone.Set(ply, "head", vector_origin, angle, "headturn")
-	end
-end)
 
 local n = 35
 local color = Color(render.GetFogColor())

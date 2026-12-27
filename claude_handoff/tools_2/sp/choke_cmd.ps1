@@ -1,0 +1,643 @@
+. "C:\Users\Dante\AppData\Local\Temp\claude\s\482209410238\scratchpad\ed3.ps1"
+$sv=@'
+-- The chokehold (server).
+--
+-- Crouch by the head of someone on the floor, hold Alt+E on it: they are pulled
+-- up to sit against your chest with your arm round their neck. They kick, dig
+-- their heels in and claw at the arm. Mashing E fills a meter; full, and they
+-- punch you in the face over their shoulder and get out. The holder can squeeze
+-- with LMB, which costs breath, and lets go with Alt+E or by jumping.
+--
+-- weapon_hands_sh starts it, the two fiber wires use the same hold standing up.
+-- Everything that moves the held body is in here and goes through hg.BodyDrive:
+-- there used to be three systems pulling on the same limbs at once, which is why
+-- the body went wild.
+
+hg = hg or {}
+hg.Choke = hg.Choke or {}
+local C = hg.Choke
+
+local cvTime = CreateConVar("hg_choke_time", "16", FCVAR_ARCHIVE + FCVAR_NOTIFY, "Seconds in a chokehold until a healthy person passes out", 4, 90)
+local cvEscape = CreateConVar("hg_choke_escape", "1", FCVAR_ARCHIVE + FCVAR_NOTIFY, "How much every E press helps to get out of a chokehold (0 = no escape)", 0, 5)
+local cvBots = CreateConVar("hg_choke_bots", "1", FCVAR_ARCHIVE, "Bots fight back in a chokehold", 0, 1)
+
+local WUP, ZERO = Vector(0, 0, 1), Vector(0, 0, 0)
+local sin, cos, clamp, min, max, rand, pi = math.sin, math.cos, math.Clamp, math.min, math.max, math.Rand, math.pi
+local IsValid, CurTime = IsValid, CurTime
+
+local held = C.held or {} -- [ragdoll] = session
+C.held = held
+
+local function Owner(rag)
+	local ply = hg.RagdollOwner and hg.RagdollOwner(rag)
+	return IsValid(ply) and ply:IsPlayer() and ply or nil
+end
+
+function C.Get(rag) return held[rag] end
+
+-- the body someone is being held by, if any
+function C.Holding(ply)
+	for rag, S in pairs(held) do
+		if S.by == ply then return rag, S end
+	end
+end
+
+---------------------------------------------------------------------------
+-- start / stop
+---------------------------------------------------------------------------
+-- kind: "arm" (chokehold) or "wire"
+function C.Begin(by, rag, kind)
+	if not IsValid(by) or not IsValid(rag) then return end
+	local ply = Owner(rag)
+	local now = CurTime()
+	local fwd = by:EyeAngles():Forward()
+	local S = {
+		by = by, rag = rag, ply = ply, kind = kind or "arm", at = now,
+		yaw = by:EyeAngles().y, meter = 0, squeeze = 0, phase = rand(0, 6), roll = rand(0, 6),
+		act = "claw", actUntil = now + 0.7, w = { claw = 1, backL = 0, backR = 0, heave = 0 }, fwd = fwd,
+	}
+	held[rag] = S
+	rag.hgChoke = S
+
+	-- whatever else was moving this body lets go of it
+	if hg.StopRagdollStumble then hg.StopRagdollStumble(rag) end
+	if hg.Motor and hg.Motor.Stop then hg.Motor.Stop(rag, 0.15) end
+	if ply then
+		if hg.CancelGetup then hg.CancelGetup(ply) end
+		if hg.ClearFakeHandGrabs then hg.ClearFakeHandGrabs(rag) end
+		ply:SetNWBool("BeingChoked", true)
+		ply:SetNWFloat("ChokeMeter", 0)
+		ply:SetNWEntity("ChokedBy", by)
+	end
+	if by:IsPlayer() then by:SetNWFloat("ChokeMeter", 0) end
+	rag:EmitSound("physics/body/body_medium_impact_soft" .. math.random(1, 7) .. ".wav", 62, math.random(92, 104))
+	return S
+end
+
+function C.End(rag)
+	local S = held[rag]
+	held[rag] = nil
+	if IsValid(rag) then rag.hgChoke = nil end
+	if not S then return end
+	local ply = S.ply
+	if IsValid(ply) then
+		ply:SetNWBool("BeingChoked", false)
+		ply:SetNWEntity("ChokedBy", NULL)
+		if ply.organism then ply.organism.hgChoked = nil end
+	end
+end
+
+-- end it whoever started it
+function hg.BreakChoke(rag)
+	if not IsValid(rag) then return end
+	local by = rag.Strangler
+	if IsValid(by) and by:IsPlayer() then
+		for _, wep in ipairs(by:GetWeapons()) do
+			if wep.GetStrangling and wep:GetStrangling() then
+				local stop = wep.ForceStopStrangle or wep.BreakStrangle
+				if stop then stop(wep) end
+			end
+			if wep.StopChoke and wep.GetIsChoking and wep:GetIsChoking() then wep:StopChoke() end
+		end
+	end
+	rag.Strangler, rag.StrangleLocked = nil, nil
+	if rag._oldCollisionGroup then
+		rag:SetCollisionGroup(rag._oldCollisionGroup)
+		rag._oldCollisionGroup = nil
+	end
+	C.End(rag)
+end
+-- nothing is left pulling on the body any more once a hold ends
+function hg.ReleaseChokeShadow(rag) C.End(rag) end
+
+---------------------------------------------------------------------------
+-- moving the body
+---------------------------------------------------------------------------
+local function Turned(from, to, k)
+	-- opposite directions have no way between them: go round the side
+	if from:Dot(to) < -0.85 then from = from + from:Cross(math.abs(from.z) < 0.9 and WUP or Vector(1, 0, 0)):GetNormalized() * 0.8 end
+	local v = from + (to - from) * k
+	if v:LengthSqr() < 0.0001 then return Vector(to) end
+	v:Normalize()
+	return v
+end
+
+local PULL = { gain = 9, top = 230, spin = 420, push = 2600 }
+local HOLD = { gain = 13, top = 340, spin = 720, push = 5200 }
+local GRIP = { "claw", "backL", "backR", "heave" }
+
+local function NextAct(S, now, heat)
+	local n = math.random()
+	if S.kind == "arm" and n < 0.2 + 0.15 * heat then S.act = "heave"
+	elseif n < 0.55 then S.act = math.random(2) == 1 and "backL" or "backR"
+	else S.act = "claw" end
+	S.actUntil = now + rand(0.7, 1.5) * (1.25 - 0.5 * heat)
+end
+
+-- how tall the holder's shoulders are right now
+local function Shoulder(by)
+	if not by:IsPlayer() then return 34 end
+	local eye = by:GetCurrentViewOffset().z
+	return clamp(eye * 0.62 + 17, 32, 58)
+end
+
+local function Drive(S, now, dt)
+	local BD = hg.BodyDrive
+	local rag, by, ply = S.rag, S.by, S.ply
+	local body = S.body
+	if not body then
+		body = BD.Build(rag)
+		if not body then return end
+		S.body = body
+		local P = body.parts
+		S.from = P.pelvis.phys:GetPos() - by:GetPos()
+		S.fromUp, S.fromFront = BD.PelvisFrame(body)
+		S.fromChest, S.fromChestFront = BD.SpineFrame(body)
+	end
+	if not BD.Alive(body) then return end
+	BD.Limp(body, now)
+	local P = body.parts
+	local org = IsValid(ply) and ply.organism or nil
+	local out = not org or org.otrub or not org.alive or (IsValid(ply) and not ply:Alive())
+	local broken = org and (org.spine3 or 0) >= (hg.organism and hg.organism.fake_spine3 or 1)
+	local legsDead = out or broken or org and (org.spine1 or 0) >= (hg.organism and hg.organism.fake_spine1 or 1)
+
+	-- the holder turns, the body comes round after them
+	local yaw = by:EyeAngles().y
+	S.yaw = math.ApproachAngle(S.yaw, yaw, dt * clamp(math.abs(math.AngleDifference(yaw, S.yaw)) * 4, 0, 130))
+	local aim = Angle(0, S.yaw, 0)
+	local fwd, left = aim:Forward(), -aim:Right()
+
+	-- strength: runs out with the air
+	local air = org and org.o2 and org.o2[1] or 0
+	local energy = out and 0 or clamp((air - 3) / 13, 0.12, 1)
+	S.energy = energy
+	local heat = clamp(S.heat or 0, 0, 1) * energy
+	local rate = (0.75 + 1.35 * heat) * (0.35 + 0.65 * energy)
+	S.phase = (S.phase + dt * rate * pi * 2) % (pi * 200)
+	S.roll = (S.roll + dt * (1.6 + 3 * heat)) % (pi * 200)
+	if now >= S.actUntil then NextAct(S, now, heat) end
+	local w = S.w
+	for i = 1, #GRIP do
+		local k = GRIP[i]
+		w[k] = w[k] + ((k == S.act and not out and 1 or 0) - w[k]) * BD.Near(dt, 7)
+	end
+	local heave = w.heave * energy
+
+	-- the seat: hips on the floor, back against the holder's chest. Standing up
+	-- (the wire) the same pose just hangs higher, with the heels on the floor.
+	local e = BD.Smooth((now - S.at) / (S.kind == "wire" and 0.45 or 0.85))
+	local base = by:GetPos()
+	local squeeze = S.squeeze
+	local lean = math.rad(17 + 5 * sin(S.roll * 0.7) * energy + 9 * heave + 3 * squeeze)
+	local torso = 23
+	local wag = sin(S.roll) * (3 + 11 * heat) * energy     -- side to side
+	local twist = sin(S.roll * 0.61 + 1) * (4 + 13 * heat) * energy
+	local chest = BD.Turn(WUP * cos(lean) - fwd * sin(lean), fwd, wag)
+	local chestFront = BD.Turn(BD.Flat(fwd, chest):GetNormalized(), chest, twist)
+
+	local out1 = S.kind == "wire" and 16 or 20
+	local root = base + fwd * (out1 + 3 * heave) + left * (wag * 0.16)
+	local seat = BD.Floor(root.x, root.y, base.z, 30, 45) or base.z
+	local tall = Shoulder(by)
+	local hips = max(seat + 5.6, base.z + tall - 5 - torso * cos(lean))
+	root.z = hips + heave * 5.5 + (S.kind == "arm" and 0 or 0)
+
+	local pup = BD.Turn(chest, chestFront, -wag * 0.5)
+	pup = (pup + chestFront * (0.12 - 0.35 * heave)):GetNormalized()
+	local pf = BD.Flat(chestFront, pup):GetNormalized()
+
+	local o = HOLD
+	if e < 1 then
+		o = PULL
+		root = LerpVector(e, base + S.from, root)
+		-- over the ground, not through it
+		root.z = max(root.z, (BD.Floor(root.x, root.y, base.z, 34, 45) or seat) + 5)
+		pup, pf = Turned(S.fromUp, pup, e), Turned(S.fromFront, pf, e)
+		pf = BD.Flat(pf, pup):GetNormalized()
+		chest, chestFront = Turned(S.fromChest, chest, e), Turned(S.fromChestFront, chestFront, e)
+		chestFront = BD.Flat(chestFront, chest):GetNormalized()
+	end
+	local pleft = pup:Cross(pf)
+	local cleft = chest:Cross(chestFront)
+
+	local ang, k = S.ang or {}, S.k or {}
+	S.ang, S.k = ang, k
+	for key in pairs(ang) do ang[key] = nil end
+	for key in pairs(k) do k[key] = nil end
+	ang.pelvis, ang.spine = BD.PelvisAng(pup, pf), BD.SpineAng(chest, chestFront)
+
+	-- the arm under the chin tips the head back; out cold it hangs over the arm
+	local nod = out and 34 or -10 - 6 * squeeze + 5 * sin(S.roll * 1.7) * energy
+	local shake = out and 0 or sin(S.roll * 1.3) * (6 + 12 * heat) * energy
+	local hup = BD.Turn(BD.Turn(chest, cleft, nod), chest, shake)
+	local hfront = BD.Turn(BD.Turn(chestFront, cleft, nod), chest, shake)
+	ang.head = BD.HeadAng(hup, BD.Flat(hfront, hup):GetNormalized())
+
+	k.pelvis = S.kind == "wire" and 0.4 or out and 0.35 or 0.5
+	k.spine, k.head = 0.75, 0.6
+
+	local pos = BD.Place(body, root, ang)
+
+	-- legs: pedalling, heels digging in; both planted to heave the hips up
+	if not legsDead and e > 0.25 then
+		for i = 1, 2 do
+			local side, s = i == 1 and "R" or "L", i == 1 and -1 or 1
+			local hip = pos["th" .. side]
+			if hip and P["ca" .. side] then
+				local p = S.phase + (i == 1 and 0 or pi)
+				local push, lift = 0.5 - 0.5 * cos(p), max(sin(p), 0)
+				-- out along the floor with the heel down, back with the knee up
+				local far = Lerp(heave, 0.5 + (0.3 + 0.14 * heat) * push, 0.6)
+				local up = (2 + (5 + 9 * heat) * lift) * (1 - heave) * (0.4 + 0.6 * energy)
+				local way = BD.Turn(BD.Flat(pf, WUP):GetNormalized(), WUP, s * (7 + 5 * heat * sin(S.roll * 0.83 + i)))
+				local ankle = hip + way * (body.leg * far) + pleft * (s * 1.5)
+				local ground = BD.Floor(ankle.x, ankle.y, base.z, 26, 40) or seat
+				ankle.z = ground + body.ankle + up
+				if S.kick and S.kick.side == side then
+					-- every press of E is a real kick
+					local t = (now - S.kick.at) / 0.3
+					if t < 1 then
+						local f = sin(t * pi)
+						ankle = ankle + way * (body.leg * 0.35 * f) + WUP * (8 * f)
+					end
+				end
+				local toe = (way * 0.45 + WUP * 0.9):GetNormalized()
+				BD.Leg(body, ang, side, hip, ankle, (WUP * 0.9 + way * 0.3 + pleft * (s * 0.22)):GetNormalized(), pleft, toe)
+				local n = 0.4 + 0.35 * energy
+				k["th" .. side], k["ca" .. side], k["ft" .. side] = n, n, n * 0.8
+			end
+		end
+	end
+
+	-- arms: fingers under the arm at the throat, prying; now and then one of them
+	-- reaches back for the holder's face
+	if not out and not broken and e > 0.15 then
+		local head = pos.head or (pos.spine + chest * 11)
+		local throat = head - chest * 2 + chestFront * 3.4
+		for i = 1, 2 do
+			local side, s = i == 1 and "R" or "L", i == 1 and -1 or 1
+			local shoulder = pos["up" .. side]
+			if shoulder and P["fo" .. side] and not org[(i == 1 and "rarm" or "larm") .. "amputated"] then
+				local pry = max(sin(S.roll * 2.1 + (i == 1 and 0 or pi)), 0) * (1.5 + 3 * heat) * energy
+				local claw = throat + cleft * (s * (3.6 + pry * 0.7)) + chestFront * (1.2 + pry) - chest * (1.4 + (1 - energy) * 7)
+				local back = shoulder + chest * (body.arm * 0.66) - chestFront * (body.arm * (0.3 + 0.08 * sin(S.roll * 2.6)))
+					+ cleft * (s * (1 + 3 * sin(S.roll * 1.9)))
+				local r = w["back" .. side] * energy
+				local wrist = LerpVector(r, claw, back)
+				local palm, fingers = nil, nil
+				if S.punch and S.punch.side == side then
+					-- drawn in front of the chest, then over the shoulder into the face
+					local t = (now - S.punch.at) / C.PUNCH
+					local cock = shoulder + chestFront * 12 - chest * 5 - cleft * (s * 4)
+					local face = S.punch.face or back
+					if t < 0.45 then wrist = LerpVector(BD.Smooth(t / 0.4), wrist, cock)
+					else wrist = LerpVector(BD.Smooth((t - 0.45) / 0.4), cock, face) end
+				elseif r < 0.5 then
+					palm = throat - wrist
+					fingers = (cleft * -s + chest * 0.5):GetNormalized()
+				end
+				local pole = cleft * (s * 0.8) + chestFront * 0.5 - chest * (0.35 - 0.7 * r)
+				BD.Arm(body, ang, side, shoulder, wrist, pole, palm, fingers)
+				local n = (0.35 + 0.35 * energy) * (S.punch and S.punch.side == side and 1.5 or 1)
+				k["up" .. side], k["fo" .. side], k["ha" .. side] = min(n, 0.95), min(n, 0.95), min(n * 0.9, 0.9)
+			end
+		end
+	end
+
+	BD.Follow(body, root, ang, k, dt, o)
+
+	-- stuck behind something, or the holder has walked away from it
+	local real = P.spine.phys:GetPos()
+	local far = real:DistToSqr(pos.spine) > 34 * 34
+	S.lost = far and e >= 1 and (S.lost or 0) + dt or 0
+	return S.lost < 0.9
+end
+
+---------------------------------------------------------------------------
+-- the fight
+---------------------------------------------------------------------------
+C.PUNCH = 0.4
+
+local function Fitness(ply)
+	local org = IsValid(ply) and ply.organism
+	if not org then return 1 end
+	local stam = org.stamina and org.stamina[1] and clamp(org.stamina[1] / 180, 0, 1) or 1
+	local pain = clamp((org.pain or 0) / 90, 0, 1)
+	local blood = clamp((org.blood or 5000) / 5000, 0, 1)
+	return clamp(0.35 + 0.35 * stam + 0.3 * blood - 0.35 * pain, 0.25, 1)
+end
+
+local function Press(S, now)
+	if S.punch or not IsValid(S.ply) then return end
+	local org = S.ply.organism
+	if not org or org.otrub then return end
+	if now - (S.pressed or 0) < 0.06 then return end
+	S.pressed = now
+	S.heat = min((S.heat or 0) + 0.2, 1)
+	S.kick = { side = S.kick and S.kick.side == "R" and "L" or "R", at = now }
+	local fair = clamp(Fitness(S.ply) / Fitness(S.by), 0.55, 1.6)
+	S.meter = min(S.meter + 0.062 * cvEscape:GetFloat() * fair * (0.5 + 0.5 * (S.energy or 1)), 1)
+	if org.stamina and org.stamina.subadd ~= nil then org.stamina.subadd = org.stamina.subadd + 0.8 end
+	if now > (S.rustle or 0) then
+		S.rustle = now + 0.28
+		S.rag:EmitSound("player/clothes_generic_foley_0" .. math.random(1, 5) .. ".wav", 60, math.random(95, 115), 0.5)
+	end
+	if S.meter >= 1 then
+		S.punch = { at = now, side = math.random(3) == 1 and "L" or "R" }
+	end
+end
+
+function C.Squeeze(by)
+	local rag, S = C.Holding(by)
+	if not S or S.punch then return end
+	local now = CurTime()
+	if now - (S.squeezed or 0) < 0.12 then return end
+	local org = by.organism
+	if org and org.stamina and org.stamina[1] then
+		if org.stamina[1] < 25 then return end
+		org.stamina[1] = max(org.stamina[1] - 2.4, 0)
+	end
+	S.squeezed = now
+	S.squeeze = min(S.squeeze + 0.45, 1)
+	S.meter = max(S.meter - 0.02, 0)
+end
+
+-- the punch lands
+local function Out(S)
+	local by, ply, rag = S.by, S.ply, S.rag
+	hg.BreakChoke(rag)
+	if IsValid(ply) then ply:SetNWFloat("ChokeEscapedAt", CurTime()) end
+	if not IsValid(by) or not by:IsPlayer() or not by:Alive() then return end
+
+	local away = by:GetPos() - rag:GetPos()
+	away.z = 0
+	away:Normalize()
+	local head = by:GetPos() + Vector(0, 0, Shoulder(by) + 8)
+	sound.Play("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", head, 76, math.random(100, 112))
+	local org = by.organism
+	if org then
+		org.painadd = (org.painadd or 0) + 14
+		org.disorientation = max(org.disorientation or 0, 1.4)
+	end
+	if hg.StartNosebleed and math.random() < 0.45 then hg.StartNosebleed(by, 1, 25) end
+	by:ViewPunch(Angle(-14, math.Rand(-7, 7), math.Rand(-9, 9)))
+	if hg.organism and hg.organism.AddWoundManual == nil then end
+
+	-- over backwards off their heels
+	if not IsValid(by.FakeRagdoll) then
+		hg.AddForceRag(by, 10, away * 1500 + WUP * 300, 0.3)
+		hg.AddForceRag(by, 1, away * 2600 + WUP * 500, 0.3)
+		timer.Simple(0, function()
+			if IsValid(by) and by:Alive() and not IsValid(by.FakeRagdoll) then hg.Fake(by) end
+		end)
+	end
+	-- and the one who got out rolls clear
+	for i = 0, rag:GetPhysicsObjectCount() - 1 do
+		local phys = rag:GetPhysicsObjectNum(i)
+		if IsValid(phys) then phys:AddVelocity(away * -90 + WUP * 25) end
+	end
+end
+
+local function Step(S, now, dt)
+	local rag, by, ply = S.rag, S.by, S.ply
+	if not IsValid(by) or rag.StrangleLocked ~= true or rag.Strangler ~= by then C.End(rag) return end
+	if by:IsPlayer() and not by:Alive() then hg.BreakChoke(rag) return end
+	if IsValid(ply) and ply.FakeRagdoll ~= rag then hg.BreakChoke(rag) return end
+
+	S.heat = max((S.heat or 0) - dt * 0.55, 0)
+	S.squeeze = max(S.squeeze - dt * 1.1, 0)
+
+	local org = IsValid(ply) and ply:Alive() and ply.organism or nil
+	if org then
+		org.hgChoked = true -- no breath gets in (organism/tier_1/modules/sv_lungs.lua)
+		local loss = 26 / cvTime:GetFloat() - 0.6
+		loss = max(loss, 0.1) * (1 + 0.5 * S.squeeze)
+		if now - S.at > 0.6 and org.o2 and org.o2[1] then org.o2[1] = max(org.o2[1] - loss * dt, 0) end
+		if org.adrenalineAdd ~= nil then org.adrenalineAdd = min(org.adrenalineAdd + 0.05 * dt, 4) end
+		local long = now - S.at
+		if long > 12 and (org.trachea or 0) < 0.6 then org.trachea = min((org.trachea or 0) + dt * 0.008, 0.6) end
+		-- held on after they have gone limp
+		if org.otrub and org.o2 and (org.o2[1] or 0) < 2 then org.brain = min((org.brain or 0) + dt * 0.012, 1) end
+
+		if by:IsPlayer() and zb and S.kind == "arm" and now >= (S.karma or 0) then
+			S.karma = now + 0.5
+			local dmg = DamageInfo()
+			dmg:SetAttacker(by)
+			hook.Run("HomigradDamage", ply, dmg, HITGROUP_RIGHTARM, rag, 0.5 * (zb.MaximumHarm or 10) / 50)
+		end
+
+		if org.otrub then
+			if not S.gone then
+				S.gone = true
+				S.meter, S.punch = 0, nil
+				if by:IsPlayer() and by.Notify then by:Notify("They've gone limp.", 5, "choke_limp", 0) end
+			end
+		else
+			S.gone = nil
+			if ply:IsBot() and cvBots:GetBool() and now >= (S.botNext or S.at + 1) then
+				S.botNext = now + rand(0.12, 0.26)
+				Press(S, now)
+			end
+			S.meter = max(S.meter - dt * (0.13 + 0.07 * S.squeeze), 0)
+			-- fighting for air
+			if now >= (S.gasp or S.at + 1.2) then
+				S.gasp = now + rand(1.6, 3)
+				local her = ThatPlyIsFemale and ThatPlyIsFemale(ply)
+				rag:EmitSound(S.energy and S.energy < 0.4 and "breathing/agonalbreathing_" .. math.random(13) .. ".wav"
+					or her and "breathing/inhale/female/inhale_0" .. math.random(5) .. ".wav"
+					or "breathing/inhale/male/inhale_0" .. math.random(4) .. ".wav", 55, 100)
+			end
+		end
+		if now >= (S.sent or 0) then
+			S.sent = now + 0.1
+			local m = math.Round(S.meter, 2)
+			if S.shown ~= m then
+				S.shown = m
+				ply:SetNWFloat("ChokeMeter", m)
+				if by:IsPlayer() then by:SetNWFloat("ChokeMeter", m) end
+			end
+		end
+	end
+
+	if S.punch then
+		if not S.punch.face then
+			local aim = Angle(0, S.yaw, 0)
+			S.punch.face = by:GetPos() + aim:Forward() * 8 + Vector(0, 0, Shoulder(by) + 8)
+		end
+		if now - S.punch.at >= C.PUNCH then Out(S) return end
+	end
+
+	if Drive(S, now, dt) == false then hg.BreakChoke(rag) end
+end
+
+local warned = false
+hook.Add("Think", "hg_chokehold", function()
+	if next(held) == nil then return end
+	local now, dt = CurTime(), min(FrameTime(), 0.05)
+	for rag, S in pairs(held) do
+		if not IsValid(rag) then
+			C.End(rag)
+		else
+			local ok, err = pcall(Step, S, now, dt)
+			if not ok then
+				hg.BreakChoke(rag)
+				if not warned then warned = true ErrorNoHalt("[chokehold] " .. tostring(err) .. "\n") end
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------------------
+-- keys
+---------------------------------------------------------------------------
+hook.Add("KeyPress", "hg_chokehold", function(ply, key)
+	if next(held) == nil then return end
+	if key == IN_USE or key == IN_ATTACK then
+		local rag = ply.FakeRagdoll
+		local S = IsValid(rag) and held[rag]
+		if S and S.ply == ply then
+			if key == IN_USE then Press(S, CurTime()) else C.Stab(S) end
+			return
+		end
+	end
+	if key == IN_ATTACK then
+		local _, S = C.Holding(ply)
+		if S and S.kind == "arm" then C.Squeeze(ply) end
+	end
+end)
+
+-- a small blade in the hand of the one being held: into the arm that holds them
+local SHARP = { "knife", "shard", "glass", "scalpel", "switchblade", "razor" }
+function C.Blade(ply)
+	local wep = IsValid(ply) and ply:GetActiveWeapon()
+	if not IsValid(wep) then return end
+	local class = wep:GetClass():lower()
+	for i = 1, #SHARP do
+		if class:find(SHARP[i], 1, true) then return wep end
+	end
+end
+
+function C.Stab(S)
+	local now, ply, by = CurTime(), S.ply, S.by
+	if S.punch or now < (S.nextStab or 0) or not IsValid(by) or not by:IsPlayer() then return end
+	if not ply.organism or ply.organism.otrub then return end
+	local wep = C.Blade(ply)
+	if not wep then return end
+	S.nextStab = now + 0.8
+	S.heat, S.act, S.actUntil = 1, "backR", now + 0.6
+	local at = by:GetPos() + Vector(0, 0, Shoulder(by) - 2)
+	sound.Play("weapons/knife/knife_slash1.wav", at, 70, math.random(95, 110), 0.7)
+	if math.random() > 0.5 then return end
+	local dmg = DamageInfo()
+	dmg:SetDamage(8)
+	dmg:SetDamageType(DMG_SLASH)
+	dmg:SetAttacker(ply)
+	dmg:SetInflictor(wep)
+	dmg:SetDamagePosition(at)
+	hg.BreakChoke(S.rag)
+	by:TakeDamageInfo(dmg)
+end
+
+---------------------------------------------------------------------------
+-- what someone in a hold can't do
+---------------------------------------------------------------------------
+hook.Add("CanControlFake", "hg_chokehold", function(_, rag)
+	if IsValid(rag) and rag.StrangleLocked == true then return false end
+end)
+hook.Add("Should Fake Up", "hg_chokehold", function(ply)
+	local rag = IsValid(ply) and ply.FakeRagdoll
+	if IsValid(rag) and rag.StrangleLocked then return false end
+end)
+hook.Add("PlayerDeath", "hg_chokehold", function(ply)
+	local rag = C.Holding(ply)
+	if IsValid(rag) then hg.BreakChoke(rag) end
+end)
+hook.Add("PlayerDisconnected", "hg_chokehold", function(ply)
+	local rag = C.Holding(ply)
+	if IsValid(rag) then hg.BreakChoke(rag) end
+end)
+hook.Add("EntityRemoved", "hg_chokehold", function(ent)
+	if held[ent] then C.End(ent) end
+end)
+
+local MUTE = { "I can't breathe... I can't speak...", "No sound comes out.", "Can't... make... a sound...", "Only a choke comes out." }
+local function Mute(ply)
+	if (ply.hgChokeMute or 0) > CurTime() then return end
+	ply.hgChokeMute = CurTime() + 2
+	ply:Notify(MUTE[math.random(#MUTE)], 2, "choke_no_voice", 0, nil, Color(255, 90, 90))
+end
+hook.Add("HG_PlayerCanHearPlayersVoice", "hg_chokehold", function(_, speaker)
+	if IsValid(speaker) and speaker:GetNWBool("BeingChoked", false) then return false end
+end)
+hook.Add("PlayerStartVoice", "hg_chokehold", function(ply)
+	if IsValid(ply) and ply:GetNWBool("BeingChoked", false) then Mute(ply) end
+end)
+hook.Add("HG_CanDoPhrase", "hg_chokehold", function(ply)
+	if IsValid(ply) and ply:GetNWBool("BeingChoked", false) then Mute(ply) return true end
+end)
+
+---------------------------------------------------------------------------
+-- choke_test        a bot is dropped in front of you and you hold it
+-- choke_test me     a bot holds you: mash E
+-- choke_test stop
+---------------------------------------------------------------------------
+concommand.Add("choke_test", function(ply, _, args)
+	if not IsValid(ply) or not ply:IsAdmin() then return end
+	if args[1] == "stop" then
+		for rag in pairs(held) do hg.BreakChoke(rag) end
+		return
+	end
+	local bot
+	for _, p in player.Iterator() do
+		if p:IsBot() and p:Alive() and not IsValid(p.FakeRagdoll) then bot = p break end
+	end
+	if not bot then ply:ChatPrint("Needs a living, standing bot (type bot in the console).") return end
+	local by, victim = ply, bot
+	if args[1] == "me" then by, victim = bot, ply end
+	local aim = Angle(0, ply:EyeAngles().y, 0)
+	bot:SetPos(ply:GetPos() + aim:Forward() * 34 + WUP * 4)
+	if by == bot then bot:SetEyeAngles(Angle(0, aim.y + 180, 0)) end
+	timer.Simple(0.1, function()
+		if not IsValid(by) or not IsValid(victim) then return end
+		if not IsValid(victim.FakeRagdoll) then hg.Fake(victim, nil, nil, true) end
+		timer.Simple(0.9, function()
+			if not IsValid(by) or not IsValid(victim) or not IsValid(victim.FakeRagdoll) then return end
+			local hands = by:GetWeapon("weapon_hands_sh")
+			if not IsValid(hands) then hands = by:Give("weapon_hands_sh") end
+			if not IsValid(hands) then ply:ChatPrint("No hands.") return end
+			by:SelectWeapon("weapon_hands_sh")
+			timer.Simple(0.1, function()
+				if IsValid(hands) and IsValid(victim) and IsValid(victim.FakeRagdoll) then hands:StartChoke(victim.FakeRagdoll, true) end
+			end)
+		end)
+	end)
+end)
+'@
+$sv=$sv.Replace("`r`n","`n").Replace("	if hg.organism and hg.organism.AddWoundManual == nil then end`n","").Replace(" + (S.kind == `"arm`" and 0 or 0)","").Replace("yaw = by:EyeAngles().y, meter","yaw = by:EyeAngles().y, energy = 1, meter").Replace("	local fwd = by:EyeAngles():Forward()`n","").Replace(", fwd = fwd,",",")
+New-Lua "lua\homigrad\fake\sv_chokehold.lua" $sv
+$sh=@'
+-- The chokehold, both sides: the holder stays down on their haunches and can only
+-- drag the body slowly along (server/fake/sv_chokehold.lua has the rest).
+
+local function Holding(ply)
+	local wep = ply:GetActiveWeapon()
+	return IsValid(wep) and wep.GetIsChoking ~= nil and wep:GetIsChoking()
+end
+
+hook.Add("StartCommand", "hg_chokehold", function(ply, cmd)
+	if not Holding(ply) then return end
+	cmd:SetButtons(bit.band(bit.bor(cmd:GetButtons(), IN_DUCK), bit.bnot(IN_SPEED)))
+end)
+
+hook.Add("HG_MovementCalc_2", "hg_chokehold", function(mul, ply)
+	if IsValid(ply) and Holding(ply) then mul[1] = mul[1] * 0.45 end
+end)
+'@
+New-Lua "lua\homigrad\fake\sh_chokehold.lua" $sh.Replace("`r`n","`n").Replace("server/fake/","fake/")
+$h=L "lua\weapons\weapon_hands_sh.lua"
+$i=$h.IndexOf("function SWEP:StartChoke(rag)"); $j=$h.IndexOf("function SWEP:StopChoke()"); "start $i stop $j"
+$k=$h.IndexOf("		if self.GetIsChoking and self:GetIsChoking() then`n			local rag = self.GetChokeTarget"); "think $k"
+$h.Substring($h.IndexOf("function SWEP:HandleAltUse")-60,1700)
+$h.Substring($k,200)
+gc "C:\Users\Dante\AppData\Local\Temp\claude\s\482209410238\scratchpad\ed3.ps1" | select -First 60

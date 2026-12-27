@@ -39,12 +39,12 @@ end
 function MODE:CheckAlivePlayers()
 	local tbl = {}
 
-	for i, info in pairs(team_GetAllTeams()) do
+	for i, info in pairs(team.GetAllTeams()) do
 		if i == TEAM_UNASSIGNED or i == TEAM_SPECTATOR then continue end
 		tbl[i] = {}
 	end
 
-	for _, ply in ipairs(player_GetAll()) do
+	for _, ply in ipairs(player.GetAll()) do
 		if ply:Team() == TEAM_UNASSIGNED or ply:Team() == TEAM_SPECTATOR then continue end
 		if not ply:Alive() and ply.Lives and ply.Lives < 1 then continue end
 		if ply.organism and (ply.organism.incapacitated or ply.organism.dying) and ply.Lives and ply.Lives < 1 then continue end
@@ -109,7 +109,7 @@ local RussiaEquipment = {
 local NatoEquipment = {
 	["default"] = {
 		Primary = "weapon_m16a2",
-		Secondary = "weapon_zb_1911",
+		Secondary = "weapon_m1911",
 		Other = {"weapon_hands_sh","weapon_sogknife","weapon_hg_grenade_tpik","weapon_bandage_sh","weapon_medkit_sh","weapon_tourniquet"},
 		Ammo = {},
 		Attachments = {
@@ -121,7 +121,7 @@ local NatoEquipment = {
 	},
 	["machinegunner"] = {
 		Primary = "weapon_m60",
-		Secondary = "weapon_zb_1911",
+		Secondary = "weapon_m1911",
 		Other = {"weapon_hands_sh","weapon_sogknife","weapon_hg_grenade_tpik","weapon_bandage_sh","weapon_medkit_sh","weapon_tourniquet"},
 		Ammo = {},
 		Attachments = {
@@ -132,8 +132,8 @@ local NatoEquipment = {
 		Armor = {"vest1","helmet1"}
 	},
 	["sniper1"] = {
-		Primary = "weapon_g3sg1",
-		Secondary = "weapon_zb_1911",
+		Primary = "weapon_sr25",
+		Secondary = "weapon_m1911",
 		Other = {"weapon_hands_sh","weapon_sogknife","weapon_medkit_sh"},
 		Ammo = {},
 		Attachments = {

@@ -169,7 +169,6 @@ function SWEP:DoRT()
 		drawviewmodel = false,
 		fov = math.max(self.ZoomFOV,0.5) / dist * 12,
 		znear = 1,
-		zfar = zfar,
 		bloomtone = false
 	}
 	--debugoverlay.Axis(rt.origin,rt.angles,5,1)

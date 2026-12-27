@@ -49,11 +49,10 @@ function MODE:HUDPaint()
     local StartTime = zb.ROUND_START or CurTime()
 	self:AddHudPaint()
 	if StartTime + 20 > CurTime() then
-		draw.SimpleText( string.FormattedTime(StartTime + 20 - CurTime(), "%02i:%02i:%02i"	), "ZB_HomicideMedium", sw * 0.5, sh * 0.95, Color(255,255,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		if StartTime + 10 < CurTime() then hg.RoundTimer("tdm_buy", "Buy time", StartTime + 20, 20) end
 		draw.SimpleText( "Press F3 to open buymenu", "ZB_HomicideMedium", sw * 0.5, sh * 0.9, Color(255,255,255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	else
-		local time = string.FormattedTime( math.max(StartTime + (zb.ROUND_TIME or 400) - CurTime(), 0), "%02i:%02i:%02i" )
-		draw.SimpleText( time, "ZB_HomicideMedium", sw * 0.5, sh * 0.95, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		hg.RoundTimer("tdm", "Round", StartTime + (zb.ROUND_TIME or 400), zb.ROUND_TIME or 400)
 	end
 
     if StartTime + 20 < CurTime() then return end
@@ -118,11 +117,13 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
+	if IsValid(hmcdEndMenu) and hmcdEndMenu ~= hg.FracRoundEndPanel then
 		hmcdEndMenu:Remove()
 		hmcdEndMenu = nil
 	end
 	Dynamic = 0
+	-- FracRoundEnd: the card screen (lua/homigrad/roundend) replaces this menu
+	if hg.OpenRoundEndScreen then return end
 	hmcdEndMenu = vgui.Create("ZFrame")
 
     surface.PlaySound("ambient/alarms/warningbell1.wav")
@@ -287,7 +288,7 @@ local function PaintPanel(self,w,h)
     surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
 end
 
-local gradient_l = Material("vgui/gradient-l")
+local gradient_l = hg.GradMat("vgui/gradient-l")
 
 local function PaintPanel1(self,w,h)
 	surface.SetDrawColor( 0, 0, 0,155)

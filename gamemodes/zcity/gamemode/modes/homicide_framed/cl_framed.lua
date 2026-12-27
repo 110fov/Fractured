@@ -12,7 +12,7 @@ if base then
 	base.TypeObjectives = base.TypeObjectives or {}
 	base.TypeObjectives.framed = {
 		traitor = {
-			objective = "You have targets to eliminate. Press F4 for clues on who they are. The police are already here.",
+			objective = "You have targets to eliminate. Open your weapon wheel for clues on who they are. The police are already here.",
 			name = "the Killer",
 			color1 = Color(190, 0, 0),
 			color2 = Color(190, 0, 0),
@@ -32,22 +32,52 @@ if base then
 end
 
 -- ============================================================================
--- Traitor target panel (F4, next to the normal traitor panel)
+-- Traitor target panel: the same black glass as the traitor panel, on the
+-- left. Shows while the weapon wheel is open; F4 pins it (shared with the
+-- traitor panel through hg.FracTraitorPinned).
 -- ============================================================================
 
 local targets = {} -- {text, dead}
 local nextHint = 0
 local changedAt = 0
+local slide
 
-local panel = {
-	visible = true,
-	slide = 0,
-	width = 340,
-	lastToggle = 0,
-	bg = Color(30, 0, 0, 230),
-	border = Color(180, 0, 0, 255),
-	inner = Color(90, 0, 0, 150),
-}
+local function TU(n) return math.floor(n * ScrH() / 1080) end
+local function Fonts()
+	local face = (hg and hg.settingsUI and hg.settingsUI.FontFace) or "Georgia"
+	local function mk(n, s, w, it)
+		surface.CreateFont(n, { font = face, size = math.max(10, TU(s)), weight = w or 400, italic = it, antialias = true, extended = true })
+	end
+	mk("FracFR_Cap", 13, 600)
+	mk("FracFR_Title", 30, 600, true)
+	mk("FracFR_Clue", 20, 400)
+end
+Fonts()
+hook.Add("OnScreenSizeChanged", "FracFR_Fonts", Fonts)
+
+local function Fit(text, font, maxW)
+	surface.SetFont(font)
+	if surface.GetTextSize(text) <= maxW then return text end
+	while surface.GetTextSize(text .. "...") > maxW do
+		local off = utf8.offset(text, -1)
+		if not off or off <= 1 then break end
+		text = text:sub(1, off - 1)
+	end
+	return string.TrimRight(text) .. "..."
+end
+
+local function Applies()
+	local ply = LocalPlayer()
+	return #targets > 0 and IsValid(ply) and ply.isTraitor and ply:Alive()
+end
+
+hg.FracTraitorPanelOwners = hg.FracTraitorPanelOwners or {}
+hg.FracTraitorPanelOwners.framed = Applies
+
+local function Shown()
+	if hg.FracTraitorPanelShown then return hg.FracTraitorPanelShown() end
+	return hg.FracWheelOpen and hg.FracWheelOpen() or false
+end
 
 net.Receive("HG_FramedTargets", function()
 	nextHint = net.ReadFloat()
@@ -59,11 +89,7 @@ net.Receive("HG_FramedTargets", function()
 		targets[i] = {text = net.ReadString(), dead = net.ReadBool()}
 		if old[i] and old[i].text ~= targets[i].text then changedAt = CurTime() end
 	end
-
-	if #old == 0 and count > 0 then
-		panel.visible = true
-		surface.PlaySound("buttons/button14.wav")
-	end
+	if #old == 0 and count > 0 then changedAt = CurTime() end
 end)
 
 net.Receive("HG_FramedClear", function()
@@ -71,71 +97,101 @@ net.Receive("HG_FramedClear", function()
 	nextHint = 0
 end)
 
-hook.Add("PlayerButtonDown", "HG_FramedPanelToggle", function(ply, btn)
-	if btn ~= KEY_F4 or ply ~= LocalPlayer() or #targets == 0 then return end
-	if CurTime() - panel.lastToggle < 0.3 then return end
-	panel.lastToggle = CurTime()
-	panel.visible = not panel.visible
+hook.Add("Think", "HG_FramedPanelSlide", function()
+	local off = TU(330) + TU(60)
+	if not Applies() then slide = off return end
+	slide = Lerp(math.min(1, FrameTime() * 12), slide or off, Shown() and 0 or off)
 end)
 
-hook.Add("HUDPaint", "HG_FramedTargetPanel", function()
-	if #targets == 0 then return end
+local function DrawTargets()
+	if not Applies() then return end
+	local W = TU(330)
+	if (slide or W) > W + TU(50) then return end
 
-	local ply = LocalPlayer()
-	if not IsValid(ply) or not ply.isTraitor or not ply:Alive() then return end
+	local pad = TU(20)
+	surface.SetFont("FracFR_Cap") local _, capH = surface.GetTextSize("A")
+	surface.SetFont("FracFR_Title") local _, titleH = surface.GetTextSize("A")
+	local rowH = TU(30)
+	local H = pad + capH + TU(2) + titleH + TU(14) + TU(14) + capH + TU(8) + #targets * rowH + TU(16) + TU(12) + capH + pad
+	local x = math.floor(TU(24) - slide)
+	local y = math.floor(ScrH() / 2 - H / 2)
 
-	local w = panel.width
-	local hideOffset = w + 40
-	panel.slide = Lerp(FrameTime() * 10, panel.slide, panel.visible and 0 or hideOffset)
-	if panel.slide > hideOffset - 10 then return end
+	-- black glass, a red edge, hairlines
+	for i = 3, 1, -1 do
+		surface.SetDrawColor(0, 0, 0, 35)
+		surface.DrawRect(x - i * 2, y + i * 3, W + i * 4, H)
+	end
+	surface.SetDrawColor(8, 8, 9, 228)
+	surface.DrawRect(x, y, W, H)
+	surface.SetDrawColor(255, 255, 255, 22)
+	surface.DrawOutlinedRect(x, y, W, H, 1)
+	surface.SetDrawColor(255, 255, 255, 170)
+	surface.DrawRect(x, y, W, 1)
+	surface.SetDrawColor(150, 22, 22, 255)
+	surface.DrawRect(x + W - TU(3), y, TU(3), H)
 
-	local rowH = 24
-	local h = 78 + #targets * rowH + 34
-	local x = 20 - panel.slide
-	local y = ScrH() / 2 - h / 2
-
-	draw.RoundedBox(6, x, y, w, h, panel.bg)
-	surface.SetDrawColor(panel.inner)
-	surface.DrawOutlinedRect(x + 3, y + 3, w - 6, h - 6, 1)
-	surface.SetDrawColor(panel.border)
-	surface.DrawOutlinedRect(x, y, w, h, 2)
-
-	draw.SimpleText("TARGETS", "TraitorPanelTitle", x + w / 2, y + 15, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	surface.SetDrawColor(panel.border)
-	surface.DrawLine(x + 15, y + 30, x + w - 15, y + 30)
+	local tx = x + pad
+	local right = x + W - pad
+	local cy = y + pad
+	draw.SimpleText("THE ONES YOU WANT", "FracFR_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(hg.FracTraitorPinned and "F4 TO HIDE" or "F4 TO PIN", "FracFR_Cap", right, cy, Color(110, 110, 110), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	cy = cy + capH + TU(2)
+	draw.SimpleText("Targets", "FracFR_Title", tx, cy, Color(245, 245, 245), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	cy = cy + titleH + TU(14)
+	surface.SetDrawColor(255, 255, 255, 40)
+	surface.DrawRect(tx, cy, W - pad * 2, 1)
+	cy = cy + TU(14)
 
 	local alive = 0
-	for _, t in ipairs(targets) do
-		if not t.dead then alive = alive + 1 end
-	end
-	draw.SimpleText(alive .. " of " .. #targets .. " left - press F4 to hide", "TraitorPanelText", x + w / 2, y + 44, Color(180, 180, 180, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	for _, t in ipairs(targets) do if not t.dead then alive = alive + 1 end end
+	draw.SimpleText("CLUES", "FracFR_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(alive .. " OF " .. #targets .. " LEFT", "FracFR_Cap", right, cy, Color(150, 150, 150), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	cy = cy + capH + TU(8)
 
-	-- clues flash for a few seconds right after they change
+	-- new clues light up white, then settle back
 	local flash = math.Clamp(1 - (CurTime() - changedAt) / 4, 0, 1)
-	local rowY = y + 70
-	for i, t in ipairs(targets) do
-		local col
+	for _, t in ipairs(targets) do
+		local mid = cy + rowH / 2
 		if t.dead then
-			col = Color(130, 130, 130)
+			surface.SetDrawColor(90, 90, 90, 255)
+			surface.DrawRect(tx, math.floor(mid), TU(10), 2)
+			surface.SetFont("FracFR_Cap")
+			local dw = surface.GetTextSize("DEAD")
+			local text = Fit(t.text, "FracFR_Clue", W - pad * 2 - TU(20) - dw - TU(12))
+			draw.SimpleText(text, "FracFR_Clue", tx + TU(20), mid, Color(120, 120, 120), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			surface.SetFont("FracFR_Clue")
+			local tw = surface.GetTextSize(text)
+			surface.SetDrawColor(170, 30, 30, 255)
+			surface.DrawRect(tx + TU(18), math.floor(mid), tw + TU(4), 1)
+			draw.SimpleText("DEAD", "FracFR_Cap", right, mid, Color(170, 40, 40), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 		else
-			col = Color(255, 80 + 175 * flash, 80 + 175 * flash)
+			surface.SetDrawColor(170, 30, 30, 255)
+			surface.DrawRect(tx, math.floor(mid), TU(10), 2)
+			local g = 225 + 30 * flash
+			local text = Fit(t.text, "FracFR_Clue", W - pad * 2 - TU(20))
+			draw.SimpleText(text, "FracFR_Clue", tx + TU(20), mid, Color(240, g - 15 * (1 - flash), g - 15 * (1 - flash)), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		end
-
-		local text = i .. ". " .. (t.dead and "[ELIMINATED]" or t.text)
-		draw.SimpleText(text, "TraitorPanelText", x + 18, rowY + rowH / 2, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		if t.dead then
-			surface.SetDrawColor(130, 130, 130, 200)
-			surface.DrawLine(x + 34, rowY + rowH / 2, x + w - 18, rowY + rowH / 2)
-		end
-		rowY = rowY + rowH
+		cy = cy + rowH
 	end
 
-	surface.SetDrawColor(panel.inner)
-	surface.DrawLine(x + 15, rowY + 6, x + w - 15, rowY + 6)
+	-- when the clues change
+	cy = cy + TU(16)
+	surface.SetDrawColor(255, 255, 255, 40)
+	surface.DrawRect(tx, cy, W - pad * 2, 1)
+	cy = cy + TU(12)
 	local left = math.max(nextHint - CurTime(), 0)
-	draw.SimpleText("Clues change in " .. string.FormattedTime(left, "%02i:%02i"), "TraitorPanelText", x + w / 2, rowY + 22, Color(220, 220, 220), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText("CLUES CHANGE IN", "FracFR_Cap", tx, cy, Color(150, 150, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(string.FormattedTime(left, "%01i:%02i"), "FracFR_Cap", right, cy, Color(235, 235, 235), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+end
+
+hook.Add("HUDPaint", "HG_FramedTargetPanel", function()
+	if hg.FracWheelOpen and hg.FracWheelOpen() then return end
+	DrawTargets()
+end)
+hook.Add("FracRadialOverlay", "HG_FramedTargetPanel", function()
+	DrawTargets()
 end)
 
 hook.Add("PostPlayerDeath", "HG_FramedPanelHide", function(ply)
-	if ply == LocalPlayer() then panel.slide = panel.width + 40 end
+	if ply == LocalPlayer() then slide = TU(330) + TU(60) end
 end)

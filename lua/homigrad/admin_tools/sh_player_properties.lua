@@ -303,7 +303,7 @@ properties.Add( "ragdollize", {
 		if not IsValid(ent.FakeRagdoll) then
 			hg.LightStunPlayer(ent, 5)
 		else
-			hg.FakeUp(ent)
+			hg.StandUp(ent)
 		end
 	end 
 } )

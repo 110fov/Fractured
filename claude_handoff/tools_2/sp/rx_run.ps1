@@ -1,0 +1,9 @@
+# hit reactions of the bot: -group HITGROUP_X -kind 1 bullet 2 slash 3 blunt ; -dir from the shooter
+param([string]$tag='rx',[string]$group='HITGROUP_LEFTARM',[int]$kind=1,[double]$k=1.0,[int]$cnt=12,[double]$step=0.08,[string]$dir='Vector(-1,0,0)',[string]$wep='weapon_hands_sh',[int]$yaw=0,[int]$dist=95,[int]$up=8,[int]$cols=12,[int]$w=200,[int]$own=0)
+. "$PSScriptRoot\boot.ps1"; $n0=(gc "$gd\out_sv.txt").Count; $c0=(gc "$gd\out_cl.txt").Count; Clear-Shots $tag
+$who=if($own){'LocalPlayer()'}else{"CT.P('Tester1')"}
+Invoke-Game sv "local h,b=CT.Host(),CT.Bot(1) if $own==1 then b=h end if IsValid(b.FakeRagdoll) or not b:Alive() then b:KillSilent() for _,r in ipairs(ents.FindByClass('prop_ragdoll')) do r:Remove() end b:Spawn() end b:SetMoveType(MOVETYPE_WALK) b:SetPos(Vector(630,0,-140)) b:SetEyeAngles(Angle(0,0,0)) if not b:HasWeapon('$wep') then b:Give('$wep') end timer.Simple(0.1,function() b:SetActiveWeapon(b:GetWeapon('$wep')) end)" 1.2 | sls ERR
+$cam= if(-not $own){"CT.Shot(string.format('${tag}_%02d',i),$who,$yaw,$dist,$up)"}else{"CT.Screen(string.format('${tag}_%02d',i))"}
+Invoke-Game cl "CT.third=$(if($own){'nil'}else{'true'}) local p=$who for i=0,$($cnt-1) do timer.Simple(0.02+i*$step,function() if i==1 then p.hgJolts=p.hgJolts or {} table.insert(p.hgJolts,{at=CurTime(),dir=$dir,k=$k,group=$group,side=1,kind=$kind,rate=({1.12,0.95,0.84})[$kind]}) end $cam end) end" ($cnt*$step+0.7) | sls ERR
+gc "$gd\out_sv.txt" | select -Skip $n0 | sls 'rror' | %{$_.Line}; gc "$gd\out_cl.txt" | select -Skip $c0 | sls 'rror|ERR' | select -First 4 | %{$_.Line}
+Full-Sheet $tag "$PSScriptRoot\$tag.jpg" $w $cols 0.1 0.62

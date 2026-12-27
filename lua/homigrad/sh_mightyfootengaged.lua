@@ -400,6 +400,11 @@ if SERVER then
     util.AddNetworkString("MFDoorBust")
 
     function MFHit(ply)
+        -- the head of someone on the ground, under the crosshair (sv_curbstomp.lua)
+        local stompRag = ply.hgStompRag
+        ply.hgStompRag = nil
+        if hg.TryStompHead and hg.TryStompHead(ply, stompRag) then return end
+
         ply:LagCompensation(true)
         local dropkicking = (!ply:OnGround() and ply:WaterLevel() < 2) and ply:GetMoveType() ~= MOVETYPE_LADDER and ply:GetMoveType() ~= MOVETYPE_NOCLIP
         local org = ply.organism
@@ -446,6 +451,18 @@ if SERVER then
         }
         local trace = util.TraceHull(trable)
 
+        -- a stomp lands where you look, not where the recorded leg happens to be
+        local stomping = not dropkicking and ply:GetNWString("hg_CustomAnim", "") == "curbstomp_base"
+        if stomping and not (IsValid(trace.Entity) and (trace.Entity:IsPlayer() or trace.Entity:IsRagdoll())) then
+            local spot = ply:GetNWVector("hg_StompAt", endPos)
+            local down = util.TraceHull({ start = Vector(spot.x, spot.y, ply:GetPos().z + 34), endpos = spot - Vector(0, 0, 8),
+                filter = kickFilter, mins = -hullvec, maxs = hullvec, mask = 1174421515 })
+            if down.Hit and not down.StartSolid then
+                trace = down
+                startPos, endPos = down.StartPos, down.HitPos
+            end
+        end
+
         local velocity = ply:GetVelocity():Length()
 
         if trace.Hit and not trace.HitSky then
@@ -460,7 +477,7 @@ if SERVER then
             local phys = IsValid(ent:GetPhysicsObjectNum(trace.PhysicsBone)) and ent:GetPhysicsObjectNum(trace.PhysicsBone) or IsValid(ent:GetPhysicsObject()) and ent:GetPhysicsObject()
             local isliving = (ent:IsPlayer() or ent:IsNextBot() or ent:IsNPC())
             local physcalc = dir * (propscaledforce:GetBool() and phys and phys:GetMass() or ply:GetPhysicsObject():GetMass()) ^ 2
-        local stompForceMult = isStomp and 1.25 or 1
+        local stompForceMult = (isStomp and 1.25 or 1) * (hg.BrawlerMul and hg.BrawlerMul(ply, "kick") or 1)
         local force = physcalc * physforce:GetFloat() * stompForceMult
         local ragf = physcalc * ragforce:GetFloat() * stompForceMult
         if isHomer then
@@ -511,7 +528,7 @@ if SERVER then
                 sound.Play("mightyfoot.kickwall", sndpos, 65, math.random(90, 110), 1)
             end
 
-            sound.Play(surfprop.impactSoftSound, sndpos, 65, math.random(90, 110), 1)
+            hg.HitSound(surfprop.impactSoftSound, sndpos, 65, math.random(90, 110), 1)
 
             -- NZOMBIES SUPPORT
             if string.find(engine.ActiveGamemode(), "nzombies") then
@@ -551,8 +568,10 @@ if SERVER then
                 end
             end
 
+
             if not ent:IsWorld() then
                 ent:TakeDamageInfo(kickinfo)
+                if stomping and hg.StompStop then hg.StompStop(ply, ent, trace.HitPos) end
             end
 
             -- Knock-down + head-kick pain (meleecity integration)
@@ -563,8 +582,13 @@ if SERVER then
                     victim.organism.painadd = (victim.organism.painadd or 0) + 50
                     victim.organism.shock = math.min((victim.organism.shock or 0) + 15, 70)
                 end
+                -- acid in the eyes, stumbling about: down they go, with a fall of its own (sh_acid.lua)
+                local acidDown = hg.Acid and hg.Acid.KickDown and hg.Acid.KickDown(victim, dir, ply)
                 -- 75% chance to knock the victim into a brief ragdoll (they can get back up)
-                if victim:Alive() and not IsValid(victim.FakeRagdoll) and math.random() < 0.75 then
+                if dropkicking and not acidDown and hg.DropLaunch then
+                    local way = dir * 1
+                    timer.Simple(0, function() if IsValid(ent) then hg.DropLaunch(ent, way, math.Clamp(velocity / 420, 0.15, 1)) end end)
+                elseif not acidDown and victim:Alive() and not IsValid(victim.FakeRagdoll) and math.random() < 0.75 then
                     hg.Fake(victim)
                 end
 
@@ -573,7 +597,7 @@ if SERVER then
                 local launchDir = (dir + Vector(0, 0, 1) * (dropkicking and 0.18 or 0.06)):GetNormalized()
                 local launchPower = (dropkicking and (620 + velocity * 1.8) or 360)
                 timer.Simple(0, function()
-                    if not IsValid(victim) then return end
+                    if not IsValid(victim) or acidDown or dropkicking and hg.DropLaunch then return end
                     if IsValid(victim.FakeRagdoll) then
                         local vphys = victim.FakeRagdoll:GetPhysicsObject()
                         if IsValid(vphys) then
@@ -922,8 +946,82 @@ if SERVER then
             end
 			local wep = ply:GetActiveWeapon()
 
-            -- third-person animation trigger: preserved exactly
-            ply:DoCustomAnimEvent(PLAYERANIMEVENT_ATTACK_GRENADE, 670 + anim)
+            -- Third-person animation. The gesture activities below
+            -- (ACT_MP_*_MELEE) mostly do not exist on ZCity's player
+            -- animations, so the kick usually played nothing. Ground kicks
+            -- now play ZCity main's hg_kick sequences through the same
+            -- PlayCustomAnims path (and InLegKick, which lowers the weapon,
+            -- steadies movement and drives the cl_tpik fallback pose).
+            -- Duration 1.8: main's kick moment is at cycle 0.33, which lands
+            -- on MFHit's fixed 0.6s.
+            local zcAnim
+            if not dropkicking then
+                local pitch = ply:EyeAngles().x
+                local crouched = ply:Crouching() or ply:KeyDown(IN_DUCK)
+                ply.hgStompRag = not crouched and hg.StompTarget and hg.StompTarget(ply) or nil
+                if crouched then
+                    zcAnim = "kick_pistol_base_crouch"
+                elseif pitch > 60 or ply.hgStompRag then
+                    zcAnim = "curbstomp_base"
+                elseif pitch > 35 then
+                    zcAnim = "kick_pistol_25_base"
+                elseif pitch > 20 then
+                    zcAnim = "kick_pistol_45_base"
+                else
+                    zcAnim = "kick_pistol_base"
+                end
+                if (ply:LookupSequence(zcAnim) or -1) < 0 then zcAnim = nil end
+            end
+            if zcAnim and ply.PlayCustomAnims then
+                -- 1:1 with Z-City main's PLAYER:LegAttack: same speed and
+                -- stamina scaling, same foley / step-back / view punch / shove
+                -- at the same cycles. The hit itself is still MFHit (doors,
+                -- props, disarm), fired at main's kick moment (cycle 0.33).
+                local frac = (org and org.stamina and org.stamina.max and org.stamina[1]) and math.Clamp(org.stamina[1] / org.stamina.max, 0, 1) or 1
+                local speedmul = 2 - frac
+                local dur, stopAdjust = 1.5 * speedmul, 0.3 * speedmul
+                ply:EmitSound("player/clothes_generic_foley_0" .. math.random(1, 5) .. ".wav", 65)
+                if hg.PickKickStyle then hg.PickKickStyle(ply, zcAnim) end
+                ply:PlayCustomAnims(zcAnim, true, dur, true, stopAdjust, {
+                    [0.12] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        if not p:IsOnGround() then p:PlayCustomAnims("") return end
+                        local ang = p:EyeAngles() ang[1] = 0
+                        local rp = p:GetPos() + p:OBBCenter()
+                        local tr = util.TraceLine({ start = rp, endpos = rp + ang:Forward() * 32, filter = { hg.GetCurrentCharacter(p), p } })
+                        if tr.Hit then p:SetVelocity(ang:Forward() * -300) end
+                    end,
+                    [0.21] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        if not p:IsOnGround() then p:PlayCustomAnims("") return end
+                        local ang = p:EyeAngles()
+                        if (ang[1] > 55 or IsValid(p.hgStompRag)) and not (p:KeyDown(IN_DUCK) or p:Crouching()) then
+                            p:ViewPunch(Angle(2, -1, 1))
+                            return
+                        end
+                        p:ViewPunch(Angle(-2, 1, -1))
+                        ang[1] = 0
+                        local rp = p:GetPos() + p:OBBCenter()
+                        local tr = util.TraceLine({ start = rp, endpos = rp + ang:Forward() * 72, filter = { hg.GetCurrentCharacter(p), p } })
+                        if tr.Hit then p:SetVelocity(ang:Forward() * -150) end
+                    end,
+                    [0.33] = function(p)
+                        if hg.GetCurrentCharacter(p):IsRagdoll() then return end
+                        p:EmitSound("player/shove_0" .. math.random(1, 5) .. ".wav", 65)
+                    end,
+                })
+                ply.InLegKick = ct + dur - stopAdjust
+                ply:SetNWFloat("InLegKick", ct + dur - stopAdjust)
+                ply.MFNextKick = ct + dur - stopAdjust
+                timer.Simple(dur * 0.33, function()
+                    if not IsValid(ply) or not ply:Alive() then return end
+                    if IsValid(ply.FakeRagdoll) or not ply:IsOnGround() then return end
+                    MFHit(ply)
+                end)
+                return
+            else
+                ply:DoCustomAnimEvent(PLAYERANIMEVENT_ATTACK_GRENADE, 670 + anim)
+            end
             if kickholster:GetBool() then
                 ply:SetActiveWeapon(NULL)
             end

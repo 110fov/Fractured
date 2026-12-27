@@ -2,7 +2,7 @@ if SERVER then AddCSLuaFile() end
 SWEP.PrintName = "F1"
 SWEP.Category = "Weapons - Explosive"
 SWEP.Instructions = "A famous soviet WWII offensive grenade. It's still widely exported and used to this day. It has a pyrotechnic delay of 3.2-4.2 seconds."
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden from the spawn menu: duplicate of the _tpik version
 SWEP.AdminOnly = false
 SWEP.Primary.ClipSize = -1
 SWEP.Primary.DefaultClip = -1

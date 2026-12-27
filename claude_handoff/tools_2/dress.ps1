@@ -1,0 +1,10 @@
+﻿# Film-Dress tag bone @(times) : Tester1 (outside) and the host (own eyes) bandage a wound of their own at the same time
+function Film-Dress($tag,$bone,[double[]]$ts,$yaw=235,$dist=62,$at='Spine2',$up=6,$cls='weapon_bandage_sh',$size=26,$crouch=0,$w=400,$cols=6){
+Clear-Shots "${tag}o"; Clear-Shots "${tag}f"
+Invoke-Game sv "if zb then zb.ROUND_START=CurTime() end for _,p in ipairs({CT.Host(),CT.Bot(1)}) do hg.Dress.Stop(p) p.bandaged_limbs={} p:SetNetVar('bandaged_limbs',{}) p.organism.wounds={} p.organism.pain=0 p.organism.otrub=false p.organism.blood=5000 p:Give('$cls') local w=p:GetWeapon('$cls') p:SelectWeapon('$cls') p:SetActiveWeapon(w) w.modeValues[1]=40 end CT.Host():SetPos(Vector(560,-120,-143)) CT.Bot(1):SetPos(Vector(760,-420,-143)) CT.Bot(1):SetEyeAngles(Angle(8,-90,0)) hook.Add('StartCommand','dr_c',function(p,c) if $crouch==1 and (p==CT.Host() or p==CT.Bot(1)) then c:SetButtons(IN_DUCK) end end)" 0.2 | sls ERR
+Invoke-Game cl "input.SelectWeapon(LocalPlayer():GetWeapon('$cls')) CT.third=nil CT.fov=50 CT.at='$at' LocalPlayer():SetEyeAngles(Angle(8,-90,0))" 0.9 | sls ERR
+Invoke-Game sv "for _,p in ipairs({CT.Host(),CT.Bot(1)}) do hg.organism.AddWoundManual(p,$size,vector_origin,angle_zero,'ValveBiped.Bip01_$bone',CurTime()) p.hgDressNext=0 hg.Dress.Begin(p:GetWeapon('$cls'),p,p) print('DRS',p,p.hgDress and p.hgDress.zone,p.hgDress and p.hgDress.turns,p.hgDress and p.hgDress.per) end" 0.02 | sls ERR
+$list=($ts -join ',')
+Invoke-Game cl "local b for _,p in ipairs(player.GetAll()) do if p:Nick()=='Tester1' then b=p end end for i,t in ipairs({$list}) do timer.Simple(t,function() CT.Shot(string.format('${tag}o_%02d',i),b,$yaw,$dist,$up) end) timer.Simple(t+0.08,function() CT.Screen(string.format('${tag}f_%02d',i)) end) end" ($ts[-1]+0.5) | sls ERR
+Full-Sheet "${tag}o" "$my2\${tag}o.jpg" $w $cols | Out-Null; Full-Sheet "${tag}f" "$my2\${tag}f.jpg" $w $cols | Out-Null
+Join-V $tag; Invoke-Game sv "hook.Remove('StartCommand','dr_c')" 0.02 | Out-Null }

@@ -1,0 +1,4 @@
+$l1x=[Text.Encoding]::Latin1; $u8x=New-Object Text.UTF8Encoding $false
+function Edit-Open([string]$f){ $script:ef="$g\$f"; $script:et=$l1x.GetString([IO.File]::ReadAllBytes($script:ef)); $script:em=@(); $script:enl= if(($script:et.Split("`n").Count-1) -lt 2*($script:et.Split("`r").Count-1)){"`r`n"}else{"`n"} }
+function Edit-Rep([string]$a,[string]$b){ $a=$l1x.GetString($u8x.GetBytes($a.Replace("`r","").Replace("`n",$script:enl))); $b=$l1x.GetString($u8x.GetBytes($b.Replace("`r","").Replace("`n",$script:enl))); $c=$script:et.Split([string[]]@($a),'None').Count-1; if($c -ne 1){ $script:em+="[$c x] "+$a.Substring(0,[Math]::Min(70,$a.Length)) } else { $script:et=$script:et.Replace($a,$b) } }
+function Edit-Save { if($script:em.Count){ "MISS"; $script:em; return }; $e=[LJ]::Load($u8x.GetString($l1x.GetBytes($script:et)),'x'); if($e){"COMPILE $e"; return}; [IO.File]::WriteAllBytes($script:ef,$l1x.GetBytes($script:et)); "saved $script:ef" }

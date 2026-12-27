@@ -138,7 +138,7 @@ local function ExplodeBombVest(self, ent)
 
 			-- Visual effects
 			if ent:WaterLevel() == 0 then
-				ParticleEffect("pcf_jack_groundsplode_medium", ent:GetPos(), -vector_up:Angle())
+				ParticleEffect("of_hd_explosion", ent:GetPos(), Angle(0, math.random(0, 360), 0))
 			else
 				local effectdata = EffectData()
 				effectdata:SetOrigin(ent:GetPos())

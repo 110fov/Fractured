@@ -198,6 +198,8 @@ function SWEP:Camera(eyePos, eyeAng, view, vellen, ply)
 	if isvector(vellen) then
 		vellen = vellen:Length()
 	end
+	-- (the sights wander more the faster you move; less for a sprinting Assassin)
+	vellen = vellen * self:GetSprintAimSway()
 	local slowlyZooming = math.Clamp((lastzoom - CurTime() + tta) / tta, inpain and 1 - (0.9 * painmul) or (0.10 * (math.Clamp(vellen / 200 * (ply:Crouching() and 0.5 or 1), 0, 1) * 15 + 1)), 1)
 	
 	if lastPosSelected + 0.1 * (inpain and 0.1 or 1) < CurTime() then

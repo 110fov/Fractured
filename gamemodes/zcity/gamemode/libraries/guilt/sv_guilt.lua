@@ -170,6 +170,7 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
         Attacker:ChatPrint(" ")
     end
 
+    local rule = zb.KarmaRule and zb.KarmaRule(Attacker, Victim, newharm / maxharm, harm / maxharm)
     hook.Run("HarmDone", Attacker, Victim, amt)
 
     if newharm >= maxharm and oldharmdone < newharm then
@@ -189,14 +190,16 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     zb.GuiltTable[Victim] = zb.GuiltTable[Victim] or {}
     
     Attacker.LastAttacked = CurTime()
+    local family = rnd.name == "hmcd" or zb.IsHomicideFamily and zb.IsHomicideFamily(rnd.name, rnd.base)
 
-    if Victim.isTraitor and !Attacker.isTraitor and rnd.name == "hmcd" and !zb.IsForce(Attacker) then return end
-    if Attacker.isTraitor and !Victim.isTraitor and rnd.name == "hmcd" then return end
+    if Victim.isTraitor and !Attacker.isTraitor and family and !zb.IsForce(Attacker) then return end
+    if Attacker.isTraitor and !Victim.isTraitor and family then return end
     
-    if rnd.name != "hmcd" and (Attacker.Team and Victim.Team and attackerTeam ~= Victim:Team()) then return end
+    if !family and (Attacker.Team and Victim.Team and attackerTeam ~= Victim:Team()) then return end
     if zb.ROUND_STATE != 1 and (rnd.name != "cstrike" or !zb.RoundsLeft) then return end
-    if Victim.Guilt and Victim.Guilt > 1 and !zb.IsForce(Attacker) then return end
-    if Victim.hgNoKarma then return end
+    -- (who started it, who answers, who is only helping: sv_karma_rules.lua)
+    if rule == 0 then return end
+    if Victim.hgNoKarma or Victim.hgSchizo == "karma" then return end
     if Attacker:IsBerserk() then return end
 
     local victimWep = Victim:IsPlayer() and IsValid(Victim:GetActiveWeapon()) and Victim:GetActiveWeapon()
@@ -228,10 +231,15 @@ hook.Add("HomigradDamage", "GuiltReg", function(ply, dmgInfo, hitgroup, ent, har
     -- Tension doubles karma loss during its pre-role countdown. Store the
     -- doubled amount too so forgiving the attacker restores what was actually
     -- lost.
-    local karmaLoss = add * (tonumber(zb.KarmaLossMultiplier) or 1)
-    Attacker.Karma = math.Clamp((Attacker.Karma or 100) - karmaLoss * math.max(((1 - (zb.GuiltTable[Victim][Attacker] or 0)) / 1),0), -60, zb.MaxKarma)
+    local karmaLoss = add * (tonumber(zb.KarmaLossMultiplier) or 1) * (rule or 1)
+    local before = Attacker.Karma or 100
+    Attacker.Karma = math.Clamp((Attacker.Karma or 100) - karmaLoss, -60, zb.MaxKarma)
 
-    zb.HarmDoneKarma[Victim][Attacker] = zb.HarmDoneKarma[Victim][Attacker] + karmaLoss
+    -- (Victim may be another entity by now than the one hit above: the owner of a ragdoll)
+    zb.HarmDoneKarma[Victim] = zb.HarmDoneKarma[Victim] or {}
+    zb.HarmDoneKarma[Victim][Attacker] = (zb.HarmDoneKarma[Victim][Attacker] or 0) + karmaLoss
+    -- half of it goes to whoever had to take it
+    if zb.KarmaBack then zb.KarmaBack(Victim, Attacker, before - Attacker.Karma) end
 
     if shouldBanGuilt and Attacker.Guilt >= 100 then
 		-- if ULib then
@@ -394,6 +402,7 @@ hook.Add("ZB_StartRound","NO_HARM",function()
     
     zb.HarmDone = {}
     zb.HarmDoneKarma = {}
+    if zb.KarmaRulesReset then zb.KarmaRulesReset() end
 end)
 
 util.AddNetworkString("get_karma")
@@ -446,6 +455,7 @@ net.Receive("forgive_player", function(len, ply)
 
     zb.HarmDone[ply][ent] = 0
     zb.HarmDoneKarma[ply][ent] = 0
+    if zb.KarmaForgiven then zb.KarmaForgiven(ply, ent) end
     net.Start("open_guilt_menu")
     net.WriteTable(zb.HarmDoneKarma[ply])
     net.Send(ply)

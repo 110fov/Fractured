@@ -347,6 +347,7 @@ else
     end
 
     function entityMeta:SetNetVar(key, value, receiver)
+    	if self == NULL then return end -- removed before a delayed call got here
     	if (CheckBadType(key, value)) then return end
 
 		zb.net.list[self] = zb.net.list[self] or {}
@@ -366,10 +367,16 @@ else
 	end
 
     function entityMeta:SendNetVar(key, receiver)
+    	if self == NULL then return end
     	net.Start("zbNetVarSet")
     	net.WriteUInt(self:EntIndex(), 16)
     	net.WriteString(key)
-    	net.WriteType(zb.net.list[self] and zb.net.list[self][key])
+    	local value = zb.net.list[self] and zb.net.list[self][key]
+    	net.WriteType(value)
+
+    	-- did everyone last get an empty table? (see SetNetVarSkipEmpty)
+    	self.hgNetEmpty = self.hgNetEmpty or {}
+    	self.hgNetEmpty[key] = receiver == nil and istable(value) and next(value) == nil or nil
 
     	if (receiver == nil) then
     		net.Broadcast()
@@ -378,12 +385,23 @@ else
     	end
     end
 
+    -- fractured: SetNetVar for tables that are refreshed on a timer. An empty
+    -- table is not sent again while everyone already has an empty one.
+    function entityMeta:SetNetVarSkipEmpty(key, value)
+    	if istable(value) and next(value) == nil and self.hgNetEmpty and self.hgNetEmpty[key] and zb.net.list[self] then
+    		zb.net.list[self][key] = value
+    		return
+    	end
+    	self:SetNetVar(key, value)
+    end
+
     function entityMeta:ClearNetVars(receiver)
     	if !zb.net.list[self] and !zb.net.locals[self] then return end
 
     	zb.net.list[self] = nil
     	zb.net.sent[self] = nil
     	zb.net.locals[self] = nil
+    	self.hgNetEmpty = nil
 
     	net.Start("zbNetVarDelete")
     	net.WriteUInt(self:EntIndex(), 16)

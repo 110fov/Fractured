@@ -1,0 +1,4 @@
+$cases=[ordered]@{ plain=@(1,0,0,0); gasmask=@(1,1,0,0); plate=@(1,6,0,0); tzpmask=@(1.55,1,0,0); 'mouth under, ear above'=@(1,0,0,1); 'both under'=@(1,0,8,1); 'ear under'=@(1,0,8,0); 'radio good'=@(1,0,1,0); 'radio 2'=@(1,0,2,0); 'radio 3'=@(1,0,3,0); 'radio bad'=@(1,0,4,0); 'mask on radio'=@(1,1,2,0) }
+function Look-Voices($in='in1'){ "{0,-24}{1}" -f $in,"  80-300 -800 -1500 -2500 -3500 -6000 -12000   loud  peak flutter"
+ $a=[Au]::RawIn("$v\test\$in.raw"); $ref=[Sp]::Ref($a)
+ foreach($k in $cases.Keys){ $c=$cases[$k]; $f="$v\test\$($in)_$($k -replace '\W','_').raw"; $l=& "$v\out\win64\pipe.exe" "$v\test\$in.raw" $f $c[0] $c[1] 0 999999 $c[2] $c[3]; $b=[Au]::RawIn($f); "{0,-24}{1}  {2,6:0} {3,6} {4,5:0.0}  {5}" -f $k,[Sp]::Line($b,$ref),[Au]::Rms($b),[Sp]::Peak($b),[Sp]::Flutter($b,$a),(($l -join ' ') -replace '^packets (\d+) bad (\d+) crc wrong (\d+).*cost (\d+).*$','bad $2 crc $3 cost $4us') } }

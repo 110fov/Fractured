@@ -420,7 +420,7 @@ Cost: Free]])
                 local button = vgui.Create( "DButton", Shop )
                 button:Dock( TOP )
                 button:SetSize( 0,55 )
-                button:SetText( gun[2] )
+                button:SetText( tostring(gun[2] or gun[1] or "") )
                 button.Weight = 5
                 button:DockMargin( 5, 0, 5, 5 )
                 button:SetFont("ZCity_Fixed_Tiny")

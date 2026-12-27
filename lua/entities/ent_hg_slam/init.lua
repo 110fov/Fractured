@@ -116,7 +116,7 @@ function ENT:ActivateExplosive()
 	net.Broadcast()
 
 	timer.Simple(0.1,function()
-		ParticleEffect("pcf_jack_airsplode_small",selfPos+vector_up*-5,vector_up:Angle())
+		ParticleEffect("of_hd_explosion", selfPos + vector_up * -5, Angle(0, math.random(0, 360), 0))
 		--hg.ExplosionEffect(selfPos, blastdist, 80)
 	end)
 	hg.ExplosionEffect(selfPos, self.BlastDis, 5)

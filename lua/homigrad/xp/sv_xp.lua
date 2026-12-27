@@ -33,6 +33,21 @@ if columns then
 	if not has.rewardedlevel then
 		sql.Query("ALTER TABLE hg_xp ADD COLUMN rewardedlevel INTEGER NOT NULL DEFAULT -1;")
 	end
+
+	-- player stats card: headshot kills, kills per weapon (JSON), discoveries
+	if not has.headshots then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN headshots INTEGER NOT NULL DEFAULT 0;")
+	end
+	if not has.weapons then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN weapons TEXT DEFAULT '';")
+	end
+	if not has.discoveries then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN discoveries INTEGER NOT NULL DEFAULT 0;")
+	end
+	-- rounds, wins per role, best round...: a JSON record (sv_xp_stats.lua)
+	if not has.stats then
+		sql.Query("ALTER TABLE hg_xp ADD COLUMN stats TEXT DEFAULT '';")
+	end
 end
 
 sql.Query([[CREATE TABLE IF NOT EXISTS hg_xp_unlocks (
@@ -98,7 +113,7 @@ local function WeaponNameOf(wep)
 end
 
 local function blankData()
-	return {xp = 0, kills = 0, deaths = 0, streak = 0, beststreak = 0, fracture = 0, rewardedlevel = 0}
+	return {xp = 0, kills = 0, deaths = 0, streak = 0, beststreak = 0, fracture = 0, rewardedlevel = 0, headshots = 0, weapons = {}, discoveries = 0}
 end
 
 local function LoadRow(ply)
@@ -106,9 +121,15 @@ local function LoadRow(ply)
 
 	if ply:IsBot() then return blankData() end
 
-	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	local row = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries, stats FROM hg_xp WHERE steamid = " .. sql.SQLStr(key) .. ";")
 	if row then
+		local more = (isstring(row.stats) and row.stats ~= "" and row.stats ~= "NULL") and util.JSONToTable(row.stats) or nil
+		local weapons = (isstring(row.weapons) and row.weapons ~= "" and row.weapons ~= "NULL") and util.JSONToTable(row.weapons) or nil
 		return {
+			headshots = math.max(tonumber(row.headshots) or 0, 0),
+			weapons = istable(weapons) and weapons or {},
+			more = istable(more) and more or nil,
+			discoveries = math.max(tonumber(row.discoveries) or 0, 0),
 			xp = math.max(tonumber(row.xp) or 0, 0),
 			kills = math.max(tonumber(row.kills) or 0, 0),
 			deaths = math.max(tonumber(row.deaths) or 0, 0),
@@ -129,7 +150,9 @@ local function SaveRow(ply)
 	local data = XP.Data[key]
 	if not data then return end
 
-	sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0) .. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
+	sql.Query("UPDATE hg_xp SET name = " .. sql.SQLStr(NameOf(ply)) .. ", xp = " .. data.xp .. ", kills = " .. data.kills .. ", deaths = " .. data.deaths .. ", beststreak = " .. data.beststreak .. ", fracture = " .. (data.fracture or 0) .. ", rewardedlevel = " .. (data.rewardedlevel or 0)
+		.. ", headshots = " .. (data.headshots or 0) .. ", weapons = " .. sql.SQLStr(util.TableToJSON(data.weapons or {}) or "") .. ", discoveries = " .. (data.discoveries or 0)
+		.. " WHERE steamid = " .. sql.SQLStr(key) .. ";")
 end
 
 local function LoadOwned(ply)
@@ -173,13 +196,119 @@ function XP.SanitizeForPlayer(ply, roleId, rawLoadout)
 	return XP.SanitizeLoadout(roleId, rawLoadout, function(id)
 		local entry = XP.GetUnlockEntry(id, roleId)
 		if entry and entry.free then
-			-- Free items can still carry a level gate (e.g. the hero radio).
+			-- Free items can still carry a level gate.
 			local requiredLevel = tonumber(entry.requiredLevel) or 1
 			return requiredLevel <= 1 or (ply:GetXPLevel() >= requiredLevel)
 		end
 		return XP.PlayerOwns(ply, id)
 	end)
 end
+
+-- Randomised loadout (the Randomise button in the traitor / hero loadout
+-- editor). Rolled on the server from what the player owns / has the level for,
+-- never over the role's points limit, respecting exclusions (one hero gun, one
+-- helmet...). Traitor: half the time no skillset, otherwise a random owned one
+-- (never Damned - that's "start with nothing"). Attachments only for a gun
+-- that was rolled.
+local function CanUseForRandom(ply, roleId, id)
+	local entry = XP.GetUnlockEntry(id, roleId)
+	if not entry then return false end
+	if entry.free then
+		local requiredLevel = tonumber(entry.requiredLevel) or 1
+		return requiredLevel <= 1 or ply:GetXPLevel() >= requiredLevel
+	end
+	return XP.PlayerOwns(ply, id)
+end
+
+local function Shuffled(t)
+	for i = #t, 2, -1 do
+		local j = math.random(i)
+		t[i], t[j] = t[j], t[i]
+	end
+	return t
+end
+
+function XP.RandomLoadout(ply, roleId)
+	local config = XP.Loadouts[roleId]
+	if not config or not IsValid(ply) then return end
+
+	local out = {weapons = {}}
+	local total = 0
+	local maxP = tonumber(config.maxPoints) or 0
+
+	if config.skillsets then
+		out.skillset = "none"
+		if math.random() < 0.5 then
+			local pool = {}
+			for id, entry in pairs(config.skillsets) do
+				local cost = tonumber(entry.points) or 0
+				if id ~= "none" and id ~= "damned" and cost <= maxP and CanUseForRandom(ply, roleId, id) then
+					pool[#pool + 1] = id
+				end
+			end
+			if #pool > 0 then
+				out.skillset = pool[math.random(#pool)]
+				total = tonumber(config.skillsets[out.skillset].points) or 0
+			end
+		end
+	end
+
+	local used = {}
+	local function Conflicts(id)
+		local ex = config.exclusions and config.exclusions[id]
+		for _, sel in ipairs(out.weapons) do
+			if ex and ex[sel] then return true end
+			local sex = config.exclusions and config.exclusions[sel]
+			if sex and sex[id] then return true end
+		end
+		return false
+	end
+	local function TryAdd(id, entry)
+		if used[id] or not entry then return false end
+		local cost = tonumber(entry.points) or 0
+		if total + cost > maxP or Conflicts(id) or not CanUseForRandom(ply, roleId, id) then return false end
+		used[id] = true
+		out.weapons[#out.weapons + 1] = id
+		total = total + cost
+		return true
+	end
+
+	local ids = {}
+	for id in pairs(config.items or {}) do ids[#ids + 1] = id end
+	Shuffled(ids)
+
+	-- the hero needs a gun: roll one first so armour can't eat all the points
+	if roleId == "hero" then
+		for _, id in ipairs(ids) do
+			local isGun = config.exclusions and config.exclusions[id] and not string.StartWith(id, "ent_armor_")
+			if isGun and TryAdd(id, config.items[id]) then break end
+		end
+	end
+
+	for _, id in ipairs(ids) do TryAdd(id, config.items[id]) end
+
+	local addonIds = {}
+	for id, entry in pairs(config.addons or {}) do
+		if entry.parent and used[entry.parent] then addonIds[#addonIds + 1] = id end
+	end
+	for _, id in ipairs(Shuffled(addonIds)) do
+		if math.random() < 0.6 then TryAdd(id, config.addons[id]) end
+	end
+
+	-- the radio costs 0 points: only hand it out if it's owned (TryAdd checked)
+	return out
+end
+
+concommand.Add("loadout_random_test", function(ply, _, args)
+	if IsValid(ply) and not ply:IsAdmin() and not game.SinglePlayer() then return end
+	local target = IsValid(ply) and ply or player.GetAll()[1]
+	if not IsValid(target) then print("no player") return end
+	local roleId = args[1] == "hero" and "hero" or "traitor"
+	local l = XP.RandomLoadout(target, roleId)
+	local line = roleId .. " (" .. XP.GetLoadoutPoints(roleId, l) .. "/" .. XP.Loadouts[roleId].maxPoints .. " pts): "
+		.. (l.skillset and ("[" .. l.skillset .. "] ") or "") .. table.concat(l.weapons, ", ")
+	if IsValid(ply) then ply:ChatPrint(line) else print(line) end
+end)
 
 function XP.GetData(ply)
 	local key = keyOf(ply)
@@ -202,7 +331,65 @@ function XP.Sync(ply)
 	ply:SetNWInt("hg_xp_streak", data.streak)
 	ply:SetNWInt("hg_xp_beststreak", data.beststreak)
 	ply:SetNWInt("hg_xp_fracture", data.fracture or 0)
+	ply:SetNWInt("hg_xp_headshots", data.headshots or 0)
+	ply:SetNWInt("hg_xp_discoveries", data.discoveries or 0)
+
+	-- most used weapon = the one with the most kills
+	local top, topKills = "", 0
+	for name, n in pairs(data.weapons or {}) do
+		n = tonumber(n) or 0
+		if n > topKills then top, topKills = name, n end
+	end
+	ply:SetNWString("hg_xp_topweapon", top)
+	ply:SetNWInt("hg_xp_topweapon_kills", topKills)
 end
+
+-- Discoveries (stats card / discoveries menu):
+--   XP.AddDiscovery(ply)      -- +1
+--   XP.SetDiscoveries(ply, n) -- exact count
+function XP.AddDiscovery(ply, amount)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local data = XP.GetData(ply)
+	data.discoveries = math.max((data.discoveries or 0) + math.floor(amount or 1), 0)
+	SaveRow(ply)
+	XP.Sync(ply)
+	return data.discoveries
+end
+
+function XP.SetDiscoveries(ply, n)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local data = XP.GetData(ply)
+	if data.discoveries == n then return end
+	data.discoveries = math.max(math.floor(n or 0), 0)
+	SaveRow(ply)
+	XP.Sync(ply)
+end
+
+-- Karma gained / lost over the last round: snapshot at round start, compare at
+-- round end and again a few seconds later to catch end-of-round karma changes.
+local function KarmaOf(ply)
+	return tonumber(ply.Karma) or tonumber(ply:GetNetVar("Karma")) or 100
+end
+
+hook.Add("ZB_StartRound", "hg_xp_karma_round", function()
+	for _, ply in player.Iterator() do
+		ply.XPKarmaRoundStart = KarmaOf(ply)
+	end
+end)
+
+local function StoreKarmaDelta()
+	for _, ply in player.Iterator() do
+		if ply.XPKarmaRoundStart then
+			ply:SetNWFloat("hg_karma_round", KarmaOf(ply) - ply.XPKarmaRoundStart)
+			ply:SetNWBool("hg_karma_round_set", true)
+		end
+	end
+end
+
+hook.Add("ZB_EndRound", "hg_xp_karma_round", function()
+	StoreKarmaDelta()
+	timer.Simple(4, StoreKarmaDelta)
+end)
 
 for _, name in pairs(XP.Net) do util.AddNetworkString(name) end
 
@@ -289,6 +476,7 @@ function XP.GiveXP(ply, amount, silent, noRewards)
 	XP.Sync(ply)
 
 	if levelUpFracture > 0 then
+		if XP.Note then XP.Note(ply, "level", 0, levelUpFracture) end
 		hook.Run("HG_XPFractureGained", ply, levelUpFracture, data.fracture)
 	end
 
@@ -390,6 +578,7 @@ hook.Add("PlayerDisconnected", "hg_xp_save", function(ply)
 	local key = keyOf(ply)
 	if XP.Data[key] then
 		SaveRow(ply)
+		if XP.SaveRecord then XP.SaveRecord(ply) end
 		XP.Data[key] = nil
 	end
 
@@ -407,6 +596,7 @@ end)
 hook.Add("ShutDown", "hg_xp_shutdown", function()
 	for _, ply in player.Iterator() do
 		SaveRow(ply)
+		if XP.SaveRecord then XP.SaveRecord(ply) end
 	end
 end)
 
@@ -526,8 +716,24 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 		return
 	end
 
+	hook.Run("HG_KillCredited", killer, victim, killerRec) -- emotions (sv_emotion.lua)
+
 	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
+	if killerRec and killerRec.head > killerRec.harm * 0.2 then
+		kData.headshots = (kData.headshots or 0) + 1
+	end
+	do
+		local wn = killerRec and killerRec.weaponName
+		if not wn then
+			local w = (IsValid(inflictor) and inflictor:IsWeapon() and inflictor) or killer:GetActiveWeapon()
+			wn = WeaponNameOf(w)
+		end
+		if wn and wn ~= "" then
+			kData.weapons = kData.weapons or {}
+			kData.weapons[wn] = (tonumber(kData.weapons[wn]) or 0) + 1
+		end
+	end
 	kData.streak = (kData.streak or 0) + 1
 	if kData.streak > (kData.beststreak or 0) then kData.beststreak = kData.streak end
 
@@ -606,14 +812,42 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 	SaveRow(killer)
 	XP.Sync(killer)
 
+	-- the same sums once more, part by part, for the round's account (sv_xp_stats.lua)
+	if XP.Note then
+		local head = killerRec and killerRec.head > killerRec.harm * 0.2
+		local far = killerRec and killerRec.dist > Config.LongshotDist * Config.LongshotDist
+		local streak = kData.streak > 0 and kData.streak % Config.StreakEvery == 0
+		local parts = {
+			{ "kill", Config.BaseKillXP, Config.FractureBaseKill },
+			{ "target", math.max(math.Round(Config.BaseKillXP * (scale - 1)), 0), 0 },
+			{ "head", head and Config.HeadshotBonus or 0, head and Config.FractureHeadshot or 0 },
+			{ "melee", killerRec and killerRec.melee and Config.MeleeBonus or 0, killerRec and killerRec.melee and Config.FractureMelee or 0 },
+			{ "far", far and Config.LongshotBonus or 0, far and Config.FractureLongshot or 0 },
+			{ "chain", chain >= 2 and Config.MultikillBonus[math.min(chain - 1, #Config.MultikillBonus)] or 0, chain >= 2 and Config.FractureMultikillBonus[math.min(chain - 1, #Config.FractureMultikillBonus)] or 0 },
+			{ "streak", streak and Config.StreakBonus or 0, streak and Config.FractureStreakBonus or 0 },
+		}
+		local bot = victim:IsBot()
+		local leftX, leftM = xp, fracture
+		for i = #parts, 1, -1 do
+			local p = parts[i]
+			-- (bots pay half; whatever the rounding leaves goes on the kill itself)
+			if bot then p[2], p[3] = math.floor(p[2] * Config.BotKillXP), math.floor(p[3] * Config.FractureBotKill) end
+			if i == 1 then p[2], p[3] = leftX, leftM end
+			leftX, leftM = leftX - p[2], leftM - p[3]
+			if i == 1 or p[2] > 0 or p[3] > 0 then XP.Note(killer, p[1], p[2], p[3]) end
+		end
+	end
+
 	XP.GiveXP(killer, xp)
 	XP.GiveFracture(killer, fracture)
 
 	if t and killerRec then
 		for atk, rec in pairs(t) do
 			if IsValid(atk) and atk ~= killer and atk ~= victim and rec.harm >= killerRec.harm * Config.AssistFraction then
+				if XP.Note then XP.Note(atk, "assist", Config.AssistXP, Config.FractureAssist) end
 				XP.GiveXP(atk, Config.AssistXP)
 				XP.GiveFracture(atk, Config.FractureAssist)
+				hook.Run("HG_AssistCredited", atk, victim)
 
 				net.Start(XP.Net.Assist)
 					net.WriteString(victimName)
@@ -704,6 +938,22 @@ local function FindPlayerByRef(ref)
 	return found
 end
 
+-- Owner's admin log (lua/homigrad/adminlog/sv_adminlog.lua): every stat edit is
+-- recorded as old -> new so it can be reviewed and reverted. Never lets a
+-- logging problem stop the edit itself.
+local function AdminLogSnap(target)
+	local AL = hg and hg.AdminLog
+	if not (AL and AL.StatSnapshot) then return end
+	local ok, snap = xpcall(AL.StatSnapshot, ErrorNoHaltWithStack, target)
+	return ok and snap or nil
+end
+
+local function AdminLogStats(admin, target, before, after, source, label, note)
+	local AL = hg and hg.AdminLog
+	if not (before and after and AL and AL.StatEdit) then return end
+	xpcall(AL.StatEdit, ErrorNoHaltWithStack, admin, target, before, after, source, label, note)
+end
+
 local function IsAdmin(ply)
 	return not IsValid(ply) or ply:IsAdmin() or ply:IsSuperAdmin()
 end
@@ -730,7 +980,9 @@ concommand.Add("hg_xp_give", function(ply, cmd, args)
 		return
 	end
 
+	local logBefore = AdminLogSnap(target)
 	XP.GiveXP(target, math.floor(amount), true, true)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_give", "gave " .. math.floor(amount) .. " XP")
 
 	local msg = "[XP] Gave " .. amount .. " XP to " .. NameOf(target)
 	if IsValid(ply) then ply:ChatPrint(msg) end
@@ -747,12 +999,14 @@ concommand.Add("hg_xp_setxp", function(ply, cmd, args)
 		return
 	end
 
+	local logBefore = AdminLogSnap(target)
 	local data = XP.GetData(target)
 	data.xp = math.floor(amount)
 	local rewarded = tonumber(data.rewardedlevel) or 0
 	data.rewardedlevel = math.max(rewarded, XP.LevelForXP(data.xp))
 	SaveRow(target)
 	XP.Sync(target)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_setxp", "set XP")
 	target:ChatPrint("[XP] Your XP was set to " .. data.xp .. " by an admin")
 
 	local msg = "[XP] Set " .. NameOf(target) .. "'s XP to " .. data.xp
@@ -764,6 +1018,7 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	local target = AdminTarget(ply, args[1])
 	if not target then return end
 
+	local logBefore = AdminLogSnap(target)
 	local data = XP.GetData(target)
 	data.xp = 0
 	data.kills = 0
@@ -772,8 +1027,14 @@ concommand.Add("hg_xp_reset", function(ply, cmd, args)
 	data.beststreak = 0
 	data.fracture = 0
 	data.rewardedlevel = 1
+	data.headshots = 0
+	data.weapons = {}
+	data.discoveries = 0
+	data.more = {}
 	SaveRow(target)
+	if XP.SaveRecord then XP.SaveRecord(target) end
 	XP.Sync(target)
+	AdminLogStats(ply, target, logBefore, AdminLogSnap(target), "console hg_xp_reset", "wiped XP profile")
 	target:ChatPrint("[XP] Your XP profile was wiped by an admin")
 
 	local msg = "[XP] Reset " .. NameOf(target) .. "'s record"
@@ -999,6 +1260,7 @@ net.Receive("HG_XPAdminSave", function(_, ply)
 
 	local target = findOnlineBySteamID(steamid)
 	local current
+	local logBefore = AdminLogSnap(IsValid(target) and target or steamid)
 
 	if IsValid(target) then
 		current = XP.GetData(target)
@@ -1075,9 +1337,112 @@ net.Receive("HG_XPAdminSave", function(_, ply)
 		end
 	end
 
+	-- offline karma goes straight to MySQL and its old value isn't known here
+	local karmaNote = (karma and not IsValid(target)) and ("karma set to " .. karma .. " (player offline, previous value unknown, not revertable)") or nil
+	AdminLogStats(ply, IsValid(target) and target or steamid, logBefore, AdminLogSnap(IsValid(target) and target or steamid), "stats editor", "edited stats", karmaNote)
+
 	sendAdminResult(ply, true, "Saved database entry for " .. name)
 
 	timer.Simple(0.2, function()
 		if IsValid(ply) then pushAdminRows(ply) end
 	end)
 end)
+
+-- ---------------------------------------------------------------------------
+-- Admin log support: read / write the admin-editable stats of a player by
+-- entity or SteamID64, online or offline, so the owner's log menu can show a
+-- stat edit as old -> new and put the old values back (Revert).
+-- ---------------------------------------------------------------------------
+local SNAP_FIELDS = {"xp", "kills", "deaths", "beststreak", "fracture", "rewardedlevel", "headshots", "discoveries"}
+
+-- the per-weapon kill table as deterministic text (sorted [[name, kills], ...])
+local function weaponsKey(weapons)
+	local list = {}
+	for name, n in pairs(istable(weapons) and weapons or {}) do
+		list[#list + 1] = {tostring(name), math.max(math.floor(tonumber(n) or 0), 0)}
+	end
+	table.sort(list, function(a, b) return a[1] < b[1] end)
+	return util.TableToJSON(list) or "[]"
+end
+
+local function weaponsFromKey(key)
+	local out = {}
+	local list = isstring(key) and util.JSONToTable(key)
+	if istable(list) then
+		for _, pair in ipairs(list) do
+			if istable(pair) and isstring(pair[1]) then
+				out[pair[1]] = math.max(math.floor(tonumber(pair[2]) or 0), 0)
+			end
+		end
+	end
+	return out
+end
+
+function XP.AdminSnapshot(who)
+	local target = (IsEntity(who) and IsValid(who) and who:IsPlayer()) and who or nil
+	local src
+
+	if target then
+		src = XP.GetData(target)
+	else
+		local steamid = tostring(who or "")
+		target = findOnlineBySteamID(steamid)
+		if IsValid(target) then
+			src = XP.GetData(target)
+		elseif steamid:find("^%d+$") then
+			src = sql.QueryRow("SELECT xp, kills, deaths, beststreak, fracture, rewardedlevel, headshots, weapons, discoveries FROM hg_xp WHERE steamid = " .. sql.SQLStr(steamid) .. ";")
+			if src then
+				local weapons = (isstring(src.weapons) and src.weapons ~= "" and src.weapons ~= "NULL") and util.JSONToTable(src.weapons) or nil
+				src.weapons = istable(weapons) and weapons or {}
+			else
+				src = blankData() -- no row yet: an edit creates one starting from zero
+			end
+		else
+			return nil
+		end
+	end
+
+	local snap = {}
+	for _, field in ipairs(SNAP_FIELDS) do
+		snap[field] = math.floor(tonumber(src[field]) or 0)
+	end
+	snap.weapons = weaponsKey(src.weapons)
+	return snap
+end
+
+-- values: field -> number (plus optional "weapons" in the AdminSnapshot text form)
+function XP.AdminRestore(steamid, values)
+	if not isstring(steamid) or not steamid:find("^%d+$") or not istable(values) then
+		return false, "invalid player"
+	end
+
+	local clean = {}
+	for _, field in ipairs(SNAP_FIELDS) do
+		if values[field] ~= nil then
+			local minimum = field == "rewardedlevel" and -1 or 0
+			clean[field] = math.Clamp(math.floor(tonumber(values[field]) or 0), minimum, ADMIN_MAX_STAT)
+		end
+	end
+	local weapons = isstring(values.weapons) and weaponsFromKey(values.weapons) or nil
+	if next(clean) == nil and not weapons then return true end
+
+	local target = findOnlineBySteamID(steamid)
+	if IsValid(target) then
+		local data = XP.GetData(target)
+		for field, value in pairs(clean) do data[field] = value end
+		if weapons then data.weapons = weapons end
+		SaveRow(target)
+		XP.Sync(target)
+		target:ChatPrint("[XP] Your XP profile was restored by an admin.")
+		return true
+	end
+
+	sql.Query("INSERT OR IGNORE INTO hg_xp (steamid, name, xp, kills, deaths, beststreak, fracture, rewardedlevel) VALUES (" .. sql.SQLStr(steamid) .. ", '', 0, 0, 0, 0, 0, 0);")
+	local sets = {}
+	for field, value in pairs(clean) do sets[#sets + 1] = field .. " = " .. value end -- field is from SNAP_FIELDS, value an integer
+	if weapons then sets[#sets + 1] = "weapons = " .. sql.SQLStr(util.TableToJSON(weapons) or "") end
+	if sql.Query("UPDATE hg_xp SET " .. table.concat(sets, ", ") .. " WHERE steamid = " .. sql.SQLStr(steamid) .. ";") == false then
+		return false, tostring(sql.LastError())
+	end
+	return true
+end

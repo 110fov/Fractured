@@ -1,0 +1,6 @@
+$me='hud'; . "C:\Users\Dante\AppData\Local\Temp\claude\s\512067049400\scratchpad\swarm.ps1"
+if(!(Test-Lock)){ "NOT MY GAME"; return }
+Invoke-Game sv 'local h=CT.Host() CT.Place() hook.Add("Think","ctg",function() h:GodEnable() end) local function Sum(tb) for _,t in ipairs(tb) do for _,i in ipairs(t[2]) do if i[2]=="weapon_mpl50" then return i[1] end end end end local n=0 for k,m in pairs(zb.modes) do if istable(m) and istable(m.LootTable) then n=n+1 local w=Sum(m.LootTable) if w then CT.Log("mpl50 in",k,w) end end end CT.Log("modes with loot",n)' 2
+Invoke-Game cl 'ZC_AbuseSend("self","heal",nil,"")' 0.5
+foreach($m in '200','500','1000'){ Invoke-Game cl "ZC_AbuseSend('self','jump',nil,'$m')" 0.4|Out-Null; Invoke-Game sv 'local h=CT.Host() h:SetPos(Vector(700,0,-139)) h:SetVelocity(-h:GetVelocity()) timer.Simple(0.8,function() CT.top=-999 CT.z0=h:GetPos().z hook.Add("Think","ctj",function() CT.top=math.max(CT.top,h:GetPos().z-CT.z0) end) end)' 1|Out-Null; Invoke-Game cl 'RunConsoleCommand("+jump") timer.Simple(0.12,function() RunConsoleCommand("-jump") end)' 2.2|Out-Null; Invoke-Game sv 'hook.Remove("Think","ctj") local h=CT.Host() CT.Log("jump height",math.Round(CT.top,1),"mul",h:GetNWFloat("zc_jumpmul",1),"alive",h:Alive(),"rag",IsValid(h.FakeRagdoll),"move",h:GetMoveType())' 0.2 }
+Invoke-Game cl 'ZC_AbuseSend("self","reset",nil,"")' 0.3

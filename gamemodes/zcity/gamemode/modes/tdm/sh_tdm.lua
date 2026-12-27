@@ -92,7 +92,6 @@ AddItemToBUY( "RPK-74", "Weapon", "weapon_rpk", 3700, "Heavy", {"optic4", "holo6
 
 AddItemToBUY( "SR-25", "Weapon", "weapon_sr25", 5500, "Marksman/Sniper", {"supressor7","optic6", "optic2", "grip2"} , nil, 1)
 AddItemToBUY( "Karabiner 98k", "Weapon", "weapon_kar98", 2100, "Marksman/Sniper", {"optic12"} )
-AddItemToBUY( "SKS", "Weapon", "weapon_sks", 2900, "Marksman/Sniper", {"optic4"}, nil, 0 )
 AddItemToBUY( "SVD", "Weapon", "weapon_svd", 5200, "Marksman/Sniper", {"optic4"}, nil, 0 )
 AddItemToBUY( "Barrett M98B", "Weapon", "weapon_m98b", 4200, "Marksman/Sniper", {} )
 
@@ -122,6 +121,7 @@ AddItemToBUY( "Tourniquet", "Weapon", "weapon_tourniquet", 150, "Medical", {} )
 AddItemToBUY( "Painkillers", "Weapon", "weapon_painkillers", 200, "Medical", {} )
 AddItemToBUY( "Morphine", "Weapon", "weapon_morphine", 1000, "Medical", {} )
 AddItemToBUY( "Fentanyl", "Weapon", "weapon_fentanyl", 2000, "Medical", {} )
+	AddItemToBUY( "TZP-Inhalant", "Weapon", "weapon_tzp", 600, "Medical", {} )
 AddItemToBUY( "Epipen", "Weapon", "weapon_adrenaline", 800, "Medical", {} )
 AddItemToBUY( "Bloodbag", "Weapon", "weapon_bloodbag", 400, "Medical", {} )
 AddItemToBUY( "Mannitol", "Weapon", "weapon_mannitol", 300, "Medical", {} )

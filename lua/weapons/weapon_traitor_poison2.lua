@@ -86,12 +86,12 @@ end
 if CLIENT then
 	function SWEP:DrawHUD()
 		if GetViewEntity() ~= LocalPlayer() then return end
-		if LocalPlayer():InVehicle() then return end
-        local tr = self:GetEyeTrace()
-        local toScreen = tr.HitPos:ToScreen()
-
-        surface.SetDrawColor(255,255,255,155)
-        surface.DrawRect(toScreen.x-2.5, toScreen.y-2.5, 5, 5)
+		if LocalPlayer():InVehicle() or not hg.PoisonLook then return end
+		local tr = self:GetEyeTrace()
+		local ent = tr and tr.Entity
+		-- (props have no physics object on the client, so go by what can be used)
+		if not IsValid(ent) or ent:IsPlayer() or ent:IsRagdoll() or ent:IsNPC() then ent = nil end
+		hg.PoisonLook(self, { ent = ent, tag = "VX", verb = "Coat it", note = "The next one to use it is poisoned" })
 	end
 end
 
@@ -101,6 +101,7 @@ function SWEP:DoPoison(ent)
     owner:EmitSound("snd_jack_hmcd_needleprick.wav",30)
 
 	ent.poisoned = true
+	if SERVER and hg.PoisonDone then hg.PoisonDone(owner, ent, "Coated with VX") end
 
     self:Remove()
 	owner:SelectWeapon("weapon_hands_sh")

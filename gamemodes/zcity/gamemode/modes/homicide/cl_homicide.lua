@@ -9,8 +9,6 @@ end
 
 MODE.TypeSounds = {
 	["standard"] = {"snd_jack_hmcd_psycho.mp3","snd_jack_hmcd_shining.mp3"},
-	["soe"] = "snd_jack_hmcd_disaster.mp3",
-	["gunfreezone"] = "snd_jack_hmcd_panic.mp3" ,
 	["suicidelunatic"] = "zbattle/jihadmode.mp3",
 	["wildwest"] = "snd_jack_hmcd_wildwest.mp3",
 	["supermario"] = "snd_jack_hmcd_psycho.mp3",
@@ -90,6 +88,9 @@ net.Receive("HMCD_RoundStart",function()
 	MODE.TraitorExpectedAmt = net.ReadUInt(MODE.TraitorExpectedAmtBits)
 	StartTime = CurTime()
 	MODE.TraitorsLocal = {}
+	-- last round's team goes; one that just arrived for this round stays
+	-- (HMCD_TraitorTeam can land before this staggered message)
+	if CurTime() - (MODE.TraitorTeamAt or -100) > 10 or not lply.isTraitor then MODE.TraitorTeam = nil end
 
 	if MODE.Type == "confusion" then
 		-- Confusion: everyone - the real traitor(s) included - is told the
@@ -108,8 +109,7 @@ net.Receive("HMCD_RoundStart",function()
 			else
 				chat.AddText("There are(is) " .. MODE.TraitorExpectedAmt - 1 .. " traitor(s) besides you")
 			end
-
-			chat.AddText("Traitor secret words are: \"" .. MODE.TraitorWord .. "\" and \"" .. MODE.TraitorWordSecond .. "\".")
+			-- fractured: no secret words; every traitor sees the team (F4 panel)
 		end
 
 		if(lply.MainTraitor)then
@@ -173,8 +173,6 @@ end)
 MODE.TypeNames = {
 	["standard"] = "Standard",
 	["fragile"] = "Fragile",
-	["soe"] = "State of Emergency",
-	["gunfreezone"] = "Gun Free Zone",
 	["suicidelunatic"] = "Suicide Lunatic",
 	["wildwest"] = "Wild west",
 	["supermario"] = "Super Mario",
@@ -234,28 +232,6 @@ surface.CreateFont("ZB_HomicideHumongous", {
 })
 
 MODE.TypeObjectives = {}
-MODE.TypeObjectives.soe = {
-	traitor = {
-		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		name = "a Traitor",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
-	},
-
-	gunner = {
-		objective = "You are an innocent with a hunting weapon. Find and neutralize the traitor before it's too late.",
-		name = "an Innocent",
-		color1 = Color(0,120,190),
-		color2 = Color(158,0,190)
-	},
-
-	innocent = {
-		objective = "You are an innocent, rely only on yourself, but stick around with crowds to make traitor's job harder.",
-		name = "an Innocent",
-		color1 = Color(0,120,190)
-	},
-}
-
 MODE.TypeObjectives.standard = {
 	traitor = {
 		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
@@ -265,8 +241,8 @@ MODE.TypeObjectives.standard = {
 	},
 
 	gunner = {
-		objective = "You are a bystander with a concealed firearm. You've tasked yourself to help police find the criminal faster.",
-		name = "a Bystander",
+		objective = "You are the hero. You carry a concealed firearm - find the murderer and stop them.",
+		name = "the Hero",
 		color1 = Color(0,120,190),
 		color2 = Color(158,0,190)
 	},
@@ -313,6 +289,7 @@ MODE.TypeObjectives.confusion = {
 MODE.TypeObjectives.meleecity = table.Copy(MODE.TypeObjectives.standard)
 MODE.TypeObjectives.meleecity.traitor.objective = "No guns, no poisons, just steel in your hand. Butcher everyone here."
 MODE.TypeObjectives.meleecity.gunner.objective = "You are a bystander in a city of blades. Keep your distance and stay alive."
+MODE.TypeObjectives.meleecity.gunner.name = "a Bystander" -- no hero in melee city
 MODE.TypeObjectives.meleecity.innocent.objective = "You are a bystander of a murder scene in a city where fists and blades rule."
 
 -- Tension has no traitor at spawn; roles are rolled after the countdown. The
@@ -350,27 +327,6 @@ MODE.TypeObjectives.wildwest = {
 		name = "a Fellow Cowboy",
 		color1 = Color(0,120,190),
 		color2 = Color(158,0,190)
-	},
-}
-
-MODE.TypeObjectives.gunfreezone = {
-	traitor = {
-		objective = "You're geared up with items, poisons, explosives and weapons hidden in your pockets. Murder everyone here.",
-		name = "a Murderer",
-		color1 = Color(190,0,0),
-		color2 = Color(190,0,0)
-	},
-
-	gunner = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
-	},
-
-	innocent = {
-		objective = "You are a bystander of a murder scene, although it didn't happen to you, you better be cautious.",
-		name = "a Bystander",
-		color1 = Color(0,120,190)
 	},
 }
 
@@ -442,6 +398,8 @@ function MODE:RenderScreenspaceEffects()
 	-- MODE.DynamicFadeScreenEndTime = MODE.DynamicFadeScreenEndTime or 0
 	fade_end_time = MODE.DynamicFadeScreenEndTime or 0
 	local time_diff = fade_end_time - CurTime()
+	-- the intro (MODE:HUDPaint) brings its own black and tears it open at the end
+	if MODE.IntroShown and CurTime() - MODE.IntroShown < 0.25 then zb.RemoveFade() return end
 
 	if(time_diff > 0)then
 		zb.RemoveFade()
@@ -460,117 +418,308 @@ local handicap = {
 	[4] = "You are handicapped: you are physically incapacitated."
 }
 
+local function EaseOut(x) x = math.Clamp(x, 0, 1) return 1 - (1 - x) ^ 3 end
+
+-- ---------------------------------------------------------------------------
+-- Fractured intro: the normal intro, clean and readable, that keeps breaking.
+-- Glitches are short events, not constant noise: time is cut into slots of
+-- GLITCH_SLOT seconds and a hash decides whether an element is corrupted in
+-- that slot, so each broken frame holds for a moment like a real bad signal,
+-- then snaps back. A few big hits break the whole screen at once.
+-- ---------------------------------------------------------------------------
+local GLITCH_CHARS = { "#", "%", "/", "\\", "?", "&", "*", "<", ">", "_", "=", "0", "1", "|" }
+local GLITCH_SLOT = 0.085
+
+-- whole-screen hits: { start, length } in seconds after the round began
+local MAJOR_HITS = { { 1.15, 0.16 }, { 2.9, 0.28 }, { 4.7, 0.12 }, { 5.55, 0.4 } }
+
+-- "wrong" text an element flickers to now and then (role names are filled in
+-- each frame from the round's own roles)
+local GLITCH_ALT = {
+	["Homicide"] = { "Suicide", "H0micide", "Homic1de" },
+	["Fractured"] = { "Fr4ctured", "Fractur", "Fixed", "F R A C T U R E D" },
+
+}
+
+-- stable pseudo-random 0..1 for (a, b)
+local function H(a, b)
+	local v = math.sin(a * 12.9898 + b * 78.233) * 43758.5453
+	return v - math.floor(v)
+end
+
+local function Chars(text)
+	local out = {}
+	for _, c in utf8.codes(text) do out[#out + 1] = utf8.char(c) end
+	return out
+end
+
+-- swap a couple of characters for junk
+local function Corrupt(text, slot, seed)
+	local chars = Chars(text)
+	local n = #chars
+	if n == 0 then return text end
+	for i = 1, 1 + math.floor(H(slot, seed + 5) * 2) do
+		local idx = 1 + math.floor(H(slot + i, seed + 6) * n)
+		if chars[idx] and chars[idx] ~= " " then
+			chars[idx] = GLITCH_CHARS[1 + math.floor(H(slot + i, seed + 7) * #GLITCH_CHARS)]
+		end
+	end
+	return table.concat(chars)
+end
+
+-- the text resolves from junk, left to right, as it appears
+local function Decode(text, k, slot, seed)
+	if k >= 1 then return text end
+	local chars = Chars(text)
+	local n = #chars
+	for i = 1, n do
+		if chars[i] ~= " " and k < i / n then
+			chars[i] = GLITCH_CHARS[1 + math.floor(H(slot + i, seed) * #GLITCH_CHARS)]
+		end
+	end
+	return table.concat(chars)
+end
+
+local function MajorHit(t)
+	for _, m in ipairs(MAJOR_HITS) do
+		if t >= m[1] and t < m[1] + m[2] then return true, t - m[1] end
+	end
+	return false
+end
+
+-- one element of the intro. rate 0..1: how often it breaks on its own
+local function Glitch(text, font, x, y, col, at, t, rate)
+	local k = EaseOut((t - at) / 0.9)
+	if k <= 0 then return end
+	local a = (col.a or 255) * k
+	local u = ScrH() / 1080
+	local seed = at * 13.7 + math.floor(y) * 0.031
+	local slot = math.floor(t / GLITCH_SLOT)
+	local yy = y + (1 - k) * 10 * u
+
+	-- how broken this element is in this slot
+	local major = MajorHit(t)
+	local g = 0
+	if major then
+		g = 0.6 + 0.4 * H(slot, seed + 1)
+	else
+		local r = H(slot, seed)
+		local p = 0.015 + 0.09 * (rate or 0.5)
+		if r < p then g = 0.35 + 0.65 * (r / p) end
+	end
+
+	text = Decode(text, math.Clamp((t - at) / 0.45, 0, 1), slot, seed)
+
+	if g <= 0 then
+		-- clean frame: just the text with a soft shadow
+		draw.SimpleText(text, font, x + 1, yy + 1, Color(0, 0, 0, a * 0.6), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText(text, font, x, yy, Color(col.r, col.g, col.b, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		return
+	end
+
+	local r1, r2, r3 = H(slot, seed + 2), H(slot, seed + 3), H(slot, seed + 4)
+	-- sometimes it says the wrong thing for a frame
+	local alts = GLITCH_ALT[text]
+	if alts and r1 < 0.3 then
+		text = alts[1 + math.floor(r2 * #alts)]
+	elseif r3 < 0.55 then
+		text = Corrupt(text, slot, seed)
+	end
+
+	local jx = (r2 - 0.5) * 22 * g * u
+	local jy = (r3 - 0.5) * 6 * g * u
+	local split = (3 + 10 * g) * u
+	local sw = ScrW()
+
+	surface.SetFont(font)
+	local tw, th = surface.GetTextSize(text)
+	local top = yy - th / 2
+
+	-- negative frame: the line flips to black text on a white slab
+	local negative = H(slot, seed + 15) < 0.22 * g
+	local fr, fg, fb = col.r, col.g, col.b
+	if negative then
+		local px, py = 10 * u, 3 * u
+		surface.SetDrawColor(240, 240, 240, a)
+		surface.DrawRect(x + jx - tw / 2 - px, top - py, tw + px * 2, th + py * 2)
+		fr, fg, fb = 8, 8, 8
+	else
+		-- afterimages: faint white copies trailing behind, like a bad tape
+		local dir = r2 < 0.5 and -1 or 1
+		for i = 1, 3 do
+			draw.SimpleText(text, font, x + jx + dir * split * i, yy + jy * 0.3, Color(235, 235, 235, a * (0.32 / i)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		end
+	end
+
+	-- the real text, cut into strips shoved sideways
+	local bands = 3 + math.floor(r1 * 4)
+	local bh = th / bands
+	local smear = math.floor(H(slot, seed + 16) * bands)
+	for b = 0, bands - 1 do
+		local hb = H(slot * 3 + b, seed + 8)
+		local shove = hb < 0.45 and (H(slot + b, seed + 9) - 0.5) * 70 * g * u or 0
+		local y0, y1 = math.floor(top + b * bh), math.ceil(top + (b + 1) * bh)
+		render.SetScissorRect(0, y0, sw, y1, true)
+		draw.SimpleText(text, font, x + shove + jx, yy, Color(fr, fg, fb, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		-- one strip gets dragged downward, smeared like a stuck scanline
+		if b == smear and not negative and g > 0.5 then
+			for s = 1, 4 do
+				local off = math.floor(s * bh * 0.55)
+				render.SetScissorRect(0, y0 + off, sw, y1 + off, true)
+				draw.SimpleText(text, font, x + shove + jx, yy + off, Color(fr, fg, fb, a * (0.5 / s)), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			end
+		end
+	end
+	render.SetScissorRect(0, 0, 0, 0, false)
+
+	-- interlace: thin dark lines through the broken text
+	surface.SetDrawColor(0, 0, 0, a * 0.55)
+	local step = math.max(2, math.floor(3 * u))
+	for ly = top, top + th, step * 2 do
+		surface.DrawRect(x + jx - tw / 2 - 8 * u, ly, tw + 16 * u, 1)
+	end
+
+	-- dead blocks over the text
+	local blocks = math.floor(g * 3 + r2 * 1.5)
+	for i = 1, blocks do
+		local bx = x - tw / 2 + H(slot + i, seed + 10) * tw
+		local by = top + H(slot + i, seed + 11) * th
+		local bw = (0.05 + H(slot + i, seed + 12) * 0.25) * tw
+		local bhh = math.max(1, (1 + H(slot + i, seed + 13) * 5) * u)
+		local white = H(slot + i, seed + 14) < 0.5
+		surface.SetDrawColor(white and 255 or 0, white and 255 or 0, white and 255 or 0, a * (white and 0.55 or 0.9))
+		surface.DrawRect(bx, by, bw, bhh)
+	end
+end
+
+-- screen-wide damage during a big hit: a flash, tearing bars, a rolled band
+local function GlitchScreen(t, fa)
+	local hit, into = MajorHit(t)
+	if not hit then return end
+	local sw, sh = ScrW(), ScrH()
+	local u = sh / 1080
+	local slot = math.floor(t / GLITCH_SLOT)
+	if into < 0.05 then
+		surface.SetDrawColor(255, 255, 255, 22 * fa)
+		surface.DrawRect(0, 0, sw, sh)
+	end
+	for i = 1, 4 + math.floor(H(slot, 50) * 5) do
+		local y = H(slot + i, 51) * sh
+		local h = (1 + H(slot + i, 52) * 9) * u
+		local dark = H(slot + i, 53) < 0.6
+		surface.SetDrawColor(dark and 0 or 255, dark and 0 or 255, dark and 0 or 255, (dark and 200 or 30) * fa)
+		surface.DrawRect(0, y, sw, h)
+	end
+	-- a bright band rolling down through the picture, with a dark one behind it
+	local ry = (into * 2.5 % 1) * sh
+	surface.SetDrawColor(255, 255, 255, 45 * fa)
+	surface.DrawRect(0, ry, sw, 2 * u)
+	surface.SetDrawColor(0, 0, 0, 160 * fa)
+	surface.DrawRect(0, ry + 3 * u, sw, 6 * u)
+	-- dead pixel blocks scattered over the screen
+	for i = 1, 10 + math.floor(H(slot, 54) * 14) do
+		local bx, by = H(slot + i, 55) * sw, H(slot + i, 56) * sh
+		local bs = (4 + H(slot + i, 57) * 22) * u
+		local white = H(slot + i, 58) < 0.35
+		surface.SetDrawColor(white and 235 or 0, white and 235 or 0, white and 235 or 0, (white and 90 or 220) * fa)
+		surface.DrawRect(bx, by, bs * (1 + H(slot + i, 59) * 4), bs * 0.35)
+	end
+end
+
 function MODE:HUDPaint()
 	if not MODE.Type or not MODE.TypeObjectives[MODE.Type] then return end
 	if lply:Team() == TEAM_SPECTATOR then return end
-	if StartTime + 12 < CurTime() then return end
-	
-	fade = Lerp(FrameTime()*1, fade, math.Clamp(StartTime + 5 - CurTime(),-2,2))
+	if not StartTime then return end
+	-- picking a role keeps the screen black longer
+	local len = (MODE.DynamicFadeScreenEndTime or 0) - StartTime + 0.4
+	local t = CurTime() - StartTime
+	if t < 0 or t >= len then return end
+	MODE.IntroShown = CurTime()
+	local fractured = MODE.Type == "fractured"
+	local objs = MODE.TypeObjectives[MODE.Type]
+	local fa = 1 - math.Clamp((t - (len - hg.Kit.INTRO_OPEN - 0.3)) / 0.35, 0, 1)
 
-	local typeName = MODE.TypeNames[MODE.Type] or "Unknown"
-	local title = (MODE.Type == "deception") and "Homicide" or ("Homicide | " .. typeName)
-	draw.SimpleText(title, "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	local mine = (lply.isTraitor and objs.traitor) or (lply.isGunner and objs.gunner) or objs.innocent
+	-- "a Bystander" -> "Bystander": the line above already says "You are"
+	local role = string.gsub(string.gsub(mine.name, "^[Aa]n? ", ""), "^[Tt]he ", "")
+	local grey = Color(170, 166, 160)
 
-	local Rolename = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.name ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.name ) or MODE.TypeObjectives[MODE.Type].innocent.name
-	local ColorRole = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color1 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color1 ) or MODE.TypeObjectives[MODE.Type].innocent.color1
-	ColorRole.a = 255 * fade
+	local lines = {}
+	local function Line(text, col, small) lines[#lines + 1] = { text = text, col = col, small = small } end
 
-	local color_role_innocent = MODE.TypeObjectives[MODE.Type].innocent.color1
-	color_role_innocent.a = 255 * fade
+	local sub = lply.SubRole and lply.SubRole ~= "" and MODE.SubRoles[lply.SubRole] or nil
+	if lply.SubRole and lply.SubRole ~= "" then Line((sub and sub.Name) or lply.SubRole, Color(225, 222, 214)) end
+	if not lply.MainTraitor and lply.isTraitor then Line("Assistant", Color(225, 222, 214)) end
 
-	local color_white_faded = Color(255, 255, 255, 255 * fade)
-	color_white_faded.a = 255 * fade
-
-	draw.SimpleText("You are "..Rolename , "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-
-
-	local cur_y = sh * 0.5
-
-	-- local ColorRole = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color1 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color1 ) or MODE.TypeObjectives[MODE.Type].innocent.color1
-	-- ColorRole.a = 255 * fade
-	if(lply.SubRole and lply.SubRole != "")then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText("" .. ((MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Name or lply.SubRole) or lply.SubRole), "ZB_HomicideMediumLarge", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-
-	if(!lply.MainTraitor and lply.isTraitor)then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText("Assistant", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-
-
-	if(lply.isTraitor)then
-		cur_y = cur_y + ScreenScale(20)
-
-		if(lply.MainTraitor)then
+	if lply.isTraitor then
+		if lply.MainTraitor then
 			MODE.TraitorsLocal = MODE.TraitorsLocal or {}
-
-			if(#MODE.TraitorsLocal > 1)then
-				draw.SimpleText("Traitors list:", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-				for _, traitor_info in ipairs(MODE.TraitorsLocal) do
-					local traitor_color = Color(traitor_info[1].r, traitor_info[1].g, traitor_info[1].b, 255 * fade)
-					cur_y = cur_y + ScreenScale(15)
-
-					draw.SimpleText(traitor_info[2], "ZB_HomicideMedium", sw * 0.5, cur_y, traitor_color, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-				end
+			if #MODE.TraitorsLocal > 1 then
+				Line("With you:", grey, true)
+				for _, info in ipairs(MODE.TraitorsLocal) do Line(info[2], info[1]) end
 			end
 		else
-			draw.SimpleText("Traitor secret words:", "ZB_HomicideMedium", sw * 0.5, cur_y, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-			cur_y = cur_y + ScreenScale(15)
-
-			draw.SimpleText("\"" .. MODE.TraitorWord .. "\"", "ZB_HomicideMedium", sw * 0.5, cur_y, color_white_faded, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-			cur_y = cur_y + ScreenScale(15)
-
-			draw.SimpleText("\"" .. MODE.TraitorWordSecond .. "\"", "ZB_HomicideMedium", sw * 0.5, cur_y, color_white_faded, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			-- assistants: who the main traitor is (no secret words in fractured)
+			for _, info in ipairs(MODE.TraitorTeam or {}) do
+				if info[4] then
+					Line("Your main traitor:", grey, true)
+					Line(info[2], info[1])
+					break
+				end
+			end
 		end
 	end
 
 	local occupationName = hg.occs and hg.occs.DisplayName(lply)
-	if occupationName then
-		cur_y = cur_y + ScreenScale(20)
+	if occupationName then Line("Occupation: " .. occupationName, grey, true) end
+	local sick = handicap[lply:GetLocalVar("karma_sickness", 0)]
+	if sick then Line(sick, grey, true) end
 
-		draw.SimpleText("Occupation: " .. occupationName, "ZB_HomicideMedium", sw * 0.5, cur_y, color_role_innocent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-	
-	if(handicap[lply:GetLocalVar("karma_sickness", 0)])then
-		cur_y = cur_y + ScreenScale(20)
-
-		draw.SimpleText(handicap[lply:GetLocalVar("karma_sickness", 0)], "ZB_HomicideMedium", sw * 0.5, cur_y, color_role_innocent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
-
-	local Objective = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.objective ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.objective ) or MODE.TypeObjectives[MODE.Type].innocent.objective
-
-	if(lply.SubRole and lply.SubRole != "")then
-		if(MODE.SubRoles[lply.SubRole] and MODE.SubRoles[lply.SubRole].Objective)then
-			Objective = MODE.SubRoles[lply.SubRole].Objective
-		end
-	end
-
-	if(!lply.MainTraitor and lply.isTraitor)then
+	local Objective = mine.objective
+	if sub and sub.Objective then Objective = sub.Objective end
+	if not lply.MainTraitor and lply.isTraitor then
 		Objective = "You are equipped with nothing. Help other traitors win."
 	end
-
-	--; WARNING Traitor's objective is not lined up with SubRole's
-	if(!MODE.RoleEndedChosingState)then
+	if not MODE.RoleEndedChosingState then
 		Objective = "Round is starting..."
 	end
 
-	local ColorObj = ( lply.isTraitor and MODE.TypeObjectives[MODE.Type].traitor.color2 ) or ( lply.isGunner and MODE.TypeObjectives[MODE.Type].gunner.color2 ) or MODE.TypeObjectives[MODE.Type].innocent.color2 or Color(255,255,255)
-	ColorObj.a = 255 * fade
-	draw.SimpleText( Objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	-- Fractured is the same screen, except that the words keep breaking; during
+	-- a big hit they jump sideways too
+	local words
+	if fractured then
+		local gx, gy = 0, 0
+		if MajorHit(t) then
+			local slot = math.floor(t / GLITCH_SLOT)
+			gx = (H(slot, 70) - 0.5) * 40 * (ScrH() / 1080)
+			gy = (H(slot, 71) - 0.5) * 10 * (ScrH() / 1080)
+		end
+		-- for a frame you might be someone else
+		GLITCH_ALT[role] = GLITCH_ALT[role] or { objs.traitor.name, objs.gunner.name, objs.innocent.name, "nobody" }
+		local AT, RATE = { 0.1, 0.35, 1.0 }, { 0.3, 1, 0.9 }
+		words = function(text, font, x, y, col, k, id)
+			surface.SetFont(font)
+			Glitch(text, font, x + surface.GetTextSize(text) / 2 + gx, y + gy, col, AT[id] or 1, t, RATE[id] or 0.5)
+		end
+	end
 
+	hg.Kit.Intro(t, {
+		len = len,
+		title = "Homicide",
+		kind = MODE.Type ~= "deception" and MODE.TypeNames[MODE.Type] or nil,
+		role = role,
+		col = mine.color1,
+		lines = lines,
+		goal = Objective,
+		text = words,
+	})
+
+	if fractured then GlitchScreen(t, fa) end
 	if hg.PluvTown.Active then
 		surface.SetMaterial(hg.PluvTown.PluvMadness)
-		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fade / 2)
+		surface.SetDrawColor(255, 255, 255, math.random(175, 255) * fa / 2)
 		surface.DrawTexturedRect(sw * 0.25, sh * 0.44 - ScreenScale(15), sw / 2, ScreenScale(30))
-
-		draw.SimpleText("SOMEWHERE IN PLUVTOWN", "ZB_ScrappersLarge", sw / 2, sh * 0.44 - ScreenScale(2), Color(0, 0, 0, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("SOMEWHERE IN PLUVTOWN", "ZB_ScrappersLarge", sw / 2, sh * 0.44 - ScreenScale(2), Color(0, 0, 0, 255 * fa), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 end
 
@@ -590,13 +739,13 @@ net.Receive("hmcd_roundend", function()
 	for key = 1, net.ReadUInt(MODE.TraitorExpectedAmtBits) do
 		local traitor = net.ReadEntity()
 		traitors[key] = traitor
-		traitor.isTraitor = true
+		if IsValid(traitor) then traitor.isTraitor = true end -- (they may have left)
 	end
 
 	for key = 1, net.ReadUInt(MODE.TraitorExpectedAmtBits) do
 		local gunner = net.ReadEntity()
 		gunners[key] = gunner
-		gunner.isGunner = true
+		if IsValid(gunner) then gunner.isGunner = true end
 	end
 
 	timer.Simple(2.5, function()
@@ -612,7 +761,12 @@ net.Receive("hmcd_roundend", function()
 
 	traitor = traitors[1] or Entity(0)
 
-	CreateEndMenu(traitor)
+	-- the card screen (lua/homigrad/roundend/cl_roundend.lua); old list as a fallback
+	if hg.OpenRoundEndScreen then
+		hg.OpenRoundEndScreen(traitors, gunners)
+	else
+		CreateEndMenu(traitor)
+	end
 end)
 
 net.Receive("hmcd_announce_traitor_lose", function()
@@ -804,7 +958,7 @@ end)
 
 function hg.SelectPlayerRole(role, mode)
 	role = role or "Traitor"
-	mode = mode or "soe"
+	mode = mode or "standard"
 
 	if(IsValid(VGUI_HMCD_RolePanelList))then
 		VGUI_HMCD_RolePanelList:Remove()

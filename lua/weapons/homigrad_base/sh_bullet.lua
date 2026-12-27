@@ -47,6 +47,11 @@ if SERVER then
 	end)
 end
 
+local exitDecal = {
+	[MAT_WOOD] = "Impact.Wood", [MAT_METAL] = "Impact.Metal", [MAT_VENT] = "Impact.Metal", [MAT_GRATE] = "Impact.Metal",
+	[MAT_COMPUTER] = "Impact.Metal", [MAT_GLASS] = "Impact.Glass",
+}
+
 local bulletHit
 local timer, util, math, IsValid, WorldToLocal, Vector, sound, EffectData, game = timer, util, math, IsValid, WorldToLocal, Vector, sound, EffectData, game
 local hg_bulletholes = CreateConVar("hg_bulletholes", "0", FCVAR_ARCHIVE + FCVAR_NOTIFY + FCVAR_REPLICATED, "Enable R6S bulletholes feature", 0, 1)
@@ -59,44 +64,42 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 	if bullet.penetrated > 6 then return end
 	if bullet.limit_ricochet > 6 then return end
 	if tr.Entity.organism then return end
-	
+	-- Any body (player, corpse, fake ragdoll, NPC) is flesh. Some playermodels
+	-- report a default/concrete surface, which ran the penetration path here
+	-- and threw concrete decals + big concrete impact effects off people.
+	do
+		local e = tr.Entity
+		if IsValid(e) and (e:IsPlayer() or e:IsRagdoll() or e:IsNPC() or e.organism) then return end
+	end
+
 	local dir, hitNormal, hitPos = tr.Normal, tr.HitNormal, tr.HitPos
 	local hardness = surface_hardness[tr.MatType] or 0.5
 	local ApproachAngle = -math.deg(math.asin(hitNormal:DotProduct(dir)))
-	local MaxRicAngle = 60 * hardness * (bullet.noricochet and 0 or 1)
+	local PenLib = hg.Penetration
+	-- (a heavy bullet digs in where a light one glances off)
+	local MaxRicAngle = 60 * hardness * (bullet.noricochet and 0 or 1) * (PenLib and 1 - 0.55 * PenLib.Heavy(bullet) or 1)
 	
 	-- all the way through
 	--print(ApproachAngle > MaxRicAngle * 0.7  )
 	if ApproachAngle > MaxRicAngle * 1 or tr.Entity:IsVehicle() then
-		local Pen = (bullet.Penetration or 5) * 3 or dmg
-		local MaxDist, SearchPos, SearchDist, Penetrated = math.min(Pen / hardness * 0.4, 100), hitPos, 5, false
-		
-		local hit
-		while SearchDist < MaxDist do
-			SearchPos = hitPos + dir * SearchDist
-			local PeneTrace = util.QuickTrace(SearchPos, -dir * SearchDist)
-			if not PeneTrace.StartSolid then
+		local SearchPos, Penetrated = hitPos, false
+		-- (sv_penetration.lua: by calibre, material and how thick it is)
+		local hit, way, left, tumble
+		local vehicle = tr.Entity:IsVehicle()
+		if vehicle then
+			Penetrated = penetration
+		elseif PenLib then
+			hit, way, left, tumble = PenLib.Through(bullet, tr, dir)
+			if hit then
 				Penetrated = true
-				hit = PeneTrace
-				bullet.Penetration = bullet.Penetration - Pen * SearchDist / MaxDist / 3
-
-				break
-			else
-				SearchDist = SearchDist + 5
+				SearchPos = hit.HitPos
+				bullet.Penetration = (bullet.Penetration or 5) * left
 			end
 		end
-
-		if tr.Entity:IsVehicle() then
-			Penetrated = penetration
-		end
-
-		if CLIENT and Penetrated then
-			hg.addBulletHoleEffect(hitPos)
-			hg.addBulletHoleEffect(hit.HitPos)
-		end
+		left = left or 0.5
 
 		if Penetrated then
-			util.Decal("Impact.Concrete",SearchPos + dir*5, SearchPos - dir*15)
+			util.Decal(exitDecal[tr.MatType] or "Impact.Concrete", SearchPos + dir * 5, SearchPos - dir * 6)
 			timer.Simple(0.15,function()
 				if effect[tr.MatType] then
 					local effectdata2 = EffectData()
@@ -120,12 +123,14 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 
 			local tBullet = {
 				Attacker = IsValid(self) and IsValid(self:GetOwner()) and self:GetOwner() or self,
-				Damage = dmg * 0.65,
-				Force = force / 3,
+				Damage = dmg * (vehicle and 0.65 or left ^ 0.6),
+				Force = force * (vehicle and 0.33 or math.sqrt(left) * 0.6),
+				speed = (bullet.speed or 1) * math.sqrt(left), -- of what it left the barrel with
+				tumble = tumble or bullet.tumble,
 				Num = 1,
 				Tracer = 0,
 				TracerName = "nil",
-				Dir = dir,
+				Dir = way or dir,
 				Spread = vector_origin,
 				Src = tr.Entity:IsVehicle() and hitPos or (SearchPos + dir),
 				Callback = bulletHit,
@@ -145,7 +150,7 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 			
 			self:FireLuaBullets( tBullet )
 
-			if hg_bulletholes:GetBool() then
+			if hg_bulletholes:GetBool() and hit then
 				local ent = IsValid(tr.Entity) and tr.Entity or Entity(0)
 
 				-- R6S-style bullet holes are for walls/doors. On a player or
@@ -207,7 +212,7 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 
 			local tr = util.TraceLine( {
 				start = SearchPos + dir,
-				endpos = SearchPos + dir * 10000,
+				endpos = SearchPos + (way or dir) * 10000,
 				mask = MASK_SHOT
 			} )
 
@@ -247,6 +252,8 @@ local function callbackBullet(self, tr, dmg, force, bullet, penetration)
 			Filter = {},
 			Penetration = bullet.Penetration,
 			Diameter = bullet.Diameter,
+			speed = (bullet.speed or 1) * 0.7,
+			tumble = 1,
 			penetrated = bullet.penetrated + 1,
 			dmgtype = bullet.dmgtype or DMG_BULLET,
 			limit_ricochet = bullet.limit_ricochet + 1,
@@ -329,6 +336,33 @@ local function gasInertia(pos, force, dir, self, tr)
 	end
 end
 
+-- Bullet wound decals on bodies: applied with DecalEx to the body entity only,
+-- so they can never land on the world behind/under it. Uses the stock flesh
+-- impact decal, which the engine itself puts on models.
+if SERVER then
+	util.AddNetworkString("hg_bodywound")
+else
+	local fleshMats = {}
+	net.Receive("hg_bodywound", function()
+		local ent = net.ReadEntity()
+		local pos = net.ReadVector()
+		local normal = net.ReadNormal()
+		if not IsValid(ent) or ent:IsDormant() then return end
+		-- (blood detail at maximum draws the hole itself, where the arm is seen to be)
+		if hg.MaxBlood and hg.MaxBlood() then return end
+		-- the decal guard (sh_player_decal_guard.lua) blocks DecalEx on bodies;
+		-- use the unwrapped engine function it saved
+		local decalEx = util.HG_RawDecalEx or util.DecalEx
+		if not decalEx then return end
+		local name = util.DecalMaterial("Impact.Flesh")
+		if not name or name == "" then return end
+		fleshMats[name] = fleshMats[name] or Material(name)
+		-- no hitbox on the neck: the decal of a neck hit is set on the skin itself
+		if hg.NeckDecal and hg.NeckDecal(ent, pos, fleshMats[name], color_white, 1) then return end
+		decalEx(fleshMats[name], ent, pos, normal, color_white, 1, 1)
+	end)
+end
+
 local allowedMats = {
 	[MAT_CONCRETE] = true,
 	[MAT_METAL] = true
@@ -340,7 +374,8 @@ bulletHit = function(ply, tr, dmgInfo, bullet, Weapon)
 
 	local trPos, trNormal, trStart = tr.HitPos, tr.HitNormal, tr.StartPos
 	
-	if tr.MatType == MAT_FLESH then
+	local hitBody = IsValid(tr.Entity) and (tr.Entity:IsPlayer() or tr.Entity:IsRagdoll() or tr.Entity:IsNPC() or tr.Entity.organism)
+	if tr.MatType == MAT_FLESH or hitBody then
 		local hitEnt = tr.Entity
 		-- A decal on a player/ragdoll reads as a black bullet hole floating on
 		-- the skin and does not follow the body. Use the blood impact effect
@@ -352,6 +387,15 @@ bulletHit = function(ply, tr, dmgInfo, bullet, Weapon)
 			fx:SetScale(1)
 			fx:SetMagnitude(1)
 			util.Effect("BloodImpact", fx, true, true)
+
+			-- Bullet wound decal painted straight onto the body entity on the
+			-- clients (see "hg_bodywound" below). The engine "Impact" effect
+			-- kept tracing past the body and stamped flesh holes on the floor.
+			net.Start("hg_bodywound", true)
+			net.WriteEntity(hitEnt)
+			net.WriteVector(trPos)
+			net.WriteNormal(trNormal)
+			net.Broadcast()
 
 			-- Wet flesh impact on living targets. The bullet itself is loud
 			-- enough that the body hit was getting lost; throttle it so
@@ -800,7 +844,7 @@ function SWEP:FireBullet()
 			dmginfo:SetDamage(bullet.Damage)
 			dmginfo:SetInflictor(self)
 			dmginfo:SetAttacker(owner)
-			dmginfo:SetDamageType(DMG_BULLET)
+			dmginfo:SetDamageType(hg.GasAmmo and hg.GasAmmo[primary.Ammo] and DMG_CLUB or DMG_BULLET)
 			dmginfo:SetDamageForce(dir * bullet.Force)
 			dmginfo:SetDamagePosition(headpos)
 			ent:TakeDamageInfo(dmginfo)

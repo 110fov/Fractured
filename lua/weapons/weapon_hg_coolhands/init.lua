@@ -121,7 +121,12 @@ function SWEP:SecondaryAttack()
 			local Dist = (select(1, hg.eye(owner)) - tr.HitPos):Length()
 			--if Dist < self.ReachDistance then
 				sound.Play("weapons/melee/blunt_light"..math_random(8)..".wav", owner:GetShootPos(), 65, math_random(90, 110))
-				self:SetCarrying(tr.Entity, tr.PhysicsBone, tr.HitPos, Dist)
+				local gBone, gPos = tr.PhysicsBone, tr.HitPos
+				if tr.Entity:IsRagdoll() and hg.PickGrabPart then
+					local num, pos = hg.PickGrabPart(owner, tr.Entity, tr.PhysicsBone, tr.HitPos)
+					if num then gBone, gPos = num, pos end
+				end
+				self:SetCarrying(tr.Entity, gBone, gPos, Dist)
 				tr.Entity.Touched = true
 				self:ApplyForce()
 			--end
@@ -137,7 +142,9 @@ function SWEP:SecondaryAttack()
 					timer.Simple(0,function()
 						local rag = hg.GetCurrentCharacter(tr.Entity)
 						if IsValid(rag) and rag ~= tr.Entity then
-							self:SetCarrying(rag, tr.PhysicsBone, tr.HitPos, Dist)
+							local gBone, gPos = tr.PhysicsBone, tr.HitPos
+							if hg.ResolveGrabBone then gBone, gPos = hg.ResolveGrabBone(self:GetOwner(), rag, tr.HitPos) end
+							self:SetCarrying(rag, gBone, gPos, Dist)
 						end
 					end)
 				end
@@ -253,6 +260,7 @@ function SWEP:ApplyForce()
 			local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
 
 			if ply:KeyPressed(IN_RELOAD) then
+				if SERVER and hg.DoctorPulse then hg.DoctorPulse(ply, self, self.CarryEnt, ply2, bone) end
 				if not ply2.noHead and ply2.organism then
 
 					if ply2.organism.CantCheckPulse then
@@ -303,8 +311,9 @@ function SWEP:ApplyForce()
 							ply:ChatPrint("You notice "..org.slashwounds.." slashes on this body.")
 						end
 
-						if org.bruises > 0 then
-							ply:ChatPrint("You notice "..org.bruises.." bruises on this body.")
+						local nBruises = math.Round(org.bruises or 0)
+						if nBruises > 0 then
+							ply:ChatPrint("You notice "..nBruises..(nBruises == 1 and " bruise" or " bruises").." on this body.")
 						end
 
 						if org.burns > 0 then
@@ -341,62 +350,12 @@ function SWEP:ApplyForce()
 			local ply2 = self.CarryEnt
 			local org = ply2.organism
 			if ply:KeyDown(IN_ATTACK) and !ply.organism.superfighter and !(org and ply.PlayerClassName == "furry" and org.owner.PlayerClassName != "furry") and !ply:IsBerserk() then
-				local bone = self.CarryEnt:GetBoneName(self.CarryEnt:TranslatePhysBoneToBone(self.CarryBone))
-
-				local tr = {}
-				tr.start = TargetPos
-				tr.endpos = TargetPos - vector_up * 32
-				tr.mask = MASK_SOLID
-				tr.filter = {self.CarryEnt, self, ply}
-				local trace = util.TraceLine(tr)
-				
-				if bone != "ValveBiped.Bip01_Spine2" or !trace.Hit then
-					phys:ApplyForceCenter(ply:GetAimVector() * math.min(5000, phys:GetMass() * 800))
-					self:SetCarrying()
-				end
-
-				if org and bone == "ValveBiped.Bip01_Spine2" and trace.Hit then
-					if self.firstTimePrint then
-						if not ply2.noHead then
-							ply:ChatPrint("You are beginning to perform CPR.")
-						else
-							ply:Notify("I dont think CPR would help here...", 10)
-						end
-					end
-
-					self.firstTimePrint = false
-					if (self.CPRThink or 0) < CurTime() then
-						self.CPRThink = CurTime() + (1 / 120) * 60
-						if org.alive then
-							//org.o2[1] = math.min(org.o2[1] + hg.organism.OxygenateBlood(org) * 2 * (ply.Profession == "doctor" and 2 or 1), org.o2.range)
-							local cprMul = hg.occs and hg.occs.DoctorCPRMul(ply) or 1
-							org.pulse = math.min(org.pulse + 5 * cprMul,70)
-							org.CO = math.Approach(org.CO, 0, cprMul)
-							org.COregen = math.Approach(org.COregen, 0, cprMul)
-
-							if math_random(3) == 1 then
-								org.lungsfunction = true
-							end
-
-							if math_random(50) == 1 and not (hg.occs and hg.occs.Active(ply, "doctor")) then
-								local dmginfo = DamageInfo()
-								dmginfo:SetDamageType(DMG_CRUSH)
-								dmginfo:SetInflictor(self)
-								hg.organism.input_list.chest(org, 1, 5, dmginfo)
-							end
-
-							if org.pulse > 15 then org.heartstop = false end
-						end
-
-						phys:ApplyForceCenter(-vector_up * 6000)
-
-						--self.CarryEnt:EmitSound("physics/body/body_medium_impact_soft" .. tostring(math_random(7)) .. ".wav")
-					end
-				end
-			else
-				self.firstTimePrint = true
-				self.firstTimePrint2 = true
+				phys:ApplyForceCenter(ply:GetAimVector() * math.min(5000, phys:GetMass() * 800))
+				self:SetCarrying()
 			end
+
+			-- CPR is the middle mouse button (homigrad/sh_cpr.lua)
+			if hg.CPR and hg.CPR(self, ply, phys, TargetPos) then return end
 
 			if ply:KeyDown(IN_ATTACK) and ply.PlayerClassName == "furry" and org ~= nil and org.alive and org.owner.PlayerClassName != "furry" and !(org.owner.IsBerserk and org.owner:IsBerserk()) then
 				org.assimilated = math.Approach(org.assimilated, 1, FrameTime() / 6)
@@ -487,6 +446,8 @@ function SWEP:SetCarrying(ent, bone, pos, dist)
 			owner:SetNetVar("carrymass",self.CarryEnt:GetPhysicsObjectNum(self.CarryBone):GetMass())
 		end
 	else
+		-- let go of or thrown: a thing that flies into someone knocks them over
+		if hg.NoteThrownProp then hg.NoteThrownProp(self.CarryEnt, owner) end
 		if IsValid(self.CarryEnt) and self.CarryEnt:GetCustomCollisionCheck() then
 			self.CarryEnt:CollisionRulesChanged()
 			owner:CollisionRulesChanged()
@@ -568,7 +529,7 @@ function SWEP:Think()
 	-- raise the guard then (the fake punch system reads the raw keys).
 	local ducked = IsValid(owner.FakeRagdoll) and owner:KeyDown(IN_DUCK)
 
-	if IsValid(owner) and owner:KeyDown(IN_ATTACK2) and not self:GetFists() then
+	if IsValid(owner) and (owner:KeyDown(IN_ATTACK2) or hg.CPRHold and hg.CPRHold(self, owner)) and not self:GetFists() then
 		if IsValid(self.CarryEnt) or game.GetWorld() == self.CarryEnt then self:ApplyForce() end
 	elseif self.CarryEnt then
 		self:SetCarrying()
@@ -604,7 +565,7 @@ function SWEP:Think()
 			if self.SpecialTime > 0 and self.SpecialTime <= Time then
 				self:PlayAnim("attack_charge_end",0.9)
 				if SERVER then
-					self:AttackFront(special_attack,rand)
+					self:AttackFront(true, 1)
 					sound.Play("player/shove_0"..math_random(5)..".wav", self:GetPos(), 75, math_random(115, 125))
 				end
 				self.SpecialTime = 0
@@ -807,7 +768,7 @@ function SWEP:AttackFront(special_attack, rand)
 		local SelfForce, Mul = 150, 1 * (havekastet and 1.7 or 1)
 		if self:IsEntSoft(Ent) then
 			SelfForce = 25
-			if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() and not RagdollOwner(Ent) then
+			if Ent:IsPlayer() and IsValid(Ent:GetActiveWeapon()) and Ent:GetActiveWeapon().GetBlocking and Ent:GetActiveWeapon():GetBlocking() and not IsValid(hg.RagdollOwner(Ent)) then
 				sound.Play( owner.PlayerClassName == "furry" and "pwb/weapons/knife/hit"..math_random(1,4)..".wav" or "weapons/melee/blunt_light"..math_random(8)..".wav", HitPos, 60, math_random(90, 110))
 				if owner:IsBerserk() then
 					sound.Play("zbattle/berserk/unarmed" .. math_random(1, 9) .. ".wav", HitPos, 90, math_random(90, 110), 0.1 + owner.organism.berserk / 2)

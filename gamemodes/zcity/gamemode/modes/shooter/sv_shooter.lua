@@ -122,11 +122,13 @@ MODE.LootTable = {
 		{10,"weapon_bigconsumable"},
 		{10,"weapon_smallconsumable"},
 		{8,"weapon_painkillers"},
+		{2,"weapon_tzp"},
 		{8,"weapon_bandage_sh"},
 		{5,"weapon_medkit_sh"},
 		{5,"weapon_sogknife"},
 		{5,"weapon_pocketknife"},
 		{5,"weapon_bat"},
+		{4,"weapon_hg_treebranch"},
 		{5,"weapon_hammer"},
 		{5,"weapon_hg_bottle"},
 	}}

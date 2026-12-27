@@ -19,12 +19,14 @@ hook.Add("Org Clear", "hg_opioid", function(org)
 	org.drugSpeedMul = nil
 	org.opioidDozeNext = nil
 	org.opioidVomitNext = nil
+	org.hgODHold = nil
 end)
 
 local DRUGS = {
 	heroin = { start = 1.8, max = 4.0, sedate = 1.0 },
-	fentanyl = { start = 1.2, max = 4.0, sedate = 1.0 },
+	fentanyl = { start = 0.4, max = 4.0, sedate = 1.0 },
 	morphine = { start = 2.0, max = 4.0, sedate = 1.1 },
+	oxymorphone = { start = 1.5, max = 3.4, sedate = 1.1 }, -- (sh_frac_drugs.lua)
 }
 
 local BENEFIT_DOSE = 1.0 -- full benefit at this analgesia level
@@ -63,8 +65,15 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 
 	org.opioidOverdose = math.Approach(org.opioidOverdose or 0,
 		overdosing and overTarget or 0, dt * (overdosing and 0.15 or 0.5))
+	-- (overdose_pose_test: kept there, and as much of it in the blood as goes with it)
+	if org.hgODHold then
+		org.opioidOverdose = math.Approach(org.opioidOverdose, org.hgODHold, dt * 0.6)
+		org.analgesia = info.start + (info.max - info.start) * org.hgODHold
+	end
 
 	local overdose = org.opioidOverdose
+	-- what the body does with it: lean, stumble, fall, be sick (homigrad/sh_overdose.lua)
+	if hg.Overdose and hg.Overdose.Think then hg.Overdose.Think(owner, org, dt, overdose) end
 	-- The positive effects are gone from the moment overdose begins.
 	local benefit = overdose > 0.01 and 0 or benefitScale
 
@@ -81,6 +90,7 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 	end
 
 	if dose <= 0.02 and overdose <= 0.01 then
+		org.opioidVomitNext = nil
 		org.slur = 0
 		org.opioidSlow = 1
 		org.drugStaminaMul = 1
@@ -107,12 +117,15 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 	org.opioidSlow = math.Clamp(1 - overdose * 0.45, 0.35, 1)
 
 	-- Sedation and dozing off. Nothing snaps: consciousness approaches the
-	-- overdose target slowly and only very high doses knock the player out.
-	local targetConsciousness = 1 - math.Clamp(overdose * info.sedate, 0, 0.97)
+	-- overdose target slowly and only very high doses knock the player out: up to about
+	-- 0.8 they are still on their feet, more or less.
+	local targetConsciousness = 1 - math.Clamp(overdose * info.sedate * (0.62 + 0.35 * overdose), 0, 0.97)
 	org.consciousness = math.Approach(org.consciousness or 1, targetConsciousness, dt * 0.12)
 	org.slur = math.Clamp(benefit * 0.45 + overdose * 0.75, 0, 1)
 
-	if overdose > 0.25 and overdose < 0.9 then
+	-- (on their feet they nod off standing, that is the lean; lying down or far gone they
+	-- are away for a moment)
+	if overdose > 0.25 and overdose < 0.9 and (overdose > 0.6 or IsValid(owner.FakeRagdoll)) then
 		org.opioidDozeNext = org.opioidDozeNext or (CurTime() + math.Rand(8, 18))
 		if CurTime() >= org.opioidDozeNext then
 			org.opioidDozeNext = CurTime() + math.Rand(10, 24) * (1 - overdose * 0.45)
@@ -135,13 +148,6 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 		end
 	end
 
-	if org.opioidType == "morphine" and overdose > 0.25 then
-		org.opioidVomitNext = org.opioidVomitNext or (CurTime() + math.Rand(6, 14))
-		if CurTime() >= org.opioidVomitNext then
-			org.opioidVomitNext = CurTime() + math.Rand(8, 20) * (1 - overdose * 0.3)
-			if hg.organism.Vomit then hg.organism.Vomit(owner) end
-		end
-	end
 end)
 
 hook.Add("FinishMove", "hg_opioid_slow", function(ply, move)

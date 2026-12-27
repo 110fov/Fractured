@@ -1,6 +1,6 @@
 local PANEL = {}
 
-local gradient_u = Material("vgui/gradient-u")
+local gradient_u = hg.GradMat("vgui/gradient-u")
 
 local function PaintPanel1(self,w,h)
 end

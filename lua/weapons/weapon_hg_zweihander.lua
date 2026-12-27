@@ -130,3 +130,7 @@ SWEP.holsteredPos = Vector(3.5, -14, -5.3) -- Adjust position
 SWEP.holsteredAng = Angle(205, 75, 230) -- Adjust rotation
 SWEP.Concealed = false -- wont show up on the body
 SWEP.HolsterIgnored = false -- the holster system will ignore
+
+-- every cut with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1, hit = 0.36, dmg = 2, stam = 1.7, whoosh = hg.HeavySwing.CUT, geo = { sword = true, axis = Vector(0.352, -0.203, -0.914), line = Vector(3.39, -1.62, 0), edge = Vector(0.915, -0.13, 0.381), r = -1, l = -10.5, l2 = -9.5 } })

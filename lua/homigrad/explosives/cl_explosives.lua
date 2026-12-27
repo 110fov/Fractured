@@ -3,17 +3,17 @@ local ExplosiveSound = {
     Fire = {
         Near = {"ied/ied_detonate_01.wav","ied/ied_detonate_02.wav","ied/ied_detonate_03.wav"},
         Far = {"ied/ied_detonate_dist_01.wav","ied/ied_detonate_dist_02.wav","ied/ied_detonate_dist_03.wav"},
-        Effect = "pcf_jack_incendiary_ground_sm2"
+        Effect = "of_rtbr_explosion_rpg"
     },
     Sharpnel = {
         Near = {"ied/ied_detonate_01.wav","ied/ied_detonate_02.wav","ied/ied_detonate_03.wav"},
         Far = {"ied/ied_detonate_dist_01.wav","ied/ied_detonate_dist_02.wav","ied/ied_detonate_dist_03.wav"},
-        Effect = "pcf_jack_groundsplode_medium"
+        Effect = "of_jb_explosion"
     },
     Normal = {
         Near = {"ied/ied_detonate_01.wav","ied/ied_detonate_02.wav","ied/ied_detonate_03.wav"},
         Far = {"ied/ied_detonate_dist_01.wav","ied/ied_detonate_dist_02.wav","ied/ied_detonate_dist_03.wav"},
-        Effect = "pcf_jack_groundsplode_small"
+        Effect = "of_hd_explosion"
     }
 }
 
@@ -41,7 +41,7 @@ net.Receive("hg_booom",function()
         effectPerMSec = 0
     end
     if effectPerMSec < 10 then
-        ParticleEffect(ExplosiveSound[type].Effect,pos,vector_up:Angle())
+        ParticleEffect(ExplosiveSound[type].Effect,pos,Angle(0, math.random(0, 360), 0))
         effectPerMSec = effectPerMSec + 1
         effectCDCurTime = CurTime() + 0.2
     end

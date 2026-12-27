@@ -1,4 +1,8 @@
-hg.bloodparticles2 = hg.bloodparticles2 or {}
+-- One shared table: cl_input.lua (explode / impact clouds) and cl_main.lua use
+-- the global bloodparticles2, this renderer used hg.bloodparticles2. They were
+-- two different tables, so no blood cloud / mist was ever drawn.
+hg.bloodparticles2 = hg.bloodparticles2 or bloodparticles2 or {}
+bloodparticles2 = hg.bloodparticles2
 bloodparticles_hook = bloodparticles_hook or {}
 
 local tr = {
@@ -87,7 +91,7 @@ bloodparticles_hook[4] = function(mul)
         part[3] = LerpVector(0.5 * mul,part[3],vecZero)
 
         if bit.band(util.PointContents(pos + vector_up * 7), CONTENTS_WATER) != CONTENTS_WATER then
-            part[3][3] = -5
+            part[3][3] = -1 -- meleecityv1: the mist hangs and sinks slowly
             --pos:Add(-vector_up * up)
             --posSet:Add(-vector_up * up)
             --hg.addBloodPart(part[1], part[3] * 2)

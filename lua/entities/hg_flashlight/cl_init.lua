@@ -32,7 +32,7 @@ end
 
 function ENT:Think()
 	if self:GetNetVar("enabled") then
-		self.flashlight = self.flashlight or ProjectedTexture()
+		self.flashlight = IsValid(self.flashlight) and self.flashlight or ProjectedTexture()
 		if self.flashlight and self.flashlight:IsValid() then
 			self.flashlight:SetTexture(mat3:GetTexture("$basetexture"))
 			self.flashlight:SetFarZ(1500)
@@ -42,6 +42,7 @@ function ENT:Think()
 			self.flashlight:SetLinearAttenuation(50)
 			self.flashlight:SetPos(self:GetPos() + self:GetAngles():Forward() * 20)
 			self.flashlight:SetAngles(self:GetAngles())
+			if hg.Perf and hg.Perf.Light then hg.Perf.Light(self.flashlight, self, self:GetPos()) end
 			self.flashlight:Update()
 		end
 	else

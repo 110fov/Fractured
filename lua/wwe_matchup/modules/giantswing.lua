@@ -46,12 +46,12 @@ WWE.RegisterMove("giantswing", {
 
 		timer.Simple(dur + 1, function()
 			if IsValid(ragT) and not WWE.OverVoid(target) then
-				ragT.WWE_FakeVel = Vector(0, 0, 0)
+				ragT.WWE_FakeVel = nil
 			end
 		end)
 
 		timer.Simple(15, function()
-			if IsValid(ragT) then ragT.WWE_FakeVel = Vector(0, 0, 0) end
+			if IsValid(ragT) then ragT.WWE_FakeVel = nil end
 		end)
 	end,
 })

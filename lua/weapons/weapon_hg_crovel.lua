@@ -176,4 +176,6 @@ function SWEP:PrimaryAttackAdd(ent, trace)
     end
 end
 
-
+-- every blow with it: homigrad/melee_combat/sh_heavy_swing.lua
+if not hg.HeavyMelee then include("homigrad/melee_combat/sh_heavy_swing.lua") end
+hg.HeavyMelee(SWEP, { wind = 1.1, hit = 0.38, dmg = 2, geo = { axis = Vector(-0.033, -0.213, -0.976), line = Vector(3.09, -1.14, 0.14), edge = Vector(-0.43, 0.88, -0.18), r = -10, l = -15.4, l2 = -18.5 } })

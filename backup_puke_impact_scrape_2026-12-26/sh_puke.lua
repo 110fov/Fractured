@@ -1,0 +1,460 @@
+-- Throwing up. What comes up is what was in there: food, food with blood in it when something
+-- inside is torn, or thin bile once the stomach is empty.
+--   a hard blow to the liver              food; a sledgehammer, a mace or a bullet: blood and food
+--   a bad head wound, a fit, posturing    now and then, often without any warning
+--   a beheaded body                       a small chance (sv_emotion.lua)
+--   heat, morphine, TZP                   (sv_util.lua, sv_opioid.lua, sh_tzp.lua)
+-- Blood from inside alone is hg.organism.Vomit (sv_blood.lua), as before.
+--
+-- hg.Puke(ply, kind, amount)               now. kind: hg.PUKE_FOOD, _BLOOD, _BILE. amount 0..1
+-- hg.QueueVomit(ply, delay, kind, amount)  in a moment, sick until then
+-- puke_test [food|blood|bile] [amount]     (admin) you
+-- liver_test [damage] [gun]                (admin) what a blow of that weight does
+
+hg = hg or {}
+hg.PUKE_FOOD, hg.PUKE_BLOOD, hg.PUKE_BILE = 0, 1, 2
+local FOOD, BLOOD, BILE = 0, 1, 2
+local IsValid, CurTime = IsValid, CurTime
+local clamp, max, min, sin, pi, rand, random = math.Clamp, math.max, math.min, math.sin, math.pi, math.Rand, math.random
+local B = "ValveBiped.Bip01_"
+
+-- the heaves: when each one starts, how long it goes on
+local FIRST, EVERY, LONG = 0.42, 1.2, 0.72
+local function Smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+
+if SERVER then
+	util.AddNetworkString("hg_puke")
+
+	local function Owner(ent)
+		if not IsValid(ent) then return end
+		if ent:IsPlayer() then return ent end
+		local o = hg.RagdollOwner and hg.RagdollOwner(ent)
+		return IsValid(o) and o:IsPlayer() and o or nil
+	end
+
+	local SOUNDS = { "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vomit/vomit4.mp3", "vomit/vomit6.mp3" }
+
+	-- what is left in there
+	local function Contents(ply, kind)
+		local org = ply.organism
+		if org.hgPukedAt and CurTime() - org.hgPukedAt > 150 then org.hgPuked = 0 end
+		if kind == FOOD and (org.hgPuked or 0) >= 2 then return BILE end
+		return kind
+	end
+
+	local function Send(ent, ply, kind, amount, heaves, masked)
+		net.Start("hg_puke")
+		net.WriteEntity(ply)
+		net.WriteUInt(kind, 2)
+		net.WriteFloat(amount)
+		net.WriteUInt(heaves, 2)
+		net.WriteBool(masked)
+		net.SendPVS(ent:GetPos())
+	end
+
+	function hg.Puke(ply, kind, amount)
+		if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return false end
+		local org = ply.organism
+		if not org or org.headamputated or (org.hgPukeBusy or 0) > CurTime() then return false end
+		if ply:GetNWBool("ZC_NeckActive", false) or org.trachea and org.trachea >= 0.9 then return false end
+		local ent = hg.GetCurrentCharacter(ply)
+		if not IsValid(ent) then return false end
+		amount = clamp(tonumber(amount) or 0.7, 0.1, 1)
+		kind = Contents(ply, kind or FOOD)
+		local heaves = org.otrub and 1 or amount > 0.75 and 3 or amount > 0.4 and 2 or 1
+		org.hgPukeBusy = CurTime() + FIRST + EVERY * heaves + 1.2
+		org.hgPuked, org.hgPukedAt = (org.hgPuked or 0) + 1, CurTime()
+		ply.hgBloodVomitNext = max(ply.hgBloodVomitNext or 0, CurTime() + 6)
+
+		-- (flat on the back it does not get out: they choke on it until they are turned over)
+		local bone = ent:LookupBone(B .. "Head1")
+		local mat = bone and ent:GetBoneMatrix(bone)
+		if mat and mat:GetAngles():Right().z > 0.25 then
+			org.vomitInThroat, org.hgThroatKind, org.hgThroatMuch = true, kind, amount
+			ent:EmitSound("zcitysnd/real_sonar/" .. (ThatPlyIsFemale(ent) and "female" or "male") .. "_cough" .. random(4) .. ".mp3")
+			return true
+		end
+
+		local face = ply.armors and ply.armors.face and hg.armor and hg.armor.face and hg.armor.face[ply.armors.face]
+		local masked = face and face.voice_change and true or false
+		if masked then ply:SetNetVar("zableval_masku", true) end
+		ply:SetNetVar("vomiting", CurTime() + FIRST + EVERY * heaves)
+		Send(ent, ply, kind, amount, heaves, masked)
+
+		if org.stamina then org.stamina.subadd = (org.stamina.subadd or 0) + 7 * amount * heaves end
+		if isnumber(org.satiety) then org.satiety = max(org.satiety - 14 * amount * heaves, 0) end
+		if kind == BLOOD then org.blood = max((org.blood or 5000) - 90 * amount * heaves, 0) end
+		for i = 0, heaves - 1 do
+			timer.Simple(FIRST + EVERY * i - 0.1, function()
+				if not IsValid(ply) or not ply:Alive() or ply.organism ~= org then return end
+				local body = hg.GetCurrentCharacter(ply)
+				if not IsValid(body) then return end
+				if i == 0 or random(2) == 1 then body:EmitSound(SOUNDS[random(#SOUNDS)], masked and 60 or 72, random(94, 106), 0.55 + 0.45 * amount) end
+				if body == ply or org.otrub and amount < 0.3 then return end
+				-- on the floor the whole body folds with it
+				for _, part in ipairs({ { "Spine2", 34 }, { "Head1", 48 }, { "Pelvis", -14 } }) do
+					local b = body:LookupBone(B .. part[1])
+					local id = b and body:TranslateBoneToPhysBone(b)
+					local phys = id and id >= 0 and body:GetPhysicsObjectNum(id)
+					local hm = body:GetBoneMatrix(body:LookupBone(B .. "Head1") or 0)
+					if IsValid(phys) and hm then phys:AddVelocity(hm:GetAngles():Right() * part[2] * amount) end
+				end
+			end)
+		end
+		hook.Run("HG_Puked", ply, kind, amount)
+		return true
+	end
+
+	-- turned over: out it comes (sv_blood.lua)
+	function hg.PukeThroat(ply, org)
+		local kind = org.hgThroatKind
+		if not kind then return false end
+		org.hgThroatKind = nil
+		local ent = hg.GetCurrentCharacter(ply)
+		if not IsValid(ent) then return false end
+		Send(ent, ply, kind, (org.hgThroatMuch or 0.5) * 0.8, 1, false)
+		ent:EmitSound(SOUNDS[random(#SOUNDS)], 68, random(94, 106), 0.7)
+		return true
+	end
+
+	function hg.QueueVomit(ply, delay, kind, amount, say)
+		if not IsValid(ply) or not ply:Alive() or not ply.organism then return end
+		local org = ply.organism
+		if (org.hgPukeQueued or 0) > CurTime() then return end
+		org.hgPukeQueued = CurTime() + delay + 1
+		local life = ply:GetNWFloat("hg_spawned", 0)
+		timer.Simple(delay, function()
+			if not IsValid(ply) or not ply:Alive() or ply.organism ~= org or ply:GetNWFloat("hg_spawned", 0) ~= life then return end
+			if hg.Puke(ply, kind or FOOD, amount or 0.7) and say and not org.otrub and ply.Notify then ply:Notify(istable(say) and say[random(#say)] or say, 6, "puke", 1.2) end
+		end)
+	end
+
+	---------------------------------------------------------------------------
+	-- the liver
+	---------------------------------------------------------------------------
+	local LIVER = Vector(4, 3, -2.5) -- up, front, left of the lowest bone of the back
+	local HEAVY = { weapon_hg_sledgehammer = true, weapon_hg_mace = true }
+	local hurt = { "Right in the liver... I can't... breathe...", "My side... I'm going to be sick...", "Something in my side just gave. I couldn't hold it." }
+	local torn = { "That's blood... and what I ate...", "Something is torn in there. There's blood in it.", "It tastes of iron..." }
+
+	-- weight: what the hit came in with. open: something went into it
+	local function Hit(ply, weight, open, heavy)
+		local org = ply.organism
+		if not org or not org.alive or org.otrub and not open then return end
+		if (org.hgLiverNext or 0) > CurTime() then return end
+		local bad = open and 0.55 + weight / 160 or heavy and 0.5 + weight / 90 or (weight - 26) / 26
+		local sick = open and 0.8 or heavy and 1 or clamp((weight - 9) / 15, 0, 1) ^ 1.3
+		if weight < 9 and not open then return end
+		org.hgLiverNext = CurTime() + 3
+		-- it folds you up: no air, legs like water, even before it hurts
+		if not open then
+			org.painadd = (org.painadd or 0) + clamp(weight * 0.55, 4, 30)
+			if org.stamina then org.stamina.subadd = (org.stamina.subadd or 0) + clamp(weight * 0.7, 5, 30) end
+			if weight >= 17 and hg.LightStunPlayer then hg.LightStunPlayer(ply, clamp(weight / 20, 0.8, 2)) end
+			if heavy or weight > 30 then
+				org.liver = min((org.liver or 0) + clamp(weight / 170, 0.06, 0.3), 1)
+				org.internalBleed = (org.internalBleed or 0) + clamp(weight / 60, 0.2, 1)
+			end
+		end
+		if rand(0, 1) > sick then return end
+		local blood = rand(0, 1) < clamp(bad, 0, 1)
+		hg.QueueVomit(ply, open and rand(1.2, 3.5) or rand(0.5, 1.4), blood and BLOOD or FOOD, clamp(0.45 + weight / 60, 0.5, 1), blood and torn or hurt)
+	end
+	hg.LiverBlow = Hit
+
+	hook.Add("HomigradDamage", "hg_liver", function(victim, dmgInfo, hitgroup, ent)
+		local arm = hitgroup == HITGROUP_RIGHTARM
+		if not dmgInfo or hitgroup ~= HITGROUP_STOMACH and hitgroup ~= HITGROUP_CHEST and not arm then return end
+		if not dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH) or dmgInfo:IsDamageType(DMG_FALL + DMG_VEHICLE) then return end
+		local ply = Owner(victim)
+		if not ply then return end
+		local body = IsValid(ent) and ent or hg.GetCurrentCharacter(ply)
+		local bone = IsValid(body) and body:LookupBone(B .. "Spine")
+		local m = bone and body:GetBoneMatrix(bone)
+		local at = dmgInfo:GetDamagePosition()
+		if not m or not at or at:IsZero() then return end
+		local rel = WorldToLocal(at, angle_zero, m:GetTranslation(), m:GetAngles()) - LIVER
+		-- under the ribs on the right, from the front or the side
+		local far = arm and 12 or 9
+		if rel.z > 3 or rel.y < -5 or math.abs(rel.x) > 6 or rel:LengthSqr() > far * far then return end
+		local wep = dmgInfo:GetInflictor()
+		if IsValid(wep) and wep:IsPlayer() then wep = wep:GetActiveWeapon() end
+		local raw = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+		if hg.LiverDebug then print("[liver] " .. ply:Nick() .. " " .. math.Round(raw, 1) .. " " .. tostring(wep)) end
+		local heavy = IsValid(wep) and HEAVY[wep:GetClass()] and raw > 14
+		if arm then
+			-- (the arm hangs in front of it: a sledgehammer goes on through that, a fist does not)
+			if not heavy then return end
+			raw = raw * 0.8
+		end
+		Hit(ply, raw, false, heavy)
+	end)
+
+	-- went into it (modules_input/sv_organs.lua)
+	function hg.LiverTorn(org, harmed, dmgInfo)
+		local ply = IsValid(org.owner) and Owner(org.owner)
+		if not ply or harmed < 0.05 or not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH) then return end
+		Hit(ply, harmed * 90, true)
+	end
+
+	---------------------------------------------------------------------------
+	-- the head
+	---------------------------------------------------------------------------
+	local dizzy = { "The room won't stop turning. I couldn't keep it down.", "My head... it just came up.", "I didn't even feel it coming." }
+
+	hook.Add("HomigradDamage", "hg_puke_head", function(victim, dmgInfo, hitgroup)
+		if hitgroup ~= HITGROUP_HEAD or not dmgInfo then return end
+		local ply = Owner(victim)
+		if not ply or not ply.organism or (ply.hgHeadSickNext or 0) > CurTime() then return end
+		local raw = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
+		if raw < 20 then return end
+		ply.hgHeadSickNext = CurTime() + 20
+		if rand(0, 1) < clamp((raw - 14) / 80, 0.08, 0.5) then hg.QueueVomit(ply, rand(4, 13), FOOD, rand(0.5, 0.9), dizzy) end
+	end)
+
+	timer.Create("hg_puke_brain", 2, 0, function()
+		local now = CurTime()
+		for _, ply in player.Iterator() do
+			local org = ply:Alive() and ply.organism
+			if not org or org.headamputated or (org.hgSickNext or 0) > now then continue end
+			local trauma = max((org.brainHemorrhage or 0) * 1.4, ((org.hgHeadTraumaUntil or 0) > now or (org.skull or 0) >= 0.5) and (org.brain or 0) or 0)
+			local every
+			if org.seizureActive then every = 15
+			elseif org.hgPostureVariant then every = 24
+			elseif trauma > 0.12 then every = 85 - 45 * clamp(trauma, 0, 1) end
+			if every and random() < 2 / every then
+				org.hgSickNext = now + rand(12, 26)
+				-- (out cold it only runs out of them)
+				local much = org.otrub and rand(0.3, 0.5) or org.seizureActive and rand(0.35, 0.6) or rand(0.6, 1)
+				if hg.Puke(ply, FOOD, much) and not org.otrub and not org.seizureActive and ply.Notify then ply:Notify(dizzy[random(#dizzy)], 8, "puke", 1.2) end
+			end
+		end
+	end)
+
+	---------------------------------------------------------------------------
+	-- a body without a head (sv_emotion.lua)
+	---------------------------------------------------------------------------
+	local cvSick = CreateConVar("hg_disgust_vomit", "0.12", FCVAR_ARCHIVE, "Chance to throw up at the first sight of a beheaded body", 0, 1)
+	local seen = { "I threw up. I couldn't look at it any longer.", "The head is just... gone. I vomited in disgust.", "I was sick all over the floor. God, the smell of it." }
+	function hg.DisgustVomit(ply)
+		if random() >= cvSick:GetFloat() then return false end
+		hg.QueueVomit(ply, rand(0.9, 2.2), FOOD, rand(0.6, 0.95), seen)
+		return true
+	end
+
+	hook.Add("PlayerSpawn", "hg_puke", function(ply)
+		if OverrideSpawn then return end
+		ply:SetNWFloat("hg_spawned", CurTime())
+		ply.hgHeadSickNext = nil
+		local org = ply.organism
+		if org then org.hgPuked, org.hgPukeBusy, org.hgPukeQueued, org.hgThroatKind, org.hgLiverNext, org.hgSickNext = 0, nil, nil, nil, nil, nil end
+	end)
+
+	local function Admin(ply) return IsValid(ply) and (game.SinglePlayer() or ply:IsAdmin()) end
+	concommand.Add("puke_test", function(ply, _, args)
+		if not Admin(ply) or not ply.organism then return end
+		ply.organism.hgPukeBusy, ply.organism.hgPuked = nil, 0
+		hg.Puke(ply, ({ food = FOOD, blood = BLOOD, bile = BILE })[args[1] or "food"] or FOOD, tonumber(args[2] or "") or 0.8)
+	end)
+	concommand.Add("liver_test", function(ply, _, args)
+		if not Admin(ply) or not ply.organism then return end
+		local org = ply.organism
+		org.hgLiverNext, org.hgPukeQueued, org.hgPukeBusy = nil, nil, nil
+		Hit(ply, tonumber(args[1] or "") or 25, args[2] == "gun", args[2] == "heavy")
+	end)
+	return
+end
+
+---------------------------------------------------------------------------
+-- client
+---------------------------------------------------------------------------
+local cvOn = CreateClientConVar("hg_puke_effects", "1", true, false, "Vomit is drawn (0 = only heard)", 0, 1)
+local blobs = { Material("fractured/puke/blob1"), Material("fractured/puke/blob2") }
+local NAME = { [0] = "food", "blood", "bile" }
+local floors = {}
+for k = 0, 2 do
+	floors[k] = {}
+	for i = 1, 3 do floors[k][i] = Material("fractured/puke/floor_" .. NAME[k] .. i) end
+end
+-- what it is made of, light and dark
+local TONE = {
+	[0] = { Color(172, 150, 104), Color(128, 104, 60) },
+	{ Color(120, 40, 26), Color(70, 10, 8) },
+	{ Color(160, 156, 96), Color(116, 112, 56) },
+}
+local BITS = { Color(186, 112, 52), Color(170, 156, 96), Color(140, 92, 58), Color(92, 102, 52), Color(196, 178, 138) }
+local FALL = Vector(0, 0, -620)
+local going = {}
+
+local function BodyOf(ply)
+	local rag = ply:GetNWEntity("FakeRagdoll")
+	return IsValid(rag) and rag or ply
+end
+
+local function Own(ply) return ply == LocalPlayer() and hg.InOwnEyes and hg.InOwnEyes(ply) end
+
+net.Receive("hg_puke", function()
+	local ply, kind, amount, heaves, masked = net.ReadEntity(), net.ReadUInt(2), net.ReadFloat(), net.ReadUInt(2), net.ReadBool()
+	if not IsValid(ply) or not TONE[kind] then return end
+	local o = { at = CurTime(), kind = kind, much = amount, heaves = max(heaves, 1), masked = masked, owed = 0, marks = 0, done = -1 }
+	ply.hgPuke = o
+	ply.hgSickFace = CurTime() -- (what there is to wipe off is round the mouth: cl_screen_blood.lua)
+	going[ply] = o
+end)
+
+-- mouth, the way it goes
+local function Mouth(ply)
+	local body = BodyOf(ply)
+	if body == ply and Own(ply) then
+		local a = ply:EyeAngles()
+		return ply:EyePos() + a:Forward() * 3.4 - a:Up() * 4.6, (a:Forward() - a:Up() * 0.35):GetNormalized(), body
+	end
+	local b = body:LookupBone(B .. "Head1")
+	local m = b and body:GetBoneMatrix(b)
+	if not m then return end
+	local a = m:GetAngles()
+	return m:GetTranslation() + a:Right() * 5.6 + a:Forward() * 0.8, (a:Right() - a:Forward() * 0.25):GetNormalized(), body
+end
+
+local function Mark(o, pos, normal, big)
+	if o.marks > 16 then return end
+	o.marks = o.marks + 1
+	local ex = util.HG_RawDecalEx or util.DecalEx
+	local s = big and rand(0.6, 0.95) * (0.6 + 0.5 * o.much) or rand(0.14, 0.36)
+	pcall(ex, floors[o.kind][random(3)], game.GetWorld(), pos, normal, color_white, s, s * rand(0.8, 1.1))
+end
+
+-- (the engine's own light on particles leaves them nearly black)
+local function Light(pos)
+	local l = render.ComputeLighting(pos, vector_up) + render.GetLightColor(pos)
+	local k = clamp((l.x + l.y + l.z) / 3 * 0.75 + 0.12, 0.12, 1.05)
+	local top = max(l.x, l.y, l.z, 0.01)
+	return Vector(Lerp(0.35, 1, l.x / top), Lerp(0.35, 1, l.y / top), Lerp(0.35, 1, l.z / top)) * k
+end
+
+local function Drop(o, em, pos, vel, size, bit)
+	local p = em:Add(blobs[random(2)], pos)
+	if not p then return end
+	local tone, k = TONE[o.kind], math.random()
+	local c = bit and BITS[random(#BITS)] or tone[1]:Lerp(tone[2], k)
+	if bit and o.kind == BLOOD then c = c:Lerp(tone[2], 0.45) end
+	local l = o.light or vector_origin
+	p:SetColor(min(c.r * l.x, 255), min(c.g * l.y, 255), min(c.b * l.z, 255))
+	p:SetVelocity(vel)
+	p:SetGravity(FALL)
+	p:SetAirResistance(12)
+	p:SetDieTime(1.7)
+	p:SetStartAlpha(bit and 255 or o.kind == BILE and 150 or 235)
+	p:SetEndAlpha(bit and 255 or 120)
+	p:SetStartSize(size)
+	p:SetEndSize(bit and size or size * 1.5)
+	if not bit then
+		p:SetStartLength(size * rand(2.4, 4.4))
+		p:SetEndLength(size * 2)
+	end
+	p:SetRoll(rand(0, 6))
+	p:SetCollide(true)
+	p:SetBounce(0)
+	p:SetCollideCallback(function(part, at, n)
+		if not o.big or at:DistToSqr(o.big) > 26 * 26 then
+			o.big = at
+			Mark(o, at, n, true)
+		elseif random(9) == 1 then Mark(o, at + VectorRand(-5, 5), n) end
+		part:SetDieTime(0)
+	end)
+end
+
+-- how hard it comes, 0..1, t seconds into it, and which heave it is
+local function Flow(o, t)
+	local i = math.floor((t - FIRST) / EVERY)
+	if t < FIRST or i >= o.heaves then return 0, i end
+	local u = (t - FIRST - i * EVERY) / LONG
+	if u > 1 then return 0, i end
+	return Smooth(u / 0.12) * (1 - u) ^ 0.7 * (i == 0 and 1 or 0.72), i
+end
+
+hook.Add("Think", "hg_puke", function()
+	if next(going) == nil then return end
+	local now = CurTime()
+	local dt = min(FrameTime(), 0.05)
+	for ply, o in pairs(going) do
+		local t = now - o.at
+		if not IsValid(ply) or ply.hgPuke ~= o or t > FIRST + EVERY * o.heaves + 1.6 then
+			if IsValid(o.em) then o.em:Finish() end
+			going[ply] = nil
+			if IsValid(ply) and ply.hgPuke == o then ply.hgPuke = nil end
+			continue
+		end
+		local flow, i = Flow(o, t)
+		if flow > 0 and i > o.done then
+			o.done, o.big = i, nil
+			if ply == LocalPlayer() then
+				if ViewPunch then ViewPunch(Angle(9 * o.much, rand(-1.5, 1.5), 0)) end
+				if hg.ScreenPuke then hg.ScreenPuke(o.kind, (o.masked and 1 or 0.75) * o.much * (i == 0 and 1 or 0.55)) end
+			end
+		end
+		if o.masked or not cvOn:GetBool() then continue end
+		local pos, dir, body = Mouth(ply)
+		if not pos or pos:DistToSqr(EyePos()) > 1800 * 1800 then continue end
+		-- a stream, and strings of it for a moment after
+		local rate = flow * (120 + 130 * o.much)
+		if flow <= 0 and i >= 0 and t > FIRST then rate = 5 end
+		o.owed = min(o.owed + rate * dt, 16)
+		if o.owed < 1 then continue end
+		if not IsValid(o.em) then o.em = ParticleEmitter(pos) end
+		if not o.em then continue end
+		o.em:SetPos(pos)
+		o.light = Light(pos)
+		local carry = body:GetVelocity() * 0.8
+		while o.owed >= 1 do
+			o.owed = o.owed - 1
+			local v = dir * (flow > 0 and rand(70, 100) + 95 * flow * o.much or rand(4, 14)) + VectorRand(-7, 7) + carry
+			local bit = o.kind ~= BILE and flow > 0.1 and random(5) == 1
+			-- (spread over the whole frame: a stream, not a lump every time)
+			local ago = rand(0, max(dt, FrameTime()))
+			Drop(o, o.em, pos + v * ago + FALL * (0.5 * ago * ago) + VectorRand(-0.4, 0.4), v + FALL * ago, bit and rand(0.35, 0.8) or flow > 0 and rand(0.7, 1.9) or rand(0.25, 0.5), bit)
+		end
+	end
+end)
+
+-- doubled over: lean, drop for hg.BodyDip (cl_item_hands.lua)
+local P = {}
+hg.PukePose = P
+local function Way(ply)
+	local o = ply.hgPuke
+	if not o then return end
+	local t, last = CurTime() - o.at, FIRST + EVERY * o.heaves
+	local w = Smooth(t / 0.35) * (1 - Smooth((t - last) / 0.9))
+	return o, w, Flow(o, t)
+end
+function P.Body(ply)
+	local o, w, flow = Way(ply)
+	if not o then return end
+	o.jerk = Lerp(1 - math.exp(-FrameTime() * 13), o.jerk or 0, flow)
+	return (27 + 13 * o.jerk) * w, (3.5 + 2.5 * o.jerk) * w
+end
+
+-- one arm across the belly, the other hand on the knee (cl_tpik.lua)
+function P.Hands(ply, ent, wpn)
+	if ent ~= ply then return end
+	local o, w = Way(ply)
+	local H = hg.FracHands
+	local fr = o and w > 0.01 and H and H.Frame(ply)
+	if not fr then return end
+	local bare = H.EMPTY[wpn:GetClass()]
+	local function Put(side, palm, fingers, normal, c)
+		ply[side == "R" and "lerp_rh" or "lerp_lh"] = 1
+		local ang = H.PalmAngle(fingers, normal)
+		H.ElbowOut(ply, fr, side, 12, 6, -3)
+		H.Place(ply, wpn, side, H.Reach(fr, side, H.WristFor(palm, ang), 22), ang, w)
+		H.Fingers(ply, side, { -c, -c * 1.3, -c * 0.8, w = w })
+	end
+	local squeeze = o.jerk or 0
+	if hg.CanUseLeftHand(ply) then
+		Put("L", fr.mid + fr.fwd * (5.2 - 1.1 * squeeze) - fr.up * 12.5 - fr.right * 0.5, (fr.right * 0.9 - fr.up * 0.15 + fr.fwd * 0.12):GetNormalized(), (-fr.fwd + fr.up * 0.1):GetNormalized(), 16 + 14 * squeeze)
+	end
+	if bare and hg.CanUseRightHand(ply) then
+		local knee = H.BoneMat(ply, B .. "R_Calf")
+		if knee then Put("R", knee:GetTranslation() + fr.up * 2.8 - fr.fwd * 0.8, (fr.fwd * 0.7 - fr.right * 0.5 - fr.up * 0.45):GetNormalized(), (-fr.up - fr.fwd * 0.3):GetNormalized(), 14) end
+	end
+end

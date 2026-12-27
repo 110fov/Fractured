@@ -4,9 +4,10 @@
 	Without a holster: big melee weapons (two handed, or heavy like bats / crowbars / axes / machetes) can't be
 	                   stowed, switching away from one drops it (same idea as rifles without a sling).
 	                   Small stuff (knives, bottles...) still fits in your pockets.
-	With a holster:    every melee you carry is stowed on your body (big ones across the back, small ones on the hip)
-	                   and you can see them. Getting stunned / knocked out puts your melee back in the holster
-	                   instead of throwing it on the floor.
+	With a holster:    every melee you carry is stowed on your body: big ones across the back, one-handed ones that
+	                   fit in no pocket (hatchet, lead pipe...) on the hip, and you can see them. Knives, hammers and
+	                   anything else for a pocket is never seen: it would give a traitor away. Getting stunned /
+	                   knocked out puts your melee back in the holster instead of throwing it on the floor.
 	hg_meleeholsters 0 disables the "drop without holster" rule (the holster itself still works).
 
 	Per weapon tuning (optional): SWEP.HolsterLarge = true/false, SWEP.HolsterAngOffset = Angle(), SWEP.HolsterPosOffset = Vector()
@@ -19,7 +20,9 @@ local hg_meleeholsters = ConVarExists("hg_meleeholsters") and GetConVar("hg_mele
 function hg.HasMeleeHolster(ent)
 	if not IsValid(ent) then return false end
 	local inv = ent:GetNetVar("Inventory")
-	return inv and inv["Weapons"] and inv["Weapons"]["hg_meleeholster"] and true or false
+	local items = inv and inv["Weapons"]
+	-- the Melee Belt (hg_melee_belt) is the same thing under another name
+	return items and (items["hg_meleeholster"] or items["hg_melee_belt"]) and true or false
 end
 
 function hg.IsLargeMelee(wep)
@@ -28,13 +31,29 @@ function hg.IsLargeMelee(wep)
 	return wep.TwoHanded or (wep.weight or 0) >= 1.4
 end
 
+-- Where a stowed melee weapon is seen: "back", "hip", or nil (in a pocket, not seen at all)
+local SEEN = { weapon_chair_leg = "hip", weapon_hg_metalpot = "hip", weapon_hg_crowbar_gordon = "back" }
+function hg.MeleeStowSpot(wep)
+	if not IsValid(wep) or not wep.ismelee2 then return end
+	if wep.NoBelt then return end -- a chair, a monitor: nobody has that on a belt
+	local class = wep:GetClass()
+	if SEEN[class] then return SEEN[class] end
+	-- (size: melee_combat/sh_melee_combat.lua. 1 and 2 are knives, hammers, bottles)
+	local MC = hg.MeleeCombat
+	local size = MC and MC.GetSize and MC.GetSize(wep) or wep.TwoHanded and 4 or 2
+	if wep.HolsterLarge or wep.TwoHanded or size >= 4 then return "back" end
+	if size < 3 or not wep.NoHolster then return end
+	return (wep.setlh or hg.IsLargeMelee(wep)) and "back" or "hip"
+end
+
 if SERVER then
 	-- switching away from a big melee without a holster drops it
 	hook.Add("PlayerSwitchInFake", "meleeHolsterDrop", function(ply, oldWeapon, newWeapon)
 		if not hg_meleeholsters:GetBool() then return end
 		if oldWeapon == newWeapon then return end
 		if not IsValid(oldWeapon) or not hg.IsLargeMelee(oldWeapon) or oldWeapon.NoDrop then return end
-		if hg.HasMeleeHolster(ply) then return end
+		if hg.HasMeleeHolster(ply) and not oldWeapon.NoBelt then return end
+		if (ply.MH_HoldUntil or 0) > CurTime() then return end -- in an execution it stays in the hand
 
 		timer.Simple(0, function()
 			if IsValid(oldWeapon) and IsValid(ply) and oldWeapon:GetOwner() == ply then
@@ -48,7 +67,7 @@ if SERVER then
 	-- stunned / can't hold it anymore: put it away instead of dropping it
 	function hg.MeleeHolsterSave(ply, wep)
 		if not IsValid(ply) or not ply:IsPlayer() or not IsValid(wep) then return false end
-		if not hg.HasMeleeHolster(ply) then return false end
+		if not hg.HasMeleeHolster(ply) or wep.NoBelt then return false end
 		if ply.organism and ply.organism.rarmamputated then return false end
 
 		local hands = ply:GetWeapon("weapon_hands_sh")
@@ -75,24 +94,23 @@ if SERVER then
 		if not IsValid(ply) or not ply:Alive() then return end
 		if ply.organism and not ply.organism.canmove then return end
 		local inv = ply:GetNetVar("Inventory")
-		if not inv or not inv["Weapons"] or not inv["Weapons"]["hg_meleeholster"] then return end
+		local items = inv and inv["Weapons"]
+		local item = items and (items["hg_melee_belt"] and "hg_melee_belt" or items["hg_meleeholster"] and "hg_meleeholster")
+		if not item then return end
 
-		local ent = ents.Create("hg_meleeholster")
+		local ent = ents.Create(item)
 		ent:SetPos(ply:EyePos())
 		ent:SetAngles(ply:EyeAngles())
 		ent:Spawn()
 		ent:EmitSound("npc/footsteps/softshoe_generic6.wav", 75, math.random(90, 110), 1, CHAN_ITEM)
 
-		local phys = ent:GetPhysicsObject()
-		if IsValid(phys) then
-			phys:ApplyForceCenter(ply:GetAimVector() * 200 * phys:GetMass())
-		end
+		hg.TossItem(ply, ent, true)
 
-		inv["Weapons"]["hg_meleeholster"] = nil
+		items[item] = nil
 		ply:SetNetVar("Inventory", inv)
 
 		-- big melee you can't carry anymore fall out
-		if hg_meleeholsters:GetBool() then
+		if hg_meleeholsters:GetBool() and not hg.HasMeleeHolster(ply) then
 			local active = ply:GetActiveWeapon()
 			for _, wep in ipairs(ply:GetWeapons()) do
 				if wep ~= active and hg.IsLargeMelee(wep) and not wep.NoDrop then
@@ -100,8 +118,6 @@ if SERVER then
 				end
 			end
 		end
-
-		ply:DoAnimationEvent(ACT_GMOD_GESTURE_MELEE_SHOVE_1HAND)
 	end)
 
 	return
@@ -133,12 +149,9 @@ local function BodyFrame(ent)
 	if right:LengthSqr() < 0.01 then return end
 	right:Normalize()
 
-	local fwd = up:Cross(right) -- R = F x U  ->  F = U x R, double checked against the face below
-	local att = ent:LookupAttachment("eyes")
-	if att and att > 0 then
-		local a = ent:GetAttachment(att)
-		if a and fwd:Dot(a.Ang:Forward()) < 0 then fwd = -fwd end
-	end
+	-- R = F x U  ->  F = U x R. (Never ask for an attachment here: it puts the bones back
+	-- to the plain animation before the body has been drawn.)
+	local fwd = up:Cross(right)
 
 	return {pelvis = pelvis, spine = spine2, up = up, right = right, fwd = fwd}
 end
@@ -176,14 +189,16 @@ local function GetModel(wep)
 	mdl:SetModelScale(wep.WorldModelExchange and (wep.modelscale or 1) or (wep.modelscale2 or 1))
 	cache[wep] = mdl
 
-	wep:CallOnRemove("zc_meleeholster_mdl", function()
+	wep:CallOnRemove("zc_meleeholster_mdl", function(gone)
+		cache[gone] = nil
 		if IsValid(mdl) then mdl:Remove() end
 	end)
 
 	return mdl
 end
 
-local function DrawStowed(wep, frame, slot)
+local waiting = {} -- where they go, until the body has been drawn
+local function DrawStowed(wep, frame, slot, slid, draw)
 	local mdl = GetModel(wep)
 	if not IsValid(mdl) then return end
 
@@ -192,31 +207,63 @@ local function DrawStowed(wep, frame, slot)
 		local side = slot == "back1" and 1 or -1
 		along = (frame.up * 0.82 + frame.right * 0.57 * side):GetNormalized()
 		out = -frame.fwd
-		attach = frame.spine - frame.fwd * 7.5 - frame.up * 2
+		attach = frame.spine - frame.fwd * 4.4 - frame.up * 2
 	else
 		local side = slot == "hip1" and -1 or 1
 		along = (-frame.up + frame.fwd * 0.3):GetNormalized()
 		out = frame.right * side
-		attach = frame.pelvis + frame.right * 8 * side - frame.up * 2 + frame.fwd * 1.5
+		attach = frame.pelvis + frame.right * 6.3 * side - frame.up * 2 + frame.fwd * 1.5
 	end
 
+	-- (over the shoulder it is held by the end that sticks up there: cl_melee_draw.lua)
+	local grip = wep.hgGripAt
+	if grip and (slot == "back1" or slot == "back2") then
+		local ang, center = OrientModel(mdl, along, out)
+		if (LocalToWorld(grip - center * mdl:GetModelScale(), angle_zero, vector_origin, ang)):Dot(along) < 0 then along = -along end
+	end
 	local ang, center = OrientModel(mdl, along, out)
+	-- it lies against the body with its own thickness, not at a fixed distance
+	local mins, maxs = mdl:GetModelBounds()
+	local half = (maxs - mins) * 0.5 * mdl:GetModelScale()
+	local thick = math.abs(ang:Forward():Dot(out)) * half.x + math.abs(ang:Right():Dot(out)) * half.y + math.abs(ang:Up():Dot(out)) * half.z
+	attach = attach + out * math.min(thick, 3)
+	center = center * mdl:GetModelScale()
 	if wep.HolsterAngOffset then
 		ang = select(2, LocalToWorld(vector_origin, wep.HolsterAngOffset, vector_origin, ang))
 	end
 
 	local pos = LocalToWorld(-center + (wep.HolsterPosOffset or vector_origin), angle_zero, attach, ang)
 
-	mdl:SetRenderOrigin(pos)
-	mdl:SetRenderAngles(ang)
-	mdl:SetupBones()
-	mdl:DrawModel()
+	if slid and slid < 1 and draw and draw.mpos then
+		pos, ang = LerpVector(slid, draw.mpos, pos), LerpAngle(slid, draw.mang, ang)
+	end
+
+	local q = {}
+	waiting[#waiting + 1] = q
+	q.mdl, q.pos, q.ang = mdl, pos, ang
 end
 
-hook.Add("PostDrawOpaqueRenderables", "zc_meleeholster", function(depth, sky)
-	if depth or sky then return end
+-- (Drawing anything between posing the body and drawing it throws the pose away, and with
+-- it the hidden head of your own body: you saw slivers of your face from inside.)
+hook.Add("PostDrawAppearance", "zc_meleeholster", function()
+	for i = 1, #waiting do
+		local q = waiting[i]
+		waiting[i] = nil
+		if IsValid(q.mdl) then
+			q.mdl:SetRenderOrigin(q.pos)
+			q.mdl:SetRenderAngles(q.ang)
+			q.mdl:SetupBones()
+			q.mdl:DrawModel()
+		end
+	end
+end)
 
-	for _, ply in player.Iterator() do
+-- together with the body, on the bones as they were just posed: a plain animation is not
+-- where the back is while somebody bends, steps or falls
+hook.Remove("PostDrawOpaqueRenderables", "zc_meleeholster")
+hook.Add("CoolPostDrawAppearance", "zc_meleeholster", function(ent, who)
+	if not IsValid(who) or not who:IsPlayer() then return end
+	for _, ply in ipairs({ who }) do
 		if not ply:Alive() or ply:IsDormant() then continue end
 		if not hg.HasMeleeHolster(ply) then continue end
 		if ply.NotSeen then continue end
@@ -226,14 +273,20 @@ hook.Add("PostDrawOpaqueRenderables", "zc_meleeholster", function(depth, sky)
 		local frame
 
 		for _, wep in ipairs(ply:GetWeapons()) do
-			if wep == active or not wep.ismelee2 then continue end
+			local MD = hg.MeleeDraw
+			local still, slid, draw
+			if MD then still, slid, draw = MD.Stowed(ply, wep) end
+			if still == false or wep == active and not still or hg.Dual and hg.Dual.Left(ply) == wep then continue end
+			local spot = hg.MeleeStowSpot(wep)
+			-- (or still in the hand that picked it up: cl_item_hands.lua)
+			if not spot or (ply.fracGrabHideAt or 0) > CurTime() and ply.fracGrabHide == wep:EntIndex() then continue end
 
-			frame = frame or BodyFrame(hg.GetCurrentCharacter and hg.GetCurrentCharacter(ply) or ply)
+			frame = frame or BodyFrame(ent)
 			if not frame then break end
 
-			if hg.IsLargeMelee(wep) then
+			if spot == "back" then
 				back = back + 1
-				if back <= 2 then DrawStowed(wep, frame, "back" .. back) end
+				if back <= 2 then DrawStowed(wep, frame, "back" .. back, slid, draw) end
 			else
 				hip = hip + 1
 				if hip <= 2 then DrawStowed(wep, frame, "hip" .. hip) end

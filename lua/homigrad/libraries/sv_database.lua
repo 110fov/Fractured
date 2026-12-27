@@ -24,13 +24,23 @@ function hg.db.Connect()
     local database = cfg.database
     local port = cfg.port
 
+    hg.db.started = true
     mysql:SetModule(dbmodule)
     mysql:Connect(hostname, username, password, database, port)
 end
 
-hook.Add("InitPostEntity", "zbDatabaseConnect", function()
+-- Connect once, as early as possible. Relying only on InitPostEntity broke the whole
+-- database whenever another InitPostEntity hook errored or returned a value (that skips
+-- every later hook): mysql stayed on its "mysqloo" default with no connection and every
+-- query (guilt, XP, achievements, round end) errored.
+local function ConnectOnce()
+	if hg.db.started then return end
 	hg.db.Connect()
-end)
+end
+
+hook.Add("Initialize", "zbDatabaseConnect", ConnectOnce)
+hook.Add("InitPostEntity", "zbDatabaseConnect", ConnectOnce)
+timer.Simple(0, ConnectOnce) -- also covers a Lua refresh mid-game
 
 --zb.db.Connect()
 

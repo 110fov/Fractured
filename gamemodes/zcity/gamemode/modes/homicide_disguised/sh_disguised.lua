@@ -20,7 +20,7 @@ function MODE:AfterBaseInheritance()
 
 	-- self.Types resolves through the inheritance metatable (table.Inherit)
 	-- to the BASE homicide's Types table: wiping it deleted homicide's own
-	-- standard/fragile/soe/... types, so every homicide round then failed
+	-- standard/fragile/wildwest/... types, so every homicide round then failed
 	-- with "attempt to index a nil value" in SpawnPlayers. Detach instead:
 	-- give this mode its own Types/Roles tables built from copies.
 	local standard = self.Types.standard
