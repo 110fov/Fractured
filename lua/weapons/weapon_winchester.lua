@@ -116,7 +116,7 @@ SWEP.DeploySnd = {"weapons/kf2_winchester/deploy.wav", 55, 100, 110}
 SWEP.HolsterSnd = {"weapons/kf2_winchester/holster.wav", 55, 100, 110}
 SWEP.HoldType = "rpg"
 -- along the tops of the rear and front sights
-SWEP.ZoomPos = Vector(-3, 0, 5.2)
+SWEP.ZoomPos = Vector(3, -0.0256, 5.088)
 SWEP.RHandPos = Vector(-12, -2, 4)
 SWEP.LHandPos = Vector(15, 1, -2)
 SWEP.AimHands = Vector(-3, 1.95, -4.2)
