@@ -1,4 +1,0 @@
-﻿$script:j='C:\Users\Dante\.claude\projects\C--Users-Dante-OneDrive-Documents-GitHub\22c88d17-c306-45f9-9494-f672391713a5.jsonl'
-# Last-Cmd 'words from its description' -> the text of an earlier command of mine
-function Last-Cmd([string]$desc){ $fs=[IO.File]::Open($script:j,'Open','Read','ReadWrite'); [void]$fs.Seek([Math]::Max(0,$fs.Length-1500000),'Begin'); $sr=New-Object IO.StreamReader $fs; $t=$sr.ReadToEnd().Split("`n"); $sr.Close(); $got=$null
- foreach($x in $t){ if($x.Contains($desc) -and $x.Contains('tool_use')){ try{ $o=$x|ConvertFrom-Json; foreach($q in $o.message.content){ if($q.type -eq 'tool_use' -and $q.input.description -like "*$desc*"){ $got=$q.input.command } } }catch{} } }; $got }

@@ -1,3 +1,0 @@
-﻿function Tick-Part([int]$num){ $f="$g\FRACTURED_QUEUE.md"; $lines=[IO.File]::ReadAllLines($f); $part=0; $n=0
-for($i=0;$i -lt $lines.Count;$i++){ if($lines[$i] -match '^## Part (\d+)'){ $part=[int]$matches[1] } elseif($part -eq $num -and $lines[$i].StartsWith('- [ ]')){ $lines[$i]='- [T]'+$lines[$i].Substring(5); $n++ } }
-[IO.File]::WriteAllLines($f,$lines,(New-Object Text.UTF8Encoding $false)); "ticked $n in part $num" }

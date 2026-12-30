@@ -1,7 +1,0 @@
-﻿# AB-Params @('lua set 0','lua set 1',...) secs : switches between sets in the running scene, prints cost of each
-function AB-Params($sets,$rounds=3,$slot=0.7){
-$n=$sets.Count; $f=($sets | %{ "function() local K,C=ABL.Config.Film,ABL.Config $_ end" }) -join ','
-$tot=$n*$rounds
-Invoke-Game cl "zzS={$f} zzM=1 zzC={} for i=1,$n do zzC[i]={n=0,r=0,s=0,d=0,film=0,paint=0} end zzS[1]() zzN=0 zzAt=RealTime() hook.Add('PreRender','AAA_zf',function() zzA=SysTime() end) hook.Add('PostRender','zzz_zf',function() if not zzA or RealTime()-zzAt<0.35 then return end local t=zzC[zzM] t.n=t.n+1 t.r=t.r+SysTime()-zzA t.s=t.s+ABL.Prof.Sum('sim.') t.d=t.d+ABL.Prof.Sum('draw.') t.film=t.film+ABL.Prof.Get('sub.film') t.paint=t.paint+ABL.Prof.Get('draw.filmpaint') end) timer.Create('zz_ab',$slot,$tot,function() zzN=zzN+1 zzM=zzN%$n+1 zzAt=RealTime() zzS[zzM]() end)" ($tot*$slot+0.1) | sls ERR
-Invoke-Game cl "hook.Remove('PreRender','AAA_zf') hook.Remove('PostRender','zzz_zf') local w,r=0,0 for _,s in ipairs(ABL.Sources.list) do w=w+#s.woundList r=r+(s.film and s.film.na or 0) end for i=1,$n do local t=zzC[i] print(string.format('ABP set %d n %d render %.1f  blood sim %.2f draw %.2f  (film %.2f paint %.2f)',i,t.n,t.r/t.n*1000,t.s/t.n,t.d/t.n,t.film/t.n,t.paint/t.n)) end print('ABP wounds',w,'running',r,'scale',ABL.LOD.scale) zzS[1]()" 0.2 | sls ERR
-gc 'D:\SteamLibrary\steamapps\common\GarrysMod\garrysmod\console.log' -Tail 12 | sls '^ABP|\[ERROR' | %{$_.Line} }

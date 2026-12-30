@@ -1,9 +1,0 @@
-﻿function Film-Wrist($tag,[double[]]$ts,$yaw=215,$dist=50,$side='left',$at='Spine2',$up=4,$w=480,$cols=5){
-Clear-Shots "${tag}o"; Clear-Shots "${tag}f"
-Invoke-Game sv "for _,p in ipairs({CT.Host(),CT.Bot(1)}) do RunConsoleCommand('zz_nop') hg.FakeUp(p,true) p.bandaged_limbs={} p:SetNetVar('bandaged_limbs',{}) p.organism.wounds={} p.organism.arterialwounds={} p:SetNetVar('arterialwounds',{}) p.organism.pain=0 p.organism.unconUntil=0 p.organism.otrub=false p.organism.blood=5000 p:SelectWeapon('weapon_hands_sh') local w=p:GetWeapon('weapon_hands_sh') if IsValid(w) then p:SetActiveWeapon(w) end end CT.Host():SetPos(Vector(560,-120,-143)) CT.Bot(1):SetPos(Vector(760,-420,-143)) CT.Bot(1):SetEyeAngles(Angle(8,-90,0))" 0.2 | sls ERR
-Invoke-Game cl "input.SelectWeapon(LocalPlayer():GetWeapon('weapon_hands_sh')) CT.third=nil CT.fov=50 CT.at='$at' LocalPlayer():SetEyeAngles(Angle(12,-90,0))" 0.7 | sls ERR
-Invoke-Game sv "for _,p in ipairs({CT.Host(),CT.Bot(1)}) do local n='$side'=='left' and 'L' or 'R' local k='$side'=='left' and 'l' or 'r' p.organism.arterialwounds={{30,vector_origin,angle_zero,'ValveBiped.Bip01_'..n..'_Forearm',CurTime(),vector_up*100,k..'wristartery'}} p.organism[k..'wristartery']=1 p:SetNetVar('arterialwounds',p.organism.arterialwounds) end" 0.02 | sls ERR
-$list=($ts -join ',')
-Invoke-Game cl "local b for _,p in ipairs(player.GetAll()) do if p:Nick()=='Tester1' then b=p end end for i,t in ipairs({$list}) do timer.Simple(t,function() CT.Shot(string.format('${tag}o_%02d',i),b,$yaw,$dist,$up) end) timer.Simple(t+0.12,function() CT.Screen(string.format('${tag}f_%02d',i)) end) end" ($ts[-1]+0.5) | sls ERR
-Invoke-Game sv "for _,p in ipairs({CT.Host(),CT.Bot(1)}) do print('WRI',p,p:GetNWBool('ZC_AA_Hold',false),p:GetActiveWeapon()) end" 0.02 | sls ERR
-Full-Sheet "${tag}o" "$my2\${tag}o.jpg" $w $cols | Out-Null; Full-Sheet "${tag}f" "$my2\${tag}f.jpg" $w $cols | Out-Null; Join-V $tag }

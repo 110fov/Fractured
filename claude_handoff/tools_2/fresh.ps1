@@ -1,1 +1,0 @@
-﻿function Fresh-Bots { Invoke-Game sv "for _,p in ipairs({CT.Host(),CT.Bot(1),CT.Bot(2)}) do p:KillSilent() end timer.Simple(0.3,function() for _,p in ipairs({CT.Host(),CT.Bot(1),CT.Bot(2)}) do p:Spawn() p:SetNetVar('Accessories','none') end for _,e in ipairs(ents.FindByClass('prop_ragdoll')) do e:Remove() end CT.Bot(2):SetPos(Vector(300,-900,-143)) end)" 1.3 | sls ERR }

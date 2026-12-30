@@ -1,1 +1,0 @@
-if SERVER then util.AddNetworkString("HG_LoadoutSync") end

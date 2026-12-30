@@ -1,3 +1,0 @@
-function Rep($f,[object[]]$pairs){ $p="$g\$f"; $s=[IO.File]::ReadAllText($p); foreach($q in $pairs){ $a=$q[0].Replace("`r",''); $b=$q[1].Replace("`r",''); $c=$s.Split([string[]]@($a),'None').Count-1; if($c -ne 1){ "MISS($c): $($a.Substring(0,[Math]::Min(70,$a.Length)))"; return }; $s=$s.Replace($a,$b) }; $e=[LJ]::Load($s,$f); if($e){"COMPILE $e";return}; [IO.File]::WriteAllText($p,$s); "edited $f" }
-# same but the file must have LF endings; Pub = publish + reload on client
-function Pub([string[]]$fs){ foreach($f in $fs){ Publish-File $f }; if(Test-Lock){ foreach($f in $fs){ if($f -like 'lua\*' -and $f -notlike '*\sv_*'){ Reload-Cl ($f.Substring(4).Replace('\','/')) | sls 'ERR' } } } }
