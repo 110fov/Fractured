@@ -99,9 +99,12 @@ local function BuildJob(m, model, mask)
 	-- painted there (cl_filmchart.lua)
 	local tm, tu1, tv1, tu2, tv2, tu3, tv3 = {}, {}, {}, {}, {}, {}, {}
 	local mats, matIdx = {}, {}
-	local nt = 0
+	local nt, nskin = 0, 0
 	local work = 0
 
+	-- Scratch space belongs to this build, never to the shared model.
+	local weights, corners = {}, {}
+	local function Heavier(a, b) return (a.weight or 0) > (b.weight or 0) end
 	local function Vid(v)
 		local p = v.pos
 		local key = WeldKey(p.x, p.y, p.z)
@@ -117,9 +120,13 @@ local function BuildJob(m, model, mask)
 		local ws = v.weights
 		local bb1, ww1, bb2, ww2, bb3, ww3 = 0, 1, -1, 0, -1, 0
 		if istable(ws) and #ws > 0 then
-			local list = {}
-			for _, bw in ipairs(ws) do list[#list + 1] = bw end
-			table.sort(list, function(a, b) return (a.weight or 0) > (b.weight or 0) end)
+			local list = ws
+			if #ws > 1 then
+				for i = #ws + 1, #weights do weights[i] = nil end
+				for i = 1, #ws do weights[i] = ws[i] end
+				table.sort(weights, Heavier)
+				list = weights
+			end
 			bb1, ww1 = list[1].bone or 0, list[1].weight or 1
 			if list[2] and (list[2].weight or 0) > 0.02 then bb2, ww2 = list[2].bone, list[2].weight end
 			if list[3] and (list[3].weight or 0) > 0.02 then bb3, ww3 = list[3].bone, list[3].weight end
@@ -169,14 +176,15 @@ local function BuildJob(m, model, mask)
 							t1[nt], t2[nt], t3[nt] = ia, ib, ic
 							local sn = cx * (nx[ia] + nx[ib] + nx[ic]) + cy * (ny[ia] + ny[ib] + ny[ic]) + cz * (nz[ia] + nz[ib] + nz[ic])
 							tsg[nt] = sn >= 0 and 1 or -1
-							if skin then tskin[nt] = true end
+							if skin then tskin[nt] = true nskin = nskin + 1 end
 							if absorb ~= 1 then tabs[nt] = absorb end
 							tm[nt] = mi
 							tu1[nt], tv1[nt], tu2[nt], tv2[nt], tu3[nt], tv3[nt] = A.u or 0, A.v or 0, B.u or 0, B.v or 0, Cc.u or 0, Cc.v or 0
 							mats[mi].tris = mats[mi].tris + 1
 							-- dominant bone
 							local acc = {}
-							for _, vid in ipairs({ ia, ib, ic }) do
+							corners[1], corners[2], corners[3] = ia, ib, ic
+							for _, vid in ipairs(corners) do
 								acc[b1[vid]] = (acc[b1[vid]] or 0) + w1[vid]
 								if b2[vid] >= 0 then acc[b2[vid]] = (acc[b2[vid]] or 0) + w2[vid] end
 								if b3[vid] >= 0 then acc[b3[vid]] = (acc[b3[vid]] or 0) + w3[vid] end
@@ -188,7 +196,7 @@ local function BuildJob(m, model, mask)
 					end
 				end
 				work = work + 1
-				if work % 400 == 0 then yield() end
+				if work % 100 == 0 then yield() end
 			end
 		end
 	end
@@ -235,6 +243,7 @@ local function BuildJob(m, model, mask)
 	end
 	for t = 1, nt do
 		n1[t], n2[t], n3[t] = 0, 0, 0
+		if t % 1024 == 0 then yield() end
 	end
 	for t = 1, nt do
 		Link(t, 1, t1[t], t2[t])
@@ -254,18 +263,22 @@ local function BuildJob(m, model, mask)
 		local list = boneTris[tb[t]]
 		if not list then list = {} boneTris[tb[t]] = list end
 		list[#list + 1] = t
+		if t % 512 == 0 then yield() end
 	end
 
 	-- connected pieces ("shells"): clothing layers, zipper strips, pockets and separately modelled
 	-- body parts are separate shells whose open edges touch other shells without sharing vertices
 	local shell = {}
-	local ns = 0
+	local ns, visited = 0, 0
 	for t = 1, nt do
 		if not shell[t] then
 			ns = ns + 1
 			shell[t] = ns
 			local stack, sp = { t }, 1
 			while sp > 0 do
+				-- A single connected piece can contain most of the model.
+				visited = visited + 1
+				if visited % 512 == 0 then yield() end
 				local c = stack[sp]
 				stack[sp] = nil
 				sp = sp - 1
@@ -297,7 +310,7 @@ local function BuildJob(m, model, mask)
 				end
 			end
 		end
-		if t % 800 == 0 then yield() end
+		if t % 128 == 0 then yield() end
 	end
 
 	m.vx, m.vy, m.vz, m.nx, m.ny, m.nz = vx, vy, vz, nx, ny, nz
@@ -315,8 +328,6 @@ local function BuildJob(m, model, mask)
 	m.bind, m.inv = bindT, invT
 	m.nv, m.nt = nv, nt
 	m.ready = true
-	local nskin = 0
-	for _ in pairs(tskin) do nskin = nskin + 1 end
 	m.nskin = nskin
 	ABL.Print("body mesh ready: %s (%d verts, %d tris, %d on bare skin, %d shells%s; materials: %s)", model, nv, nt, nskin, ns, m.bindInverted and ", inverted binds" or "", table.concat(matNames, ", "))
 end
@@ -880,11 +891,13 @@ function BM.AnchorOuter(pose, bone, wx, wy, wz, dx, dy, dz, reach)
 						local t = list[i]
 						if stamp[t] ~= sn then
 							stamp[t] = sn
-							local nx, ny, nz = BindNormal(m, t)
-							if nx * ddx + ny * ddy + nz * ddz > 0.2 then
-								local a, b, c = t1[t], t2[t], t3[t]
-								local ht, u, v = RayTri(ox, oy, oz, -ddx, -ddy, -ddz, vx[a], vy[a], vz[a], vx[b], vy[b], vz[b], vx[c], vy[c], vz[c])
-								if ht and ht >= 0 and ht < bt then best, bu, bv, bt = t, u, v, ht end
+							-- Most triangles in the search box miss the pellet entirely.
+							-- Only a nearer intersection needs a unit normal.
+							local a, b, c = t1[t], t2[t], t3[t]
+							local ht, u, v = RayTri(ox, oy, oz, -ddx, -ddy, -ddz, vx[a], vy[a], vz[a], vx[b], vy[b], vz[b], vx[c], vy[c], vz[c])
+							if ht and ht >= 0 and ht < bt then
+								local nx, ny, nz = BindNormal(m, t)
+								if nx * ddx + ny * ddy + nz * ddz > 0.2 then best, bu, bv, bt = t, u, v, ht end
 							end
 						end
 					end

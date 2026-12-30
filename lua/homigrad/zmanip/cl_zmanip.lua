@@ -9,7 +9,8 @@ local drawfuncopendoor = function(ent, ply, vm, time)
 		if !IsValid(door) then return end
 
 		local lh = vm:LookupBone("ValveBiped.Bip01_L_Hand")
-		local mat = vm:GetBoneMatrix(lh)
+		local mat = lh and vm:GetBoneMatrix(lh)
+		if not mat then return end
 		
 		local handle = door:LookupBone("handle")
 		if !handle then return end
@@ -135,22 +136,36 @@ for mdl, tbl2 in pairs(tbl) do
 	end
 end
 
+-- Events can arrive before a player's first draw. Create the hidden
+-- animation model on demand and keep it through subsequent interactions.
+local mdl = Model("models/zmanip/c_zmanipinteract.mdl")
+local function Arms(ply, model)
+	local arms = ply.zmodel
+	if not IsValid(arms) then
+		arms = ClientsideModel(model or mdl)
+		if not IsValid(arms) then return end
+		arms:SetNoDraw(true)
+		ply.zmodel = arms
+	end
+	return arms
+end
+
+hook.Add("EntityRemoved", "hg_zmanip_cleanup", function(ent)
+	if ent:IsPlayer() and IsValid(ent.zmodel) then ent.zmodel:Remove() end
+end)
+
 function hg.RunZManipAnim(ply, anim, revers, timeOveride, addtbl)
-	local ent = hg.GetCurrentCharacter(ply)
-	local zmdl = ply.zmodel
-
-	if !IsValid(zmdl) then return end
-	--if ply.zmanipstart ~= nil then return end
+	if not IsValid(ply) then return end
 	local tbl = hg.ZManipAnims[anim] or anim
-	if not tbl.mdl then return end
-
+	if not istable(tbl) or not tbl.mdl then return end
+	local zmdl = Arms(ply, tbl.mdl)
+	if not zmdl then return end
 	zmdl:SetModel(tbl.mdl)
 	ply.zmanipstart = CurTime()
 	ply.zmaniptime = timeOveride or tbl.playTime or 1
 	ply.zmanipseq = tbl.seq
 	ply.zmanipanim = anim
 	ply.zmanip_revers = revers
-	ply.zmanipother = {}
 	ply.zmanipother = tbl.otherData
 	ply.zmanipdrawFunc = tbl.drawFunc
 	ply.zmanipaddtbl = addtbl
@@ -172,15 +187,8 @@ net.Receive("RunZManipAnim", function()
 	hg.RunZManipAnim(ply, anim, revers, timeOveride != 0 and timeOveride or nil, addtbl)
 end)
 
-local mdl = Model("models/zmanip/c_zmanipinteract.mdl") -- interact use
 function hg.DoZManip(ent, ply)
-	if not IsValid(ply.zmodel) then
-		ply.zmodel = ClientsideModel(mdl)
-		ply.zmodel:SetNoDraw(true)
-	end
-
-	if not ply.zmanipstart or IsValid(ply:GetNetVar("carryent2")) or (ply.organism and ply.organism.larmamputated) then return end
-	
+	if not ply.zmanipstart then return end
 	local time = (math.Clamp((CurTime() - ply.zmanipstart) / ply.zmaniptime, 0, 1))
 	
 	if time >= 1 then
@@ -188,12 +196,17 @@ function hg.DoZManip(ent, ply)
 		return
 	end
 
-	local WorldModel = ply.zmodel
-
+	if IsValid(ply:GetNetVar("carryent2")) or (ply.organism and ply.organism.larmamputated) then return end
 	local wep = ply:GetActiveWeapon()
+	if not IsValid(wep) or (wep.ShouldDoZManip and not wep:ShouldDoZManip()) then return end
 
-	if wep.ShouldDoZManip and !wep:ShouldDoZManip() then return end
-	if !IsValid(wep) then return end
+	local WorldModel = ply.zmodel
+	if not IsValid(WorldModel) then
+		local anim = hg.ZManipAnims[ply.zmanipanim] or ply.zmanipanim
+		WorldModel = Arms(ply, istable(anim) and anim.mdl)
+		if not WorldModel then return end
+		WorldModel:SetSequence(ply.zmanipseq)
+	end
 
 	local tr = hg.eyeTrace(ply, 60)
 	if not tr then return end
@@ -272,6 +285,9 @@ function hg.DoZManip(ent, ply)
 		ply.zmanipdrawFunc(ent, ply, WorldModel, time)
 	end
 
+	local lerp = math.ease.InOutSine(time < 0.25 and (0.25 - time) * 4 or math.max(0, time - 0.75) * 4)
+	local m1, m2 = Matrix(), Matrix()
+	local q1, q2 = Quaternion(), Quaternion()
 	local bones = hg.TPIKBonesLH
 	for _, bone in ipairs(bones) do
 		local wm_boneindex = WorldModel:LookupBone(bone)
@@ -291,18 +307,9 @@ function hg.DoZManip(ent, ply)
 		bonepos.y = math.Clamp(bonepos.y, pos.y - 38, pos.y + 38)
 		bonepos.z = math.Clamp(bonepos.z, pos.z - 38, pos.z + 38)
 
-		local lerp = (time < 0.25 and (0.25 - time) * 4 or math.max(0, time - 0.75) * 4)
-		lerp = math.ease.InOutSine(lerp)
-
-		local m1 = Matrix()
 		m1:SetAngles(boneang)
-		local m2 = Matrix()
 		m2:SetAngles(ply_bonematrix:GetAngles())
-
-		local q1 = Quaternion()
 		q1:SetMatrix(m1)
-
-		local q2 = Quaternion()
 		q2:SetMatrix(m2)
 
 		local q3 = q1:SLerp(q2, lerp)

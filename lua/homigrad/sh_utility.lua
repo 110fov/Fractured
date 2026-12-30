@@ -701,6 +701,12 @@ local IsValid = IsValid
 		if IsValid(ent) and ent:IsRagdoll() then return not ent:IsDormant() end
 		return self.shouldTransmit
 	end
+	local function ShadowDraw(ent, self, flags)
+		DrawPlayerRagdoll(ent, self)
+		ent:DrawModel(flags)
+		DrawAppearance(ent, self)
+	end
+
 	hg.renderOverride = function(self, ent, flags)
 		if hg.KillCam and hg.KillCam.Hides and hg.KillCam.Hides() then return end
 		if hg_shadow_debug and hg_shadow_debug:GetBool() and self == LocalPlayer() then
@@ -726,11 +732,7 @@ local IsValid = IsValid
 			-- too far off to see the pose in it: the plain one
 			if hg.Perf and not hg.Perf.Shadow(ent) then ent:DrawModel(flags) return end
 			hg.InShadowPass = true
-			local ok, err = pcall(function()
-				DrawPlayerRagdoll(ent, self)
-				ent:DrawModel(flags)
-				DrawAppearance(ent, self)
-			end)
+			local ok, err = pcall(ShadowDraw, ent, self, flags)
 			hg.InShadowPass = nil
 			if hg.WriteWorn then hg.WriteWorn() end
 			if not ok and hg_shadow_debug and hg_shadow_debug:GetBool() then print("[shadow debug] error: " .. tostring(err)) end
@@ -872,69 +874,35 @@ local IsValid = IsValid
 
 	function hg.eye(ply, dist, ent, aimvec, startpos)
 		if !ply:IsPlayer() then return false end
-		local fakeCam = false//IsValid(ent) and ent != ply
-		local ent = (IsValid(ent) and ent) or (IsValid(ply.FakeRagdoll) and ply.FakeRagdoll) or ply
+		ent = IsValid(ent) and ent or (IsValid(ply.FakeRagdoll) and ply.FakeRagdoll) or ply
 		local bon = ent:LookupBone("ValveBiped.Bip01_Neck1")
-		if not bon then return end
-		if not IsValid(ply) then return end
-		if not ply.GetAimVector then return end
+		if not bon or not IsValid(ply) or not ply.GetAimVector then return end
 
-		local aim_vector = isvector(aimvec) and aimvec or isangle(aimvec) and aimvec:Forward() or ply:GetAimVector()
+		local fromAngle = isangle(aimvec)
+		local aim = isvector(aimvec) and aimvec or fromAngle and aimvec:Forward() or ply:GetAimVector()
+		local headm = ent:GetBoneMatrix(bon)
+		local eye = ply:EyePos()
+		if not headm then return eye, aim * (dist or 60), ply end
 
-		if not bon or not ent:GetBoneMatrix(bon) then
-			local tr = {
-				start = ply:EyePos(),
-				endpos = ply:EyePos() + aim_vector * (dist or 60),
-				filter = ply
-			}
-			return ply:EyePos(), aim_vector * (dist or 60), ply//util.TraceLine(tr)
+		-- The neck pose is valid for this call only. A second render pass
+		-- may have a different pose even within the same frame.
+		local pos = startpos
+		if not pos then
+			local eyeAng = aim:Angle()
+			eyeAng.r = fromAngle and aimvec.r or ply:EyeAngles().r
+			local neck = headm:GetAngles()
+			local up, right, forward = eyeAng:Up(), neck:Right(), neck:Forward()
+			up:Mul(2)
+			right:Mul(4)
+			forward:Mul(ply.PlayerClassName == "Combine" and 8 or 4)
+			up:Add(right)
+			up:Add(forward)
+			up:Add(headm:GetTranslation())
+			pos = up
 		end
 
-		/*if (ply.InVehicle and ply:InVehicle() and IsValid(ply:GetVehicle())) then
-			local veh = ply:GetVehicle()
-			local vehang = veh:GetAngles()
-			local tr = {
-				start = ply:EyePos() + vehang:Right() * -6 + vehang:Up() * 4,
-				endpos = ply:EyePos() + aim_vector * (dist or 60),
-				filter = ply
-			}
-			return util.TraceLine(tr), nil, headm
-		end*/
-
-		local headm = ent:GetBoneMatrix(bon)
-
-		//if CLIENT and IsValid(ply.OldRagdoll) then
-		//	headm = ply.headm or headm
-		//end
-		//ply.headm = nil
-		--local att_ang = ply:GetAttachment(ply:LookupAttachment("eyes")).Ang
-		--ply.lerp_angle = LerpFT(0.1, ply.lerp_angle or Angle(0,0,0), ply:GetNWBool("TauntStopMoving", false) and att_ang or aim_vector:Angle())
-		--aim_vector = ply.lerp_angle:Forward()
-
-		local eyeAng = aim_vector:Angle()
-		eyeAng.r = isangle(aimvec) and aimvec.r or ply:EyeAngles().r
-
-		local eyeang2 = aim_vector:Angle()
-		--eyeang2.p = 0
-		eyeang2.r = isangle(aimvec) and aimvec.r or ply:EyeAngles().r
-
-		//local pos = startpos or headm:GetTranslation() + (fakeCam and (headm:GetAngles():Forward() * 5 + headm:GetAngles():Up() * 0 + headm:GetAngles():Right() * 6) or (eyeAng:Up() * 1 + eyeang2:Forward() * 4))
-		local pos = startpos or headm:GetTranslation() + (fakeCam and (headm:GetAngles():Forward() * 2 + headm:GetAngles():Up() * -2 + headm:GetAngles():Right() * 3) or (eyeAng:Up() * 2 + headm:GetAngles():Right() * 4 + headm:GetAngles():Up() * 0  + headm:GetAngles():Forward() * (4 + (ply.PlayerClassName == "Combine" and 4 or 0))))
-
-		local trace = hg.hullCheck(ply:EyePos() - vector_up * 10, pos, ply)
-
-		--[[if CLIENT then
-			cam.Start3D()
-				render.DrawWireframeBox(trace.HitPos,angle_zero,traceBuilder.mins,traceBuilder.maxs,color_white)
-			cam.End3D()
-		end--]]
-
-		//local tr = {}
-		//tr.start = trace.HitPos
-		//tr.endpos = tr.start + aim_vector * (dist or 60)
-		//tr.filter = {ply,ent}
-
-		return trace.HitPos, aim_vector * (dist or 60), {ply, ent, ply.OldRagdoll}, trace, headm//util.TraceLine(tr), trace, headm
+		local trace = hg.hullCheck(eye - vector_up * 10, pos, ply)
+		return trace.HitPos, aim * (dist or 60), {ply, ent, ply.OldRagdoll}, trace, headm
 	end
 
 	function hg.eyeTrace(ply, dist, ent, aim_vector, startpos, fFilter)

@@ -73,18 +73,39 @@ local whitelist = {
 
 local islply
 
+-- One frame's view information, shared by everything drawn on the bodies in it.
+-- A single frame renders a body in several passes; asking the engine and the
+-- netvars all over again in every pass was pure repeated work.
+local viewToken, viewLp, viewSpec, viewViewer, viewFountains
+local function FrameToken()
+	local perf = hg.Perf
+	return perf and perf.Token and perf.Token() or FrameNumber()
+end
+local function FrameInfo()
+	local token = FrameToken()
+	if viewToken ~= token then
+		viewToken = token
+		local lp = LocalPlayer()
+		viewLp = lp
+		viewSpec = lp:Alive() and lp or lp:GetNWEntity("spect", lp)
+		viewViewer = GetViewEntity()
+		viewFountains = GetNetVar("fountains")
+	end
+	return viewToken, viewLp, viewSpec, viewViewer, viewFountains
+end
+
 -- fractured: the local player's own fake body seen from outside (third
 -- person / ragdoll camera): the head is drawn, so its accessories must be too
 -- (and so must they in a mirror or on the picture of a camera)
-local function OwnFakeSeenFromOutside(ent)
-	local lp, through = LocalPlayer(), GetViewEntity()
+local function OwnFakeSeenFromOutside(ent, lp, through)
+	lp = lp or LocalPlayer()
+	through = through or GetViewEntity()
 	-- (or you look out of a camera that stands somewhere)
 	if hg.OtherEye or IsValid(through) and through ~= lp then
 		return IsValid(ent) and (ent == lp or ent == follow or ent == lp.FakeRagdoll or ent == lp:GetNWEntity("FakeRagdoll"))
 	end
 	if not IsValid(ent) or not ent:IsRagdoll() then return false end
 	if not (hg.OwnFakeCamOutside and hg.OwnFakeCamOutside()) then return false end
-	local lp = LocalPlayer()
 	local fake = IsValid(lp.FakeRagdoll) and lp.FakeRagdoll or lp:GetNWEntity("FakeRagdoll")
 	return ent == fake
 end
@@ -98,6 +119,19 @@ local hg_firstperson_death = ConVarExists("hg_firstperson_death") and GetConVar(
 local wornBones = {} -- which bones that takes, for each body model
 local laid, laidOf = {}, nil
 local shared = {}
+-- model path -> the model name used as a flex name (cached: this used to split
+-- the path twice for every accessory on every render pass)
+local flexNames = {}
+local function FlexName(model)
+	if not model or model == "" then return end
+	local name = flexNames[model]
+	if name == nil then
+		local parts = string.Split(string.sub(model, 1, -5), "/")
+		name = parts[#parts] or false
+		flexNames[model] = name
+	end
+	return name or nil
+end
 
 local function WriteDown(ent)
 	for k in pairs(laid) do laid[k] = nil end
@@ -155,9 +189,11 @@ function RenderAccessories(ply, accessories, setup)
 
 	local wep = ply:IsPlayer() and ply:GetActiveWeapon()
 
-	local fake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll
+	local fakeRag = ply.FakeRagdoll
+	local fake = IsValid(fakeRag) and fakeRag
 		or (ply.GetNWEntity and ply:GetNWEntity("FakeRagdoll"))
-	local old = IsValid(ply.OldRagdoll) and ply.OldRagdoll:IsRagdoll() and ply.OldRagdoll or nil
+	local oldRag = ply.OldRagdoll
+	local old = IsValid(oldRag) and oldRag:IsRagdoll() and oldRag or nil
 
 	-- Prefer the body that is actually being animated. During a getup the
 	-- active fake ragdoll is the current body; a still-valid OldRagdoll is only
@@ -171,11 +207,13 @@ function RenderAccessories(ply, accessories, setup)
 		ent = ply
 	end
 
-	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
+	local token, lp, spec, viewer, fountains = FrameInfo()
+	islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == spec and viewer == spec
 	
-	local fountains = GetNetVar("fountains") or {}
-	if ent == follow and (hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and !fountains[ent] then islply = true end
-	if islply and OwnFakeSeenFromOutside(ent) then islply = false end
+	if ent == follow and (hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and !(fountains and fountains[ent]) then islply = true end
+	-- (worked out once, not again for every accessory drawn below)
+	local seenOutside = OwnFakeSeenFromOutside(ent, lp, viewer)
+	if islply and seenOutside then islply = false end
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end
@@ -200,6 +238,8 @@ function RenderAccessories(ply, accessories, setup)
 	end
 
 	if laidOf ~= ent then WriteDown(ent) end
+	local entModel = IsValid(ent) and ent:GetModel() or ""
+	local fem = ThatPlyIsFemale(ent)
 	if istable(accessories) then
 		for k = 1, #accessories do
 			local accessoriess = accessories[k]
@@ -207,32 +247,41 @@ function RenderAccessories(ply, accessories, setup)
 			if not accessData then continue end
 			if accessData.needcoolRender then continue end
 
-			DrawAccesories(ply, ent, accessoriess, accessData, islply, nil, setup, accessories)
+			DrawAccesories(ply, ent, accessoriess, accessData, islply, nil, setup, accessories, seenOutside, fem, entModel, token)
 		end
 	else
 		local accessData = hg.Accessories[accessories]
 		if accessData and not accessData.needcoolRender then
-			DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup)
+			DrawAccesories(ply, ent, accessories, accessData, islply, nil, setup, nil, seenOutside, fem, entModel, token)
 		end
 	end
 	laidOf = nil
 end
 
 local huy_addvec = Vector(0.4,0,0.4)
-function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, tAccessories)
+function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, tAccessories, seenOutside, fem, entModel, token)
 	if not accessories then return end
 	if not accessData then return end
 
 	ply.modelAccess = ply.modelAccess or {}
 
-	local fem = ThatPlyIsFemale(ent)
+	if fem == nil then fem = ThatPlyIsFemale(ent) end
+	if entModel == nil then entModel = IsValid(ent) and ent:GetModel() or "" end
+	local cachedModel = ply.modelAccess[accessories]
+	-- a bone belongs to one model: reuse the one already found for this parent
+	local bone
+	if IsValid(cachedModel) and cachedModel.hgParentEnt == ent and cachedModel.hgParentModel == entModel and cachedModel.hgParentBone then
+		bone = cachedModel.hgParentBone
+	else
+		bone = IsValid(ent) and ent.LookupBone and ent:LookupBone(accessData["bone"]) or nil
+	end
 	-- The cached accessory model is built for one body sex: when the player's
 	-- model changes (disguise swap / random appearance) recreate it with the
 	-- right model and scale, otherwise hats end up in incorrect places.
-	if not IsValid(ply.modelAccess[accessories]) or ply.modelAccess[accessories].hgFem ~= fem then
+	if not IsValid(cachedModel) or cachedModel.hgFem ~= fem then
 		if not accessData["model"] then return end
-		if IsValid(ply.modelAccess[accessories]) then
-			ply.modelAccess[accessories]:Remove()
+		if IsValid(cachedModel) then
+			cachedModel:Remove()
 			ply.modelAccess[accessories] = nil
 		end
 		ply.modelAccess[accessories] = ClientsideModel(fem and accessData["femmodel"] or accessData["model"], RENDERGROUP_BOTH)
@@ -241,11 +290,16 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		local model = ply.modelAccess[accessories]
 		model:SetNoDraw(true)
 		model:SetModelScale( accessData[fem and "fempos" or "malepos"][3] )
-		model:SetSkin( isfunction(accessData["skin"]) and accessData["skin"](ent) or accessData["skin"] )
+		local skin = accessData["skin"]
+		local skinFn = isfunction(skin)
+		model:SetSkin( skinFn and skin(ent) or skin )
+		-- A fixed skin only has to be set when the model is made.
+		if not skinFn then model.hgSkinDone = true end
 		model:SetBodyGroups( accessData["bodygroups"] or "" )
-		model:SetParent(ent, ent:LookupBone(accessData["bone"]))
+		model:SetParent(ent, bone)
 		model.hgParentEnt = ent
-		model.hgParentBone = ent:LookupBone(accessData["bone"])
+		model.hgParentBone = bone
+		model.hgParentModel = entModel
 		if accessData.bonemerge then
 			model:AddEffects(EF_BONEMERGE)
 			model:AddCallback("BuildBonePositions", LayOn)
@@ -278,17 +332,22 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 
 	local model = ply.modelAccess[accessories]
 	if IsValid(model) and IsValid(ent) and ent.LookupBone then
-		local parentBone = ent:LookupBone(accessData["bone"])
-		if parentBone and (model.hgParentEnt ~= ent or model.hgParentBone ~= parentBone) then
-			model:SetParent(ent, parentBone)
+		if bone and (model.hgParentEnt ~= ent or model.hgParentBone ~= bone) then
+			model:SetParent(ent, bone)
 			model.hgParentEnt = ent
-			model.hgParentBone = parentBone
+			model.hgParentBone = bone
 		end
+		model.hgParentModel = entModel
 	end
 	--print(ent:GetModel(),ent)
-	local mdl = string.Split(string.sub(ent:GetModel(),1,-5),"/")[#string.Split(string.sub(ent:GetModel(),1,-5),"/")]
-	if mdl and model:GetFlexIDByName(mdl) then
-		model:SetFlexWeight(model:GetFlexIDByName(mdl),1)
+	local mdl = FlexName(entModel)
+	if mdl then
+		local flexId = model.hgFlexId
+		if model.hgFlexFor ~= mdl then
+			flexId = model:GetFlexIDByName(mdl)
+			model.hgFlexFor, model.hgFlexId = mdl, flexId
+		end
+		if flexId then model:SetFlexWeight(flexId, 1) end
 	end
 
 	if accessData["modelPreRenderCallback"] then
@@ -297,7 +356,13 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	--if model:GetFlexIDByName(ThatPlyIsFemale(ply) and "F" or "M") then
 	--	model:SetFlexWeight(model:GetFlexIDByName(ThatPlyIsFemale(ply) and "F" or "M"),1)
 	--end
-	model:SetSkin( isfunction(accessData["skin"]) and accessData["skin"](ent) or accessData["skin"] )
+	local skin = accessData["skin"]
+	if isfunction(skin) then
+		model:SetSkin(skin(ent))
+	elseif not model.hgSkinDone then
+		model:SetSkin(skin)
+		model.hgSkinDone = true
+	end
 
 	if not IsValid(model) then ply.modelAccess[accessories] = nil return end
 
@@ -339,22 +404,35 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 
 	-- own fake body seen from outside: the fake camera shrinks the head bone
 	-- for first person, but the renderer draws the head back at full size
-	local seenOutside = OwnFakeSeenFromOutside(ent)
+	if seenOutside == nil then seenOutside = OwnFakeSeenFromOutside(ent) end
 	if seenOutside then islply = false end
 
 	if setup != false then
-		local bone = ent:LookupBone(accessData["bone"])
 		if not bone then return end
 		if not seenOutside and ent:GetManipulateBoneScale(bone):LengthSqr() < 0.1 then return end
-		local matrix = WornBone(ent, bone)
-		if not matrix then return end
+		local token = token or FrameToken()
+		local pos, ang
+		-- The same body pose is drawn in several passes in one frame: work its
+		-- accessory offsets out once, then hand the same ones to every pass.
+		if model.hgRenderFrame == token and model.hgRenderEnt == ent and model.hgRenderModel == entModel
+			and model.hgRenderBone == bone and model.hgRenderFem == fem and model.hgRenderEye == hg.OtherEye then
+			pos, ang = model.hgRenderPos, model.hgRenderAng
+		else
+			local matrix = WornBone(ent, bone)
+			if not matrix then return end
 
-		local bonePos, boneAng = matrix:GetTranslation(), matrix:GetAngles()
+			local bonePos, boneAng = matrix:GetTranslation(), matrix:GetAngles()
 
-		local addvec = ((ent:GetModel() == "models/player/group01/male_06.mdl") and ((accessData.placement == "head") or (accessData.placement == "face"))) and huy_addvec or vector_origin
+			local addvec = ((entModel == "models/player/group01/male_06.mdl") and ((accessData.placement == "head") or (accessData.placement == "face"))) and huy_addvec or nil
 
-		local pos, ang = LocalToWorld(accessData[fem and "fempos" or "malepos"][1], accessData[fem and "fempos" or "malepos"][2], bonePos, boneAng)
-		local pos = LocalToWorld(addvec, angle_zero, pos, ang)
+			local lp = accessData[fem and "fempos" or "malepos"]
+			pos, ang = LocalToWorld(lp[1], lp[2], bonePos, boneAng)
+			if addvec then pos, ang = LocalToWorld(addvec, angle_zero, pos, ang) end
+
+			model.hgRenderFrame, model.hgRenderEnt, model.hgRenderModel = token, ent, entModel
+			model.hgRenderBone, model.hgRenderFem, model.hgRenderEye = bone, fem, hg.OtherEye
+			model.hgRenderPos, model.hgRenderAng = pos, ang
+		end
 		
 		--model:SetupBones()
 		model:SetRenderOrigin(pos)
@@ -388,18 +466,20 @@ local mat2 = Material("sprites/light_glow02_add_noz")
 local mat3 = Material("effects/flashlight/soft")
 
 function DrawAppearance(ent, ply, setup)
-    local Access = ent:GetNetVar("Accessories") or ent.PredictedAccessories
-	
-	if IsValid(ent) and Access then
-		RenderAccessories(ply, Access, setup)
+	if IsValid(ent) then
+		local Access = ent:GetNetVar("Accessories") or ent.PredictedAccessories
+		if Access then
+			RenderAccessories(ply, Access, setup)
+		end
 	end
 	
 	if setup then return end
 	
 	if not ply:IsPlayer() then return end
 	
-	local inv = ply:GetNetVar("Inventory",{})
-	if not inv["Weapons"] or not inv["Weapons"]["hg_flashlight"] then
+	local inv = ply:GetNetVar("Inventory")
+	local invWeapons = inv and inv["Weapons"]
+	if not invWeapons or not invWeapons["hg_flashlight"] then
 		if ply.flashlight then
 			ply.flashlight:Remove()
 			ply.flashlight = nil
@@ -542,7 +622,8 @@ function CoolRenderAccessories(ply, accessories)
 
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 
-	islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
+	local token, lp, spec, viewer = FrameInfo()
+	islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == spec and viewer == spec
 
 	if islply and IsValid(wep) and whitelist[wep:GetClass()] then
 		if not ent.modelAccess then return end
@@ -566,6 +647,10 @@ function CoolRenderAccessories(ply, accessories)
 		return
 	end
 
+	-- (worked out once, not again for every accessory drawn below)
+	local seenOutside = OwnFakeSeenFromOutside(ent, lp, viewer)
+	local entModel = IsValid(ent) and ent:GetModel() or ""
+	local fem = ThatPlyIsFemale(ent)
 	if istable(accessories) then
 		for k = 1, #accessories do
 			local accessoriess = accessories[k]
@@ -573,20 +658,22 @@ function CoolRenderAccessories(ply, accessories)
 			if not accessData then continue end
 			if not accessData.needcoolRender then continue end
 
-			DrawAccesories(ply,ent,accessoriess,accessData,islply)
+			DrawAccesories(ply,ent,accessoriess,accessData,islply,nil,nil,nil,seenOutside,fem,entModel,token)
 		end
 	else
 		local accessData = hg.Accessories[accessories]
 		if not accessData then return end
 		if not accessData.needcoolRender then return end
 
-		DrawAccesories(ply,ent,accessories,accessData,islply)
+		DrawAccesories(ply,ent,accessories,accessData,islply,nil,nil,nil,seenOutside,fem,entModel,token)
 	end
 end
 
 function RenderAccessoriesCool(ent,ply)
-	if IsValid(ent) and ent:GetNetVar("Accessories") then
-		CoolRenderAccessories(ent, ent:GetNetVar("Accessories", "none"))
+	if not IsValid(ent) then return end
+	local accessories = ent:GetNetVar("Accessories")
+	if accessories then
+		CoolRenderAccessories(ent, accessories)
 	end
 end
 

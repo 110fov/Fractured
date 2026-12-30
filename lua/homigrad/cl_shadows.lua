@@ -124,7 +124,7 @@ timer.Create("hg_shadows_limits", 0.5, 0, function()
 	if not IsValid(lp) then return end
 	for ent in pairs(off) do if not IsValid(ent) then off[ent] = nil end end
 	local function Far(ent, d) return d > 0 and ent:GetPos():DistToSqr(at) > d * d end
-	for _, ent in ipairs(ents.GetAll()) do
+	for _, ent in ents.Iterator() do
 		if ent:IsPlayer() then
 			if ent == lp then Set(ent, not own) else Set(ent, Far(ent, people)) end
 		elseif ent:IsRagdoll() then

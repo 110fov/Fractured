@@ -171,9 +171,15 @@ SWEP.AttackingPos = Vector(16,0,0)
 SWEP.WorkWithFake = true
 
 function SWEP:SetHold(value)
-    self:SetWeaponHoldType(value)
-    self:SetHoldType(value)
-    self.holdtype = value
+	self.holdtype = value
+	-- SetWeaponHoldType rebuilds both activity tables. Reapply if another
+	-- animation changed either the engine hold or the translations.
+	if self.hgAppliedHold == value and self:GetHoldType() == value
+		and self.hgHoldActivities == self.ActivityTranslate then return end
+	self:SetWeaponHoldType(value)
+	self:SetHoldType(value)
+	self.hgAppliedHold = value
+	self.hgHoldActivities = self.ActivityTranslate
 end
 
 function SWEP:KeyDown(key)
@@ -302,7 +308,7 @@ if CLIENT then
     function SWEP:DrawWorldModel()
 		local ent = self:GetOwner()
         if not IsValid(ent) then
-            self:DrawWorldModel2()
+            return self:DrawWorldModel2()
         end
         
         if ent:IsNPC() then
@@ -344,7 +350,7 @@ if CLIENT then
 
     SWEP.Current = 1
 
-	function SWEP:DrawWorldModel2()
+	function SWEP:DrawWorldModel2(cameraOnly, drawnBody)
 		local owner = self:GetOwner()
         
         if not IsValid(self.worldModel) then
@@ -359,7 +365,7 @@ if CLIENT then
 		local WorldModel = self.worldModel
         
         self.worldModel:SetModelScale(self.modelscale2)
-        local ent = hg.GetCurrentCharacter(owner)
+        local ent = IsValid(drawnBody) and drawnBody or hg.GetCurrentCharacter(owner)
 
         local inuse = self:InUse()
 
@@ -424,14 +430,9 @@ if CLIENT then
                 end
             end
 
-            local heldModel = self:ResolveWorldModel(true)
-            if WorldModel:GetModel() ~= heldModel then
-                WorldModel:SetModel(heldModel)
-                self:HideEmbeddedHands(WorldModel)
-            end
-            
             local pos, ang = self:ModelAnim(WorldModel)
-            if pos and ang then pos, ang = self:HitStopPose(pos, ang) end
+            if not pos or not ang then return end
+            pos, ang = self:HitStopPose(pos, ang)
             if pos and ang and hg.HeavySwing and hg.HeavySwing.ClipPose then pos, ang = hg.HeavySwing.ClipPose(self, owner, pos, ang) end
             if hg.MeleeSwap then
                 hg.MeleeSwap.Check(self, owner)
@@ -459,11 +460,13 @@ if CLIENT then
 		end
 
         self.hgLastSeq = WorldModel:GetSequence()
+        if IsValid(owner) then WorldModel:InvalidateBoneCache() end
         WorldModel:SetupBones()
 
         -- where the hands hold it. The hands are placed from this (SetHandPos): while
         -- it hangs on the hand itself they would be chasing each other
-        if snap and not WorldModel:LookupBone("ValveBiped.Bip01_R_Hand") then snap = false end
+        -- A fallback prop may lack the animated hand. It still follows the wrist.
+        local hasGrip = WorldModel:LookupBone("ValveBiped.Bip01_R_Hand")
         if inuse and IsValid(owner) and (snap or self.hgLook or self.hgWantMeasure or tossing or still) then
             local hold = {}
             for i = 0, WorldModel:GetBoneCount() - 1 do hold[i] = WorldModel:GetBoneMatrix(i) end
@@ -472,6 +475,10 @@ if CLIENT then
             self.hgHold = nil
         end
         
+        -- The camera samples the animation before the final player pose exists.
+        -- Only the body render pass has the actual hand to attach the model to.
+        if cameraOnly then return end
+
         -- (looked over, it hangs on the hand too: cl_melee_inspect.lua)
         if IsValid(owner) and (!inuse or snap or self.hgLook or self.hgWantMeasure or tossing or still) then
             local bon = ent:LookupBone("ValveBiped.Bip01_R_Hand")
@@ -483,40 +490,28 @@ if CLIENT then
             if self.hgWantMeasure then self.hgDrawnHand = Matrix(mat) end
             if self.hgLook and hg.MeleeInspect then mat = hg.MeleeInspect.Drawn(self, mat) end
 
+            -- Keep the authored offset between the model origin and the
+            -- animated grip. Moving the origin directly to the wrist makes
+            -- the weapon float whenever the engine rebuilds its bones.
             local pos, ang = mat:GetTranslation(), mat:GetAngles()
-            //local oldpos, oldang = WorldModel:GetPos(), WorldModel:GetAngles()
-
-            //self.Current = LerpFT(0.1, self.Current,  and 1 or 0)
-            
-            //local pos = Lerp(self.Current, oldpos, pos)
-            //local ang = Lerp(self.Current, oldang, ang)
-
+            local gripMatrix = hasGrip and WorldModel:GetBoneMatrix(hasGrip)
+            if gripMatrix then
+                local offset, turn = WorldToLocal(WorldModel:GetPos(), WorldModel:GetAngles(),
+                    gripMatrix:GetTranslation(), gripMatrix:GetAngles())
+                pos, ang = LocalToWorld(offset, turn, pos, ang)
+            end
             WorldModel:SetRenderOrigin(pos)
-			WorldModel:SetRenderAngles(ang) 
+            WorldModel:SetRenderAngles(ang)
             WorldModel:SetPos(pos)
             WorldModel:SetAngles(ang)
-
-            local bon = WorldModel:LookupBone("ValveBiped.Bip01_R_Hand")
-            local matW = bon and WorldModel:GetBoneMatrix(bon)
-
-            -- Models without a named grip-hand bone still need to be drawn at
-            -- the hand transform; only the per-bone remap is skipped.
-            if matW then
-                local invmat = mat * matW:GetInverse()
-
-                for i = 0, WorldModel:GetBoneCount() - 1 do
-                    local mata = WorldModel:GetBoneMatrix(i)
-                    if !mata then continue end
-                    mata = invmat * mata
-                    WorldModel:SetBoneMatrix(i, mata)
-                end
-                if heavy then hg.HeavySwing.Model(self, WorldModel, mat) end
-            end
+            WorldModel:InvalidateBoneCache()
+            WorldModel:SetupBones()
+            if heavy and gripMatrix then hg.HeavySwing.Model(self, WorldModel, mat) end
         end
 
         if self.hgDrawHide then return end -- the hand is still on its way to it
 
-        if not self.WorldModelExchange then
+        if not self.WorldModelExchange and not self.hgChain then
             if not ((self.hgSwapAt or self.hgStance) and hg.MeleeSwap and hg.MeleeSwap.TurnedDraw(self, WorldModel)) then
                 WorldModel:DrawModel()
                 if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, WorldModel) end
@@ -542,12 +537,13 @@ if CLIENT then
             self.worldModel2:SetNoDraw(true)
 
             local pos,ang = self.worldModel:GetPos(),self.worldModel:GetAngles()
-            local huy = self.worldModel:GetModel() == self.WorldModelReal
+            local realModel = self.WorldModelReal and string.lower(self.worldModel:GetModel()) == string.lower(self.WorldModelReal)
             
             if (IsValid(self:GetOwner()) or self.DontChangeDropped) then
-                local mat = self.worldModel:GetBoneMatrix(self.basebone or 1)
-                pos,ang = LocalToWorld(self.weaponPos,self.weaponAng,huy and mat and mat:GetTranslation() or self.worldModel:GetPos(),huy and mat and mat:GetAngles() or self.worldModel:GetAngles())
-                if hg.MeleeSwap and huy and mat and IsValid(owner) then
+                local index = self.basebone or 1
+                local mat = realModel and index >= 0 and index < WorldModel:GetBoneCount() and WorldModel:GetBoneMatrix(index)
+                pos,ang = LocalToWorld(self.weaponPos,self.weaponAng,mat and mat:GetTranslation() or self.worldModel:GetPos(),mat and mat:GetAngles() or self.worldModel:GetAngles())
+                if hg.MeleeSwap and mat and IsValid(owner) then
                     if self.ModePoses then pos, ang = hg.MeleeSwap.HammerPose(self, mat)
                     elseif self.hgSwapAt or self.hgStance then pos, ang = hg.MeleeSwap.TurnModel(self, self.worldModel, pos, ang) end
                 end
@@ -573,7 +569,7 @@ if CLIENT then
 		if self.hgWantMeasure and self.hgDrawnHand and hg.MeleeInspect then hg.MeleeInspect.Measure(self) end
 
 		if(self.DrawPostWorldModel)then
-			self:DrawPostWorldModel()
+			self:DrawPostWorldModel(ent)
 		end
 
         if self:WaterLevel() > 0 then
@@ -844,7 +840,7 @@ local host_timescale = game.GetTimeScale
 
 function SWEP:Camera(eyePos, eyeAng, view, vellen)
     //self:SetHandPos()
-    if self.DrawWorldModel2 then self:DrawWorldModel2() end
+    if self.DrawWorldModel2 then self:DrawWorldModel2(true) end
 
     local WorldModel = self.worldModel
 
@@ -921,7 +917,7 @@ function SWEP:SetHandPos(noset)
 	-- ent:SetupBones()
 
 	self.rhandik = self.setrh and IsValid(owner)//self.setrh
-	self.lhandik = self.setlh and IsValid(owner) and (ply:GetTable().ChatGestureWeight < 0.1) and hg.CanUseLeftHand(ply) and !(owner.suiciding and self.SuicideNoLH) and not self.hgDraw
+	self.lhandik = self.setlh and IsValid(owner) and ((ply:GetTable().ChatGestureWeight or 0) < 0.1) and hg.CanUseLeftHand(ply) and !(owner.suiciding and self.SuicideNoLH) and not self.hgDraw
 	-- stumbling: one hand is enough for most of them, the other one is for the balance
 	if self.lhandik and !self.TwoHanded and hg.StumbleArm and hg.StumbleArm.On(ply) then self.lhandik = false end
 	-- a knife is held in one hand (cl_melee_swap.lua): the other is where the model would drag it
@@ -1037,6 +1033,10 @@ function SWEP:SetupDataTables()
 end
 
 function SWEP:OwnerChanged()
+    if CLIENT then
+        self.hgHold, self.hgFromPos, self.hgFromAng = nil, nil, nil
+        self.hgDraw, self.hgDrawHide = nil, nil
+    end
     if hg.MeleeCharge then hg.MeleeCharge.Clear(self) end
     if IsValid(self:GetOwner()) and self:GetOwner():IsPlayer() then
         self:PlayAnim("deploy",0.5,false,nil,false)
@@ -1065,6 +1065,7 @@ function SWEP:Deploy()
 end
 
 function SWEP:Holster(wep)
+    self.hgSensitivity = nil
     if hg.MeleeCharge then hg.MeleeCharge.Clear(self) end
     self:SetInAttack(false)
     return true
@@ -1082,8 +1083,6 @@ function SWEP:Think()
 end
 
 if CLIENT then
-    local sensitivity = 1
-
     function SWEP:AdjustMouseSensitivity()
         local owner = self:GetOwner()
         local ent = hg.GetCurrentCharacter(owner)
@@ -1096,14 +1095,14 @@ if CLIENT then
 
         mul = math.max( (math.max(math.min(mul,self.MinSensivity or 0.35),0)) - (self.MinSensivity/10) ,0 )
         mul = 1-(mul)
-		if IsValid(wep) and wep.GetBlocking and wep:GetBlocking() then
+		if self:GetBlocking() then
 			mul = math.Clamp(mul * 0.35, 0.2, 1)
 		end
 
-        sensitivity = math.min(sensitivity, mul)
-        sensitivity = LerpFT(0.02, sensitivity, mul)
+        local sensitivity = math.min(self.hgSensitivity or 1, mul)
+        self.hgSensitivity = LerpFT(0.02, sensitivity, mul)
         
-        return IsValid(ent) and ent:IsPlayer() and sensitivity
+        return IsValid(ent) and ent:IsPlayer() and self.hgSensitivity
     end
 
 end

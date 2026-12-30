@@ -99,20 +99,42 @@ local scrW, scrH = ScrW(), ScrH()
 
 
 function WS.DrawWeaponIcon(wep, x, y, w, h, alpha)
-	local mat = wep.WepSelectIcon2
-	if not mat and wep.WepSelectIcon then
-		mat = isstring(wep.WepSelectIcon) and Material(wep.WepSelectIcon) or wep.WepSelectIcon
-	end
-	if not mat then return end
+	local icon = wep.WepSelectIcon2
+	if not icon and wep.WepSelectIcon then icon = wep.WepSelectIcon end
+	if not icon then return end
 
-	local mw, mh = mat:Width(), mat:Height()
+	-- Some SWEPs use surface.GetTextureID (a number) instead of a material or
+	-- a path. Those are drawn with surface.SetTexture and measured with
+	-- surface.GetTextureSize; calling IMaterial methods on them errored.
+	local numeric = isnumber(icon)
+	local mat
+	if numeric then
+		if icon == 0 then return end
+	elseif isstring(icon) then
+		if icon == "" then return end
+		mat = Material(icon)
+	else
+		mat = icon
+	end
+
+	local mw, mh
+	if numeric then
+		mw, mh = surface.GetTextureSize(icon)
+	else
+		if type(mat) ~= "IMaterial" then return end
+		mw, mh = mat:Width(), mat:Height()
+	end
 	if not mw or mw <= 0 or not mh or mh <= 0 then mw, mh = 1, 1 end
 	local scale = math.min(w / mw, h / mh)
 	local dw, dh = mw * scale, mh * scale
 
 	render.PushFilterMag(TEXFILTER.ANISOTROPIC)
 	render.PushFilterMin(TEXFILTER.ANISOTROPIC)
-	surface.SetMaterial(mat)
+	if numeric then
+		surface.SetTexture(icon)
+	else
+		surface.SetMaterial(mat)
+	end
 	surface.SetDrawColor(255, 255, 255, alpha)
 	surface.DrawTexturedRect(x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
 	render.PopFilterMin()

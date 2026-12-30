@@ -38,7 +38,9 @@ local LOG = SERVER and "zc_hook_errors_sv.txt" or "zc_hook_errors_cl.txt"
 local TAG = SERVER and "[hookguard sv]" or "[hookguard cl]"
 -- kept across Lua refreshes so a reload doesn't wrap the old wrappers a second time
 ZC_HOOKGUARD_WRAPPERS = ZC_HOOKGUARD_WRAPPERS or setmetatable({}, {__mode = "k"})
+ZC_HOOKGUARD_INFO = ZC_HOOKGUARD_INFO or setmetatable({}, {__mode = "k"}) -- wrapper fn -> "event / id"
 local wrappers = ZC_HOOKGUARD_WRAPPERS
+local guardInfo = ZC_HOOKGUARD_INFO
 local reported = {}
 
 local function Log(text)
@@ -365,7 +367,28 @@ local function Wrap(event, id, fn)
 		return pass(xpcall(fn, debug.traceback, ...))
 	end
 	wrappers[wrapper] = true
+	guardInfo[wrapper] = key
 	return wrapper
+end
+
+-- See cl_zc_hudguard.lua: don't wrap an outer wrapper around one of our own
+-- wrappers again, or it ends up as a new layer every time its author re-adds
+-- it on a timer.
+local function WrapsGuarded(fn, key, depth)
+	if not isfunction(fn) or not (debug and debug.getupvalue) then return false end
+	depth = depth or 0
+	if depth > 3 then return false end
+	local i = 1
+	while true do
+		local name, val = debug.getupvalue(fn, i)
+		if not name then break end
+		if isfunction(val) then
+			if wrappers[val] and guardInfo[val] == key then return true end
+			if depth < 3 and not wrappers[val] and WrapsGuarded(val, key, depth + 1) then return true end
+		end
+		i = i + 1
+	end
+	return false
 end
 
 local function Guard()
@@ -376,7 +399,10 @@ local function Guard()
 			for id, fn in pairs(list) do
 				if isfunction(fn) and not wrappers[fn] then
 					if isstring(id) or (not isnumber(id) and not isbool(id) and id.IsValid and id:IsValid()) then
-						hook.Add(event, id, Wrap(event, id, fn))
+						local key = event .. " / " .. tostring(id)
+						if not WrapsGuarded(fn, key) then
+							hook.Add(event, id, Wrap(event, id, fn))
+						end
 					end
 				end
 			end

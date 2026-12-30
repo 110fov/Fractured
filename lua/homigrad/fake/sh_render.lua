@@ -8,6 +8,7 @@ local IsValid, math_Clamp = IsValid, math.Clamp
 	function hg.SmoothUnfake(ent, ply)
 		if hg.UnfakeBlend and hg.UnfakeBlend(ent, ply) then return end
 		if ply.gettingup and (ply.gettingup + 1 - CurTime()) > 0 and IsValid(ply) then
+			local head = lply == GetViewEntity() and lply == ply and not hg.OtherEye and ent:LookupBone("ValveBiped.Bip01_Head1")
 			for i = 0, ent:GetBoneCount() - 1 do
 				local m1 = ent:GetBoneMatrix(i)
 				local m2 = ply:GetBoneMatrix(i)
@@ -31,7 +32,7 @@ local IsValid, math_Clamp = IsValid, math.Clamp
 				newmat:SetAngles(q3:Angle())
 				newmat:SetScale(m1:GetScale())
 
-				if i == ent:LookupBone("ValveBiped.Bip01_Head1") and lply == GetViewEntity() and lply == ply and not hg.OtherEye then
+				if head and i == head then
 					newmat:SetScale(vecSmall)
 					//ply.headm = newmat
 				end
@@ -141,6 +142,18 @@ end
 		ErrorNoHalt("[Fractured] " .. tostring(err) .. "\n")
 	end
 
+	-- The head bone index only changes with the model.
+	local function HeadBone(ent)
+		local model = ent:GetModel()
+		local bone = ent.hgHeadBone
+		if not bone or ent.hgHeadBoneModel ~= model then
+			bone = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
+			ent.hgHeadBone = bone
+			if bone then ent.hgHeadBoneModel = model end
+		end
+		return bone
+	end
+
 	function DrawPlayerRagdoll(ent, ply) --// actually not only ragdoll render but player too
 		if not IsValid(ent) or not IsValid(ply) then return end
 		-- lply is assigned by the camera's RenderScene path; on the first spawn
@@ -162,7 +175,7 @@ end
 		-- the hands may still be putting the last one away (homigrad/cl_melee_draw.lua)
 		if CLIENT and hg.MeleeDraw and ply:IsPlayer() then wep = hg.MeleeDraw.Weapon(ent, ply, wep) end
 
-		local lkp = ent.LookupBone and ent:LookupBone("ValveBiped.Bip01_Head1")
+		local lkp = HeadBone(ent)
 		if !ent.GetManipulateBoneScale or !lkp then return end
 
 		if IsValid(ply.OldRagdoll) then
@@ -180,7 +193,8 @@ end
 
 		-- posed already for another pass of this same frame (cl_perf.lua)
 		local perf = CLIENT and hg.Perf and not IsValid(ply.OldRagdoll) and hg.Perf or nil
-		if not (perf and perf.Reuse(ent, ply)) then
+		local reused = perf and perf.Reuse(ent, ply)
+		if not reused then
 
 		-- The server already drives the ragdoll physics to the ghost pose
 		-- every tick. Mirroring the ghost's world-space bone angles on the
@@ -265,7 +279,10 @@ end
 			//if wep.isTPIKBase then hg.RenderTPIKBase(ent, ply, wep) end
 			//if wep.ismelee then hg.RenderMelees(ent, ply, wep) end
 			if shown > 0 then shade.Watch() end
-			if wep.DrawWorldModel2 then wep:DrawWorldModel2() end
+			if wep.DrawWorldModel2 then
+				if wep.ismelee2 then wep:DrawWorldModel2(false, ent)
+				else wep:DrawWorldModel2() end
+			end
 			if CLIENT and hg.Dual and ent == ply then hg.Dual.DrawLeft(ply) end
 			if shown > 0 then shade.Rest() end
 		end
@@ -285,7 +302,7 @@ end
 		hg.GoreCalc(ent, ply)
 
 		--local current = ent:GetManipulateBoneScale(lkp)
-		local fountains = GetNetVar("fountains") or {}
+		local fountains = GetNetVar("fountains")
 		local ownFake = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply:GetNWEntity("FakeRagdoll")
 		local hideOwnFakeHead = IsValid(lply) and lply == ply and IsValid(ownFake) and ent == ownFake
 		local headGone = hg.HeadGone(ent, ply)
@@ -301,7 +318,7 @@ end
 		-- too; only a body that really lost its head may be drawn headless
 		-- you are dead and look out of their eyes (not: at them, with a camera of the mode)
 		local inEyes = !lply:Alive() and viewmode == 1 and lply:GetNWEntity("spect") == ply and (hg.spectOutside or 0) < FrameNumber() - 2
-		local wawanted = viewerIsOther and !(fountains[ent] and headGone) and (!inEyes and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
+		local wawanted = viewerIsOther and !(fountains and fountains[ent] and headGone) and (!inEyes and !((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent)) and vector_full or vector_small
 		-- The local player's fake body must get its head back in third person.
 		-- Previously the first-person hide scale stayed on the head bone and
 		-- was re-applied every frame, leaving an invisible head on the ragdoll.
@@ -312,7 +329,7 @@ end
 		--if !current:IsEqualTol(wawanted, 0.01) then
 			--ent:ManipulateBoneScale(lkp, wawanted)
 			local mat = ent:GetBoneMatrix(lkp)
-			if !(Glide and Glide.Camera and !Glide.Camera.isInFirstPerson and lply == ply and lply:InVehicle() and hg.NoCameraInCar(lply:GetVehicle())) then
+			if mat and !(Glide and Glide.Camera and !Glide.Camera.isInFirstPerson and lply == ply and lply:InVehicle() and hg.NoCameraInCar(lply:GetVehicle())) then
 				if headGone then
 					-- Keep an actually decapitated head collapsed.
 				elseif hideOwnFakeHead then
@@ -321,7 +338,7 @@ end
 					-- Bots sometimes retained a stale collapsed head scale from a
 					-- previous fake/spectate pass; living bots should have a head.
 					-- (but not while you look out of it)
-					mat:SetScale(inEyes and wawanted or Vector(1, 1, 1))
+					mat:SetScale(inEyes and wawanted or vector_full)
 				elseif (!hg_thirdperson:GetBool() and !(hg.LensOn and hg.LensOn()) and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
 					mat:SetScale(wawanted)
 				end
@@ -331,10 +348,10 @@ end
 			--local _, ang = LocalToWorld(vector_origin, angfuck, vector_origin, mat:GetAngles())
 			--mat:SetAngles(ang)
 
-			hg.bone_apply_matrix(ent, lkp, mat)
+			if mat then hg.bone_apply_matrix(ent, lkp, mat) end
 			-- the head as it is really drawn, bent over and all (hg.DrawnHead, sh_foam.lua)
-			if CLIENT and mat then ent.hgHeadDrawn, ent.hgHeadDrawnAt = Matrix(mat), FrameNumber() end
-			if CLIENT and hg.WornHead then hg.WornHead(ent, lkp, mat) end
+			if CLIENT and mat then ent.hgHeadDrawn, ent.hgHeadDrawnAt = mat, FrameNumber() end
+			if CLIENT and mat and hg.WornHead then hg.WornHead(ent, lkp, mat) end
 		--end
 
 		-- pigeons are at it (gib/cl_pigeons.lua)

@@ -67,12 +67,16 @@ local function Radius(rim, a)
 	return rim[i % BINS] * (1 - k) + rim[(i + 1) % BINS] * k
 end
 
+-- Check the time inside large meshes too. Only the background job can yield.
+local sliceEnd
+local function Breathe() if sliceEnd and SysTime() > sliceEnd then coroutine.yield() end end
+
 -- the outline of the folded limb at one height. nil when there is no closed ring there
-local function Outline(tris, h)
-	local X, Y = {}, {}
+local function Outline(tris, h, X, Y)
 	local n = 0
 	local x1, x2, y1, y2 = 1e9, -1e9, 1e9, -1e9
 	for i = 1, #tris, 3 do
+		if i % 768 == 1 then Breathe() end
 		local a, b, c = tris[i], tris[i + 1], tris[i + 2]
 		local da, db, dc = a.h - h, b.h - h, c.h - h
 		if not (da > 0 and db > 0 and dc > 0) and not (da <= 0 and db <= 0 and dc <= 0) then
@@ -100,6 +104,7 @@ local function Outline(tris, h)
 	local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
 	local rim, got = {}, 0
 	for i = 1, n do
+		if i % 512 == 0 then Breathe() end
 		local x, y = X[i] - cx, Y[i] - cy
 		local b = floor((atan2(y, x) / pi2 % 1) * BINS + 0.5) % BINS
 		local r = math.sqrt(x * x + y * y)
@@ -144,19 +149,17 @@ timer.Create("hg_model_meshes", 5, 0, function()
 	for k, b in pairs(bodies) do if CurTime() - b.at > 15 then bodies[k] = nil end end
 end)
 
--- it takes 30 to 150 ms: worked out ahead of time in small slices (see "ahead of time" below)
-local sliceEnd
-local function Breathe() if sliceEnd and SysTime() > sliceEnd then coroutine.yield() end end
-
 -- the way the limb runs, where it ends now and its outline there, in the space of the bone above
 local function Measure(ent, parent, bone, guess)
 	local fit = { axis = Vector(1, 0, 0), side = Vector(0, 1, 0), up = Vector(0, 0, 1), len = ent:BoneLength(bone) or 11, r = guess, cx = 0, cy = 0, rim = {} }
 	for b = 0, BINS - 1 do fit.rim[b] = guess end
 	fit.stop = fit.len - 0.4
 	fit.fold = fit.stop - guess
-	local meshes, binds = hg.ModelMeshes(ent:GetModel())
+	local model = ent:GetModel()
+	local meshes, binds = hg.ModelMeshes(model)
 	if not meshes or not binds then return fit end
 	Breathe()
+	if not IsValid(ent) or ent:GetModel() ~= model then return end
 	local base = binds[0] and 0 or 1
 	local bp, bc = binds[parent + base], binds[bone + base]
 	if not (istable(bp) and istable(bc) and bp.matrix and bc.matrix) then return fit end
@@ -175,12 +178,12 @@ local function Measure(ent, parent, bone, guess)
 
 	-- the limb with everything that is gone folded into it
 	local gone, mine = Below(ent, bone), Below(ent, parent)
-	local tris = {}
+	local tris, set = {}, {}
 	for _, mesh in ipairs(meshes) do
 		local list = mesh.triangles or {}
 		for i = 1, #list - 2, 3 do
 			if i % 96 == 1 then Breathe() end
-			local set, use = {}, true
+			local use = true
 			for k = 0, 2 do
 				local v = list[i + k]
 				local lost, own = 0, 0
@@ -202,8 +205,10 @@ local function Measure(ent, parent, bone, guess)
 			end
 		end
 	end
+	local X, Y = {}, {}
 	local function Fold(at, cx, cy)
 		for i = 1, #tris do
+			if i % 768 == 0 then Breathe() end
 			local v = tris[i]
 			v.h, v.x, v.y = v.h0 + (at - v.h0) * v.lost, v.x0 + (cx - v.x0) * v.lost, v.y0 + (cy - v.y0) * v.lost
 		end
@@ -219,9 +224,9 @@ local function Measure(ent, parent, bone, guess)
 			local found
 			for h = fit.len + 2, fit.len - 5, -0.25 do
 				Breathe()
-				local rim, x, y, r = Outline(tris, h)
+				local rim, x, y, r = Outline(tris, h, X, Y)
 				if rim and r > 0.5 and r < 8 then
-					local _, _, _, inside = Outline(tris, h - 1.2)
+					local _, _, _, inside = Outline(tris, h - 1.2, X, Y)
 					if inside and r >= inside * 0.62 then
 						found = { rim = rim, cx = x, cy = y, r = r, stop = h, inside = inside, fold = at, fx = cx, fy = cy }
 						break
@@ -232,13 +237,16 @@ local function Measure(ent, parent, bone, guess)
 			try = found
 			if pass == 1 then
 				at = max(found.stop - found.r * deep, fit.len * 0.2)
-				local _, x, y = Outline(tris, at)
+				local _, x, y = Outline(tris, at, X, Y)
 				cx, cy = x or found.cx, y or found.cy
 			end
 		end
 		if try then
 			local past = 0
-			for i = 1, #tris do past = max(past, tris[i].h - try.stop) end
+			for i = 1, #tris do
+				if i % 1024 == 0 then Breathe() end
+				past = max(past, tris[i].h - try.stop)
+			end
 			try.past = past
 			try.cost = past * 1.5 + math.abs(fit.len - 1 - try.stop) * 0.3 + (1 - min(try.r / try.inside, 1)) * 3
 			if not best or try.cost < best.cost then best = try best.deep = deep end
@@ -417,7 +425,7 @@ hook.Add("PreRender", "hg_stump_soak", function() if wet[1] then wet = {} end en
 -- millisecond a frame. Whoever loses an arm before their turn has come is next, a few at a time,
 -- and has the plain end for those frames
 local ENDS = { { "L_Forearm", "arm" }, { "R_Forearm", "arm" }, { "L_Calf", "leg" }, { "R_Calf", "leg" }, { "L_Hand", "armcut" }, { "R_Hand", "armcut" }, { "L_Foot", "legcut" }, { "R_Foot", "legcut" } }
-local ahead, working = {}, nil
+local ahead, working, measuring = {}, nil, nil
 local hurry, waiting = 0, {}
 local function Gone(ent, bone, fit)
 	fit.gone = {}
@@ -442,7 +450,7 @@ local function MeasureHead(mdl, head)
 	local inv = istable(b) and b.matrix
 	if not inv then return end
 	Breathe()
-	local far = {}
+	local far, pts = {}, {}
 	local function Point(p)
 		local d = p - HEAD_MID
 		local r = d:Length()
@@ -455,7 +463,7 @@ local function MeasureHead(mdl, head)
 		local list = mesh.triangles or {}
 		for i = 1, #list - 2, 3 do
 			if i % 96 == 1 then Breathe() end
-			local pts, use = {}, true
+			local use = true
 			for n = 0, 2 do
 				local own = 0
 				for _, w in ipairs(list[i + n].weights or {}) do if w.bone == head then own = own + w.weight end end
@@ -516,10 +524,15 @@ hook.Add("Think", "hg_stump_ahead", function()
 		local bone = ent:LookupBone(job[3])
 		local parent = bone and ent:GetBoneParent(bone)
 		if not parent or parent < 0 or fits[mdl][bone] then return end
+		measuring = mdl .. bone
 		working = coroutine.create(function()
 			local gone = {}
 			Gone(ent, bone, gone)
 			local fit = Measure(ent, parent, bone, job[4])
+			if not fit then
+				fits[mdl].asked, waiting[mdl .. bone] = nil, nil
+				return
+			end
 			fit.gone = gone.gone
 			fit.soak = Soak(fit) or false
 			fit.tris = nil
@@ -531,7 +544,7 @@ hook.Add("Think", "hg_stump_ahead", function()
 	local ok, err = coroutine.resume(working)
 	sliceEnd = nil
 	if not ok then ErrorNoHalt("[stumps] " .. tostring(err) .. "\n") end
-	if not ok or coroutine.status(working) == "dead" then working = nil end
+	if not ok or coroutine.status(working) == "dead" then working, measuring = nil, nil end
 end)
 -- the same for the wound that is bent onto it
 local function AskWound(fit, key, bones, kind, roll)
@@ -544,6 +557,9 @@ for bones = 1, 2 do for kind = 1, 3 do ahead[#ahead + 1] = { fn = function() Sou
 -- true: it is being measured, nothing to draw yet
 local function Next(ent, mdl, bone, guess)
 	local key = mdl .. bone
+	-- An overdue background job still owns this fit. Don't repeat the
+	-- entire measurement synchronously in the draw hook while it runs.
+	if measuring == key then return true end
 	-- (it went wrong or takes too long: at once then)
 	if waiting[key] then return waiting[key] > CurTime() end
 	waiting[key] = CurTime() + 1.2

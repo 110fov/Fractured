@@ -131,7 +131,7 @@ local function Register()
 	return true
 end
 if not Register() then
-	hook.Add("InitPostEntity", "frac_audio_menu", Register)
+	hook.Add("InitPostEntity", "frac_audio_menu", function() Register() end)
 	timer.Simple(2, Register)
 end
 

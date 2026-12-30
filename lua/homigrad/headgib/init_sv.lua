@@ -35,7 +35,7 @@ end
 timer.Create("hg_gib_cleanup", 0.5, 0, function()
 	local n = #liveGibs
 	if n == 0 then return end
-	local now, life, keep = CurTime(), cvGibLife:GetFloat(), {}
+	local now, life, kept = CurTime(), cvGibLife:GetFloat(), 0
 	local over = n - cvGibMax:GetInt()
 	for i = 1, n do
 		local ent = liveGibs[i]
@@ -46,11 +46,11 @@ timer.Create("hg_gib_cleanup", 0.5, 0, function()
 			ent:SetModelScale(0, GIB_SHRINK)
 			SafeRemoveEntityDelayed(ent, GIB_SHRINK)
 		else
-			keep[#keep + 1] = ent
+			kept = kept + 1
+			if kept ~= i then liveGibs[kept] = ent end
 		end
 	end
-	table.Empty(liveGibs)
-	for i = 1, #keep do liveGibs[i] = keep[i] end
+	for i = kept + 1, n do liveGibs[i] = nil end
 end)
 
 local function FadeBit(ent) hg.TrackGib(ent) end
@@ -414,10 +414,14 @@ function SpawnNuggets(mainent, pos, count, dir, power)
 	dir = (isvector(dir) and dir:LengthSqr() > 0.0001) and dir:GetNormalized() or vector_up
 	power = power or 1
 	local baseVel = IsValid(mainent) and mainent:GetVelocity() or vecZero
-	for i = 1, hg.GibCount(count) do
-		for j = #nuggets, 1, -1 do
-			if not IsValid(nuggets[j]) then table.remove(nuggets, j) end
-		end
+	local amount = hg.GibCount(count)
+	if amount < 1 then return end
+	-- These pieces all spawn synchronously. Clear expired entries once
+	-- per burst, keeping the oldest-first limit on each individual spawn.
+	for j = #nuggets, 1, -1 do
+		if not IsValid(nuggets[j]) then table.remove(nuggets, j) end
+	end
+	for i = 1, amount do
 		while #nuggets >= MAX_NUGGETS do
 			local old = table.remove(nuggets, 1)
 			if IsValid(old) then old:Remove() end

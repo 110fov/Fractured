@@ -14,19 +14,35 @@ local FINGER_CURL = Angle(0, -72, 0)
 local THUMB_CURL = { R = Angle(0, 0, 80), L = Angle(0, 0, -80) }
 local clenched = {}
 
--- on: how far closed, 0..1
+-- Only share complete skeletons. A model still streaming in can have
+-- missing bones, so retry partial lookups on the next update.
+local fingers, byModel = {}, {}
+for _, side in ipairs({ "L", "R" }) do
+	for _, f in ipairs(FINGERS) do
+		fingers[#fingers + 1] = {
+			name = "ValveBiped.Bip01_" .. side .. "_" .. f[1],
+			curl = f[3] and THUMB_CURL[side] or FINGER_CURL,
+			amount = f[2],
+		}
+	end
+end
+
 local function SetFist(rag, on)
-	for _, side in ipairs({ "L", "R" }) do
-		for _, f in ipairs(FINGERS) do
-			local bone = rag:LookupBone("ValveBiped.Bip01_" .. side .. "_" .. f[1])
-			if bone and bone >= 0 then
-				local ang = Angle(0, 0, 0)
-				if on > 0 then
-					local curl = f[3] and THUMB_CURL[side] or FINGER_CURL
-					ang = curl * (f[2] * on)
-				end
-				rag:ManipulateBoneAngles(bone, ang)
-			end
+	local model = rag:GetModel()
+	local bones = byModel[model]
+	if not bones then
+		bones = {}
+		local complete = true
+		for i, finger in ipairs(fingers) do
+			local bone = rag:LookupBone(finger.name)
+			if bone and bone >= 0 then bones[i] = bone else complete = false end
+		end
+		if complete and model and model ~= "" then byModel[model] = bones end
+	end
+	for i, finger in ipairs(fingers) do
+		if bones[i] then
+			local ang = on > 0 and finger.curl * (finger.amount * on) or Angle(0, 0, 0)
+			rag:ManipulateBoneAngles(bones[i], ang)
 		end
 	end
 end

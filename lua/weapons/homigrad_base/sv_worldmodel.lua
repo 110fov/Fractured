@@ -108,9 +108,11 @@ end
 local weaponsList = hg.weapons
 concommand.Add("hg_show_weapons", function(ply, cmd, args)
 	if IsValid(ply) and not ply:IsAdmin() then return end
-	hg.show_weapons = tonumber(args[1]) > 0
+	local value = tonumber(args[1])
+	if not value then return end
+	hg.show_weapons = value > 0
 	for i,wep in ipairs(weaponsList) do
-		if not IsValid(wep.worldModel) then continue end
+		if not IsValid(wep) or not IsValid(wep.worldModel) then continue end
 		wep.worldModel:SetNoDraw(not hg.show_weapons)
 	end
 end)

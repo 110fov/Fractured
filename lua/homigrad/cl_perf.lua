@@ -16,20 +16,53 @@ local cvFar = CreateClientConVar("hg_perf_far_pose", "800", true, false, "Player
 
 local FrameNumber = FrameNumber
 
+-- FrameNumber advances for the engine's separate render passes too (world, shadows,
+-- water, screens), so it cannot tell whether a body was posed in this picture
+-- already. A token that only moves at the start of a frame can.
+local frame = P.frame or 0
+P.frame = frame
+hook.Add("PreRender", "hg_perf_frame", function()
+	frame = frame + 1
+	P.frame = frame
+end)
+function P.Token() return frame end
+
+-- One pose per body per frame. A player can have both their own body and a fake
+-- ragdoll drawn in the same frame; the old single slot per player made the two
+-- passes overwrite each other and re-pose both every time.
+local poses = P.poses
+if not poses then poses = setmetatable({}, { __mode = "k" }) P.poses = poses end
+function P.GetPose(ent)
+	local pose = poses[ent]
+	if pose and pose.model == ent:GetModel() and pose.count == ent:GetBoneCount() - 1 then return pose end
+end
+
+-- Each cached value points back to its entity, so weak keys alone cannot
+-- release the matrices on LuaJIT.
+hook.Add("EntityRemoved", "hg_perf_pose_cleanup", function(ent)
+	poses[ent] = nil
+end)
+
+local function SetLegacy(ply, pose)
+	ply.hgPoseBones, ply.hgPoseCount, ply.hgPoseEnt = pose.bones, pose.count, pose.ent
+	ply.hgPoseShadow, ply.hgPoseOther = pose.shadow, pose.other
+	ply.hgPoseFrame = FrameNumber()
+end
+
 -- somebody far off: the pose of a frame or two ago, moved along with them
 local SLIDE = Matrix()
-local function Far(ent, ply)
+local function Far(ent, ply, pose)
 	local d = cvFar:GetFloat()
-	if d <= 0 or ent ~= ply or ply.hgPoseEnt ~= ent or not ply.hgPosePos or ply == LocalPlayer() or hg.OtherEye then return false end
-	local old = FrameNumber() - (ply.hgPoseFrame or 0)
-	if old < 1 or old > 2 or not cvReuse:GetBool() then return false end
+	if d <= 0 or ent ~= ply or not pose.pos or ply == LocalPlayer() or hg.OtherEye then return false end
+	local old = frame - pose.frame
+	if old < 1 or old > 2 then return false end
 	local pos = ent:GetPos()
 	if pos:DistToSqr(hg.viewAt or EyePos()) < d * d then return false end
-	local move = pos - ply.hgPosePos
-	if move:LengthSqr() > 900 or math.abs(math.AngleDifference(ent:GetRenderAngles().y, ply.hgPoseYaw)) > 3 then return false end
+	local move = pos - pose.pos
+	if move:LengthSqr() > 900 or math.abs(math.AngleDifference(ent:GetRenderAngles().y, pose.yaw)) > 3 then return false end
 	SLIDE:SetTranslation(move)
-	local bones = ply.hgPoseBones
-	for i = 0, ply.hgPoseCount do
+	local bones, count = pose.bones, pose.count
+	for i = 0, count do
 		local m = bones[i]
 		if m then ent:SetBoneMatrix(i, SLIDE * m) end
 	end
@@ -38,28 +71,42 @@ end
 
 -- true: the pose of this frame is on the body again
 function P.Reuse(ent, ply)
-	if ply.hgPoseFrame ~= FrameNumber() then return Far(ent, ply) end
-	if ply.hgPoseEnt ~= ent or not cvReuse:GetBool() then return false end
-	if ply.hgPoseShadow ~= nil and ply.hgPoseShadow ~= hg.InShadowPass and ply == LocalPlayer() then return false end
-	-- (in a mirror your own body moves the way the others see it)
-	if ply.hgPoseOther ~= hg.OtherEye and ply == LocalPlayer() then return false end
-	local bones = ply.hgPoseBones
-	for i = 0, ply.hgPoseCount do
+	if not cvReuse:GetBool() then return false end
+	local pose = P.GetPose(ent)
+	if not pose or pose.ply ~= ply then return false end
+	-- A shadow pass leaves out what only the eyes see, and a mirror moves your
+	-- own body the way the others see it: neither may be given another pass's pose.
+	if pose.shadow ~= hg.InShadowPass then return false end
+	if pose.other ~= hg.OtherEye then return false end
+	if pose.frame ~= frame then return Far(ent, ply, pose) end
+	local bones, count = pose.bones, pose.count
+	for i = 0, count do
 		local m = bones[i]
 		if m then ent:SetBoneMatrix(i, m) end
 	end
+	SetLegacy(ply, pose)
 	return true
 end
 
 function P.Store(ent, ply)
 	if not cvReuse:GetBool() then return end
-	local bones = ply.hgPoseBones or {}
-	ply.hgPoseBones = bones
+	local pose = poses[ent]
+	if not pose then pose = {} poses[ent] = pose end
+	local bones = pose.bones or {}
+	pose.bones = bones
 	local n = ent:GetBoneCount() - 1
+	pose.model = ent:GetModel()
+	for i = n + 1, pose.count or -1 do bones[i] = nil end
 	for i = 0, n do bones[i] = ent:GetBoneMatrix(i) end
-	ply.hgPoseFrame, ply.hgPoseEnt, ply.hgPoseCount = FrameNumber(), ent, n
-	ply.hgPoseShadow, ply.hgPoseOther = hg.InShadowPass, hg.OtherEye
-	if ent == ply and ply:IsPlayer() then ply.hgPosePos, ply.hgPoseYaw = ent:GetPos(), ent:GetRenderAngles().y end
+	pose.ply, pose.ent, pose.frame, pose.count = ply, ent, frame, n
+	pose.shadow, pose.other = hg.InShadowPass, hg.OtherEye
+	if ent == ply and ply:IsPlayer() then
+		pose.pos, pose.yaw = ent:GetPos(), ent:GetRenderAngles().y
+	else
+		pose.pos, pose.yaw = nil, nil
+	end
+	SetLegacy(ply, pose)
+	ply.hgPosePos, ply.hgPoseYaw = pose.pos, pose.yaw
 end
 
 -- is this body worth its own detailed shadow?
@@ -96,8 +143,11 @@ timer.Create("hg_perf_lights", 0.25, 0, function()
 		elseif l.who == own then l.shadow = true
 		else list[#list + 1] = { l, l.pos:DistToSqr(at) } end
 	end
-	table.sort(list, function(a, b) return a[2] < b[2] end)
-	for i, e in ipairs(list) do e[1].shadow = i <= cvLights:GetInt() end
+	local limit = cvLights:GetInt()
+	if limit > 0 and #list > limit then
+		table.sort(list, function(a, b) return a[2] < b[2] end)
+	end
+	for i, e in ipairs(list) do e[1].shadow = i <= limit end
 end)
 
 -- corpses beyond the limit are not drawn (the living, faked or not, always are)
@@ -109,12 +159,19 @@ timer.Create("hg_perf_corpses", 0.5, 0, function()
 	for _, rag in ipairs(hg.ragdolls or {}) do
 		if IsValid(rag) then
 			local ply = rag:GetNWEntity("ply")
-			if not (IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == rag) then
+			if IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == rag then
+				if rag.hgPerfHid then
+					rag.hgPerfHid = nil
+					rag:SetNoDraw(false)
+				end
+			else
 				list[#list + 1] = { rag, rag:GetPos():DistToSqr(at) }
 			end
 		end
 	end
-	table.sort(list, function(a, b) return a[2] < b[2] end)
+	if max > 0 and #list > max then
+		table.sort(list, function(a, b) return a[2] < b[2] end)
+	end
 	P.hiding = false
 	for i, e in ipairs(list) do
 		local hide = max > 0 and i > max and e[2] > 660 * 660 -- never one that lies near you

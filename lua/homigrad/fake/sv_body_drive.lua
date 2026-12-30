@@ -265,8 +265,10 @@ BD.Off = Off
 -- and they can't set it spinning: what the steering adds up to is measured and
 -- taken out again, as one stiff body. A fall stays a fall, and nobody turns round
 -- and round on the floor.
-local function Momentum(body)
-	local list, n, mass = {}, 0, 0
+local function Momentum(body, angular)
+	-- Reuse only the storage. Every sample reads the current mass and motion.
+	local list, n, mass = body.momentum or {}, 0, 0
+	body.momentum = list
 	local mid = Vector(0, 0, 0)
 	for i = 1, #ORDER do
 		local part = body.parts[ORDER[i]]
@@ -274,12 +276,19 @@ local function Momentum(body)
 			local phys = part.phys
 			local m, at = phys:GetMass(), phys:LocalToWorld(part.com)
 			n = n + 1
-			list[n] = { phys, m, at, phys:GetVelocity(), phys:GetAngleVelocity() }
+			local p = list[n]
+			if not p then p = {} list[n] = p end
+			p[1], p[2], p[3], p[4] = phys, m, at, phys:GetVelocity()
+			p[5] = angular and phys:GetAngleVelocity() or nil
 			mass = mass + m
-			mid = mid + at * m
+			mid:Add(at * m)
 		end
 	end
-	list.mass, list.mid = mass, mid * (1 / mass)
+	for i = #list, n + 1, -1 do list[i] = nil end
+	list.mass = mass
+	mid:Mul(1 / mass)
+	-- Both passes use the same offset from the centre of mass.
+	for i = 1, n do list[i][3]:Sub(mid) end
 	return list
 end
 
@@ -289,11 +298,14 @@ local function Balance(body, list)
 	local xx, yy, zz, xy, xz, yz = 0, 0, 0, 0, 0, 0
 	for i = 1, #list do
 		local p = list[i]
-		local phys, m, r = p[1], p[2], p[3] - list.mid
-		local dv = (phys:GetVelocity() - p[4]) * m
-		local dw = phys:LocalToWorldVector(phys:GetAngleVelocity() - p[5]) * (math.pi / 180 * m * SPREAD)
-		sum = sum + dv
-		turn = turn + r:Cross(dv) + dw
+		local phys, m, r = p[1], p[2], p[3]
+		local dv = phys:GetVelocity() - p[4]
+		dv:Mul(m)
+		local dw = phys:LocalToWorldVector(phys:GetAngleVelocity() - p[5])
+		dw:Mul(RAD * m * SPREAD)
+		sum:Add(dv)
+		turn:Add(r:Cross(dv))
+		turn:Add(dw)
 		xx, yy, zz = xx + m * (r.y * r.y + r.z * r.z + SPREAD), yy + m * (r.x * r.x + r.z * r.z + SPREAD), zz + m * (r.x * r.x + r.y * r.y + SPREAD)
 		xy, xz, yz = xy - m * r.x * r.y, xz - m * r.x * r.z, yz - m * r.y * r.z
 	end
@@ -305,11 +317,11 @@ local function Balance(body, list)
 		local d, e, f = xx * zz - xz * xz, xy * xz - xx * yz, xx * yy - xy * xy
 		w = Vector((a * turn.x + b * turn.y + c * turn.z) / det, (b * turn.x + d * turn.y + e * turn.z) / det, (c * turn.x + e * turn.y + f * turn.z) / det)
 	end
-	local v = sum * (1 / list.mass)
+	local negV = sum * (-1 / list.mass)
 	local deg = w * (180 / math.pi)
 	for i = 1, #list do
 		local p = list[i]
-		p[1]:AddVelocity(-v - w:Cross(p[3] - list.mid))
+		p[1]:AddVelocity(negV - w:Cross(p[3]))
 		p[1]:AddAngleVelocity(-p[1]:WorldToLocalVector(deg))
 	end
 end
@@ -331,7 +343,7 @@ function BD.Settle(body, dt, w)
 	local spin, inertia, vx, vy = 0, 0, 0, 0
 	for i = 1, #list do
 		local p = list[i]
-		local m, r, v = p[2], p[3] - list.mid, p[4]
+		local m, r, v = p[2], p[3], p[4]
 		spin = spin + m * (r.x * v.y - r.y * v.x)
 		inertia = inertia + m * (r.x * r.x + r.y * r.y + SPREAD)
 		vx, vy = vx + m * v.x, vy + m * v.y
@@ -363,11 +375,12 @@ function BD.Settle(body, dt, w)
 	local slow = speed < 95 and Near(dt, 5 * (w or 1)) or 0
 	-- (it used to let anything under 7 degrees a second go: they crept round for ever)
 	if math.abs(yaw - want) < 0.004 and speed < 0.6 then return end
+	local correction = Vector(0, 0, math.deg(take))
 	for i = 1, #list do
 		local p = list[i]
-		local r = p[3] - list.mid
+		local r = p[3]
 		p[1]:AddVelocity(Vector(take * r.y - vx * slow, -take * r.x - vy * slow, 0))
-		p[1]:AddAngleVelocity(-p[1]:WorldToLocalVector(Vector(0, 0, math.deg(take))))
+		p[1]:AddAngleVelocity(-p[1]:WorldToLocalVector(correction))
 	end
 end
 
@@ -394,7 +407,7 @@ function BD.Follow(body, root, ang, k, dt, o)
 	local tick = engine.TickCount()
 	local fresh = body.lastAt ~= nil and tick - body.lastAt > 0 and tick - body.lastAt <= 3
 	body.lastAt = tick
-	local before = o.neutral and Momentum(body) or nil
+	local before = o.neutral and Momentum(body, true) or nil
 	for i = 1, #ORDER do
 		local key = ORDER[i]
 		local part, w = P[key], k[key]
@@ -410,26 +423,32 @@ function BD.Follow(body, root, ang, k, dt, o)
 			if fresh and was then
 				lead = (rel - was) / dt
 				local n = lead:Length()
-				if n > top then lead = lead * (top / n) end
+				if n > top then lead:Mul(top / n) end
 			end
 			last[key] = rel
 
 			local now = phys:LocalToWorld(part.com)
-			local want = (at - now) * gain
-			local n = want:Length()
-			if n > top then want = want * (top / n) end
-			want = want + lead + carry
-			local v = phys:GetVelocity()
-			local change = (want - v) * w
+			-- at may also be last[key]. Only mutate the new difference vector.
+			local change = at - now
+			change:Mul(gain)
+			local n = change:Length()
+			if n > top then change:Mul(top / n) end
+			change:Add(lead)
+			change:Add(carry)
+			change:Sub(phys:GetVelocity())
+			change:Mul(w)
 			if not hold and change.z > 0 then change.z = change.z * (o.lift or 0) end
 			n = change:Length()
-			if n > most * w then change = change * (most * w / n) end
+			if n > most * w then change:Mul(most * w / n) end
 			phys:AddVelocity(change)
 
-			local turn = Off(phys, a) * gain
+			local turn = Off(phys, a)
+			turn:Mul(gain)
 			n = turn:Length()
-			if n > spin then turn = turn * (spin / n) end
-			phys:AddAngleVelocity((turn - phys:GetAngleVelocity()) * w)
+			if n > spin then turn:Mul(spin / n) end
+			turn:Sub(phys:GetAngleVelocity())
+			turn:Mul(w)
+			phys:AddAngleVelocity(turn)
 		else
 			last[key] = nil
 		end

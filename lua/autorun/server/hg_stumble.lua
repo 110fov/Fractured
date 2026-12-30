@@ -787,6 +787,18 @@ local function StartOver(st, time, dir)
 end
 
 local OVER = {gain = 12, top = 460, spin = 820, push = 7500}
+-- Scratch pose belongs to this stumble. Clear both maps: an uncommanded
+-- limb must never inherit a target from the previous step.
+local function BeginPose(st)
+	if not st.poseAngles then
+		st.poseAngles, st.poseWeights = {}, {}
+	else
+		for key in pairs(st.poseAngles) do st.poseAngles[key] = nil end
+		for key in pairs(st.poseWeights) do st.poseWeights[key] = nil end
+	end
+	return st.poseAngles, st.poseWeights
+end
+
 local function Over(rag, st, time, dt)
 	local o, body, BD = st.over, st.body, hg.BodyDrive
 	local d, t = o.dir, time - o.at
@@ -805,18 +817,18 @@ local function Over(rag, st, time, dt)
 	local pf = BD.Flat(front, pelvisUp) if pf:LengthSqr() < 0.05 then pf = BD.Flat(-WUP * (f >= 0 and 1 or -1), pelvisUp) end pf:Normalize()
 	local cf = BD.Flat(front, chestUp) if cf:LengthSqr() < 0.05 then cf = BD.Flat(-WUP * (f >= 0 and 1 or -1), chestUp) end cf:Normalize()
 	local left = chestUp:Cross(cf)
-	local ang, k = {}, {}
+	local ang, k = BeginPose(st)
 	ang.pelvis, ang.spine = BD.PelvisAng(pelvisUp, pf), BD.SpineAng(chestUp, cf)
 	-- eyes on the way down in front of them, or on the ledge they are leaving
 	local headUp = BD.Turn(chestUp, left, 30)
 	ang.head = BD.HeadAng(headUp, BD.Flat(cf, headUp):GetNormalized())
 	k.pelvis, k.spine, k.head = 0.6, 0.55, 0.45
-	BD.Place(body, root, ang)
 
 	for i = 1, 2 do
 		local side = i == 1 and "R" or "L"
 		local s = side == "L" and 1 or -1
-		local hip = body.pos["th" .. side]
+		local thigh = body.parts["th" .. side]
+		local hip = thigh and LocalToWorld(thigh.off, angle_zero, root, ang.pelvis)
 		if hip then
 			local ankle
 			if side == o.side then
@@ -1293,7 +1305,8 @@ local function Update(rag, st, time, dt)
 	if hg.WoundHold and not st.fire then downTo, sideTo = hg.WoundHold.Bend(rag) end
 
 	-- springs: chest, twist, head. The chest is thrown by hits and by the feet stopping
-	for _ = 1, 2 do
+	-- The target is constant across the two integration steps.
+	do
 		local h = dt / 2
 		local fw = st.V:Dot(st.front)
 		-- they bend forward whichever way they go: backwards the seat goes first
@@ -1306,12 +1319,14 @@ local function Update(rag, st, time, dt)
 		-- nobody stands like a post with their head ringing or their legs going
 		local sway = 0.03 + 0.18 * st.daze + 0.08 * (1.1 - st.skill) + st.mv.sway * 1.15 + 0.12 * st.worn
 		goal = goal + st.left * (sin(time * 2.3 + st.seed) * sway) + st.front * (sin(time * 1.7 + st.seed * 2) * sway)
-		st.leanV = st.leanV + ((goal - st.lean) * 46 - st.leanV * (7.5 - 2.5 * st.daze)) * h
-		st.lean = st.lean + st.leanV * h
-		st.twistV = st.twistV + (-st.twist * 55 - st.twistV * 8) * h
-		st.twist = st.twist + st.twistV * h
-		st.nodV = st.nodV + ((14 * st.daze + (st.neck and 16 or 0) - st.nod) * 60 - st.nodV * 9) * h
-		st.nod = clamp(st.nod + st.nodV * h, -40, 50)
+		for _ = 1, 2 do
+			st.leanV = st.leanV + ((goal - st.lean) * 46 - st.leanV * (7.5 - 2.5 * st.daze)) * h
+			st.lean = st.lean + st.leanV * h
+			st.twistV = st.twistV + (-st.twist * 55 - st.twistV * 8) * h
+			st.twist = st.twist + st.twistV * h
+			st.nodV = st.nodV + ((14 * st.daze + (st.neck and 16 or 0) - st.nod) * 60 - st.nodV * 9) * h
+			st.nod = clamp(st.nod + st.nodV * h, -40, 50)
+		end
 	end
 	local n = st.lean:Length()
 	if n > 1.05 then st.lean = st.lean * (1.05 / n) end
@@ -1341,7 +1356,7 @@ local function Update(rag, st, time, dt)
 	st.left = WUP:Cross(st.front)
 	st.daze = max(st.daze - dt * 0.12, 0)
 
-	local ang, k = {}, {}
+	local ang, k = BeginPose(st)
 	local trip = not st.fall and hg.StumbleTrip and hg.StumbleTrip.Find(st, time)
 	if trip then StartTrip(st, time, trip) end
 	-- steps going down that way: one of them is missed
@@ -1399,7 +1414,8 @@ local function Update(rag, st, time, dt)
 		local s = 1 - Smooth((u - 0.78) / 0.22)
 		k.pelvis, k.spine, k.head = 0.08 + 0.46 * s, 0.1 + 0.4 * s, 0.1 + 0.3 * s
 		local root = Vector(st.X.x, st.X.y, st.floor + high)
-		BD.Place(body, root, ang)
+		-- Arms needs the chest. Follow places the limbs after solving their angles.
+		BD.Place(body, root, ang, 1, 3)
 		-- knees fold, one before the other; the feet stay behind as long as they can
 		for i = 1, 2 do
 			local side = i == 1 and "R" or "L"
@@ -1496,7 +1512,8 @@ local function Update(rag, st, time, dt)
 			local wk = st.weak[foot.side]
 			if wk > 0 then goal = goal - 7.5 * wk * (st.feet[Other(foot.side)].planted and 0.5 or 1) end
 			local hip = Hip(st, foot.side)
-			local d = Vector(hip.x - foot.pos.x, hip.y - foot.pos.y, 0):Length()
+			local delta = Vector(hip.x - foot.pos.x, hip.y - foot.pos.y, 0)
+			local d = delta:Length()
 			local reach = body.leg * 0.985
 			-- heel up before the hips go down
 			local lift = clamp(sqrt(max(goal - foot.pos.z - body.ankle, 0) ^ 2 + d * d) - reach, 0, 4.5)
@@ -1505,8 +1522,8 @@ local function Update(rag, st, time, dt)
 			local low = max(goal - body.hip * 0.13 - foot.pos.z - body.ankle - foot.lift, 10)
 			local most = sqrt(max(reach * reach - low * low, 4))
 			if d > most then
-				local pull = Vector(hip.x - foot.pos.x, hip.y - foot.pos.y, 0) * ((d - most) / d)
-				foot.pos = foot.pos + pull
+				delta:Mul((d - most) / d)
+				foot.pos = foot.pos + delta
 				d = most
 			end
 			goal = min(goal, foot.pos.z + body.ankle + foot.lift + sqrt(max(reach * reach - d * d, 60)))

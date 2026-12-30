@@ -376,13 +376,15 @@ local function RefreshEntity(ent)
         data = nil
     end
 
-    local slots = GetShirtSlots(ent)
+    -- Only the base slots are stable. Equipment and overrides can change every scan.
+    local slots = data and data.slots or GetShirtSlots(ent)
     if #slots == 0 then
         RestoreEntity(ent)
         return
     end
 
     data = data or { blend = 0 }
+    data.slots = slots
     data.model = model
     data.skin = skin
     tracked[ent] = data
@@ -487,27 +489,33 @@ local function RefreshEntity(ent)
 end
 
 local function RefreshAll()
-    local list = ents.GetAll()
-
     -- Players first: ragdolls copy the player's fabric sub-material and need
     -- the player's real clothing source to rebuild it.
-    for _, ent in ipairs(list) do
-        if IsValid(ent) and ent:IsPlayer() then
+    for _, ent in player.Iterator() do
+        if IsValid(ent) then
             RefreshEntity(ent)
         end
     end
 
-    for _, ent in ipairs(list) do
-        if IsValid(ent) and not ent:IsPlayer() and IsSupportedEntity(ent) then
+    for _, ent in ents.Iterator() do
+        if IsSupportedEntity(ent) and not ent:IsPlayer() then
             RefreshEntity(ent)
         end
     end
 end
 
+local spineBones = {}
 local function GetSpineBend(ent)
-    local spine1 = ent:LookupBone("ValveBiped.Bip01_Spine1")
-    local spine2 = ent:LookupBone("ValveBiped.Bip01_Spine2")
-    if not spine1 or not spine2 then return 0 end
+    local model = ent:GetModel()
+    if not model or model == "" then return 0 end
+    local bones = spineBones[model]
+    if not bones then
+        local s1, s2 = ent:LookupBone("ValveBiped.Bip01_Spine1"), ent:LookupBone("ValveBiped.Bip01_Spine2")
+        if not s1 or not s2 then return 0 end
+        bones = { s1, s2 }
+        spineBones[model] = bones
+    end
+    local spine1, spine2 = bones[1], bones[2]
 
     local m1 = ent:GetBoneMatrix(spine1)
     local m2 = ent:GetBoneMatrix(spine2)
@@ -581,13 +589,20 @@ timer.Create("HG_DynamicFabric_Maintenance", 1, 0, function()
     if cvEnabled:GetBool() then
         RefreshAll()
         -- one for everybody who may fall over, made ahead of time: one a second, never in a fight
+        local worn
         for _, ply in player.Iterator() do
             local data = tracked[ply]
             local src = data and data.material and data.made
             if src and not (spare[src] and spare[src][1]) then
-                local worn = 0
-                for ent, d in pairs(tracked) do if d.made == src and IsValid(ent) and ent:IsRagdoll() then worn = worn + 1 end end
-                if worn == 0 then
+                if not worn then
+                    worn = {}
+                    for ent, current in pairs(tracked) do
+                        if current.material and current.made and IsValid(ent) and ent:IsRagdoll() then
+                            worn[current.made] = true
+                        end
+                    end
+                end
+                if not worn[src] then
                     local mat, name, tinted = BuildFabricMaterial(ply, src, true)
                     if mat then GiveBack({ material = mat, materialName = name, tinted = tinted, made = src }) end
                     break

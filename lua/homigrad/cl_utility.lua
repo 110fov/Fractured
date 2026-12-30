@@ -62,7 +62,7 @@ hg.ConVars = hg.ConVars or {}
 		end)
 
 		concommand.Add("printanimszmodel", function(ply)
-			PrintAnims(ply.zmodel)
+			if IsValid(ply.zmodel) then PrintAnims(ply.zmodel) end
 		end)
 
 		concommand.Add("printboneswm", function(ply)
@@ -428,7 +428,7 @@ players : 1 humans, 0 bots (20 max)
 	local hook_Run = hook.Run
 	local CurTime = CurTime
 
-	lastcall = SysTime() - 0.01
+	local lastcall = SysTime() - 0.01
 
 	hg.ragdolls = hg.ragdolls or {}
 
@@ -446,7 +446,7 @@ players : 1 humans, 0 bots (20 max)
 			local entities = hg.seenents
 			
 			for i = 1, #entities do
-				ent = entities[i]
+				local ent = entities[i]
 				
 				if not IsValid(ent) or (ent:IsPlayer() and not ent:Alive()) or IsValid(ent.FakeRagdoll) then continue end
 				--print(ent, CurTime())
@@ -477,6 +477,13 @@ players : 1 humans, 0 bots (20 max)
 	oldEmitSound = oldEmitSound or EmitSound
 	local entMeta = FindMetaTable("Entity")
 
+	local function EarParams()
+		if not IsValid(lply) then return false end
+		local armors = lply:GetNetVar("Armor")
+		local ears = armors and armors["ears"]
+		return ears and hg.armor.ears[ears] or false
+	end
+
 	function EmitSound( soundName, position, entity, channel, volume, soundLevel, soundFlags, pitch, dsp, filter )
 		soundName = soundName or ""
 		position = position or vectorZero
@@ -488,13 +495,8 @@ players : 1 humans, 0 bots (20 max)
 		pitch = changePitch(pitch)
 		dsp = dsp or 0
 		filter = filter or nil
-		local sndparms
-		local sndBool = false
-		if IsValid(lply) then
-			local Ears = lply:GetNetVar("Armor",{})["ears"]
-			sndparms = hg.armor.ears[Ears] or false
-			sndBool = sndparms and true or false
-		end
+		local sndparms = EarParams()
+		local sndBool = sndparms and true or false
 		oldEmitSound(soundName, position, entity, channel, sndBool and volume > sndparms.NormalizeSnd[1] and sndparms.NormalizeSnd[2] or volume + (sndBool and sndparms.VolumeAdd or 0) , soundLevel + (sndBool and sndparms.SoundlevelAdd or 0), soundFlags, pitch, dsp, filter)
 	end
 
@@ -504,8 +506,6 @@ players : 1 humans, 0 bots (20 max)
 
 	function entMeta.EmitSound(self,soundName,soundLevel,pitch,volume,channel,soundFlags,dsp,filter)
 		soundName = soundName or ""
-		position = position or vectorZero
-		entity = entity or 0
 		volume = volume or 1
 		soundLevel = soundLevel or 75
 		soundFlags = soundFlags or 0
@@ -513,12 +513,8 @@ players : 1 humans, 0 bots (20 max)
 		--pitch = changePitch(pitch) or 1
 		dsp = dsp or 0
 		filter = filter or nil
-		local sndparms
-		if IsValid(lply) then
-			local Ears = lply:GetNetVar("Armor",{})["ears"]
-			sndparms = hg.armor.ears[Ears] or false
-			sndBool = sndparms and true or false
-		end
+		local sndparms = EarParams()
+		local sndBool = sndparms and true or false
 		oldEntEmitSound(self, soundName, soundLevel + (sndBool and sndparms.SoundlevelAdd or 0), pitch, sndparms and volume > sndparms.NormalizeSnd[1] and sndparms.NormalizeSnd[2] or volume + (sndBool and sndparms.VolumeAdd or 0), channel, soundFlags, dsp, filter)
 	end
 --//
@@ -607,9 +603,13 @@ players : 1 humans, 0 bots (20 max)
 	-- fractured: the same list as before, without making new tables and vectors for every body
 	local sizes = {} -- model -> how big it is
 	local listed = {}
+	local seen, seen2 = hg.seenents, hg.seenents2
 	hook.Add("Think", "CanBeSeenOrNot", function()
-		local seen, seen2 = {}, {}
+		for i = #seen, 1, -1 do seen[i] = nil end
+		for i = #seen2, 1, -1 do seen2[i] = nil end
 		hg.seenents, hg.seenents2 = seen, seen2
+		if not IsValid(lply) then lply = LocalPlayer() end
+		if not IsValid(lply) then return end
 
 		if g_VR and g_VR.active then return end
 
@@ -733,6 +733,23 @@ players : 1 humans, 0 bots (20 max)
 		end
 
 		local cachedLerp = Lerp
+		-- Flex indices are fixed per model; looking all nine up on every
+		-- think of every faked player was pure repeated work.
+		local MOUTH_FLEXES = { "jaw_drop", "left_part", "right_part", "left_mouth_drop", "right_mouth_drop", "lower_lip", "blink", "wrinkler", "half_closed" }
+		local mouthFlexCache = {}
+		local function MouthFlexes(ent)
+			local mdl = ent:GetModel() or ""
+			local flex = mouthFlexCache[mdl]
+			if flex then return flex end
+			flex = {}
+			for i = 1, #MOUTH_FLEXES do
+				local name = MOUTH_FLEXES[i]
+				flex[i] = ent:GetFlexIDByName(name) or false
+				flex[name] = flex[i]
+			end
+			mouthFlexCache[mdl] = flex
+			return flex
+		end
 
 		local function mouthmove(ply)
 			ply:SetVoiceVolumeScale(!hg.muteall and (!hg.mutespect or ply:Alive()) and (hg.playerInfo[ply:SteamID()] and hg.playerInfo[ply:SteamID()][2] or 1) or 0)
@@ -751,14 +768,7 @@ players : 1 humans, 0 bots (20 max)
 
 			if lply:GetPos():DistToSqr(ent:GetPos()) > 1500 * 1500 then return end
 			
-			local flexes = {
-				[1] = ent:GetFlexIDByName( "jaw_drop" ),
-				[2] = ent:GetFlexIDByName( "left_part" ),
-				[3] = ent:GetFlexIDByName( "right_part" ),
-				[4] = ent:GetFlexIDByName( "left_mouth_drop" ),
-				[5] = ent:GetFlexIDByName( "right_mouth_drop" ),
-				[6] = ent:GetFlexIDByName( "lower_lip" )
-			}
+			local flexes = MouthFlexes(ent)
 
 			local weight = (ply:IsSpeaking() and math.Clamp( ply:VoiceVolume() * 5, 0, 2 )) or 0
 
@@ -766,9 +776,9 @@ players : 1 humans, 0 bots (20 max)
 			-- brows and blinking; voice chat is passed in as one of its inputs.
 			if hg.Face and hg.Face.Apply and hg.Face.Apply(ply, ent, weight) then return end
 
-			for k = 1, #flexes do
-				v = flexes[ k ]
-				ent:SetFlexWeight( v, weight )
+			for k = 1, 6 do
+				local v = flexes[ k ]
+				if v then ent:SetFlexWeight( v, weight ) end
 			end
 
 			local org = ent.organism
@@ -794,17 +804,10 @@ players : 1 humans, 0 bots (20 max)
 				ent.Blinking = 1
 			end
 			
-			if ent:GetFlexIDByName("blink") then
-				ent:SetFlexWeight(ent:GetFlexIDByName("blink"), ent.Blinking or 0)
-			end
-
-			if ent:GetFlexIDByName("wrinkler") then
-				ent:SetFlexWeight(ent:GetFlexIDByName("wrinkler"), ent.Blinking or 0)
-			end
-
-			if ent:GetFlexIDByName("half_closed") then
-				ent:SetFlexWeight(ent:GetFlexIDByName("half_closed"), ent.Blinking or 0)
-			end
+			local blink = ent.Blinking or 0
+			if flexes.blink then ent:SetFlexWeight(flexes.blink, blink) end
+			if flexes.wrinkler then ent:SetFlexWeight(flexes.wrinkler, blink) end
+			if flexes.half_closed then ent:SetFlexWeight(flexes.half_closed, blink) end
 		end
 
 		hook.Add("Player Think", "MouthThink", function(ply) if IsValid(ply.FakeRagdoll) then mouthmove(ply) end end)
@@ -955,6 +958,7 @@ players : 1 humans, 0 bots (20 max)
 		local lply = LocalPlayer()
 		local function AddTinnitus(time, needSound)
 			lply = LocalPlayer()
+			if not IsValid(lply) then return end
 			lply.tinnitus = CurTime() + time * 4
 			lply:SetDSP(32)
 		end
@@ -995,9 +999,8 @@ players : 1 humans, 0 bots (20 max)
 			if fakeBody then return end
 
 			local station = CreateSound(ply, snd)
-			if station and station.SetVolume then
-				station:SetVolume(1)
-				station:Play()
+			if station and station.PlayEx then
+				station:PlayEx(1, 100)
 				ply._customTinnitus = station
 			else
 				-- Fallback if CreateSound failed (e.g. missing sound file)
@@ -1121,29 +1124,26 @@ players : 1 humans, 0 bots (20 max)
 	end)
 
 	hook.Add("Post Post Pre Post Processing","flasheseffect",function()
-		if !lply:Alive() then
-			if !next(hg.flashes) then
-				hg.flashes = {}
-			end
-
-			amtflashed = 0
-			amtflashed2 = 0
+		if not IsValid(lply) or not lply:Alive() then
+			if next(hg.flashes) then hg.flashes = {} end
+			amtflashed, amtflashed2 = 0, 0
+			return
 		end
-		if (#hg.flashes <= 0) and (amtflashed2 <= 0) then return end
 		amtflashed = 0
-		for i = 1,#hg.flashes do
-			flash = hg.flashes[i]
-
-			if (flash.time or 0) < CurTime() then table.remove(hg.flashes[i]) continue end
-
-			local animpos = (flash.time - CurTime()) / flash.lentime
-			local size = flash.size
-
-			flash.animpos = animpos
-
-			amtflashed = amtflashed + animpos * size / 5000
+		if #hg.flashes == 0 and amtflashed2 <= 0 then return end
+		-- Compact in draw order. Expired entries must leave the list before
+		-- the second pass uses its size to calculate opacity.
+		local now, count = CurTime(), 0
+		for i = 1, #hg.flashes do
+			local entry = hg.flashes[i]
+			if (entry.time or 0) > now and (entry.lentime or 0) > 0 then
+				count = count + 1
+				hg.flashes[count] = entry
+				entry.animpos = (entry.time - now) / entry.lentime
+				amtflashed = amtflashed + entry.animpos * entry.size / 5000
+			end
 		end
-		
+		for i = #hg.flashes, count + 1, -1 do hg.flashes[i] = nil end
 		amtflashed = amtflashed + amtflashed2
 		amtflashed2 = math.min(math.Approach(amtflashed2, 0, FrameTime() / 20),2)
 		

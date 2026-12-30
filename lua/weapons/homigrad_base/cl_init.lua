@@ -51,19 +51,20 @@ hook.Add("radialOptions", "ReloadOnFloor", function()
 	if !lply:Alive() or !lply.organism or lply.organism.otrub then return end
 	local org = lply.organism
 	if org.pain > 50 or (org.rarmamputated and org.larmamputated) then return end
-	local ent = (IsValid(hg.eyeTrace(lply).Entity) and hg.eyeTrace(lply).Entity) or (IsValid(lply:GetNetVar("carryent")) and lply:GetNetVar("carryent"))
-	if not IsValid(ent) then return end
-	if not ishgweapon(ent) then return end
+	local trace = hg.eyeTrace(lply)
+	local ent = trace and IsValid(trace.Entity) and trace.Entity or lply:GetNetVar("carryent")
+	if not IsValid(ent) or not ishgweapon(ent) or IsValid(ent:GetOwner()) then return end
+	if ent:GetPos():DistToSqr(lply:GetPos()) > 6000 then return end
 	local clip, maxclip = ent:Clip1(), ent:GetMaxClip1()
 	local isshotgun = (ent.Base == "weapon_m4super" or ent:GetClass() == "weapon_m4super")
-	if ((clip < maxclip or lply:GetAmmoCount(ent.Primary.Ammo) > 0) or (isshotgun and not ent.drawBullet)) then
-		if clip >= maxclip then return end
-		if isshotgun and ent.drawBullet and lply:GetAmmoCount(ent.Primary.Ammo) <= 0 then return end
+	local ammo = lply:GetAmmoCount(ent.Primary.Ammo)
+	local pump = isshotgun and clip > 0 and not ent.drawBullet and ammo <= 0
+	if clip < maxclip and (pump or ammo > 0) then
 		local tbl = {
 			function()
 				RunConsoleCommand("hg_reloadfloorweapon")
 			end,
-			((isshotgun and lply:GetAmmoCount(ent.Primary.Ammo) <= 0 and not ent.drawBullet) and "Pump " or "Reload ") .. ent:GetPrintName()
+			(pump and "Pump " or "Reload ") .. ent:GetPrintName()
 		}
 		hg.radialOptions[#hg.radialOptions + 1] = tbl
 	end

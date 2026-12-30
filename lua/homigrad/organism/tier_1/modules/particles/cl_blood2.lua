@@ -6,6 +6,7 @@ bloodparticles2 = hg.bloodparticles2
 bloodparticles_hook = bloodparticles_hook or {}
 
 local tr = {
+    output = {},
     mask = MASK_SOLID_BRUSHONLY,
 	--filter = function(ent) return not ent:IsPlayer() and not ent:IsRagdoll() end
 }
@@ -13,33 +14,32 @@ local tr = {
 local vecZero = Vector(0,0,0)
 local LerpVector = LerpVector
 
-local math_random = math.random
-local table_remove = table.remove
-
-local util_Decal = util.Decal
 local util_TraceLine = util.TraceLine
 local render_SetMaterial = render.SetMaterial
 local render_DrawSprite = render.DrawSprite
-local surface_SetDrawColor = surface.SetDrawColor
 
 local color = Color(90,0,0,122)
 
 bloodparticles_hook[3] = function(anim_pos)
     local time = CurTime()
 
+    local currentMaterial
     for i = 1, #hg.bloodparticles2 do
         local part = hg.bloodparticles2[i]
         if not part then continue end
         local animpos = math.max((part[7] - time) / part[8], 0)
         color.a = part.water and (200 * animpos) or (122 * animpos)
         local sizeing = part.water and math.max((1 - animpos), 0.1) or 1
-        render_SetMaterial(part[4])
-        render_DrawSprite(LerpVector(anim_pos,part[2],part[1]),part[5] * sizeing, part[6] * sizeing, color)
+        if currentMaterial ~= part[4] then
+            currentMaterial = part[4]
+            render_SetMaterial(currentMaterial)
+        end
+        local pos = part[2] == part[1] and part[2] or LerpVector(anim_pos,part[2],part[1])
+        render_DrawSprite(pos,part[5] * sizeing, part[6] * sizeing, color)
     end
 end
 
-local gravity = GetConVar("sv_gravity")
-local vecDown = Vector(0, 0, -1)
+local waterOffset = Vector(0, 0, 7)
 
 local radius = 20000
 local radiusSqr = radius * radius
@@ -49,55 +49,47 @@ hook.Add("InitPostEntity", "sizeget2", function()
     radiusSqr = radius * radius
 end)
 
+local traceEnd, waterPoint = Vector(), Vector()
 bloodparticles_hook[4] = function(mul)
+    local parts = hg.bloodparticles2
+    local n = #parts
+    if n == 0 then return end
     local time = CurTime()
-    local grav = gravity:GetInt() / 30
-
-    for i = #hg.bloodparticles2, 1, -1 do
-        local part = hg.bloodparticles2[i]
-        if not part then table_remove(hg.bloodparticles2, i) continue end
-
-        local pos = part[1]
-        local posSet = part[2]
-        
-        tr.start = posSet
-        tr.endpos = tr.start + part[3] * mul
-        result = util_TraceLine(tr)
-        
-        local hitPos = result.HitPos
-
-        local up = hitPos[3] - pos[3]
-
-		if radiusSqr < hitPos:LengthSqr() then table_remove(hg.bloodparticles2, i) continue end
-
-        if result.Hit or part[7] - time <= 0 then
-            table_remove(hg.bloodparticles2, i)
-            
-            --util.Decal("Water.Blood", pos + result.HitNormal, pos - result.HitNormal, ents.FindInSphere(pos, 1))
-
-            --local newvec = result.Normal:Angle()
-            --newvec:RotateAroundAxis(result.HitNormal, 180)
-            --newvec = newvec:Forward() * part[3] * mul
---
-            --pos:Set(posSet)
-            --posSet:Set(hitPos + newvec)
-
-            continue
-        else
-            pos:Set(posSet)
-            posSet:Set(hitPos)
+    local firstRemoved
+    -- Keep the original trace order. Compact expired or colliding puffs in
+    -- one pass so an entire cloud can disappear without shifting every tail.
+    for i = n, 1, -1 do
+        local part = parts[i]
+        if part and part[7] > time then
+            local pos, posSet = part[1], part[2]
+            traceEnd:Set(part[3])
+            traceEnd:Mul(mul)
+            traceEnd:Add(posSet)
+            tr.start, tr.endpos = posSet, traceEnd
+            local result = util_TraceLine(tr)
+            local hitPos = result.HitPos
+            if not result.Hit and hitPos:LengthSqr() <= radiusSqr then
+                pos:Set(posSet)
+                posSet:Set(hitPos)
+                part[3] = LerpVector(0.5 * mul, part[3], vecZero)
+                waterPoint:Set(pos)
+                waterPoint:Add(waterOffset)
+                if bit.band(util.PointContents(waterPoint), CONTENTS_WATER) ~= CONTENTS_WATER then
+                    part[3][3] = -1 -- the mist hangs and sinks slowly
+                end
+                continue
+            end
         end
-
-        part[3] = LerpVector(0.5 * mul,part[3],vecZero)
-
-        if bit.band(util.PointContents(pos + vector_up * 7), CONTENTS_WATER) != CONTENTS_WATER then
-            part[3][3] = -1 -- meleecityv1: the mist hangs and sinks slowly
-            --pos:Add(-vector_up * up)
-            --posSet:Add(-vector_up * up)
-            --hg.addBloodPart(part[1], part[3] * 2)
-
-			--table_remove(hg.bloodparticles2, i)
-			--continue
+        parts[i] = nil
+        firstRemoved = i
+    end
+    if not firstRemoved then return end
+    local dst = firstRemoved
+    for i = firstRemoved + 1, n do
+        if parts[i] then
+            parts[dst] = parts[i]
+            dst = dst + 1
         end
     end
+    for i = dst, n do parts[i] = nil end
 end

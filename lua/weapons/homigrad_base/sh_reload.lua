@@ -12,16 +12,7 @@ function SWEP:CanReload()
 	local char = hg.GetCurrentCharacter(ply)
 	if IsValid(char) and char:IsRagdoll() and IsValid(char.ConsLH) then return end
 	if self:LastShootTime() + 0.1 > CurTime() then return end
-	if IsValid(ply:GetNetVar("carryent2")) then
-		if SERVER then
-			local ent = ply:GetNetVar("carryent2")
-			ply:SetNetVar("carryent2",NULL)
-			ply:SetNetVar("carrybone2",nil)
-			ply:SetNetVar("carrymass2",0)
-			ply:SetNetVar("carrypos2",nil)
-			heldents[ent:EntIndex()] = nil
-		end
-	end
+	if SERVER and IsValid(ply:GetNetVar("carryent2")) then hg.SetCarryEnt2(ply) end
 
 	if ply.organism and (ply.organism.larmamputated or ply.organism.rarmamputated) then
 		if not self.Notified and self:Clip1() < self:GetMaxClip1() then

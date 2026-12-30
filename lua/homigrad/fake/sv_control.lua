@@ -285,12 +285,13 @@ local function FeetHeight(ply, ragdoll, hips, upright)
 	return tr.Hit and math.max(upright, tr.HitPos.z + 1) or upright
 end
 
-local function FollowBody(ply, ragdoll, upright)
+local function FollowBody(ply, ragdoll, upright, stumbling)
 	if ply:InVehicle() then return end
 	local hips = ragdoll:GetPhysicsObjectNum(0)
 	if not IsValid(hips) then return end
 	local pos = hips:GetPos()
 	if not hg.RagdollCombatInUse(ply) then hg.SetFreemove(ply, false) end
+	if stumbling then upright = pos.z - 38 end
 	if upright then pos.z = FeetHeight(ply, ragdoll, pos, upright) end
 	ply:SetPos(pos)
 end
@@ -309,16 +310,14 @@ hook.Add("Think", "Fake", function()
 			continue
 		end
 
-		local torso = ragdoll:LookupBone("ValveBiped.Bip01_Spine2")
-		if torso then
-			local torsopos, ang = ragdoll:GetBonePosition(torso)
-
-			if IsValid(ragdoll.bull) and (ragdoll.bull.lastposset or 0) < curTime then
-				ragdoll.bull.lastposset = curTime + 0.5
-				
-				ragdoll.bull:SetPos(torsopos + vector_up * 5)
-				--ragdoll.bull:Remove()
-				--if ply.FakeRagdoll == ragdoll then ply:SetPos(ragdoll:GetPos()) end
+		-- Query the animated skeleton only when the NPC target actually moves.
+		local bull = ragdoll.bull
+		if IsValid(bull) and (bull.lastposset or 0) < curTime then
+			local torso = ragdoll:LookupBone("ValveBiped.Bip01_Spine2")
+			local pos = torso and ragdoll:GetBonePosition(torso)
+			if pos then
+				bull.lastposset = curTime + 0.5
+				bull:SetPos(pos + vector_up * 5)
 			end
 		end
 
@@ -338,8 +337,7 @@ hook.Add("Think", "Fake", function()
 			//ply:SetNetVar("lastFake",0)
 			if hg.RagdollKicks then hg.RagdollKicks.Stop(ragdoll) end
 			ragdoll.lastCallTime = sysTime
-			local hips = ragdoll:GetPhysicsObjectNum(0)
-			FollowBody(ply, ragdoll, IsValid(hips) and hg.IsStumbling and hg.IsStumbling(ply) and hips:GetPos().z - 38 or nil)
+			FollowBody(ply, ragdoll, nil, hg.IsStumbling and hg.IsStumbling(ply))
 			continue
 		end
 
@@ -356,7 +354,9 @@ hook.Add("Think", "Fake", function()
 		ragdoll.dtime = (sysTime - (ragdoll.lastCallTime or sysTime)) * timeScale
 		ragdoll.lastCallTime = sysTime
 
-		local vellen = ragdoll:GetPhysicsObject():GetVelocity():Length()
+		local root = ragdoll:GetPhysicsObject()
+		if not IsValid(root) then continue end
+		local vellen = root:GetVelocity():Length()
 
 		local floppyBones = ragdoll.hg_floppy_bones or org.fake_floppy_bones
 		local leftArmFloppy = floppyBones and (floppyBones["ValveBiped.Bip01_L_UpperArm"] or floppyBones["ValveBiped.Bip01_L_Forearm"])
@@ -373,11 +373,15 @@ hook.Add("Think", "Fake", function()
 		end
 
 		local tr = {}
-		tr.start = ply:GetPos()
-		tr.endpos = ply:GetPos() - vector_up * 10
-		tr.filter = {ply,ragdoll}
-		local tracehuy = util.TraceLine(tr)
-		
+		local canFollow = org.lightstun < curTime and org.spine1 < hg.organism.fake_spine1
+			and org.canmove and ply.lastFake and ply.lastFake > curTime and not ply.jumpedfake
+		if canFollow then
+			tr.start = ply:GetPos()
+			tr.endpos = tr.start - vector_up * 10
+			tr.filter = {ply, ragdoll}
+			canFollow = util_TraceLine(tr).Hit
+		end
+
 		local power = org.pain and ((org.pain > 50 or org.blood < 2900 or org.o2[1] < 5) and 0.3) or ((org.pain > 20 or org.blood < 4200 or org.o2[1] < 10) and 0.5) or 1
 		power = power * org.consciousness
 		ragdoll.power = power
@@ -389,39 +393,38 @@ hook.Add("Think", "Fake", function()
 			hg.SetFreemove(ply, false)
 		end
 
-		if (org.lightstun < curTime) and (tracehuy.Hit or ply.FakeRagdoll ~= ragdoll) and org.spine1 < hg.organism.fake_spine1 and org.canmove and ((ply.lastFake and (ply.lastFake) > curTime) or ply.FakeRagdoll ~= ragdoll) and !ply.jumpedfake then
+		if canFollow then
 			local power = 1
 			inmove = true
 			
+			local p = {secondstoarrive = 0.01, teleportdistance = 0}
+			local armsFree = ply:KeyDown(IN_SPEED) and ply:KeyDown(IN_WALK)
+			local jumping = ragdollcombat and ply:KeyDown(IN_JUMP)
 			local ragbonecount = ragdoll:GetPhysicsObjectCount()
 			for i = 0, ragbonecount - 1 do
 				local bone = ragdoll:TranslatePhysBoneToBone(i)
+				if not bone or bone < 0 then continue end
 				local bonepos, boneang = ply:GetBonePosition(bone)
 				if bonepos and boneang then
 					local physobj = ragdoll:GetPhysicsObjectNum(i)
-					local mass = physobj:GetMass() / 5
-					
-					local name = ragdoll:GetBoneName(bone)
-
 					if IsValid(physobj) then
+						local mass = physobj:GetMass() / 5
+						local name = ragdoll:GetBoneName(bone)
 						local bone_impulse = ply.HitBones and ply.HitBones[name] or curTime
 						local amt_impulse = (2 - math.Clamp(bone_impulse - curTime,0,2)) / 2
 						
-						local p = {}
-						p.secondstoarrive = 0.01
 						p.pos = bonepos
 						p.angle = boneang
 						p.maxangular = 250 * (ragdollcombat and 1 or 0.25) * mass * power * amt_impulse
 						p.maxangulardamp = 100 * (ragdollcombat and 1 or 0.75) * mass * power * amt_impulse
 						p.maxspeed = 250 * (ragdollcombat and 1 or 0.25) * mass * power * amt_impulse
 						p.maxspeeddamp = 100 * (ragdollcombat and 1 or 0.75) * mass * amt_impulse
-						p.teleportdistance = 0
 
 						physobj:Wake()
 						
-						if ply:KeyDown(IN_SPEED) and ply:KeyDown(IN_WALK) and (name == defaultBones[2] or name == defaultBones[3] or name == defaultBones[4] or name == defaultBones[5] or name == defaultBones[6] or name == defaultBones[7]) then
+						if armsFree and (name == defaultBones[2] or name == defaultBones[3] or name == defaultBones[4] or name == defaultBones[5] or name == defaultBones[6] or name == defaultBones[7]) then
 							physobj:Wake()
-						elseif hg.RagdollCombatInUse(ply) and ply:KeyDown(IN_JUMP) then
+						elseif jumping then
 							if !ply.jumpedfake then
 								ply.jumpedfake = true
 
@@ -461,27 +464,21 @@ hook.Add("Think", "Fake", function()
 		end
 
 		local angles = ply:EyeAngles()
-		-- fractured: custom player models can lack the "eyes" attachment
-		local eyesId = ragdoll:LookupAttachment("eyes")
-		local att = eyesId and eyesId > 0 and ragdoll:GetAttachment(eyesId) or {Pos = ragdoll:GetPos(), Ang = angles}
-		--ragdoll:SetFlexWeight(9, 0)
-		local vecpos = angles:Forward() * 10000
-		local dist = (angles:Forward() * 10000):Distance(vecpos)
-		local distmod = math.Clamp(1 - (dist / 20000), 0.35, 1)
-		local lookat = LerpVector(distmod, att.Ang:Forward() * 10000, vecpos)
-		local LocalPos, LocalAng = WorldToLocal(lookat, angles, att.Pos, att.Ang)
-		LocalAng[1] = math.Clamp(LocalAng[1], -30, 30)
-		LocalAng[2] = math.Clamp(LocalAng[2], -30, 30)
-		
-		if ragdoll.organism and not ragdoll.organism.otrub then
-			ragdoll.LastAng = LocalAng
-		else
-			LocalAng = ragdoll.LastAng or LocalAng
+		-- Eye direction only uses the relative rotation. A frozen gaze can
+		-- keep its saved angle without rebuilding the attachment transform.
+		local awake = ragdoll.organism and not ragdoll.organism.otrub
+		local gaze = ragdoll.LastAng
+		if awake or not gaze then
+			local eyesId = ragdoll:LookupAttachment("eyes")
+			local eyes = eyesId and eyesId > 0 and ragdoll:GetAttachment(eyesId)
+			local _, relative = WorldToLocal(vecZero, angles, vecZero, eyes and eyes.Ang or angles)
+			relative[1] = math.Clamp(relative[1], -30, 30)
+			relative[2] = math.Clamp(relative[2], -30, 30)
+			gaze = relative
+			if awake then ragdoll.LastAng = gaze end
 		end
+		ragdoll:SetEyeTarget(gaze:Forward() * 10000)
 
-		ragdoll:SetEyeTarget(LocalAng:Forward() * 10000)
-
-		local model = ragdoll:GetModel()
 		ang:Set(angles)
 		
 		if ishgweapon(wep) and !wep:IsPistolHoldType() then
@@ -523,6 +520,7 @@ hook.Add("Think", "Fake", function()
 		rhand = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,7))
 		rforearm = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,6))
 		lhand = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5))
+		if not IsValid(spine) then continue end
 		ang = spine:GetAngles()
 		local fallCoverActive = false
 		local kickBusy = inmove -- a falling body may still dropkick, so taken before the fall cover
@@ -625,7 +623,7 @@ hook.Add("Think", "Fake", function()
 			local reach = not legKick and not fallCoverActive and hg.FakeReach and not (IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking())
 				and hg.FakeReach.Aim(ply, ragdoll, org, wep, ishgweapon(wep) or wep.ismelee2) or nil
 			local force = math.max(1 - org.larm / 1.3, 0)
-			if not legKick and not fallCoverActive and (reach and reach.L or !IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and !ishgweapon(wep)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
+			if IsValid(lhand) and not legKick and not fallCoverActive and (reach and reach.L or !IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and !ishgweapon(wep)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
 				if org.canmove then
 					//if !ply:InVehicle() then
 						local angles = reach and reach.L or angles
@@ -640,8 +638,8 @@ hook.Add("Think", "Fake", function()
 						shadowControl(ragdoll, 4, 0.002, ang2, forceArm * force, forceArm_dump)
 						ang2:RotateAroundAxis(ang2:Forward(), 135)
 						ang2:RotateAroundAxis(ang2:Up(), 20)
-						shadowControl(ragdoll, 5, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5)):GetPos() + (reach and reach.L and reach.LStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), 500, 50)
-						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,5)):GetPos(), 5, 0) end
+						shadowControl(ragdoll, 5, 0.001, ang2, forceArm * 2, forceArm_dump, lhand:GetPos() + (reach and reach.L and reach.LStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), 500, 50)
+						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, lhand:GetPos(), 5, 0) end
 					/*else
 						ang2:Set(angles)
 						ang2:RotateAroundAxis(angles:Up(), 0)
@@ -652,17 +650,22 @@ hook.Add("Think", "Fake", function()
 				end
 			end
 
-			local on_ground = util.TraceLine({
-					start = spine:GetPos(),
-					endpos = spine:GetPos() - vector_up * 58,
+			-- Ground contact here only changes the stamina cost of a grip.
+			local on_ground
+			if hg_fake_stamina:GetBool() and (IsValid(ragdoll.ConsRH) or IsValid(ragdoll.ConsLH)) then
+				local start = spine:GetPos()
+				on_ground = util_TraceLine({
+					start = start,
+					endpos = start - vector_up * 58,
 					filter = {ply, ragdoll},
 					mask = MASK_SOLID,
 				}).Hit
-			
+			end
+
 			if not fallCoverActive and forward then
 				if IsValid(ragdoll.ConsRH) then
 					local hand = ragdoll:GetPhysicsObjectNum(ragdoll.ConsRH.Bone1)
-					local torso = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 1))
+					local torso = spine
 
 					local force = angles2:Forward()
 					force:Normalize()
@@ -684,7 +687,7 @@ hook.Add("Think", "Fake", function()
 
 				if IsValid(ragdoll.ConsLH) then
 					local hand = ragdoll:GetPhysicsObjectNum(ragdoll.ConsLH.Bone1)
-					local torso = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 1))
+					local torso = spine
 
 					local force = angles2:Forward()
 					force:Normalize()
@@ -708,7 +711,7 @@ hook.Add("Think", "Fake", function()
 			if not fallCoverActive and back then
 				if IsValid(ragdoll.ConsRH) then
 					local hand = ragdoll:GetPhysicsObjectNum(ragdoll.ConsRH.Bone1)
-					local torso = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 1))
+					local torso = spine
 
 					local force = angles2:Forward()
 					force:Normalize()
@@ -724,7 +727,7 @@ hook.Add("Think", "Fake", function()
 
 				if IsValid(ragdoll.ConsLH) then
 					local hand = ragdoll:GetPhysicsObjectNum(ragdoll.ConsLH.Bone1)
-					local torso = ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll, 1))
+					local torso = spine
 
 					local force = angles2:Forward()
 					force:Normalize()
@@ -741,7 +744,7 @@ hook.Add("Think", "Fake", function()
 
 			local force = math.max(1 - org.rarm / 1.3, 0)
 
-			if not legKick and not fallCoverActive and (reach and reach.R or !IsValid(ragdoll.ConsRH) and ply:KeyDown(IN_ATTACK2) or ((ishgweapon(wep) or wep.ismelee2) and ply:KeyDown(IN_USE))) then// || ply:InVehicle() then
+			if IsValid(rhand) and not legKick and not fallCoverActive and (reach and reach.R or !IsValid(ragdoll.ConsRH) and ply:KeyDown(IN_ATTACK2) or ((ishgweapon(wep) or wep.ismelee2) and ply:KeyDown(IN_USE))) then// || ply:InVehicle() then
 				if org.canmove then
 					--if org.shock > 1 and not ply:KeyDown(IN_ATTACK2) then angles = spine:GetAngles() end
 					//if !ply:InVehicle() then
@@ -759,8 +762,8 @@ hook.Add("Think", "Fake", function()
 						ang2:RotateAroundAxis(ang2:Forward(), 135)
 						ang2:RotateAroundAxis(ang2:Up(), ishgweapon(wep) and 1 or 20)
 						ang2:RotateAroundAxis(ang2:Forward(), ishgweapon(wep) and 120 or 0)
-						shadowControl(ragdoll, 7, 0.001, ang2, forceArm * 2, forceArm_dump, ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,7)):GetPos() + (reach and reach.R and reach.RStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), ishgweapon(wep) and 500 or 500, ishgweapon(wep) and 50 or 50)
-						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, ragdoll:GetPhysicsObjectNum(7):GetPos(), 5, 0) end
+						shadowControl(ragdoll, 7, 0.001, ang2, forceArm * 2, forceArm_dump, rhand:GetPos() + (reach and reach.R and reach.RStep or ang2:Forward() * 15) + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), 500, 50)
+						if ply:WaterLevel() == 1 then shadowControl(ragdoll, 1, 0.001, nil, nil, nil, rhand:GetPos(), 5, 0) end
 					/*else
 						ang2:Set(angles)
 						ang2:RotateAroundAxis(angles:Up(), 0)
@@ -777,7 +780,7 @@ hook.Add("Think", "Fake", function()
 			-- fractured: a choke from weapon_hands_sh (Alt+E) drives both hands itself
 			local handsChoking = IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking()
 
-			if not fallCoverActive and not handsChoking and ply:KeyDown(IN_SPEED) and ply:KeyDown(IN_WALK) then
+			if not fallCoverActive and not handsChoking and IsValid(lhand) and IsValid(rhand) and ply:KeyDown(IN_SPEED) and ply:KeyDown(IN_WALK) then
 				local trace
 				tr.start = lhand:GetPos() + lhand:GetAngles():Forward() * 5
 				tr.endpos = rhand:GetPos() + lhand:GetAngles():Forward() * 5
@@ -816,7 +819,7 @@ hook.Add("Think", "Fake", function()
 				ply:Notify( math.random(1,2) == 1 and "I'm at my limits here!" or "I can't hold much longer...", 25, "ragdoll_almostfall", 0, nil, Color(200, 55, 55))
 			end
 
-			if not fallCoverActive and not handsChoking and ply:KeyDown(IN_SPEED) and org.canmove and !org.larmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
+			if not fallCoverActive and not handsChoking and IsValid(lhand) and ply:KeyDown(IN_SPEED) and org.canmove and !org.larmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
 				if IsValid(ragdoll.ConsLH) then
 					if hg_fake_stamina:GetBool() then
 						org.stamina.subadd = org.stamina.subadd + 0.06 * (ragdoll.staminaLeftModifyer or 0.5) * ( IsValid(ragdoll.ConsRH) and 0.35 or 1.25) * (on_ground and 0.25 or 1)
@@ -907,7 +910,7 @@ hook.Add("Think", "Fake", function()
 				end
 			end
 
-			if not fallCoverActive and not handsChoking and ply:KeyDown(IN_WALK) and org.canmove and !(ishgweapon(wep) or wep.ismelee2) and !org.rarmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
+			if not fallCoverActive and not handsChoking and IsValid(rhand) and ply:KeyDown(IN_WALK) and org.canmove and !(ishgweapon(wep) or wep.ismelee2) and !org.rarmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
 				if IsValid(ragdoll.ConsRH) then
 					if hg_fake_stamina:GetBool() then
 						org.stamina.subadd = org.stamina.subadd + 0.06 * (ragdoll.staminaRightModifyer or 1) * ( IsValid(ragdoll.ConsLH) and 0.35 or 1.25) * (on_ground and 0.25 or 1)
@@ -998,8 +1001,8 @@ hook.Add("Think", "Fake", function()
 			end
 		else
 			if not fallCoverActive and ply:KeyDown(IN_ATTACK2) and org.canmove then
-				if wep.RagdollFunc then
-					wep:RagdollFunc(ragdoll:GetPhysicsObjectNum(realPhysNum(ragdoll,7)):GetPos() + angles:Forward() * 15 + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), angles, ragdoll)
+				if wep.RagdollFunc and IsValid(rhand) then
+					wep:RagdollFunc(rhand:GetPos() + angles:Forward() * 15 + ((vellen > 150 and ragdoll:GetPhysicsObject():GetVelocity() / 224) or vector_zero), angles, ragdoll)
 				end
 			end
 		end

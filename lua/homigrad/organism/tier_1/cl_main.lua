@@ -743,14 +743,6 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	local wounds = ply.wounds
 	local arterialwounds = ply.arterialwounds
 
-	-- An open carotid already owns one dense stream. Do not also spray the
-	-- normal head/neck wound entries in that case; an intact head should show
-	-- exactly one stream. Amputated heads keep their two stump fountains.
-	local headArteryBleed = false
-	for _, w in ipairs(arterialwounds or {}) do
-		if w[7] == "arteria" then headArteryBleed = true break end
-	end
-
 	local org = ent.organism
 
 	if !org then return end
@@ -953,12 +945,21 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	end
 	
 	if org and org.blood and org.blood > 10 and wounds and #wounds > 0 then
+		-- Only normal head wounds need the carotid check.
+		local headArteryBleed = false
+		if arterialwounds then
+			for _, w in ipairs(arterialwounds) do
+				if w[7] == "arteria" then headArteryBleed = true break end
+			end
+		end
 		if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
 			for i, wound in pairs(wounds) do
 				if wound[5] + beatsPerSecond < time then
 					local size = math.random(0, 1) * math.max(math.min(wound[1], 1), 0.5)
-					if seen and ent:LookupBone(wound[4]) then
-						local bone = wound[4]
+					local bone = wound[4]
+					local id = seen and (isnumber(bone) and bone or (bone and ent:LookupBone(bone)))
+					if id then
+						if isnumber(bone) then bone = ent:GetBoneName(id) end
 						local should = bone == "ValveBiped.Bip01_Head1" and !org.headamputated or bone ~= "ValveBiped.Bip01_Head1" and !hg.BoneLost(org, bone)
 
 						if !should then continue end
@@ -974,10 +975,10 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 							continue
 						end
 
-						local mat = ent:GetBoneMatrix(ent:LookupBone(bone))
-						if not mat then return end
+						local mat = ent:GetBoneMatrix(id)
+						if not mat then continue end
 						local bonePos, boneAng = mat:GetTranslation(), mat:GetAngles()
-						if not wound[2] or not wound[3] or not bonePos or not boneAng then return end
+						if not wound[2] or not wound[3] or not bonePos or not boneAng then continue end
 						local pos, ang = LocalToWorld(wound[2], wound[3], bonePos, boneAng)
 
 						local water = bit.band(util.PointContents(pos), CONTENTS_WATER) == CONTENTS_WATER
@@ -1011,24 +1012,31 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	end
 	
 	if org and org.blood and org.blood > 10 and arterialwounds and #arterialwounds > 0 then
+		local addtime = seen and 1 / math.Clamp(org.pulse or 70, 1, 15) * 0.25 or 0.06
 		for i, wound in pairs(arterialwounds) do
 			-- Other head/neck arterial columns stay disabled (ordinary headshots
 			-- no longer pour a permanent column), but an opened carotid
 			-- ("arteria", a slit neck) must bleed: nothing else draws its blood.
 			local woundBone = wound[4]
+			local id
+			if isnumber(woundBone) then
+				id = woundBone
+				woundBone = ent:GetBoneName(id)
+			end
 			if wound[7] ~= "arteria" and (woundBone == "ValveBiped.Bip01_Neck1" or woundBone == "ValveBiped.Bip01_Head1") then
 				wound[5] = time + 2
 				continue
 			end
 
-			local addtime = seen and 1 / math.Clamp(org.pulse or 70, 1,15) * 0.25 or 0.06
-			if wound[5] + addtime < time and ent:LookupBone(wound[4]) then
-				local pos, ang = ent:GetBonePosition(ent:LookupBone(wound[4]))
+			if wound[5] + addtime >= time then continue end
+			id = id or (woundBone and ent:LookupBone(woundBone))
+			if id then
 				if (owner:IsPlayer() and owner:Alive()) or not owner:IsPlayer() then
 					local size = math.random(1, 2) * math.max(math.min(wound[1], 1), 0.5)
-					if seen and ent:LookupBone(wound[4]) then
-						local bone = wound[4]
-
+					if seen then
+						local bone = woundBone
+						local _, ang = ent:GetBonePosition(id)
+						if not ang or not wound[6] then continue end
 						local should = bone == "ValveBiped.Bip01_Head1" and !org.headamputated or bone ~= "ValveBiped.Bip01_Head1" and !hg.BoneLost(org, bone)
 
 						if !should then continue end
@@ -1041,10 +1049,10 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 							continue
 						end
 						
-						local mat = ent:GetBoneMatrix(ent:LookupBone(bone))
-						if not mat then return end
+						local mat = ent:GetBoneMatrix(id)
+						if not mat then continue end
 						local bonePos, boneAng = mat:GetTranslation(), mat:GetAngles()
-						if not wound[2] or not wound[3] or not bonePos or not boneAng then return end
+						if not wound[2] or not wound[3] or not bonePos or not boneAng then continue end
 						local pos = LocalToWorld(wound[2], wound[3], bonePos, boneAng)
 
 						local wrist = wound[7] == "lwristartery" or wound[7] == "rwristartery"
@@ -1177,6 +1185,19 @@ local limbs = {
 	["head"] = "ValveBiped.Bip01_Head1"
 }
 
+-- The networked and organism flag names never change, so build them once
+-- instead of concatenating a dozen strings for every limb on every render pass.
+local limbFlags = {}
+for limb in pairs(limbs) do
+	limbFlags[limb] = {
+		amputated = "HG_Amputated_" .. limb,
+		legAmputated = "HG_LegAmputated_" .. limb,
+		legBroken = "HG_LegBroken_" .. limb,
+		orgAmputated = limb .. "amputated",
+	}
+end
+local goreFlagLimbs = { "head", "lleg", "rleg", "larm", "rarm" }
+
 function hg.amputatedbone(ent, bone)
 	if ent.organism and hg.amputatedlimbs2[bone] then
 		if ent.organism[hg.amputatedlimbs2[bone].."amputated"] then
@@ -1235,9 +1256,10 @@ function hg.GoreCalc(ent, ply)
 		-- NW flags when it spawns, since it has no organism data
 		local flagged = false
 		if ent.GetNWBool then
-			for _, limb in ipairs({ "head", "lleg", "rleg", "larm", "rarm" }) do
-				if ent:GetNWBool("HG_Amputated_" .. limb, false)
-					or ent:GetNWBool("HG_LegAmputated_" .. limb, false) then
+			for _, limb in ipairs(goreFlagLimbs) do
+				local keys = limbFlags[limb]
+				if ent:GetNWBool(keys.amputated, false)
+					or ent:GetNWBool(keys.legAmputated, false) then
 					flagged = true
 					break
 				end
@@ -1255,8 +1277,9 @@ function hg.GoreCalc(ent, ply)
 	end
 
 	for bone, nam in pairs(limbs) do
+		local keys = limbFlags[bone]
 		if halved and (bone == "lleg" or bone == "rleg") then continue end
-		local amputated = org[bone.."amputated"]
+		local amputated = org[keys.orgAmputated]
 		local broken = org[bone] == 1
 
 		-- Generic networked amputation flag, used by every limb. Player
@@ -1264,28 +1287,28 @@ function hg.GoreCalc(ent, ply)
 		-- missing limb scale back to full size for a frame.
 		if bone == "head" then
 			amputated = hg.HeadGone(ent, ply)
-		elseif ent.GetNWBool and ent:GetNWBool("HG_Amputated_" .. bone, false) then
+		elseif ent.GetNWBool and ent:GetNWBool(keys.amputated, false) then
 			amputated = true
 		end
 		if not amputated and bone ~= "head" and IsValid(ply) and ply.GetNWBool
-			and ply:GetNWBool("HG_Amputated_" .. bone, false) then
+			and ply:GetNWBool(keys.amputated, false) then
 			amputated = true
 		end
 
 		if bone == "lleg" or bone == "rleg" then
 			if ent.GetNWBool then
 				-- corpse / ragdoll fallback when the organism table is missing
-				if not amputated then amputated = ent:GetNWBool("HG_LegAmputated_" .. bone, false) end
-				if not broken then broken = ent:GetNWBool("HG_LegBroken_" .. bone, false) end
+				if not amputated then amputated = ent:GetNWBool(keys.legAmputated, false) end
+				if not broken then broken = ent:GetNWBool(keys.legBroken, false) end
 			end
 
 			-- A fake ragdoll/player can hold a stale copy of the organism.
 			-- Trust the networked amputation flag and the visible owner too,
 			-- otherwise GoreCalc restores the missing leg to full scale.
 			if not amputated and IsValid(ply) then
-				if ply.GetNWBool and ply:GetNWBool("HG_LegAmputated_" .. bone, false) then
+				if ply.GetNWBool and ply:GetNWBool(keys.legAmputated, false) then
 					amputated = true
-				elseif ply.organism and ply.organism[bone.."amputated"] then
+				elseif ply.organism and ply.organism[keys.orgAmputated] then
 					amputated = true
 				end
 			end

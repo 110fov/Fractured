@@ -60,6 +60,31 @@ hook.Add("InitPostEntity", "hg_blood_warm", function()
 	end)
 end)
 
+-- The general lag watch only fires below 40 fps for five seconds. Time the
+-- first few decapitations separately, without wrapping hooks or net receivers.
+local watch, captures, nextCapture = nil, 0, 0
+function hg.StartHeadshotSample()
+	if watch or captures >= 3 or SysTime() < nextCapture then return end
+	local cv, lp = GetConVar("zc_lag_watch"), LocalPlayer()
+	if not cv or not cv:GetBool() or not IsValid(lp) or not lp:IsSuperAdmin()
+		or not system.HasFocus() or gui.IsGameUIVisible() then return end
+	local now = SysTime()
+	captures, nextCapture = captures + 1, now + 12
+	watch = {start = now, frame = FrameNumber(), draw = 0, physics = 0, peak = 0, drops = 0, mist = 0, worst = 0, sim = 0, body = 0}
+	local sample = watch
+	timer.Simple(2, function()
+		if watch ~= sample then return end
+		watch = nil
+		local span, frames = SysTime() - sample.start, FrameNumber() - sample.frame
+		if span <= 0 or span > 3 or frames <= 0 or not cv:GetBool() or not system.HasFocus() or gui.IsGameUIVisible() then return end
+		local log = "zc_headshot_profile.txt"
+		if (file.Size(log, "DATA") or 0) > 32000 then file.Write(log, "") end
+		file.Append(log, string.format("%s  %.2fs  %.1f fps  max drops %d mist %d  particle draw %.3f ms/frame  physics %.3f ms/frame  worst particle pass %.3f ms  worst frame %.2f ms  peak smoothed ABL sim %.3f ms body %.3f ms\n",
+			os.date("%Y-%m-%d %H:%M:%S"), span, frames / span, sample.drops, sample.mist,
+			sample.draw * 1000 / frames, sample.physics * 1000 / frames, sample.peak * 1000, sample.worst * 1000, sample.sim, sample.body))
+	end)
+end
+
 hook.Add("PostDrawOpaqueRenderables", "bloodpartciels", function(depth, sky, sky3d)
 	-- (this comes several times a frame: once is what is seen)
 	if depth or sky or sky3d then return end
@@ -72,8 +97,21 @@ hook.Add("PostDrawOpaqueRenderables", "bloodpartciels", function(depth, sky, sky
 	local animpos = math_min((delay - time) / fps, 1)
 	if not bloodparticles_hook[1] then return end
 	
+	local sample = watch
+	if sample then
+		sample.drops = math.max(sample.drops, #bloodparticles1)
+		sample.mist = math.max(sample.mist, #bloodparticles2)
+		sample.worst = math.max(sample.worst, RealFrameTime())
+		local timing = ABL and ABL.Timing
+		if timing then
+			sample.sim = math.max(sample.sim, timing.sim or 0)
+			sample.body = math.max(sample.body, timing.body or 0)
+		end
+	end
+	local start = sample and SysTime()
 	bloodparticles_hook[1](animpos,fps)
 	bloodparticles_hook[3](animpos,fps)
+	local drawn = sample and SysTime()
 
 	if delay < time then
 		delay = time + fps
@@ -81,9 +119,16 @@ hook.Add("PostDrawOpaqueRenderables", "bloodpartciels", function(depth, sky, sky
 		bloodparticles_hook[2](fps)
 		bloodparticles_hook[4](fps)
 	end
+	if sample then
+		local finish = SysTime()
+		sample.draw = sample.draw + (drawn - start)
+		sample.physics = sample.physics + (finish - drawn)
+		sample.peak = math.max(sample.peak, finish - start)
+	end
 end)
 
 hook.Add("PostCleanupMap","remove_decals",function()
+	watch = nil
 	table.Empty(bloodparticles1)
 	table.Empty(bloodparticles2)
 end)

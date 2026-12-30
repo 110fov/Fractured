@@ -358,11 +358,12 @@ local CurTime = CurTime
 function SWEP:IsZoom()
 	local owner = self:GetOwner()
 
-	if not self:CanUse() then
-		return false
-	end
+	-- Most pose queries happen with the sights down. Only resolve the
+	-- full use/sprint state when the player is actually holding aim.
+	if not IsValid(owner) or not owner:IsPlayer() or not self:KeyDown(IN_ATTACK2) then return false end
 
-	local aimtoshoot = hg_aimtoshoot:GetInt() == 0 or hg_aimtoshoot:GetInt() == 2 or self:GetNWBool("aiming")
+	local mode = hg_aimtoshoot:GetInt()
+	local aimtoshoot = mode == 0 or mode == 2 or self:GetNWBool("aiming")
 	if not aimtoshoot then
 		return false
 	end
@@ -371,16 +372,11 @@ function SWEP:IsZoom()
 		return false
 	end
 
-	local attacking = owner:IsPlayer() and self:KeyDown(IN_ATTACK2) and not self:IsSprinting()
-	if not attacking then
+	if not self:CanUse() or self:IsSprinting() then
 		return false
 	end
 
 	local validrag = IsValid(owner.FakeRagdoll)
-
-	if self:IsSprinting() and validrag then
-		return false
-	end
 
 	if owner.suiciding then
 		return false
@@ -392,8 +388,8 @@ function SWEP:IsZoom()
 		return false
 	end
 
-	local rightarm = owner.organism.rarm and (owner.organism.larm > 0.99 or owner.organism.rarm > 0.99)
-	if owner.organism and (owner.organism.larm and not self:IsPistolHoldType()) and rightarm then
+	local org = owner.organism
+	if org and not self:IsPistolHoldType() and ((org.larm or 0) > 0.99 or (org.rarm or 0) > 0.99) then
 		return false
 	end
 
@@ -445,28 +441,25 @@ function SWEP:IsSprinting()
 	-- stumbling is not running: the gun is up (homigrad/sh_stumble_arm.lua)
 	if hg.StumbleArm and hg.StumbleArm.On(ply) then return false end
 
-	local jumpshoot = hg_gunbase_allow_jumpshoot:GetBool()
+	local aiming = self:KeyDown(IN_ATTACK2)
+	if aiming and (CanAimInAir(ply) or CanAimSprinting(ply)) then return false end
 
-	local isfast = ply:GetVelocity():LengthSqr() > 150 * 150
-	local sprinting = self:KeyDown(IN_SPEED)
 	local validrag = IsValid(ply.FakeRagdoll)
+	local aimMode = hg_aimtoshoot:GetInt() > 0
+	if aimMode and not aiming and not validrag then return true end
 
-	-- holding aim raises the gun, in the air and while sprinting
-	if self:KeyDown(IN_ATTACK2) and (CanAimInAir(ply) or CanAimSprinting(ply)) then
-		return false
+	-- A grounded player with the sprint key up needs no velocity read.
+	local airborne = not hg_gunbase_allow_jumpshoot:GetBool() and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+	local sprinting = self:KeyDown(IN_SPEED)
+	if not airborne and not sprinting then
+		-- Remote, unpressed keys can be nil. Preserve the original result.
+		if aimMode then return false end
+		return sprinting
 	end
-
-	if not jumpshoot and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK and isfast then
-		return true
-	end
-
-	if hg_aimtoshoot:GetInt() > 0 then
-		local sprintCondition = sprinting and isfast
-		local aimCondition = not self:KeyDown(IN_ATTACK2) and not validrag
-		return sprintCondition or aimCondition
-	else
-		return sprinting and isfast and not validrag
-	end
+	local fast = ply:GetVelocity():LengthSqr() > 150 * 150
+	if airborne and fast then return true end
+	if aimMode then return sprinting and fast or false end
+	return sprinting and fast and not validrag
 end
 
 function SWEP:IsLocal()
@@ -1337,20 +1330,17 @@ local CurTime = CurTime
 if CLIENT then
 	SWEP.particleEffect = nil
 
-	local vecSmoke = Vector(255, 255, 255)
 	function SWEP:MuzzleEffect(time_)
-		//local tr, pos, ang = self:GetTrace()
 		if self.NoMuzzleEffects then return end
-		local att = self:GetMuzzleAtt(gun, true)
+		local startSmoke = time_ < 0.5 and self.SprayI == 0
+		-- Tracking the muzzle is only needed while starting or following smoke.
+		if not startSmoke and not IsValid(self.particleEffect) then return end
+		local att = self:GetMuzzleAtt(nil, true)
 		if not att then return end
 		local pos, ang = att.Pos, att.Ang
-
 		local owner = self:GetOwner()
 
-		local lastdmg = self.dmgStack
-		local lastdmgMul = lastdmg / 100
-		
-		if time_ < 0.5 and self.SprayI == 0 then
+		if startSmoke then
 			if not IsValid(self.particleEffect) then
 				self.particleEffect = CreateParticleSystemNoEntity("smoke_trail_tfa", pos, ang)
 				self.particleEffectCreateTime = CurTime()
@@ -1433,7 +1423,10 @@ function SWEP:CoreStep()
 	-- held in the left hand it is in use as well
 	if hg.Dual and actwep ~= self and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self then actwep = self end
 	
-	if CLIENT and IsValid(self:GetWeaponEntity()) then self:GetWeaponEntity():SetLOD(0); end
+	if CLIENT then
+		local model = self:GetWeaponEntity()
+		if IsValid(model) then model:SetLOD(0) end
+	end
 
 	if self:GetClass() == "weapon_taser" then
 		self:WorldModel_Transform()
@@ -1459,7 +1452,10 @@ function SWEP:CoreStep()
 		end
 	//end
 
-	if CLIENT and IsValid(self:GetWM()) and (self:GetWM():GetSequence() == 0) then self:PlayAnim("idle", 0, not self.NoIdleLoop) end
+	if CLIENT then
+		local wm = self:GetWM()
+		if IsValid(wm) and wm:GetSequence() == 0 then self:PlayAnim("idle", 0, not self.NoIdleLoop) end
+	end
 	
 	if SERVER and self.deploy then
 		owner.suiciding = false
@@ -1470,10 +1466,10 @@ function SWEP:CoreStep()
 	end
 
 	if SERVER then
-		local willsuicide = (self.CanSuicide and owner:GetNWFloat("willsuicide", 0) > 0)
-		owner.suiciding = (self.CanSuicide and owner:GetNWFloat("willsuicide", 0) > 0) or owner.suiciding
+		local at = self.CanSuicide and owner:GetNWFloat("willsuicide", 0) or 0
+		owner.suiciding = at > 0 or owner.suiciding
 	
-		if willsuicide and owner:GetNWFloat("willsuicide", 0) < CurTime() - 0.1 then
+		if at > 0 and at < CurTime() - 0.1 then
 			self:PrimaryAttack(true)
 			owner:SetNWFloat("willsuicide", 0)
 		end
@@ -1490,15 +1486,9 @@ function SWEP:CoreStep()
 
 	--self:CanRest()
 
-	if SERVER then
-        if self:GetNWBool("IsResting", false) and self:GetNWVector("OwnerPos"):DistToSqr(self:GetOwner():GetPos()) > 2 * 2 then
-            --self:SetNWBool("IsResting", false)
-        end
-
-        if self.reload or self:KeyDown(IN_RELOAD) then
-            self:SetNWBool("IsResting", false)
-        end
-    end
+	if SERVER and (self.reload or self:KeyDown(IN_RELOAD)) then
+		self:SetNWBool("IsResting", false)
+	end
 
 	--[[if CLIENT and ((self.cooldown_transform or 0) < CurTime()) then
 		self.cooldown_transform = CurTime() + 0.05
@@ -1542,9 +1532,8 @@ function SWEP:CoreStep()
 	--	if SERVER and self.UseCustomWorldModel then self:WorldModel_Transform() end
 
 	if SERVER and not owner:IsNPC() and self != actwep then
-		--local inv = owner:GetNetVar("Inventory",{})
-
-		if not (inv["Weapons"] and inv["Weapons"]["hg_sling"] and not self:IsPistolHoldType()) then
+		local inv = owner:GetNetVar("Inventory")
+		if not (inv and inv.Weapons and inv.Weapons.hg_sling and not self:IsPistolHoldType()) then
 			//hg.drop(owner, self)
 			hook.Run("PlayerDropWeapon", owner)
 		end
@@ -1580,14 +1569,8 @@ function SWEP:CoreStep()
 	self:ClearAnims()
 	-- self:Animation(time)
 
-	if CLIENT then
-		if self.Primary.Next + 1 < time then 
-			//self.dmgStack = 0
-			--self.dmgStack2 = Lerp(hg.lerpFrameTime(0.001,dtime), self.dmgStack2, 0)
-		end
-	end
-
-	local stam = (owner.organism ~= nil and owner.organism.stamina and owner.organism.stamina[1]) or 180
+	local stamina = owner.organism and owner.organism.stamina
+	local stam = stamina and stamina[1] or 180
 	if owner:GetNWFloat("InLegKick",0) <= CurTime() and (!(IsValid(owner.FakeRagdoll) or IsValid(owner.FakeRagdollOld)) or false--[[self:Clip1() <= 0]]) and self:KeyDown(IN_ATTACK) and self:KeyDown(IN_USE) and ((self:GetButtstockAttack() + 1 * ((math.max(0, (self.weight - 3)) * 0.2) + 1) * (math.Clamp((180 - stam) / 90, 1, 2))) < CurTime()) and owner:GetVelocity():LengthSqr() < 250 * 250 and (SERVER or IsFirstTimePredicted()) then
 		self:SetButtstockAttack(CurTime())
 		self:GetOwner():EmitSound("weapons/tfa/melee"..math.random(1,6)..".wav")
@@ -1595,10 +1578,11 @@ function SWEP:CoreStep()
 			//timer.Simple(0.15, function()
 				owner:LagCompensation(true)
 				local tr = hg.eyeTrace(owner)
-				if IsValid(tr.Entity) or tr.Entity:IsWorld() then
+				if tr and tr.Entity and (IsValid(tr.Entity) or tr.Entity:IsWorld()) then
 					local ent = tr.Entity
 					local dmgInfo = DamageInfo()
-					dmgInfo:SetDamage(15 * (owner.organism.superfighter and 5 or 1))
+					local strong = owner.organism and owner.organism.superfighter
+					dmgInfo:SetDamage(15 * (strong and 5 or 1))
                     dmgInfo:SetDamageType((ent:GetClass() == "func_breakable_surf") and DMG_SLASH or DMG_CLUB)
 					dmgInfo:SetAttacker(owner)
 					dmgInfo:SetInflictor(IsValid(owner:GetWeapon("weapon_hands_sh")) and owner:GetWeapon("weapon_hands_sh") or owner)
@@ -1621,15 +1605,14 @@ function SWEP:CoreStep()
 			
 					local phys = ent:GetPhysicsObject()
 					if IsValid(phys) then
-						if ent:IsPlayer() then ent:SetVelocity(tr.Normal * 50 * 1.5 * (owner.organism.superfighter and 5 or 1)) end
+						if ent:IsPlayer() then ent:SetVelocity(tr.Normal * 50 * 1.5 * (strong and 5 or 1)) end
 						phys:ApplyForceOffset(tr.Normal * 5000, tr.HitPos)
-						owner:SetVelocity(tr.Normal * 50 * .8 * (owner.organism.superfighter and 2 or 1))
+						owner:SetVelocity(tr.Normal * 50 * .8 * (strong and 2 or 1))
 					end
 				end
 
-				owner.organism.stamina.subadd = owner.organism.stamina.subadd + 3 * self.weight
-
 				owner:LagCompensation(false)
+				if stamina then stamina.subadd = (stamina.subadd or 0) + 3 * self.weight end
 			//end)
 		end
 	end
@@ -1647,8 +1630,10 @@ function SWEP:CoreStep()
 		self.aiminghuuuy = nil
 	end
 
-	if self:IsClient() then self:Step_Spray(time, dtime) end
-	if self:IsClient() then self:Step_SprayVel(dtime) end
+	if self:IsClient() then
+		self:Step_Spray(time, dtime)
+		self:Step_SprayVel(dtime)
+	end
 	self.dtimethink = SysTime()
 	//self:ThinkAtt()
 	if self.ThinkAdd then self:ThinkAdd() end
@@ -1995,8 +1980,11 @@ function SWEP:GetAdditionalValues()
 	
 	--self.AdditionalAng:Zero()
 	local add = (hg.GunPositions[ply] and hg.GunPositions[ply][3]) or 0
-	self.AdditionalPosPreLerp[2] = (CLIENT and !self:IsLocal2()) and self:IsZoom() and 1 - add or 0
-	self.AdditionalPosPreLerp[3] = (CLIENT and !self:IsLocal2()) and self:IsZoom() and -0.5 or 0
+	local localView = CLIENT and self:IsLocal2()
+	local zoom = CLIENT and self:IsZoom()
+	local remoteZoom = CLIENT and not localView and zoom
+	self.AdditionalPosPreLerp[2] = remoteZoom and 1 - add or 0
+	self.AdditionalPosPreLerp[3] = remoteZoom and -0.5 or 0
 
 	if ply.organism and (ply.organism.larm and !self:IsPistolHoldType()) and ply.organism.rarm and (ply.organism.larm > 0.99 or ply.organism.rarm > 0.99) then
 		--ply.posture = 1
@@ -2065,7 +2053,7 @@ function SWEP:GetAdditionalValues()
 	self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] + animpos * -10
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] + animpos * -20
 
-	if self:IsLocal2() and self:IsZoom() then
+	if localView and zoom then
 		self.k = self.k or 0
 		self.ZoomAnimLerp = LerpFT(0.05, self.ZoomAnimLerp or 0, self.k > 0.2 and self.k < 0.6 and 1 or 0)
 		self.AdditionalPosPreLerp[1] = self.AdditionalPosPreLerp[1] + math.ease.InOutBack(self.ZoomAnimLerp) * 3
@@ -2084,9 +2072,9 @@ function SWEP:GetAdditionalValues()
 		self.zoomingBigSnd = false
 	end
 
-	local posture = ((animpos < 0.2 and self:IsSprinting()) or animpos > (self:IsPistolHoldType() and 0.5 or 0.2)) and (self:IsPistolHoldType() and 3 or 4) or ply.posture
-
-	local func = hg.postureFunctions2[(self:IsSprinting() or huya) and (self:GetButtstockAttack() - CurTime() < -1) and ((ply.posture == 3 and 3) or (ply.posture == 3 and 3) or (self:IsPistolHoldType() and 3 or 3)) or ply.posture] or funcNil
+	local sprinting = self:IsSprinting()
+	local sprintPose = (sprinting or huya) and self:GetButtstockAttack() - CurTime() < -1
+	local func = hg.postureFunctions2[sprintPose and 3 or ply.posture] or funcNil
 	func = ply:GetNWFloat("InLegKick", 0) > CurTime() and hg.postureFunctions2["legkicking"] or func
 	if not self.inspect then
 		func(self, ply, huya)
@@ -2196,7 +2184,7 @@ function SWEP:GetAdditionalValues()
 	self.huytime = CurTime() * 6.6--self.huytime + walk * dtime * 6.6 * (ply:OnGround() and 1 or 0.1)
 	
 	--ply.oldposture = ply.posture
-	if self:IsSprinting() then
+	if sprinting then
 		--ply.posture = 1
 		walk = walk * 2
 	end
@@ -2263,12 +2251,13 @@ function SWEP:GetAdditionalValues()
 	--self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] + (ply.Crouching and isCrouching(ply) and -1 or 0)
 
 	local suiciding = false--ply.suiciding
-	local huypitch = ((ply.suiciding and !IsValid(ply.FakeRagdoll)) or huya or (self:IsSprinting() or ((ply.posture == 4 or ply.posture == 3) and not self:IsZoom())))
+	if SERVER and (ply.posture == 1 or ply.posture == 3 or ply.posture == 4) then zoom = self:IsZoom() end
+	local huypitch = ((ply.suiciding and !IsValid(ply.FakeRagdoll)) or huya or (sprinting or ((ply.posture == 4 or ply.posture == 3) and not zoom)))
 
 	self.pitch = Lerp(hg.lerpFrameTime(0.001,dtime), self.pitch, ply:GetNWFloat("InLegKick",0) > CurTime() and 0.5 or suiciding and 1 or huypitch and 0.65 or (self.reload and self.ReloadNoPitch) and 0.75 or 0)
 	
 	if not huypitch then
-		local torso = ply:LookupBone("ValveBiped.Bip01_Spine1")
+		local torso = ent:LookupBone("ValveBiped.Bip01_Spine1")
 		local tmat = torso and ent:GetBoneMatrix(torso) or nil
 		
 		if tmat then
@@ -2287,21 +2276,30 @@ function SWEP:GetAdditionalValues()
 	local speed_add = math.Clamp(1 / skillissue,0.5,1.5)
 	
 	if not suiciding and !self.norecoil then
-		local mulhuy = (self:IsPistolHoldType() or self.PistolKinda) and 2 or (((ply.posture == 1 and not self:IsZoom()) or ply.posture == 7 or ply.posture == 8) and 2 or 0.75)
+		local mulhuy = (self:IsPistolHoldType() or self.PistolKinda) and 2 or (((ply.posture == 1 and not zoom) or ply.posture == 7 or ply.posture == 8) and 2 or 0.75)
 		local animpos = self:GetAnimShoot2(0.09 * mulhuy / host_timescale(), true)
 		local shit = 0.2 * mulhuy / host_timescale()
 		local animpos3 = self:GetAnimShoot2(shit, true) / shit
 		
-		animpos = animpos * 0.15 * mulhuy * (self:IsPistolHoldType() and 1 or 1)
-		animpos = animpos * math.min((self.Primary.Force2 or self.Primary.Force) / 40,3) * ((self.NumBullet or 1) * 3 or 1) * (self.animposmul or 1) // * 4
+		if animpos ~= 0 then
+			animpos = animpos * 0.15 * mulhuy
+			animpos = animpos * math.min((self.Primary.Force2 or self.Primary.Force) / 40,3) * ((self.NumBullet or 1) * 3) * (self.animposmul or 1)
+			self.AdditionalPos2 = self.AdditionalPos2 - (self.AdditionalAng + self.AdditionalAng2):Forward() * animpos * 9
+		end
 
-		self.AdditionalPos2 = self.AdditionalPos2 - (self.AdditionalAng + self.AdditionalAng2):Forward() * animpos * 9
-		local shit2 = (1 / self.weight) * (self.NumBullet or 3) / 3 * 0.5
-		self.AdditionalPos2[2] = self.AdditionalPos2[2] + math.sin(animpos3) * 1 * shit2
-		self.AdditionalPos2[1] = self.AdditionalPos2[1] + math.sin(animpos3) * -1 * shit2
-		self.AdditionalAng2[2] = self.AdditionalAng2[2] + math.sin(animpos3) * -2 * shit2
-		
-		self.AdditionalPos2:Add(VectorRand(-0.07, 0.07) * animpos3 * shit2)
+		-- Keep the random sequence even between shots. Only the products
+		-- and offset writes are redundant once this recoil has settled.
+		local jitter = VectorRand(-0.07, 0.07)
+		if animpos3 ~= 0 then
+			local amount = (1 / self.weight) * (self.NumBullet or 3) / 3 * 0.5
+			local wave = math.sin(animpos3)
+			self.AdditionalPos2[2] = self.AdditionalPos2[2] + wave * amount
+			self.AdditionalPos2[1] = self.AdditionalPos2[1] - wave * amount
+			self.AdditionalAng2[2] = self.AdditionalAng2[2] + wave * -2 * amount
+			jitter:Mul(animpos3)
+			jitter:Mul(amount)
+			self.AdditionalPos2:Add(jitter)
+		end
 
 		//self.AdditionalPos2[3] = self.AdditionalPos2[3] + animpos * ply.offsetView[2] * 0.2
 		
@@ -2351,12 +2349,10 @@ function SWEP:GetAdditionalValues()
 	self.CloseAnimAddVec = Vector(0, 0, 0)
 	self.CloseAnimAddAng = Angle(0, 0, 0)
 	
-	if not ply:InVehicle() and not huya and not self:IsSprinting() and self.closeanimtr then
+	if not ply:InVehicle() and not huya and not sprinting and self.closeanimtr then
 		self.CloseAnimAddVec[3] = self.CloseAnimAddVec[3] + animpos * 5 * 0.5
 		self.CloseAnimAddVec[2] = self.CloseAnimAddVec[2] + animpos * -25 * 0.5
 		self.CloseAnimAddVec[1] = self.CloseAnimAddVec[1] + animpos * -self.closeanimdis * 1
-		local dot = self.closeanimtr.Normal:Dot(self.closeanimtr.HitNormal)
-		local cross = self.closeanimtr.Normal:Cross(self.closeanimtr.HitNormal)
 		self.CloseAnimAddAng[3] = self.CloseAnimAddAng[3] - animpos * 35
 	end
 	
@@ -2425,17 +2421,17 @@ function SWEP:SetHandPos(noset)
     if not ply.shouldTransmit or ply.NotSeen then return end
 
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
-	local inuse = self:InUse()
-
-	//if (ent ~= ply and not (inuse)) and (self.lerped_positioning and self.lerped_positioning < 0.2) then return end
-	
-	if (ent ~= ply and not (inuse)) then
+	if ent ~= ply and not self:InUse() then
 		--self.lhandik = self:IsPistolHoldType() and !self:KeyDown(IN_FORWARD) and !self:KeyDown(IN_BACK)//self.weight > 1 and (self.lerped_angle and self.lerped_angle > 0.5)
 		self.lhandik = false
 	end
 	
-	if (ent ~= ply and ent ~= ply.OldRagdoll and !hg.RagdollCombatInUse(ply)) and not (hg.StumbleArm and hg.StumbleArm.On(ply)) then
-		self.lhandik = self.lhandik and !((hg.KeyDown(ply, IN_FORWARD + IN_BACK) or ent:GetManipulateBoneAngles(ent:LookupBone("ValveBiped.Bip01_L_Finger11"))[2] < 0) and !self.reload and !ply:InVehicle())
+	if self.lhandik and ent ~= ply and ent ~= ply.OldRagdoll and not hg.RagdollCombatInUse(ply)
+		and not (hg.StumbleArm and hg.StumbleArm.On(ply)) and not self.reload and not ply:InVehicle() then
+		local moving = hg.KeyDown(ply, IN_FORWARD + IN_BACK)
+		local finger = not moving and ent:LookupBone("ValveBiped.Bip01_L_Finger11")
+		local bend = finger and ent:GetManipulateBoneAngles(finger)
+		if moving or (bend and bend[2] < 0) then self.lhandik = false end
 	end
 
 	--ply:SetIK(false)
@@ -2451,10 +2447,9 @@ function SWEP:SetHandPos(noset)
 	end*/
 
 	//self.lhandik = self.setlhik != false and !(ply.organism and ply.organism.larm == 1 or ply.organism.larmdislocation)
-	local rh, lh = ply:LookupBone("ValveBiped.Bip01_R_Hand"), ply:LookupBone("ValveBiped.Bip01_L_Hand")
-	
-	local rhmat = ent:GetBoneMatrix(rh)
-	local lhmat = ent:GetBoneMatrix(lh)
+	local rh, lh = ent:LookupBone("ValveBiped.Bip01_R_Hand"), ent:LookupBone("ValveBiped.Bip01_L_Hand")
+	local rhmat = rh and ent:GetBoneMatrix(rh)
+	local lhmat = lh and ent:GetBoneMatrix(lh)
 
 	ply.rhold = rhmat
 	ply.lhold = lhmat
@@ -2462,7 +2457,7 @@ function SWEP:SetHandPos(noset)
 	if not rhmat or not lhmat then return end
 
 	local atk = hg.KeyDown(ply, IN_ATTACK)
-	self.anglefinger[2] = LerpFT(atk and 1 or 0.1, self.anglefinger[2], self:CanUse() and !(self:KeyDown(IN_USE) and !IsValid(ply.FakeRagdoll)) and atk and 30 or 0)
+	self.anglefinger[2] = LerpFT(atk and 1 or 0.1, self.anglefinger[2], atk and self:CanUse() and !(self:KeyDown(IN_USE) and !IsValid(ply.FakeRagdoll)) and 30 or 0)
 	self.anglefinger[1] = self.anglefinger[2] * 0.3
 	if !should then
 		local vec1, ang1 = -(-self.handPos), -(-self.handAng)
@@ -2518,55 +2513,37 @@ function SWEP:SetHandPos(noset)
 
 		local TPIKBonesLHDict = hg.TPIKBonesLHDict
 		local TPIKBonesRHDict = hg.TPIKBonesRHDict
-		local TPIKBonesRHDictTranslate = hg.TPIKBonesRHDictTranslate
-		local canuseright = hg.CanUseRightHand(ply) and wpn.rhandik
-		local canuseleft = hg.CanUseLeftHand(ply) and wpn.lhandik
+		local canuseright = wpn.rhandik and hg.CanUseRightHand(ply)
+		local canuseleft = wpn.lhandik and hg.CanUseLeftHand(ply)
 
-		local addvec_fem = (ThatPlyIsFemale(ply) and ply:GetAimVector():Angle():Right() * 0.2 or ply:GetAimVector():Angle():Right() * 0)
-		if self.stupidgun then
-			addvec_fem:Add(ply:GetAimVector():Angle():Right() * 0.3)
+		local offset
+		if canuseleft then
+			if ThatPlyIsFemale(ply) then offset = ply:GetAimVector():Angle():Right() * 0.2 end
+			if self.stupidgun then
+				local extra = ply:GetAimVector():Angle():Right() * 0.3
+				offset = offset and offset + extra or extra
+			end
 		end
 
-		local angs = ply:EyeAngles()
-		for bone1 = 0, mdl:GetBoneCount() - 1 do
-			local name = mdl:GetBoneName(bone1)
-			
-			if !(TPIKBonesLHDict[name] or TPIKBonesRHDict[name]) then continue end
-			if (TPIKBonesLHDict[name] and (!canuseleft or !self.lhandik)) then continue end
-			if (TPIKBonesRHDict[name] and (!canuseright or !self.rhandik)) then continue end
-			--[[if ent.organism and ent.organism.rarmamputated then
-				name = TPIKBonesRHDictTranslate[name]
+		for bone = 0, mdl:GetBoneCount() - 1 do
+			local name = mdl:GetBoneName(bone)
+			local left, right = TPIKBonesLHDict[name], TPIKBonesRHDict[name]
+			local target = right or left
+			if not target or (left and not canuseleft) or (right and not canuseright) then continue end
+			local pose = mdl:GetBoneMatrix(bone)
+			if not pose then continue end
+			local index = ent:LookupBone(target)
+			if not index or not ent:GetBoneMatrix(index) then continue end
 
-				if !name then continue end
-			end--]]
-
-			//if name != "ValveBiped.Bip01_L_Hand" then continue end
-			--print(name)
-			local wm_boneindex = bone1
-			if !wm_boneindex then continue end
-			local wm_bonematrix = mdl:GetBoneMatrix(wm_boneindex)
-			if !wm_bonematrix then continue end
-			
-			local ply_boneindex = ent:LookupBone(TPIKBonesRHDict[name] or TPIKBonesLHDict[name] or name)
-			if !ply_boneindex then continue end
-			local ply_bonematrix = ent:GetBoneMatrix(ply_boneindex)
-			if !ply_bonematrix then continue end
-			
-			wm_bonematrix:SetTranslation(wm_bonematrix:GetTranslation() + (TPIKBonesLHDict[name] and addvec_fem or vector_origin))
-			if name == "ValveBiped.Bip01_R_Finger12" then wm_bonematrix:SetAngles(wm_bonematrix:GetAngles() + self.anglefinger) end
-
-			--[[if ent.organism and ent.organism.rarmamputated then
-				local mirrormat = mdl:GetBoneMatrix(mdl:LookupBone("ValveBiped.Bip01_R_Hand"))
-				
-				local pos = wm_bonematrix:GetTranslation()
-				local mirrorpos = mirrormat:GetTranslation() - angs:Right() * 1
-				
-				pos = pos + angs:Right() * -(pos - mirrorpos):Dot(angs:Right())
-				wm_bonematrix:SetTranslation(pos)
-			end--]]
-
-			ent:SetBoneMatrix(ply_boneindex, wm_bonematrix)
-			if ply:LookupBone(ply:GetBoneName(ply_boneindex)) then ply:SetBoneMatrix(ply_boneindex, wm_bonematrix) end
+			if left and offset then pose:SetTranslation(pose:GetTranslation() + offset) end
+			if name == "ValveBiped.Bip01_R_Finger12" then pose:SetAngles(pose:GetAngles() + self.anglefinger) end
+			ent:SetBoneMatrix(index, pose)
+			-- A standing player already received this matrix. During a fall
+			-- the player and ragdoll may use different skeleton indices.
+			if ent ~= ply then
+				local playerIndex = ply:LookupBone(target)
+				if playerIndex then ply:SetBoneMatrix(playerIndex, pose) end
+			end
 		end
 		//rhmat = self:GetWM():GetBoneMatrix(self:GetWM():LookupBone("ValveBiped.Bip01_R_Hand"))
 	end
@@ -2577,15 +2554,12 @@ function SWEP:SetHandPos(noset)
 		local model = self:GetAttachmentModel("grip")
 		
 		local inf = self:GetAttachmentInfo("grip")
-		if not inf.ShouldtUseLHand then
-			if inf and inf.LHandPos and IsValid(model) then
-				local infpos, infang = inf.LHandPos, inf.LHandAng
-				vec2, ang2 = LocalToWorld(infpos, infang, model:GetPos(), model:GetAngles())
-			end
+		if inf and not inf.ShouldtUseLHand and inf.LHandPos and inf.LHandAng and IsValid(model) then
+			local vec2, ang2 = LocalToWorld(inf.LHandPos, inf.LHandAng, model:GetPos(), model:GetAngles())
 
 			self.lerphand = LerpFT(0.1, self.lerphand or 0, huy and 0 or 1)
 
-			local newmat = ent:GetBoneMatrix(lh)
+			local newmat = ent:GetBoneMatrix(lh) or lhmat
 			local oldpos, oldang = newmat:GetTranslation(), newmat:GetAngles()
 			lhmat:SetTranslation(LerpVector(self.lerphand, (vec2 or vector_origin) + (addvec2 or vector_origin), (oldpos or vector_origin)))
 			lhmat:SetAngles(LerpAngle(self.lerphand, (ang2 or angle_zero), (oldang or angle_zero)))

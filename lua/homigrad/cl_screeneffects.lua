@@ -1,7 +1,7 @@
 local function DrawSunEffect()
 	local sun = util.GetSunInfo()
 	if not sun then return end
-	if not sun.obstruction == 0 or sun.obstruction == 0 or !sun.direction then return end
+	if not sun.obstruction or sun.obstruction == 0 or not sun.direction then return end
 	local sunpos = EyePos() + sun.direction * 1024 * 4
 	local scrpos = sunpos:ToScreen()
 	local dot = (sun.direction:Dot(EyeVector()) - 0.8) * 5
@@ -256,6 +256,88 @@ local lobotomy_mats = {
 	[8] = Material("overlays/tallflash3.png")
 }
 
+local tinnitusChannel, pendingTinnitus
+local retryTinnitus = 0
+local function StopTinnitus()
+	pendingTinnitus = nil
+	if IsValid(tinnitusChannel) then tinnitusChannel:Stop() end
+	tinnitusChannel = nil
+end
+
+local function UpdateTinnitus(ply)
+	local now = CurTime()
+	if not ply.tinnitus or ply.tinnitus <= now or not ply:Alive() then
+		if pendingTinnitus or tinnitusChannel then StopTinnitus() end
+		return
+	end
+	if IsValid(tinnitusChannel) and tinnitusChannel:GetState() == GMOD_CHANNEL_PLAYING then
+		tinnitusChannel:SetVolume(math.min((ply.tinnitus - now) / 10, 1))
+		return
+	end
+	if pendingTinnitus or now < retryTinnitus then return end
+	StopTinnitus()
+	local request = {}
+	pendingTinnitus = request
+	sound.PlayFile("sound/zcitysnd/real_sonar/tinnitus"..math.random(3)..".mp3", "noblock noplay", function(station)
+		if pendingTinnitus ~= request then
+			if IsValid(station) then station:Stop() end
+			return
+		end
+		pendingTinnitus = nil
+		if not IsValid(station) then retryTinnitus = CurTime() + 1 return end
+		if not IsValid(ply) or not ply:Alive() or (ply.tinnitus or 0) <= CurTime() then
+			station:Stop()
+			return
+		end
+		tinnitusChannel = station
+		station:SetVolume(math.min((ply.tinnitus - CurTime()) / 10, 1))
+		station:EnableLooping(true)
+		station:Play()
+	end)
+end
+
+-- PlayFile completes asynchronously. Keep one request per effect and
+-- reject late callbacks after recovery, a stage change or a round reset.
+local painLoop, brainLoop, assimilationLoop, awakeLoop, unconsciousLoop = {}, {}, {}, {}, {}
+local function StopLoop(slot)
+	if IsValid(slot.channel) then slot.channel:Stop() end
+	slot.channel, slot.request = nil, nil
+end
+
+local function EffectLoop(slot, path, volume, seek, limit)
+	if slot.path ~= path then
+		StopLoop(slot)
+		slot.path, slot.retry = path, nil
+	end
+	slot.volume = volume
+	local channel = slot.channel
+	if IsValid(channel) and channel:GetState() == GMOD_CHANNEL_PLAYING then
+		channel:SetVolume(volume)
+		return
+	end
+	if slot.request or (slot.retry or 0) > CurTime() then return end
+	StopLoop(slot)
+	local request = {}
+	slot.request = request
+	sound.PlayFile(path, "noblock noplay", function(station)
+		if slot.request ~= request then
+			if IsValid(station) then station:Stop() end
+			return
+		end
+		slot.request = nil
+		if not IsValid(station) then slot.retry = CurTime() + 1 return end
+		slot.channel = station
+		station:SetVolume(slot.volume)
+		station:EnableLooping(true)
+		station:Play()
+		if limit then
+			local length = station:GetLength()
+			local start = seek and seek * length or math.Rand(0, length)
+			station:SetTime(math.min(start, length, limit))
+		end
+	end)
+end
+
 local function stopthings()
 	PainLerp = 0
 	O2Lerp = 0
@@ -264,57 +346,14 @@ local function stopthings()
 	tempLerp = 36.6
 	consciousnessLerp = 1
 
-	lply.tinnitus = 0
-	
-	--[[if IsValid(PainStation) then
-		PainStation:Stop()
-		PainStation = nil
-	end--]]
+	if IsValid(lply) then lply.tinnitus = 0 end
 
-	if IsValid(NoiseStation) then
-		NoiseStation:Stop()
-		NoiseStation = nil
-	end
-
-	if IsValid(NoiseStation2) then
-		NoiseStation2:Stop()
-		NoiseStation2 = nil
-	end
-
-	if IsValid(BrainTraumaStation) then
-		BrainTraumaStation:Stop()
-		BrainTraumaStation = nil
-	end
-
-	if IsValid(BrainTraumaStation2) then
-		BrainTraumaStation2:Stop()
-		BrainTraumaStation2 = nil
-	end
-
-	if IsValid(BrainTraumaStation3) then
-		BrainTraumaStation3:Stop()
-		BrainTraumaStation3 = nil
-	end
-
-	if IsValid(BrainTraumaStation4) then
-		BrainTraumaStation4:Stop()
-		BrainTraumaStation4 = nil
-	end
-
-	if IsValid(BrainTraumaStation5) then
-		BrainTraumaStation5:Stop()
-		BrainTraumaStation5 = nil
-	end
-
-	if IsValid(Tinnitus) then
-		Tinnitus:Stop()
-		Tinnitus = nil
-	end
-
-	if IsValid(AssimilationStation) then
-		AssimilationStation:Stop()
-		AssimilationStation = nil
-	end
+	StopLoop(painLoop)
+	StopLoop(brainLoop)
+	StopLoop(assimilationLoop)
+	StopLoop(awakeLoop)
+	StopLoop(unconsciousLoop)
+	StopTinnitus()
 end
 
 local stations = {
@@ -325,18 +364,13 @@ local stations = {
 	0.27,
 }
 
-local choosera = 1
 local tempolerp = 0
 local lerpblood = 0
 local addtime = CurTime()
 local hurtoverlay = Material("zcity/neurotrauma/damageOverlay.png", "smooth")
 hook.Add("Post Post Processing", "ItHurts", function()
-	local spect = IsValid(lply:GetNWEntity("spect")) and lply:GetNWEntity("spect")
-	
-	if IsValid(PainStation) then
-		PainStation:SetVolume(0)
-	end
-	
+	if not IsValid(lply) then stopthings() return end
+	local spect = lply:GetNWEntity("spect")
 	if !lply:Alive() and !IsValid(spect) then stopthings() return end
 	if !lply:Alive() and viewmode != 1 then stopthings() return end
 	local organism = lply:Alive() and lply.organism or (IsValid(spect) and spect.organism)
@@ -376,18 +410,6 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		surface.DrawTexturedRect(-ScrW() * 2.0, -ScrH() * 2.0, ScrW() * 5, ScrH() * 5)
 		//ViewPunch(Angle(-amt * 1, amt2 * 1,0))
 		//ViewPunch2(Angle(-amt * 1, amt2 * 1,0))
-	end
-
-	if !IsValid(PainStation) or PainStation:GetState() != GMOD_CHANNEL_PLAYING then
-		sound.PlayFile("sound/scav/despair.ogg", "noblock noplay", function(station)
-			if IsValid(station) then
-				station:SetVolume(0)
-				station:Play()
-				station:SetTime(math.min(math.Rand(0, station:GetLength()), 139))
-				PainStation = station
-				station:EnableLooping(true)
-			end
-		end)
 	end
 
 	local LerpFT = LerpFT or Lerp
@@ -434,27 +456,12 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		assimilationMat:SetFloat("$c1_y", val)
 		assimilationMat:SetFloat("$c1_x", val2 - 0.5)
 
-		if !IsValid(AssimilationStation) or AssimilationStation:GetState() != GMOD_CHANNEL_PLAYING then
-			sound.PlayFile("sound/zbattle/furry/conversion/assimilation_noise3.ogg", "noblock noplay", function(station, err)
-				if IsValid(station) then
-					station:SetVolume(0)
-					station:Play()
-					AssimilationStation = station
-					station:EnableLooping(true)
-				end
-			end)
-		else
-			AssimilationStation:SetVolume(assimilatedLerp * 2)
-			//AssimilationStation:SetPlaybackRate(assimilatedLerp * 1)
-		end
+		EffectLoop(assimilationLoop, "sound/zbattle/furry/conversion/assimilation_noise3.ogg", assimilatedLerp * 2)
 
 		render.SetMaterial(assimilationMat)
 		render.DrawScreenQuad()
 	else
-		if IsValid(AssimilationStation) then
-			AssimilationStation:Stop()
-			AssimilationStation = nil
-		end
+		StopLoop(assimilationLoop)
 	end
 
 	-- (these ease towards zero and never get there: not drawn once nobody can see them)
@@ -493,6 +500,7 @@ hook.Add("Post Post Processing", "ItHurts", function()
 	-- cl_painfx.lua paints the pain now (veins, waves): the old red noise only stays as a trace
 	cvPainFx = cvPainFx or GetConVar("hg_painfx")
 	local trace = (cvPainFx and cvPainFx:GetBool() and not org.otrub) and 0.22 or 1
+	local painVolume = 0
 	if (PainLerp > 0.05 or shockLerp > 5) or org.otrub then
 		local strobe = math.ease.InOutSine(math.abs(math.cos(CurTime() * 2))) * PainLerp / 2
 		pain = PainLerp + strobe
@@ -522,22 +530,9 @@ hook.Add("Post Post Processing", "ItHurts", function()
 			lply:ScreenFade( SCREENFADE.IN, Color(0,0,0), 2, 0.5 )
 		end
 		
-		//if pain > 10 then
-			if IsValid(PainStation) then
-				PainStation:SetVolume(math.Clamp(math.Remap(pain, 0, 120, 0, 2), 0, 2))
-			end
-		//else
-		//	if IsValid(PainStation) then
-		//		PainStation:Stop()
-		//		PainStation = nil
-		//	end
-		//end
-	else
-		//if IsValid(PainStation) then
-		//	PainStation:Stop()
-		//	PainStation = nil
-		//end
+		painVolume = math.Clamp(math.Remap(pain, 0, 120, 0, 2), 0, 2)
 	end
+	EffectLoop(painLoop, "sound/scav/despair.ogg", painVolume, nil, 139)
 
 	if brain > 0.01 then
 		local chooser = 1
@@ -547,56 +542,14 @@ hook.Add("Post Post Processing", "ItHurts", function()
 			end
 		end
 	
-		if !IsValid(BrainTraumaStation) or choosera != chooser or BrainTraumaStation:GetState() != GMOD_CHANNEL_PLAYING then
-			if IsValid(BrainTraumaStation) then
-				BrainTraumaStation:Stop()
-				BrainTraumaStation = nil
-			end
-
-			sound.PlayFile("sound/zcitysnd/real_sonar/brainhemorrhagestage"..chooser..".mp3", "noblock noplay", function(station, err)
-				if IsValid(station) then
-					station:SetVolume(0)
-					station:Play()
-					BrainTraumaStation = station
-					station:EnableLooping(true)
-				end
-			end)
-			choosera = chooser
-		end
-
-		if IsValid(BrainTraumaStation) then
-			BrainTraumaStation:SetVolume(math.Clamp(!org.otrub and brain * 2 or 0, 0, 1))
-		end
+		EffectLoop(brainLoop, "sound/zcitysnd/real_sonar/brainhemorrhagestage"..chooser..".mp3",
+			math.Clamp(not org.otrub and brain * 2 or 0, 0, 1))
 	else
-		if IsValid(BrainTraumaStation) then
-			BrainTraumaStation:Stop()
-			BrainTraumaStation = nil
-		end
+		StopLoop(brainLoop)
 	end
 
-	//if brain > 0.1 and not org.otrub and show_some_images_time > 0 and false then
-	if lply.tinnitus and lply.tinnitus > CurTime() and lply:Alive() then
-		if !IsValid(Tinnitus) or Tinnitus:GetState() != GMOD_CHANNEL_PLAYING  then
-			sound.PlayFile("sound/zcitysnd/real_sonar/tinnitus"..math.random(3)..".mp3", "noblock noplay", function(station, err)
-				if IsValid(station) then
-					station:SetVolume(0)
-					station:Play()
-					Tinnitus = station
-					station:EnableLooping(true)
-				end
-			end)
-		end
+	UpdateTinnitus(lply)
 
-		if IsValid(Tinnitus) then
-			Tinnitus:SetVolume(math.min(math.max(lply.tinnitus - CurTime(), 0) / 10, 1))
-		end
-	else
-		if IsValid(Tinnitus) then
-			Tinnitus:Stop()
-			Tinnitus = nil
-		end
-	end
-	
 	if brain > 0.1 and not org.otrub then
 		if show_some_images_time > 0 then
 			brain_motionblur = true
@@ -642,54 +595,24 @@ hook.Add("Post Post Processing", "ItHurts", function()
 		render.SetMaterial(noiseMat)
 		render.DrawScreenQuad()
 		
-		if o2 > 50 and !org.otrub then
-			if !IsValid(NoiseStation2) or NoiseStation2:GetState() != GMOD_CHANNEL_PLAYING then
-				sound.PlayFile("sound/zbattle/conscioustypebeat.ogg", "noblock noplay", function(station)
-					if IsValid(station) then
-						station:SetVolume(0)
-						station:Play()
-						station:SetTime(math.min(brain / 0.5 * station:GetLength()), 87)
-						NoiseStation2 = station
-						station:EnableLooping(true)
-					end
-				end)
-			end
-			
-			if IsValid(NoiseStation2) then
-				NoiseStation2:SetVolume(math.Clamp((o2 - 50) / 100 + (brain > 0.3 and (brain - 0.3) * 5 or 0), 0, 0.25))
-			end
+		local extra = brain > 0.3 and (brain - 0.3) * 5 or 0
+		if o2 > 50 and not org.otrub then
+			EffectLoop(awakeLoop, "sound/zbattle/conscioustypebeat.ogg",
+				math.Clamp((o2 - 50) / 100 + extra, 0, 0.25), brain / 0.5, 87)
 		else
-			if IsValid(NoiseStation2) then
-				NoiseStation2:SetVolume(0)
-			end
+			awakeLoop.volume = 0
+			if IsValid(awakeLoop.channel) then awakeLoop.channel:SetVolume(0) end
 		end
-		
 		if o2 > 20 and org.otrub then
-			if !IsValid(NoiseStation) or NoiseStation:GetState() != GMOD_CHANNEL_PLAYING then
-				sound.PlayFile("sound/criticalloop-unconscious.ogg", "noblock noplay", function(station)
-					if IsValid(station) then
-						station:SetVolume(0)
-						station:Play()
-						station:SetTime(math.min(brain / 0.5 * station:GetLength(), 200))
-						NoiseStation = station
-						station:EnableLooping(true)
-					end
-				end)
-			end
-
-			if IsValid(NoiseStation) then
-				NoiseStation:SetVolume(math.Clamp((o2 - 30) / 100 + (brain > 0.3 and (brain - 0.3) * 5 or 0), 0, 1))
-			end
+			EffectLoop(unconsciousLoop, "sound/criticalloop-unconscious.ogg",
+				math.Clamp((o2 - 30) / 100 + extra, 0, 1), brain / 0.5, 200)
 		else
-			if IsValid(NoiseStation) then
-				NoiseStation:SetVolume(0)
-			end
+			unconsciousLoop.volume = 0
+			if IsValid(unconsciousLoop.channel) then unconsciousLoop.channel:SetVolume(0) end
 		end
 	else
-		if IsValid(NoiseStation) then
-			NoiseStation:Stop()
-			NoiseStation = nil
-		end
+		StopLoop(awakeLoop)
+		StopLoop(unconsciousLoop)
 	end
 end)
 

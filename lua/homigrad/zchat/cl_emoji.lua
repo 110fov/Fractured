@@ -388,9 +388,22 @@ local function Over(paint)
 		if not ok then ErrorNoHalt(err .. "\n") end
 	end
 end
+-- Look through the HUD guard's error wrapper (cl_zc_hudguard.lua) before
+-- deciding whether zc_chatvoice is already ours. Without this its wrapper
+-- looked like a new hook every 3 s and got wrapped again and again.
+local function Peeled(f)
+	local guardInner = ZC_HUDGUARD_INNER
+	if not guardInner then return f end
+	for _ = 1, 32 do
+		local nxt = guardInner[f]
+		if not nxt or nxt == f then break end
+		f = nxt
+	end
+	return f
+end
 timer.Create("hg_emoji_heads", 3, 0, function()
 	local f = (hook.GetTable().HUDPaint or {}).zc_chatvoice
-	if not isfunction(f) or f == E.HeadPaint then return end
+	if not isfunction(f) or f == E.HeadPaint or Peeled(f) == E.HeadPaint then return end
 	E.HeadPaint = Over(f)
 	hook.Add("HUDPaint", "zc_chatvoice", E.HeadPaint)
 end)

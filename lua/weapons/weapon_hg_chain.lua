@@ -76,33 +76,69 @@ end
 
 -- the wire's own model says where the hands go and how it lies round the neck; links are drawn along it
 local LINE = { "Wire005", "Wire007", "Wire008", "Wire009", "Wire", "Wire001", "Wire002", "Wire004", "Wire003" }
-local STEP = 0.92
-local link
+-- The link mesh is 1.48 units long along local X, with a 0.2 thick rim.
+-- Overlap adjacent ends and alternate the planes of the metal rings.
+local STEP = 1.04
+local link, rootOffset, rootTurn
 local function Links(pts, n)
-	if not IsValid(link) then link = ClientsideModel("models/fractured/chainlink.mdl") link:SetNoDraw(true) end
-	local i, off, odd, count = 1, 0, false, 0
-	while i < n and count < 60 do
+	if not IsValid(link) then
+		link = ClientsideModel("models/fractured/chainlink.mdl")
+		if not IsValid(link) then return end
+		link:SetNoDraw(true)
+		rootOffset, rootTurn = nil, nil
+	end
+	-- The single-frame idle rotates the root relative to the mesh.
+	-- Undo that rotation once, so the long axis always follows the path.
+	if not rootTurn then
+		link:SetupBones()
+		local root = link:GetBoneMatrix(0)
+		if root then
+			rootOffset, rootTurn = WorldToLocal(link:GetPos(), link:GetAngles(),
+				root:GetTranslation(), root:GetAngles())
+		end
+	end
+	local off, odd = 0, false
+	for i = 1, n - 1 do
 		local a, b = pts[i], pts[i + 1]
 		local d = b - a
 		local len = d:Length()
-		if len < 0.01 then i = i + 1 continue end
-		d:Div(len)
-		local ang = d:Angle()
-		while off <= len and count < 60 do
-			local turned = Angle(ang)
-			turned:RotateAroundAxis(d, odd and 90 or 0)
-			turned:RotateAroundAxis(turned:Up(), 90)
-			link:SetPos(a + d * off) link:SetAngles(turned)
-			link:SetupBones() link:DrawModel()
-			odd, count, off = not odd, count + 1, off + STEP
+		if len > 0.001 then
+			d:Div(len)
+			local flat = d:Angle()
+			local turned = Angle(flat)
+			turned:RotateAroundAxis(d, 90)
+			while off <= len do
+				local pos, ang = a + d * off, odd and turned or flat
+				if rootTurn then pos, ang = LocalToWorld(rootOffset, rootTurn, pos, ang) end
+				link:SetPos(pos)
+				link:SetAngles(ang)
+				link:SetRenderOrigin(pos)
+				link:SetRenderAngles(ang)
+				link:SetupBones()
+				link:DrawModel()
+				odd, off = not odd, off + STEP
+			end
+			off = off - len
 		end
-		off, i = off - len, i + 1
 	end
 end
 
-function SWEP:DrawWorldModel2(...)
-	if IsValid(self.worldModel) and self.worldModel:GetMaterial() ~= "models/effects/vol_light001" then self.worldModel:SetMaterial("models/effects/vol_light001") end
-	return self.BaseClass.DrawWorldModel2(self, ...)
+-- Find the sag that uses the same length of chain as the hands move.
+-- A taut chain has no slack. Both endpoints stay on the palms.
+local function Sag(left, right)
+	local delta = left - right
+	if delta:LengthSqr() >= 26 * 26 then return 0 end
+	local horizontal = (delta.x * delta.x + delta.y * delta.y) / 100
+	local lo, hi = 0, 13
+	for pass = 1, 8 do
+		local sag, length = (lo + hi) * 0.5, 0
+		for i = 1, 10 do
+			local dz = delta.z * 0.1 - sag * (11 - 2 * i) * 0.04
+			length = length + math.sqrt(horizontal + dz * dz)
+		end
+		if length < 26 then lo = sag else hi = sag end
+	end
+	return (lo + hi) * 0.5
 end
 
 -- the fists come together, tear apart, and the back and the head go with it
@@ -127,7 +163,7 @@ function hg.ChainPose(ent, ply, wep)
 end
 
 local pts = {}
-function SWEP:DrawPostWorldModel()
+function SWEP:DrawPostWorldModel(drawnBody)
 	local owner = self:GetOwner()
 	if not IsValid(owner) then
 		local c, a = self:WorldSpaceCenter(), self:GetAngles()
@@ -137,7 +173,8 @@ function SWEP:DrawPostWorldModel()
 		end
 		return Links(pts, 23)
 	end
-	local ent, wm = hg.GetCurrentCharacter(owner), self.worldModel
+	local ent = IsValid(drawnBody) and drawnBody or hg.GetCurrentCharacter(owner)
+	local wm = self.worldModel
 	if not IsValid(ent) then return end
 	local function Hand(side)
 		local b = ent:LookupBone("ValveBiped.Bip01_" .. side .. "_Hand")
@@ -166,8 +203,7 @@ function SWEP:DrawPostWorldModel()
 		-- whichever way round it runs
 		if got[1]:DistToSqr(R) > got[#got]:DistToSqr(R) then for i = #got, 1, -1 do Add(got[i]) end else for i = 1, #got do Add(got[i]) end end
 	else
-		local far = L:Distance(R)
-		local slack = math.Clamp((26 - far) * 0.42, 0.4, 11)
+		local slack = Sag(L, R)
 		for i = 1, 9 do
 			local t = i / 10
 			local p = LerpVector(t, R, L)

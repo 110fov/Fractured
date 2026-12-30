@@ -125,6 +125,7 @@ net.Receive("hg_perf_server", function(_, ply)
 end)
 
 local function Oldest(list, max, time)
+	if time <= 0 and (max <= 0 or #list <= max) then return end
 	table.sort(list, function(a, b) return a:GetCreationTime() < b:GetCreationTime() end)
 	local over, now = max > 0 and #list - max or 0, CurTime()
 	for i, ent in ipairs(list) do
@@ -157,7 +158,7 @@ timer.Create("hg_perf_leftovers", 2, 0, function()
 	max, time = cvDrops:GetInt(), cvDropTime:GetFloat()
 	if max > 0 or time > 0 then
 		local list = {}
-		for _, wep in ipairs(ents.GetAll()) do
+		for _, wep in ents.Iterator() do
 			-- only what a player dropped: loot placed on the map stays
 			if wep:IsWeapon() and wep.hgDropped and not IsValid(wep:GetOwner()) and not wep:IsPlayerHolding() then list[#list + 1] = wep end
 		end

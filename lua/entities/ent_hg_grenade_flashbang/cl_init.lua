@@ -13,6 +13,8 @@ end
 
 net.Receive("flashbang",function()
 	local pos = net.ReadVector()
+	local lply = LocalPlayer()
+	if not IsValid(lply) then return end
 	 
 
 	local time = math.Clamp(5200-(lply:GetPos():Distance(pos)), 1, 5)
@@ -26,7 +28,8 @@ net.Receive("flashbang",function()
 		hg.AddFlash(viewsetup.origin,IsLookingFlash,pos,time*5,50000)
 	end
 	hook.Add("RenderScreenspaceEffects", "Flashed", function()
-		if lply.tinnitus - CurTime() < 0 then lply.tinnitus = nil
+		if not IsValid(lply) or not lply.tinnitus or lply.tinnitus <= CurTime() then
+			if IsValid(lply) then lply.tinnitus = nil end
 			hook.Remove("RenderScreenspaceEffects", "Flashed")
 			return
 		end

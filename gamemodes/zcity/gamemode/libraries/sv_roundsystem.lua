@@ -406,7 +406,7 @@ hook.Add("InitPostEntity", "loadbigmap", function()
 	if filik then
 		local tbl = util.JSONToTable(filik)
 
-		if tbl[game.GetMap()] then
+		if istable(tbl) and isnumber(tbl[game.GetMap()]) then
 			ZBATTLE_BIGMAP = tbl[game.GetMap()]
 		end
 	end
@@ -415,13 +415,19 @@ end)
 COMMANDS.bigmap = {
 	function(ply, args)
 		if not ply:IsAdmin() then ply:ChatPrint("You don't have access") return end
-		ZBATTLE_BIGMAP = tonumber(args[1])
+		local size = tonumber(args[1])
+		if not size then ply:ChatPrint("Usage: bigmap <distance>") return end
+		local saved = file.Read("zbattle/mapsizes.json", "DATA")
+		local tbl = {}
+		if saved then
+			tbl = util.JSONToTable(saved)
+			if not istable(tbl) then ply:ChatPrint("Could not read mapsizes.json. Settings unchanged.") return end
+		end
+		ZBATTLE_BIGMAP = size
 		ply:ChatPrint("Distance for big map: " .. ZBATTLE_BIGMAP)
 		zb.RerollChances()
 
 		file.CreateDir("zbattle")
-
-		local tbl = util.JSONToTable(file.Read("zbattle/mapsizes.json", "DATA") or util.TableToJSON({[game.GetMap()] = ZBATTLE_BIGMAP}))
 
 		tbl[game.GetMap()] = ZBATTLE_BIGMAP
 
@@ -615,21 +621,21 @@ zb.RoundList = zb.RoundList or {}
 zb.QueuedModes = zb.FilterQueuedModes(zb.QueuedModes or {})
 
 function zb.CheckChances()
-	if #zb.RoundList == 0 then
+	if not zb.nextround and #zb.RoundList == 0 then
 		zb.RerollChances()
 	end
 
 	local nextrnd = zb.nextround or zb.RoundList[1]
-	print("Next round is: "..zb.GetRoundName(nextrnd).." ("..nextrnd..")")
+	print("Next round is: "..(zb.GetRoundName(nextrnd) or "Unknown").." ("..tostring(nextrnd)..")")
 
 	if #zb.QueuedModes > 0 then
 		print("Queued game modes:")
 		for i=1, #zb.QueuedModes do
-			print("  "..i..": "..zb.GetRoundName(zb.QueuedModes[i]).." ("..zb.QueuedModes[i]..")")
+			print("  "..i..": "..(zb.GetRoundName(zb.QueuedModes[i]) or "Unknown").." ("..zb.QueuedModes[i]..")")
 		end
 	else
 		for i=1,#zb.RoundList do
-			print("Round "..(i+1).." will be "..zb.GetRoundName(zb.RoundList[i]).." ("..zb.RoundList[i]..")")
+			print("Round "..(i+1).." will be "..(zb.GetRoundName(zb.RoundList[i]) or "Unknown").." ("..zb.RoundList[i]..")")
 		end
 	end
 end
@@ -718,9 +724,7 @@ function zb.SetRoundList(newList)
 		zb.nextround = table.remove(newLista, 1)
 		zb.RoundList = newLista
 	else
-		zb.RerollChances()
-
-		zb.nextround = table.remove(zb.RoundList, 1)
+		zb.RerollChances() -- already sets nextround
 	end
 end
 
@@ -854,10 +858,10 @@ function zb:RoundStart()
 
 	zb.RoundList = zb.RoundList or {}
 	if #zb.RoundList == 0 then
-		SafeCall("RerollChances", zb.RerollChances)
+		if SafeCall("RerollChances", zb.RerollChances) then nextMode = zb.nextround end
+	else
+		nextMode = table.remove(zb.RoundList, 1)
 	end
-
-	nextMode = table.remove(zb.RoundList or {}, 1)
 	if nextMode and not zb:GetMode(nextMode) then nextMode = "hmcd" end
 
 	local chosenMode = (forcemode ~= "random" and forcemode) or (nextMode or "hmcd")

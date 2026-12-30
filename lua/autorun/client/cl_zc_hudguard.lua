@@ -25,8 +25,10 @@ local LOG = "zc_hud_errors.txt"
 -- (cl_round_intro.lua) can look through the guard instead of stacking layers.
 ZC_HUDGUARD_WRAPPERS = ZC_HUDGUARD_WRAPPERS or setmetatable({}, {__mode = "k"}) -- wrapper fn -> true
 ZC_HUDGUARD_INNER = ZC_HUDGUARD_INNER or setmetatable({}, {__mode = "k"})       -- wrapper fn -> guarded fn
+ZC_HUDGUARD_INFO = ZC_HUDGUARD_INFO or setmetatable({}, {__mode = "k"})         -- wrapper fn -> "event / id"
 local wrappers = ZC_HUDGUARD_WRAPPERS
 local innerOf = ZC_HUDGUARD_INNER
+local guardInfo = ZC_HUDGUARD_INFO
 local reported = {}
 
 local function Report(event, id, err)
@@ -62,7 +64,32 @@ local function Wrap(event, id, fn)
 	end
 	wrappers[wrapper] = true
 	innerOf[wrapper] = fn
+	guardInfo[wrapper] = key
 	return wrapper
+end
+
+-- Wrapping an already-guarded hook again is both wasted work and, worse, it
+-- hides our wrapper from addons that wrap the current hook on a timer and
+-- compare against their previous wrapper (the phone addon's CanBeSeenOrNot
+-- and zchat's head painter did that). They would see our new wrapper as a
+-- foreign function every few seconds and add another layer for the whole
+-- session. A function closing over our guarded wrapper is already protected
+-- by the inner guard, so leave it untouched and keep its identity.
+local function WrapsGuarded(fn, key, depth)
+	if not isfunction(fn) or not (debug and debug.getupvalue) then return false end
+	depth = depth or 0
+	if depth > 3 then return false end
+	local i = 1
+	while true do
+		local name, val = debug.getupvalue(fn, i)
+		if not name then break end
+		if isfunction(val) then
+			if wrappers[val] and guardInfo[val] == key then return true end
+			if depth < 3 and not wrappers[val] and WrapsGuarded(val, key, depth + 1) then return true end
+		end
+		i = i + 1
+	end
+	return false
 end
 
 local function Guard()
@@ -74,7 +101,10 @@ local function Guard()
 				if isfunction(fn) and not wrappers[fn] then
 					-- object-bound hooks (entity / panel ids) only while their object is valid
 					if isstring(id) or (not isnumber(id) and not isbool(id) and id.IsValid and id:IsValid()) then
-						hook.Add(event, id, Wrap(event, id, fn))
+						local key = event .. " / " .. tostring(id)
+						if not WrapsGuarded(fn, key) then
+							hook.Add(event, id, Wrap(event, id, fn))
+						end
 					end
 				end
 			end

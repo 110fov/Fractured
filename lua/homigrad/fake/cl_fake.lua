@@ -258,7 +258,8 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 	if not IsValid(ply) then return end
 	if not IsValid(follow) then return end
-	if not follow:LookupBone("ValveBiped.Bip01_Head1") then return end
+	local headBone = follow:LookupBone("ValveBiped.Bip01_Head1")
+	if not headBone then return end
 	
 	local vpang = GetViewPunchAngles2() + GetViewPunchAngles3()
 	vpang[3] = 0
@@ -331,16 +332,16 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 			deathlerp = LerpFT(0.05,deathlerp,1)
 			local angdeath = LerpAngle(deathlerp,deathLocalAng,att_Ang)
 
-			if not follow:GetManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1")):IsEqualTol(vecZero,0.001) then
-				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"), (ownFake or firstPerson) and vecPochtiZero or vecFull )
+			if not follow:GetManipulateBoneScale(headBone):IsEqualTol(vecZero,0.001) then
+				follow:ManipulateBoneScale(headBone, (ownFake or firstPerson) and vecPochtiZero or vecFull )
 				if ownFake then follow.HG_HeadHidden = true end
 			end
 
 			view.origin = pos
 			view.angles = att_Ang
 		else
-			if not follow:GetManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1")):IsEqualTol(vecZero,0.001) then
-				follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"), ownFake and vecPochtiZero or (lerpasad > 0.9 and vecFull or vecPochtiZero))
+			if not follow:GetManipulateBoneScale(headBone):IsEqualTol(vecZero,0.001) then
+				follow:ManipulateBoneScale(headBone, ownFake and vecPochtiZero or (lerpasad > 0.9 and vecFull or vecPochtiZero))
 				if ownFake then follow.HG_HeadHidden = true end
 			end
 
@@ -453,11 +454,11 @@ local indexes = {}
 net.Receive("Player Ragdoll", function()
 	--local ply, ragdoll_index = net.ReadEntity(), net.ReadInt(32) --,net_ReadTable()
 	local ply, ragdoll, ragdoll_index = net.ReadEntity(), net.ReadEntity2() --,net_ReadTable()
-	if not ragdoll_index then return end
+	if not ragdoll_index or not IsValid(ply) then return end
 	local ragdoll = IsValid(ragdoll) and ragdoll
 	--print(ragdoll)
 
-	if ragdoll_index == 0 and IsValid(ply) then
+	if ragdoll_index == 0 then
 		local fade = net.ReadFloat()
 		hg.KeepLastPose(ply, fade > 0 and fade or 0.8)
 	end
@@ -502,12 +503,13 @@ function hg.UnfakeBlend(ent, ply)
 	k = k * k * (3 - 2 * k)
 
 	local head = ply == lply and lply == GetViewEntity() and not hg.OtherEye and ent:LookupBone("ValveBiped.Bip01_Head1")
+	-- SetMatrix replaces all four components for each bone.
+	local q1, q2 = Quaternion(), Quaternion()
 	for i = 0, ent:GetBoneCount() - 1 do
 		local a, m2 = pose[i], ply:GetBoneMatrix(i)
 		if not a or not m2 then continue end
 		fadeA:SetAngles(a[2])
 		fadeB:SetAngles(m2:GetAngles())
-		local q1, q2 = Quaternion(), Quaternion()
 		q1:SetMatrix(fadeA)
 		q2:SetMatrix(fadeB)
 		fadeMat:Identity()
@@ -604,12 +606,6 @@ hook.Add("RagdollEntityCreated", "RagdollFinder", function(ply, ent, key)
 		follow = ragdoll
 
 		if follow and hg.IsChanged(follow,1,tblfollow) then
-			if IsValid(tblfollow[1]) then
-				//tblfollow[1]:ManipulateBoneScale(tblfollow[1]:LookupBone("ValveBiped.Bip01_Head1"),vecFull)
-			elseif IsValid(follow) and not follow:GetManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1")):IsEqualTol(vecZero,0.001) then
-				//follow:ManipulateBoneScale(follow:LookupBone("ValveBiped.Bip01_Head1"),vecPochtiZero)
-			end
-
 			tblfollow[1] = follow
 		end
 	end
@@ -619,7 +615,10 @@ hook.Add("RagdollEntityCreated", "RagdollFinder", function(ply, ent, key)
 		ragdoll.ply = ply
 		ragdoll.organism = ply.organism
 
-		hg.ragdolls[#hg.ragdolls + 1] = ragdoll
+		-- Death and fake-body notifications can refer to the same entity.
+		if not table.HasValue(hg.ragdolls, ragdoll) then
+			hg.ragdolls[#hg.ragdolls + 1] = ragdoll
+		end
 		
 		ragdoll:CallOnRemove("RagdollRemove",function()
 			hook.Run("RagdollRemove",ply,ragdoll)
@@ -630,14 +629,14 @@ hook.Add("RagdollEntityCreated", "RagdollFinder", function(ply, ent, key)
 		ply.FakeRagdoll = ragdoll
 		hook_Run("Fake", ply, ragdoll)
 	else
-		if IsValid(ply.FakeRagdoll) then
+		if IsValid(oldrag) then
 			ply.fakecd = CurTime() + 2
 		end
 
 		if IsValid(ply) then ply:SetNoDraw(false) end
 		ply:SetRenderMode(RENDERMODE_NORMAL)
 		
-		oldrag.ply = nil
+		if IsValid(oldrag) then oldrag.ply = nil end
 		//ply.FakeRagdollOld = oldrag
 
 		ply.FakeRagdoll = nil
@@ -790,12 +789,25 @@ function hg.GetCurrentCharacter(ply)
 	return (IsValid(ply.FakeRagdoll) and ply.FakeRagdoll) or ply
 end
 
+-- GoreCalc can shrink a camera-hidden head again to 0.01. Clear the
+-- camera flag on release, but never undo a missing or amputated head.
+local function RestoreCameraHead(rag)
+	local hidden = rag.HG_HeadHidden
+	rag.HG_HeadHidden = nil
+	local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
+	if not bone then return end
+	local scale = rag:GetManipulateBoneScale(bone)
+	if not scale:IsEqualTol(vecPochtiZero, 0.001) and not (hidden and scale:IsEqualTol(headSmall, 0.001)) then return end
+	if hg.HeadGone and hg.HeadGone(rag) then return end
+	rag:ManipulateBoneScale(bone, vecFull)
+end
+
 hook.Add("Player Spawn", "fuckingremoveragdoll", function(ply)
 	local ragdoll = ply:GetNWEntity("FakeRagdoll")
 	
 	if IsValid(ragdoll) then
 		ragdoll:SetNWEntity("ply", NULL)
-		ragdoll:ManipulateBoneScale(ragdoll:LookupBone("ValveBiped.Bip01_Head1"), Vector(1, 1, 1))
+		RestoreCameraHead(ragdoll)
 	end
 	--FUCKING SHIT
 	if IsValid(ply.FakeRagdoll) then
@@ -811,14 +823,8 @@ hook.Add("Player Spawn", "fuckingremoveragdoll", function(ply)
 		-- your corpse, but only the NW FakeRagdoll was restored above, so old
 		-- corpses kept a shrunk head bone and every head / face accessory on
 		-- them was skipped (DrawAccesories hides accessories on a shrunk bone).
-		-- Restore every corpse that still has the first-person shrink (exactly
-		-- vecPochtiZero; a removed head is vecZero and stays as it is).
 		for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
-			local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
-			if bone and (rag.HG_HeadHidden or rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001)) then
-				rag:ManipulateBoneScale(bone, vecFull)
-				rag.HG_HeadHidden = nil
-			end
+			RestoreCameraHead(rag)
 		end
 	end
 
@@ -907,11 +913,7 @@ timer.Create("HG_CorpseHeadRestore", 0.5, 0, function()
 	local viewing = (not lp:Alive()) and follow or nil
 	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
 		if rag == ownFake or rag == viewing then continue end
-		local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
-		if bone and rag:GetManipulateBoneScale(bone):IsEqualTol(vecPochtiZero, 0.001) then
-			rag:ManipulateBoneScale(bone, vecFull)
-			rag.HG_HeadHidden = nil
-		end
+		RestoreCameraHead(rag)
 	end
 end)
 

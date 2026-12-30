@@ -53,7 +53,6 @@ hg.bone.matrixManual_Name = tbl
 local matrix, matrixSet
 
 local vecZero, angZero, vecFull = Vector(0, 0, 0), Angle(0, 0, 0), Vector(1, 1, 1)
-local layer, name, boneName, boneID
 
 local function reset(ply)
 	ply.manipulated = ply.manipulated or {}
@@ -61,7 +60,7 @@ local function reset(ply)
 	ply.manipulate = {}
 	ply.matrixes = {}
 	
-	for bone = 0, ply:GetBoneCount() do
+	for bone = 0, ply:GetBoneCount() - 1 do
 		ply:ManipulateBonePosition(bone, vecZero, true)
 		ply:ManipulateBoneAngles(bone, angZero, true)
 		ply:ManipulateBoneScale(bone, vecFull, true)
@@ -70,18 +69,25 @@ local function reset(ply)
 	ply.manipulated = {}
 end
 
-local function createLayer(ply, layer, lookup_name)
-	boneName = hg.bone.matrixManual_Name[lookup_name]
-	boneID = isnumber(lookup_name) and lookup_name or ply:LookupBone(boneName)
-	
-	if not boneID then return end
+local function resolveBone(ply, name)
+	if isnumber(name) then return name end
+	return ply:LookupBone(hg.bone.matrixManual_Name[name] or name)
+end
 
-	ply.manipulated = ply.manipulated or {}
-	ply.manipulated[boneID] = ply.manipulated[boneID] or {}
-	ply.manipulated[boneID].Pos = ply.manipulated[boneID].Pos or Vector(0, 0, 0)
-	ply.manipulated[boneID].Ang = ply.manipulated[boneID].Ang or Angle(0, 0, 0)
-	ply.manipulated[boneID].layers = ply.manipulated[boneID].layers or {}
-	ply.manipulated[boneID].layers[layer] = ply.manipulated[boneID].layers[layer] or {Pos = Vector(0, 0, 0), Ang = Angle(0, 0, 0)}
+local function createLayer(ply, layer, id)
+	local bones = ply.manipulated or {}
+	ply.manipulated = bones
+	local bone = bones[id]
+	if not bone then
+		bone = {Pos = Vector(), Ang = Angle(), layers = {}}
+		bones[id] = bone
+	end
+	local state = bone.layers[layer]
+	if not state then
+		state = {Pos = Vector(), Ang = Angle()}
+		bone.layers[layer] = state
+	end
+	return bone, state
 end
 
 hook.Add("Player Getup", "homigrad-bones", function(ply) reset(ply) end)
@@ -155,26 +161,19 @@ local function recursive_bones(ply, bone)
 	end
 end
 
-local dtime
 function hg.HomigradBones(ply, dtime)
-	--if !IsValid(ply) or !ply:IsPlayer() or !ply:Alive() or IsValid(ply.FakeRagdoll) then return end
-	if !IsValid(ply) or !ply:IsPlayer() or !ply:Alive() then return end
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
+	if CLIENT and (not ply.shouldTransmit or ply.NotSeen) then return end
 
-	local dist = CLIENT and LocalPlayer():GetPos():Distance(ply:GetPos()) or 0
-	local drawdistance = CLIENT and hg_anims_draw_distance:GetInt() or 0
+	local now = SysTime()
+	local dtime2 = now - (ply.timeFrameasd or (now - 1))
+	if CLIENT then
+		local fps = hg_anim_fps:GetInt()
+		if dtime2 < 1 / (fps ~= 0 and fps or 99999) then return end
+	elseif dtime2 < 0.2 then return end
+
+	ply.timeFrameasd = now
 	local time = CurTime()
-	
-	if CLIENT and (!ply.shouldTransmit or ply.NotSeen) then return end
-
-	local dtime2 = SysTime() - (ply.timeFrameasd or (SysTime() - 1))
-	local fps = CLIENT and (hg_anim_fps:GetInt() != 0 and hg_anim_fps:GetInt() or 99999) or 15
-	
-	if CLIENT and (dtime2 < 1 / fps) then return end
-	if SERVER and dtime2 < 0.2 then return end
-	
-	//dtime = dtime2
-	ply.timeFrameasd = SysTime()
-
 	hook_Run("Bones", ply, dtime2)
 	
 	--[[for bonename, tbl in pairs(ply.manipulated) do
@@ -205,16 +204,24 @@ function hg.HomigradBones(ply, dtime)
 
 	if not ply.manipulated then reset(ply) return end
 	
-	for bone, tbl in pairs(ply.manipulated) do
-		for layer, tbl in pairs(tbl.layers) do
-			if (tbl.lastset != time) then
-				if tbl.Pos:IsEqualTol(vector_origin, 0.01) and tbl.Ang:IsEqualTol(angle_zero, 0.01) then
-					ply.manipulated[bone] = nil
-
-					continue
+	for id, bone in pairs(ply.manipulated) do
+		for layer, state in pairs(bone.layers) do
+			if state.lastset ~= time then
+				if state.Pos:IsEqualTol(vector_origin, 0.01) and state.Ang:IsEqualTol(angle_zero, 0.01) then
+					-- A finished recoil layer must not discard an active lean or aim.
+					bone.layers[layer] = nil
+					if next(bone.layers) then
+						bone.Pos:Sub(state.Pos)
+						bone.Ang:Sub(state.Ang)
+						hg.bone.SetRaw(ply, id, bone.Pos, bone.Ang)
+					else
+						ply:ManipulateBonePosition(id, vector_origin, false)
+						ply:ManipulateBoneAngles(id, angle_zero, false)
+						ply.manipulated[id] = nil
+					end
+				else
+					hg.bone.Set(ply, id, vector_origin, angle_zero, layer, 0.01, dtime2)
 				end
-
-				hg.bone.Set(ply, bone, vector_origin, angle_zero, layer, 0.01, dtime2, true)
 			end
 		end
 	end
@@ -388,54 +395,40 @@ hook.Add("Player Think", "homigrad-bones", function(ply, time, dtime)
 	hg.HomigradBones(ply, dtime)
 end)
 
-function hg.bone.Set(ply, lookup_name, vec, ang, layer, lerp, dtime2)
-	local dtime = dtime2 or dtime
-	boneName = hg.bone.matrixManual_Name[lookup_name]
-	boneID = isnumber(lookup_name) and lookup_name or ply:LookupBone(boneName ~= nil and boneName or lookup_name)
-
-	if not boneID then return end
-	
-	layer = layer or "unspecified"
-
-	if layer and layer != "all" then
-		createLayer(ply, layer, boneID)
-		
-		if lerp then
-			vec = LerpVector(hg.lerpFrameTime(lerp, dtime), ply.manipulated[boneID].layers[layer].Pos, vec)
-			ang = LerpAngle(hg.lerpFrameTime(lerp, dtime), ply.manipulated[boneID].layers[layer].Ang, ang)
-		end
-		
-		local oldpos, oldang = hg.bone.Get(ply, boneID)
-		--print(oldang)
-		local setPos = oldpos - ply.manipulated[boneID].layers[layer].Pos + vec
-		local setAng = oldang - ply.manipulated[boneID].layers[layer].Ang + ang
-
-		hg.bone.SetRaw(ply, boneID, setPos, setAng)
-
-		--print(layer, lookup_name, oldang, ply.layers[layer][lookup_name].Ang, ang, setAng)
-
-		ply.manipulated[boneID].layers[layer].Pos = -(-vec)
-		ply.manipulated[boneID].layers[layer].Ang = -(-ang)
-		ply.manipulated[boneID].layers[layer].lastset = CurTime()
+function hg.bone.Set(ply, lookup_name, vec, ang, layer, lerp, dtime)
+	local id = resolveBone(ply, lookup_name)
+	if not id or layer == "all" then return end
+	local bone, state = createLayer(ply, layer or "unspecified", id)
+	if lerp then
+		local fraction = hg.lerpFrameTime(lerp, dtime)
+		vec = LerpVector(fraction, state.Pos, vec)
+		ang = LerpAngle(fraction, state.Ang, ang)
 	end
-end
---PrintTable(Player(3).manipulated)
-function hg.bone.SetRaw(ply, boneID, vec, ang)
-	ply.manipulated = ply.manipulated or {}
-	ply.manipulated[boneID] = ply.manipulated[boneID] or {}
 
-	ply.manipulated[boneID].Pos = vec
-	ply.manipulated[boneID].Ang = ang
-	
-	ply:ManipulateBonePosition(boneID, vec, false)
-	ply:ManipulateBoneAngles(boneID, ang, false)
+	-- Keep the original subtraction/addition order. The caller can reuse its inputs.
+	local pos, rot = bone.Pos - state.Pos, bone.Ang - state.Ang
+	pos:Add(vec)
+	rot:Add(ang)
+	hg.bone.SetRaw(ply, id, pos, rot)
+	state.Pos:Set(vec)
+	state.Ang:Set(ang)
+	state.lastset = CurTime()
+end
+
+function hg.bone.SetRaw(ply, id, vec, ang)
+	ply.manipulated = ply.manipulated or {}
+	local bone = ply.manipulated[id]
+	if not bone then
+		bone = {layers = {}}
+		ply.manipulated[id] = bone
+	end
+	bone.Pos, bone.Ang = vec, ang
+	ply:ManipulateBonePosition(id, vec, false)
+	ply:ManipulateBoneAngles(id, ang, false)
 end
 
 function hg.bone.Get(ply, lookup_name)
-	boneName = hg.bone.matrixManual_Name[lookup_name]
-	boneID = isnumber(lookup_name) and lookup_name or ply:LookupBone(boneName)
-
-	if not boneID or not ply.manipulated[boneID] then return end
-
-	return ply.manipulated[boneID].Pos, ply.manipulated[boneID].Ang
+	local id = resolveBone(ply, lookup_name)
+	local bone = id and ply.manipulated and ply.manipulated[id]
+	if bone then return bone.Pos, bone.Ang end
 end

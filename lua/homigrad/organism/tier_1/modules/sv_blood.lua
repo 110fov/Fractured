@@ -148,7 +148,9 @@ module[2] = function(owner, org, mulTime)
 	if #org.wounds > 0 then
 		local ent = IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
 		
-		for i, wound in pairs(org.wounds) do
+		-- Keep emission order and publish only the final wound list.
+		local kept = 0
+		for i, wound in ipairs(org.wounds) do
 			local rand1 = math.Rand(4, 10) * 1
 			local rand2 = math.Rand(0.5, 1) * 1
 			local bleed = rand1 * wound[1] * mulTime * math.max(org.pulse, 20) / 70 * 2.0 * (1 - math.min(adrenaline / 6, 0.5)) * org.bleedingmul * 0.02
@@ -167,8 +169,15 @@ module[2] = function(owner, org, mulTime)
 					wound[1] = max(wound[1] - coagulate, 0)
 				end
 
-				if wound[1] == 0 then table.remove(org.wounds, i) owner:SetNetVar("wounds",org.wounds) end
+				if wound[1] ~= 0 then
+					kept = kept + 1
+					org.wounds[kept] = wound
+				end
 			//end
+		end
+		if kept < #org.wounds then
+			for i = #org.wounds, kept + 1, -1 do org.wounds[i] = nil end
+			owner:SetNetVar("wounds", org.wounds)
 		end
 	end
 
@@ -187,7 +196,9 @@ module[2] = function(owner, org, mulTime)
 	local bleedoutspeed2 = 0
 	local next_arterypump = 1 / math.max(org.pulse, 10)
 	local ent = owner:IsPlayer() and IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
-	for i, wound in pairs(org.arterialwounds) do
+	local kept = 0
+	for i, wound in ipairs(org.arterialwounds) do
+		local closed = false
 		if smallArtery[wound[7]] and wound[1] > 2 then wound[1] = 2 end
 
 		local holdMul = getHeldWoundBleedMul(org, wound)
@@ -201,7 +212,7 @@ module[2] = function(owner, org, mulTime)
 		bleedoutspeed2 = bleedoutspeed2 + arterialBleed
 
 		if wound[5] + next_arterypump * 2 < time then
-			local bone = ent:LookupBone(wound[4])
+			local bone = isnumber(wound[4]) and wound[4] or ent:LookupBone(wound[4])
 			local pos, ang = ent:GetBonePosition(bone or 0)
 			if not ang then
 				ang = ent:GetAngles()
@@ -219,12 +230,18 @@ module[2] = function(owner, org, mulTime)
 			end
 
 			if wound[1] == 0 then
-				table.remove(org.arterialwounds, i)
-				owner:SetNetVar("arterialwounds", org.arterialwounds)
-
+				closed = true
 				org[wound[7]] = 0
 			end
 		end
+		if not closed then
+			kept = kept + 1
+			org.arterialwounds[kept] = wound
+		end
+	end
+	if kept < #org.arterialwounds then
+		for i = #org.arterialwounds, kept + 1, -1 do org.arterialwounds[i] = nil end
+		owner:SetNetVar("arterialwounds", org.arterialwounds)
 	end
 	bleedoutspeed2 = bleedoutspeed2 / next_arterypump
 

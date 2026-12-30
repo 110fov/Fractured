@@ -21,7 +21,7 @@ end
 function SWEP:KeyDown(key)
 	-- a gun in each hand: every one has its own button (homigrad/sh_dual_wield.lua)
 	local D = hg.Dual
-	local side = D and D.Side(self)
+	local side = D and (key == IN_ATTACK or key == IN_ATTACK2 or key == IN_RELOAD) and D.Side(self)
 	if side then return D.Key(self, side, key) end
 	return hg.KeyDown(self:GetOwner(),key)
 end

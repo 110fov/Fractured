@@ -27,7 +27,8 @@ end
 
 --!! fix ts shit
 function SWEP:Step_HolsterDeploy(time)
-	self.deploy = self:GetDeploy() != 0 and self:GetDeploy() or nil
+	local deploy = self:GetDeploy()
+	self.deploy = deploy ~= 0 and deploy or nil
 	--self.holster = self:GetHolster() != 0 and self:GetHolster() or nil
 
 	if self.deploy and self.deploy < time then if self.Deploy_End then self:Deploy_End() end end

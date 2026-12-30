@@ -5,6 +5,7 @@ hg = hg or {}
 hg.bloodparticles1 = bloodparticles1
 
 local tr = {
+	output = {},
 	//filter = function(ent) return not ent:IsPlayer() and not ent:IsRagdoll() end
 }
 
@@ -42,16 +43,14 @@ hg.bloodcount = hg.bloodcount or 0
 bloodparticles_hook[1] = function(anim_pos,mul)
 	 
 	local int = hg_blood_draw_distance:GetInt()
-	local pos = lply:EyePos()
+	if #bloodparticles1 == 0 then return end
+	local pos = LocalPlayer():EyePos()
 	--render.OverrideBlend( true, BLEND_SRC_ALPHA, BLEND_ONE, BLENDFUNC_ADD )
 	local dstsqr = int * int
-	local lplypos = LocalPlayer():EyePos()
-	local lplyang = LocalPlayer():EyeAngles():Forward()
 	for i = 1, #bloodparticles1 do
 		local part = bloodparticles1[i]
 		if not part then continue end
-		if (pos - lplypos):Dot(lplyang) < 0 then continue end
-		if (part[2] - pos):LengthSqr() > dstsqr then continue end
+		if part[2]:DistToSqr(pos) > dstsqr then continue end
 		--if !hg.isVisible(part[1],LocalPlayer():GetShootPos(),LocalPlayer(),MASK_VISIBLE) then continue end
 		--render_SetMaterial(part[4])
 		local pos = LerpVector(anim_pos, part[2], part[1])
@@ -61,14 +60,15 @@ bloodparticles_hook[1] = function(anim_pos,mul)
 			render_DrawSprite(pos, part[5], part[6], col_red)
 		else
 			render_SetMaterial(mat_huy)
-			render_DrawBeam(pos - (part[2] - part[1]) * 0.5 / mul / 24,pos + (part[2] - part[1]) * 0.5 / mul / 24, 1, 0, 1, part[9] or (part.artery and col_red or col_red_darker) )
+			local half = (part[2] - part[1]) * 0.5 / mul / 24
+			render_DrawBeam(pos - half, pos + half, 1, 0, 1, part[9] or (part.artery and col_red or col_red_darker))
 		end
 	end
 	--render.OverrideBlend( false )
 end
 
 local function decalBlood(pos, normal, hitTexture, artery, owner)
-	local vec = tostring(math.Round(pos[1]))..tostring(math.Round(pos[2]))..tostring(math.Round(pos[3]))
+	local vec = math.Round(pos[1]) .. "," .. math.Round(pos[2]) .. "," .. math.Round(pos[3])
 
 	hg.bloodpositions[vec] = (hg.bloodpositions[vec] or 0) + 1
 	hg.bloodcount = hg.bloodcount + 1
@@ -145,7 +145,7 @@ bloodparticles_hook[2] = function(mul)
 		tr.endpos = tr.start + part[3] * mul
 		tr.collisiongroup = COLLISION_GROUP_WORLD
 
-		result = util_TraceLine(tr)
+		local result = util_TraceLine(tr)
 		local hitPos = result.HitPos
 		
 		if radiusSqr < hitPos:LengthSqr() then table_remove(bloodparticles1, i) continue end

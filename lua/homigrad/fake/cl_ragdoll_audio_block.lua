@@ -1,9 +1,7 @@
--- Ragdoll physics audio is disabled. The body-scrape system and its custom
--- drag loops were removed, so no ragdoll floor scrape or impact audio should
--- play. This client-side guard catches engine physics sounds as well as the
--- server-side blocker in sv_ragdoll_fall_sounds.lua.
-
+-- The scrape fallback registers the same filter. Keep a single hook
+-- regardless of load order, including installs with only this file.
 if not CLIENT then return end
+if (hook.GetTable().EntityEmitSound or {}).HG_BlockRagdollBodyImpact then return end
 
 local function IsRagdollEntity(ent)
     if not IsValid(ent) then return false end

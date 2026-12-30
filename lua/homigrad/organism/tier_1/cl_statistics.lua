@@ -28,16 +28,13 @@ net.Receive("organism_send", function()
 	if !IsValid(ply) then return end
 	if spectatov_ne_trogaem and (ply == LocalPlayer():GetNWEntity("spect",nil)) and not LocalPlayer():Alive() then return end
 	
-	local old_org = table.Copy(ply.organism)
-	ply.organism = old_org
-
-	ply.new_organism = org
-
-	--print(org.owner,org.blood)
-	
-	if not ply.organism or force then
+	-- A first or forced update has no previous state to interpolate from.
+	if force or not ply.organism then
 		ply.organism = org
+	else
+		ply.organism = table.Copy(ply.organism)
 	end
+	ply.new_organism = org
 
 	if ply:IsPlayer() or ply:IsNPC() then
 		org.health = ply:Health()
@@ -45,7 +42,7 @@ net.Receive("organism_send", function()
 	
 	local rag = ply:GetNWEntity("FakeRagdoll")
 	if IsValid(rag) then
-		rag.organism = old_org
+		rag.organism = ply.organism
 		rag.new_organism = org
 	end
 
@@ -264,28 +261,42 @@ local function getTextTable(org)
 	return textList
 end
 
-local function LerpVariables(lerp,org_source,org_target)
-	if not org_source or not org_target then return end
-	for i, v in ipairs(list) do		
-		if type(v) == "table" then
-			if type(v[1]) == "table" then
-				if not org_source[v[1][2]] then continue end
-				
-				org_source[v[1][2]][v[1][3]] = org_target[v[1][2]] and org_target[v[1][2]][v[1][3]] and Lerp(lerp, org_source[v[1][2]][v[1][3]] or org_target[v[1][2]][v[1][3]], org_target[v[1][2]][v[1][3]]) or nil
+-- Decode the HUD descriptors once. The separators aren't organism fields.
+local fields, nested, slots = {}, {}, {}
+for _, entry in ipairs(list) do
+	local key = istable(entry) and entry[1] or entry
+	if isstring(key) then
+		fields[#fields + 1] = key
+		if istable(entry) then slots[key] = true end
+	elseif istable(key) then
+		nested[#nested + 1] = key
+	end
+end
+
+local function blend(t, from, to)
+	if from ~= to and isnumber(from) and isnumber(to) then return Lerp(t, from, to) end
+	return to
+end
+
+local function LerpVariables(t, source, target)
+	if not source or not target or source == target then return end
+	for i = 1, #fields do
+		local key = fields[i]
+		local from, to = source[key], target[key]
+		if from ~= to then
+			if slots[key] and istable(from) and istable(to) then
+				from[1] = blend(t, from[1], to[1])
 			else
-				if not org_source[v[1]] then org_source[v[1]] = org_target[v[1]] continue end
-				
-				if type(org_source[v[1]]) == "table" then
-					org_source[v[1]][1] = org_target[v[1]] and org_target[v[1]][1] and Lerp(lerp, org_source[v[1]][1] or org_target[v[1]][1], org_target[v[1]][1]) or nil
-				else
-					org_source[v[1]] = isnumber(org_source[v[1]]) and isnumber(org_target[v[1]]) and Lerp(lerp, org_source[v[1]],org_target[v[1]]) or org_target[v[1]] or nil
-				end
+				source[key] = blend(t, from, to)
 			end
-		elseif type(org_target[v]) == "number" and type(org_source[v]) == "number" then
-			org_source[v] = Lerp(lerp, org_source[v], org_target[v])
-		else
-			org_source[v] = org_target[v]
-			--print(org_source,org_source[v])
+		end
+	end
+	for i = 1, #nested do
+		local entry = nested[i]
+		local from, to = source[entry[2]], target[entry[2]]
+		local key = entry[3]
+		if istable(from) and istable(to) and from ~= to then
+			from[key] = blend(t, from[key], to[key])
 		end
 	end
 end

@@ -299,7 +299,8 @@ function S.End(ent, ply)
 	-- your own head is folded away for your own eyes only
 	if ply == LocalPlayer() and not hg.HeadGone(ent, ply) then
 		local h = ent:LookupBone("ValveBiped.Bip01_Head1")
-		local whole = h and ply.hgPoseBones and ply.hgPoseFrame == FrameNumber() and ply.hgPoseBones[h]
+		local pose = hg.Perf and hg.Perf.GetPose and hg.Perf.GetPose(ent)
+		local whole = h and pose and hg.Perf.Token and pose.frame == hg.Perf.Token() and pose.bones[h]
 		if h and bones[h] and bones[h]:GetScale().x < 0.1 then
 			if whole then bones[h] = Matrix(whole:ToTable()) end
 			bones[h]:SetScale(Vector(1, 1, 1))

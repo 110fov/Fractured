@@ -88,25 +88,42 @@ if CLIENT then
 		["models/romka/player/combine_soldier.mdl"] = true
 	}
 
+	-- model path -> the model name used as a flex name (cached: splitting the
+	-- path twice for every armor on every render pass made garbage)
+	local flexNames = {}
+	local function FlexName(model)
+		if not model or model == "" then return end
+		local name = flexNames[model]
+		if name == nil then
+			local parts = string.Split(string.sub(model, 1, -5), "/")
+			name = parts[#parts] or false
+			flexNames[model] = name
+		end
+		return name or nil
+	end
+
 	function RenderArmors(ply, armors, ent)
 
 		if not IsValid(ply) or not armors then return end
 	
 		--if armors and #armors < 1 then return end
 		
-		local wep = ply:IsPlayer() and ply:GetActiveWeapon()
-		
-		islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer())) and GetViewEntity() == (LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect",LocalPlayer()))
+		local lp = LocalPlayer()
+		local spec = lp:Alive() and lp or lp:GetNWEntity("spect", lp)
+		islply = ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == spec and GetViewEntity() == spec
 	
-		if islply and IsValid(wep) and whitelist[wep:GetClass()] then
-			if not ent.modelArmor then return end
-			for k,v in ipairs(ent.modelArmor) do
-				if IsValid(v) then
-					v:Remove()
-					v = nil
+		if islply then
+			local wep = ply:IsPlayer() and ply:GetActiveWeapon()
+			if IsValid(wep) and whitelist[wep:GetClass()] then
+				if not ent.modelArmor then return end
+				for k,v in ipairs(ent.modelArmor) do
+					if IsValid(v) then
+						v:Remove()
+						v = nil
+					end
 				end
+				return
 			end
-			return
 		end
 		
 	
@@ -127,12 +144,16 @@ if CLIENT then
 
 	function DrawArmors(ply, armors, ent)
 		if not IsValid(ply) or not armors then return end
-		if blmodels[ply:GetModel()] then return end
-		local lply = LocalPlayer():Alive() and LocalPlayer() or LocalPlayer():GetNWEntity("spect")
-		islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == lply and (LocalPlayer():Alive() and (GetViewEntity() == lply) or (viewmode == 1 and (hg.spectOutside or 0) < FrameNumber() - 2))
+		local plyModel = ply:GetModel()
+		if blmodels[plyModel] then return end
+		local lp = LocalPlayer()
+		local alive = lp:Alive()
+		local lply = alive and lp or lp:GetNWEntity("spect")
+		islply = not hg.OtherEye and ((ply:IsRagdoll() and hg.RagdollOwner(ply)) or ply) == lply and (alive and (GetViewEntity() == lply) or (viewmode == 1 and (hg.spectOutside or 0) < FrameNumber() - 2))
+		local currentEnt = hg.GetCurrentCharacter(ply)
 		
 		for placement, armor in pairs(armors) do
-			if placement == "torso" and blVestmodels[ply:GetModel()] then continue end
+			if placement == "torso" and blVestmodels[plyModel] then continue end
 			local armorData = hg.armor[placement][armor]
 
 			if armorData["model"] == "" then continue end
@@ -152,9 +173,10 @@ if CLIENT then
 				model:SetNoDraw(true)
 				model:SetModelScale( (fem and armorData.femscale) or armorData.scale or 1 )
 				local fallback_mat = istable(armorData.material) and armorData.material[1] or armorData.material
-				if model.materialset != ply:GetNWString("ArmorMaterials" .. armor, fallback_mat) then
-					model.materialset = ply:GetNWString("ArmorMaterials" .. armor, fallback_mat)
-					model:SetSubMaterial(0, ply:GetNWString("ArmorMaterials" .. armor, fallback_mat))
+				local matName = ply:GetNWString("ArmorMaterials" .. armor, fallback_mat)
+				if model.materialset != matName then
+					model.materialset = matName
+					model:SetSubMaterial(0, matName)
 				end
 				-- once for every model, and again when its material changes
 				if hg.FixArmorSkin and model.skinFixed ~= (model.materialset or "") then
@@ -184,7 +206,7 @@ if CLIENT then
 				end)
 			end
 			
-			local ent = hg.GetCurrentCharacter(ply)
+			local ent = currentEnt
 	
 			if not IsValid(ent) then return end
 	
@@ -196,12 +218,18 @@ if CLIENT then
 				return
 			end
 
-			local mdl = string.Split(string.sub(ent:GetModel(),1,-5),"/")[#string.Split(string.sub(ent:GetModel(),1,-5),"/")]
-			if mdl and model:GetFlexIDByName(mdl) then
-				model:SetFlexWeight(model:GetFlexIDByName(mdl),1)
+			local mdl = FlexName(ent:GetModel())
+			if mdl then
+				local flexId = model.hgFlexId
+				if model.hgFlexFor ~= mdl then
+					flexId = model:GetFlexIDByName(mdl)
+					model.hgFlexFor, model.hgFlexId = mdl, flexId
+				end
+				if flexId then model:SetFlexWeight(flexId, 1) end
 			end
 			
-			local matrix = ent:GetBoneMatrix(ent:LookupBone(armorData["bone"]))
+			local bone = ent:LookupBone(armorData["bone"])
+			local matrix = bone and ent:GetBoneMatrix(bone)
 			if not matrix then
 				return
 			end
@@ -212,7 +240,7 @@ if CLIENT then
 			model:SetRenderOrigin(pos)
 			model:SetRenderAngles(ang)
 
-			model:SetParent(ent,ent:LookupBone(armorData["bone"]))
+			model:SetParent(ent, bone)
 			
 			--model:SetupBones()
 			

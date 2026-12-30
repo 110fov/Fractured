@@ -29,8 +29,7 @@ function util.Decal(name, start, finish, filter)
 	if mapped then
 		name = mapped
 
-		local normal = (start - finish):GetNormalized()
-		if IsValid(filter) and normal.z > landFloorZ then
+		if IsValid(filter) and (start - finish):GetNormalized().z > landFloorZ then
 			landings[filter] = {pos = (start + finish) * 0.5, time = CurTime()}
 		end
 	end
@@ -62,21 +61,26 @@ local function isSolid(pos)
 	return bit.band(util.PointContents(pos), CONTENTS_SOLID) == CONTENTS_SOLID
 end
 
+-- Probe the same eight directions at every radius, reusing the trace
+-- inputs and result. The only output we need from each probe is Hit.
+local probeStart, probeEnd = Vector(), Vector()
+local probe = {start = probeStart, endpos = probeEnd, mask = MASK_DEADSOLID, output = {}}
 local function maxPoolSize(pos, limit)
+	local px, py, pz = pos.x, pos.y, pos.z
 	for size = 1, limit do
 		for x = -1, 1 do
 			for y = -1, 1 do
 				if x ~= 0 or y ~= 0 then
-					local spot = pos + Vector(x * size, y * size, 0)
-					local start = spot + vector_up
-					if not isSolid(start) and not util_TraceLine({start = start, endpos = spot - vector_up * 4, mask = MASK_DEADSOLID}).Hit then
-						return size - 1
+					local sx, sy = px + x * size, py + y * size
+					probeStart:SetUnpacked(sx, sy, pz + 1)
+					if not isSolid(probeStart) then
+						probeEnd:SetUnpacked(sx, sy, pz - 4)
+						if not util_TraceLine(probe).Hit then return size - 1 end
 					end
 				end
 			end
 		end
 	end
-
 	return limit
 end
 
@@ -184,11 +188,10 @@ local function startPool(ent, from)
 end
 
 local function recentLanding(ent, owner)
-	local best
-	for _, key in ipairs({ent, owner}) do
-		local land = landings[key]
-		if land and CurTime() - land.time < landMemory and (not best or land.time > best.time) then best = land end
-	end
+	local now = CurTime()
+	local best, other = landings[ent], landings[owner]
+	if best and now - best.time >= landMemory then best = nil end
+	if other and now - other.time < landMemory and (not best or other.time > best.time) then best = other end
 
 	if best and best.pos:DistToSqr(ent:GetPos()) < poolMoveBreak * poolMoveBreak then return best.pos end
 end
@@ -229,15 +232,19 @@ local function feedPool(ent, bleed, wounds, arterial, dt, owner)
 end
 
 local function mergePools()
+	if #pools < 2 then return end
+	-- The radius only changes inside this scan when a pool absorbs another.
+	for _, pool in ipairs(pools) do pool.mergeRadius = poolRadius(pool) end
 	for i = #pools, 1, -1 do
 		local small = pools[i]
 		if not small.dead then
 			for _, big in ipairs(pools) do
-				if big ~= small and not big.dead then
-					local reach = math.max(poolRadius(big), poolRadius(small))
-					if big.shown >= small.shown and small.pos:DistToSqr(big.pos) < reach * reach then
+				if big ~= small and not big.dead and big.shown >= small.shown then
+					local reach = math.max(big.mergeRadius, small.mergeRadius)
+					if small.pos:DistToSqr(big.pos) < reach * reach then
 						big.volume = big.volume + small.volume
 						big.shown = big.shown + small.shown
+						big.mergeRadius = poolRadius(big)
 						big.grown = math.max(big.grown, small.grown)
 						small.mergedInto = big
 						removePool(small)
@@ -256,6 +263,8 @@ local function holdPools(dt)
 		nextMerge = time + 0.1
 		mergePools()
 	end
+	if #pools == 0 then return end
+	local hide = hg and hg.MaxBlood and hg.MaxBlood() or false
 
 	for i = #pools, 1, -1 do
 		local pool = pools[i]
@@ -271,7 +280,6 @@ local function holdPools(dt)
 
 			-- blood detail at maximum draws pools of its own (homigrad/cl_max_blood.lua): this one is
 			-- then only there for footprints and for the guard against bullet marks
-			local hide = hg and hg.MaxBlood and hg.MaxBlood() or false
 			local turned = hide ~= (pool.hidden or false)
 			pool.hidden = hide
 

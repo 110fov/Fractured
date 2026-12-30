@@ -5,7 +5,8 @@ local render_SetMaterial = render.SetMaterial
 local render_DrawBeam = render.DrawBeam
 local render_DrawSprite = render.DrawSprite
 
-local tr = {}
+local tr = {output = {}}
+local flightEnd = Vector()
 local gravity = GetConVar("sv_gravity")
 local radiusSqr = 20000 * 20000
 
@@ -175,57 +176,101 @@ local function tint(col, rgb, light, alpha)
 	return col
 end
 
+-- Keep the same four most recent drops per source, newest first when
+-- searching. Reuse the records between passes without retaining owners.
+local recent, chains = {}, {}
+-- Only interpolated positions are retained for stream links. DrawBeam consumes
+-- the endpoints immediately, so they can be reused for the next drop.
+local toPart, tail, head = Vector(), Vector(), Vector()
+local minStreak = vector_up * streamMinLength
 local function drawDrops(anim_pos, mul)
+	if #hg.bloodparticles1 == 0 then return end
 	local drawDistance = GetConVar("hg_blood_draw_distance")
 	local int = drawDistance and drawDistance:GetInt() or 1024
 	local dstsqr = int * int
 	local eye = EyePos()
 	local fwd = EyeAngles():Forward()
-	local recent = {}
+	local used = 0
+	local currentMaterial, lastPos, light, lastTint
 	local linkSqr = streamLink * streamLink
 
 	for i = 1, #hg.bloodparticles1 do
 		local part = hg.bloodparticles1[i]
 		if not part then continue end
 
-		local pos = LerpVector(anim_pos, part[2], part[1])
-		local toPart = pos - eye
+		-- Fresh drops have identical endpoints until their first step.
+		local pos = part[2] == part[1] and part[2] or LerpVector(anim_pos, part[2], part[1])
+		toPart:Set(pos)
+		toPart:Sub(eye)
 		if toPart:Dot(fwd) < -16 or toPart:LengthSqr() > dstsqr then continue end
 
-		local light = render.GetLightColor(pos) + render.ComputeLighting(pos, vector_up) + render.ComputeDynamicLighting(pos, vector_up)
+		-- A pellet spray starts at one exact point. Never share light between
+		-- different positions, views or frames, even during a muzzle flash.
+		if pos ~= lastPos then
+			lastPos, lastTint = pos, nil
+			light = render.GetLightColor(pos)
+			light:Add(render.ComputeLighting(pos, vector_up))
+			light:Add(render.ComputeDynamicLighting(pos, vector_up))
+		end
 
 		if part.kishki then
-			render_SetMaterial(part[4])
+			if currentMaterial ~= part[4] then currentMaterial = part[4] render_SetMaterial(currentMaterial) end
 			lightcolor.r = math.min((part.artery and 45 or 10) * light[1] * 3, 255)
 			render_DrawSprite(pos, part[5], part[6], lightcolor)
 			continue
 		end
 
-		local col = tint(streamColor, part.artery and arterialTint or venousTint, light)
-		local gloss = tint(glossColor, glossTint, light, glossAlpha)
-		local width = (part.artery and streamWidth.arterial or streamWidth.venous) * math.Clamp((part[5] or 2) / 2, 0.6, 1.5)
-		if part.run then width = width * runWidth end
-
-		local streak = (part[2] - part[1]) * 0.5
-		if streak:LengthSqr() < streamMinLength * streamMinLength then
-			streak = streak:LengthSqr() > 0 and streak:GetNormalized() * streamMinLength or vector_up * streamMinLength
+		local rgb = part.artery and arterialTint or venousTint
+		if not lastTint then tint(glossColor, glossTint, light, glossAlpha) end
+		if lastTint ~= rgb then
+			tint(streamColor, rgb, light)
+			lastTint = rgb
 		end
-		local tail, head = pos - streak, pos + streak
+		local col, gloss = streamColor, glossColor
 
-		render_SetMaterial(mat_huy)
+		-- Only the midpoint is interpolated. All views use the same streak
+		-- between two physics steps, including short and stationary drops.
+		local streak = part.streak
+		if not part.streakReady or not part.drawWidth then
+			if not streak then streak = Vector() part.streak = streak end
+			streak:Set(part[2])
+			streak:Sub(part[1])
+			streak:Mul(0.5)
+			local len2 = streak:LengthSqr()
+			if len2 < streamMinLength * streamMinLength then
+				if len2 > 0 then
+					streak:Normalize()
+					streak:Mul(streamMinLength)
+				else
+					streak:Set(minStreak)
+				end
+			end
+			local width = (part.artery and streamWidth.arterial or streamWidth.venous) * math.Clamp((part[5] or 2) / 2, 0.6, 1.5)
+			part.drawWidth = part.run and width * runWidth or width
+			part.streakReady = true
+		end
+		local width = part.drawWidth
+		tail:Set(pos)
+		tail:Sub(streak)
+		head:Set(pos)
+		head:Add(streak)
+
+		if currentMaterial ~= mat_huy then currentMaterial = mat_huy render_SetMaterial(currentMaterial) end
 		render_DrawBeam(tail, head, width, 0, 1, col)
 
-		if not part.run then
-			local owner = part.owner or part
+		if not part.run and part.owner then
+			local owner = part.owner
 			local chain = recent[owner]
 			if not chain then
-				chain = {}
-				recent[owner] = chain
+				used = used + 1
+				chain = chains[used] or {}
+				chains[used], recent[owner] = chain, chain
+				chain.count = 0
 			end
 
 			local best, bestDist
-			for n = #chain, math.max(#chain - streamLookback + 1, 1), -1 do
-				local other = chain[n]
+			for n = chain.count, math.max(chain.count - streamLookback + 1, 1), -1 do
+				local other = chain[(n - 1) % streamLookback + 1]
 				if other.artery == part.artery then
 					local dist = other.pos:DistToSqr(pos)
 					if dist < linkSqr and (not bestDist or dist < bestDist) then best, bestDist = other, dist end
@@ -237,11 +282,15 @@ local function drawDrops(anim_pos, mul)
 				render_DrawBeam(best.pos, pos, (best.width + width) * 0.12, 0, 1, gloss)
 			end
 
-			chain[#chain + 1] = {pos = pos, width = width, artery = part.artery}
+			local index = chain.count % streamLookback + 1
+			local record = chain[index] or {}
+			record.pos, record.width, record.artery = pos, width, part.artery
+			chain[index], chain.count = record, chain.count + 1
 		end
 
 		render_DrawBeam(tail, head, width * 0.3, 0, 1, gloss)
 	end
+	for owner in pairs(recent) do recent[owner] = nil end
 end
 
 local dropDrag = 0.003
@@ -259,23 +308,37 @@ local dropLife = 30
 local particleCap = 200
 
 local function splash(part, pos, normal, speed)
-	if part.kishki or part.satellite or speed < splashSpeed then return end
-	if #hg.bloodparticles1 + splashCount > particleCap then return end
-
+	if part.kishki or part.satellite or speed < splashSpeed then return 0 end
+	local drops = hg.bloodparticles1
+	if #drops + splashCount > particleCap then return 0 end
+	local shifted = 0
+	local origin, lift = pos + normal, Vector()
 	for i = 1, math_random(1, splashCount) do
 		local side = VectorRand()
-		side:Sub(normal * side:Dot(normal))
+		lift:Set(normal)
+		lift:Mul(side:Dot(normal))
+		side:Sub(lift)
 		side:Normalize()
+		side:Mul(speed)
+		side:Mul(math.Rand(0.1, splashSpread))
+		lift:Set(normal)
+		lift:Mul(speed)
+		lift:Mul(math.Rand(0.05, 0.15))
+		side:Add(lift)
+		local count = #drops
+		local last = drops[count]
+		hg.addBloodPart(origin, side, part[4], part[5] * 0.5, part[6] * 0.5, part.artery, nil, part.owner)
 
-		local vel = side * speed * math.Rand(0.1, splashSpread) + normal * speed * math.Rand(0.05, 0.15)
-		hg.addBloodPart(pos + normal, vel, part[4], part[5] * 0.5, part[6] * 0.5, part.artery, nil, part.owner)
-
-		local child = hg.bloodparticles1[#hg.bloodparticles1]
-		if child then
+		local child = drops[#drops]
+		-- The emitter evicts from the front when full. A takeover wrapper
+		-- may also consume the emission without inserting a child at all.
+		if child and child ~= last then
+			if #drops == count then shifted = shifted + 1 end
 			child.satellite = true
 			child.launched = true
 		end
 	end
+	return shifted
 end
 
 local function startRun(part, pos, normal)
@@ -285,18 +348,27 @@ local function startRun(part, pos, normal)
 	part[2]:Set(pos + normal * 0.5)
 end
 
+-- Trace inputs are temporary. Each run keeps its own normal and endpoints.
+local down, step, wallStart, wallEnd = Vector(), Vector(), Vector(), Vector()
 local function stepRun(part, mul)
 	local run = part.run
 	local normal = run.normal
-	local down = -vector_up - normal * -normal.z
+	down:Set(normal)
+	down:Mul(normal.z)
+	down:Sub(vector_up)
 	if down:LengthSqr() < 0.01 then return false end
 	down:Normalize()
 
 	local posSet = part[2]
-	local step = down * runSpeed * mul * math.Rand(0.5, 1.2)
+	step:Set(down)
+	step:Mul(runSpeed)
+	step:Mul(mul)
+	step:Mul(math.Rand(0.5, 1.2))
 
 	tr.start = posSet
-	tr.endpos = posSet + step
+	flightEnd:Set(posSet)
+	flightEnd:Add(step)
+	tr.endpos = flightEnd
 	tr.filter = nil
 	tr.collisiongroup = COLLISION_GROUP_WORLD
 	local ahead = util_TraceLine(tr)
@@ -306,8 +378,13 @@ local function stepRun(part, mul)
 	end
 
 	local nextPos = ahead.HitPos
-	tr.start = nextPos + normal * 2
-	tr.endpos = nextPos - normal * 4
+	wallStart:Set(normal)
+	wallStart:Mul(2)
+	wallStart:Add(nextPos)
+	wallEnd:Set(normal)
+	wallEnd:Mul(-4)
+	wallEnd:Add(nextPos)
+	tr.start, tr.endpos = wallStart, wallEnd
 	local wall = util_TraceLine(tr)
 
 	part[1]:Set(posSet)
@@ -319,7 +396,9 @@ local function stepRun(part, mul)
 	end
 
 	run.normal = wall.HitNormal
-	posSet:Set(wall.HitPos + wall.HitNormal * 0.5)
+	posSet:Set(wall.HitNormal)
+	posSet:Mul(0.5)
+	posSet:Add(wall.HitPos)
 
 	local moved = step:Length()
 	run.left = run.left - moved
@@ -336,13 +415,16 @@ local function physics(mul)
 	local grav = math.max(gravity:GetFloat(), 0)
 	local time = CurTime()
 
-	for i = #hg.bloodparticles1, 1, -1 do
+	local i = #hg.bloodparticles1 + 1
+	while i > 1 do
+		i = i - 1
 		local part = hg.bloodparticles1[i]
 		if not part or time - part[7] >= dropLife then table_remove(hg.bloodparticles1, i) continue end
 
+		part.streakReady = false
 		if not part.launched then
 			part.launched = true
-			part[3] = part[3] + (part.start_velocity or vector_origin)
+			if part.start_velocity then part[3]:Add(part.start_velocity) end
 		end
 
 		if part.run then
@@ -357,7 +439,10 @@ local function physics(mul)
 
 		local pos, posSet = part[1], part[2]
 		tr.start = posSet
-		tr.endpos = posSet + vel * mul
+		flightEnd:Set(vel)
+		flightEnd:Mul(mul)
+		flightEnd:Add(posSet)
+		tr.endpos = flightEnd
 		tr.filter = part.ignore
 		tr.collisiongroup = part.kishki and COLLISION_GROUP_WORLD or COLLISION_GROUP_NONE
 		local result = util_TraceLine(tr)
@@ -374,14 +459,13 @@ local function physics(mul)
 		local ent = result.Entity
 		local shouldhit = result.Hit
 		if shouldhit and IsValid(ent) then
-			local ph = ent:TranslatePhysBoneToBone(result.PhysicsBone)
-			ph = ph ~= -1 and ph or 0
-			local nam = ent:GetBoneName(ph)
-			shouldhit = not hg.BoneLost(ent.organism, nam)
-
 			if result.StartSolid or ent:IsVehicle() then
 				part.ignore = ent
 				shouldhit = false
+			elseif ent.organism then
+				local ph = ent:TranslatePhysBoneToBone(result.PhysicsBone)
+				local nam = ent:GetBoneName(ph ~= -1 and ph or 0)
+				shouldhit = not hg.BoneLost(ent.organism, nam)
 			end
 		end
 
@@ -394,14 +478,16 @@ local function physics(mul)
 
 		local normal = result.HitNormal
 		if result.HitWorld or not IsValid(ent) or not (ent:IsRagdoll() or ent:IsPlayer() or ent:IsNPC()) then
-			splash(part, hitPos, normal, speed)
-
-			if normal.z >= floorZ or normal.z <= ceilingZ or part.kishki then
-				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
-				table_remove(hg.bloodparticles1, i)
-			else
-				decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
-				startRun(part, hitPos, normal)
+			-- Keep the cursor on the parent even if splashes shifted the list.
+			-- A parent evicted by its own splash still makes its contact decal.
+			i = i - splash(part, hitPos, normal, speed)
+			decalBlood(hitPos, normal, result, part.artery, part.owner, nil, vel)
+			if i > 0 then
+				if normal.z >= floorZ or normal.z <= ceilingZ or part.kishki then
+					table_remove(hg.bloodparticles1, i)
+				else
+					startRun(part, hitPos, normal)
+				end
 			end
 
 			continue

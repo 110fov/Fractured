@@ -103,6 +103,7 @@ function ENT:SetBoneList(list)
 
 	self._phys = {}
 	self._name = {}
+	self._physIndex = {}
 
 	local allowed = {}
 	for _, name in ipairs(list or {}) do allowed[name] = true end
@@ -119,6 +120,7 @@ function ENT:SetBoneList(list)
 					self:AddToMotionController(phys)
 					phys:Wake()
 					self._phys[i] = { phys = phys, bone = animBone }
+					self._physIndex[phys] = i
 					self._name[name] = animBone
 				end
 			end
@@ -191,7 +193,9 @@ local function SimulateBone(self, phys, dt)
 	if not IsValid(target) or target:IsMarkedForDeletion() then return end
 	if not self._phys then return end
 
-	local idx = PhysIndex(target, phys)
+	-- Some builds supply a different userdata wrapper to PhysicsSimulate.
+	-- Keep the index lookup fallback for those and for live Lua refreshes.
+	local idx = self._physIndex and self._physIndex[phys] or PhysIndex(target, phys)
 	if idx < 0 then return end
 
 	local data = self._phys[idx]
@@ -250,6 +254,7 @@ function ENT:OnRemove()
 		end
 	end
 
+	self._physIndex = nil
 	self._phys = nil
 	self._name = nil
 end

@@ -155,10 +155,8 @@ end
 local function FindModeNPCRagdoll(npcPos, npcModel, existing)
     local best, bestDist
     for _, ent in ipairs(ents.FindInSphere(npcPos, 220)) do
-        if ent:IsRagdoll() and not existing[ent] then
-            local sameModel = (ent:GetModel() == npcModel)
+        if ent:IsRagdoll() and not existing[ent] and ent:GetModel() == npcModel and not IsValid(ent.Strangler) then
             local dist = ent:GetPos():DistToSqr(npcPos)
-            if sameModel then dist = dist * 0.6 end
             if not best or dist < bestDist then
                 best = ent
                 bestDist = dist
@@ -220,12 +218,15 @@ end
 local function StartStrangle(self, victim)
     if CLIENT then return end
     local owner = self:GetOwner()
-    if not IsValid(owner) or not owner:IsPlayer() then return end
+    if not IsValid(owner) or not owner:IsPlayer() or self:GetStrangling() then return end
 
     if IsValid(owner.FakeRagdoll) then return end
 
     if IsValid(victim) and victim:IsNPC() then
         local npc = victim
+        local npcPos, npcModel = npc:GetPos(), npc:GetModel()
+        local existing = {}
+        for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do existing[rag] = true end
 
         local dmg = DamageInfo()
         dmg:SetDamage(npc:Health() + 10)
@@ -237,21 +238,15 @@ local function StartStrangle(self, victim)
         npc:TakeDamageInfo(dmg)
 
         timer.Simple(0, function()
-            local foundRag
-            for _, ent in ipairs(ents.FindByClass("prop_ragdoll")) do
-                if ent:GetModel() == npc:GetModel() and not ent._fw_strangled then
-                    foundRag = ent
-                    break
-                end
-            end
-            
+            if not IsValid(self) or not IsValid(owner) or not owner:Alive() or self:GetOwner() ~= owner
+                or owner:GetActiveWeapon() ~= self or self:GetStrangling() then return end
+            local foundRag = FindModeNPCRagdoll(npcPos, npcModel, existing)
             if not IsValid(foundRag) then return end
-            foundRag._fw_strangled = true
-            
+            self._fw_owner = owner
             self:SetStrangling(true)
             foundRag.Strangler, foundRag.StrangleLocked = owner, true
             self.StrangleRag = foundRag
-    self:SetNW2Entity("hgSawRag", foundRag)
+            self:SetNW2Entity("hgSawRag", foundRag)
             self.VictimPlayer = nil 
 
             local physCount = foundRag:GetPhysicsObjectCount()
@@ -263,6 +258,8 @@ local function StartStrangle(self, victim)
             end
 
             PrepNPCDeathRagdoll(foundRag)
+            foundRag._oldCollisionGroup = foundRag._fiberwire_spawn_colgroup
+            foundRag._fiberwire_spawn_colgroup = nil
             hg.Choke.Begin(owner, foundRag, "wire")
             owner:SetMoveType(MOVETYPE_WALK)
 
@@ -291,7 +288,9 @@ local function StartStrangle(self, victim)
 
     -- prevent self-strangulation: ignore own ragdoll
     local ragOwner = (hg.RagdollOwner and hg.RagdollOwner(rag)) or nil
-    if ragOwner == owner then return end
+    if ragOwner == owner or IsValid(rag.Strangler) then return end
+    self._fw_owner = owner
+    if self.hgChain then self:ChainStart() end
 
     -- Mark strangling state
     self:SetStrangling(true)
@@ -311,12 +310,14 @@ local function StartStrangle(self, victim)
         self.suffocationSound:SetSoundLevel(60)
         self.suffocationSound:PlayEx(0.2, math.random(115, 120))
         -- Sometimes CreateSound needs to be explicitly told to loop via DSP or restarting, but CSoundPatch:Play() looping works if the sound has cue points. If not, we have to loop it manually.
-        timer.Create("FW_LoopSound_" .. self:EntIndex(), SoundDuration("homigrad/suffocation_rope.wav") or 1.5, 0, function()
+        local timerName = "FW_LoopSound_" .. self:EntIndex()
+        local duration = SoundDuration("homigrad/suffocation_rope.wav") or 0
+        timer.Create(timerName, duration > 0 and duration or 1.5, 0, function()
             if IsValid(self) and self:GetStrangling() and self.suffocationSound then
                 self.suffocationSound:Stop()
                 self.suffocationSound:PlayEx(0.2, math.random(115, 120))
             else
-                timer.Remove("FW_LoopSound_" .. (IsValid(self) and self:EntIndex() or ""))
+                timer.Remove(timerName)
             end
         end)
     end
@@ -340,7 +341,8 @@ local function StartStrangle(self, victim)
     -- FIX: Сохраняем исходную регенерацию кислорода жертвы
     local ragPly = hg.RagdollOwner(rag)
     if IsValid(ragPly) and ragPly:IsPlayer() and ragPly.organism and ragPly.organism.o2 then
-        ragPly._fiberwire_old_o2regen = ragPly.organism.o2.regen
+        self._fw_oxygen = ragPly.organism.o2
+        self._fw_regen = self._fw_oxygen.regen
         ragPly.organism.o2.regen = self.hgChain and (ragPly.organism.o2.regen or 0) * 0.3 or 0
         self._fw_last_victim_o2 = ragPly.organism.o2[1]
     -- === НОВОЕ: уведомление жертве ===
@@ -396,21 +398,13 @@ end
 
 local function StopStrangle(self)
     if CLIENT then return end
-    local owner = self:GetOwner()
-
-
-     -- FIX: Восстанавливаем регенерацию кислорода у жертвы
+    local owner = self._fw_owner or self:GetOwner()
+    self._fw_owner = nil
+    -- Restore only the original oxygen state, even if its ragdoll was removed.
+    if self._fw_oxygen then self._fw_oxygen.regen = self._fw_regen end
+    self._fw_oxygen, self._fw_regen = nil, nil
     local rag = self.StrangleRag
     if IsValid(rag) then
-        -- FIX: Восстанавливаем регенерацию кислорода
-        local ragPly = hg.RagdollOwner(rag)
-        if IsValid(ragPly) and ragPly:IsPlayer() and ragPly.organism and ragPly.organism.o2 then
-            if ragPly._fiberwire_old_o2regen ~= nil then
-                ragPly.organism.o2.regen = ragPly._fiberwire_old_o2regen
-                ragPly._fiberwire_old_o2regen = nil
-            end
-        end
-
         rag.Strangler = nil
         rag.StrangleLocked = nil
         if rag._oldCollisionGroup then
@@ -424,6 +418,7 @@ local function StopStrangle(self)
 
     self:SetStrangling(false)
     self.StrangleRag = nil
+    self:SetNW2Entity("hgSawRag", NULL)
     self.NoIdleLoop = nil -- allow idle again
 
 
@@ -459,7 +454,7 @@ local function StopStrangle(self)
     end
 
 
-    if CLIENT or (IsValid(owner) and owner:IsPlayer()) then
+    if IsValid(owner) and owner:IsPlayer() and self:GetOwner() == owner and owner:GetActiveWeapon() == self then
         self:PlayAnim("strangle_end", 0.6, false, nil, false, true)
         timer.Simple(0.6, function()
             if not IsValid(self) then return end
@@ -478,8 +473,8 @@ local function StopStrangle(self)
     -- restore run speed after choke ends
     if IsValid(owner) and owner:IsPlayer() and self._fw_prev_run then
         owner:SetRunSpeed(self._fw_prev_run)
-        self._fw_prev_run = nil
     end
+    self._fw_prev_run = nil
 
     -- clear any residual movement slowdown
     if IsValid(owner) and owner.SetNetVar then
@@ -1153,8 +1148,8 @@ if SERVER then
     local function StopFiberwireForPlayer(ply, died)
         if not IsValid(ply) then return end
 
-        for _, ent in ipairs(ents.GetAll()) do
-            if IsValid(ent) and ent.GetStrangling and ent:GetStrangling() then
+        for _, ent in ents.Iterator() do
+            if IsValid(ent) and ent.hgWire and ent.GetStrangling and ent:GetStrangling() then
                 local owner = ent.GetOwner and ent:GetOwner() or nil
                 local victim = GetFiberwireVictimPlayer(ent.StrangleRag)
                 if owner == ply or victim == ply and not died then

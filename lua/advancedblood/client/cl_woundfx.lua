@@ -389,7 +389,7 @@ end
 
 ------------------------------------------------------------------------------------------
 -- The recess: what is behind a wound's opening (see the head of this file).
--- Built once with the mark, in the wound's own space: x along the mark's tangent (the
+-- Built when first drawn, in the wound's own space: x along the mark's tangent (the
 -- projectile's direction along the skin), y across, z out of the skin, the origin on the skin
 -- at the wound. Nothing in it is asked for again while the wound exists; where the wound's
 -- space lies on its bone is worked out with the patch (Bake), and again when skin that bends
@@ -488,17 +488,30 @@ local function BuildCavity(mk, r)
 		local kl = sqrt(kx * kx + ky * ky)
 		if kl > WC.cavLean then kx, ky = kx / kl * WC.cavLean, ky / kl * WC.cavLean end
 	end
-	local rng = ABL.RNG((r.id or 0) * 31 + (kind == "exit" and 7717 or 3301))
-	local wide = R0 > 0.42 or (kind == "cut" and D > 0.5)
-	local pale = stellate or (r.skull and kind ~= "graze") or false
-	local S, RHO = prof.s, prof.rho
-	local nr = #S
-	-- rings: positions, colours, texture coordinates
-	local px, py, pz, cr, cg, cb, tu, tv = {}, {}, {}, {}, {}, {}, {}, {}
+	-- The shaped 3D wound only needs the profile. Generate the fallback
+	-- wall vertices if that mesh is actually drawn, with its original seed.
+	local ox, oy = HoleToWound(l, 0, 0)
+	mk.cav = {
+		prof = prof, D = D, kx = kx, ky = ky, R0 = R0, nr = #prof.s, ox = ox, oy = oy,
+		ex = ext[1], ey = ext[2], graze = kind == "graze",
+		seed = (r.id or 0) * 31 + (kind == "exit" and 7717 or 3301),
+		wide = R0 > 0.42 or (kind == "cut" and D > 0.5),
+		pale = stellate or (r.skull and kind ~= "graze") or false,
+	}
+end
+
+-- One scratch buffer, consumed synchronously by BakeCavity.
+local wall = {px = {}, py = {}, pz = {}, cr = {}, cg = {}, cb = {}, tu = {}, tv = {}, ridge = {}}
+local function WallVertices(mk)
+	local c, l = mk.cav, mk.hole
+	local D, kx, ky, wide, pale = c.D, c.kx, c.ky, c.wide, c.pale
+	local rng = ABL.RNG(c.seed)
+	local S, RHO, nr = c.prof.s, c.prof.rho, c.nr
+	local px, py, pz, cr, cg, cb, tu, tv = wall.px, wall.py, wall.pz, wall.cr, wall.cg, wall.cb, wall.tu, wall.tv
 	local n = 0
 	-- (how far in or out each place round the wall stands: the same all the way down, with a
 	-- little of its own at each ring, so that the wall has ridges and is no turned bowl)
-	local ridge = {}
+	local ridge = wall.ridge
 	for k = 1, CAV_N do ridge[k] = rng:Range(-0.13, 0.13) end
 	local twist = rng:Range(0, 1)
 	for j = 1, nr do
@@ -508,7 +521,7 @@ local function BuildCavity(mk, r)
 		for k = 1, CAV_N do
 			local th = (k - 1) / CAV_N * 6.2831853
 			local rr = RHO[j] * ((j == 1) and 1 or (1 + ridge[k] + rng:Range(-0.07, 0.07)))
-			local x, y = HoleToWound(l, ext[1] * cos(th) * rr, ext[2] * sin(th) * rr)
+			local x, y = HoleToWound(l, c.ex * cos(th) * rr, c.ey * sin(th) * rr)
 			n = n + 1
 			px[n], py[n], pz[n] = x + sx, y + sy, z + ((j > 2) and rng:Range(-0.04, 0.04) * D or 0)
 			cr[n], cg[n], cb[n] = WallColour(s, wide, not mk.skin, pale, rng:Range(-0.14, 0.14))
@@ -516,19 +529,12 @@ local function BuildCavity(mk, r)
 		end
 	end
 	-- the floor's middle, a little deeper and off the middle
-	local fx, fy = HoleToWound(l, ext[1] * rng:Range(-0.08, 0.08), ext[2] * rng:Range(-0.08, 0.08))
+	local fx, fy = HoleToWound(l, c.ex * rng:Range(-0.08, 0.08), c.ey * rng:Range(-0.08, 0.08))
 	n = n + 1
 	px[n], py[n], pz[n] = fx + kx * D * 1.03, fy + ky * D * 1.03, -D * 1.05
 	cr[n], cg[n], cb[n] = WallColour(1, wide, not mk.skin, pale, 0)
 	tu[n], tv[n] = twist + 1, 1.45
-	local ox, oy = HoleToWound(l, 0, 0)
-	mk.cav = {
-		prof = prof, D = D, kx = kx, ky = ky, R0 = R0, nr = nr, n = n, ox = ox, oy = oy,
-		px = px, py = py, pz = pz, cr = cr, cg = cg, cb = cb, tu = tu, tv = tv,
-		-- the outline at the opening itself, about its middle: the surface of the blood
-		ex = ext[1], ey = ext[2],
-		pale = pale, graze = kind == "graze",
-	}
+	return n
 end
 
 local cvec = Vector()
@@ -547,6 +553,7 @@ local function BakeCavity(mk)
 	local c = mk.cav
 	if not c or c.mesh then return end
 	local N, nr = CAV_N, c.nr
+	local mid = WallVertices(mk)
 	local ms = Mesh()
 	mesh.Begin(ms, MATERIAL_TRIANGLES, (nr - 1) * N * 2 + N)
 	for j = 1, nr - 1 do
@@ -555,14 +562,13 @@ local function BakeCavity(mk)
 			local a, b = (j - 1) * N + k, (j - 1) * N + k2
 			local d, e = j * N + k, j * N + k2
 			-- (wound so that the side toward the middle is the front: the wall is seen from inside)
-			CV(c, a, 1) CV(c, d, 1) CV(c, b, 1)
-			CV(c, b, 1) CV(c, d, 1) CV(c, e, 1)
+			CV(wall, a, 1) CV(wall, d, 1) CV(wall, b, 1)
+			CV(wall, b, 1) CV(wall, d, 1) CV(wall, e, 1)
 		end
 	end
-	local mid = c.n
 	for k = 1, N do
 		local k2 = k % N + 1
-		CV(c, (nr - 1) * N + k, 1) CV(c, mid, 1) CV(c, (nr - 1) * N + k2, 1)
+		CV(wall, (nr - 1) * N + k, 1) CV(wall, mid, 1) CV(wall, (nr - 1) * N + k2, 1)
 	end
 	mesh.End()
 	c.mesh = ms
@@ -2539,6 +2545,15 @@ end
 
 -- formStarved: the last frame in which a wound within cavDist waited for the one bake of a frame
 local patchFrame, formFrame, formStarved = -1, -1, -1
+
+-- GoreCalc collapses the head with a draw-time bone matrix. This does not
+-- change GetManipulateBoneScale, and headexploded is a server-side field.
+-- Consult the same body flags each pass, keeping marks available on respawn.
+local function MissingHeadBone(body, owner)
+	if not (hg and hg.HeadGone and body:IsRagdoll() and hg.HeadGone(body, owner)) then return nil end
+	return body:LookupBone("ValveBiped.Bip01_Head1")
+end
+
 function W.Draw(src, pose, off)
 	local marks = src.marks
 	local frame = FrameNumber()
@@ -2561,6 +2576,7 @@ function W.Draw(src, pose, off)
 	-- has its own drying, and comes again for as long as its wound bleeds)
 	local life, old = C.cl.woundLife:GetFloat(), false
 	V19Read()
+	local missingHead = MissingHeadBone(body, src.owner)
 	local fadeOn, blotFade, lightEase = v19Fade, v19Blot, v19Light
 	R.EndFilter()
 	for i = 1, #marks do
@@ -2570,7 +2586,7 @@ function W.Draw(src, pose, off)
 			fade = Clamp((life - (now - mk.born)) / WC.lifeFade, 0, 1)
 			if fade <= 0 then old = true end
 		end
-		if mk.m == m and fade > 0 then
+		if mk.m == m and fade > 0 and mk.bone ~= missingHead then
 			-- a limb that is not drawn (a destroyed head) takes its wounds with it
 			if now > (mk.hidT or 0) then
 				mk.hidT = now + 0.5

@@ -8,8 +8,14 @@ end
 
 function SWEP:SetHold(value)
 	self.holdtype = value
+	-- SetWeaponHoldType rebuilds both activity tables. Reapply if another
+	-- animation changed either the engine hold or the translations.
+	if self.hgAppliedHold == value and self:GetHoldType() == value
+		and self.hgHoldActivities == self.ActivityTranslate then return end
 	self:SetHoldType(value)
 	self:SetWeaponHoldType(value)
+	self.hgAppliedHold = value
+	self.hgHoldActivities = self.ActivityTranslate
 end
 
 hook.Add("Bones", "homigrad-weapons-bone", function(ply)
@@ -189,16 +195,16 @@ end
 local vecZoom1 = Vector(1, -1, 0)
 local angZoom1 = Angle(0, 0, 0)
 function SWEP:AnimZoom()
+	if not self:IsZoom() or not self.desiredPos then return end
 	local owner = self:GetOwner()
 	local bon = owner:LookupBone("ValveBiped.Bip01_Head1")
 	if not bon then return end
 	local pos = owner:GetBonePosition(bon)
 	if not pos then return end
 
-	angZoom1[1] = self:IsZoom() and (self.desiredPos - pos):GetNormalized():Dot(owner:EyeAngles():Right()) or 0
-	angZoom1[1] = self:IsZoom() and (-angZoom1[1] * 50) or 0
-	angZoom1[1] = self:IsZoom() and math.Clamp(angZoom1[1],-20,20) or 0
-	
+	local offset = (self.desiredPos - pos):GetNormalized():Dot(owner:EyeAngles():Right())
+	angZoom1[1] = math.Clamp(-offset * 50, -20, 20)
+
 	if !angZoom1:IsEqualTol(angle_zero, 0.01) then
 		self:BoneSet("head", vecZero, angZoom1, "aiming", 0.1)
 	end
@@ -219,18 +225,18 @@ local angShoot2 = Angle()
 
 function SWEP:AnimApply_ShootRecoil(time)
 	local owner = self:GetOwner()
+	if not CLIENT or (owner == LocalPlayer() and LocalPlayer() == GetViewEntity()) then return end
 	local animpos = self:GetAnimPos_Shoot(time, 0.3)
-	animpos = math.ease.InOutSine(animpos)
-	animpos = animpos * ((self:IsZoom() and self.SpreadMulZoom or self.SpreadMul) + math_max(self.Primary.Force / 110 - 1, 0)) * (( not owner:IsNPC() and owner:Crouching() ) and self.CrouchMul or 1) * 0.75
-	animpos = animpos * self.AnimShootMul
-	--if animpos > 0 then
-		if CLIENT and (owner ~= LocalPlayer() or LocalPlayer() ~= GetViewEntity()) then
-			angShoot[3] = -15 * animpos * self.Primary.Force / 50 * (self.NumBullet and self.NumBullet * 0.5 or 1)
-			angShoot2[2] = -15 * animpos * self.Primary.Force / 50 * (self.NumBullet and self.NumBullet * 0.5 or 1)
-			self:BoneSet("spine", vecZero, angShoot, "shooting")
-			self:BoneSet("head", vecZero, angShoot2, "shooting")
-		end
-	--end
+	-- Write the final zero pose as well, so a shot never leaves a residual angle.
+	if animpos ~= 0 then
+		animpos = math.ease.InOutSine(animpos)
+		animpos = animpos * ((self:IsZoom() and self.SpreadMulZoom or self.SpreadMul) + math_max(self.Primary.Force / 110 - 1, 0)) * ((not owner:IsNPC() and owner:Crouching()) and self.CrouchMul or 1) * 0.75
+		animpos = animpos * self.AnimShootMul
+	end
+	angShoot[3] = -15 * animpos * self.Primary.Force / 50 * (self.NumBullet and self.NumBullet * 0.5 or 1)
+	angShoot2[2] = angShoot[3]
+	self:BoneSet("spine", vecZero, angShoot, "shooting")
+	self:BoneSet("head", vecZero, angShoot2, "shooting")
 end
 
 local hullVec = Vector(0, 0, 0)
@@ -258,47 +264,23 @@ function SWEP:CloseAnim(dtime)
 	--print(desiredAng)
 	local _, pos, ang = self:GetTrace(nil, nil, nil, true, true)
 	
-	if !ang or !pos or !self.fuckingfuckangle then return 0 end
+	if !ang or !pos or !self.fuckingfuckangle then
+		self.closeanimtr = nil
+		return 0
+	end
 	
-	local mat = Matrix()
-	--mat:SetTranslation(self.CloseAnimAddVec)
-	--mat:SetAngles(self.CloseAnimAddAng)
-	mat:Invert()
-
-	local pos, ang = LocalToWorld(mat:GetTranslation(), mat:GetAngles(), pos, self.fuckingfuckangle)
-	--local pos, ang = LocalToWorld(self.RHPos + (self.AdditionalPos + self.AdditionalPos2) + self.LocalMuzzlePos + self.WorldPos, mat:GetAngles(), self.fuckingfuckpos, self.fuckingfuckangle)
-
-	--local pos2, ang2 = self:GetTrace(true, self.desiredPos, self.desiredAng, true)
-	--
-	--local lpos, lang = WorldToLocal(pos, ang, owner:EyePos(), owner:EyeAngles())
-	--local lpos2, lang2 = WorldToLocal(pos2, ang2, owner:EyePos(), owner:EyeAngles())
---
-	--lpos2[3] = lpos[3]
---
-	--local pos, ang = LocalToWorld(lpos2, lang, owner:EyePos(), owner:EyeAngles())
-
-	--[[if SERVER then
-		local ent = tr.Entity
-
-		if IsValid(ent) and ent:IsNPC() and ((ent:Disposition(owner) == D_LI) or (ent:Disposition(owner) == D_NU)) then
-			--self:SetNWFloat("lower_weapon", CurTime() + 2)
-		else
-			self:SetNWFloat("lower_weapon", 0)
-		end
-	end--]]
-	
+	-- The old inverse was always identity. Keep LocalToWorld to preserve
+	-- the angle conversion and the same muzzle-to-eye projection.
+	pos, ang = LocalToWorld(vecZero, angZero, pos, self.fuckingfuckangle)
 	local _, point, dis = util.DistanceToLine(pos, pos - ang:Forward() * 70, owner:EyePos())
-	
-	--dis = math.ceil(dis)
-	
 	local tr = util.TraceLine({
 		start = point,
 		endpos = pos,
-		filter = {self, self:GetOwner(), hg.GetCurrentCharacter(self:GetOwner()), self:GetOwner():GetNWEntity("FakeRagdollOld")},
+		filter = {self, owner, hg.GetCurrentCharacter(owner), owner:GetNWEntity("FakeRagdollOld")},
 		mask = MASK_PLAYERSOLID,
 		collisiongroup = COLLISION_GROUP_PLAYER,
 	})
-	
+
 	local frac = tr.Fraction
 	local dist = 1 - frac
 	

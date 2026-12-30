@@ -502,12 +502,11 @@ if CLIENT then
 	function SWEP:DrawLaser()
 		if not self.shouldTransmit then return end
 		local laser = self.attachments.underbarrel
-		if not laser or table.IsEmpty(laser) and not self.laser then return end
-		local attachmentData
-		if laser and not table.IsEmpty(laser) then
-			attachmentData = hg.attachments.underbarrel[laser[1]]
-		else
-			attachmentData = self.laserData
+		local name = istable(laser) and laser[1]
+		local attachmentData = name and hg.attachments.underbarrel and hg.attachments.underbarrel[name] or (self.laser and self.laserData)
+		if not attachmentData then
+			removeFlashlights(self)
+			return
 		end
 
 		if not self.modelAtt then

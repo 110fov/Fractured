@@ -529,6 +529,20 @@ end
 -- WoundTBL = {dmgBlood / 2, localPos, localAng, bone, time}
 SWEP.ShouldDeleteOnFullUse = true
 if SERVER then
+	-- arterial wounds store either a bone name (string) or a bone index
+	-- (number), and a bone missing from the target's model makes LookupBone
+	-- return nil, which crashed GetBoneName
+	local function woundBoneName(ent, bone)
+		if isstring(bone) then
+			local idx = ent:LookupBone(bone)
+			return idx and ent:GetBoneName(idx) or nil
+		end
+		if isnumber(bone) then
+			return ent:GetBoneName(bone)
+		end
+		return nil
+	end
+
 	function SWEP:Bandage(ent, bone)
 		local org = ent.organism
 		local owner = self:GetOwner()
@@ -538,78 +552,46 @@ if SERVER then
 		if self.modeValues[1] <= 0 or not (#org.wounds > 0 or org.lleg == 1 or org.rleg == 1 or org.skull >= 0.6 or org.chest == 1 or org.rarm == 1 or org.larm == 1) then return end
 		table.sort(org.wounds, function(a, b) return a[1] > b[1] end)
 		
-		local done = false
-		local bandaged = false
-		
-		if not bone then
-			--print(#org.wounds)
-			for i = 1, #org.wounds do
-				if self.modeValues[1] > 0 and #org.wounds > 0 then
-					local biggestWound = org.wounds[1][1]
-					local healedWound = math.max(biggestWound - self.modeValues[1], 0)
-					local woundHeal = self.modeValues[1] - (biggestWound - healedWound)-- * ((owner.Profession == "doctor") and 0.33 or 1)
-					org.bleed = math.max(org.bleed - (biggestWound - healedWound), 0)
-					org.wounds[1][1] = healedWound
-					self.modeValues[1] = woundHeal > 0.1 and woundHeal or 0
-					
-					if (biggestWound - healedWound) > 0.1 then
-						bandaged = true
+		-- Keep the sorted order while compacting survivors. Removing a wound
+		-- must not shift the index of the next wound on the chosen limb.
+		local done, kept = false, 0
+		local wounds = org.wounds
+		if isnumber(bone) then
+			bone = woundBoneName(ent, bone)
+			if not bone then return false end
+		end
+		for i = 1, #wounds do
+			local wound = wounds[i]
+			local remove = false
+			if self.modeValues[1] > 0 then
+				local name = woundBoneName(ent, wound[4])
+				if not bone or bone == name then
+					local healed = math.min(wound[1], self.modeValues[1])
+					wound[1] = wound[1] - healed
+					org.bleed = math.max(org.bleed - healed, 0)
+					self.modeValues[1] = self.modeValues[1] - healed
+					if bone then
+						org.avgpain = math.max(org.avgpain - healed / 4, 0)
+					elseif self.modeValues[1] <= 0.1 then
+						self.modeValues[1] = 0
 					end
-
-					local owner = self:GetOwner()
-					if owner.Karma then
-						--owner.Karma = math.Clamp(owner.Karma + 0.25,0,zb.MaxKarma)
-					end
-					ent.bandaged_limbs = ent.bandaged_limbs or {}
-					local bone_name = org.wounds[1][4]
-					if not ent.bandaged_limbs[bone_name] then
-						ent.bandaged_limbs[bone_name] = true
+					if healed > 0 then
 						done = true
-					end
-					if org.wounds[1][1] == 0 then table.remove(org.wounds, 1) end
-				end
-			end
-		else
-			local bonewounds = {}
-			
-			for i, tbl in pairs(org.wounds) do
-				if ent:GetBoneName(ent:LookupBone(tbl[4])) == bone then
-					table.insert(bonewounds,i)
-				end
-			end
-			
-			for i = 1, #bonewounds do
-				if self.modeValues[1] ~= 0 and #bonewounds > 0 then
-					if org.wounds[bonewounds[1]] then
-						local biggestWound = org.wounds[bonewounds[1]][1]
-						local healedWound = math.max(biggestWound - self.modeValues[1], 0)
-						local woundHeal = self.modeValues[1] - (biggestWound - healedWound)
-						org.bleed = math.max(org.bleed - (biggestWound - healedWound), 0)
-						org.wounds[bonewounds[1]][1] = healedWound
-						self.modeValues[1] = woundHeal
-
-						org.avgpain = math.max(org.avgpain - (biggestWound - healedWound) / 4, 0)
-
-						if (biggestWound - healedWound) > 0.1 then
-							bandaged = true
-						end
-
 						ent.bandaged_limbs = ent.bandaged_limbs or {}
-						local bone_name = ent:GetBoneName(ent:LookupBone(org.wounds[bonewounds[1]][4]))
-						
-						if not ent.bandaged_limbs[bone_name] then
-							ent.bandaged_limbs[bone_name] = true
-							done = true
-						end
-
-						if org.wounds[bonewounds[1]][1] == 0 then table.remove(org.wounds, bonewounds[1]) end
+						if name and not ent.bandaged_limbs[name] then ent.bandaged_limbs[name] = true end
 					end
-					table.remove(bonewounds, 1)
+					remove = wound[1] == 0
 				end
+			end
+			if not remove then
+				kept = kept + 1
+				wounds[kept] = wound
 			end
 		end
+		for i = #wounds, kept + 1, -1 do wounds[i] = nil end
 		org.owner:SetNetVar("wounds",org.wounds)
 		timer.Create("bandage_limbs"..ent:EntIndex(),0.1,1,function()
+			if not IsValid(ent) then return end
 			ent:SetNetVar("bandaged_limbs",ent.bandaged_limbs)
 			if ent:IsRagdoll() and hg.RagdollOwner(ent) and hg.RagdollOwner(ent):Alive() then
 				hg.RagdollOwner(ent):SetNetVar("bandaged_limbs",ent.bandaged_limbs)
@@ -849,19 +831,6 @@ if SERVER then
 			["ValveBiped.Bip01_R_Calf"] = true
 		},
 	}
-	-- arterial wounds store either a bone name (string) or a bone index
-	-- (number), and a bone missing from the target's model makes LookupBone
-	-- return nil, which crashed GetBoneName
-	local function woundBoneName(ent, bone)
-		if isstring(bone) then
-			local idx = ent:LookupBone(bone)
-			return idx and ent:GetBoneName(idx) or nil
-		end
-		if isnumber(bone) then
-			return ent:GetBoneName(bone)
-		end
-		return nil
-	end
 	function SWEP:Tourniquet(ent, bone, exact)
 		local org = ent.organism
 		if not org then return end
@@ -870,37 +839,22 @@ if SERVER then
 			ent.tourniquets = ent.tourniquets or {}
 
 			local pw
-			local bonewounds = {}
-			if not bone then
-				for i,wound in pairs(org.arterialwounds) do
-					if wound[7] != "arteria" then 
-						pw = i 
-						for i1,tbl in pairs(org.wounds) do
-							local bonename = woundBoneName(ent, tbl[4])
-							if not bonename then continue end
-							local sec_bonename = woundBoneName(ent, wound[4])
-							--print(1,bonename,sec_bonename)
-							if bonename == sec_bonename or (tourniqet_bones[sec_bonename] and tourniqet_bones[sec_bonename][bonename]) then
-								--print(2,bonename,sec_bonename)
-								table.insert(bonewounds,i1)
-							end
-						end
-						--PrintTable(bonewounds)
-					break end
+			if exact then
+				pw = table.KeyFromValue(org.arterialwounds, exact)
+				if not pw then return false end
+			elseif not bone then
+				for i, wound in ipairs(org.arterialwounds) do
+					if wound[7] ~= "arteria" then pw = i break end
 				end
-				
 			else
-				for i,wound in pairs(org.arterialwounds) do
+				if isnumber(bone) then
+					bone = woundBoneName(ent, bone)
+					if not bone then return false end
+				end
+				for i, wound in ipairs(org.arterialwounds) do
 					if woundBoneName(ent, wound[4]) == bone then pw = i break end
 				end
-				for i,tbl in pairs(org.wounds) do
-					local bonename = woundBoneName(ent, tbl[4])
-					if not bonename then continue end
-					if bonename == bone or (tourniqet_bones[bone] and tourniqet_bones[bone][bonename]) then
-						table.insert(bonewounds,i)
-					end
-				end
-			end		
+			end
 			if not pw and bone then
 				-- The wound may be stored on a neighbouring bone (a wrist
 				-- wound is on the Forearm while the bandage was aimed at the
@@ -933,7 +887,6 @@ if SERVER then
 					end
 				end
 			end
-			if exact then pw = table.KeyFromValue(org.arterialwounds, exact) or pw end
 			pw = pw or math.random(#org.arterialwounds)
 
 			local wound = org.arterialwounds[pw]
@@ -948,15 +901,17 @@ if SERVER then
 
 			org.owner:SetNetVar("arterialwounds",org.arterialwounds)
 
-			for i = 1, #bonewounds do
-				if org.wounds[bonewounds[i]] then
-					--print(org.wounds[bonewounds[i]], bonewounds[i])
-					org.wounds[bonewounds[i]][1] = 0
-				end
-			end
-			for i = 1, #bonewounds do
-				if org.wounds[bonewounds[i]] then
-					table.remove(org.wounds, bonewounds[i])
+			-- Resolve the selected artery first, including exact and nearby hits.
+			local site = woundBoneName(ent, wound[4])
+			local downstream = tourniqet_bones[site]
+			if site and (bone or wound[7] ~= "arteria") then
+				for i = #org.wounds, 1, -1 do
+					local other = org.wounds[i]
+					local name = woundBoneName(ent, other[4])
+					if name == site or (downstream and downstream[name]) then
+						other[1] = 0
+						table.remove(org.wounds, i)
+					end
 				end
 			end
 
@@ -971,7 +926,8 @@ if SERVER then
 				table.insert(hg.TourniquetGuys,ent)
 			end
 
-			for i,ent in ipairs(hg.TourniquetGuys) do
+			for i = #hg.TourniquetGuys, 1, -1 do
+				local ent = hg.TourniquetGuys[i]
 				if not IsValid(ent) or not ent.tourniquets or table.IsEmpty(ent.tourniquets) then table.remove(hg.TourniquetGuys,i) end
 			end
 

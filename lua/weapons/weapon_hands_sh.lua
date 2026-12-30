@@ -2557,7 +2557,7 @@ end
 heldents = heldents or {}
 
 function hg.RemoveCarryEnt2(ent)
-	heldents[ent] = nil
+	if heldents then heldents[ent:EntIndex()] = nil end
 
 	ent.rememberedang = nil
 	ent.oldaddang = nil
@@ -2667,13 +2667,10 @@ function hg.ResolveGrabBone(ply, rag, hitPos)
 	return num, IsValid(phys) and phys:LocalToWorld(phys:GetMassCenter()) or hitPos
 end
 function hg.SetCarryEnt2(ply, ent, bone, mass, carrypos, targetpos, targetang, dist)
+	if not IsValid(ply) then return end
+	local previous = ply:GetNetVar("carryent2")
+	if IsValid(previous) and previous ~= ent then hg.RemoveCarryEnt2(previous) end
 	if not IsValid(ent) then
-		local ent2 = ply:GetNetVar("carryent2")
-
-		if IsValid(ent2) then
-			hg.RemoveCarryEnt2(ent2)
-		end
-		
 		ply:SetNetVar("carryent2",nil)
 		ply:SetNetVar("carrybone2",nil)
 		ply:SetNetVar("carrymass2",nil)
@@ -2682,7 +2679,15 @@ function hg.SetCarryEnt2(ply, ent, bone, mass, carrypos, targetpos, targetang, d
 		local physnum = ent:TranslateBoneToPhysBone(bone)
 		local phys = bone ~= -1 and ent:GetPhysicsObjectNum(physnum) or ent:GetPhysicsObject()
 		
+		if not IsValid(phys) then
+			hg.SetCarryEnt2(ply)
+			return
+		end
+		heldents = heldents or {}
+		local index = ent:EntIndex()
 		ent:CallOnRemove("removenasral",function()
+			if heldents[index] and heldents[index][1] == ent then heldents[index] = nil end
+			if not IsValid(ply) or ply:GetNetVar("carryent2") ~= ent then return end
 			ply:SetNetVar("carryent2",nil)
 			ply:SetNetVar("carrybone2",nil)
 			ply:SetNetVar("carrymass2",nil)
@@ -2754,10 +2759,7 @@ if SERVER then
 	hook.Add("Think", "held-entities", function()
 		heldents = heldents or {}
 		for i, tbl in pairs(heldents) do
-			if not tbl or not IsValid(tbl[1]) then
-				if IsValid(tbl[2]) then
-					hg.SetCarryEnt2(tbl[2])
-				end
+			if not IsValid(tbl[1]) or not IsValid(tbl[2]) or tbl[2]:GetNetVar("carryent2") ~= tbl[1] then
 				heldents[i] = nil
 				continue
 			end
@@ -2866,11 +2868,13 @@ if SERVER then
 		if ( whl != 0 ) then
 			if IsValid(ply:GetNetVar("carryent2")) then
 				local ent = ply:GetNetVar("carryent2")
-				local target = heldents[ent:EntIndex()][4]
+				local held = heldents and heldents[ent:EntIndex()]
+				if not held or held[2] ~= ply then return end
+				local target = held[4]
 				local targetLen = target:LengthSqr()
 				
 				if (targetLen > 40*40 and whl > 0) or (targetLen < 10 * 10 and whl < 0) then return end
-				heldents[ent:EntIndex()][4] = target + target:Angle():Forward() * whl
+				held[4] = target + target:Angle():Forward() * whl
 			end
 		end
 	end )

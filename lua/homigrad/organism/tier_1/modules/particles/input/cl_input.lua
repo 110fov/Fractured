@@ -146,6 +146,7 @@ end)
 net.Receive("addfountain",function()
 	local ent = net.ReadEntity()
 	local force = net.ReadVector()
+	if hg.StartHeadshotSample then hg.StartHeadshotSample() end
 	
 	--local bone = net.ReadInt(8)
 	--local lpos = net.ReadVector()

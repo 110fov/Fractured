@@ -461,7 +461,8 @@ local function Skin(S, sides, target, ends)
 	end
 end
 -- the thin skin they hung on, still on one side of them: from the gut to the middle of its folds
-local webP, webN = {}, {}
+local webP, webN, webBase = {}, {}, {}
+local webDelta, webDir = Vector(), Vector()
 local function Web(S, target)
 	local X, Y, Z = S.x, S.y, S.z
 	local count = 0
@@ -482,17 +483,22 @@ local function Web(S, target)
 				end
 				-- (torn off somewhere on the way)
 				local k = 0.62 + S.w1[i] * 1.6
-				webP[i] = Vector(X[i] + (x / n - X[i]) * k, Y[i] + (y / n - Y[i]) * k, Z[i] + (z / n - Z[i]) * k + 0.12)
+				if not webBase[i] then webBase[i], webP[i] = Vector(), Vector() end
+				webBase[i]:SetUnpacked(X[i], Y[i], Z[i])
+				webP[i]:SetUnpacked(X[i] + (x / n - X[i]) * k, Y[i] + (y / n - Y[i]) * k, Z[i] + (z / n - Z[i]) * k + 0.12)
 				local D = S.dir[i]
-				local nn = (webP[i] - Vector(X[i], Y[i], Z[i])):Cross(Vector(D[1], D[2], D[3]))
-				if nn:LengthSqr() < 0.001 then nn = Vector(UP) end
+				webDelta:Set(webP[i])
+				webDelta:Sub(webBase[i])
+				webDir:SetUnpacked(D[1], D[2], D[3])
+				local nn = webDelta:Cross(webDir)
+				if nn:LengthSqr() < 0.001 then nn:Set(UP) end
 				nn:Normalize()
 				if nn.z < 0 then nn:Mul(-1) end
 				webN[i] = nn
 			end
 			local function V(i, low)
 				local D = S.dir[i]
-				if low then mPos(webP[i]) else mPos(Vector(X[i], Y[i], Z[i])) end
+				mPos(low and webP[i] or webBase[i])
 				mNor(webN[i]) mUV(0, (i - R.a) * R.len / 9 + R.off, low and 0.02 or 0.9) mUser(D[1], D[2], D[3], 1) mNext()
 			end
 			for i = R.a, R.b - 1 do
@@ -506,14 +512,48 @@ local function Web(S, target)
 	mesh.End()
 end
 
+-- The 72 triangles share 49 positions and seven normals. Compute each
+-- once per draw and emit the same triangle order, UVs and tangent data.
+local G = 6
+local grid, normals, rows, columns = {}, {}, {}, {}
+local offset = Vector()
+for i = 0, G do
+	local a = i / G * 2 - 1
+	rows[i], columns[i], normals[i] = Vector(), Vector(), Vector()
+	for j = 0, G do
+		local x, y = a * 5.6, (j / G * 2 - 1) * 5
+		grid[i * (G + 1) + j] = { pos = Vector(), depth = 0.3 - x * x * 0.045 - y * y * 0.004 }
+	end
+end
+
 local function Hole(S, pos, out, up, right)
-	local W, H, G = 5.6, 5, 6
+	for i = 0, G do
+		local a = i / G * 2 - 1
+		offset:Set(right)
+		offset:Mul(a * 5.6)
+		rows[i]:Set(pos)
+		rows[i]:Add(offset)
+		columns[i]:Set(up)
+		columns[i]:Mul(a * 5)
+		normals[i]:Set(right)
+		normals[i]:Mul(a * 0.7)
+		normals[i]:Add(out)
+		normals[i]:Normalize()
+	end
+	for i = 0, G do
+		for j = 0, G do
+			local point = grid[i * (G + 1) + j]
+			point.pos:Set(rows[i])
+			point.pos:Add(columns[j])
+			offset:Set(out)
+			offset:Mul(point.depth)
+			point.pos:Add(offset)
+		end
+	end
 	mesh.Begin(MATERIAL_TRIANGLES, G * G * 2)
 	local function V(i, j)
-		local a, b = i / G * 2 - 1, j / G * 2 - 1
-		local x, y = a * W, b * H
-		mPos(pos + right * x + up * y + out * (0.3 - x * x * 0.045 - y * y * 0.004))
-		mNor((out + right * (a * 0.7)):GetNormalized())
+		mPos(grid[i * (G + 1) + j].pos)
+		mNor(normals[i])
 		mUV(0, i / G, j / G)
 		mUser(right.x, right.y, right.z, 1)
 		mNext()
@@ -558,16 +598,19 @@ end
 
 local beam = render.AddBeam
 -- one end of a snapped one: a point on a short lead, falling
-local function Stub(s, key, at, out, len, dt)
+local function Stub(s, key, at, out, len, dt, frame)
 	local p = s[key]
 	if not p then
 		p = { at + out * len, nil }
 		p[2] = Vector(p[1])
 		s[key] = p
 	end
+	-- Multiple views can draw the same endpoint in a single frame.
+	if p.frame == frame then return p[1] end
+	p.frame = frame
 	local v = p[1] - p[2]
 	if v:LengthSqr() > 64 then v = v:GetNormalized() * 8 end
-	p[2] = Vector(p[1])
+	p[2] = p[1]
 	p[1] = p[1] + v * 0.94 - UP * (300 * dt * dt)
 	local d = p[1] - at
 	local l = d:Length()
@@ -575,7 +618,7 @@ local function Stub(s, key, at, out, len, dt)
 	return p[1]
 end
 
-local function DrawStrings(S, dt, now)
+local function DrawStrings(S, dt, now, frame)
 	local top, legs = S.body, S.legs
 	local at, up, left, fwd = Cut(top)
 	if not at then return end
@@ -621,11 +664,11 @@ local function DrawStrings(S, dt, now)
 				local P, o = side == 1 and A or B, side == 1 and up * -1 or lup
 				if P then
 					local len = s.stub * (side == 1 and 1 or 0.7)
-					local tip = Stub(s, side, P, o, len, dt)
+					local tip = Stub(s, side, P, o, len, dt, frame)
+					local q = P + o * (len * 0.55)
 					render.StartBeam(4)
 					for n = 0, 3 do
 						local t = n / 3
-						local q = P + o * (len * 0.55)
 						beam(LerpVector(t, LerpVector(t, P, q), LerpVector(t, q, tip)), Lerp(t * t, s.w * 1.1, 0.12), t * len / 8 + s.v, col)
 					end
 					render.EndBeam()
@@ -649,6 +692,14 @@ local function BodyOf(S)
 	return ent
 end
 
+local function Drop(id, S)
+	if S.mesh then S.mesh:Destroy() end
+	if S.web then S.web:Destroy() end
+	if hg.Belly then hg.Belly.Free(S) end
+	all[id] = nil
+end
+
+local queued
 local function Find()
 	for _, class in ipairs({ "prop_dynamic", "prop_physics" }) do
 		for _, e in ipairs(ents.FindByClass(class)) do
@@ -664,26 +715,41 @@ local function Find()
 	for _, e in ipairs(ents.FindByClass("prop_ragdoll")) do
 		if e:GetNWBool("hgTorsoSevered", false) then
 			local id = "torn" .. e:EntIndex()
-			if not all[id] or all[id].ent ~= e then all[id] = { at = CurTime(), torn = true, ent = e } end
+			if all[id] and all[id].ent ~= e then Drop(id, all[id]) end
+			if not all[id] then all[id] = { at = CurTime(), torn = true, ent = e } end
 		end
 	end
 end
-hook.Add("EntityNetworkedVarChanged", "hg_guts", function(_, name) if name == "hgGuts" or name == "hgTorsoSevered" then timer.Simple(0, Find) end end)
--- (a new one is there with its number already, no waiting for it)
-hook.Add("NetworkEntityCreated", "hg_guts", function(e) if e:GetClass() == "prop_dynamic" and e:GetNW2Int("hgGuts", 0) ~= 0 then timer.Simple(0, Find) end end)
-timer.Create("hg_guts", 1.5, 0, Find)
-
-local function Drop(id, S)
-	if S.mesh then S.mesh:Destroy() end
-	if S.web then S.web:Destroy() end
-	if hg.Belly then hg.Belly.Free(S) end
-	all[id] = nil
+-- A burst can set several flags and create entities on the same tick.
+-- One deferred scan sees all of them.
+local function QueueFind()
+	if queued then return end
+	queued = true
+	timer.Simple(0, function()
+		queued = nil
+		Find()
+	end)
 end
+hook.Add("EntityNetworkedVarChanged", "hg_guts", function(_, name)
+	if name == "hgGuts" or name == "hgTorsoSevered" then QueueFind() end
+end)
+-- (a new one is there with its number already, no waiting for it)
+hook.Add("NetworkEntityCreated", "hg_guts", function(e) if e:GetClass() == "prop_dynamic" and e:GetNW2Int("hgGuts", 0) ~= 0 then QueueFind() end end)
+timer.Create("hg_guts", 1.5, 0, Find)
+hook.Add("PostCleanupMap", "hg_guts", function()
+	for id, state in pairs(all) do
+		if not IsValid(state.ent) then Drop(id, state) end
+	end
+end)
 
 local order = {}
 -- all of them that are near, the nearest first
+local budgetFrame, remaining
 local function DrawAll(now, frame)
-	for k, S in ipairs(order) do
+	if budgetFrame ~= frame then
+		budgetFrame, remaining = frame, MAX_AWAKE
+	end
+	for _, S in ipairs(order) do
 		local ent = S.body
 		if S.x or Start(S, ent) then
 			local pos, out, up, right = Anchor(S, ent)
@@ -710,18 +776,21 @@ local function DrawAll(now, frame)
 					local l = Cut(S.legs)
 					if l and (not S.lastLegs or S.lastLegs:DistToSqr(l) > 0.05) then S.awake, S.still, S.lastLegs = true, 0, Vector(l) end
 				end
-				local moved = not S.lastPos or S.lastPos:DistToSqr(pos) > 0.05 or S.lastOut:Dot(out) < 0.9995
+				local distanceSq = S.lastPos and S.lastPos:DistToSqr(pos)
+				local moved = not distanceSq or distanceSq > 0.05 or S.lastOut:Dot(out) < 0.9995
 				if moved then S.awake, S.still = true, 0 end
 				-- carried off somewhere else at once (a teleport): they come along
-				if S.lastPos and S.lastPos:DistToSqr(pos) > 10000 then
+				if distanceSq and distanceSq > 10000 then
 					local by = pos - S.lastPos
 					for i = 1, S.n do
 						S.x[i], S.y[i], S.z[i] = S.x[i] + by.x, S.y[i] + by.y, S.z[i] + by.z
 						S.px[i], S.py[i], S.pz[i] = S.px[i] + by.x, S.py[i] + by.y, S.pz[i] + by.z
 					end
-					S.fresh = true
+					-- Consume the translation even if the simulation budget is exhausted.
+					S.lastPos, S.lastOut, S.fresh = pos, out, true
 				end
-				if S.awake and k <= MAX_AWAKE and S.frame ~= frame then
+				if S.awake and remaining > 0 and S.frame ~= frame then
+					remaining = remaining - 1
 					local dt = math.Clamp(now - (S.frame and S.seen or now), 0, 0.066)
 					S.frame, S.seen = frame, now
 					S.lastPos, S.lastOut = pos, out
@@ -777,7 +846,7 @@ local function DrawAll(now, frame)
 					hg.Belly.Inside(false)
 				end
 				if S.torn and S.d < 810000 then
-					DrawStrings(S, math.Clamp(now - (S.strAt or now), 0, 0.05), now)
+					DrawStrings(S, math.Clamp(now - (S.strAt or now), 0, 0.05), now, frame)
 					S.strAt = now
 				end
 			end

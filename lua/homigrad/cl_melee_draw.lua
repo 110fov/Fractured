@@ -35,6 +35,14 @@ function MD.Weapon(ent, ply, wep)
 	local now = CurTime()
 	local last = ply.hgDrawnWep
 	if last ~= wep then
+		-- A second switch can interrupt the old holster before its timer ends.
+		local put = ply.hgPut
+		if put and IsValid(put.wep) and put.wep:GetOwner() == ply then
+			put.wep.hgDraw, put.wep.hgDrawHide = nil, nil
+		end
+		if IsValid(last) and last:GetOwner() == ply then
+			last.hgDraw, last.hgDrawHide = nil, nil
+		end
 		ply.hgDrawnWep = wep
 		local seen = ply.hgDrawnAt and now - ply.hgDrawnAt < 0.5 -- not when they walk into sight
 		ply.hgPut = nil
@@ -61,7 +69,7 @@ function MD.Weapon(ent, ply, wep)
 	local put = ply.hgPut
 	if put then
 		if now < put.at + put.dur and IsValid(put.wep) and put.wep:GetOwner() == ply and ent == ply then return put.wep end
-		if IsValid(put.wep) then put.wep.hgDraw, put.wep.hgDrawHide = nil, nil end
+		if IsValid(put.wep) and put.wep:GetOwner() == ply then put.wep.hgDraw, put.wep.hgDrawHide = nil, nil end
 		ply.hgPut = nil
 	end
 	return wep
