@@ -149,12 +149,15 @@ timer.Create("hg_model_meshes", 5, 0, function()
 	for k, b in pairs(bodies) do if CurTime() - b.at > 15 then bodies[k] = nil end end
 end)
 
--- the way the limb runs, where it ends now and its outline there, in the space of the bone above
-local function Measure(ent, parent, bone, guess)
+-- the way the limb runs, where it ends now and its outline there, in the space of the bone above.
+-- free: the other half of the cut, the end of the piece that came off, in the space of its own bone
+-- (out of the wound is towards the body then)
+local function Measure(ent, parent, bone, guess, free)
 	local fit = { axis = Vector(1, 0, 0), side = Vector(0, 1, 0), up = Vector(0, 0, 1), len = ent:BoneLength(bone) or 11, r = guess, cx = 0, cy = 0, rim = {} }
 	for b = 0, BINS - 1 do fit.rim[b] = guess end
-	fit.stop = fit.len - 0.4
+	fit.stop = free and 0 or fit.len - 0.4
 	fit.fold = fit.stop - guess
+	if free then fit.axis, fit.up = Vector(-1, 0, 0), Vector(0, 0, -1) end
 	local model = ent:GetModel()
 	local meshes, binds = hg.ModelMeshes(model)
 	if not meshes or not binds then return fit end
@@ -164,6 +167,7 @@ local function Measure(ent, parent, bone, guess)
 	local bp, bc = binds[parent + base], binds[bone + base]
 	if not (istable(bp) and istable(bc) and bp.matrix and bc.matrix) then return fit end
 	-- the model gives its bind matrices already turned round (space -> bone)
+	if free then bp, bc = bc, bp end
 	local inv, out = bp.matrix, bc.matrix:GetInverse()
 	if not inv or not out then return fit end
 	local joint = (inv * out):GetTranslation()
@@ -171,7 +175,9 @@ local function Measure(ent, parent, bone, guess)
 	if joint:Length() < 1 or real > 1 and math.abs(joint:Length() - real) > real * 0.3 then return fit end
 	fit.len = joint:Length()
 	fit.axis = joint / fit.len
-	local side = Vector(0, 1, 0)
+	-- where along it the cut is, and how far in it may be folded
+	local edge, least = free and 0 or fit.len, free and -6 or fit.len * 0.2
+	local side = math.abs(fit.axis.y) > 0.95 and Vector(0, 0, 1) or Vector(0, 1, 0)
 	side = side - fit.axis * side:Dot(fit.axis)
 	side:Normalize()
 	fit.side, fit.up = side, fit.axis:Cross(side)
@@ -191,13 +197,14 @@ local function Measure(ent, parent, bone, guess)
 					if gone[w.bone] then lost = lost + w.weight end
 					if mine[w.bone] then own = own + w.weight end
 				end
-				if own < 0.5 then use = false break end
+				if free then lost = 1 - lost end
+				if own < 0.5 and not free then use = false break end
 				local p = inv * v.pos
 				set[k + 1] = { h0 = p:Dot(fit.axis), x0 = p:Dot(side), y0 = p:Dot(fit.up), lost = lost, n = v.normal }
 			end
 			if use and (set[1].lost < 0.99 or set[2].lost < 0.99 or set[3].lost < 0.99) then
 				local h = max(set[1].h0, set[2].h0, set[3].h0)
-				if h > fit.len - 12 then
+				if h > edge - 12 then
 					tris[#tris + 1] = set[1]
 					tris[#tris + 1] = set[2]
 					tris[#tris + 1] = set[3]
@@ -217,12 +224,12 @@ local function Measure(ent, parent, bone, guess)
 	-- leaves the least standing out past the wound, nearest to the joint, is taken.
 	local best
 	for _, deep in ipairs({ 1.2, 2, 3.2, 5 }) do
-		local at, cx, cy = max(fit.len - guess * deep, fit.len * 0.2), 0, 0
+		local at, cx, cy = max(edge - guess * deep, least), 0, 0
 		local try
 		for pass = 1, 2 do
 			Fold(at, cx, cy)
 			local found
-			for h = fit.len + 2, fit.len - 5, -0.25 do
+			for h = edge + 2, edge - 5, -0.25 do
 				Breathe()
 				local rim, x, y, r = Outline(tris, h, X, Y)
 				if rim and r > 0.5 and r < 8 then
@@ -236,7 +243,7 @@ local function Measure(ent, parent, bone, guess)
 			if not found then break end
 			try = found
 			if pass == 1 then
-				at = max(found.stop - found.r * deep, fit.len * 0.2)
+				at = max(found.stop - found.r * deep, least)
 				local _, x, y = Outline(tris, at, X, Y)
 				cx, cy = x or found.cx, y or found.cy
 			end
@@ -248,7 +255,7 @@ local function Measure(ent, parent, bone, guess)
 				past = max(past, tris[i].h - try.stop)
 			end
 			try.past = past
-			try.cost = past * 1.5 + math.abs(fit.len - 1 - try.stop) * 0.3 + (1 - min(try.r / try.inside, 1)) * 3
+			try.cost = past * 1.5 + math.abs(edge - 1 - try.stop) * 0.3 + (1 - min(try.r / try.inside, 1)) * 3
 			if not best or try.cost < best.cost then best = try best.deep = deep end
 		end
 	end
@@ -523,21 +530,22 @@ hook.Add("Think", "hg_stump_ahead", function()
 		end
 		local bone = ent:LookupBone(job[3])
 		local parent = bone and ent:GetBoneParent(bone)
-		if not parent or parent < 0 or fits[mdl][bone] then return end
-		measuring = mdl .. bone
+		local slot = job[5] and "free" .. bone or bone
+		if not parent or parent < 0 or fits[mdl][slot] then return end
+		measuring = mdl .. slot
 		working = coroutine.create(function()
 			local gone = {}
 			Gone(ent, bone, gone)
-			local fit = Measure(ent, parent, bone, job[4])
+			local fit = Measure(ent, parent, bone, job[4], job[5])
 			if not fit then
-				fits[mdl].asked, waiting[mdl .. bone] = nil, nil
+				fits[mdl].asked, waiting[mdl .. slot] = nil, nil
 				return
 			end
 			fit.gone = gone.gone
 			fit.soak = Soak(fit) or false
 			fit.tris = nil
-			if not fits[mdl][bone] then fits[mdl][bone] = fit end
-			waiting[mdl .. bone] = nil
+			if not fits[mdl][slot] then fits[mdl][slot] = fit end
+			waiting[mdl .. slot] = nil
 		end)
 	end
 	sliceEnd = SysTime() + (hurry > CurTime() and 0.006 or 0.001)
@@ -555,8 +563,8 @@ end
 -- the wounds themselves are read once, right at the start
 for bones = 1, 2 do for kind = 1, 3 do ahead[#ahead + 1] = { fn = function() Source(bones, kind) end } end end
 -- true: it is being measured, nothing to draw yet
-local function Next(ent, mdl, bone, guess)
-	local key = mdl .. bone
+local function Next(ent, mdl, bone, guess, free)
+	local key = mdl .. (free and "free" or "") .. bone
 	-- An overdue background job still owns this fit. Don't repeat the
 	-- entire measurement synchronously in the draw hook while it runs.
 	if measuring == key then return true end
@@ -564,8 +572,74 @@ local function Next(ent, mdl, bone, guess)
 	if waiting[key] then return waiting[key] > CurTime() end
 	waiting[key] = CurTime() + 1.2
 	hurry = CurTime() + 0.5
-	table.insert(ahead, 1, { ent, mdl, ent:GetBoneName(bone), guess })
+	table.insert(ahead, 1, { ent, mdl, ent:GetBoneName(bone), guess, free })
 	return true
+end
+
+-- how the end of this bone is closed; nil while it is being measured
+local function FitOf(ent, mdl, parent, bone, guess, free)
+	local list = fits[mdl]
+	if not list then list = {} fits[mdl] = list end
+	local slot = free and "free" .. bone or bone
+	local fit = list[slot]
+	if fit then return fit end
+	local t0 = SysTime()
+	if Next(ent, mdl, bone, guess, free) then return end
+	fit = Measure(ent, parent, bone, guess, free)
+	if not fit then return end
+	Gone(ent, bone, fit)
+	list[slot] = fit
+	if cvPrint:GetBool() then
+		print(string.format("[stump] %s %s%s: joint %.1f, ends %.1f, thick %.2f, off %.2f %.2f, past %.2f, deep %.1f, %d triangles, %.1f ms", mdl, ent:GetBoneName(bone), free and " (came off)" or "", fit.len, fit.stop, fit.r, fit.cx, fit.cy, fit.past or 0, fit.deep or 0, fit.n or 0, (SysTime() - t0) * 1000))
+	end
+	return fit
+end
+
+-- pos, ang: the bone the fit was measured in. soakAt: the same as a matrix
+local function DrawWound(ent, name, mdl, fit, slot, bones, kind, roll, pos, ang, soakAt, size)
+	local key = mdl .. "|" .. slot .. "|" .. bones .. kind .. "|" .. roll
+	local wound = built[key]
+	if wound == nil then AskWound(fit, key, bones, kind, roll) end
+	local holder = wound and Holder(ent, name)
+	if not IsValid(holder) then return end
+	local far = EyePos():DistToSqr(pos) > 900 * 900
+	local small
+	if size and size ~= 1 then small = Matrix() small:Scale(Vector(size, size, size)) end
+	holder:SetPos(pos)
+	holder:SetRenderOrigin(pos)
+	holder:SetRenderAngles(ang)
+	for i = 1, #wound do
+		local part = wound[i]
+		if not far or MAIN[part.name] then
+			holder.part = small and { Mesh = part.Mesh, Material = part.Material, Matrix = small } or part
+			holder:DrawModel()
+		end
+	end
+	if fit.soak then
+		-- (see-through, and the body itself is not drawn yet: it goes on top afterwards)
+		wet[#wet + 1] = { fit.soak, soakAt, holder, wound[1] }
+	end
+	holder.part = nil
+end
+
+-- For a piece that came off (gib/cl_limbs.lua). free: the end it was cut off at, in the space of that
+-- bone; otherwise the end where this bone is missing, in the space of the one above.
+-- Gives the place where everything that is gone has to be folded to, nil while it is not known
+function hg.LimbFit(ent, bone, guess, free)
+	local parent = ent:GetBoneParent(bone)
+	if not parent or parent < 0 then return end
+	local fit = FitOf(ent, ent:GetModel() or "", parent, bone, guess, free)
+	if not fit then return end
+	if not fit.foldAt then fit.foldAt = fit.axis * fit.fold + fit.side * (fit.fx or fit.cx) + fit.up * (fit.fy or fit.cy) end
+	return fit, fit.foldAt
+end
+function hg.DrawLimbWound(ent, mdl, fit, bone, free, bones, kind, roll, pos, ang, size)
+	if not Source(bones, kind) then return end
+	local at = Matrix()
+	at:SetTranslation(pos)
+	at:SetAngles(ang)
+	if size ~= 1 then at:Scale(Vector(size, size, size)) end
+	DrawWound(ent, free and "free" or "tip", mdl, fit, free and "free" .. bone or bone, bones, kind, roll, pos, ang, at, size)
 end
 
 -- Everything from this bone on drawn together into the joint. Used while a stump is still being
@@ -606,22 +680,10 @@ function hg.DrawStump(ent, ply, limb, bone, code)
 	local bones, kind = cut and 2 or 1, math.Clamp(code % 10, 1, 3)
 	if not Source(bones, kind) then return false end
 	local mdl = ent:GetModel() or ""
-	local list = fits[mdl]
-	if not list then list = {} fits[mdl] = list end
 	local parent = ent:GetBoneParent(bone)
 	if not parent or parent < 0 then return false end
-	local fit = list[bone]
-	if not fit then
-		local t0 = SysTime()
-		local kindOf = (limb == "larm" or limb == "rarm") and "arm" or "leg"
-		if Next(ent, mdl, bone, GUESS[kindOf .. (cut and "cut" or "")]) then return false end
-		fit = Measure(ent, parent, bone, GUESS[kindOf .. (cut and "cut" or "")])
-		Gone(ent, bone, fit)
-		list[bone] = fit
-		if cvPrint:GetBool() then
-			print(string.format("[stump] %s %s: joint %.1f, ends %.1f, thick %.2f, off %.2f %.2f, past %.2f, deep %.1f, %d triangles, %.1f ms", mdl, ent:GetBoneName(bone), fit.len, fit.stop, fit.r, fit.cx, fit.cy, fit.past or 0, fit.deep or 0, fit.n or 0, (SysTime() - t0) * 1000))
-		end
-	end
+	local fit = FitOf(ent, mdl, parent, bone, GUESS[((limb == "larm" or limb == "rarm") and "arm" or "leg") .. (cut and "cut" or "")])
+	if not fit then return false end
 
 	local m = ent:GetBoneMatrix(parent)
 	if not m then return true end
@@ -671,26 +733,6 @@ function hg.DrawStump(ent, ply, limb, bone, code)
 	end
 
 	local roll = floor(code % 200 / 10)
-	local key = mdl .. "|" .. bone .. "|" .. kind .. "|" .. roll
-	local wound = built[key]
-	if wound == nil then AskWound(fit, key, bones, kind, roll) end
-	local holder = wound and Holder(ent, limb)
-	if not IsValid(holder) then return true end
-	local far = EyePos():DistToSqr(pos) > 900 * 900
-	holder:SetPos(pos)
-	holder:SetRenderOrigin(pos)
-	holder:SetRenderAngles(ang)
-	for i = 1, #wound do
-		local part = wound[i]
-		if not far or MAIN[part.name] then
-			holder.part = part
-			holder:DrawModel()
-		end
-	end
-	if fit.soak then
-		-- (see-through, and the body itself is not drawn yet: it goes on top afterwards)
-		wet[#wet + 1] = { fit.soak, Matrix(soakAt), holder, wound[1] }
-	end
-	holder.part = nil
+	DrawWound(ent, limb, mdl, fit, bone, bones, kind, roll, pos, ang, Matrix(soakAt))
 	return true
 end

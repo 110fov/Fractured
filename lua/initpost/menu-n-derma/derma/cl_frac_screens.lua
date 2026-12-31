@@ -145,10 +145,10 @@ end
 -- tier = row of the pyramid (1 at the top); roles are written under the name
 hg.FracCredits = {
     { id = "STEAM_0:0:664588334", tier = 1, roles = { "CO-OWNER"},  made = "Grandpapi has made many things. The most notable are dropkicks, siege improvements, posturings, economy, xp system, escape choke, ban funny, inspect+ and more of course" }, -- hemorrhaged
-    { id = "STEAM_0:0:581354086", tier = 1, roles = { "OWNER" },                  made = "Ouuu shii its me. I'm writing all of these :o. I have made a shit ton of things. I made the UI, gib improvements, fractured, disguised, fragile, meleecity (homicide mode), nosebleeds, new arteries, the arm holding shit with cut wrist, indian war, screen blood, skill tree, discoveries, more throwing weapons, the minigame heal things, other shit obviously but i cba writing allat. " }, -- Dante
-    { id = "STEAM_0:1:27238774",  tier = 1, roles = { "FUNDING", "DEVELOPER" },   made = "Maks is my sugardaddy bro fr, this sexy guy has supplied most of my api keys. He has made pain visuals, neighbourhoodwar, meleebelt, gun tpiks, melee overhaul, strange rework, audio muffling behing walls. I love u maks." }, -- maks
+    { id = "STEAM_0:0:581354086", tier = 1, roles = { "OWNER" },                  made = "Ouuu shii its me. I'm writing all of these :o. I have made basically everything. " }, -- Dante
+    { id = "STEAM_0:1:27238774",  tier = 1, roles = { "FUNDING", "DEVELOPER" },   made = "Maks is my sugardaddy, this sexy guy has supplied most of my api keys. He has made pain visuals, neighbourhoodwar, meleebelt, gun tpiks, melee overhaul, strange rework, audio muffling behing walls. I love u maks." }, -- maks
     { id = "STEAM_0:0:146114588", tier = 2, roles = { "DEVELOPER" },              made = "Doctos has made gun game, silverballer, the cards that i used for round end screen, smoke changes and ported many other weapons but if u see this bro u lowkey gotta write here cuz i dont remember the names of the weapons." }, -- Doctos
-    { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and settings menu then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
+    { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
 }
 
 -- people whose work helped build Fractured
@@ -156,7 +156,7 @@ hg.FracThanks = {
     { id = "STEAM_0:0:722358330", tier = 1, roles = { "THANKS" }, made = "Kazoo made anything here from meleecity / remorse." }, -- kazoo
     { id = "STEAM_0:0:635171750", tier = 1, roles = { "THANKS" }, made = "Made the Fractured logo." },
     { id = "STEAM_0:0:601135498", tier = 2, roles = { "THANKS" }, made = "Features taken from Judge and his blood effects." },
-    { id = "STEAM_0:0:632180647", tier = 2, roles = { "THANKS" }, made = "Helped with suggestions and gamemode sounds." },
+    { id = "STEAM_0:0:632180647", tier = 2, roles = { "THANKS" }, made = "She helped alot with the suggestions and also gave alot of the music for gamemodes." },
     { id = "STEAM_0:1:522363077", tier = 2, roles = { "THANKS", "FUNDING" }, made = "Overdosing visual effects and funding me and grandpapa by pumping his api keys in us through major parts of development." },
 }
 

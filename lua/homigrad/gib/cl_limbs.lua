@@ -1,10 +1,11 @@
 -- An arm or a leg that lies about on its own (entities/ent_hg_limb.lua). It is the same body model
 -- once more with everything else folded away into the cut, so it is their sleeve, their skin and their
--- shoe. The end is closed with the same wound the stump has (cl_stumps.lua), as thick as that one.
+-- shoe. The end is closed the way the stump is (cl_stumps.lua): the wound is bent onto the outline
+-- that this very piece has where it ends.
 local TINY = Vector(0.01, 0.01, 0.01)
 local FAR, NEAR = 3000 * 3000, 900 * 900
 local GUESS = { arm = 2.1, leg = 3.1, armend = 1.3, legend = 2.2 }
-local parts, bits = {}, {}
+local parts = {}
 
 local function Make(d)
 	local mdl = ClientsideModel(d.m, RENDERGROUP_OPAQUE)
@@ -39,7 +40,7 @@ local function Make(d)
 		end
 		parts[key] = on
 	end
-	local S = { mdl = mdl, id = id }
+	local S = { mdl = mdl, id = id, tip = tip }
 	local at, fold, size = Matrix(), Matrix(), Vector(1, 1, 1)
 	mdl:AddCallback("BuildBonePositions", function(e, n)
 		if not S.pos then return end
@@ -73,12 +74,12 @@ local function Make(d)
 		end
 		-- drawn in through the cut, a bit inside of it
 		fold:Identity()
-		fold:SetTranslation(at * (S.out * -(S.r * 0.9)))
+		fold:SetTranslation(at * (S.foldAt or S.out * -(S.r * 0.9)))
 		fold:SetAngles(S.ang)
 		fold:SetScale(TINY)
 		for _, i in ipairs(S.rest) do e:SetBoneMatrix(i, fold) end
 		if S.endAt then
-			fold:SetTranslation(at * (S.endAt * 0.9))
+			fold:SetTranslation(at * (S.tipFold or S.endAt * 0.9))
 			for _, i in ipairs(S.ends) do e:SetBoneMatrix(i, fold) end
 		end
 	end)
@@ -89,28 +90,6 @@ function hg.FreeLimb(ent)
 	local S = ent.hgLimbS
 	ent.hgLimbS = nil
 	if S and IsValid(S.mdl) then S.mdl:Remove() end
-end
-
-local function Cap(bones, kind, pos, dir, side, scale)
-	local key = bones * 10 + kind
-	local m = bits[key]
-	if not IsValid(m) then
-		m = ClientsideModel(("models/fractured/limb_stump_%d_%d.mdl"):format(bones, kind), RENDERGROUP_OPAQUE)
-		if not IsValid(m) then return end
-		m:SetNoDraw(true)
-		m:DrawShadow(false)
-		bits[key] = m
-	end
-	-- (out of the wound is the left-hand side of the model)
-	local up = side - dir * side:Dot(dir)
-	up:Normalize()
-	local ang = up:Cross(dir):AngleEx(up)
-	if m.hgSize ~= scale then m.hgSize = scale m:SetModelScale(scale) end
-	m:SetPos(pos)
-	m:SetRenderOrigin(pos)
-	m:SetRenderAngles(ang)
-	m:SetupBones()
-	m:DrawModel()
 end
 
 function hg.DrawLimb(ent)
@@ -127,21 +106,19 @@ function hg.DrawLimb(ent)
 	if not S then return end
 	local size = ent:GetModelScale()
 	if size < 0.03 then return end
-	if not S.r then
-		local fit = hg.StumpFits and hg.StumpFits[d.m]
-		fit = fit and fit[S.id]
-		S.r = math.Clamp(fit and fit.r or GUESS[string.sub(d.l, 2) .. (d.cut and "end" or "")] or 2, 0.9, 5)
+	local kind = string.sub(d.l, 2)
+	S.r = S.r or GUESS[kind .. (d.cut and "end" or "")] or 2
+	-- the end it came off at and, when the hand or the foot was gone before, the other one too
+	if S.list and hg.LimbFit then
+		if not S.fit then S.fit, S.foldAt = hg.LimbFit(S.mdl, S.id, S.r, true) end
+		if S.tip and not S.tipFit and S.mdl:GetBoneParent(S.tip) == S.id then S.tipFit, S.tipFold = hg.LimbFit(S.mdl, S.tip, GUESS[kind .. "end"] or 1.3) end
 	end
 	S.pos, S.ang, S.size = pos, ang, size
 	S.mdl:SetPos(pos)
 	S.mdl:SetupBones()
 	S.mdl:DrawModel()
-	if far > NEAR or not S.out then return end
-	local dir = LocalToWorld(S.out, angle_zero, vector_origin, ang)
-	dir:Normalize()
-	Cap(d.cut and 2 or 1, d.k or 1, pos - dir * (S.r * 0.2 * size), dir, ang:Up(), S.r / 2 * 1.04 * size)
-	if S.endAt then
-		local tip = LocalToWorld(S.endAt * size, angle_zero, pos, ang)
-		Cap(2, 1, tip, (tip - pos):GetNormalized(), ang:Up(), S.r * 0.32 * size)
-	end
+	if far > NEAR or not S.list then return end
+	S.name = S.name or S.mdl:GetModel()
+	if S.fit then hg.DrawLimbWound(ent, S.name, S.fit, S.id, true, d.cut and 2 or 1, d.k or 1, ent:EntIndex() % 12, pos, ang, size) end
+	if S.tipFit then hg.DrawLimbWound(ent, S.name, S.tipFit, S.tip, false, 2, 1, 0, pos, ang, size) end
 end
