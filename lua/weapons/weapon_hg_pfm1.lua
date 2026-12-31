@@ -18,14 +18,14 @@ function SWEP:Animation() end
 function SWEP:SecondaryAttack() end
 function SWEP:Reload() end
 function SWEP:Heal() end
--- The PFM-1: three of them, laid one at a time: down on one knee, set in the grass with two fingers, the
+-- The PFM-1: a single one: down on one knee, set in the grass with two fingers, the
 -- fuse turned until it clicks, and the hands go off it slowly (homigrad/sh_frac_mines.lua)
 SWEP.PrintName = "PFM-1 Mine"
-SWEP.Instructions = "LMB: lay one in front of you. It takes what touches it, not much more: a foot, a hand, an arm, a head. Three in the bag. Nobody can disarm it: shoot it, or walk around it."
+SWEP.Instructions = "LMB: lay it in front of you. It takes what touches it, not much more: a foot, a hand, an arm, a head. You only have the one. Nobody can disarm it: shoot it, or walk around it."
 SWEP.WorldModel = "models/fractured/pfm1.mdl"
 SWEP.FallSnd = "physics/plastic/plastic_box_impact_soft2.wav"
-SWEP.modeNames = { [1] = "mines" }
-SWEP.modeValuesdef = { [1] = { 3, true } }
+SWEP.modeNames = { [1] = "mine" }
+SWEP.modeValuesdef = { [1] = { 1, true } }
 if CLIENT then
 	SWEP.WepSelectIcon = Material("vgui/icons/ico_pfm1.png")
 	SWEP.IconOverride = "vgui/icons/ico_pfm1.png"
@@ -35,14 +35,14 @@ end
 local DOWN, GRIP, CLICK, OFF, LEN = 0.8, 1.12, 1.45, 1.95, 2.35
 local LIFT = 0.55 -- half as thick as it is
 
-function SWEP:InitializeAdd() self:SetHold(self.HoldType) self.modeValues = { [1] = 3 } end
+function SWEP:InitializeAdd() self:SetHold(self.HoldType) self.modeValues = { [1] = 1 } end
 function SWEP:SetupDataTablesAdd()
 	self:NetworkVar("Float", 1, "PutAt")
 	self:NetworkVar("Float", 2, "PutYaw")
 	self:NetworkVar("Int", 1, "Left")
 	self:NetworkVar("Vector", 1, "Spot")
 	self:NetworkVar("Vector", 2, "SpotUp")
-	if SERVER then self:SetLeft(3) end
+	if SERVER then self:SetLeft(1) end
 end
 function SWEP:Ground()
 	local ply = self:GetOwner()
@@ -114,7 +114,7 @@ if SERVER then
 		if t > LEN then self:Rest(ply) end
 		return true
 	end
-	-- up again: the next one, or empty hands
+	-- up again, with empty hands
 	function SWEP:Rest(ply)
 		self:SetPutAt(0)
 		self.put = nil
@@ -130,7 +130,7 @@ if SERVER then
 		return self.BaseClass.Holster(self, w)
 	end
 	function SWEP:OnDrop() self:SetPutAt(0) if self:GetLeft() <= 0 then self:Remove() end end
-	function SWEP:SetInfo(info) self.modeValues = info self:SetLeft(istable(info) and tonumber(info[1]) or 3) end
+	function SWEP:SetInfo(info) self.modeValues = info self:SetLeft(istable(info) and tonumber(info[1]) or 1) end
 	return
 end
 
