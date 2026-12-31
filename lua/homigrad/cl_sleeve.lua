@@ -673,17 +673,22 @@ hook.Add("CoolPostDrawAppearance", "hg_sleeve", function(ent, ply)
 	local s = ply.hgSleeve
 	if not s or ent ~= ply or s.n ~= FrameNumber() then return end
 	s.whole = {}
+	-- (and short: long pieces of cloth between it and the upper arm stuck out of a bent elbow)
+	local el = ply:GetBoneMatrix(ply:LookupBone(PRE .. "Forearm") or -1)
+	el = el and el:GetTranslation()
 	for name, by in pairs(THIN) do
 		local id = ply:LookupBone(PRE .. name)
 		local m = id and ply:GetBoneMatrix(id)
 		if m then
 			s.whole[id] = Matrix(m)
-			m:Scale(Vector(name == "Hand" and 0.3 or 1, by, by))
+			if el then m:SetTranslation(el + (m:GetTranslation() - el) * 0.2) end
+			m:Scale(Vector(name == "Hand" and 0.12 or 0.2, by, by))
 			ply:SetBoneMatrix(id, m)
 		end
 	end
 	-- (the fingers too: they are on the copy)
-	local gone = s.whole[ply:LookupBone(PRE .. "Hand") or -1]
+	local hand = ply:LookupBone(PRE .. "Hand") or -1
+	local gone = s.whole[hand] and ply:GetBoneMatrix(hand)
 	if not gone then return end
 	for _, id in ipairs(Keep(ply)) do
 		if not s.whole[id] then
@@ -986,22 +991,28 @@ function SL.Draw(ply, k, twist, pull)
 	-- the bare arm, from under the band into the hand
 	render.SetMaterial(ms.mat)
 	local arm, first = d.arm, 1
-	while first < #arm - 1 and arm[first + 1].x < cut - 0.2 do first = first + 1 end
+	-- (it comes out from under the band: before that a bent elbow would push it through the squeezed sleeve)
+	local begin = grown < 0.02 and cut - 0.2 or cut + wide * 0.74
+	while first < #arm - 1 and arm[first + 1].x < begin do first = first + 1 end
 	local prev
 	mesh.Begin(MATERIAL_TRIANGLES, (#arm - first) * SEG * 2)
 	for i = first, #arm do
 		local ring = arm[i]
-		local T = At(d, s, ring.x)
+		local rx, q, after = ring.x, 0, arm[i + 1]
+		if i == first and after and rx < begin then q = clamp((begin - rx) / (after.x - rx), 0, 1) rx = L(q, rx, after.x) end
+		local T = At(d, s, rx)
 		-- (in the shadow of the cloth)
-		local shade = 0.42 + 0.58 * E((ring.x - cut - wide * 0.86) / 0.9)
+		local shade = 0.42 + 0.58 * E((rx - cut - wide * 0.86) / 0.9)
 		if k < 0.98 then shade = L(E(k / 0.2), 1, shade) end
 		shade = shade * 255
 		local row = {}
 		-- (what is still inside of the sleeve must not come through it)
-		local thin, my, mz = ring.x < cut + 0.1 and 0.78 or 1, d.Mid(ring.x)
+		local thin, my, mz = rx < cut + 0.1 and 0.78 or 1, d.Mid(rx)
 		for j = 0, SEG - 1 do
 			local p = ring.p[j]
-			row[j] = { Put(T, ring.x, my + (p[1] - my) * thin, mz + (p[2] - mz) * thin), Way(T, p[3], p[4], p[5]), p[6] * shade, p[7] * shade, p[8] * shade }
+			local p1, p2 = p[1], p[2]
+			if q > 0 then local o = after.p[j] p1, p2 = L(q, p1, o[1]), L(q, p2, o[2]) end
+			row[j] = { Put(T, rx, my + (p1 - my) * thin, mz + (p2 - mz) * thin), Way(T, p[3], p[4], p[5]), p[6] * shade, p[7] * shade, p[8] * shade }
 		end
 		if prev then
 			local v1, v2 = arm[i - 1].v, ring.v

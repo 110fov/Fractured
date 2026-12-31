@@ -579,7 +579,12 @@ if SERVER then
 					if healed > 0 then
 						done = true
 						ent.bandaged_limbs = ent.bandaged_limbs or {}
-						if name and not ent.bandaged_limbs[name] then ent.bandaged_limbs[name] = true end
+						if name then
+							-- (on the wound itself: homigrad/sh_dress.lua)
+							local at, side = name, 0
+							if hg.Dress and hg.Dress.PlaceFor then at, side = hg.Dress.PlaceFor(ent, wound, ent) end
+							if not ent.bandaged_limbs[at] then ent.bandaged_limbs[at] = hg.Dress and hg.Dress.Pack and hg.Dress.Pack(3, side) or true end
+						end
 					end
 					remove = wound[1] == 0
 				end

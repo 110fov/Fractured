@@ -985,6 +985,21 @@ players : 1 humans, 0 bots (20 max)
 			local ply = LocalPlayer()
 			if not IsValid(ply) then return end
 
+			-- the head against the floor: once, and mostly while they are down (what follows would
+			-- never let it be heard then)
+			if snd == "headhit.mp3" then
+				if not ply:Alive() then return end
+				-- (the recording is very quiet: made louder, which only a channel can)
+				sound.PlayFile("sound/" .. snd, "noblock", function(station)
+					if not IsValid(station) then return end
+					if IsValid(ply._headHit) then ply._headHit:Stop() end
+					ply._headHit = station
+					station:SetVolume(4)
+					station:Play()
+				end)
+				return
+			end
+
 			-- Stop the previous tinnitus channel first. The long-tinnitus
 			-- manager replays the file every 8 seconds, and the old receiver
 			-- overwrote the handle without stopping it, so every replay stacked
