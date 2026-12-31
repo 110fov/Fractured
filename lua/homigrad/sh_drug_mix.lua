@@ -219,7 +219,7 @@ if SERVER then
 		if race > 0.28 then
 			Tell(ply, org, "race", 30, RACE)
 			if org.heartbeat and not org.heartstop and not org.fibrillation then org.heartbeat = max(org.heartbeat, math.Approach(org.heartbeat, min(130 + 60 * race, 215), dt * 14)) end
-			if hg.organism and hg.organism.AddCardiacStress then hg.organism.AddCardiacStress(org, dt * 0.03 * (race - 0.28)) end
+			if hg.organism and hg.organism.AddCardiacStress then hg.organism.AddCardiacStress(org, dt * (0.011 + 0.03 * (race - 0.28))) end
 		end
 		if race > 0.8 then
 			org.hgMixFit = org.hgMixFit or now + rand(10, 18)

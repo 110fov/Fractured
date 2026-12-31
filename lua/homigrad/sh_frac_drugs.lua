@@ -209,7 +209,7 @@ if SERVER then
 		elseif what == "fury16" then org.noradrenaline = (org.noradrenaline or 0) + 1.25 * much
 		elseif what == "sober" then
 			for _, key in ipairs({ "hgBooze", "hgBoozeIn", "hgTheb", "hgOxy", "hgKet", "hgNic", "hgPool", "hgEpi", "hgHid", "hgCrash" }) do org[key] = nil end
-			org.analgesia, org.analgesiaAdd, org.opioidOverdose, org.opioidOdSince = 0, 0, 0, nil
+			org.analgesia, org.analgesiaAdd, org.opioidOverdose, org.opioidOdSince, org.opioidType = 0, 0, 0, nil, nil
 			ply:SetNWFloat("hgDrunkTill", 0)
 			NW(ply, "hgKet", 0) NW(ply, "hgNic", 0)
 		else return false end
