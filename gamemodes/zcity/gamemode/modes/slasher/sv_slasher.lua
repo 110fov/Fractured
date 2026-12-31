@@ -7,8 +7,8 @@ MODE.ROUND_TIME = 600
 MODE.LootSpawn = true
 MODE.Chance = 0.04
 
--- Until the slasher walks in this is Homicide Regular for everyone else: its intro, its loot, a
--- traitor with their loadout and somebody with a gun.
+-- Until the slasher walks in this is Homicide Regular for everyone else: its intro and its loot.
+-- Nobody else has a part in it: no traitor, no hero.
 function MODE:GetLootTable()
     local hmcd = zb and zb.modes and zb.modes["hmcd"]
     return hmcd and (hmcd.LootTableStandard or hmcd.LootTable)
@@ -48,18 +48,8 @@ function MODE:AssignTeams()
     shuffle(players)
     if numPlayers == 0 then return end
     if IsValid(players[1]) then players[1]:SetTeam(2) end
-    local traitorPicked = false
-    self.Traitor, self.Gunner = nil, nil
     for i = 2, numPlayers do
-        local ply = players[i]
-        if not IsValid(ply) then continue end
-        ply:SetTeam(1)
-        if not traitorPicked then
-            self.Traitor = ply
-            traitorPicked = true
-        elseif not self.Gunner then
-            self.Gunner = ply
-        end
+        if IsValid(players[i]) then players[i]:SetTeam(1) end
     end
 end
 
@@ -80,11 +70,9 @@ function MODE:Intermission()
     self.DawnAt = self.KillerAt + 250
     self.KillerIn = nil
     for _, ply in player.Iterator() do
-        ply.isTraitor = ply == self.Traitor
-        ply.isGunner = ply == self.Gunner
-        ply.MainTraitor = ply.isTraitor
+        ply.isTraitor, ply.isGunner, ply.MainTraitor, ply.SubRole = false, false, false, nil
         net.Start("slasher_start")
-            net.WriteUInt(ply:Team() == 2 and 3 or ply.isTraitor and 2 or ply.isGunner and 1 or 0, 2)
+            net.WriteUInt(ply:Team() == 2 and 3 or 0, 2)
             net.WriteUInt(self.KillerAt, 10)
             net.WriteUInt(self.DawnAt, 10)
         net.Send(ply)
@@ -172,6 +160,23 @@ function MODE:CanLaunch()
     return true
 end
 
+-- everything he comes with, what he already has is left alone
+local KIT = { "weapon_makarov", "weapon_buck200knife", "weapon_hg_fireaxe", "weapon_hg_briefcase", "weapon_adrenaline", "weapon_bandage_sh", "weapon_hands_sh" }
+local function GiveKit(ply)
+    local inv = ply:GetNetVar("Inventory") or {}
+    inv["Weapons"] = inv["Weapons"] or {}
+    -- (without the belt the axe falls out of his hands when he takes something else)
+    inv["Weapons"]["hg_sling"] = true
+    inv["Weapons"]["hg_melee_belt"] = true
+    ply:SetNetVar("Inventory", inv)
+    for _, class in ipairs(KIT) do
+        if ply:HasWeapon(class) then continue end
+        local wep = giveWithReserve(ply, class)
+        -- (each new one would be pulled out by itself: only the axe is)
+        if IsValid(wep) then wep.DontEquipInstantly = true end
+    end
+end
+
 util.AddNetworkString("slasher_in")
 function MODE:LetKillerIn(ply)
     ply:Spawn()
@@ -221,30 +226,16 @@ function MODE:LetKillerIn(ply)
     Harden(ply)
     timer.Simple(0.6, function() if IsValid(ply) and ply:Alive() and ply:Team() == 2 then Harden(ply) end end)
 
-    local inv = ply:GetNetVar("Inventory") or {}
-    inv["Weapons"] = inv["Weapons"] or {}
-    inv["Weapons"]["hg_sling"] = true
-    inv["Weapons"]["hg_melee_belt"] = true
-    ply:SetNetVar("Inventory", inv)
-
-    local derr = ply:Give("weapon_makarov")
-    if not IsValid(derr) then
-    end
-    local buck = ply:Give("weapon_buck200knife")
-    if not IsValid(buck) then
-        ply:Give("weapon_sogknife")
-    end
-    ply:Give("weapon_hg_fireaxe")
-    ply:Give("weapon_hg_briefcase")
-    ply:Give("weapon_adrenaline")
-    ply:Give("weapon_bandage_sh")
-
-    ply:Give("weapon_hands_sh")
-
-    timer.Simple(0.2, function()
-        if IsValid(ply) then
-            ply:SelectWeapon("weapon_hg_fireaxe")
-        end
+    GiveKit(ply)
+    timer.Simple(0.3, function()
+        if IsValid(ply) and ply:Alive() and ply:Team() == 2 then ply:SelectWeapon("weapon_hg_fireaxe") end
+    end)
+    -- whatever the rest of the spawn took off him again he gets back
+    timer.Simple(1, function()
+        if not IsValid(ply) or not ply:Alive() or ply:Team() ~= 2 then return end
+        local had = ply:HasWeapon("weapon_hg_fireaxe")
+        GiveKit(ply)
+        if not had then ply:SelectWeapon("weapon_hg_fireaxe") end
     end)
 
     ply:SetSuppressPickupNotices(false)
@@ -289,22 +280,7 @@ function MODE:GiveEquipment()
 
                 ply:SetPlayerClass()
 
-                local hmcd = zb.modes and zb.modes["hmcd"]
-                if self.Traitor == ply then
-                    zb.GiveRole(ply, "Traitor", Color(190,0,0))
-                    if hmcd then
-                        local info = hmcd.SubRoles and hmcd.SubRoles["traitor_custom"]
-                        ply.SubRole = "traitor_custom"
-                        local ok, err = pcall(info and info.SpawnFunction or hmcd.ApplyTraitorLoadout or function() end, ply)
-                        if not ok then ErrorNoHalt("[slasher] traitor loadout: " .. tostring(err) .. "\n") end
-                    end
-                else
-                    zb.GiveRole(ply, "Bystander", Color(255,255,255))
-                    if self.Gunner == ply and hmcd and hmcd.ApplyHeroLoadout then
-                        local ok, err = pcall(hmcd.ApplyHeroLoadout, ply)
-                        if not ok then ErrorNoHalt("[slasher] hero loadout: " .. tostring(err) .. "\n") end
-                    end
-                end
+                zb.GiveRole(ply, "Bystander", Color(255,255,255))
 
                 ply:Give("weapon_hands_sh")
 

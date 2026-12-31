@@ -203,7 +203,7 @@ local CFG = {
 
     -- exact zcity melee classes (category lists win over the stat estimate)
     SMALL_CLASSES = { "weapon_pocketknife", "weapon_hg_scissors", "weapon_hammer", "weapon_hg_bottlebroken",
-        "weapon_hg_bottlebroken2", "weapon_hg_bottlebroken3", "weapon_hg_bottlebroken4", "weapon_hg_boxcutter", "weapon_hg_swissknife", "weapon_hg_pushdagger" },
+        "weapon_hg_bottlebroken2", "weapon_hg_bottlebroken3", "weapon_hg_bottlebroken4", "weapon_hg_beer_broken", "weapon_hg_wine_broken", "weapon_hg_whiskey_broken", "weapon_hg_boxcutter", "weapon_hg_swissknife", "weapon_hg_pushdagger" },
     NORMAL_CLASSES = { "weapon_buck200knife", "weapon_sogknife", "weapon_hg_glassshard",
         "weapon_hg_glassshard_taped", "weapon_melee" },
     LARGE_CLASSES = { "weapon_crowbar", "weapon_hg_crowbar", "weapon_hg_crowbar_gordon", "weapon_tomahawk", "weapon_hg_machete",
@@ -3161,7 +3161,10 @@ local function DoVomit(ply)
     -- ZCity skips its mouth spray when face-down or masked, so cover those
     -- cases ourselves (and the case where its Vomit errored/missing)
     if mat and (not zcityVomit or onSpine or faceMask) then
-        MouthBloodSpray(ply, ent)
+        -- (when it is heard coming up: sv_blood.lua)
+        timer.Simple(hg and hg.organism and hg.organism.VOMIT_LEAD or 0, function()
+            if IsValid(ply) and ply:Alive() then MouthBloodSpray(ply, IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply) end
+        end)
     end
 end
 

@@ -171,7 +171,7 @@ end)
 -- corpses beyond the limit are not drawn (the living, faked or not, always are)
 timer.Create("hg_perf_corpses", 0.5, 0, function()
 	local max = cvMax:GetInt()
-	if max <= 0 and not P.hiding then return end
+	if max <= 0 and not P.hiding or not IsValid(LocalPlayer()) then return end
 	-- (EyePos is wherever something was drawn from last: a mirror, a scope)
 	local at, list = hg.viewAt or LocalPlayer():EyePos(), {}
 	for _, rag in ipairs(hg.ragdolls or {}) do

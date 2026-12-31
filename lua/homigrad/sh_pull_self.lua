@@ -416,5 +416,5 @@ hook.Add("HUDPaint", "hg_pull_self", function()
 	K.Stroke(x - w / 2, by - U(6), w * (1 - outNow * 0.96), U(14), 1, 126, 20, 16, 235 * a)
 	K.Painted(torn > 0.3 and "TOO HARD" or "PULL", "FracSelf", x, y - U(48), 1, clamp(tNow * 1.6, 0.25, 1), a)
 	col.a = 130 * a
-	draw.SimpleText("hold left mouse, keep it in the bright part. right mouse lets go", "FracSelfS", x, by + U(24), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	if hg.Tip("struggle") then draw.SimpleText("hold left mouse, keep it in the bright part. right mouse lets go", "FracSelfS", x, by + U(24), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
 end)

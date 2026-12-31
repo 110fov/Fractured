@@ -1097,7 +1097,8 @@ hook.Add("HUDPaint", "hg_pullout", function()
 	local jolt = math.exp(-math.max(CurTime() - ply:GetNWFloat("hg_pull_at", 0), 0) * 9)
 	local jx, jy = math.sin(CurTime() * 47) * U(2.5) * strain, U(7) * jolt + math.cos(CurTime() * 41) * U(1.5) * strain
 	K.Painted("PULL", "FracPull", x + U(22) + jx, y + jy, 1, math.max(grip, strain), a)
-	K.Key(x - U(104) + jx * 0.4, y - U(13), "E", 255 * a, grip >= 1 or strain > 0)
+	local tip = hg.Tip("struggle")
+	if tip then K.Key(x - U(104) + jx * 0.4, y - U(13), "E", 255 * a, grip >= 1 or strain > 0) end
 	-- the thing itself: how much of it is still in there
 	local out = body and body:GetNWFloat("hg_pull_out", 0) or 0
 	shownOut = Lerp(1 - math.exp(-RealFrameTime() * 12), body and shownOut or 0, out)
@@ -1109,5 +1110,5 @@ hook.Add("HUDPaint", "hg_pullout", function()
 	surface.DrawRect(x + w / 2 - U(1), by - U(5), U(2), U(12))
 	surface.DrawRect(x + w / 2, by - U(1), U(34), U(4))
 	col.a = 120 * a
-	draw.SimpleText("press it over and over to pull, walk away to let go", "FracPullS", x, by + U(22), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	if tip then draw.SimpleText("press it over and over to pull, walk away to let go", "FracPullS", x, by + U(22), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
 end)

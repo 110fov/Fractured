@@ -1045,7 +1045,7 @@ hook.Add("HUDPaint", "hg_dual", function()
 	local K = hg.Kit
 	if not IsValid(me) or not K then return end
 	local ends = me:GetNWFloat("hgDualAsk", 0)
-	local on = ends > CurTime() and me:Alive()
+	local on = ends > CurTime() and me:Alive() and hg.Tip("dual")
 	shown = math.Approach(shown, on and 1 or 0, FrameTime() * 6)
 	if shown <= 0 then return end
 	local a = 255 * K.InOut(shown)

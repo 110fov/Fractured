@@ -36,6 +36,7 @@ UI.CategoryOrder = {
 	"Performance",
 	"Server performance",
 	"Gameplay",
+	"Tips",
 	"Cards",
 	"View",
 	"Weapons",

@@ -2568,7 +2568,8 @@ function SWEP:SetHandPos(noset)
 			-- the player and ragdoll may use different skeleton indices.
 			if ent ~= ply then
 				local playerIndex = ply:LookupBone(target)
-				if playerIndex then ply:SetBoneMatrix(playerIndex, pose) end
+				-- (not all of their bones are set up while the body lies there: an error here ended the drawing)
+				if playerIndex and ply:GetBoneMatrix(playerIndex) then pcall(ply.SetBoneMatrix, ply, playerIndex, pose) end
 			end
 		end
 		//rhmat = self:GetWM():GetBoneMatrix(self:GetWM():LookupBone("ValveBiped.Bip01_R_Hand"))

@@ -12,8 +12,9 @@ local teams = {
     [2] = { name = "Killer", color1 = Color(228, 49, 49), color2 = Color(228, 49, 49) },
 }
 
--- what this player is: 0 bystander, 1 has a gun, 2 traitor, 3 the slasher
+-- what this player is: 0 bystander, 3 the slasher
 local mine = 0
+local GHOST = "models/distac/player/ghostface.mdl" -- what he looks like once he is in (sv_slasher.lua)
 local INTRO_LEN = 7.9
 local KILLER_AT, DAWN_AT = 90, 340
 local inAt -- when he had killed the first of them: only then does anything give him away
@@ -28,10 +29,9 @@ net.Receive("slasher_start", function()
     roundEnding, inAt = false, nil
     INTRO_LEN = mine == 3 and 10 or 7.9
     for _, ply in player.Iterator() do ply.isTraitor, ply.isGunner = false, false end
-    LocalPlayer().isTraitor, LocalPlayer().isGunner, LocalPlayer().MainTraitor = mine == 2, mine == 1, mine == 2
+    LocalPlayer().MainTraitor = false
     if IsValid(preSong) then preSong:Stop() preSong = nil end
     if mine ~= 3 then
-        if mine == 2 then chat.AddText("You are alone on your mission.") end
         local hmcd = Homicide()
         local snd = hmcd and hmcd.TypeSounds and hmcd.TypeSounds["standard"]
         if istable(snd) then snd = table.Random(snd) end
@@ -110,7 +110,7 @@ function MODE:HUDPaint()
             local beat = math.max(math.sin(now * rate * math.pi), 0) ^ 6
             local mx = math.floor(w * 0.075)
             K.Glow(w * 0.74, h * 0.52, w * 0.4, h * 0.8, 150, 14, 10, (40 + 60 * beat) * a)
-            K.Person(w * 0.5, 0, w * 0.5, h, { light = (0.22 + 0.5 * beat) * a, yaw = -16, span = 40, z = 55, tint = ROLES[2].col })
+            K.Person(w * 0.5, 0, w * 0.5, h, { model = GHOST, light = (0.22 + 0.5 * beat) * a, yaw = -16, span = 40, z = 55, tint = ROLES[2].col })
             K.Grad("l", w * 0.45, 0, w * 0.2, h, 0, 0, 0, 230)
             K.Grad("d", 0, h * 0.7, w, h * 0.3, 0, 0, 0, 255)
 
@@ -129,9 +129,8 @@ function MODE:HUDPaint()
         local hmcd = Homicide()
         local objs = hmcd and hmcd.TypeObjectives and hmcd.TypeObjectives["standard"]
         if mine ~= 3 and objs then
-            local o = mine == 2 and objs.traitor or mine == 1 and objs.gunner or objs.innocent
+            local o = objs.innocent
             local lines = {}
-            if mine == 2 and hmcd.SubRoles and hmcd.SubRoles["traitor_custom"] then lines[1] = { text = hmcd.SubRoles["traitor_custom"].Name or "Traitor", col = Color(225, 222, 214) } end
             local job = hg.occs and hg.occs.DisplayName(lply)
             if job then lines[#lines + 1] = { text = "Occupation: " .. job, col = Color(170, 166, 160), small = true } end
             K.Intro(t, {
@@ -152,6 +151,7 @@ function MODE:HUDPaint()
             role = role.name,
             col = role.col,
             goal = role.obj,
+            model = team_ == 2 and GHOST or nil,
             keep = team_ == 2, -- straight into the wait above
         })
     end

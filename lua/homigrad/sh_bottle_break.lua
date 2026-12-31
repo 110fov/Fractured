@@ -25,6 +25,11 @@ local NECKS = {
 	["models/props_junk/garbage_glassbottle002a.mdl"] = "models/props_junk/garbage_glassbottle002a_chunk02.mdl",
 	["models/props_junk/glassjug01.mdl"] = "models/props_junk/glassjug01_chunk02.mdl",
 }
+for _, n in ipairs({ "beer", "wine", "whiskey" }) do
+	local m = "models/fractured/drink_" .. n
+	BOTTLES[m .. ".mdl"], BOTTLES[m .. "_empty.mdl"] = true, true
+	NECKS[m .. ".mdl"], NECKS[m .. "_empty.mdl"] = m .. "_broken.mdl", m .. "_broken.mdl"
+end
 hg.BOTTLES = BOTTLES
 
 if SERVER then

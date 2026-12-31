@@ -750,8 +750,9 @@ local function FistAt(side, g, p, a, d, shoulder)
 	local b = arm - U * arm:Dot(U)
 	local turn = 0
 	if b:LengthSqr() > 0.01 then
+		local much = math.min(b:Length() * 1.6, 1)
 		b:Normalize()
-		turn = 0.6 * math.Clamp(b:Length(), 0, 1) * math.sin(math.atan2(U:Dot(S:Cross(b)), S:Dot(b)))
+		turn = 0.6 * much * math.sin(math.atan2(U:Dot(S:Cross(b)), S:Dot(b)))
 	end
 	local fingers = S * math.cos(turn) + U:Cross(S) * math.sin(turn) + U * math.Clamp(arm:Dot(U) * 0.45, -0.35, 0.35)
 	fingers:Normalize()

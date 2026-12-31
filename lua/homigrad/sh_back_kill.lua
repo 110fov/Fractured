@@ -423,6 +423,7 @@ hook.Add("HUDPaint", "hg_back_kill", function()
 			part = a > 0 and math.Clamp((CurTime() - a) / HOLD, 0, 1) or nil
 		end
 	end
+	if text and not hg.Tip("people") then text = nil end
 	if text then look.text, look.key = text, key end
 	look.a = math.Approach(look.a or 0, text and 1 or 0, FrameTime() * 6)
 	if look.a <= 0 or not look.text then return end

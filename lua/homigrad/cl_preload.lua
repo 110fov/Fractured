@@ -4,7 +4,7 @@
 -- what there was no time for one by one afterwards, while you are dead if possible.
 if SERVER then return end
 
-local cvTime = CreateClientConVar("hg_perf_preload", "12", true, false, "Seconds on the loading screen for things that would stop the picture in a fight (0 = off)", 0, 60)
+local cvTime = CreateClientConVar("hg_perf_load_ahead", "25", true, false, "Seconds on the loading screen for things that would stop the picture in a fight (0 = off)", 0, 60)
 
 local queue, first, done = {}, {}, {}
 hg.Preload = { queue = queue, first = first }
@@ -47,6 +47,7 @@ local function Fill()
 	local W = ABL and ABL.WoundFX
 	if W and W.WantForms then W.WantForms() end
 	if W and W.WarmList then for _, w in ipairs(W.WarmList()) do queue[#queue + 1] = w end end
+	Add(queue, Model, "models/player/charple.mdl") -- (organism/tier_1/modules/cl_emotion.lua)
 	-- what people wear
 	for _, a in pairs(hg.Accessories or {}) do
 		if istable(a) then Add(queue, Model, a.model) Add(queue, Model, a.femmodel) end
@@ -56,6 +57,8 @@ local function Fill()
 		if wep.Primary and (wep.DistSound or wep.Primary.SoundFP) then Gun(queue, wep) end
 	end
 	for i = 1, 17 do Add(queue, Snd, string.format("cracks/distant/dist_crack_%02d.ogg", i)) end
+	-- what can lie around: boxes, props, loot (sh_loot_ahead.lua)
+	for _, mdl in ipairs(util.JSONToTable(file.Read("fractured_loot_ahead.json", "DATA") or "") or {}) do Add(queue, Model, mdl) end
 end
 
 local function One(list)
@@ -83,10 +86,7 @@ end)
 timer.Create("hg_preload", 0.25, 0, function()
 	if One(first) or not queue[1] then return end
 	local lp = LocalPlayer()
-	if IsValid(lp) and lp:Alive() then
-		hg.Preload.wait = (hg.Preload.wait or 0) + 1
-		if hg.Preload.wait < 8 then return end
-		hg.Preload.wait = 0
-	end
+	-- (not while you play: one of them can stop the picture for a moment)
+	if IsValid(lp) and lp:Alive() and not gui.IsGameUIVisible() and not IsValid(MainMenu) then return end
 	One(queue)
 end)

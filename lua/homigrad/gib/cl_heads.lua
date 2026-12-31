@@ -575,7 +575,7 @@ hook.Add("HUDPaint", "hg_heads", function()
 	if not IsValid(lp:GetNWEntity("hgHead")) then since = nil return end
 	if not since then since = CurTime() told = told + 1 end
 	local t = CurTime() - since
-	if told > 3 or t > 6 then return end
+	if told > 3 or t > 6 or not hg.Tip("weapon") then return end
 	local L = hg.L or function(s) return s end
 	local function Key(k, text) return "<colour=215,210,205>" .. k .. "</colour><colour=140,135,130>  " .. L(text) .. "     </colour>" end
 	hint = hint or markup.Parse("<font=ZCity_SuperTiny>" .. Key("LMB", "hold to draw back, let go to throw") .. Key("R", "put down") .. "</font>")

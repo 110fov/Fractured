@@ -1237,7 +1237,7 @@ if CLIENT then
     end
 
     function SWEP:DrawSawPrompt()
-        if self.hgChain then return end
+        if self.hgChain or not hg.Tip("weapon") then return end
         if not K then return end
         local W, H = ScrW(), ScrH()
         if self:GetNW2Bool("hgSlit", false) then -- done: they hang in it until you let go

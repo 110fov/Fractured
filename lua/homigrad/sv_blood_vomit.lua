@@ -55,10 +55,14 @@ local function Run(ply, severity)
 	timer.Simple(math.Rand(0.35, 0.8), function()
 		if not IsValid(ply) or not ply:Alive() or not ply.organism then return end
 		hg.organism.Vomit(ply)
-		MouthPool(ply)
-		if hg.SendBloodScreen and not ply.organism.otrub then
-			hg.SendBloodScreen(ply, 0.45 + 0.5 * severity)
-		end
+		-- (it comes up a moment after the sound was started)
+		timer.Simple(hg.organism.VOMIT_LEAD or 0, function()
+			if not IsValid(ply) or not ply:Alive() or not ply.organism then return end
+			MouthPool(ply)
+			if hg.SendBloodScreen and not ply.organism.otrub then
+				hg.SendBloodScreen(ply, 0.45 + 0.5 * severity)
+			end
+		end)
 		if not ply.organism.otrub and ply.Notify then
 			ply:Notify(phrases[math.random(#phrases)], 6, "bloodvomit", 0)
 		end
@@ -67,7 +71,7 @@ local function Run(ply, severity)
 			timer.Simple(math.Rand(1.6, 2.4), function()
 				if IsValid(ply) and ply:Alive() and ply.organism then
 					hg.organism.Vomit(ply)
-					MouthPool(ply)
+					timer.Simple(hg.organism.VOMIT_LEAD or 0, function() if IsValid(ply) and ply:Alive() then MouthPool(ply) end end)
 				end
 			end)
 		end

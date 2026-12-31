@@ -32,6 +32,12 @@ hg.PropWeapons = {
 	["models/props_junk/glassjug01_chunk02.mdl"] = "weapon_hg_bottlebroken2",
 	["models/props_junk/garbage_glassbottle001a_chunk01.mdl"] = "weapon_hg_bottlebroken3",
 	["models/props_junk/garbage_glassbottle002a_chunk02.mdl"] = "weapon_hg_bottlebroken4",
+	["models/fractured/drink_beer_empty.mdl"] = "weapon_hg_beer_empty",
+	["models/fractured/drink_wine_empty.mdl"] = "weapon_hg_wine_empty",
+	["models/fractured/drink_whiskey_empty.mdl"] = "weapon_hg_whiskey_empty",
+	["models/fractured/drink_beer_broken.mdl"] = "weapon_hg_beer_broken",
+	["models/fractured/drink_wine_broken.mdl"] = "weapon_hg_wine_broken",
+	["models/fractured/drink_whiskey_broken.mdl"] = "weapon_hg_whiskey_broken",
 	["models/props_junk/garbage_plasticbottle003a.mdl"] = "weapon_hg_bottlewater",
 	["models/props_junk/garbage_milkcarton001a.mdl"] = "weapon_hg_milkbig",
 	-- screens

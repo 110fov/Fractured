@@ -127,6 +127,7 @@ local whitelist = {
 	["weapon_hg_cleaver"] = true,
 	["weapon_hg_boxcutter"] = true, ["weapon_hg_pushdagger"] = true, ["weapon_hg_swissknife"] = true, ["weapon_hg_sickle"] = true, ["weapon_hg_hookedwrench"] = true,
 	["weapon_hg_bottlebroken2"] = true, ["weapon_hg_bottlebroken3"] = true, ["weapon_hg_bottlebroken4"] = true,
+	["weapon_hg_beer_broken"] = true, ["weapon_hg_wine_broken"] = true, ["weapon_hg_whiskey_broken"] = true,
 	["weapon_hg_crovel"] = true,
 	["weapon_hg_crowbar_gordon"] = true,
 	["weapon_hg_dragonslayer"] = true,

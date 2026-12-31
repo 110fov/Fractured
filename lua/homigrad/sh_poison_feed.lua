@@ -1,7 +1,7 @@
 -- A cyanide capsule for somebody who is out cold (weapon_traitor_poison_consumable.lua, LMB on them).
--- Down on the knees beside the head. The left hand takes them by the hair, lifts them a little and
--- pulls the head back, the right one pushes the jaw open, flicks the lid off and shakes all of it
--- in. The jaw is pushed shut, the throat stroked until it goes down, and the empty shell is thrown away.
+-- One movement from beginning to end: down on the knees beside the head, the left hand takes the chin and opens the
+-- mouth, the right one comes over it with the capsule, tips it slowly until all of it is in, and goes away again
+-- while the left one shuts the mouth. That is all of it, nothing is shaken, rubbed or thrown.
 --   a few seconds   foam comes out of the mouth
 --   then            a fit, foaming all through it
 --   after the fit   dead, or out cold for good: bleeding inside until that is the end of it
@@ -30,22 +30,21 @@ local function Bump(t, a, l) return sin(clamp((t - a) / l, 0, 1) * pi) end
 
 local CLASS = "weapon_traitor_poison_consumable"
 local T = {
-	down = 0.7,   -- on the knees
-	grab = 0.72,  -- the hand is in the hair
-	lift = 0.85,  -- the head comes up and back
-	jaw = 1.5,    -- the right hand is on the chin and pushes it open
-	pop = 2.12,   -- the lid is off
-	tip = 2.6,    -- it is tipped over
-	pour = 3.1,   -- enough of it is in: from here on it is done
-	gag = 3.7,    -- the body does something about it on its own
-	up = 4.1,     -- empty
-	shut = 4.35,  -- the jaw is pushed shut
-	rub = 4.7,    -- down the throat, twice
-	gulp = 5.45,  -- it goes down
-	rest = 5.7,   -- the head is let down again
-	toss = 6.0,   -- the shell is thrown away
-	off = 6.1,    -- up again
-	len = 6.85,
+	down = 0.85,  -- on the knees
+	hold = 0.95,  -- the left hand is on the chin
+	open = 1.0,   -- the mouth is opened
+	come = 0.8,   -- the right one sets out
+	pop = 1.45,   -- the thumb has the lid off, on the way
+	tip = 2.05,   -- it runs
+	pour = 2.6,   -- enough of it is in: from here on it is done
+	gag = 3.15,   -- the body does something about it on its own
+	up = 3.2,     -- empty
+	shut = 3.35,  -- the mouth is shut
+	gulp = 3.85,  -- it goes down
+	rest = 3.95,  -- the chin is let go of
+	off = 4.05,   -- up again
+	toss = 4.45,  -- the empty shell falls out of the hand
+	len = 4.95,
 }
 local REACH, GAP = 84, 25 -- how far away it starts, how far from the head the knees are
 
@@ -53,24 +52,16 @@ local SC = C.Scenes.feed_kcn or {}
 C.Scenes.feed_kcn = SC
 SC.len, SC.always, SC.holds = T.len, true, { [CLASS] = true }
 local CLOTH, LID = "player/clothes_generic_foley_0", "physics/plastic/plastic_box_impact_soft"
-SC.sounds = { { 0.12, CLOTH .. "1.wav", 58, 92 }, { 0.5, CLOTH .. "4.wav", 56, 84 }, { T.lift, CLOTH .. "2.wav", 56, 98 }, { T.jaw + 0.1, CLOTH .. "5.wav", 48, 118 },
-	{ T.pop, LID .. "2.wav", 50, 150 }, { T.tip + 0.12, LID .. "1.wav", 44, 172 }, { T.tip + 0.62, LID .. "3.wav", 44, 164 }, { T.tip + 1.12, LID .. "1.wav", 46, 156 },
-	{ T.shut + 0.05, CLOTH .. "3.wav", 50, 112 }, { T.rub + 0.05, CLOTH .. "5.wav", 44, 128 }, { T.rest + 0.12, CLOTH .. "2.wav", 52, 88 }, { T.toss + 0.38, LID .. "4.wav", 52, 142 } }
+SC.sounds = { { 0.12, CLOTH .. "1.wav", 58, 92 }, { 0.55, CLOTH .. "4.wav", 56, 84 }, { T.open, CLOTH .. "5.wav", 46, 112 },
+	{ T.pop, LID .. "2.wav", 50, 150 }, { T.tip + 0.1, LID .. "1.wav", 40, 172 }, { T.shut + 0.05, CLOTH .. "3.wav", 48, 108 }, { T.off + 0.2, CLOTH .. "2.wav", 54, 88 } }
 SC.body = function() return 0, 0 end
 
--- how much of it there is: on the knees, the head held up, pulled back, the mouth open
+-- how much of it there is: on the knees, the head tipped back, the mouth open
 local function Knee(t) return Q(t / T.down) * (1 - Q((t - T.off) / (T.len - T.off))) end
-local function Lift(t) return Q((t - T.lift) / 0.75) * (1 - Q((t - T.rest) / 0.42)) end
-local function Pull(t) return Q((t - T.lift - 0.12) / 0.7) * (1 - 0.45 * E((t - T.shut) / 0.4)) * (1 - Q((t - T.rest) / 0.42)) end
-local function Open(t) return (0.22 * E((t - T.lift - 0.35) / 0.4) + 0.78 * E((t - T.jaw - 0.1) / 0.36)) * (1 - E((t - T.shut - 0.05) / 0.2)) end
--- two strokes down the throat: 0 at the chin, 1 at the collar
-local function Stroke(t)
-	local x = (t - T.rub) / 0.46
-	if x <= 0 or x >= 2 then return 0 end
-	x = x % 1
-	return x < 0.68 and E(x / 0.68) or 1 - E((x - 0.68) / 0.32)
-end
-
+local function Pull(t) return Q((t - T.hold + 0.1) / 0.8) * (1 - Q((t - T.shut) / 0.8)) end
+local function Open(t) return Q((t - T.open) / 0.6) * (1 - Q((t - T.shut + 0.05) / 0.42)) end
+-- the capsule on its way over the mouth, tipped over, and away
+local function Tipped(t) return Q((t - T.come - 0.55) / 0.85) * (1 - Q((t - T.up) / 0.8)) end
 -- something over the mouth that nothing gets past
 local function Covered(ply)
 	local arm = ply.GetNetVar and ply:GetNetVar("Armor")
@@ -435,69 +426,37 @@ SC.hands = function(ply, wpn, c, t, fr, H)
 	-- (towards the one who does it, over the ground)
 	local near = Vector(fr.mid.x - mouth.x, fr.mid.y - mouth.y, 0):GetNormalized()
 
-	-- THE LEFT ONE. Into the hair above the forehead, and it has the weight of the head from then on
-	local strain = Lift(t) * (0.1 * sin(t * 21) + 0.07 * sin(t * 33))
-	local ln = (-up * 0.72 - front * 0.62):GetNormalized()
-	local lp = hp + up * 6.5 + front * 3.5 - ln * (1.6 * (1 - E((t - T.grab + 0.18) / 0.2)))
-	local lf = Along(fr.L, lp, ln, up * 0.5 - front * 0.8, 0.45)
-	-- under the chin, and the jaw is pushed shut
-	local chin, push = E((t - T.shut + 0.2) / 0.28), E((t - T.shut) / 0.16) * (1 - E((t - T.rub + 0.05) / 0.12))
-	local n2 = (up * 0.85 - front * 0.4):GetNormalized()
-	local p2 = hp + front * 4.1 - up * (3.3 - 1.1 * push)
-	-- down the throat with the fingertips, twice
-	local rub = E((t - T.rub + 0.08) / 0.16)
-	local n3 = (-front * 0.95 + up * 0.1):GetNormalized()
-	p2 = LerpVector(rub, p2, hp + front * 3.6 - up * (1.3 + 2.7 * Stroke(t)))
-	n2 = LerpVector(rub, n2, n3):GetNormalized()
-	if chin > 0 then
-		-- (over the face in a little arc, not through it)
-		lp = LerpVector(chin, lp, p2) + front * (3.2 * sin(chin * pi))
-		ln = LerpVector(chin, ln, n2):GetNormalized()
-		lf = LerpVector(chin, lf, Along(fr.L, p2, n2, -near, 0.35)):GetNormalized()
-	end
+	-- THE LEFT ONE. The chin lies in it: down with it, and up again when it is over. It never lets go in between
+	local open = Open(t)
+	local ln = (up * 0.85 - front * 0.4):GetNormalized()
+	local lp = hp + front * 4.2 - up * (2.3 + 1.2 * open)
+	local lf = Along(fr.L, lp, ln, -near, 0.35)
 	-- it comes from the thigh and goes back there
-	local on = Q(t / T.grab) * (1 - Q((t - T.rest - 0.3) / 0.45))
-	local idle = At(fr, 10, -7, -15)
-	lp = LerpVector(on, idle, lp) + UP * (2.2 * sin(on * pi)) + UP * strain
+	local on = Q((t - 0.1) / (T.hold - 0.1)) * (1 - Q((t - T.rest) / 0.75))
+	lp = LerpVector(on, At(fr, 10, -7, -15), lp) + UP * (1.8 * sin(on * pi))
 	ln = LerpVector(on, Dir(fr, 0.1, 0.35, -0.9), ln):GetNormalized()
 	lf = LerpVector(on, Dir(fr, 0.9, 0.2, -0.2), lf):GetNormalized()
-	local grip = 0.9 * E((t - T.grab + 0.06) / 0.16)
-	Left(ply, wpn, fr, H, lp, lf, ln, w, Lerp(chin, 0.22 + grip * 0.72, Lerp(rub, 0.5, 0.3)))
+	Left(ply, wpn, fr, H, lp, lf, ln, w, Lerp(on, 0.22, 0.46))
 
-	-- THE RIGHT ONE. The capsule in the fist all the time
-	local breath = 0.14 * sin(t * 2.1)
+	-- THE RIGHT ONE. In one curve from the side over the mouth, turning as it comes, and the same way back
+	c.shake = 0
+	local breath = 0.12 * sin(t * 2.1)
 	local rest = Held(At(fr, 13, 6.5, -11 + breath), Dir(fr, 0.25, -0.2, 0.95), Dir(fr, 0.85, -0.5, 0))
-	-- the knuckles on the chin: down with it
-	local down = E((t - T.jaw) / 0.4)
-	local chinAt = hp + front * (6.6 - 0.5 * down) - up * (2.2 + 1.5 * down) + UP * 1.1
-	local open = Pose(chinAt, (UP * -0.8 - near * 0.5):GetNormalized(), Along(fr.R, chinAt, UP, -near, 0.4))
-	-- up over the mouth, the thumb takes the lid off
-	local ready = Held(mouth + UP * (7.2 + breath) + near * 2.4 + fr.right * 1.4, UP * 0.93 + near * 0.3, Along(fr.R, mouth, UP, -near - fr.right * 0.3, 0.5))
-	-- tipped over: shaken three times, each time with a knock, until nothing comes out any more
-	local shaking = E((t - T.tip - 0.04) / 0.1) * (1 - E((t - T.up + 0.1) / 0.12))
-	local beat = (t - T.tip) * 2 % 1
-	local shake = (0.55 * sin(t * 39) + 1.3 * math.exp(-beat * 9) * sin(beat * 30)) * shaking
-	c.shake = shake
-	local pour = Held(mouth + front * 0.5 + UP * (2.3 + 0.3 * shake) + near * (0.5 + 0.16 * shake) + fr.right * 0.2, -UP * 0.8 + fr.right * -0.52 - near * 0.2, Along(fr.R, mouth, UP, -near, 0.55) + UP * 0.25)
-
-	local pose = Mix(Q((t - T.jaw + 0.42) / 0.42), rest, open)
-	pose = Mix(Q((t - T.jaw - 0.42) / 0.3), pose, ready)
-	pose = Mix(Q((t - T.tip + 0.28) / 0.34), pose, pour)
-	pose = Mix(Q((t - T.up) / 0.45), pose, rest)
-	-- and over the shoulder with the empty shell
-	local wind, throw = Q((t - T.toss + 0.42) / 0.36), Q((t - T.toss + 0.06) / 0.2)
-	if wind > 0 then
-		pose = Mix(wind, pose, Held(At(fr, 12, 0.5, -6), Dir(fr, 0.2, -0.6, 0.75), Dir(fr, 0.6, -0.8, 0.1)))
-		pose = Mix(throw, pose, Held(At(fr, 13, 14, -6), Dir(fr, 0.3, 0.7, 0.6), Dir(fr, 0.75, 0.6, 0.2)))
-	end
+	local over = Held(mouth + UP * (5.4 + breath) + near * 1.8 + fr.right * 1.2, UP * 0.9 + near * 0.25 - fr.right * 0.3, Along(fr.R, mouth, UP, -near - fr.right * 0.3, 0.5))
+	-- (a little further over all the time it runs)
+	local more = E((t - T.tip) / (T.up - T.tip))
+	local pour = Held(mouth + front * 0.5 + UP * (2.5 + breath * 0.5) + near * 0.5 + fr.right * 0.2, UP * Lerp(more, -0.55, -0.9) + fr.right * -0.52 - near * 0.2, Along(fr.R, mouth, UP, -near, 0.55) + UP * 0.25)
+	local tipped = Tipped(t)
+	local pose = Mix(Q((t - T.come) / 1.05) * (1 - Q((t - T.up - 0.1) / 0.95)), rest, over)
+	pose = Mix(tipped, pose, pour)
 	C.Watch(c, fr, pose.g, lp)
-	local gone = E((t - T.toss) / 0.1)
-	Right(ply, wpn, fr, H, pose, w, 0.82 - 0.6 * gone, nil, nil, 0.55 * Q((t - T.tip + 0.28) / 0.34) * (1 - Q((t - T.up) / 0.4)))
-	c.lid = E((t - T.pop) / 0.1)
+	local gone = E((t - T.toss) / 0.2)
+	Right(ply, wpn, fr, H, pose, w, 0.82 - 0.5 * gone, nil, nil, 0.55 * tipped)
+	c.lid = E((t - T.pop) / 0.22)
 	c.gone = gone
 
-	-- the fine dust of it round the mouth, at every knock
-	for i = 0, 2 do C.Fx(c, t, T.tip + 0.1 + i * 0.5, "dust", mouth + UP * 0.8, front) end
+	-- the fine dust of it round the mouth
+	C.Fx(c, t, T.tip + 0.15, "dust", mouth + UP * 0.8, front)
 	C.Fx(c, t, T.gag + 0.02, "breath", mouth, front)
 end
 
@@ -513,39 +472,31 @@ SC.after = function(ply, c, t, H)
 		c.thrown = true
 		if IsValid(c.wpn) then c.wpn.hgSpent = true end
 		local side = Angle(0, ply:EyeAngles().y, 0)
-		shells[#shells + 1] = { p = Vector(c.grip), v = side:Right() * 78 + side:Forward() * 16 + UP * 62, b = Vector(c.b), spin = side:Forward(), at = CurTime(), tick = CurTime() }
+		shells[#shells + 1] = { p = Vector(c.grip), v = side:Right() * 10 + side:Forward() * 6, b = Vector(c.b), spin = side:Forward(), at = CurTime(), tick = CurTime() }
 	end
 end
 
--- The whole body goes with it: down on the knees, the back into it when the head comes up, over them
--- for the pour, the shoulder behind the hand on the jaw, and back on the heels at the end
+-- The whole body goes with it: down on the knees, over them for as long as it runs, and up again
 SC.whole = function(t, c)
 	local x = {}
-	local k = c.knee or 0
-	local lift, pull = Lift(t), Pull(t)
-	local heave = Bump(t, T.lift, 0.8)
-	local jaw = E((t - T.jaw + 0.2) / 0.3) * (1 - E((t - T.jaw - 0.45) / 0.3))
-	local pour = Q((t - T.tip + 0.3) / 0.4) * (1 - Q((t - T.up) / 0.45))
-	local push, rub = Bump(t, T.shut - 0.05, 0.4), E((t - T.rub) / 0.2) * (1 - E((t - T.rest) / 0.3))
-	local throw = Bump(t, T.toss - 0.25, 0.55)
+	local k, open, tipped = c.knee or 0, Open(t), Tipped(t)
 	local breath = sin(t * 2.1)
-	x.lean = 38 * k - 6 * heave - 2 * pull + 6 * jaw + 7 * pour + 5 * push + (2 + 2.5 * Stroke(t)) * rub - 9 * throw + 0.6 * breath
-	x.drop = 6.5 * k + 1.2 * heave + 0.8 * pour + 0.6 * push
-	x.twist = -7 * lift + 9 * jaw + 7 * pour - 9 * push - 6 * rub - 16 * throw + 0.6 * (c.shake or 0)
-	x.roll = -3 * heave + 3 * jaw + 4 * pour - 3 * rub + 0.7 * (c.shake or 0)
-	x.shift = 0.8 * pour - 0.6 * rub
-	x.nod = 4 * pour + 3 * jaw - 8 * throw + 1.5 * push
-	x.look = 5 * pull - 8 * pour - 16 * throw + 2 * sin(t * 1.3) * k
+	x.lean = 38 * k + 3 * open + 6 * tipped + 0.5 * breath
+	x.drop = 6.5 * k + 0.8 * tipped
+	x.twist = -4 * open + 9 * tipped + 0.4 * breath
+	x.roll = 1.5 * open + 3 * tipped
+	x.shift = 0.8 * tipped
+	x.nod = 2 * open + 4 * tipped
+	x.look = -6 * tipped
 	x.step = 6 * k
 	return x
 end
-
 local mien = {}
 SC.face = function(t, c)
 	local w = c.w or 0
 	for n in pairs(mien) do mien[n] = nil end
-	mien.grimace = max(0.6 * Bump(t, T.lift, 0.8), 0.45 * Bump(t, T.jaw, 0.6), 0.6 * Bump(t, T.shut - 0.05, 0.4)) * w
-	mien.probe = 0.65 * E((t - T.pop) / 0.3) * (1 - E((t - T.up) / 0.3)) * w
+	mien.grimace = 0.3 * Open(t) * w
+	mien.probe = 0.6 * Tipped(t) * w
 	mien.squint = 0.3 * w
 	return mien, 0, 0.12 * w
 end
@@ -600,11 +551,9 @@ SC.draw = function(ply, c, t)
 		end
 	end
 
-	-- the powder: out of it, down, and in between the teeth. More of it at every knock, less towards the end
-	local run = mouthOf and E((t - T.tip) / 0.08) * (1 - E((t - T.up + 0.3) / 0.3)) or 0
+	-- the powder: out of it in a thin even line, down, and in between the teeth
+	local run = mouthOf and E((t - T.tip) / 0.25) * (1 - E((t - T.up + 0.35) / 0.4)) * 0.85 or 0
 	if run <= 0 then return end
-	local beat = (t - T.tip) * 2 % 1
-	run = run * (0.45 + 0.55 * math.exp(-beat * 2.6))
 	local to = c.mouth - front * 0.8
 	local lit = Lit(mouthOf, 238, 236, 230)
 	render.SetColorMaterial()
@@ -663,7 +612,7 @@ hook.Add("CreateMove", "hg_poison_feed", function(cmd)
 	local c = IsValid(ply) and ply.hgCraft
 	if not c or c.name ~= "feed_kcn" or not c.mouth then return end
 	local t = CurTime() - c.at
-	if t > T.rest + 0.2 or t < 0 then return end
+	if t > T.rest or t < 0 then return end
 	local want = (c.mouth - EyePos()):Angle()
 	want:Normalize()
 	want.p = clamp(want.p, 15, 64)
@@ -698,8 +647,8 @@ end
 
 local ZERO = Vector(0, 0, 0)
 -- Called for the body as it is drawn, after everything else has posed it (fake/sh_render.lua).
--- Everything hangs on the hand in the hair: the face comes round to the sky, the shoulders off the
--- floor, the head falls back over them. The arms stay lying where they are
+-- Everything hangs on the hand under the chin: the face comes round to the sky and the head goes back a little. The arms
+-- stay lying where they are
 function F.Pose(ent, ply)
 	local st, t, w = State(ply)
 	if not st or w <= 0 or ent == ply then return end
@@ -708,19 +657,11 @@ function F.Pose(ent, ply)
 	local head, neck = P.PosOf(ent, B .. "Head1"), P.PosOf(ent, B .. "Neck1")
 	local hip = P.PosOf(ent, B .. "Pelvis")
 	if not head or not neck or not hip then return end
-	local lift, pull = Lift(t) * w, Pull(t) * w
-	local grab = Q((t - T.grab + 0.05) / 0.5) * (1 - Q((t - T.rest) / 0.5)) * w
-	-- taken hold of: a short tug before it comes up. The chest heaves when the powder gets into the throat
-	local tug = Bump(t, T.grab - 0.04, 0.24) * w
-	local gag = (Bump(t, T.gag, 0.2) + 0.6 * Bump(t, T.gag + 0.24, 0.22) + 0.3 * Bump(t, T.gag + 0.5, 0.25)) * w
-	local gulp = Bump(t, T.gulp - 0.1, 0.36) * w
-	-- how the hands on it move it
-	local by = ply:GetNWEntity("hgFedBy")
-	local c = IsValid(by) and by.hgCraft
-	local shake = c and c.name == "feed_kcn" and (c.shake or 0) or 0
-	local jaw = Bump(t, T.jaw + 0.02, 0.5) * w
-	local shut = Bump(t, T.shut - 0.02, 0.34) * w
-
+	local pull, open = Pull(t) * w, Open(t) * w
+	local grab = Q((t - T.hold + 0.1) / 0.8) * (1 - Q((t - T.rest) / 0.8)) * w
+	-- the chest heaves once when the powder gets into the throat, and it goes down
+	local gag = Bump(t, T.gag, 0.45) * w
+	local gulp = Bump(t, T.gulp - 0.1, 0.45) * w
 	-- the arms, before the shoulders go anywhere
 	local arms = {}
 	for _, n in ipairs({ "L", "R" }) do
@@ -735,7 +676,7 @@ function F.Pose(ent, ply)
 	local flat = over:Length()
 	if flat > 0.2 then
 		over:Mul(1 / flat)
-		local up = (15 * lift + 2.5 * tug + 6 * gag) * flat
+		local up = (4 * pull + 4 * gag) * flat
 		for _, o in ipairs({ { "Spine1", 0.45 }, { "Spine2", 0.55 } }) do
 			local at = P.PosOf(ent, B .. o[1])
 			if at then P.TurnBone(ent, B .. o[1], at, over, up * o[2], 0, ZERO) end
@@ -759,8 +700,8 @@ function F.Pose(ent, ply)
 			if not st.round then st.round = clamp(math.deg(math.atan2(front:Cross(sky):Dot(up), front:Dot(sky))), -58, 58) end
 			round = st.round * o[2] * grab
 		end
-		local back = o[3] * pull + 3 * tug - 5 * gag - 4 * gulp - 2.5 * jaw + 5 * shut + 0.8 * shake * pull
-		P.TurnBone(ent, B .. o[1], at, front:Cross(up), back, 0, ZERO, false, up, -round + 1.5 * shake * pull)
+		local back = o[3] * 0.8 * pull - 1.5 * open - 3 * gag - 3 * gulp
+		P.TurnBone(ent, B .. o[1], at, front:Cross(up), back, 0, ZERO, false, up, -round)
 	end
 end
 
@@ -770,7 +711,7 @@ function F.Face(ply)
 	if not ply.hgFedSt and ply:GetNWFloat("hgFedAt", 0) <= 0 then return end
 	local st, t, w = State(ply)
 	if not st then return end
-	return look, (0.95 * Open(t) + 0.18 * Bump(t, T.gag, 0.24) + 0.1 * Bump(t, T.gulp - 0.1, 0.3)) * w, 1
+	return look, (0.95 * Open(t) + 0.08 * Bump(t, T.gulp - 0.1, 0.45)) * w, 1
 end
 hook.Remove("PostHGCalcView", "hg_poison_feed")
 hook.Remove("PostPostHGCalcView", "hg_poison_feed")

@@ -1014,7 +1014,7 @@ function K.Intro(t, o)
 		if pk > 0 then
 			K.Glow(w * 0.76, h * 0.5, w * 0.34, h * 0.75, cr, cg, cb, 46 * pk)
 			if o.behind then o.behind(pk, w, h) end
-			K.Person(w * 0.52, 0, w * 0.48, h, { light = pk, yaw = 20 - t * 1.2, look = true, nod = 2, span = 60, z = 46, tint = col })
+			K.Person(w * 0.52, 0, w * 0.48, h, { model = o.model, light = pk, yaw = 20 - t * 1.2, look = true, nod = 2, span = 60, z = 46, tint = col })
 			K.Grad("d", w * 0.45, h * 0.62, w * 0.55, h * 0.38, 0, 0, 0, 255)
 			K.Grad("l", w * 0.45, 0, w * 0.2, h, 0, 0, 0, 220)
 		end

@@ -3,7 +3,7 @@ SWEP.Base = "weapon_bandage_sh"
 SWEP.Category = "ZCity Medicine"
 SWEP.Spawnable = true
 SWEP.Primary.Automatic = true
-SWEP.HoldType = "slam"
+SWEP.HoldType = "normal" -- (the hands are put where they belong below: with "slam" the body snapped on a change)
 SWEP.ViewModel = ""
 SWEP.Slot = 5
 SWEP.SlotPos = 1
@@ -24,18 +24,19 @@ function SWEP:Heal() end
 -- What it does to them: homigrad/sh_alcohol.lua. The others: weapon_hg_wine, weapon_hg_whiskey
 SWEP.PrintName = "Beer"
 SWEP.Instructions = "Hold LMB: open it, then drink. Takes the edge off pain and fear. One is fine. After two you are drunk: you stumble about, and friends can take you by the arm. The empty bottle is a weapon."
-SWEP.WorldModel = "models/props_junk/garbage_glassbottle001a.mdl"
+SWEP.WorldModel = "models/fractured/drink_beer.mdl"
 SWEP.FallSnd = "physics/glass/glass_bottle_impact_hard1.wav"
 SWEP.modeNames = { [1] = "beer" }
 SWEP.modeValuesdef = { [1] = { 1, true } }
 -- strength: against a bottle of beer. whole: seconds to empty it. rad: how thick where it is held.
--- top, grip: along the model. turn: the label away from the palm. cap: size (across, high), colour
-SWEP.Bottle = { strength = 1, whole = 8, rad = 2.67, top = 7, grip = -1.2, turn = 0, fizz = true, twist = true,
-	cap = { 1.25, 0.42, Color(196, 168, 96) }, empty = "weapon_hg_bottle3" }
-SWEP.offsetVec, SWEP.offsetAng = Vector(3, -3.1, -1.2), Angle(0, 0, 180)
+-- top, grip: along the model. turn: the label away from the palm.
+-- cap: the model of the top, how far its middle sits under the rim, how high it is, what it sounds like
+SWEP.Bottle = { strength = 1, whole = 8, rad = 1.42, top = 5.3, grip = -1.2, turn = 0, fizz = true, twist = true,
+	cap = { "models/fractured/drink_beer_cap.mdl", 0.06, 0.3, "metal" }, empty = "weapon_hg_beer_empty" }
+SWEP.offsetVec, SWEP.offsetAng = Vector(3, -2, -1.2), Angle(0, 0, 180)
 if CLIENT then
-	SWEP.WepSelectIcon = Material("melgun/bottle3.png")
-	SWEP.IconOverride = "melgun/bottle3.png"
+	SWEP.WepSelectIcon = Material("vgui/icons/drink_beer.png")
+	SWEP.IconOverride = "vgui/icons/drink_beer.png"
 	SWEP.BounceWeaponIcon = false
 end
 local POP, LEN, RAISE, GULP = 1.55, 2.25, 0.8, 0.78 -- the top comes off, free to drink, up to the mouth, between two swallows
@@ -100,7 +101,8 @@ if SERVER then
 				return
 			end
 		end
-		self:SpawnGarbage(self.WorldModel)
+		local swep = e and weapons.GetStored(e)
+		self:SpawnGarbage(swep and swep.WorldModel or self.WorldModel)
 		ply:SelectWeapon("weapon_hands_sh")
 		self:Remove()
 	end
@@ -223,7 +225,7 @@ function SWEP:FracHold(ply, ent)
 	local wrist = H.Reach(fr, "R", G - n * (B.rad + 0.55) - fd * 3.1, 24)
 	H.Pole(ply, "R", H.ElbowFor(fr, "R", wrist, ang), st.w)
 	H.Place(ply, self, "R", wrist, ang, E(st.w))
-	local thick = clamp((B.rad - 1.8) / 0.9, 0, 1)
+	local thick = clamp((B.rad - 1.8) / 0.9, -0.5, 1)
 	H.Fingers(ply, "R", { Lerp(thick, -38, -26), Lerp(thick, -50, -40), Lerp(thick, -30, -24), w = st.w, at = G - fd * (B.rad * 0.2) + C * 1.6 - n * -(B.rad + 0.3), atw = 0.8 })
 	-- where the bottle is in that hand
 	-- (up along the neck, the label away from the palm)
@@ -251,7 +253,7 @@ function SWEP:FracHold(ply, ent)
 			H.ElbowOut(ply, fr, "L", 7, 9, 3, work)
 			H.Place(ply, self, "L", lw, la, work)
 			H.Fingers(ply, "L", { Lerp(throw, -34, -10), Lerp(throw, -46, -16), Lerp(throw, -24, -10), w = work, at = pinch - la:Forward() * 0.5, atw = 1 - throw })
-			if t > POP - 0.03 and t < POP + 0.24 then st.cap, st.capa, st.capv = pinch, C, -r * 95 + f * 60 + z * 85 end
+			if t > POP - 0.03 and t < POP + 0.24 then st.cap, st.capa, st.capv = pinch - C * (0.1 + B.cap[2]), C, -r * 95 + f * 60 + z * 85 end
 		elseif self:GetLong() and drink <= 0 and not ply.hgSmoke then
 			-- wiping the mouth with the back of the hand
 			local o = now - self:GetOutAt()
@@ -269,6 +271,7 @@ function SWEP:FracHold(ply, ent)
 			else st.wipe = 0 end
 		end
 	end
+	st.spin = B.twist and 62 * (tw1 + tw2) or 0
 	st.body = { up = tip, lift = lift, back = 1 - st.left * 0.7, gulp = gulp, work = work, twist = twist, tug = tug, wipe = drink <= 0 and st.wipe or 0 }
 
 	if open > 1 and t > POP + 0.24 and t < POP + 1 and not st.flew and st.cap then
@@ -302,29 +305,34 @@ end
 ---------------------------------------------------------------------------
 -- the bottle and its top
 ---------------------------------------------------------------------------
-local models, cap = {}, nil
-local CAP = "models/props_junk/popcan01a.mdl" -- (squashed: any short round thing)
-local function Lid(pos, up, size, high, col)
-	if not IsValid(cap) then
-		cap = ClientsideModel(CAP, RENDERGROUP_OTHER)
-		if not IsValid(cap) then return end
-		cap:SetNoDraw(true)
-		cap:SetMaterial("models/debug/debugwhite")
+local models = {}
+local function Mdl(name)
+	local m = models[name]
+	if not IsValid(m) then
+		m = ClientsideModel(name, RENDERGROUP_OTHER)
+		if not IsValid(m) then return end
+		m:SetNoDraw(true)
+		models[name] = m
 	end
-	local a, b = cap:GetModelBounds()
-	local m = Matrix()
-	m:Scale(Vector(size / (b.x - a.x), size / (b.y - a.y), high / (b.z - a.z)))
-	cap:EnableMatrix("RenderMultiply", m)
+	return m
+end
+-- the top, its own up along `up`
+local function Lid(c, pos, up, spin)
+	local m = Mdl(c[1])
+	if not m then return end
 	local ang = up:Angle()
 	ang:RotateAroundAxis(ang:Right(), -90)
-	cap:SetPos(pos - up * (high * (a.z + b.z) / 2 / (b.z - a.z)))
-	cap:SetAngles(ang)
-	cap:SetupBones()
-	render.SetColorModulation(col.r / 255, col.g / 255, col.b / 255)
-	cap:DrawModel()
-	render.SetColorModulation(1, 1, 1)
+	if spin then ang:RotateAroundAxis(ang:Up(), spin) end
+	m:SetPos(pos)
+	m:SetAngles(ang)
+	m:SetupBones()
+	m:DrawModel()
 end
-local HOLE = Color(14, 9, 6)
+local LANDS = {
+	metal = { "physics/metal/metal_solid_impact_soft%d.wav", 190, 0.2 },
+	plastic = { "physics/plastic/plastic_box_impact_soft%d.wav", 170, 0.22 },
+	cork = { "physics/wood/wood_plank_impact_soft%d.wav", 200, 0.12 },
+}
 
 local flying = {}
 function SWEP:Toss(pos, vel, up)
@@ -337,25 +345,33 @@ hook.Add("PostDrawOpaqueRenderables", "hg_bottle_caps", function(depth, sky)
 	for i = #flying, 1, -1 do
 		local o = flying[i]
 		if now > o.till then table.remove(flying, i) continue end
-		local dt = clamp(now - o.at, 0, 0.05)
+		local dt = clamp(now - o.at, 0, 0.15)
 		o.at = now
 		if not o.lies and dt > 0 then
 			o.v.z = o.v.z - 600 * dt
 			local to = o.p + o.v * dt
 			local tr = util.TraceLine({ start = o.p, endpos = to, mask = MASK_SOLID_BRUSHONLY })
 			if tr.Hit then
-				o.p = tr.HitPos + tr.HitNormal * (o.c[2] / 2)
-				local hard = -o.v:Dot(tr.HitNormal)
-				if hard > 45 then sound.Play("physics/metal/metal_solid_impact_soft" .. math.random(3) .. ".wav", o.p, 45, math.random(190, 230), 0.2) end
+				o.p = tr.HitPos + tr.HitNormal * (o.c[3] / 2)
+				local hard, snd = -o.v:Dot(tr.HitNormal), LANDS[o.c[4]]
+				if hard > 45 then sound.Play(string.format(snd[1], math.random(3)), o.p, 45, snd[2] + math.random(0, 40), snd[3]) end
 				o.v = (o.v + tr.HitNormal * (1.42 * hard)) * 0.6
 				o.s = o.s * 0.5
-				if tr.HitNormal.z > 0.6 and hard < 40 then o.lies, o.u = true, tr.HitNormal end
+				if tr.HitNormal.z > 0.6 and hard < 40 then
+					o.lies = true
+					-- (a cork lies on its side, a cap flat)
+					if o.c[4] == "cork" then
+						local a = o.u:Angle()
+						o.u = Angle(0, a.y, 0):Forward()
+						o.p = tr.HitPos + tr.HitNormal * 0.42
+					else o.u = tr.HitNormal end
+				end
 			else o.p = to end
 			if not o.lies then
 				local a = o.u:Angle() a:RotateAroundAxis(a:Right(), o.s * dt) o.u = a:Forward()
 			end
 		end
-		Lid(o.p, o.u, o.c[1], o.c[2], o.c[3])
+		Lid(o.c, o.p, o.u)
 	end
 end)
 
@@ -363,24 +379,24 @@ function SWEP:DrawWorldModel2(nodraw)
 	local st, ply = self.hgT, self:GetOwner()
 	local B = self.Bottle
 	local m = IsValid(ply) and st and st.n == FrameNumber() and st.bp and hg.FracHands.BoneMat(ply, "ValveBiped.Bip01_R_Hand")
-	if not m then return baseclass.Get("weapon_bandage_sh").DrawWorldModel2(self, nodraw) end
-	if nodraw or hg.Give and hg.Give.Draws and hg.Give.Draws(ply) then return end
-	local mdl = models[self.WorldModel]
-	if not IsValid(mdl) then
-		mdl = ClientsideModel(self.WorldModel, RENDERGROUP_OTHER)
-		if not IsValid(mdl) then return end
-		mdl:SetNoDraw(true)
-		models[self.WorldModel] = mdl
+	local open = self:GetOpenAt()
+	if not m then
+		baseclass.Get("weapon_bandage_sh").DrawWorldModel2(self, nodraw)
+		-- (on the ground, not opened yet)
+		if not nodraw and not IsValid(ply) and open <= 0 then
+			local up = self:GetUp()
+			Lid(B.cap, self:GetPos() + up * (B.top - B.cap[2]), up)
+		end
+		return
 	end
+	if nodraw or hg.Give and hg.Give.Draws and hg.Give.Draws(ply) then return end
+	local mdl = Mdl(self.WorldModel)
+	if not mdl then return end
 	local p, a = LocalToWorld(st.bp, st.ba, m:GetTranslation(), m:GetAngles())
 	mdl:SetPos(p) mdl:SetAngles(a)
 	mdl:SetupBones()
 	mdl:DrawModel()
-	local open, t = self:GetOpenAt(), CurTime() - self:GetOpenAt()
-	local up, c = a:Up(), B.cap
-	if open <= 0 or t < POP - 0.03 then Lid(p + up * (B.top - c[2] * 0.3), up, c[1], c[2], c[3])
-	else
-		Lid(p + up * (B.top + 0.02), up, c[1] * 0.7, 0.03, HOLE)
-		if t < POP + 0.24 and st.cap then Lid(st.cap, st.capa, c[1], c[2], c[3]) end
-	end
+	local t, up = CurTime() - open, a:Up()
+	if open <= 0 or t < POP - 0.03 then Lid(B.cap, p + up * (B.top - B.cap[2]), up, open > 0 and st.spin)
+	elseif t < POP + 0.24 and st.cap then Lid(B.cap, st.cap, st.capa, st.spin) end
 end

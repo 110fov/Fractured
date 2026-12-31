@@ -1095,7 +1095,8 @@ hook.Add("HUDPaint", "hg_inject_hold", function()
 		draw.SimpleText(s, font, px + 1, py + 1, Color(0, 0, 0, al * 0.8), ax, TEXT_ALIGN_BOTTOM)
 		draw.SimpleText(s, font, px, py, Color(238, 238, 238, al), ax, TEXT_ALIGN_BOTTOM)
 	end
-	Text("HOLD LMB TO INJECT", "FracMed_Label", x, y, a * (0.8 + 0.2 * (1 - shownFlow)), TEXT_ALIGN_LEFT)
+	local tip = hg.Tip("medical")
+	if tip then Text("HOLD LMB TO INJECT", "FracMed_Label", x, y, a * (0.8 + 0.2 * (1 - shownFlow)), TEXT_ALIGN_LEFT) end
 	Text(math.Round(p * 100) .. "%", "FracMed_Val", x + bw, y + 1, a, TEXT_ALIGN_RIGHT)
 	local ly = y + math.floor(H * 0.006)
 	surface.SetDrawColor(0, 0, 0, a * 0.5)
@@ -1105,7 +1106,7 @@ hook.Add("HUDPaint", "hg_inject_hold", function()
 	surface.SetDrawColor(255, 255, 255, a)
 	surface.DrawRect(x, ly - 1, math.floor(bw * p), 2)
 	surface.DrawRect(x + math.floor(bw * p) - 1, ly - 4, 1, 8)
-	Text("RMB TO TAKE IT OUT", "FracMed_Label", x, ly + math.floor(H * 0.024), a * 0.78, TEXT_ALIGN_LEFT)
+	if tip then Text("RMB TO TAKE IT OUT", "FracMed_Label", x, ly + math.floor(H * 0.024), a * 0.78, TEXT_ALIGN_LEFT) end
 end)
 
 ---------------------------------------------------------------------------

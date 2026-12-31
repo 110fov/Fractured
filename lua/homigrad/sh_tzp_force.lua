@@ -410,6 +410,7 @@ hook.Add("HUDPaint", "hg_tzp_force", function()
 			if IsValid(look.v) then text, key = "Force it into their mouth", "HOLD RMB" end
 		end
 	end
+	if text and not hg.Tip(part and "struggle" or "people") then text = nil end
 	if text then look.text, look.key = text, key end
 	look.a = math.Approach(look.a or 0, text and 1 or 0, FrameTime() * 6)
 	look.part = part and Lerp(1 - math.exp(-FrameTime() * 14), look.part or 0, part) or nil

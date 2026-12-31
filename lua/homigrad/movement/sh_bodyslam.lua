@@ -1409,6 +1409,7 @@ local function Struggle(ply)
 	K.Text(K.Fit(bar.right or "", "FracSlamName", w * 0.46), "FracSlamName", x + w, y - h * 0.62 - U(4), lifts and dim or pale, TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 
 	-- what to do about it
+	if not hg.Tip("struggle") then return end
 	local text = T(lifts and "SLAM THEM" or "FIGHT BACK")
 	local key = UseKey()
 	local kw = max(K.TextW(key, "FracK_KeyCap") + U(20), U(34)) + U(16)

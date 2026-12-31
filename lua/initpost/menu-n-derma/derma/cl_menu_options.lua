@@ -78,7 +78,14 @@ hg.settings:AddOpt("Gameplay","hg_old_notificate", "Old Notifications")
 hg.settings:AddOpt("Gameplay","hg_cheats", "Enable Cheats")
 hg.settings:AddOpt("Gameplay","hg_showthoughts", "Show thoughts")
 hg.settings:AddOpt("Gameplay","hg_newthoughts", "New thoughts")
-hg.settings:AddOpt("Gameplay","hg_hints", "Show hints")
+-- tips and prompts, each kind on its own (autorun/client/aa_frac_tips.lua)
+if hg.settings.tbl["Gameplay"] then hg.settings.tbl["Gameplay"]["hg_hints"] = nil end
+hg.settings:Add({ category = "Tips", convar = "hg_hints", title = "Show tips", type = "bool", order = 1, desc = "Off: no tips and no key prompts at all, whatever is set below. Every key still works." })
+for i, o in ipairs(hg.TipGroups or {}) do
+	hg.settings:Add({ category = "Tips", convar = "hg_tip_" .. o[1], title = o[2], type = "bool", order = 1 + i, desc = o[3] })
+end
+hg.settings:Add({ category = "Tips", convar = "hg_weapon_callout", title = "Weapon info box", type = "bool", order = 30, desc = "The box with name, calibre and damage next to a weapon on the floor." })
+hg.settings:Add({ category = "Tips", convar = "hg_pickup_feedback", title = "Picked up and dropped", type = "bool", order = 31, desc = "The lines on the right side of the screen when you take or drop something." })
 hg.settings:AddOpt("Gameplay","hg_bandage_minigame", "Bandage and tourniquet minigame (do it by hand yourself)")
 hg.settings:AddOpt("UI","zchat_gifs", "Show GIFs that people link in the chat")
 hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")

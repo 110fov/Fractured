@@ -301,9 +301,13 @@ if CLIENT then
 		if not snakes[lply:UserID()] then startZmeyka(lply:UserID()) end
 	end)
 
+	-- (a press that only opens another wheel leaves it alone: it goes when the wheel does)
 	hook.Add("RadialMenuPressed","zmeyka_test",function()
-		snakes = {}
-		hook.Remove("PostRenderVGUI","debildebilich",zmeyka_lmao)
+		timer.Simple(0, function()
+			if hg.FracWheelOpen and hg.FracWheelOpen() then return end
+			snakes = {}
+			hook.Remove("PostRenderVGUI","debildebilich",zmeyka_lmao)
+		end)
 	end)
 
 	local modes = {}

@@ -496,7 +496,7 @@ hook.Add("HUDPaint", "hg_mines", function()
 	local e = (on or (mine.next or 0) < CurTime()) and (on and M.Still(ply, mine.e) or M.Aimed(ply)) or mine.e
 	if (mine.next or 0) < CurTime() then mine.next = CurTime() + 0.2 end
 	mine.e = IsValid(e) and not e:GetCut() and e:GetPos():Distance(ply:EyePos()) < M.REACH + 8 and e or nil
-	mine.a = math.Approach(mine.a or 0, (mine.e or cut > 0) and 1 or 0, FrameTime() * 5)
+	mine.a = math.Approach(mine.a or 0, (mine.e and hg.Tip("mines") or cut > 0) and 1 or 0, FrameTime() * 5)
 	if mine.a <= 0 then return end
 	local U, a = K.U, mine.a * 255
 	local x, y = ScrW() / 2, ScrH() / 2 + U(92)

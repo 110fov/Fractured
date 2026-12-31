@@ -5,13 +5,13 @@ SWEP.Category = "ZCity Medicine"
 SWEP.Spawnable = true
 SWEP.PrintName = "Wine"
 SWEP.Instructions = "Hold LMB: pull the cork, then drink. Stronger than beer: a whole bottle and you are properly drunk. The empty bottle is a weapon."
-SWEP.WorldModel = "models/props_junk/garbage_glassbottle003a.mdl"
+SWEP.WorldModel = "models/fractured/drink_wine.mdl"
 SWEP.modeNames = { [1] = "wine" }
-SWEP.Bottle = { strength = 1.7, whole = 11, rad = 2.2, top = 8.3, grip = -1.8, turn = 0, fizz = false, twist = false, -- (left out they would come from the beer)
-	cap = { 0.75, 0.9, Color(186, 146, 100) }, empty = "weapon_hg_bottle5" }
-SWEP.offsetVec = Vector(3, -2.7, -1.8)
+SWEP.Bottle = { strength = 1.7, whole = 11, rad = 1.7, top = 6.86, grip = -1.6, turn = 0, fizz = false, twist = false, -- (left out they would come from the beer)
+	cap = { "models/fractured/drink_wine_cork.mdl", 0.1, 0.84, "cork" }, empty = "weapon_hg_wine_empty" }
+SWEP.offsetVec = Vector(3, -2.3, -1.6)
 if CLIENT then
-	SWEP.WepSelectIcon = Material("vgui/icons/ico_botle.png")
-	SWEP.IconOverride = "vgui/icons/ico_botle.png"
+	SWEP.WepSelectIcon = Material("vgui/icons/drink_wine.png")
+	SWEP.IconOverride = "vgui/icons/drink_wine.png"
 	SWEP.BounceWeaponIcon = false
 end

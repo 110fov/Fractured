@@ -378,7 +378,8 @@ if CLIENT then
 		local WorldModel = S.worldModel
         
         S.worldModel:SetModelScale(S.modelscale2)
-        local ent = IsValid(drawnBody) and drawnBody or hg.GetCurrentCharacter(owner)
+        local ent = IsValid(drawnBody) and drawnBody or IsValid(owner) and hg.GetCurrentCharacter(owner) or nil
+        if not IsValid(ent) and IsValid(owner) then ent = owner end
 
         local inuse = self:InUse()
 
@@ -569,8 +570,8 @@ if CLIENT then
             S.worldModel2:SetAngles(ang)
             S.worldModel2:SetupBones()
             -- (half way onto the back or off it: sh_meleeholster.lua draws it)
-            if S.hgDraw and hg.MeleeDraw then
-                local hb = ent:LookupBone("ValveBiped.Bip01_R_Hand")
+            if S.hgDraw and hg.MeleeDraw and IsValid(ent) then
+                local hb = IsValid(ent) and ent:LookupBone("ValveBiped.Bip01_R_Hand") -- (nobody: it lies on the ground)
                 local hm = hb and ent:GetBoneMatrix(hb)
                 if hg.MeleeDraw.Slide(self, pos, ang, hm and hm:GetTranslation()) then return end
             end
@@ -619,6 +620,7 @@ end
 
 function SWEP:ModelAnim(model, pos, ang)
     local owner = self:GetOwner()
+    local S = self:GetTable()
 
     if !IsValid(owner) or !owner:IsPlayer() then return end
 

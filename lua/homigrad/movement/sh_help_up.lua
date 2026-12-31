@@ -821,7 +821,7 @@ hook.Add("HUDPaint", "hg_help_up", function()
 	local who = ply:GetNWEntity("hgHelpWho")
 	local mine = Of(ply)
 	local turn = mine and ply:Alive() and HU.CanBetray(mine)
-	local on = turn or IsValid(who) and who:IsPlayer() and ply:Alive() and not ply.hgHelp
+	local on = (turn or IsValid(who) and who:IsPlayer() and ply:Alive() and not ply.hgHelp) and hg.Tip("people")
 	shown = math.Approach(shown, on and 1 or 0, RealFrameTime() * 6)
 	if shown <= 0 then return end
 	local K = hg.Kit

@@ -19,7 +19,7 @@ local clamp, max, min, sin, pi, rand, random = math.Clamp, math.max, math.min, m
 local B = "ValveBiped.Bip01_"
 
 -- the heaves: when each one starts, how long it goes on
-local FIRST, EVERY, LONG = 0.42, 1.2, 0.72
+local FIRST, EVERY, LONG = 0.6, 1.2, 0.72
 local function Smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
 if SERVER then
@@ -33,7 +33,11 @@ if SERVER then
 	end
 
 	-- (vomit6.mp3 is a piece of music that somebody saved under that name: not in here)
-local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vomit/vomit4.mp3" }
+	-- each has nothing on it at first: how long until it is heard coming up (measured). It is started
+	-- that much earlier, so that it is heard as it is seen.
+	local SOUNDS = { { "vomit/vomit1.mp3", 0.5 }, { "vomit/vomit3.mp3", 0.55 }, { "vomit/vomit4.mp3", 0.43 }, { "vomit/vomit2.mp3", 0.95 } }
+	-- (the last one needs longer than there is before the first heave)
+	local function Pick(first) return SOUNDS[random(first and #SOUNDS - 1 or #SOUNDS)] end
 
 	-- what is left in there
 	local function Contents(ply, kind)
@@ -90,11 +94,18 @@ local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vo
 		if isnumber(org.satiety) then org.satiety = max(org.satiety - 14 * amount * heaves, 0) end
 		if kind == BLOOD then org.blood = max((org.blood or 5000) - 90 * amount * heaves, 0) end
 		for i = 0, heaves - 1 do
+			if i == 0 or random(2) == 1 then
+				local snd, pitch = Pick(i == 0), random(94, 106)
+				timer.Simple(FIRST + EVERY * i - snd[2] * 100 / pitch, function()
+					if not IsValid(ply) or not ply:Alive() or ply.organism ~= org then return end
+					local body = hg.GetCurrentCharacter(ply)
+					if IsValid(body) then body:EmitSound(snd[1], masked and 60 or 72, pitch, 0.55 + 0.45 * amount) end
+				end)
+			end
 			timer.Simple(FIRST + EVERY * i - 0.1, function()
 				if not IsValid(ply) or not ply:Alive() or ply.organism ~= org then return end
 				local body = hg.GetCurrentCharacter(ply)
 				if not IsValid(body) then return end
-				if i == 0 or random(2) == 1 then body:EmitSound(SOUNDS[random(#SOUNDS)], masked and 60 or 72, random(94, 106), 0.55 + 0.45 * amount) end
 				if body == ply or org.otrub and amount < 0.3 then return end
 				-- on the floor the whole body folds with it
 				for _, part in ipairs({ { "Spine2", 34 }, { "Head1", 48 }, { "Pelvis", -14 } }) do
@@ -118,7 +129,10 @@ local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vo
 		local ent = hg.GetCurrentCharacter(ply)
 		if not IsValid(ent) then return false end
 		Send(ent, ply, kind, (org.hgThroatMuch or 0.5) * 0.8, 1, false)
-		ent:EmitSound(SOUNDS[random(#SOUNDS)], 68, random(94, 106), 0.7)
+		local snd, pitch = Pick(true), random(94, 106)
+		timer.Simple(FIRST - snd[2] * 100 / pitch, function()
+			if IsValid(ent) then ent:EmitSound(snd[1], 68, pitch, 0.7) end
+		end)
 		return true
 	end
 

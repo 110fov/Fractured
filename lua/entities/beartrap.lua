@@ -14,19 +14,35 @@ ENT.AdminSpawnable = false
 
 if SERVER then
 	local MODEL = "models/stiffy360/beartrap.mdl"
-	local CATCH_RADIUS = 46 -- how far around the trap we look for limbs
-	local LIMB_DIST_SQR = 34 * 34 -- limb must be this close to the trap center
+	local LOOK = 60 -- how far around it bodies are looked at (their middle can be far from the foot)
+	-- the jaws themselves, open: a foot or a hand has to be in them. (The model is 11 wide, the rest
+	-- of its length is chain.)
+	local JAW, JAW_LOW, JAW_HIGH = 6.5, -4, 6
 	local RELEASE_TIME = 30 -- auto open after this long
 	local REARM_TIME = 5 -- cannot snap again for this long after opening
 	local TRAP_MASS = 40
 	local TRAPPED_MASS = 5000
 
 	local LIMB_BONES = {
-		["ValveBiped.Bip01_L_Foot"] = { limb = "lleg", input = "lleglow" },
-		["ValveBiped.Bip01_R_Foot"] = { limb = "rleg", input = "rleglow" },
+		["ValveBiped.Bip01_L_Foot"] = { limb = "lleg", input = "lleglow", foot = true },
+		["ValveBiped.Bip01_R_Foot"] = { limb = "rleg", input = "rleglow", foot = true },
 		["ValveBiped.Bip01_L_Hand"] = { limb = "larm", input = "larmlow" },
 		["ValveBiped.Bip01_R_Hand"] = { limb = "rarm", input = "rarmlow" },
 	}
+
+	-- how far from the middle of the jaws the line a-b passes, nil when it is not in them
+	function ENT:InJaws(a, b)
+		a, b = self:WorldToLocal(a), self:WorldToLocal(b)
+		local best
+		for i = 0, 4 do
+			local p = LerpVector(i / 4, a, b)
+			if p.z > JAW_LOW and p.z < JAW_HIGH then
+				local far = p.x * p.x + p.y * p.y
+				if far < JAW * JAW and (not best or far < best) then best = far end
+			end
+		end
+		return best
+	end
 
 	local function playSeq(ent, names, nextNames)
 		for _, name in ipairs(names) do
@@ -70,38 +86,43 @@ if SERVER then
 		self:ReleaseTrap(true)
 	end
 
-	-- Finds the closest foot/hand of ent to the trap. Returns limb key and bone.
+	-- The foot or hand of ent that is in the jaws. Returns limb key and bone.
 	function ENT:GetClosestLimb(ent)
-		local bestDist, bestLimb, bestBone = LIMB_DIST_SQR, nil, nil
-		local pos = self:GetPos()
+		local best, bestLimb, bestBone
+		local standing = ent:IsPlayer()
+		-- over it in the air is not in it
+		if standing and not ent:IsOnGround() then return end
 		for boneName, data in pairs(LIMB_BONES) do
+			-- (the hands of somebody on their feet hang beside them: near is not in it)
+			if standing and not data.foot then continue end
 			local boneID = ent:LookupBone(boneName)
-			if boneID then
-				local bonePos = ent:GetBonePosition(boneID)
-				if bonePos then
-					local dist = bonePos:DistToSqr(pos)
-					if dist < bestDist then
-						bestDist, bestLimb, bestBone = dist, data, boneID
-					end
+			local m = boneID and ent:GetBoneMatrix(boneID)
+			if m then
+				local a, b = m:GetTranslation(), nil
+				if standing then
+					-- on the sole: from the heel to the toes, at the height they stand on. (Bones of a
+					-- walking player can be old on the server: not used when they are somewhere else.)
+					if math.abs(a.x - ent:GetPos().x) > 26 or math.abs(a.y - ent:GetPos().y) > 26 then continue end
+					local up = a.z - ent:GetPos().z
+					if up > 9 then continue end -- lifted for a step
+					local toe = ent:LookupBone((string.gsub(boneName, "Foot", "Toe0")))
+					local tm = toe and ent:GetBoneMatrix(toe)
+					b = tm and tm:GetTranslation() or a + ent:GetForward() * 6
+					a.z, b.z = ent:GetPos().z + 1, ent:GetPos().z + 1
+				else
+					b = a + m:GetForward() * (data.foot and 6 or 5)
 				end
+				local far = self:InJaws(a, b)
+				if far and (not best or far < best) then best, bestLimb, bestBone = far, data, boneID end
 			end
 		end
-		-- Server-side bone positions of a walking player can be stale (the
-		-- server only sets bones up when something needs them), so a player
-		-- stepping straight onto the trap could walk through it. Fall back to
-		-- the feet: whichever foot is on the trap's side.
-		if not bestLimb and ent:IsPlayer() and ent:IsOnGround() then
-			local feet = ent:GetPos()
-			local flat = Vector(pos.x - feet.x, pos.y - feet.y, 0)
-			if flat:LengthSqr() < 18 * 18 and math.abs(pos.z - feet.z) < 24 then
-				local right = ent:GetRight()
-				local name = flat:Dot(right) >= 0 and "ValveBiped.Bip01_R_Foot" or "ValveBiped.Bip01_L_Foot"
-				bestLimb, bestBone = LIMB_BONES[name], ent:LookupBone(name)
-			end
+		-- right on top of it with both feet: whichever is on its side
+		if not bestLimb and standing and self:InJaws(ent:GetPos() + vector_up, ent:GetPos() + vector_up) then
+			local name = (self:GetPos() - ent:GetPos()):Dot(ent:GetRight()) >= 0 and "ValveBiped.Bip01_R_Foot" or "ValveBiped.Bip01_L_Foot"
+			bestLimb, bestBone = LIMB_BONES[name], ent:LookupBone(name)
 		end
 		return bestLimb, bestBone
 	end
-
 	function ENT:CanCatch(ent)
 		if not IsValid(ent) or ent == self then return false end
 		if ent:IsPlayer() then
@@ -115,7 +136,7 @@ if SERVER then
 		if not self.Armed or self.IsTrapped then return end
 		if CurTime() < (self.RearmAt or 0) then return end
 		local pos = self:GetPos()
-		for _, ent in ipairs(ents.FindInSphere(pos, CATCH_RADIUS)) do
+		for _, ent in ipairs(ents.FindInSphere(pos, LOOK)) do
 			if self:CanCatch(ent) then
 				local data, boneID = self:GetClosestLimb(ent)
 				if data then

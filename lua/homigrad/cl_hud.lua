@@ -905,7 +905,7 @@ end
 -- the name of whoever you look at: fades and rises in, a thin line opens under it
 local nameUI = { a = 0, text = "", at = 0 }
 hook.Add("HUDPaint","Identifier",function()
-	if not IsValid(lply) or not lply:Alive() or (lply.organism and lply.organism.otrub) or lply:GetNetVar("disappearance", nil) then
+	if not IsValid(lply) or not lply:Alive() or not hg.Tip("names") or (lply.organism and lply.organism.otrub) or lply:GetNetVar("disappearance", nil) then
 		nameUI.a, nameUI.ent = 0, nil
 		return
 	end
@@ -970,7 +970,7 @@ local hg_hints = ConVarExists("hg_hints") and GetConVar("hg_hints") or CreateCli
 local HintBackgroundColor = Color( 0, 0, 0, 200 )
 
 hook.Add("HUDPaint","EntHints",function()
-	if not hg_hints:GetBool() then return end 
+	if not hg.Tip("items") then return end
 	if lply.organism and lply.organism.otrub then return end
 	if !lply:Alive() then return end
 	

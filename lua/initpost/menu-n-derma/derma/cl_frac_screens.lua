@@ -144,10 +144,10 @@ end
 ---------------------------------------------------------------------------
 -- tier = row of the pyramid (1 at the top); roles are written under the name
 hg.FracCredits = {
-    { id = "STEAM_0:0:664588334", tier = 1, roles = { "CO-OWNER"},  made = "Grandpapi has made many things. The most notable are dropkicks, siege improvements, posturings, economy, xp system, escape choke, ban funny, inspect+ and more of course" }, -- hemorrhaged
+    { id = "STEAM_0:0:664588334", tier = 1, roles = { "CO-OWNER"},  made = "Grandpapi has made many things. The most notable are dropkicks, siege improvements, posturings, economy, xp system, ban funny, inspect+ and more of course" }, -- hemorrhaged
     { id = "STEAM_0:0:581354086", tier = 1, roles = { "OWNER" },                  made = "Ouuu shii its me. I'm writing all of these :o. I have made basically everything. " }, -- Dante
-    { id = "STEAM_0:1:27238774",  tier = 1, roles = { "FUNDING", "DEVELOPER" },   made = "Maks is my sugardaddy, this sexy guy has supplied most of my api keys. He has made pain visuals, neighbourhoodwar, meleebelt, gun tpiks, melee overhaul, strange rework, audio muffling behing walls. I love u maks." }, -- maks
-    { id = "STEAM_0:0:146114588", tier = 2, roles = { "DEVELOPER" },              made = "Doctos has made gun game, silverballer, the cards that i used for round end screen, smoke changes and ported many other weapons but if u see this bro u lowkey gotta write here cuz i dont remember the names of the weapons." }, -- Doctos
+    { id = "STEAM_0:1:27238774",  tier = 1, roles = { "FUNDING", "DEVELOPER" },   made = "Maks is my sugardaddy, this sexy guy has supplied most of my api keys and funded claude for around a month, he is also paying for the servers to be open." }, -- maks
+    { id = "STEAM_0:0:146114588", tier = 2, roles = { "DEVELOPER" },              made = "Doctos has made gun game, rivalry, silverballer, the cards that i used for round end screen, smoke changes and some other weapons." }, -- Doctos
     { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
     { id = "STEAM_0:0:944598535", tier = 2, roles = { "DEVELOPER" },              made = "Massively helped with optimising"},
 }

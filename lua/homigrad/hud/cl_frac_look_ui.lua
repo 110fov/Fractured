@@ -75,7 +75,6 @@ end
 ---------------------------------------------------------------------------
 -- doors
 ---------------------------------------------------------------------------
-local hg_hints = GetConVar("hg_hints")
 local DOORS = { prop_door_rotating = true, func_door_rotating = true }
 local door = { open = 0, at = 0, pos = {} }
 local know = setmetatable({}, { __mode = "k" }) -- what the server told about a door
@@ -151,10 +150,9 @@ local function SetRow(i, key, text, lit)
 end
 
 hook.Add("HUDPaint", "FracDoorLook", function()
-	hg_hints = hg_hints or GetConVar("hg_hints")
 	local lply = LocalPlayer()
 	local ui = hg.InspectUI
-	if not ui or (hg_hints and not hg_hints:GetBool()) then return end
+	if not ui or not hg.Tip("doors") then return end
 
 	local target
 	if not Busy(lply) then
@@ -297,7 +295,7 @@ end
 function hg.PoisonLook(wep, d)
 	local lply = LocalPlayer()
 	local ui = hg.InspectUI
-	if not ui or Busy(lply) then return end
+	if not ui or Busy(lply) or not hg.Tip("poison") then return end
 	local tr = hg.HudTrace(lply)
 	if not tr then return end
 	local scr = tr.HitPos:ToScreen()

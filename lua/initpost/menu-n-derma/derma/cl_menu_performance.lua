@@ -91,7 +91,7 @@ G = "Out of sight"
 Add(G, "hg_perf_walls", "Skip people behind walls", "Bodies the map hides from you are not drawn.", "bool")
 Add(G, "hg_perf_unseen", "Rest faces you can't see", "Mouths and eyes only move on people in your picture.", "bool")
 Add(G, "hg_perf_crowd", "Crowd limit", "With more people than this in view, the ones further away are posed every second frame. 0 turns it off.", "int", 0, 32)
-Add(G, "hg_perf_preload", "Load ahead when joining", "Seconds on the loading screen for guns, hats, shells and wounds, so the first shot doesn't stop the picture. 0 turns it off.", "int", 0, 40)
+Add(G, "hg_perf_load_ahead", "Load ahead when joining", "At most this many seconds on the loading screen for guns, loot, hats and wounds, so they don't stop the picture when they first turn up. 0 turns it off.", "int", 0, 40)
 Add(G, "hg_fps_extras", "Leave out sandbox extras", "Camera blur, frame blending and bone widgets. Nothing in a round uses them.", "bool")
 
 G = "Players"

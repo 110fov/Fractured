@@ -54,7 +54,7 @@ hook.Add("HUDPaint","EntHints",function()
     if not IsValid(lply) then return end
     
     -- Check if hints are disabled
-    if hg_hints and not hg_hints:GetBool() then return end
+    if not hg.Tip("items") then return end
     
     -- Skip if player is dead or invalid state
     if not lply:Alive() then return end
