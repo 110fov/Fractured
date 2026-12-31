@@ -25,14 +25,14 @@ KC.SOFT = { dmg = 0.55, push = 0.5, less = 0.35 } -- the side kick of everybody 
 local clamp, max, min, abs = math.Clamp, math.max, math.min, math.abs
 
 -- which one it is going to be: "side", "round", "hook", "axe", "stomp", "slam", "fly", "flyround", "flyhook"
--- The roundhouse, the two-foot stomp and everything in the air belong to the brawler traitor
+-- The roundhouse and the two-foot stomp are for everybody, only what is done in the air belongs to the
+-- brawler traitor (KC.Release)
 function KC.Brawler(ply)
 	if SERVER then return hg.IsBrawler and hg.IsBrawler(ply) or false end
 	return ply:GetNWBool("hg_Brawler", false)
 end
 
 function KC.Kind(ply, k)
-	if not KC.Brawler(ply) then k = min(k, KC.FULL - 0.01) end
 	if KC.Stomping(ply) and ply:IsOnGround() then return k >= KC.FULL and "slam" or "stomp" end
 	local sel = ply:GetNWInt("hg_KickSel", 0)
 	local kind = sel == KC.HOOK and KC.CanSpin(ply) and "hook" or sel == KC.AXE and "axe" or k >= KC.FULL and "round" or "side"

@@ -545,6 +545,9 @@ function hg.BuildFracAppearance(scr)
 	local shown -- what the figure wears right now (further down)
 	local cam = { z = FOCUS.All.z, dist = FOCUS.All.dist }
 	function viewer:Think()
+		-- a new round clears the map, and the figure with it: stand there again
+		local gone = not IsValid(self.Entity) and ModelData(shown)
+		if gone then self:SetModel(gone.mdl) end
 		local f = FOCUS[state.focus] or FOCUS.All
 		cam.z = LerpFT(0.08, cam.z, f.z)
 		state.zoom = LerpFT(0.15, state.zoom or 1, state.zoomT or 1)
