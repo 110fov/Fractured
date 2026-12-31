@@ -528,21 +528,22 @@ end
 
 -- WoundTBL = {dmgBlood / 2, localPos, localAng, bone, time}
 SWEP.ShouldDeleteOnFullUse = true
-if SERVER then
-	-- arterial wounds store either a bone name (string) or a bone index
-	-- (number), and a bone missing from the target's model makes LookupBone
-	-- return nil, which crashed GetBoneName
-	local function woundBoneName(ent, bone)
-		if isstring(bone) then
-			local idx = ent:LookupBone(bone)
-			return idx and ent:GetBoneName(idx) or nil
-		end
-		if isnumber(bone) then
-			return ent:GetBoneName(bone)
-		end
-		return nil
+-- arterial wounds store either a bone name (string) or a bone index
+-- (number), and a bone missing from the target's model makes LookupBone
+-- return nil, which crashed GetBoneName. (out here: the bandage and the
+-- tourniquet further down both need it)
+local function woundBoneName(ent, bone)
+	if isstring(bone) then
+		local idx = ent:LookupBone(bone)
+		return idx and ent:GetBoneName(idx) or nil
 	end
+	if isnumber(bone) then
+		return ent:GetBoneName(bone)
+	end
+	return nil
+end
 
+if SERVER then
 	function SWEP:Bandage(ent, bone)
 		local org = ent.organism
 		local owner = self:GetOwner()
