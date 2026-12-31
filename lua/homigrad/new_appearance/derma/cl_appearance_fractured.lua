@@ -497,6 +497,51 @@ function hg.BuildFracAppearance(scr)
 		if Refill then Refill() end
 	end
 
+	-- from one pose into the next: the old one is kept, every bone to the one it hangs on, and
+	-- turned into the new one bit by bit (the winners of Beatdown do the same, cl_beatdown.lua)
+	local TURN = 0.45
+	local function Hangs(e, i, all)
+		local p = e:GetBoneParent(i)
+		return p and p >= 0 and all[p] or nil
+	end
+	local function Root(e)
+		local m = Matrix()
+		m:SetTranslation(e:GetPos())
+		m:SetAngles(e:GetAngles())
+		return m
+	end
+	local function KeepPose(e)
+		local all, old, root = {}, {}, Root(e)
+		for i = 0, e:GetBoneCount() - 1 do all[i] = e:GetBoneMatrix(i) end
+		for i, m in pairs(all) do
+			local up = Matrix(Hangs(e, i, all) or root)
+			if up:Invert() then old[i] = up * m end
+		end
+		return next(old) and old or nil
+	end
+	-- (while the bones are built, not after: what they wear has them built once more for itself)
+	local function TurnPose(e)
+		local old, k = e.fracOld, e.fracTurn
+		if not old or not k then return end
+		local was, now, root = {}, {}, Root(e)
+		for i = 0, e:GetBoneCount() - 1 do was[i] = e:GetBoneMatrix(i) end
+		for i = 0, e:GetBoneCount() - 1 do
+			local m, o = was[i], old[i]
+			local inv = m and Matrix(Hangs(e, i, was) or root)
+			if m and o and inv:Invert() then
+				local l = inv * m
+				local f, u = LerpVector(k, o:GetForward(), l:GetForward()), LerpVector(k, o:GetUp(), l:GetUp())
+				local r = Matrix()
+				r:SetTranslation(LerpVector(k, o:GetTranslation(), l:GetTranslation()))
+				r:SetAngles(f:AngleEx(u))
+				r:SetScale(l:GetScale())
+				m = (Hangs(e, i, now) or root) * r
+			end
+			now[i] = m
+		end
+		for i, m in pairs(now) do e:SetBoneMatrix(i, m) end
+	end
+
 	local shown -- what the figure wears right now (further down)
 	local cam = { z = FOCUS.All.z, dist = FOCUS.All.dist }
 	function viewer:Think()
@@ -511,6 +556,29 @@ function hg.BuildFracAppearance(scr)
 		state.camPos, state.camAng = pos, (look - pos):Angle()
 	end
 	function viewer:LayoutEntity(ent)
+		-- before the figure is turned: the pose is kept as it stood in the last picture
+		local seq = ent:LookupSequence(state.pose or "idle_suitcase")
+		if not seq or seq < 0 then seq = ent:LookupSequence("idle_suitcase") end
+		-- a movement that does not run round by itself starts again while it is coming to rest
+		local len = ent:SequenceDuration(seq)
+		local again = ent.fracPoseSeq == seq and ent.fracOnce and len > 1 and ent:GetCycle() >= 1 - 0.3 / len
+		if ent.fracPoseSeq ~= seq or again then
+			if ent.fracPoseSeq then
+				ent.fracOld, ent.fracOldAt = KeepPose(ent), RealTime()
+			else
+				ent:AddCallback("BuildBonePositions", TurnPose)
+			end
+			local info = ent:GetSequenceInfo(seq)
+			ent.fracOnce = info and bit.band(info.flags, 1) == 0 -- STUDIO_LOOPING
+			ent.fracPoseSeq = seq
+			ent:ResetSequence(seq)
+			ent:SetCycle(0)
+			ent.fracLastAnim = RealTime()
+		end
+		if ent.fracOld then
+			local k = (RealTime() - ent.fracOldAt) / TURN
+			if k < 1 then ent.fracTurn = K.InOut(k) else ent.fracOld = nil end
+		end
 		if self.dragging then
 			local mx = gui.MousePos()
 			local dx = mx - self.lastX
@@ -524,21 +592,12 @@ function hg.BuildFracAppearance(scr)
 			if math.abs(state.yawV) < 5 then state.yaw = Lerp(FrameTime() * 0.6, state.yaw, math.Round(state.yaw / 360) * 360) end
 		end
 		ent:SetAngles(Angle(0, state.yaw, 0))
-		local poseName = state.pose or "idle_suitcase"
-		local seq = ent:LookupSequence(poseName)
-		if not seq or seq < 0 then seq = ent:LookupSequence("idle_suitcase") end
-		if ent.fracPoseSeq ~= seq then
-			ent.fracPoseSeq = seq
-			ent:ResetSequence(seq)
-			ent:SetCycle(0)
-			ent.fracLastAnim = RealTime()
-		end
 		-- taunts and moving poses play and loop; still poses just hold
 		local now = RealTime()
 		local dt = math.min(now - (ent.fracLastAnim or now), 0.1)
 		ent.fracLastAnim = now
 		ent:FrameAdvance(dt)
-		if ent:GetCycle() >= 0.99 then ent:SetCycle(0) end
+		if ent:GetCycle() >= 0.99 and not (ent.fracOnce and len > 1) then ent:SetCycle(0) end
 		ent.GetPlayerColor = OwnColor
 		self.StepFx()
 		if not Dress(ent, shown) then
@@ -1505,11 +1564,14 @@ function hg.BuildFracAppearance(scr)
 		{ "Stand III", "pose_standing_03" }, { "Stand IV", "pose_standing_04" },
 		{ "Crouch", "pose_ducking_01" }, { "Crouch II", "pose_ducking_02" },
 		{ "Gman", "menu_gman" }, { "Combine", "menu_combine" },
-		{ "Walk", "menu_walk" }, { "Salute", "taunt_salute" },
-		{ "Cheer", "taunt_cheer" }, { "Laugh", "taunt_laugh" },
-		{ "Muscle", "taunt_muscle" }, { "Dance", "taunt_dance" },
-		{ "Robot", "taunt_robot" }, { "Persistence", "taunt_persistence" },
-		{ "Zombie", "taunt_zombie" }, { "Bow", "gesture_bow" },
+		{ "Walk", "menu_walk" },
+		-- (the plain names, "taunt_dance", are only a layer that fades in and out over nothing: at both
+		-- ends of them the figure stood there with its arms out. These are the whole movement)
+		{ "Salute", "gesture_salute_original" },
+		{ "Cheer", "taunt_cheer_base" }, { "Laugh", "taunt_laugh_base" },
+		{ "Muscle", "taunt_muscle_base" }, { "Dance", "taunt_dance_base" },
+		{ "Robot", "taunt_robot_base" }, { "Persistence", "taunt_persistence_base" },
+		{ "Zombie", "taunt_zombie_original" }, { "Bow", "gesture_bow_original" },
 	}
 
 	-- along the top, right to left

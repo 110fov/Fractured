@@ -71,8 +71,13 @@ if CLIENT then
 		net.SendToServer()
 	end)
 end
+-- (asked for everyone on every tick: the server knows without looking through what is networked)
+local function Has(ply)
+	if SERVER then return ply.hgHeadEnt ~= nil and IsValid(ply.hgHeadEnt) end
+	return IsValid(ply:GetNWEntity("hgHead"))
+end
 hook.Add("StartCommand", "hg_heads", function(ply, cmd)
-	local has = IsValid(ply:GetNWEntity("hgHead"))
+	local has = Has(ply)
 	if not has then ply.hgHeadA, ply.hgHeadB = nil, nil end
 	if not has and not ply.hgHeadMute then return end
 	local a, b = cmd:KeyDown(IN_ATTACK), cmd:KeyDown(IN_ATTACK2)
@@ -93,5 +98,5 @@ hook.Add("StartCommand", "hg_heads", function(ply, cmd)
 end)
 
 hook.Add("HG_MovementCalc_2", "hg_heads", function(mul, ply)
-	if IsValid(ply:GetNWEntity("hgHead")) then mul[1] = mul[1] * 0.92 end
+	if Has(ply) then mul[1] = mul[1] * 0.92 end
 end)

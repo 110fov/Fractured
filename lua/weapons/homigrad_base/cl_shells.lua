@@ -259,6 +259,42 @@ function hg.addBulletHoleEffect(pos)
 	end
 end
 
+-- Casings and magazines stay on the floor, hundreds of them after a long fight: each one was
+-- worked out and drawn from any distance. One that lies still needs no physics any more, one
+-- far away is not drawn, and past the limit the oldest goes.
+local cvMost = CreateClientConVar("hg_perf_casings", "200", true, false, "Most casings and magazines on the floor, the oldest go first (0 = no limit)", 0, 1000)
+local cvFar = CreateClientConVar("hg_perf_casings_dist", "700", true, false, "Casings further away than this are not drawn (0 = always)", 0, 4096)
+timer.Create("hg_perf_casings", 0.5, 0, function()
+	local list = hg_shelles
+	if #list == 0 then return end
+	local most, far, at = cvMost:GetInt(), cvFar:GetFloat(), hg.viewAt or EyePos()
+	local kept, over = {}, 0
+	for i = 1, #list do if IsValid(list[i]) then kept[#kept + 1] = list[i] end end
+	if most > 0 then over = math.max(#kept - most, 0) end
+	for i = 1, over do kept[i]:Remove() end
+	table.Empty(list)
+	for i = over + 1, #kept do
+		local e = kept[i]
+		list[#list + 1] = e
+		if not e.hgRests then
+			local phys = e:GetPhysicsObject()
+			if IsValid(phys) and phys:IsAsleep() then
+				e.hgRests = true
+				local pos, ang = e:GetPos(), e:GetAngles()
+				e:SetMoveType(MOVETYPE_NONE)
+				e:PhysicsDestroy()
+				e:SetPos(pos)
+				e:SetAngles(ang)
+			end
+		end
+		local hide = far > 0 and e:GetPos():DistToSqr(at) > far * far
+		if hide ~= (e.hgFarHid or false) then
+			e.hgFarHid = hide
+			e:SetNoDraw(hide)
+		end
+	end
+end)
+
 local function ClearShells()
     for k,v in ipairs(hg_shelles) do
         if IsValid(v) then v:Remove() end

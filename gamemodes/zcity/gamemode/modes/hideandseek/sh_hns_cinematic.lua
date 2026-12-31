@@ -19,11 +19,12 @@ MODE.HNS_CINE = { len = 7.6, flyAt = 6.3, cuts = { 0, 2.0, 3.8, 6.3 } }
 hook.Add("StartCommand", "HNS_CineLock", function(ply, cmd)
 	local now = CurTime()
 	local untilT = ply:GetNWFloat("hns_cine_until", 0)
-	local yaw = ply:GetNWFloat("hns_cine_yaw", 0)
+	local yaw
 	-- your own client knows from the start message, before the networked values land
 	local mine = CLIENT and ply == LocalPlayer() and MODE.HNSCineLocal
 	if mine then untilT, yaw = mine.untilT, mine.yaw end
 	if untilT <= now or not ply:Alive() then return end
+	yaw = yaw or ply:GetNWFloat("hns_cine_yaw", 0)
 
 	cmd:ClearButtons()
 	cmd:ClearMovement()

@@ -55,6 +55,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 	local vomitVPAng, vecZero = Angle(1, 0, 0), Vector()
 	hook.Add("SetupMove", "HG(StartCommand)", function(ply, mv, cmd)
 		local tab = ply:GetTable() -- (ply.x goes through a function every time)
+		local lastStart = tab.LastStartCommand
 		--\\ DeltaTime
 			tab.LastStartCommand = tab.LastStartCommand or SysTime()
 			local delta_time = SysTime() - tab.LastStartCommand--FrameTime()
@@ -92,6 +93,14 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			if tab.MovementInertia then
 				tab.MovementInertia:Zero()
 			end
+
+			-- Lying there their feet carry them nowhere: how fast they could walk is worked out on every
+			-- fourth tick, over the time of all four. (Not with a hurt brain, that presses keys by itself)
+			if SERVER and org.brain <= 0.05 then
+				local n = (tab.hgLieTick or 0) + 1
+				tab.hgLieTick = n
+				if n % 4 ~= 0 then tab.LastStartCommand = lastStart return end
+			end
 		end
 
 		if (ply:GetMoveType() == MOVETYPE_NOCLIP) then
@@ -108,8 +117,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		-- Sprinting backwards is allowed, but at hg_movement_backsprint_scale of
 		-- the forward sprint speed (see the back running debuff below).
 		local backsprint_mul = hg_movement_backsprint_scale:GetFloat()
-		local back_sprinting = backsprint_mul > 0 and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) and not ply:KeyDown(IN_FORWARD)
-		local runnin = ply:KeyDown(IN_SPEED) and not ply:Crouching() and (ply:KeyDown(IN_FORWARD) or back_sprinting)
+		local crouching = ply:Crouching()
+		local fast = ply:KeyDown(IN_SPEED) and not crouching
+		local back, ahead = fast and ply:KeyDown(IN_BACK), fast and ply:KeyDown(IN_FORWARD)
+		local back_sprinting = backsprint_mul > 0 and back and not ahead
+		local runnin = fast and (ahead or back_sprinting)
 
 		--[[if runnin then
 			mv:SetSideSpeed(0) --meh
@@ -117,7 +129,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			cmd:RemoveKey(IN_BACK)
 		end]]
 
-		if backsprint_mul <= 0 and not IsValid(tab.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
+		if backsprint_mul <= 0 and back and not IsValid(tab.FakeRagdoll) then
 			cmd:RemoveKey(IN_SPEED)
 		end
 
@@ -181,7 +193,8 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			end
 		end
 
-		if ply:GetNetVar("vomiting", 0) > CurTime() then
+		local vomiting = ply:GetNetVar("vomiting", 0)
+		if vomiting > CurTime() then
 			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 			if ply == lply then ViewPunch(vomitVPAng) end
@@ -241,7 +254,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		if(runnin and velLen >= 10)then
 			tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, (tab.move or ply:GetRunSpeed()) * mul, delta_time * tab.SpeedGainMul)
 		else
-			if(ply:Crouching())then
+			if(crouching)then
 				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, crouch_walk_speed * mul, delta_time * tab.SpeedLoseMul)
 			elseif(slow_walking)then
 				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, slow_walk_speed * mul, delta_time * tab.SpeedLoseMul)
@@ -402,7 +415,9 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		k = k * math.Clamp((org.lleg and org.lleg >= 0.5 and math.max(1 - org.lleg, 0.6) or 1) * (org.lleg and org.rleg >= 0.5 and math.max(1 - org.rleg, 0.6) or 1) * ((org.analgesia * 1 + 1)), 0, 1)
 		k = k * (org.llegdislocation and 0.75 or 1) * (org.rlegdislocation and 0.75 or 1)
 		k = k * (org.pelvis == 1 and 0.4 or 1)
-		k = k * ((IsValid(ply:GetNetVar("carryent")) or IsValid(ply:GetNetVar("carryent2"))) and math.Clamp(50 / math.max(ply:GetNetVar("carrymass", 0) + ply:GetNetVar("carrymass2", 0), 1), 0.5, 1) or 1)
+		local carry = ply:GetNetVar("carryent")
+		if not IsValid(carry) then carry = ply:GetNetVar("carryent2") end
+		k = k * (IsValid(carry) and math.Clamp(50 / math.max(ply:GetNetVar("carrymass", 0) + ply:GetNetVar("carrymass2", 0), 1), 0.5, 1) or 1)
 		k = k * math.Clamp(20 / ((org.pain or 0) + 1), 0.01, 1)
 		//k = k * (ishgweapon(wep) and not wep:IsPistolHoldType() and not wep:ReadyStance() and 0.75 or 1)
 
@@ -416,11 +431,11 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 
 		k = math.max(k, 20 / 200)
 
-		if ply:GetNetVar("vomiting", 0) > (CurTime() - 3) then
+		if vomiting > (CurTime() - 3) then
 			k = k * 0.25
 		end
 
-		local ent = IsValid(ply:GetNetVar("carryent")) and ply:GetNetVar("carryent") or IsValid(ply:GetNetVar("carryent2")) and ply:GetNetVar("carryent2")
+		local ent = carry
 
 		if SERVER and inertia_len > 5 and runnin then
 			local mul = math.Clamp(inertia_len / 200, 0.5, 1) * 5 * (ply:Crouching() and 0.01 or 1)

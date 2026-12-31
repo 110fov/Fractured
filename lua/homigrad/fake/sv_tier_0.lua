@@ -1168,6 +1168,7 @@ local veczero = Vector(0,0,0)
 function hg.SetFreemove(ply, set)
 	if ply:InVehicle() or IsValid(ply.OldRagdoll) then return end
 	if set then
+		ply.hgStillTill = nil
 		ply.lastFakeTime = hg_ragdollcombat:GetBool() and 9999 or 1
 		ply.lastFake = CurTime() + ply.lastFakeTime
 		//ply:SetNetVar("lastFake", ply.lastFake)
@@ -1180,6 +1181,10 @@ function hg.SetFreemove(ply, set)
 	else
 		ply.lastFake = 0
 		ply.lastFakeTime = 0
+		-- (called on every tick for everybody on the ground: all of it is still set)
+		local now = CurTime()
+		if (ply.hgStillTill or 0) > now and ply.hgStillRag == ply.FakeRagdoll and ply:GetMoveType() == MOVETYPE_NOCLIP and ply:GetViewOffset() == vector_up then return end
+		ply.hgStillTill, ply.hgStillRag = now + 0.25, ply.FakeRagdoll
 		//ply:SetNetVar("lastFake",0)
 		//if ply:GetMoveType() != (ply:InVehicle() and MOVETYPE_NOCLIP or MOVETYPE_NONE) then
 			//ply:SetMoveType(ply:InVehicle() and MOVETYPE_NOCLIP or MOVETYPE_NONE)

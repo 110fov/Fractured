@@ -297,3 +297,111 @@ end
 function P.Unseen(ent)
 	return cvUnseen:GetBool() and (ent.NotSeen or ent.hgWall) and true or false
 end
+
+-- Reflections. Water anywhere in view had everybody drawn a second time, face, clothes, wounds and all,
+-- though most of them stand where the water can't show them. For a body the spot on the surface is worked
+-- out where its reflection would be: no water there, then it is not drawn for it.
+local cvReflect = CreateClientConVar("hg_perf_reflect", "1", true, false, "Water only reflects people it can really show", 0, 1)
+local wetOut = {}
+local wetTr = { mask = MASK_WATER, output = wetOut }
+local ACROSS, UP = { 0, -45, 45 }, { 0, -40, 48 }
+
+local function OnWater()
+	local rt = render.GetRenderTarget()
+	return rt and rt:GetName() == "_rt_waterreflection"
+end
+
+local function Shows(ent, eye, wz)
+	local above = eye.z - wz
+	if above <= 1 then return true end
+	local mid = ent:WorldSpaceCenter()
+	local dx, dy = mid.x - eye.x, mid.y - eye.y
+	local far = math.sqrt(dx * dx + dy * dy)
+	if far < 120 then return true end
+	local rx, ry = -dy / far, dx / far
+	for i = 1, 3 do
+		local high = mid.z + UP[i] - wz
+		if high < 0 then return true end -- (stands in it)
+		local t = above / (above + high)
+		for k = 1, 3 do
+			local x, y = eye.x + (dx + rx * ACROSS[k]) * t, eye.y + (dy + ry * ACROSS[k]) * t
+			wetTr.start, wetTr.endpos = Vector(x, y, wz + 6), Vector(x, y, wz - 6)
+			util.TraceLine(wetTr)
+			if wetOut.Hit then return true end
+		end
+	end
+	return false
+end
+
+-- asked by hg.renderOverride (sh_utility.lua) for every picture that is not taken from your own eyes
+function P.NotReflected(ent)
+	local eye = hg.viewAt
+	if not eye or not cvReflect:GetBool() or not OnWater() then return false end
+	local now = RealTime()
+	if now >= (ent.hgWetNext or 0) then
+		-- (the picture on the water is taken from as far below the surface as you are above it)
+		ent.hgWet = Shows(ent, eye, (eye.z + EyePos().z) / 2)
+		ent.hgWetNext = now + (ent.hgWet and 0.4 or 0.1)
+	end
+	return not ent.hgWet
+end
+
+-- Guns and melee weapons lying on the floor. Each was put together again for every picture (its place,
+-- its bones, every attachment), and once more for the reflection in water. One that lies still keeps
+-- what was worked out for it and is only drawn; twice a second it is looked at in full.
+local cvLoose = CreateClientConVar("hg_perf_loose", "1", true, false, "Weapons lying still on the floor are not put together again for every picture", 0, 1)
+local L = {}
+hg.Loose = L
+
+-- drawn from what is kept? S is its table
+function L.Draw(wep, S)
+	if not S.hgRestTill then return false end
+	if RealTime() > S.hgRestTill or not IsValid(S.hgRestModel) or wep:GetPos() ~= S.hgRestPos or wep:GetAngles() ~= S.hgRestAng or not cvLoose:GetBool() then
+		S.hgRestTill = nil
+		return false
+	end
+	if OnWater() then return true end -- (little things on the floor are left out of the reflection)
+	S.hgRestModel:DrawModel()
+	if hg.DrawWeaponBlood then hg.DrawWeaponBlood(wep, S.hgRestModel) end
+	local atts = S.hgRestAtts
+	if atts == true then
+		wep:DrawAttachments()
+	elseif atts then
+		for i = 1, #atts do
+			if IsValid(atts[i]) then atts[i]:DrawModel() end
+		end
+	end
+	return true
+end
+
+-- it was just drawn in full, with this model: can that be kept?
+function L.Keep(wep, S, model, atts)
+	local pos, ang = wep:GetPos(), wep:GetAngles()
+	local still = S.hgRestPos == pos and S.hgRestAng == ang
+	S.hgRestPos, S.hgRestAng = pos, ang
+	if not still or not IsValid(model) or not cvLoose:GetBool() then return end
+	-- (a melee weapon only moves in the hand, whatever its clock says)
+	-- ("idle" is a single picture)
+	if wep.ishgweapon and (S.seq ~= "idle" and ((S.animtime or 0) > CurTime() or S.cycling) or S.callback or (S.dmgStack2 or 0) > 0.5 or S.hgInspectFlashStart or S.GetDebug) then return end
+	S.hgRestModel, S.hgRestAtts = model, atts
+	-- (not all of them in the same picture)
+	S.hgRestTill = RealTime() + 0.4 + (wep:EntIndex() % 16) * 0.015
+end
+
+-- the attachments of a gun: a list when they only have to be drawn, true when they do more (lasers, lamps, sights)
+function L.Attachments(gun, S)
+	if not S.attachments or not S.modelAtt then return true end
+	local list
+	for plc, att in pairs(S.attachments) do
+		local data = hg.attachments[plc] and hg.attachments[plc][att[1]]
+		if data and gun:HasAttachment(plc, att[1]) then
+			if data.drawFunction or data.transformFunction or data.holotex or data.mount or data.laser then return true end
+			local model = S.modelAtt[plc]
+			if IsValid(model) and not data.norenderWhenDrop then
+				list = list or {}
+				list[#list + 1] = model
+			end
+		end
+	end
+	return list
+end

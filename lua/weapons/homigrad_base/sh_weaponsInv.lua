@@ -111,7 +111,9 @@ if SERVER then
 	end)
 
 	hook.Add("PlayerCanPickupWeapon", "homigrad-weapons", function(ply, wep)
-		if wep.init and ((ply:GetUseEntity() ~= wep or not ply:KeyPressed(IN_USE)) and not ply.force_pickup) then return false end
+		-- (asked on every tick for everybody who stands on a gun, and looking for what somebody
+		-- looks at is dear: the key first)
+		if wep.init and not ply.force_pickup and (not ply:KeyPressed(IN_USE) or ply:GetUseEntity() ~= wep) then return false end
 		if wep.init and wep.IsSpawned and ((ply.cooldown_grab or 0) > CurTime()) and not ply.force_pickup then return false end
 		if wep.PickupFunc and (wep:PickupFunc(ply) == true) then return false end
 		-- a second pistol: both, or change over? (homigrad/sh_dual_wield.lua)

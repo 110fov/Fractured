@@ -703,7 +703,7 @@ local IsValid = IsValid
 	end
 	local function ShadowDraw(ent, self, flags)
 		DrawPlayerRagdoll(ent, self)
-		ent:DrawModel(flags)
+		ent:DrawModel(bit.bor(flags, STUDIO_SKIP_DECALS)) -- (no holes in a shadow)
 		DrawAppearance(ent, self)
 	end
 
@@ -754,6 +754,7 @@ local IsValid = IsValid
 		-- moves the way the others see it.
 		hg.OtherEye = isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 or nil
 		if ent.hgWall and hg.Perf and hg.Perf.Skip(ent) then return end -- (behind a wall: cl_perf.lua)
+		if hg.OtherEye and hg.Perf and hg.Perf.NotReflected(ent) then hg.OtherEye = nil return end -- (the water can't show it)
 
 		if hg.FaceSane then hg.FaceSane(ent) end -- (autorun/client/hg_pain_face_cl.lua)
 		local twin = hg.ShadowTwin and hg.ShadowTwin.Begin(ent)

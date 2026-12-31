@@ -1854,7 +1854,7 @@ hook.Add("SetupMove","hg_FallSound",function(ply)
 	--if not ply then return end
 	local ent = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
 	local vel = ent:GetVelocity():Length()
-	if ent:GetVelocity():Length() > 1000 and (ent:IsRagdoll() or !ply:OnGround()) and (ent:IsRagdoll() and !ent:IsConstrained() or ply:GetMoveType() != MOVETYPE_NOCLIP) and ply:Alive() and !ply:InVehicle() then
+	if vel > 1000 and (ent:IsRagdoll() or !ply:OnGround()) and (ent:IsRagdoll() and !ent:IsConstrained() or ply:GetMoveType() != MOVETYPE_NOCLIP) and ply:Alive() and !ply:InVehicle() then
 		if ply.organism and ply.organism.adrenaline < 2.5 then
 			ply:AddNaturalAdrenaline(0.02)
 		end

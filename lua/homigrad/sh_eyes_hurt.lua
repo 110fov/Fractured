@@ -36,7 +36,7 @@ function E.Sight(ply) return max(E.K(ply), E.Blind(ply) and 1 or 0) end
 -- the hands are over the eyes and good for nothing else
 -- (gas: for as long as they stumble about)
 function E.Holds(kind) return kind == E.GAS and 0.16 or 0.42 end
-function E.Holding(ply) return E.K(ply) > E.Holds(E.Kind(ply)) end
+function E.Holding(ply) local k = E.K(ply) return k > 0 and k > E.Holds(E.Kind(ply)) end
 
 local function Standing(ply)
 	return ply:Alive() and not ply:InVehicle() and ply:GetMoveType() == MOVETYPE_WALK
@@ -78,7 +78,7 @@ hook.Add("Move", "hg_eyes_hurt", function(ply, mv)
 end)
 
 hook.Add("StartCommand", "hg_eyes_hurt", function(ply, cmd)
-	if not ply:Alive() or not E.Holding(ply) or not Standing(ply) then return end
+	if not E.Holding(ply) or not ply:Alive() or not Standing(ply) then return end
 	cmd:RemoveKey(IN_ATTACK)
 	cmd:RemoveKey(IN_ATTACK2)
 	cmd:RemoveKey(IN_RELOAD)

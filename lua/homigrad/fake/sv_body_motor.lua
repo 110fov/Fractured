@@ -354,6 +354,8 @@ local function Capture(m)
 end
 INIT.hold = Capture
 
+-- (held on every other tick: as firm as on both of them)
+local function Firm(m, k) return m.body.twice and 1 - (1 - math.min(k, 1)) ^ 2 or k end
 local function HoldStep(m, now, dt)
 	local data = m.data
 	-- a corpse that has come to rest is left alone until something moves it
@@ -398,7 +400,7 @@ local function HoldStep(m, now, dt)
 				part.rel, part.forced = is, nil
 			else
 				local _, ang = LocalToWorld(ZERO, part.rel, ZERO, part.up.phys:GetAngles())
-				local far = AngTo(part, ang, 13, 420, 0.05 + 0.78 * set)
+				local far = AngTo(part, ang, 13, 420, Firm(m, 0.05 + 0.78 * set))
 				local most = 16 + 26 * set
 				if far > most then
 					part.forced = (part.forced or 0) + dt
@@ -427,7 +429,7 @@ local function HoldStep(m, now, dt)
 			local _, ang = LocalToWorld(ZERO, rel, ZERO, part.up.phys:GetAngles())
 			-- bent by force it gives way and stays a little where it was put
 			local yield = part.bent and part.bent > 28
-			part.bent = AngTo(part, ang, 8, 260, (0.04 + 0.5 * k) * (yield and 0.45 or 1))
+			part.bent = AngTo(part, ang, 8, 260, Firm(m, (0.04 + 0.5 * k) * (yield and 0.45 or 1)))
 			if yield then
 				local _, is = WorldToLocal(ZERO, part.phys:GetAngles(), ZERO, part.up.phys:GetAngles())
 				part.rel = LerpAngle(Near(dt, 1.6), part.rel, is)
@@ -1147,13 +1149,26 @@ local function Step(rag, m, now, dt)
 	Still(m, now, dt)
 end
 
+-- Bodies that only lie there take turns when there are several of them: each on every other tick,
+-- over the time of both. Falling, burning, being shocked and all else that moves far is done on every one
+local CALM = { fence = true, decort = true, decereb = true, tuck = true, clutch = true, seizure = true,
+	spent = true, gone = true, hold = true, twitch = true, dog = true }
+local turn = 0
 hook.Add("Think", "hg_body_motor", function()
 	if next(list) == nil then return end
+	turn = turn + 1
+	local several = next(list, (next(list))) ~= nil
 	local now, dt = CurTime(), math.min(FrameTime(), 0.05)
 	for rag, m in pairs(list) do
 		if not IsValid(rag) then
 			list[rag] = nil
+		elseif several and not m.owed and CALM[m.name] and not m.falling and not m.own and now - m.start > 0.6
+			and (rag:EntIndex() + turn) % 2 == 0 then
+			m.owed = dt
 		else
+			m.body.twice = m.owed ~= nil
+			local dt = math.min(dt + (m.owed or 0), 0.05)
+			m.owed = nil
 			local ok, err = pcall(Step, rag, m, now, dt)
 			if not ok then
 				list[rag] = nil

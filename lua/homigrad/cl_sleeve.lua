@@ -410,6 +410,12 @@ function Build(ply)
 			w[j] = clamp(q or lastR and lastR[j] or d.sr, d.sr * 0.6, d.sr * 1.6)
 			c[j] = Patch(d.sleeve, x, d.sy, d.sz, (j + 0.5) / SEG * 2 * pi) or lastC and lastC[j] or c[j - 1]
 		end
+		-- (a jacket is made of few and big pieces: the band over it should not have their corners)
+		for _ = 1, 3 do
+			local o = {}
+			for j = 0, SEG - 1 do o[j] = (w[(j - 1) % SEG] + 2 * w[j] + w[(j + 1) % SEG]) / 4 end
+			w = o
+		end
 		for j = 0, SEG - 1 do c[j] = c[j] or c[(j + 1) % SEG] or c[(j - 1) % SEG] or { u = 0, v = 0, ux = 0, ua = 0, vx = 0, va = 0 } end
 		c.x = x
 		d.wide[i], d.look[i], lastR, lastC = w, c, w, c
@@ -419,14 +425,68 @@ function Build(ply)
 	d.shown = { [skin.material] = true }
 	local on = worn ~= bare and Meshes(mdl, worn)
 	if on then
+		local glove, gloveN, fingers = nil, 19, 0
 		for _, m in ipairs(on) do
 			if m.material ~= best.material then
 				local nh = 0
 				for t = 1, #m.triangles - 2, 3 do
 					local a, h, f = Weights(m.triangles[t])
 					if h + f > 0.5 then nh = nh + 1 end
+					if f > 0.5 and m.material == skin.material then fingers = fingers + 1 end
 				end
 				if nh >= 8 then d.shown[m.material] = true end
+				if m.material ~= skin.material and nh > gloveN then glove, gloveN = m, nh end
+			end
+		end
+		-- where the glove ends. It was made to go into a sleeve, so that end is ragged: it gets a hem
+		-- that goes round the arm over it
+		local part = glove and Take(glove, function(a, h) return a + h > 0.01 end)
+		local lo, xg = 99, nil
+		for _, v in ipairs(part and part.v or {}) do lo = min(lo, v.x) end
+		for i = 0, 24 do
+			local x, hit = lo + 0.03 + i * 0.12, 0
+			if not part or x > len + 1.4 then break end
+			for j = 0, SEG - 1, 2 do if Cast(part, x, wy, wz, j / SEG * 2 * pi) then hit = hit + 1 end end
+			if hit >= SEG * 0.42 then xg = x break end
+		end
+		if xg then
+			local function Round(x, more)
+				local r, all, n = {}, 0, 0
+				for j = 0, SEG - 1 do
+					local q = Cast(part, x, wy, wz, j / SEG * 2 * pi)
+					if q then r[j], all, n = q, all + q, n + 1 end
+				end
+				if n == 0 then return end
+				for j = 0, SEG - 1 do r[j] = clamp(r[j] or all / n, all / n * 0.7, all / n * 1.35) end
+				for _ = 1, more do
+					local o = {}
+					for j = 0, SEG - 1 do o[j] = (r[(j - 1) % SEG] + 2 * r[j] + r[(j + 1) % SEG]) / 4 end
+					r = o
+				end
+				return r
+			end
+			local r1, r2 = Round(xg + 0.12, 2), Round(xg + 0.6, 1)
+			local w, n = 0, 0
+			for _, v in ipairs(part.v) do if abs(v.x - xg) < 0.6 then w, n = w + v.h, n + 1 end end
+			if r1 and r2 then
+				-- (the arm goes into it, not through it)
+				for _, ring in ipairs(rings) do
+					for j = 0, SEG - 1 do
+						local p, most = ring.p[j], r1[j] * 0.93
+						if ring.x > xg - 0.25 and p[9] > most then
+							local q = most / p[9]
+							p[1], p[2], p[9] = wy + (p[1] - wy) * q, wz + (p[2] - wz) * q, most
+						end
+					end
+				end
+				local look = {}
+				for j = 0, SEG - 1 do look[j] = Patch(part, xg + 0.4, wy, wz, (j + 0.5) / SEG * 2 * pi) or look[j - 1] end
+				for j = SEG - 1, 0, -1 do look[j] = look[j] or look[j + 1] end
+				if look[0] then
+					d.glove = { mat = glove.material, x = xg, from = max(lo - 0.04, xg - 1.1), r1 = r1, r2 = r2, h = n > 0 and w / n or d.hw, look = look, y = wy, z = wz }
+					-- (a strip of skin under it that nobody should see: only gloves without fingers show some)
+					if fingers < 12 then d.shown[skin.material] = nil end
+				end
 			end
 		end
 	end
@@ -758,11 +818,11 @@ end
 ---------------------------------------------------------------------------
 local frame = {}
 -- the arm's own space at x, in the world: it turns with the forearm, and towards the hand with that
-local function At(d, s, x)
+local function At(d, s, x, hw)
 	local f = x / d.len
 	local A, B, k
 	if f < 0.5 then A, B, k = s.T[1], s.T[2], clamp(f * 2, 0, 1) else A, B, k = s.T[2], s.T[3], clamp(f * 2 - 1, 0, 1) end
-	local h = E((x - d.xw + 1.1) / 1.1) * d.hw
+	local h = hw or E((x - d.xw + 1.1) / 1.1) * d.hw
 	local H = s.T[4]
 	for i = 1, 12 do
 		local v = A[i] + (B[i] - A[i]) * k
@@ -796,6 +856,91 @@ local BAND = {
 	{ -0.05, 0.00, 0.80 }, { 0.00, 0.50, 0.90 }, { 0.05, 0.84, 1.00 }, { 0.13, 1.00, 1.00 }, { 0.27, 1.03, 1.00 }, { 0.42, 1.00, 1.00 }, { 0.54, 0.96, 0.98 },
 	{ 0.60, 0.80, 0.80 }, { 0.62, 0.62, 0.62 }, { 0.66, 0.66, 0.92 }, { 0.78, 0.68, 1.00 }, { 0.90, 0.60, 0.98 }, { 0.97, 0.36, 0.90 }, { 1.00, 0.06, 0.72 }, { 0.97, -0.30, 0.45 }, { 0.80, -1.00, 0.22 },
 }
+
+-- the hem of a glove from the inside out: how far along it (0 its end, 1 where it lies on the glove), how
+-- much wider than the glove, the light
+local HEM = { { 0.10, -0.14, 0.4 }, { 0.00, -0.04, 0.6 }, { 0.00, 0.05, 0.9 }, { 0.12, 0.10, 1 }, { 0.28, 0.095, 1 }, { 0.36, 0.05, 0.78 }, { 0.44, 0.065, 1 }, { 0.75, 0.05, 1 }, { 1, -0.02, 1 } }
+local function Hem(ply, d, s)
+	local g = d.glove
+	local m = Copy(MatOf(ply, g.mat))
+	if not m then return end
+	if m[2] then
+		local tint = ply:GetPlayerColor()
+		m[1]:SetVector("$color2", Vector(clamp(tint.x, 0.01, 1.25), clamp(tint.y, 0.01, 1.25), clamp(tint.z, 0.01, 1.25)))
+	end
+	local rows, to = {}, g.x + 0.6
+	for i, b in ipairs(HEM) do
+		local x = L(b[1], g.from, to)
+		local T = At(d, s, x, L(E(b[1]), min(d.hw * 0.7, g.h), g.h))
+		local up, dn = HEM[min(i + 1, #HEM)], HEM[max(i - 1, 1)]
+		local slope = (up[2] - dn[2]) / max(abs((up[1] - dn[1]) * (to - g.from)), 0.03)
+		local row = {}
+		for j = 0, SEG - 1 do
+			local a = j / SEG * 2 * pi
+			local r = L(E((x - g.x - 0.1) / 0.5), g.r1[j], g.r2[j]) + b[2]
+			local c, n = cos(a), sin(a)
+			row[j] = { Put(T, x, g.y + r * c, g.z + r * n), Way(T, clamp(-slope, -2.5, 2.5) * (i < 3 and -1 or 1), c, n) }
+		end
+		-- (the glove goes on over it, turned back)
+		rows[i] = { row, b[3] * 255, abs(x - g.x - 0.4) * 0.6 }
+	end
+	render.SetMaterial(m[1])
+	local h = pi / SEG
+	mesh.Begin(MATERIAL_TRIANGLES, (#HEM - 1) * SEG * 2)
+	for i = 1, #HEM - 1 do
+		local A, B = rows[i], rows[i + 1]
+		for j = 0, SEG - 1 do
+			local n, q = (j + 1) % SEG, g.look[j]
+			local a, b, c, e = A[1][j], B[1][j], B[1][n], A[1][n]
+			local u1, v1, u2, v2 = q.u + q.ux * A[3], q.v + q.vx * A[3], q.u + q.ux * B[3], q.v + q.vx * B[3]
+			local du, dv, l1, l2 = q.ua * h, q.va * h, A[2], B[2]
+			V(a[1], a[2], u1 - du, v1 - dv, l1, l1, l1) V(b[1], b[2], u2 - du, v2 - dv, l2, l2, l2) V(c[1], c[2], u2 + du, v2 + dv, l2, l2, l2)
+			V(a[1], a[2], u1 - du, v1 - dv, l1, l1, l1) V(c[1], c[2], u2 + du, v2 + dv, l2, l2, l2) V(e[1], e[2], u1 + du, v1 + dv, l1, l1, l1)
+		end
+	end
+	mesh.End()
+end
+
+-- the edge the sleeve really has where it is cut off (a bent elbow squeezes it): its middle, and how
+-- far out it goes all round
+local function Edge(T, x, pts)
+	if #pts < 10 then return end
+	local ox, oy, oz = T[1] + T[4] * x, T[2] + T[5] * x, T[3] + T[6] * x
+	local ly, lz = T[7] ^ 2 + T[8] ^ 2 + T[9] ^ 2, T[10] ^ 2 + T[11] ^ 2 + T[12] ^ 2
+	if ly < 0.01 or lz < 0.01 then return end
+	local Y, Z = {}, {}
+	local y0, y1, z0, z1 = 99, -99, 99, -99
+	for i, p in ipairs(pts) do
+		local dx, dy, dz = p.x - ox, p.y - oy, p.z - oz
+		local y, z = (dx * T[7] + dy * T[8] + dz * T[9]) / ly, (dx * T[10] + dy * T[11] + dz * T[12]) / lz
+		Y[i], Z[i], y0, y1, z0, z1 = y, z, min(y0, y), max(y1, y), min(z0, z), max(z1, z)
+	end
+	local cy, cz, r = (y0 + y1) / 2, (z0 + z1) / 2, {}
+	for i = 1, #pts do
+		local y, z = Y[i] - cy, Z[i] - cz
+		local j = floor(math.atan2(z, y) / (2 * pi) * SEG + 0.5) % SEG
+		r[j] = max(r[j] or 0, sqrt(y * y + z * z))
+	end
+	local o = {}
+	for j = 0, SEG - 1 do
+		local a, b = 0, 0
+		while not r[(j - a) % SEG] do a = a + 1 end
+		while not r[(j + b) % SEG] do b = b + 1 end
+		o[j] = a + b == 0 and r[j] or L(a / (a + b), r[(j - a) % SEG], r[(j + b) % SEG])
+	end
+	for _ = 1, 2 do
+		local q = {}
+		for j = 0, SEG - 1 do q[j] = (o[(j - 1) % SEG] + 2 * o[j] + o[(j + 1) % SEG]) / 4 end
+		o = q
+	end
+	return o, cy, cz
+end
+-- one of these all round, at any angle
+local function Round(t, a)
+	local q = (a / (2 * pi) % 1) * SEG
+	local i = floor(q)
+	return L(q - i, t[i % SEG], t[(i + 1) % SEG])
+end
 
 -- the corners of a part, where they are in this picture
 local function Posed(s, part)
@@ -831,7 +976,7 @@ function SL.Draw(ply, k, twist, pull)
 	local rest = d.far - cut
 	local grown = E(rest / 1.5)
 	local wide = min(rest * 0.92 + 0.05, 0.85 + 0.13 * rest)
-	local thick = (0.13 + 0.036 * rest) * grown * (1 + 0.18 * pull)
+	local thick = (0.12 + 0.03 * rest) * grown * (1 + 0.18 * pull)
 
 	-- the light on it
 	local here = Put(At(d, s, d.len * 0.6), d.len * 0.6, d.sy, d.sz)
@@ -852,9 +997,11 @@ function SL.Draw(ply, k, twist, pull)
 		if k < 0.98 then shade = L(E(k / 0.2), 1, shade) end
 		shade = shade * 255
 		local row = {}
+		-- (what is still inside of the sleeve must not come through it)
+		local thin, my, mz = ring.x < cut + 0.1 and 0.78 or 1, d.Mid(ring.x)
 		for j = 0, SEG - 1 do
 			local p = ring.p[j]
-			row[j] = { Put(T, ring.x, p[1], p[2]), Way(T, p[3], p[4], p[5]), p[6] * shade, p[7] * shade, p[8] * shade }
+			row[j] = { Put(T, ring.x, my + (p[1] - my) * thin, mz + (p[2] - mz) * thin), Way(T, p[3], p[4], p[5]), p[6] * shade, p[7] * shade, p[8] * shade }
 		end
 		if prev then
 			local v1, v2 = arm[i - 1].v, ring.v
@@ -881,6 +1028,8 @@ function SL.Draw(ply, k, twist, pull)
 		mesh.End()
 	end
 
+	if d.glove then Hem(ply, d, s) end
+
 	-- the sleeve up to there
 	local worn = d.garment and Over(ply)
 	if worn then mc[1]:SetVector("$color2", worn.color)
@@ -890,10 +1039,12 @@ function SL.Draw(ply, k, twist, pull)
 	end
 	local part = d.sleeve
 	local out = Posed(s, part)
-	local list = {}
+	local list, edge = {}, {}
 	local function Cut(a, b)
 		local q = (cut - a[5]) / (b[5] - a[5])
-		return { LerpVector(q, a[1], b[1]), LerpVector(q, a[2], b[2]), L(q, a[3], b[3]), L(q, a[4], b[4]), cut }
+		local p = LerpVector(q, a[1], b[1])
+		edge[#edge + 1] = p
+		return { p, LerpVector(q, a[2], b[2]), L(q, a[3], b[3]), L(q, a[4], b[4]), cut }
 	end
 	for t = 1, #part.i - 2, 3 do
 		local a, b, c = out[part.i[t]], out[part.i[t + 1]], out[part.i[t + 2]]
@@ -926,22 +1077,33 @@ function SL.Draw(ply, k, twist, pull)
 		X[i], Y[i], Z[i], S[i] = {}, {}, {}, 0
 		if i > 1 then S[i] = S[i - 1] + abs(b[1] - BAND[i - 1][1]) * wide + abs(max(b[2], -0.3) - max(BAND[i - 1][2], -0.3)) * thick end
 	end
+	local rim, ry, rz = Edge(At(d, s, cut), cut, edge)
+	local under = arm[first]
+	for i = first, #arm do if arm[i].x < cut + wide * 0.75 then under = arm[i] end end
+	local bare = {}
+	for j = 0, SEG - 1 do bare[j] = under.p[j][9] end
+	local uy, uz = d.Mid(under.x)
 	for j = 0, SEG - 1 do
 		local a = j / SEG * 2 * pi
 		-- (cloth: nowhere quite as wide or as thick as next to it)
 		local w = wide * (1 + 0.05 * sin(a + 0.7) + 0.025 * sin(a * 3 + 2))
 		local th = thick * (1 + 0.10 * sin(a * 2 + 0.4) + 0.06 * sin(a * 5 + 1.3))
-		local base = Wide(d, cut, j)
+		local full = Wide(d, cut, j)
 		local a2 = a + twist * 0.5
 		local cs, sn = cos(a2), sin(a2)
+		local own, skin = rim and Round(rim, a2) or full, Round(bare, a2)
 		for i, b in ipairs(BAND) do
 			local x = cut + b[1] * w
+			-- from the edge there is to a round band about the arm
+			local q = rim and E(b[1] / 0.75) or 1
+			local base = max(L(q, own, min(full, max(own, skin + 0.25))), skin * q + 0.08)
+			local my, mz = L(q, ry or uy, uy), L(q, rz or uz, uz)
 			local r
 			if b[2] >= 0 then
 				-- shallow creases that run slantwise over the band
 				r = base + th * b[2] * (1 + 0.07 * sin(a * 4 + b[1] * 3.2) + 0.04 * sin(a * 9 - b[1] * 5))
-			else r = L(-b[2], base, base * 0.7) end
-			X[i][j], Y[i][j], Z[i][j] = x, d.sy + r * cs, d.sz + r * sn
+			else r = L(-b[2], base, skin * 0.96) end
+			X[i][j], Y[i][j], Z[i][j] = x, my + r * cs, mz + r * sn
 		end
 	end
 	local rows = {}

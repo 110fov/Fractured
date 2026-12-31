@@ -18,7 +18,7 @@ local BD = hg.BodyDrive
 
 local ZERO, NOANG, WUP = Vector(0, 0, 0), Angle(0, 0, 0), Vector(0, 0, 1)
 local sin, cos, clamp, exp, sqrt = math.sin, math.cos, math.Clamp, math.exp, math.sqrt
-local max, acos, RAD = math.max, math.acos, math.pi / 180
+local max, min, acos, RAD = math.max, math.min, math.acos, math.pi / 180
 local LocalToWorld, WorldToLocal, IsValid = LocalToWorld, WorldToLocal, IsValid
 
 local PARTS = {
@@ -408,6 +408,8 @@ function BD.Follow(body, root, ang, k, dt, o)
 	local fresh = body.lastAt ~= nil and tick - body.lastAt > 0 and tick - body.lastAt <= 3
 	body.lastAt = tick
 	local before = o.neutral and Momentum(body, true) or nil
+	-- (steered on every other tick, together with others: as firm as on both of them)
+	local twice = body.twice
 	for i = 1, #ORDER do
 		local key = ORDER[i]
 		local part, w = P[key], k[key]
@@ -415,6 +417,8 @@ function BD.Follow(body, root, ang, k, dt, o)
 		if part and w and w > 0.003 and not part.limp and a then
 			local phys = part.phys
 			phys:Wake()
+			local firm = w
+			if twice then w = 1 - (1 - min(w, 1)) ^ 2 end
 
 			local at = LocalToWorld(part.com, NOANG, pos[key], a)
 			local rel = moving and at or at - pos.pelvis
@@ -439,7 +443,7 @@ function BD.Follow(body, root, ang, k, dt, o)
 			change:Mul(w)
 			if not hold and change.z > 0 then change.z = change.z * (o.lift or 0) end
 			n = change:Length()
-			if n > most * w then change:Mul(most * w / n) end
+			if n > most * firm then change:Mul(most * firm / n) end
 			phys:AddVelocity(change)
 
 			local turn = Off(phys, a)

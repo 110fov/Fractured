@@ -613,15 +613,17 @@ hook.Add("CreateMove", "hg_poison_feed", function(cmd)
 	if not c or c.name ~= "feed_kcn" or not c.mouth then return end
 	local t = CurTime() - c.at
 	if t > T.rest or t < 0 then return end
-	local want = (c.mouth - EyePos()):Angle()
-	want:Normalize()
-	want.p = clamp(want.p, 15, 64)
+	-- (from the feet and not from the eyes: those hang right over the face, and every little turn of the back would send
+	-- the look to the other side and the arms with it)
+	local d = c.mouth - ply:GetPos()
+	local far = math.sqrt(d.x * d.x + d.y * d.y)
+	local want = Angle(clamp(math.deg(math.atan2(Lerp(Knee(t), 62, 40) - d.z, max(far * 0.8, 1))), 15, 62), far > 4 and math.deg(math.atan2(d.y, d.x)) or cmd:GetViewAngles().y, 0)
 	local a = cmd:GetViewAngles()
 	local dp, dy = want.p - a.p, math.AngleDifference(want.y, a.y)
 	-- (straight there at first, then only what is too far off)
 	local free = 16 * E((t - 0.6) / 0.4)
 	local function Past(x) return x > free and x - free or x < -free and x + free or 0 end
-	local k = 1 - math.exp(-FrameTime() * (2 + 9 * E(t / 0.35)))
+	local k = 1 - math.exp(-FrameTime() * 5.5 * E(t / 0.45))
 	a.p, a.y, a.r = a.p + Past(dp) * k, a.y + Past(dy) * k, 0
 	cmd:SetViewAngles(a)
 end)

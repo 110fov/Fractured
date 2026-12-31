@@ -35,6 +35,7 @@ local function Opioid(kind, much, cap)
 	return function(org, k, wep, owner)
 		org.opioidType = kind
 		org.analgesiaAdd = min(org.analgesiaAdd + k * much, cap)
+		if hg.DrugMix then hg.DrugMix.Opioid(org, kind, k * much) end
 		owner.injectedinto = owner.injectedinto or {}
 		owner.injectedinto[org.owner] = (owner.injectedinto[org.owner] or 0) + k * much
 	end
@@ -47,7 +48,7 @@ I.Kinds = {
 	weapon_thebaine = { scene = "inject_vial", vial = "models/fractured/vial_thebaine.mdl", tool = "syringe", feel = "warm", dose = function(org, k) hg.Drugs.Give(org.owner, "thebaine", k) end },
 	weapon_oxymorphone = { scene = "inject_vial", vial = "models/fractured/vial_oxymorphone.mdl", tool = "syringe", feel = "warm", dose = function(org, k) hg.Drugs.Give(org.owner, "oxymorphone", k) end },
 	weapon_ketamine = { scene = "inject_vial", vial = "models/fractured/vial_ketamine.mdl", tool = "syringe", feel = "clear", dose = function(org, k) hg.Drugs.Give(org.owner, "ketamine", k) end },
-	weapon_adrenaline = { scene = "inject_wrist", tool = "syringe", feel = "rush", dose = function(org, k) org.adrenalineAdd = math.Approach(org.adrenalineAdd, 4, k * 4) end },
+	weapon_adrenaline = { scene = "inject_wrist", tool = "syringe", feel = "rush", dose = function(org, k) org.adrenalineAdd = math.Approach(org.adrenalineAdd, 4, k * 4) org.hgEpi = (org.hgEpi or 0) + k end },
 	weapon_naloxone = { scene = "inject_wrist", tool = "syringe", feel = "clear", dose = function(org, k) org.naloxoneadd = min(org.naloxoneadd + k, 1) end },
 	weapon_mannitol = { scene = "inject_wrist", tool = "syringe", feel = "clear", dose = function(org, k) org.mannitol = math.Approach(org.mannitol, 4, k * 2) end },
 	weapon_fury16 = { scene = "inject_wrist", tool = "pen", feel = "rush", first = function(org, ent) if org.berserk >= 0.4 then hg.ExplodeHead(ent) end end,

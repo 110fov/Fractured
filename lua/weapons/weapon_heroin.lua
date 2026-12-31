@@ -59,6 +59,7 @@ if SERVER then
 		local injected = math.min(FrameTime() * 18, self.modeValues[1]) -- Faster injection rate
 		org.opioidType = "heroin"
 		org.analgesiaAdd = math.min(org.analgesiaAdd + injected, 10) -- Much higher analgesia cap
+		if hg.DrugMix then hg.DrugMix.Opioid(org, "heroin", injected) end
 		self.modeValues[1] = math.max(self.modeValues[1] - FrameTime() * 1.2, 0) -- Slower consumption for longer effect
 
 		owner.injectedinto = owner.injectedinto or {}

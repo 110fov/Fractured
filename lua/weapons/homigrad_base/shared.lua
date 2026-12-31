@@ -216,8 +216,12 @@ end
 
 function SWEP:PhysicsCollide(ent, data)
 	if !self.CantFireFromCollision and (!self.lastshotfromhit or (self.lastshotfromhit + 0.5 < CurTime())) and data.Speed > 250 and math.random(45) == 1 then
-		self:PrimaryAttack()
 		self.lastshotfromhit = CurTime()
+		-- one tick later: the shot may knock somebody down, and changing what a body collides
+		-- with in the middle of a collision crashes the game
+		timer.Simple(0, function()
+			if IsValid(self) and not IsValid(self:GetOwner()) then self:PrimaryAttack() end
+		end)
 	end
 end
 
@@ -1334,7 +1338,8 @@ end
 
 hook.Add("Player Think", "suicidingaa", function(ply)
 	if SERVER then
-		ply:SetNWBool("suiciding", ply.suiciding)
+		local on = ply.suiciding and true or false
+		if ply:GetNWBool("suiciding", false) ~= on then ply:SetNWBool("suiciding", on) end
 	end
 	
 	if CLIENT then
@@ -1401,7 +1406,10 @@ if SERVER then
 	hook.Add("Player Think", "removesuiciding", function(ply)
 		local wep = ply:GetActiveWeapon()
 		
-		if !ishgweapon(wep) or !wep.CanSuicide or (ply:GetNWFloat("willsuicide", 0) < CurTime() - 1) then
+		-- (nearly always nothing to take back: then nothing is looked at or sent)
+		local will = ply:GetNWFloat("willsuicide", 0)
+		if will == 0 then return end
+		if !ishgweapon(wep) or !wep.CanSuicide or will < CurTime() - 1 then
 			ply:SetNWFloat("willsuicide", 0)
 		end
 	end)

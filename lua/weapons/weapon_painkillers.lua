@@ -106,6 +106,7 @@ if SERVER then
 		entOwner:EmitSound("snd_jack_hmcd_pillsuse.wav", 60, math.random(95, 105))
 
 		org.analgesiaAdd = math.min(org.analgesiaAdd + self.modeValues[1] * 0.4, 4)
+		if hg.DrugMix then hg.DrugMix.Opioid(org, "pills", self.modeValues[1] * 0.4) end
 
 		self.modeValues[1] = 0
 		if self.modeValues[1] == 0 then

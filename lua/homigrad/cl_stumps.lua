@@ -171,7 +171,8 @@ local function Measure(ent, parent, bone, guess, free)
 	local inv, out = bp.matrix, bc.matrix:GetInverse()
 	if not inv or not out then return fit end
 	local joint = (inv * out):GetTranslation()
-	local real = ent:BoneLength(bone) or 0
+	-- (of a piece that came off the rest is folded into the cut already: its length says nothing any more)
+	local real = not free and ent:BoneLength(bone) or 0
 	if joint:Length() < 1 or real > 1 and math.abs(joint:Length() - real) > real * 0.3 then return fit end
 	fit.len = joint:Length()
 	fit.axis = joint / fit.len

@@ -327,6 +327,13 @@ local lpos2, lang2 = Vector(0,5,0), Angle(0,0,0)
 local reloadlerp = 0
 SWEP.GetDebug = false
 
+-- held by somebody whose hands are not worked out (far away): the game itself draws the gun then. One
+-- was made and thrown away again for every picture
+local function Unseen(self, owner)
+	return IsValid(owner) and owner:IsPlayer() and owner ~= lply and not self.deploy and not IsValid(owner.FakeRagdoll)
+		and owner:GetActiveWeapon() == self and not hg.ShouldTPIK(owner)
+end
+
 local function DrawWorldModel(self, force)
 	if RENDERING_SCOPE == self then return end
 	if not IsValid(self) or not self.WorldModel_Transform then return end
@@ -336,7 +343,7 @@ local function DrawWorldModel(self, force)
 		return
 	end
 
-	if not IsValid(self.worldModel) then
+	if not IsValid(self.worldModel) and not Unseen(self, owner) then
 		self.worldModel = self:CreateWorldModel()
 	end
 
@@ -344,7 +351,7 @@ local function DrawWorldModel(self, force)
 	
 	local localdraw = (self:IsLocal2() and (owner:GetActiveWeapon() == self) and !owner:InVehicle()) and not force
 	
-	if not owner:IsNPC() then self:DrawPost() end
+	if not owner:IsNPC() and IsValid(self.worldModel) then self:DrawPost() end
 	//self.worldModel:SetRenderOrigin(self:GetPos())
 	//self.worldModel:SetPos(self:GetPos())
 	
@@ -626,7 +633,11 @@ end)
 
 function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 	local model, owner = model or self.worldModel, self:GetOwner()
-	if not IsValid(model) then self.worldModel = self:CreateWorldModel() model = self.worldModel end
+	if not IsValid(model) then
+		if Unseen(self, owner) then self.last_transform = SysTime() return end
+		self.worldModel = self:CreateWorldModel()
+		model = self.worldModel
+	end
 	
 	if IsValid(owner) and (owner:IsNPC() or owner:IsPlayer()) then
 		local ent = IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
@@ -727,7 +738,7 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		model:SetRenderAngles(ang)
 		model:SetPos(pos)
 		model:SetAngles(ang)
-		self:DrawShadow(not IsValid(self:GetOwner())) -- lying on the ground it has one
+		self:DrawShadow(not IsValid(owner)) -- lying on the ground it has one
 	end
 end
 
@@ -936,7 +947,11 @@ function SWEP:DrawWorldModel()
 			self.worldModel:SetPos(self:GetPos())
 			self.worldModel:SetAngles(self:GetAngles())
 			self.worldModel:DrawModel()--]]
+			-- one that lies still is not put together again (homigrad/cl_perf.lua)
+			local loose, S = hg.Loose, self:GetTable()
+			if loose and RENDERING_SCOPE ~= self and loose.Draw(self, S) then return end
 			DrawWorldModel(self)
+			if loose and IsValid(S.worldModel) then loose.Keep(self, S, S.worldModel, loose.Attachments(self, S)) end
 		//end
 	end
 end

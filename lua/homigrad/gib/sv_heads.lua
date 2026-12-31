@@ -259,6 +259,7 @@ function hg.TakeHead(ply, ent)
 	ply:SetNWFloat("hgHeadThrow", 0)
 	ply:SetNWFloat("hgHeadAt", CurTime())
 	ply:SetNWEntity("hgHead", ent)
+	ply.hgHeadEnt = ent
 	ent:SetNWEntity("hgBy", ply)
 	ent:PhysicsDestroy()
 	ent:SetMoveType(MOVETYPE_NONE)
@@ -274,7 +275,7 @@ end
 function hg.LetHeadGo(ply, vel, from)
 	local ent = holders[ply]
 	holders[ply] = nil
-	if IsValid(ply) then ply:SetNWEntity("hgHead", NULL) ply:SetNWFloat("hgHeadWind", 0) end
+	if IsValid(ply) then ply:SetNWEntity("hgHead", NULL) ply.hgHeadEnt = nil ply:SetNWFloat("hgHeadWind", 0) end
 	if not IsValid(ent) then return end
 	ent.hgBy = nil
 	ent:SetNWEntity("hgBy", NULL)
@@ -331,7 +332,7 @@ hook.Add("Think", "hg_heads", function()
 	local now = CurTime()
 	for ply, ent in pairs(holders) do
 		if not IsValid(ply) or not IsValid(ent) then
-			if IsValid(ply) then ply:SetNWEntity("hgHead", NULL) end
+			if IsValid(ply) then ply:SetNWEntity("hgHead", NULL) ply.hgHeadEnt = nil end
 			holders[ply] = nil
 			if IsValid(ent) then ent:Remove() end
 		else

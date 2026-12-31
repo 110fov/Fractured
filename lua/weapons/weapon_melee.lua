@@ -320,7 +320,14 @@ if CLIENT then
     function SWEP:DrawWorldModel()
 		local ent = self:GetOwner()
         if not IsValid(ent) then
-            return self:DrawWorldModel2()
+            -- one that lies still is not put together again (homigrad/cl_perf.lua)
+            local loose, S = hg.Loose, self:GetTable()
+            if loose and loose.Draw(self, S) then return end
+            self:DrawWorldModel2()
+            if loose and S.shouldTransmit and not S.NotSeen and IsValid(S.worldModel) and not S.hgChain and not S.DrawExchange and not S.DrawPostWorldModel and self:WaterLevel() == 0 then
+                loose.Keep(self, S, S.WorldModelExchange and S.worldModel2 or S.worldModel)
+            end
+            return
         end
         
         if ent:IsNPC() then

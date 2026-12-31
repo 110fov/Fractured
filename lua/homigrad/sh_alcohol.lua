@@ -117,6 +117,7 @@ hook.Add("RenderScreenspaceEffects", "hg_alcohol", function()
 	cvFx = cvFx or GetConVar("hg_overdose_fx")
 	local k = K * (cvFx and cvFx:GetFloat() or 1)
 	B.SelfK = k
+	if hg.DrugMix then k = k * hg.DrugMix.Tame() end
 	local org = ply.new_organism or ply.organism
 	if k < 0.01 or istable(org) and org.otrub then return end
 	local t, w, h = CurTime(), ScrW(), ScrH()
@@ -132,8 +133,9 @@ hook.Add("RenderScreenspaceEffects", "hg_alcohol", function()
 	DrawColorModify(MOD)
 	-- (lamps get a halo. In daylight it must not all go white)
 	DrawBloom(0.74 - 0.06 * soft, 0.2 * warm + 0.26 * soft, 5 + 7 * soft, 5 + 7 * soft, 1, 1, 1, 0.86, 0.62)
-	if soft > 0.03 then
-		DrawMotionBlur(Lerp(soft, 0.85, 0.2 + 0.25 * sharp), 0.88 * soft, 0.01)
+	local float = B.SelfK >= 0.15 and clamp(ply:GetNWFloat("hgKet", 0), 0, 1) or 0 -- (sh_frac_drugs.lua)
+	if soft > 0.03 or float > 0.03 then
+		DrawMotionBlur(min(Lerp(soft, 0.85, 0.2 + 0.25 * sharp), 1 - 0.91 * float), max(0.88 * soft, 0.62 * float), 0.01)
 		DrawToyTown(2 + floor(2.5 * soft), h * (0.14 + 0.36 * soft) * (1 - 0.6 * sharp))
 	end
 	if two < 0.02 and far < 0.02 then return end
@@ -148,6 +150,8 @@ hook.Add("RenderScreenspaceEffects", "hg_alcohol", function()
 	if far > 0.02 then Rect(-ox * 0.8 - z, -oy - z, w + 2 * z, h + 2 * z, 66 * far, -turn * 0.7) end
 	-- heavy lids
 	local blink = sin(clamp(((t * 0.17) % 1) / 0.1, 0, 1) * math.pi) ^ 2
+	-- (an opioid has lids of its own)
+	local far = far * (1 - clamp((hg.Overdose and hg.Overdose.SelfK or 0) * 3, 0, 1))
 	lids = lids + (far * (0.16 + 0.1 * sin(t * 0.6)) + 0.72 * blink * far - lids) * (1 - exp(-ft * 6))
 	if lids > 0.01 and not LID:IsError() then
 		local lh = h * 0.95

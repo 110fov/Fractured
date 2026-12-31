@@ -16,7 +16,7 @@ end
 -- 0 sober .. 1
 function hg.Drunk(ply)
 	if not ply:Alive() then return 0 end
-	return math.max(Timed(ply), hg.Booze and hg.Booze.Legs(ply) or 0)
+	return math.max(Timed(ply), hg.Booze and hg.Booze.Legs(ply) or 0, ply:GetNWFloat("hgMixLegs", 0)) -- (the last: sh_drug_mix.lua)
 end
 
 if CLIENT then return end

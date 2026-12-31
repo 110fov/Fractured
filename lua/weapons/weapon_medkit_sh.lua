@@ -111,6 +111,7 @@ if SERVER then
 			//org.painkiller = math.min(org.painkiller + self.modeValues[2], 3)
 			//self.modeValues[2] = 0
 			org.analgesiaAdd = math.min(org.analgesiaAdd + self.modeValues[2] * 0.3, 4)
+		if hg.DrugMix then hg.DrugMix.Opioid(org, "pills", self.modeValues[2] * 0.3) end
 			self.modeValues[2] = 0
 			entOwner:EmitSound("snds_jack_gmod/ez_medical/15.wav", 60, math.random(95, 105))
 		elseif self.mode == 3 then

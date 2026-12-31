@@ -109,7 +109,7 @@ end
 -- (after the walking code, which makes full steps out of whatever it is given)
 hook.Add("Move", "hg_overdose", function(ply, mv)
 	-- you can't run with somebody hanging on your hands
-	if IsValid(ply:GetNWEntity("hgLeads")) then
+	if (CLIENT or ply.hgLeadingOf) and IsValid(ply:GetNWEntity("hgLeads")) then
 		mv:SetMaxClientSpeed(min(mv:GetMaxClientSpeed(), 118))
 		mv:SetMaxSpeed(min(mv:GetMaxSpeed(), 118))
 	end

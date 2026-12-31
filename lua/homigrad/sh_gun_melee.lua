@@ -194,6 +194,29 @@ if SERVER then
 	local flying = {}
 	C.flying = flying
 
+	-- what it runs into can set it off: once a throw, wherever the muzzle happens to look just then
+	local MISFIRE = 0.1
+	local function Knock(wep, o)
+		if o.knocked then return end
+		o.knocked = true
+		if math.random() >= (C.Misfire or MISFIRE) or not wep.drawBullet or wep:Clip1() <= 0 then return end
+		timer.Simple(0.03, function()
+			if not IsValid(wep) or IsValid(wep:GetOwner()) or not wep.Shoot or wep:Clip1() <= 0 then return end
+			-- (whoever threw it has done it)
+			wep.hgThrownBy = o.by
+			local ok = wep:Shoot(true) ~= false
+			wep.hgThrownBy = nil
+			-- (one round, not the whole magazine: sh_bullet.lua goes on with an automatic nobody holds)
+			timer.Remove("ShootWeaponAfterDeath" .. wep:EntIndex())
+			if not ok then return end
+			net.Start("hgwep shoot", true)
+			net.WriteEntity(wep)
+			net.WriteBool(true)
+			net.WriteBool(true)
+			net.Broadcast()
+		end)
+	end
+
 	-- out of the hand: the gun itself, as it would be dropped, only much faster
 	local function Throw(ply, wep)
 		if wep.NoDrop then C.Set(ply, wep, false) return end
@@ -258,7 +281,7 @@ if SERVER then
 			if not phys or not IsValid(phys) or IsValid(wep:GetOwner()) or now - o.at > 4 then flying[wep] = nil continue end
 			local vel = phys:GetVelocity()
 			local fast = vel:Length()
-			if fast < 260 and now - o.at > 0.15 then flying[wep] = nil continue end
+			if fast < 260 and now - o.at > 0.15 then Knock(wep, o) flying[wep] = nil continue end
 			local at = wep:WorldSpaceCenter()
 			local dir = fast > 1 and vel / fast or vector_up
 			local q = { start = o.last, endpos = at + dir * 6, filter = { wep, o.by, IsValid(o.by) and o.by.FakeRagdoll or nil }, mask = MASK_SHOT }
@@ -270,7 +293,9 @@ if SERVER then
 			end
 			o.last = at
 			local ent = tr.Entity
+			if tr.HitWorld and not tr.HitSky then Knock(wep, o) end
 			if not IsValid(ent) or ent:IsWeapon() then continue end
+			Knock(wep, o)
 			flying[wep] = nil
 			tr.Normal = dir
 			local k = math.Clamp(fast / math.max(o.speed, 1), 0.3, 1.1)
@@ -697,6 +722,8 @@ function C.Place(wep, ply, pos, ang)
 	if IsValid(ply.FakeRagdoll) or not wep.fuckingfuckpos then wep.hgClubSt = nil return pos, ang end
 	local st = State(wep, ply)
 	if not st then return pos, ang end
+	-- (asked for more than once a frame, and the eyes go with the bent back in between: the hands would miss it)
+	if st.placed == FrameNumber() then return st.gp, st.ga end
 	local g = Barrel(wep)
 	if not g then return pos, ang end
 	local look = ply:EyeAngles()
@@ -713,13 +740,13 @@ function C.Place(wep, ply, pos, ang)
 	local hold = eye + f * p[1] + r * p[2] + u * p[3]
 	-- never further away than the arms are long: else it would float in front of the fist
 	if st.sR then
-		local yaw = Angle(0, look.y, 0)
+		local yaw, base = Angle(0, look.y, 0), ply:GetPos()
 		for _ = 1, 2 do
 			for _, o in ipairs({ { st.sR, 0 }, g.two and st.sL and { st.sL, g.R - g.L } or nil }) do
-				local from = LocalToWorld(o[1], angle_zero, eye, yaw) + U * o[2]
+				local from = LocalToWorld(o[1], angle_zero, base, yaw) + U * o[2]
 				local d = hold - from
 				local l = d:Length()
-				if l > 24.4 then hold = from + d * (24.4 / l) end
+				if l > 23.2 then hold = from + d * (23.2 / l) end
 			end
 		end
 	end
@@ -731,14 +758,16 @@ function C.Place(wep, ply, pos, ang)
 		if st.cap or st.t > 0.1 then if one or st.t > T.rel then wep.setlhik = false end end
 		if st.t >= T.len then
 			st.Cp, st.Ca = st.Bp, st.Ba
-			return LocalToWorld(g.ip, g.ia, st.Cp, st.Ca)
+			st.placed, st.gp, st.ga = FrameNumber(), LocalToWorld(g.ip, g.ia, st.Cp, st.Ca)
+			return st.gp, st.ga
 		end
 	elseif st.t < T.catch then wep.setlhik = false end
 	st.Ap, st.Aa = LocalToWorld(g.cp, g.ca, pos, ang)
 	-- (over sideways: the muzzle goes by in front, the grip comes round to the top)
 	st.axis, st.deg = Between(st.Aa, st.Ba, st.axis or Vector(-0.7, 0, -0.7))
 	st.Cp, st.Ca = Flight(st, g, st.t)
-	return LocalToWorld(g.ip, g.ia, st.Cp, st.Ca)
+	st.placed, st.gp, st.ga = FrameNumber(), LocalToWorld(g.ip, g.ia, st.Cp, st.Ca)
+	return st.gp, st.ga
 end
 
 -- a fist round the barrel d from its end: the wrist, and how the hand lies. It sits on the gun and does not slide
@@ -870,11 +899,12 @@ function C.Arms(ent, ply, wep)
 	if not g or not st.Cp or not st.pose or st.frame ~= FrameNumber() then return end
 	local look = ply:EyeAngles()
 	local f, r, u = look:Forward(), look:Right(), look:Up()
-	local eye, yaw = wep.fuckingfuckpos or ply:EyePos(), Angle(0, look.y, 0)
+	local base, yaw = ply:GetPos(), Angle(0, look.y, 0)
 	local rm, lm = BoneOf(ent, "R_UpperArm"), BoneOf(ent, "L_UpperArm")
 	if not rm or not lm then return end
 	-- (for the next frame: how far the hands get)
-	st.sR, st.sL = WorldToLocal(rm:GetTranslation(), angle_zero, eye, yaw), WorldToLocal(lm:GetTranslation(), angle_zero, eye, yaw)
+	st.sR = WorldToLocal(rm:GetTranslation(), angle_zero, base, yaw)
+	st.sL = WorldToLocal(lm:GetTranslation(), angle_zero, base, yaw)
 	-- how both hands have it as a gun, taken while they still do
 	if st.on and not st.cap and st.t < 0.1 then
 		st.cap = true

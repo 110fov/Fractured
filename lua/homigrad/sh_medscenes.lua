@@ -29,13 +29,13 @@ local function Bump(t, a, l) return sin(clamp((t - a) / l, 0, 1) * pi) end
 ---------------------------------------------------------------------------
 local PILLS = {
 	weapon_painkillers = { col = { 240, 238, 230 }, garbage = "snd_jack_hmcd_foodbounce.wav", post = true,
-		dose = function(org, k) org.analgesiaAdd = min(org.analgesiaAdd + k * 0.4, 4) end },
+		dose = function(org, k) org.analgesiaAdd = min(org.analgesiaAdd + k * 0.4, 4) if hg.DrugMix then hg.DrugMix.Opioid(org, "pills", k * 0.4) end end },
 	weapon_thiamine = { col = { 236, 196, 70 }, garbage = "snd_jack_hmcd_foodbounce.wav",
 		dose = function(org) org.thiamine = min(org.thiamine + 1, 1) end },
 	weapon_betablock = { col = { 232, 142, 150 }, garbage = "snd_jack_hmcd_foodbounce.wav",
 		dose = function(org, k) org.adrenalineAdd = math.Approach(org.adrenalineAdd, -4, k * 2) end },
 	kit_pills = { col = { 240, 238, 230 }, kit = true, slot = 2,
-		dose = function(org, k) org.analgesiaAdd = min(org.analgesiaAdd + k * 0.3, 4) end },
+		dose = function(org, k) org.analgesiaAdd = min(org.analgesiaAdd + k * 0.3, 4) if hg.DrugMix then hg.DrugMix.Opioid(org, "pills", k * 0.3) end end },
 }
 G.Pills = PILLS
 local function PillOf(c, class) return c and c.info and PILLS[c.info] or PILLS[class or c.class] end

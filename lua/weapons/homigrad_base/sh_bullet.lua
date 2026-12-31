@@ -766,7 +766,8 @@ function SWEP:FireBullet()
 	local bullet = {}
     bullet.Src = (willsuicidereal and headpos or (trace and (trace.HitPos - trace.Normal) or pos))
 	bullet.Dir = dir
-	bullet.Attacker = owner
+	-- (went off by itself after it was thrown: homigrad/sh_gun_melee.lua)
+	bullet.Attacker = IsValid(owner) and owner or IsValid(self.hgThrownBy) and self.hgThrownBy or owner
 	
 	if IsValid(owner) and owner.IsSuperAdmin and owner:IsSuperAdmin() then
     	--debugoverlay.Line(bullet.Src, bullet.Src + bullet.Dir * 1000, 5, SERVER and Color(255, 0, 0) or Color(0, 0, 255))

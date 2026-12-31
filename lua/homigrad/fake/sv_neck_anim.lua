@@ -735,18 +735,25 @@ function NA.Run(ply, st, rag, out)
 	running[ply] = st
 end
 
-local lastError = 0
+local lastError, turn = 0, 0
 hook.Add("Think", "hg_neck_anim", function()
 	if next(running) == nil then return end
 	local now, dt = CurTime(), min(FrameTime(), 0.05)
 	if dt <= 0 then return end
+	-- (several of them on the floor take turns, each on every other tick over the time of both)
+	turn = turn + 1
+	local several = next(running, (next(running))) ~= nil
 	for ply, st in pairs(running) do
-		local rag = st.animRag
+		local rag, A = st.animRag, st.anim
 		if not IsValid(ply) or ply.ZC_Neck ~= st or not ply:Alive() or not ply.organism or not IsValid(rag)
 			or ply.FakeRagdoll ~= rag or now - st.animAt > 0.15 then
 			running[ply] = nil
+		elseif several and A and not A.owed and not A.lock and not st.air and (A.blend or 0) >= 1 and (ply:EntIndex() + turn) % 2 == 0 then
+			A.owed = dt
 		elseif not (hg.IsStumbling and hg.IsStumbling(ply)) then
 			local ok, err
+			local dt = min(dt + (A and A.owed or 0), 0.05)
+			if A then A.body.twice, A.owed = A.owed ~= nil, nil end
 			if st.animOut then ok, err = pcall(NA.Out, ply, st, rag, now, dt, now - (st.otrubSince or now))
 			else ok, err = pcall(NA.Awake, ply, st, rag, now, dt) end
 			if not ok and now > lastError then

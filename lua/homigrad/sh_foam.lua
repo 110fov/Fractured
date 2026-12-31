@@ -413,7 +413,10 @@ local clumps
 local cellAt, rowAt = 1, 0
 local function PaintSome()
 	clumps = clumps or { Clump(1.3, 70), Clump(4.9, 85), Clump(7.7, 62), Clump(2.6, 78) }
-	local stop = SysTime() + 0.003
+	-- (the first time there is a menu or the welcome screen in front of it: quicker then)
+	local lp = LocalPlayer()
+	local hurry = not ready and (not IsValid(lp) or not lp:Alive() or vgui.CursorVisible())
+	local stop = SysTime() + (hurry and 0.012 or 0.003)
 	render.PushRenderTarget(sheet)
 	if not ready and cellAt == 1 and rowAt == 0 then render.Clear(255, 255, 255, 0) end
 	cam.Start2D()
@@ -422,7 +425,14 @@ local function PaintSome()
 	repeat
 		local cell = todo[cellAt]
 		local size, f, a = cell[3], cell[4], cell[5]
-		if f == Froth then a = clumps[a] end
+		if f == Froth then
+			-- only the bubbles this row of the picture goes through: the others can't be seen in it
+			local y, near = (rowAt + 0.5) / size * 2 - 1, {}
+			for _, c in ipairs(clumps[a]) do
+				if math.abs(y - c[2]) < c[3] + 1 / size then near[#near + 1] = c end
+			end
+			a = near
+		end
 		-- (several looks at every point, or the thin lines come out as steps)
 		local fine = size < 64 and 4 or 2
 		for px = 0, size - 1 do

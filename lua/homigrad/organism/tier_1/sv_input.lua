@@ -1992,24 +1992,28 @@ local function velocityDamage(ent, data)
 		if sfd:Health() > 0 then
 			sfd:SetHealth(sfd:Health()-dmg * 1)
 		else
-			sfd:Kill() 
+			timer.Simple(0, function() if IsValid(sfd) and sfd.Kill and sfd:Alive() then sfd:Kill() end end)
 			return
 		end
 	end
 
 	RunHitHook(dmg * 20, ent, dmgInfo, hitgroup, ent, att.harm, {}, {})
 	
-	if org.isPly and ply then
-		hook.Run("Org Think Call", ply, org)
-		
-		if (not ply:Alive() or not org.alive) and (math.Round(ply:GetInfoNum("hg_deathfadeout", 1)) == 1) then// or org.otrub or hg.organism.paincheck(org) or (ply:Health() <= 0) then
-			if org.skull == 1 then
-				//ent:SetNWString("PlayerName", "Unidentifiable person")
+	-- Right after the collision, once for all the parts that hit in this tick: dying in the
+	-- middle of it (the body, the dropped guns) changes what things collide with, and that
+	-- crashed the game.
+	if org.isPly and ply and not org.hgThinkSoon then
+		org.hgThinkSoon = true
+		timer.Simple(0, function()
+			org.hgThinkSoon = nil
+			if not IsValid(ply) or ply.organism ~= org then return end
+			hook.Run("Org Think Call", ply, org)
+
+			if (not ply:Alive() or not org.alive) and math.Round(ply:GetInfoNum("hg_deathfadeout", 1)) == 1 then
+				ply:ScreenFade(0, color_black, 1, 1)
+				ply:ConCommand("soundfade 100 99999")
 			end
-			
-			ply:ScreenFade(0, color_black, 1, 1)
-			ply:ConCommand("soundfade 100 99999")
-		end
+		end)
 	end
 
 	timer.Create("send_info_org"..ent:EntIndex(),0.01,1,function()

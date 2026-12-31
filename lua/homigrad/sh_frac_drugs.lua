@@ -52,7 +52,6 @@ if SERVER then
 		if name == "thebaine" then org.hgTheb = (org.hgTheb or 0) + k
 		elseif name == "ketamine" then org.hgKet = (org.hgKet or 0) + k
 		elseif name == "oxymorphone" then
-			org.opioidType = "oxymorphone"
 			org.hgOxy = (org.hgOxy or 0) + k * 1.15
 		end
 	end
@@ -124,7 +123,7 @@ if SERVER then
 			org.analgesia = max(org.analgesia or 0, min(t, 0.7) * 1.15)
 			if org.pulse then org.pulse = math.Approach(org.pulse, 58, dt * 2.4 * min(t, 1)) end
 			local tol = ply.hgThebTol or 0
-			local over = t - 0.62 - tol * 0.5
+			local over = t - 0.62 - tol * 0.5 + (hg.DrugMix and hg.DrugMix.Nerves(ply, org) or 0)
 			if over > 0 then
 				org.disorientation = max(org.disorientation or 0, 0.7 * min(over, 1.5))
 				org.anger = min((org.anger or 0) + dt * 0.02, 1)
@@ -155,7 +154,6 @@ if SERVER then
 		local o = org.hgOxy or 0
 		if o > 0 then
 			org.hgOxy = max(o - dt * ((org.naloxone or 0) > 0 and 0.12 or 1 / 330), 0)
-			org.opioidType = org.opioidType or "oxymorphone"
 			org.analgesia = max(org.analgesia or 0, min(o, 3.9))
 			local od = org.opioidOverdose or 0
 			if od > 0.04 then
@@ -183,7 +181,7 @@ if SERVER then
 			org.disorientation = max(org.disorientation or 0, min(k, 1) * 0.5)
 			if k > 0.15 then Tell(ply, "ket", 18, FLOAT) end
 			-- too far out to stand
-			if k > 0.95 then
+			if (hg.DrugMix and hg.DrugMix.Far(ply) or k) > 0.95 then
 				org.hgKHole = org.hgKHole or now + 3
 				if now > org.hgKHole then
 					if not IsValid(ply.FakeRagdoll) and not ply:InVehicle() then hg.Fake(ply) end
@@ -199,15 +197,18 @@ if SERVER then
 		end
 	end)
 
-	-- (admin) hg_dose <alcohol|thebaine|oxymorphone|ketamine|heroin|fentanyl|morphine> [amount] [part of a name]
+	-- (admin) hg_dose <alcohol|thebaine|oxymorphone|ketamine|heroin|fentanyl|morphine|adrenaline|fury13|fury16|sober> [amount] [part of a name]
 	function D.Force(ply, what, much)
 		local org = IsValid(ply) and ply.organism
 		if not org then return false end
 		if what == "alcohol" then org.hgBooze = (org.hgBooze or 0) + much
 		elseif D.NAMES[what] then D.Give(ply, what, much)
-		elseif what == "heroin" or what == "fentanyl" or what == "morphine" then org.opioidType = what org.analgesiaAdd = min((org.analgesiaAdd or 0) + much, 4)
+		elseif what == "heroin" or what == "fentanyl" or what == "morphine" then org.opioidType = what org.analgesiaAdd = min((org.analgesiaAdd or 0) + much, 4) if hg.DrugMix then hg.DrugMix.Opioid(org, what, much) end
+		elseif what == "adrenaline" then org.adrenalineAdd = min((org.adrenalineAdd or 0) + much * 4, 4) org.hgEpi = (org.hgEpi or 0) + much
+		elseif what == "fury13" then org.berserk = (org.berserk or 0) + 2 * much
+		elseif what == "fury16" then org.noradrenaline = (org.noradrenaline or 0) + 1.25 * much
 		elseif what == "sober" then
-			for _, key in ipairs({ "hgBooze", "hgBoozeIn", "hgTheb", "hgOxy", "hgKet", "hgNic" }) do org[key] = nil end
+			for _, key in ipairs({ "hgBooze", "hgBoozeIn", "hgTheb", "hgOxy", "hgKet", "hgNic", "hgPool", "hgEpi", "hgHid", "hgCrash" }) do org[key] = nil end
 			org.analgesia, org.analgesiaAdd, org.opioidOverdose, org.opioidOdSince = 0, 0, 0, nil
 			ply:SetNWFloat("hgDrunkTill", 0)
 			NW(ply, "hgKet", 0) NW(ply, "hgNic", 0)
@@ -307,15 +308,16 @@ hook.Add("RenderScreenspaceEffects", "hg_ketamine", function()
 	local me = LocalPlayer()
 	ket = math.Approach(ket, me:Alive() and clamp(me:GetNWFloat("hgKet", 0), 0, 1.4) or 0, FrameTime() * 0.4)
 	if ket < 0.03 then return end
-	local k, now = min(ket, 1), RealTime()
-	DrawMotionBlur(0.09, 0.62 * k, 0.02)
+	local k, now = min(ket, 1) * (hg.DrugMix and hg.DrugMix.Tame() or 1), RealTime()
+	-- (there is only one of these: with drink in them as well it is in sh_alcohol.lua)
+	if (hg.Booze and hg.Booze.SelfK or 0) < 0.15 then DrawMotionBlur(0.09, 0.62 * k, 0.02) end
 	DrawSharpen(-0.6 * k, 2 + 1.4 * sin(now * 0.7))
 	DrawColorModify({ ["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0.012 * k, ["$pp_colour_addb"] = 0.05 * k, ["$pp_colour_brightness"] = -0.05 * k,
 		["$pp_colour_contrast"] = 1 - 0.12 * k + 0.05 * k * sin(now * 0.9), ["$pp_colour_colour"] = 1 - 0.55 * k + 0.35 * k * sin(now * 0.37), ["$pp_colour_mulr"] = 0, ["$pp_colour_mulg"] = 0, ["$pp_colour_mulb"] = 0 })
 end)
 hook.Add("PostHGCalcView", "hg_ketamine", function(ply, view)
 	if not view or ply ~= LocalPlayer() then return end
-	local want = ply:Alive() and ply:GetNWFloat("hgKet", 0) > 0.95 and IsValid(ply:GetNWEntity("FakeRagdoll")) and 1 or 0
+	local want = ply:Alive() and (hg.DrugMix and hg.DrugMix.Far(ply) or ply:GetNWFloat("hgKet", 0)) > 0.95 and IsValid(ply:GetNWEntity("FakeRagdoll")) and 1 or 0
 	hole = math.Approach(hole, want, FrameTime() / 5)
 	local now = RealTime()
 	if ket > 0.05 then

@@ -99,6 +99,7 @@ if SERVER then
 		local injected = math.min(FrameTime() * 0.5, self.modeValues[1])
 		org.opioidType = "morphine"
 		org.analgesiaAdd = math.min(org.analgesiaAdd + injected, 4)
+		if hg.DrugMix then hg.DrugMix.Opioid(org, "morphine", injected) end
 		self.modeValues[1] = math.max(self.modeValues[1] - injected, 0)
 
 		owner.injectedinto = owner.injectedinto or {}

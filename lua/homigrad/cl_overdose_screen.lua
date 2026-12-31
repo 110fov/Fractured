@@ -125,7 +125,8 @@ hook.Add("RenderScreenspaceEffects", "hg_overdose", function()
 	O.SelfK = K * (much > 0 and 1 or 0)
 	local a15 = istable(org) and isnumber(org.analgesia) and clamp((org.analgesia - 1.6) / 1.6, 0, 1) or 0
 	O.Sight = max(K, a15 * 0.8) * much
-	local k, hi = K * much, high * much
+	local tame = hg.DrugMix and hg.DrugMix.Tame() or 1
+	local k, hi = K * much * tame, high * much * tame
 	if k < 0.008 and hi < 0.008 then
 		if drone or fresh then Stop() end
 		return

@@ -42,19 +42,23 @@ local function Calm(org, amount)
 end
 
 hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
-	if not org or not org.opioidType then return end
+	if not org or not org.opioidType and not org.hgPool and (org.hgOxy or 0) <= 0 then return end
 	if not IsValid(owner) then return end
 
 	dt = math.Clamp(dt or 0, 0, 0.5)
-	local info = DRUGS[org.opioidType]
+	-- (several of them at once, and with drink, ketamine or a stimulant: homigrad/sh_drug_mix.lua)
+	local info, dose, stronger, hidden = DRUGS[org.opioidType], math.max(org.analgesia or 0, 0), 1, 0
+	if hg.DrugMix and not org.hgODHold then
+		dose, info = hg.DrugMix.OpioidDose(org, DRUGS)
+		stronger, hidden = hg.DrugMix.OnOpioid(owner, org)
+	end
+	org.hgOpDose = dose
 	if not info then return end
-
-	local dose = math.max(org.analgesia or 0, 0)
 	local benefitScale = math.Clamp(dose / BENEFIT_DOSE, 0, 1)
 
 	-- Overdose only starts 20 seconds after the dose crosses this drug's
 	-- threshold. Dropping back under the threshold cancels the countdown.
-	local overTarget = math.Clamp((dose - info.start) / (info.max - info.start), 0, 1)
+	local overTarget = math.Clamp((dose * stronger - info.start) / (info.max - info.start), 0, 1)
 	if overTarget > 0 then
 		org.opioidOdSince = org.opioidOdSince or CurTime()
 	else
@@ -64,7 +68,7 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 		and CurTime() - org.opioidOdSince >= OVERDOSE_DELAY
 
 	org.opioidOverdose = math.Approach(org.opioidOverdose or 0,
-		overdosing and overTarget or 0, dt * (overdosing and 0.15 or 0.5))
+		overdosing and overTarget * (1 - hidden) or 0, dt * (overdosing and ((org.hgCrash or 0) > CurTime() and 0.4 or 0.15) or 0.5))
 	-- (overdose_pose_test: kept there, and as much of it in the blood as goes with it)
 	if org.hgODHold then
 		org.opioidOverdose = math.Approach(org.opioidOverdose, org.hgODHold, dt * 0.6)
@@ -91,7 +95,8 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 
 	if dose <= 0.02 and overdose <= 0.01 then
 		org.opioidVomitNext = nil
-		org.slur = 0
+		-- (all of it is gone: a drink after this is only a drink)
+		if (org.analgesiaAdd or 0) <= 0 and not org.hgODHold then org.opioidType, org.hgPool = nil, nil end
 		org.opioidSlow = 1
 		org.drugStaminaMul = 1
 		org.drugSpeedMul = 1
@@ -121,7 +126,7 @@ hook.Add("Org Think", "hg_opioid", function(owner, org, dt)
 	-- 0.8 they are still on their feet, more or less.
 	local targetConsciousness = 1 - math.Clamp(overdose * info.sedate * (0.62 + 0.35 * overdose), 0, 0.97)
 	org.consciousness = math.Approach(org.consciousness or 1, targetConsciousness, dt * 0.12)
-	org.slur = math.Clamp(benefit * 0.45 + overdose * 0.75, 0, 1)
+	org.slur = math.max(org.slur or 0, math.Clamp(benefit * 0.45 + overdose * 0.75, 0, 1))
 
 	-- (on their feet they nod off standing, that is the lean; lying down or far gone they
 	-- are away for a moment)
