@@ -1384,10 +1384,6 @@ function SWEP:ApplyForce()
 			local power = (ply.organism and ply.organism.superfighter and 4 or 1) * (isFury13 and 2 or 1) * (hg.occs and hg.occs.BuilderThrowMul(ply) or 1)
 			hg.BodyPull(self.CarryEnt, self.CarryBone, vec, math.min(len / 25, 1) * power, ply)
 		end
-		if SERVER and hg.NeckPull and self.CarryEnt:IsRagdoll() then
-			local power = (ply.organism and ply.organism.superfighter and 4 or 1) * (isFury13 and 2 or 1) * (hg.occs and hg.occs.BuilderThrowMul(ply) or 1)
-			hg.NeckPull(self.CarryEnt, self.CarryBone, vec, len, Force, power, ply)
-		end
 
 		if self.CarryPos then
 			phys:ApplyForceOffset(Force, TargetPos)
@@ -2851,9 +2847,6 @@ if SERVER then
 
 			if hg.BodyPull and hg.RipWatched[ent] then
 				hg.BodyPull(ent, bone, vec, math.min(len / 25, 1) * (ply.organism and ply.organism.superfighter and 4 or 1), ply)
-			end
-			if hg.NeckPull and ent:IsRagdoll() then
-				hg.NeckPull(ent, bone, vec, len, Force, ply.organism and ply.organism.superfighter and 4 or 1, ply)
 			end
 
 			local ang = (ent.rememberedang or ply:EyeAngles()) - (ent.oldaddang or angle_zero)

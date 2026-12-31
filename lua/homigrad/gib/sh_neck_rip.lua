@@ -1,19 +1,9 @@
--- Pulling on somebody with bare hands. Heads do not come off this way any more; arms and legs do
--- (sv_limb_rip.lua), and the one who pulls has the same pose for it as with the chain.
---
--- hg.NeckPull(body, physnum, dir, len, force, power, who)   somebody's hand is on it
--- hg_neckrip 0/1
+-- The pose of somebody who pulls with the whole body (the chain, weapon_hg_chain.lua). Heads, arms
+-- and legs do not come off by hand any more.
 
 local B = "ValveBiped.Bip01_"
 
-if SERVER then
-	local on = CreateConVar("hg_neckrip", 1, FCVAR_ARCHIVE, "An arm or a leg that is pulled hard enough is torn off", 0, 1)
-
-	function hg.NeckPull(rag, num, dir, len, force, power, who)
-		if hg.LimbPull and on:GetBool() and rag:GetClass() == "prop_ragdoll" then hg.LimbPull(rag, num, dir, len, force, power, who) end
-	end
-	return
-end
+if SERVER then return end
 
 ---------------------------------------------------------------------------
 -- the one who pulls: feet planted wide, hips back and down, the whole back and the head thrown
