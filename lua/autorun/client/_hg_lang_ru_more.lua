@@ -234,6 +234,7 @@ A("Plays a link for everybody around you.", "Включает ссылку дл�
 -- prompts, settings, thoughts --------------------------------------------------------------------
 A("hold to draw back, let go to throw", "удерживай - замах, отпусти - бросок")
 A("put down", "положить")
+A("Helped with suggestions and gamemode sounds.", "Помощь с идеями и звуками для режимов.")
 A("put the head down", "положить голову")
 A("Stand still and hold SHIFT to pull it off with everything you've got.", "Стой на месте и удерживай SHIFT, чтобы рвануть изо всех сил.")
 A("Let go of my arm!", "Отпусти мою руку!")
