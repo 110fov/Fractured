@@ -20,7 +20,7 @@ end
 
 function SWEP:KeyDown(key)
 	-- used as a club: no trigger, no sights, no reload (homigrad/sh_gun_melee.lua)
-	if (key == IN_ATTACK or key == IN_ATTACK2 or key == IN_RELOAD) and hg.GunClub and hg.GunClub.On(self) then return false end
+	if (key == IN_ATTACK or key == IN_ATTACK2 or key == IN_RELOAD) and hg.GunClub and hg.GunClub.Blocks(self) then return false end
 	-- a gun in each hand: every one has its own button (homigrad/sh_dual_wield.lua)
 	local D = hg.Dual
 	local side = D and (key == IN_ATTACK or key == IN_ATTACK2 or key == IN_RELOAD) and D.Side(self)

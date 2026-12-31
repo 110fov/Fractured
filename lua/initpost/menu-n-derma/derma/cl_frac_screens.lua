@@ -149,6 +149,7 @@ hg.FracCredits = {
     { id = "STEAM_0:1:27238774",  tier = 1, roles = { "FUNDING", "DEVELOPER" },   made = "Maks is my sugardaddy, this sexy guy has supplied most of my api keys. He has made pain visuals, neighbourhoodwar, meleebelt, gun tpiks, melee overhaul, strange rework, audio muffling behing walls. I love u maks." }, -- maks
     { id = "STEAM_0:0:146114588", tier = 2, roles = { "DEVELOPER" },              made = "Doctos has made gun game, silverballer, the cards that i used for round end screen, smoke changes and ported many other weapons but if u see this bro u lowkey gotta write here cuz i dont remember the names of the weapons." }, -- Doctos
     { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
+    { id = "STEAM_0:0:944598535", tier = 2, roles = { "DEVELOPER" },              made = "Massively helped with optimising"},
 }
 
 -- people whose work helped build Fractured

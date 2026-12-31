@@ -232,21 +232,32 @@ local wallTr, wallOut = { mask = MASK_OPAQUE }, {}
 wallTr.output = wallOut
 local AROUND = { { 0, 0 }, { 0, 30 }, { 0, -30 }, { 34, 8 }, { -34, 8 }, { 34, -28 }, { -34, -28 }, { 0, 52 } }
 
-local function Behind(ent, eye)
-	local at = ent:WorldSpaceCenter() + ent:GetVelocity() * 0.12
+-- is the map itself between these two?
+local function Shut(from, to)
+	wallTr.start, wallTr.endpos = from, to
+	util.TraceLine(wallTr)
+	return wallOut.HitWorld and wallOut.HitTexture ~= "**studio**"
+end
+
+local function Behind(ent, eye, soon)
+	wallTr.filter = LocalPlayer()
+	-- as they stand there now, from where you look now
+	local mid = ent:WorldSpaceCenter()
+	if not Shut(eye, mid) then return false end
+	if not Shut(eye, ent:IsPlayer() and ent:EyePos() or mid + Vector(0, 0, 14)) then return false end
+	-- and a moment on, for both of you
+	eye = soon
+	local at = mid + ent:GetVelocity() * 0.12
 	local dx, dy = at.x - eye.x, at.y - eye.y
 	local far = math.sqrt(dx * dx + dy * dy)
 	if far < 150 then return false end
 	local rx, ry = -dy / far, dx / far
-	wallTr.start, wallTr.filter = eye, LocalPlayer()
 	-- (the line that was free the last time first: one is enough for most)
 	local first = ent.hgWallRay or 1
 	for i = 0, #AROUND - 1 do
 		local k = (first + i - 1) % #AROUND + 1
 		local o = AROUND[k]
-		wallTr.endpos = Vector(at.x + rx * o[1], at.y + ry * o[1], at.z + o[2])
-		util.TraceLine(wallTr)
-		if not wallOut.HitWorld or wallOut.HitTexture == "**studio**" then ent.hgWallRay = k return false end
+		if not Shut(eye, Vector(at.x + rx * o[1], at.y + ry * o[1], at.z + o[2])) then ent.hgWallRay = k return false end
 	end
 	return true
 end
@@ -261,14 +272,18 @@ hook.Add("Think", "hg_perf_walls", function()
 		return
 	end
 	P.walls = true
+	-- (the eye of the picture before: where it will be in this one)
+	local was, soon = P.wallEye, eye
+	if was and was:DistToSqr(eye) < 200 * 200 then soon = eye + (eye - was) * 1.5 end
+	P.wallEye = Vector(eye)
 	local lp = LocalPlayer()
 	local own = IsValid(lp) and lp.FakeRagdoll
 	for _, ent in ipairs(hg.seenents or {}) do
 		if IsValid(ent) and ent ~= lp and ent ~= own and now >= (ent.hgWallNext or 0) then
-			local hid = Behind(ent, eye) or nil
+			local hid = Behind(ent, eye, soon) or nil
 			ent.hgWall = hid
-			-- somebody hidden is looked at again soon, somebody in view has time
-			ent.hgWallNext = now + (hid and 0.035 or 0.2 + (ent:EntIndex() % 8) * 0.01)
+			-- somebody hidden is looked at in every picture, somebody in view has time
+			ent.hgWallNext = now + (hid and 0 or 0.2 + (ent:EntIndex() % 8) * 0.01)
 		end
 	end
 end)
