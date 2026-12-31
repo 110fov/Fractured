@@ -449,8 +449,33 @@ local WIPE_BODY = { Body = function(wpn)
 	local l, t, d = hg.FaceWipeBody(wpn:GetOwner())
 	return l or 0, t or 0, d or 0
 end }
+-- a needle, a pill or a bottle is held in the pose of empty hands, and in that one only the legs and the
+-- eyes turn: the arm goes with the eyes, so the back has to as well
+local BACK = { { "Spine", 0.2 }, { "Spine1", 0.25 }, { "Spine2", 0.3 }, { "Spine4", 0.15 } }
+local function TurnBack(ply, wpn)
+	local on = IsValid(wpn) and wpn.modeValues and wpn.GetHoldType and wpn:GetHoldType() == "normal" and not ply:InVehicle() and ply:WaterLevel() < 2 and ply:GetMoveType() ~= MOVETYPE_LADDER
+	local st = ply.hgTurnBack
+	if not on and not st then return end
+	if not st then st = { w = 0, yaw = 0, at = CurTime() } ply.hgTurnBack = st end
+	local dt = math.Clamp(CurTime() - st.at, 0, 0.1)
+	st.at = CurTime()
+	st.w = math.Approach(st.w, on and 1 or 0, dt * 4)
+	if st.w <= 0 then
+		if not on then ply.hgTurnBack = nil end
+		return
+	end
+	local far = math.Clamp(math.AngleDifference(ply:EyeAngles().y, ply:GetRenderAngles().y), -70, 70)
+	-- (the feet catch up in one go: the back does not)
+	st.yaw = Lerp(1 - math.exp(-dt * 18), st.yaw, far)
+	local yaw = st.yaw * st.w * st.w * (3 - 2 * st.w)
+	if math.abs(yaw) < 0.3 then return end
+	for _, b in ipairs(BACK) do Turn(ply, "ValveBiped.Bip01_" .. b[1], vector_up, yaw * b[2]) end
+	-- (the head is turned already)
+	Turn(ply, "ValveBiped.Bip01_Neck1", vector_up, -yaw * 0.9)
+end
 function hg.BodyDip(ply, ent, wpn)
 	if ent ~= ply then return end
+	TurnBack(ply, wpn)
 	if ply.hgTooth and hg.ToothHead then hg.ToothHead(ply) end -- spitting out a tooth (cl_toothspit.lua)
 	local neck = ply:GetNWBool("ZC_NeckStagger", false)
 	local a = ply.fracItem
