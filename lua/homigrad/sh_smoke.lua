@@ -305,7 +305,7 @@ hook.Add("PostDrawOpaqueRenderables", "hg_smoke_butts", function(depth, sky)
 		local b = butts[i]
 		local age = now - b.at
 		if age > 26 or age < 0 then table.remove(butts, i) continue end
-		local dt = min(now - b.last, 0.05)
+		local dt = min(now - b.last, 0.15)
 		b.last = now
 		if not b.still and dt > 0 then
 			b.vel.z = b.vel.z - 560 * dt
@@ -359,8 +359,8 @@ local BN, BLAG, BHEAVY = 5, { 0, 0, 0, 0, 0.03 }, { 7, 7, 7, 7, 8.5 } -- the bod
 local GRIP = { -13, -24, -12, -19, -29, -15, -31, -44, -24, -35, -50, -28, 2.5 }
 local DRAW = { -5, -13, -7, -9, -16, -9, -25, -38, -20, -32, -46, -26, 2.5 } -- flat against the lips
 local REACH = { -3, -9, -6, -11, -18, -12, -30, -42, -22, -36, -48, -26, 8 } -- open for it
-local COCKED = { -26, -44, -24, -38, -52, -30, -44, -56, -32, -46, -58, -32, 2 }
-local OPEN = { 3, -3, -2, 1, -5, -3, -6, -10, -6, -11, -14, -9, 6 }
+local COCKED = { -20, -40, -24, -30, -46, -26, -38, -52, -30, -42, -55, -31, 2 }
+local OPEN = { 3, -3, -2, -3, -9, -5, -22, -32, -17, -29, -40, -23, 5 }
 S.GRIP = GRIP
 
 local function Pose(p, f, n, e, near, w, g)
@@ -536,11 +536,11 @@ local PUT_AT, PUT_LEN = 0.3, 0.72
 local PUT = Track({ { 0, Off(LEAVE, 0.4, 1.6, -2.4) }, { 0.24, LIPS }, { 0.32, Off(LIPS, 0, 0, 0, REACH) }, { 0.46, Off(LEAVE, 0.6, 1.8, -2, REACH) }, { 0.72, LOW } })
 local GONE = Track({ { 0, LOW }, { 1, LOW } })
 local NOTHING = Track({ { 0, { 0, 0, 0, 0, 0 } }, { 1, { 0, 0, 0, 0, 0 } } }, BN)
--- drawn in across the chest, thrown out from the elbow; the hand opens last and runs on
-local COCK = Pose({ 8.4, 2.6, -2.6 }, { 0.2, -0.8, 0.58 }, { -0.8, -0.22, -0.5 }, { 0.15, 0.8, -0.6 }, 0, 1, COCKED)
-local THROW = Pose({ 15.5, 9.2, 0.2 }, { 0.9, 0.24, 0.3 }, { 0.22, -0.55, -0.8 }, { -0.1, 0.65, -0.75 }, 0, 1, OPEN)
-local FLICK = Track({ { 0, Off(COCK, 1.5, 3, 0.5, GRIP) }, { 0.3, COCK }, { 0.4, Off(COCK, -0.7, -0.9, 0.5) }, { 0.64, THROW }, { 0.76, Off(THROW, 0.2, 2, -2.2, nil, { -0.1, 0.12, -0.5 }) }, { 1.1, LOW } })
-local FLICK_B = Track({ { 0, { 0, 0, 0, 0, 0 } }, { 0.34, { -1.5, -9, 0.2, -1, -1 } }, { 0.62, { 4, 8, 0.9, 1.6, 3 } }, { 0.8, { 3, 5, 0.7, 1, 2 } }, { 1.15, { 0, 0, 0, 0, 0 } } }, BN)
+-- no throw: drawn in a little, the wrist tips over, the finger snaps it away and the arm just falls
+local COCK = Pose({ 8.2, 6.2, -5.4 }, { 0.5, -0.38, 0.8 }, { -0.62, -0.76, 0 }, { -0.1, 0.3, -1 }, 0, 1, COCKED)
+local THROW = Pose({ 12.4, 8.2, -6.6 }, { 0.96, -0.02, 0.12 }, { 0.02, -0.86, -0.5 }, { -0.2, 0.38, -0.95 }, 0, 1, OPEN)
+local FLICK = Track({ { 0, Off(COCK, 0.6, 1.4, 0.6, GRIP) }, { 0.3, COCK }, { 0.42, Off(COCK, -0.5, -0.4, 0.5) }, { 0.64, THROW }, { 0.76, Off(THROW, -0.2, 0.7, -2.2, nil, { -0.08, 0.04, -0.4 }) }, { 1.1, LOW } })
+local FLICK_B = Track({ { 0, { 0, 0, 0, 0, 0 } }, { 0.34, { -0.8, -3.5, 0.1, -0.6, 2 } }, { 0.62, { 1.8, 4, 0.4, 0.9, 1 } }, { 0.8, { 1.4, 2.6, 0.3, 0.6, 0 } }, { 1.15, { 0, 0, 0, 0, 0 } } }, BN)
 
 local LIP_AT -- where it sits between the lips: seen from the eyes
 function S.AtLips(ply)
@@ -795,7 +795,7 @@ function S.Arms(ent, ply, wep)
 		st.gone = true
 		local e = ply:EyeAngles()
 		-- off the finger: a flat bow to the side and away
-		Drop(st.pos or pos, st.ang or ang, ply:GetVelocity() + e:Forward() * 165 + e:Right() * (st.side == "L" and -60 or 60) + Vector(0, 0, 105) + VectorRand(-14, 14), st.t / S.LEN, ply)
+		Drop(st.pos or pos, st.ang or ang, ply:GetVelocity() + e:Forward() * 180 + e:Right() * (st.side == "L" and -45 or 45) + Vector(0, 0, 70) + VectorRand(-14, 14), st.t / S.LEN, ply)
 	end
 	st.pull = E((s + 0.05) / 0.35) * (1 - E((s - 1.45) / 0.35)) * (1 - st.sip)
 	st.out = st.clip ~= "flick" and st.sip < 0.3 and s > ex and s < ex + 1.6 and (s - ex) / 1.6 or nil
