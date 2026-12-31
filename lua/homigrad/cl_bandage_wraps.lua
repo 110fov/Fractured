@@ -6,10 +6,11 @@
 -- One turn of the hand is one turn of cloth here, so a dressing can also be shown half done
 -- (sh_dress.lua) and the finished one is the same one.
 --
--- bandaged_limbs (networked): zone name -> turns, or a bone name -> true (medkits, old saves).
--- Zones: sh_dress.lua. Called from hg.RenderBandages for players, ragdolls and corpses.
+-- bandaged_limbs (networked): place -> turns (and in sixteenths the side that bleeds), or a bone
+-- name -> true (old saves). A place is a zone, a spot on it and a way to wind: "lfore@6".
+-- Zones, spots and ways: sh_dress.lua. Called from hg.RenderBandages for players, ragdolls and corpses.
 -- Settings: hg_bandage_wraps 0/1 (client).
--- Test: bandage_wrap_test <zone|all|clear> [turns] (client, draws on you only).
+-- Test: bandage_wrap_test <zone|all|mummy|clear> [turns] (client, draws on you only).
 
 hg = hg or {}
 hg.Wraps = hg.Wraps or {}
@@ -63,6 +64,42 @@ for _, s in ipairs({ "L", "R" }) do
 end
 ZONES.tq_neck = Of(ZONES.neck, { from = 0.4, to = 0.46, wide = 1.1, tilt = 1.5, band = true })
 W.Zones = ZONES
+local PLAIN = table.GetKeys(ZONES)
+
+-- the spots of the parts that are not a limb. what: who goes where in Zone()
+local SPOT = {
+	head = { [0] = {}, { what = "eye", s = -1 }, { what = "eye", s = 1 }, { what = "jaw" }, { from = 2.5, to = 3.3, wide = 1.7, what = "crown" } },
+	chest = { [0] = { from = 0, to = 2.8, over = false }, { from = 2.4, to = 5.2 }, { what = "shoulder", s = 1, over = false }, { what = "shoulder", s = -1, over = false } },
+	belly = { [0] = { bone = "Pelvis", bones = { "Pelvis", "Spine" }, child = "Spine", from = -1.2, to = 1.8, wide = 2.6, r = 6.5 },
+		{ from = -5.4, to = -2.8 }, { from = -2.8, to = 0.2 }, { from = 0.4, to = 3 } },
+}
+for _, s in ipairs({ "L", "R" }) do
+	SPOT[s:lower() .. "ankle"] = { [0] = {}, { bone = s .. "_Foot", bones = { s .. "_Foot", s .. "_Toe0" }, child = s .. "_Toe0", from = 0.3, to = 0.72, wide = 1.7, tilt = 8, r = 1.9, foot = false } }
+end
+-- the ways: as it comes, crossed over and over, a spiral that runs up the limb, a tight thick pad
+local WAY = { [0] = { 1, 1, 1 }, { 1.05, 2, 0.92 }, { 1.6, 0.9, 1 }, { 0.5, 0.5, 1.1 } }
+
+-- made when somebody asks for it
+setmetatable(ZONES, { __index = function(_, key)
+	local D = hg.Dress
+	if not D or not D.Split or not isstring(key) then return end
+	local name, spot, way = D.Split(key)
+	local base = spot and rawget(ZONES, name)
+	if not base then return end
+	local z = Of(base, SPOT[name] and SPOT[name][spot] or {})
+	local S = D.Spots[name]
+	local mid, half = (z.from + z.to) / 2, (z.to - z.from) / 2
+	if S and S.from then mid = S.from + (S.to - S.from) * spot / max(S.n - 1, 1) end
+	local W = WAY[way] or WAY[0]
+	-- (a pad for a wide chest is not half as high)
+	half = half * W[1]
+	z.from, z.to, z.tilt, z.wide = mid - half, mid + half, z.tilt * W[2], z.wide * W[3]
+	z.way, z.spot, z.seed, z.base = way, spot, spot * 13 + way * 31, name
+	-- two that lie over each other never lie in the same place
+	z.lift = spot % 4 * 0.0875 + (name == "belly" and 0.04 or 0)
+	rawset(ZONES, key, z)
+	return z
+end })
 
 ---------------------------------------------------------------------------
 -- the body of a model: the skin of every bone we need, in the space of the model
@@ -73,6 +110,7 @@ for _, z in pairs(ZONES) do
 	needed[B .. z.bone] = true
 	for _, b in ipairs(z.bones) do needed[B .. b] = true end
 end
+for _, b in ipairs({ "Pelvis", "Spine", "L_Foot", "R_Foot", "L_Toe0", "R_Toe0" }) do needed[B .. b] = true end
 
 -- measuring a body takes 50 to 150 ms in one piece: it is done in small slices between the
 -- frames (see "the measuring" below)
@@ -227,7 +265,7 @@ end
 
 -- one turn: rows of points (along the bone: back, middle, front), in the space of the bone
 -- round: a sleeve that twists round the arm needs room all the way round (0..1)
-local function Turn(skin, c, n, wide, layer, fallback, seed, band, round)
+local function Turn(skin, c, n, wide, layer, fallback, seed, band, round, more)
 	local u = n:Cross(abs(n.y) < 0.9 and Vector(0, 1, 0) or Vector(0, 0, 1))
 	u = n:Cross(u) -- (any side of it, but always the same one)
 	u:Normalize()
@@ -238,7 +276,7 @@ local function Turn(skin, c, n, wide, layer, fallback, seed, band, round)
 	for i = 1, #h do x[i], y[i] = x[i] - mx, y[i] - my end
 	c = c + u * mx + v * my
 	local half = wide / 2
-	local lift = band and 0.02 + layer * 0.095 or 0.12 + layer * 0.07
+	local lift = (band and 0.02 + layer * 0.095 or 0.12 + layer * 0.07) + (more or 0)
 	local ring = { c = c, n = n, u = u, v = v, rows = {} }
 	local rows = band and 3 or WIDE
 	local mi = (rows + 1) / 2
@@ -296,39 +334,53 @@ local function Zone(m, name)
 	if #skin < 12 then return end
 	local len = z.len
 	local axis = Vector(1, 0, 0)
-	if not len then
+	if not len or z.child then
 		local child = m.rest[B .. z.child]
 		if not child then return end
 		local to = inv * child:GetTranslation()
-		len = to:Length()
+		len = len or to:Length()
 		axis = to:GetNormalized()
 	end
 	local from, to = z.from * len, z.to * len
 	if z.eyes then from, to = m.eyes.x + z.from, m.eyes.x + z.to end
-	local side = axis:Cross(Vector(0, 0, 1))
+	local side = axis:Cross(abs(axis.z) < 0.9 and Vector(0, 0, 1) or Vector(0, 1, 0))
 	side:Normalize()
 	local other = axis:Cross(side)
 
 	local rings = {}
 	for i = 1, KEEP do
 		-- up the limb, each turn over a part of the last, and back down again
-		local k = (i - 1) * 0.4 % 2
+		local k = (i - 1) * (z.way == 2 and 0.34 or 0.4) % 2
 		if k > 1 then k = 2 - k end
 		local at = axis * (from + (to - from) * k)
-		local t = math.rad(z.tilt * (i % 2 == 0 and 1 or -1) * (0.7 + 0.5 * Rnd(i, 3)))
+		local t = math.rad(z.tilt * ((i % 2 == 0 or z.way == 2) and 1 or -1) * (0.7 + 0.5 * Rnd(i + (z.seed or 0), 3)))
 		local n = axis * cos(t) + (i % 3 == 0 and side or other) * sin(t)
 		local wide = z.wide * (0.94 + 0.12 * Rnd(i, 8))
 		if z.eyes then
 			-- round the forehead, lower at the back; now and then under the jaw and over the top
 			local face = Vector(0, m.eyes.y, m.eyes.z)
 			face:Normalize()
-			if i == 4 or i == 6 then
+			if z.what == "eye" and i % 2 == 1 then
+				-- down over one eye and up over the other temple
+				at = axis * (m.eyes.x + 0.15 * (i - 3) / 2) + Vector(0, m.eyes.y, 1.3 * z.s)
+				n = (axis + face * 0.16 - Vector(0, 0, 1) * (z.s * (0.5 + 0.05 * (i % 4)))):GetNormalized()
+			elseif z.what == "jaw" and i % 3 ~= 2 then
+				at = axis * (m.eyes.x - 0.2) - face * (0.35 + 0.25 * (i % 2))
+				n = (face + axis * (i % 2 == 0 and 0.16 or -0.14) + Vector(0, 0, 1) * (0.06 * (i % 4 - 1.5))):GetNormalized()
+			elseif z.what == "crown" then
+				at = axis * (from + (to - from) * k)
+				n = (axis + face * 0.3 + Vector(0, 0, 1) * ((i % 2 == 0 and 0.24 or -0.2) * (z.way == 3 and 0.4 or 1))):GetNormalized()
+			elseif not z.what and (i == 4 or i == 6) then
 				at = axis * (m.eyes.x - 0.2) - face * 0.6
 				n = (face + axis * (i == 4 and 0.1 or -0.12)):GetNormalized()
 			else
 				at = axis * (from + (to - from) * k)
 				n = (axis + face * (0.2 + 0.07 * (i % 2)) + axis:Cross(face) * (0.09 * (i % 2 == 0 and 1 or -1))):GetNormalized()
 			end
+		elseif z.what == "shoulder" and i % 3 ~= 2 then
+			-- over the one that is hurt, and under the other arm
+			at = axis * (4.4 + 0.5 * ((i % 3 == 0 and 1 or -1) * (z.way == 3 and 0.5 or 1)))
+			n = (axis * 0.78 + Vector(0, 0, 1) * ((0.6 + 0.05 * (i % 2)) * z.s) + Vector(0, 1, 0) * (z.way == 1 and (i % 2 == 0 and 0.12 or -0.12) or 0)):GetNormalized()
 		elseif z.over and (i == 3 or i == 6) then
 			-- over one shoulder and under the other arm
 			local s = i == 3 and 1 or -1
@@ -341,7 +393,7 @@ local function Zone(m, name)
 			n = (axis * 0.72 + (inv * (f * Vector(3, 0, 0)) - at):GetNormalized() * 0.7):GetNormalized()
 			at = at + n * 0.6
 		end
-		rings[i] = Turn(skin, at, n, wide, i, z.r, i * 7 + #name, z.band, not z.band and z.round)
+		rings[i] = Turn(skin, at, n, wide, i, z.r, i * 7 + #name + (z.seed or 0), z.band, not z.band and z.round, z.lift)
 	end
 	rings.axis, rings.name, rings.band = axis, name, z.band
 	rings.at = (from + to) / 2
@@ -350,10 +402,10 @@ end
 
 -- the measuring: one thing after another, a few ms of every frame
 local jobs, asked, job = {}, {}, nil
-local function Ask(key, fn, failed)
+local function Ask(key, fn, failed, now)
 	if asked[key] then return end
 	asked[key] = true
-	jobs[#jobs + 1] = { key = key, fn = fn, failed = failed }
+	table.insert(jobs, now and 1 or #jobs + 1, { key = key, fn = fn, failed = failed })
 end
 hook.Add("Think", "hg_wraps_measure", function()
 	if not job and #jobs == 0 then return end
@@ -466,6 +518,7 @@ local function Emit(rings, from, upto, phase, fn, base)
 	for i = from, upto do
 		local last
 		for s = 0, SEG do
+			Breathe()
 			local col = Column(rings, i, upto, first, s, out, run)
 			if last then Between(last, col, fn) end
 			last = col
@@ -488,6 +541,7 @@ local function Stain(rings, from, to, upto, phase, spot, size, fn, base)
 		local steps = i > upto and floor((upto - i + 1) * SEG + 0.5) or SEG
 		local j0 = floor(spot * SEG + 0.5)
 		for q = -reach, reach - 1 do
+			Breathe()
 			local s = (j0 + q - first) % SEG
 			if s + 1 <= steps then
 				for r = 1, N - 1 do
@@ -553,10 +607,10 @@ local function Build(mat, fill)
 	return out
 end
 
--- the finished ones: built once for everybody with that body. ph: which way round it ends, in
--- eighths. returns the cloth, and with a bandage what goes over it: { mesh, material, how much }
--- ahead: only one piece of it now (while the last strip is still being pressed on)
-local function Solid(m, name, turns, ph, sp, ahead)
+-- the finished ones: built once for everybody with that body, a bit in every frame. ph: which way
+-- round it ends, in eighths. returns the cloth, and with a bandage what goes over it: { mesh,
+-- material, how much }. nothing in it while it is being made
+local function Solid(m, name, turns, ph, sp)
 	local rings = m.zones[name]
 	if not rings then return end
 	local band = ZONES[name].band
@@ -564,38 +618,40 @@ local function Solid(m, name, turns, ph, sp, ahead)
 	ph, sp = floor(ph or 0) % 8, floor(sp or 0) % 8
 	local key = name .. turns .. "/" .. ph .. "/" .. sp
 	local s = m.solid[key]
-	if s == nil then
-		s = { false, {} }
-		s.todo = { function() s[1] = Build(band and W.Rubber or W.Mat, function(fn) Emit(rings, 1, turns, ph / 8, fn) end) end }
+	if s then s.used = RealTime() return s end
+	s = { false, {}, used = RealTime() }
+	m.solid[key] = s
+	Ask(tostring(m) .. key, function()
+		local cloth = Build(band and W.Rubber or W.Mat, function(fn) Emit(rings, 1, turns, ph / 8, fn) end)
 		if not band then
 			local soak = math.Clamp((turns - 1) / 5, 0.2, 1)
 			local size, top = Soaked(rings, soak)
-			local mat = W.Blood[1 + sp % 2]
-			local spot = sp / 8
+			local mat, spot = W.Blood[1 + sp % 2], sp / 8
 			local function Over(mat, much, fill)
-				s.todo[#s.todo + 1] = function()
-					local out = Build(mat, fill)
-					if out then s[2][#s[2] + 1] = { out, mat, much } end
-				end
+				Breathe()
+				local out = Build(mat, fill)
+				if out then s[2][#s[2] + 1] = { out, mat, much } end
 			end
 			Over(mat, 1, function(fn) Stain(rings, 1, turns - 1, turns, ph / 8, spot, size, fn) end)
 			Over(mat, top, function(fn) Stain(rings, turns, turns, turns, ph / 8, spot, size, fn) end)
 			Over(W.Tape, nil, function(fn) Tape(rings, turns, ph / 8, fn, 0, 1) end)
 		end
-		m.solid[key] = s
-	end
-	while s.todo do
-		table.remove(s.todo, 1)()
-		if #s.todo == 0 then s.todo = nil end
-		if ahead then break end
-	end
+		s[1] = cloth
+	end, function() end, true)
 	return s
+end
+
+-- a wound's side (sh_dress.lua, 1 to 8) as the eighth of the turn it is on
+function W.SideOf(rings, side)
+	local ring, a = rings[1], (side - 1) / 4 * pi
+	local d = Vector(0, cos(a), sin(a))
+	return floor((math.atan2(d:Dot(ring.v), d:Dot(ring.u)) / (2 * pi) % 1) * 8 + 0.5) % 8
 end
 
 -- turns: as many as the finished one will have; phase, spot: 0..1
 function W.Ahead(ent, name, turns, phase, spot)
 	local rings, m = W.Rings(ent, name)
-	if rings then Solid(m, name, math.Clamp(floor(turns), 2, KEEP), phase * 8, spot and spot * 8, true) end
+	if rings then Solid(m, name, math.Clamp(floor(turns), 2, KEEP), phase * 8, spot and spot * 8) end
 end
 
 ---------------------------------------------------------------------------
@@ -748,6 +804,15 @@ timer.Create("hg_wraps_parts", 10, 0, function()
 	for i = 1, #trash do if trash[i]:IsValid() then trash[i]:Destroy() end end
 	trash = {}
 	for _, m in pairs(models) do
+		-- nobody has worn it for a while
+		for key, s in pairs(m and m.solid or {}) do
+			if s[1] and RealTime() - s.used > 90 then
+				m.solid[key], s.dead = nil, true
+				Throw(s[1])
+				for _, o in ipairs(s[2]) do Throw(o[1]) end
+				s[1], s[2] = false, {}
+			end
+		end
 		for key, c in pairs(m and m.part or {}) do
 			if RealTime() - c.used > 30 then
 				m.part[key] = nil
@@ -863,49 +928,123 @@ function W.Part(ent, name, turns, phase, soak, base, tape, spot)
 	W.LightOff()
 end
 
+-- What one body wears, sorted by the bone it hangs on: worked out once, when something is put on.
+-- Everything on a bone is drawn together, with one light and one matrix
+local function Wears(ent, ply, limbs, mdl)
+	local Dress = hg.Dress
+	local old = ent.hgWrapList
+	local before = {}
+	for _, g in ipairs(old and old.mdl == mdl and old or {}) do for _, it in ipairs(g) do before[it.zone] = it.s or it.last end end
+	local seen, sides = {}, {}
+	for key, much in pairs(limbs) do
+		local zone = isstring(key) and (ZONES[key] and key or Dress.ZoneOfBone(key))
+		if zone then
+			local turns = isnumber(much) and floor(much) or 3
+			if turns >= (seen[zone] or 0) then seen[zone], sides[zone] = turns, isnumber(much) and floor((much - turns) * 16 + 0.5) or 0 end
+		end
+	end
+	local id = IsValid(ply) and ply:EntIndex() or ent:EntIndex()
+	local who = IsValid(ply) and ply or ent
+	who.hgWrapAt = who.hgWrapAt or {}
+	local list, by = { limbs = limbs, mdl = mdl }, {}
+	for zone, turns in SortedPairs(seen) do
+		local z = ZONES[zone]
+		local g = by[z.bone]
+		if not g then
+			local bone = ent:LookupBone(B .. z.bone)
+			g = { bone = bone, name = z.bone, light = {}, head = z.bone == "Head1" or z.bone == "Neck1", look = 0 }
+			by[z.bone] = g
+			if bone then list[#list + 1] = g end
+		end
+		turns = math.Clamp(turns, 2, KEEP)
+		-- the way round it was put on, for whoever saw that; and it goes on coming through
+		local ph = who.hgWrapPhase and who.hgWrapPhase[zone] or id * 3 + #zone + (z.seed or 0)
+		local since = who.hgWrapAt[zone]
+		if not since or since[1] ~= turns then since = { turns, CurTime() } who.hgWrapAt[zone] = since end
+		g[#g + 1] = { zone = zone, turns = turns, ph = ph, side = sides[zone], sp = who.hgWrapSpot and who.hgWrapSpot[zone], since = since[2], last = before[zone] }
+	end
+	ent.hgWrapList = list
+	return list
+end
+
+-- the finished cloth for one of them, nil while there is none
+local function Ready(ent, model, it)
+	local s = it.s
+	if s and s[1] then s.used = RealTime() return s end
+	if not s or s.dead then
+		local rings, _, wait = W.Rings(ent, it.zone)
+		if not rings then
+			-- (this body has nothing to measure there: where it always was)
+			local base = not wait and ZONES[it.zone].base
+			if base then it.zone = base elseif not wait then it.gone = true end
+			return
+		end
+		it.sp = it.sp or (it.side or 0) > 0 and W.SideOf(rings, it.side) or it.ph + 1
+		it.mid = rings[1].c
+		it.s = Solid(model, it.zone, it.turns, it.ph, it.sp)
+	end
+	-- (what was there stays until the new one is done)
+	local last = it.last
+	if last and last[1] then last.used = RealTime() return last end
+end
+
+local now, eye = {}, nil
 function W.Draw(ent, ply)
 	if not on:GetBool() then return true end
 	local limbs = ent.bandaged_limbs
 	if W.test and (ent == LocalPlayer() or hg.RagdollOwner and hg.RagdollOwner(ent) == LocalPlayer()) then limbs = W.test end
 	if not limbs or next(limbs) == nil then return true end
-	local Dress = hg.Dress
-	if not Dress then return false end
+	if not hg.Dress then return false end
 	local _, model, wait = W.Rings(ent)
 	if not model then return wait or false end -- (a model that can't be read: the old bodygroups)
-	if EyePos():DistToSqr(ent:GetPos()) > 2600 * 2600 then return true end
-	local id = IsValid(ply) and ply:EntIndex() or ent:EntIndex()
-	-- two wounds on one limb are one dressing
-	local seen = {}
-	for key, much in pairs(limbs) do
-		local zone = ZONES[key] and key or Dress.ZoneOfBone(key)
-		if zone then seen[zone] = max(seen[zone] or 0, isnumber(much) and much or 3) end
-	end
-	for zone, turns in pairs(seen) do
-		local z = ZONES[zone]
-		local m = Bone(ent, z.bone)
-		if m and not Lost(ent, z.bone) and not ((zone == "head" or zone == "neck") and Inside(ent, m:GetTranslation())) then
-			turns = math.Clamp(floor(turns), 2, KEEP)
-			-- the way round it was put on, for whoever saw that; and it goes on coming through
-			local who = IsValid(ply) and ply or ent
-			local ph = who.hgWrapPhase and who.hgWrapPhase[zone] or id * 3 + #zone
-			local sp = who.hgWrapSpot and who.hgWrapSpot[zone] or ph + 1
-			who.hgWrapAt = who.hgWrapAt or {}
-			local since = who.hgWrapAt[zone]
-			if not since or since[1] ~= turns then since = { turns, CurTime() } who.hgWrapAt[zone] = since end
-			local s = W.Rings(ent, zone) and Solid(model, zone, turns, ph, sp)
-			if s and s[1] then
-				since.light = since.light or {}
-				W.Light(m * model.zones[zone][1].c, 0.8, 1.12, since.light)
+	eye = EyePos()
+	local far = eye:DistToSqr(ent:GetPos())
+	if far > 2600 * 2600 then return true end
+	local list = ent.hgWrapList
+	local mdl = ent:GetModel()
+	if not list or list.limbs ~= limbs or list.mdl ~= mdl then list = Wears(ent, ply, limbs, mdl) end
+	local time = CurTime()
+	for a = 1, #list do
+		local g = list[a]
+		local m = ent:GetManipulateBoneScale(g.bone).x >= 0.5 and ent:GetBoneMatrix(g.bone)
+		if m and m:GetScale().x < 0.3 then m = nil end
+		if m and g.look < time then g.look, g.lost = time + 0.2, Lost(ent, g.name) end
+		if m and not g.lost and not (g.head and Inside(ent, m:GetTranslation())) then
+			local n = 0
+			for b = 1, #g do
+				local it = g[b]
+				local s = not it.gone and Ready(ent, model, it)
+				if s then
+					n = n + 1
+					now[n], g.mid = it, g.mid or it.mid
+					it.now = s
+				end
+			end
+			if n > 0 then
+				W.Light(g.mid and m * g.mid or m:GetTranslation(), 0.8, 1.12, g.light)
 				cam.PushModelMatrix(m)
 				render.SetMaterial(W.Mat)
-				s[1]:Draw()
-				if EyePos():DistToSqr(ent:GetPos()) < 1400 * 1400 then
-					local grown = 0.72 + 0.28 * math.Clamp((CurTime() - since[2]) / 40, 0, 1)
-					for _, o in ipairs(s[2]) do
-						if o[3] then o[2]:SetFloat("$alpha", o[3] * grown) end
-						render.SetMaterial(o[2])
-						o[1]:Draw()
-						if o[3] then o[2]:SetFloat("$alpha", 1) end
+				for b = 1, n do now[b].now[1]:Draw() end
+				if far < 1400 * 1400 then
+					-- one material after the other. The tape is too small to be seen from further off
+					for k = 1, far < 500 * 500 and 3 or 2 do
+						local mat, set = k == 3 and W.Tape or W.Blood[k], false
+						local much = 1
+						for b = 1, n do
+							local over = now[b].now[2]
+							for c = 1, #over do
+								local o = over[c]
+								if o[2] == mat then
+									if o[3] then
+										local v = o[3] * (0.72 + 0.28 * math.Clamp((time - now[b].since) / 40, 0, 1))
+										if abs(v - much) > 0.004 then much, set = v, false mat:SetFloat("$alpha", v) end
+									end
+									if not set then set = true render.SetMaterial(mat) end
+									o[1]:Draw()
+								end
+							end
+						end
+						if much ~= 1 then mat:SetFloat("$alpha", 1) end
 					end
 				end
 				cam.PopModelMatrix()
@@ -975,7 +1114,10 @@ end
 -- the bone the old bandage model has a piece for
 local OLD = {}
 for name, z in pairs(ZONES) do OLD[name] = B .. z.bone end
-function W.OldBone(key) return OLD[key] or key end
+function W.OldBone(key)
+	local z = not OLD[key] and ZONES[key]
+	return OLD[key] or z and B .. z.bone or key
+end
 
 -- a strip of the same cloth between two points. side: the way its width goes, from: how wide it
 -- is at the first of them (gathered, where teeth or fingers hold it)
@@ -1024,8 +1166,18 @@ end
 concommand.Add("bandage_wrap_test", function(_, _, args)
 	local a = string.lower(args[1] or "all")
 	if a == "clear" then W.test = nil return end
-	if a ~= "all" and not ZONES[a] then print("bandage_wrap_test <all|clear|" .. table.concat(table.GetKeys(ZONES), "|") .. "> [turns]") return end
+	local Dress = hg.Dress
+	if a ~= "all" and a ~= "mummy" and not ZONES[a] then print("bandage_wrap_test <all|mummy|clear|" .. table.concat(PLAIN, "|") .. "> [turns]") return end
 	local turns = tonumber(args[2]) or 4
-	W.test = W.test or {}
-	for name in pairs(ZONES) do if a == "all" or a == name then W.test[name] = turns end end
+	local new = table.Copy(W.test or {})
+	if a == "mummy" then
+		-- every spot there is, so far apart as they can be put on
+		new = {}
+		for zone, S in pairs(Dress.Spots) do
+			for spot = 0, S.n - 1, (S.near or 0) + 1 do new[Dress.Place(zone, spot, math.random(0, Dress.WAYS - 1))] = Dress.Pack(turns, math.random(8)) end
+		end
+	else
+		for _, name in ipairs(a == "all" and PLAIN or { a }) do new[name] = turns end
+	end
+	W.test = new
 end)

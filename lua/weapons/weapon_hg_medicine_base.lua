@@ -341,9 +341,10 @@ if SERVER then
 						--owner.Karma = math.Clamp(owner.Karma + 0.25,0,zb.MaxKarma)
 					end
 					ent.bandaged_limbs = ent.bandaged_limbs or {}
-					local bone_name = org.wounds[1][4]
+					local bone_name, side = org.wounds[1][4], 0
+					if hg.Dress and hg.Dress.PlaceFor then bone_name, side = hg.Dress.PlaceFor(ent, org.wounds[1], ent) end
 					if not ent.bandaged_limbs[bone_name] then
-						ent.bandaged_limbs[bone_name] = true
+						ent.bandaged_limbs[bone_name] = hg.Dress and hg.Dress.Pack and hg.Dress.Pack(3, side) or true
 						done = true
 					end
 					if org.wounds[1][1] == 0 then table.remove(org.wounds, 1) end
@@ -375,10 +376,11 @@ if SERVER then
 						end
 
 						ent.bandaged_limbs = ent.bandaged_limbs or {}
-						local bone_name = ent:GetBoneName(ent:LookupBone(org.wounds[bonewounds[1]][4]))
+						local bone_name, side = ent:GetBoneName(ent:LookupBone(org.wounds[bonewounds[1]][4])), 0
+						if hg.Dress and hg.Dress.PlaceFor then bone_name, side = hg.Dress.PlaceFor(ent, org.wounds[bonewounds[1]], ent) end
 						
 						if not ent.bandaged_limbs[bone_name] then
-							ent.bandaged_limbs[bone_name] = true
+							ent.bandaged_limbs[bone_name] = hg.Dress and hg.Dress.Pack and hg.Dress.Pack(3, side) or true
 							done = true
 						end
 

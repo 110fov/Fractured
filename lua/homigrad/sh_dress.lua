@@ -109,6 +109,83 @@ function D.ZoneOf(wound, ent)
 	return zone
 end
 
+-- Exactly where on that part: every part has a few spots, and there are four ways to wind the cloth.
+-- A place is "zone@" and one number: spot * 4 + way. cl_bandage_wraps.lua makes the cloth for it.
+-- from / to: the first and the last spot along the bone, as a part of its length. near: dressings
+-- this many spots apart are one and the same
+D.WAYS = 4
+local SPOTS = { head = { n = 5 }, neck = { n = 1 }, chest = { n = 4 }, belly = { n = 4 } }
+for _, s in ipairs({ "L", "R" }) do
+	local k = s:lower()
+	SPOTS[k .. "upper"] = { n = 5, from = 0.26, to = 0.82, near = 1, child = s .. "_Forearm", len = 11.7 }
+	SPOTS[k .. "fore"] = { n = 4, from = 0.18, to = 0.62, near = 1, child = s .. "_Hand", len = 11.5 }
+	SPOTS[k .. "wrist"], SPOTS[k .. "hand"] = { n = 1 }, { n = 1 }
+	SPOTS[k .. "thigh"] = { n = 6, from = 0.2, to = 0.86, near = 1, child = s .. "_Calf", len = 17.8 }
+	SPOTS[k .. "calf"] = { n = 5, from = 0.14, to = 0.7, near = 1, child = s .. "_Foot", len = 16.5 }
+	SPOTS[k .. "ankle"] = { n = 2 }
+end
+D.Spots = SPOTS
+-- the middle of the parts that do not lie round their bone, across it (y: to the back, z: to the right)
+local MIDDLE = { head = { -0.6, 0 }, chest = { -1.5, 0 }, belly = { -1.5, 0 } }
+
+-- "lfore@6" -> "lfore", spot 1, way 2
+function D.Split(place)
+	local at = string.find(place, "@", 1, true)
+	if not at then return place end
+	local n = tonumber(string.sub(place, at + 1)) or 0
+	return string.sub(place, 1, at - 1), math.floor(n / D.WAYS), n % D.WAYS
+end
+function D.Place(zone, spot, way) return zone .. "@" .. (spot * D.WAYS + way) end
+
+-- the spot a wound is on, and which side of the limb (1 to 8, 0: not known)
+function D.SpotOf(wound, ent, zone)
+	local S = SPOTS[zone]
+	local bone = wound and wound[4]
+	if isnumber(bone) and IsValid(ent) then bone = ent:GetBoneName(bone) end
+	bone = isstring(bone) and bone:gsub("^ValveBiped%.Bip01_", "") or ""
+	local p = wound and isvector(wound[2]) and wound[2] or vector_origin
+	local spot, mid = 0, nil
+	if zone == "head" then
+		-- (x: up, y: to the back, z: to the right)
+		spot = p.x < 1.4 and 3 or p.x > 5.6 and 4 or p.y < -1.5 and p.x < 4.4 and (p.z > 0.4 and 2 or p.z < -0.4 and 1) or 0
+	elseif zone == "chest" then
+		if bone == "L_Clavicle" then spot = 2 elseif bone == "R_Clavicle" then spot = 3
+		else spot = p.x < 2.5 and 0 or 1 end
+	elseif zone == "belly" then
+		spot = bone == "Pelvis" and 0 or bone == "Spine" and 1 or p.x < 1.5 and 2 or 3
+	elseif zone:find("ankle", 1, true) then spot = (bone:find("Foot", 1, true) or bone:find("Toe", 1, true)) and 1 or 0
+	elseif S.from then
+		local id = IsValid(ent) and ent:LookupBone("ValveBiped.Bip01_" .. S.child)
+		local len = id and ent:BoneLength(id) or 0
+		if len < 4 then len = S.len end
+		spot = clamp(math.Round((p.x / len - S.from) / (S.to - S.from) * (S.n - 1)), 0, S.n - 1)
+		mid = p.y * p.y + p.z * p.z > 0.2
+	end
+	local M = MIDDLE[zone]
+	local y, z = p.y - (M and M[1] or 0), p.z - (M and M[2] or 0)
+	if M and bone ~= 'Pelvis' and not bone:find('Clavicle', 1, true) then mid = y * y + z * z > 4 end
+	return spot, mid and math.floor((math.atan2(z, y) / (2 * pi) % 1) * 8 + 0.5) % 8 + 1 or 0
+end
+
+-- where the cloth for this wound goes: next to nothing away from an old one it goes on that
+function D.PlaceFor(target, wound, ent, zone)
+	zone = zone or D.ZoneOf(wound, ent)
+	local S = SPOTS[zone]
+	if not S then return zone, 0 end
+	local spot, side = D.SpotOf(wound, ent, zone)
+	if not wound then spot = S.from and math.floor(S.n / 2) or 0 end
+	local best, off
+	for key in pairs(target.bandaged_limbs or {}) do
+		local z, at = D.Split(tostring(key))
+		if z == zone and at and abs(at - spot) <= (S.near or 0) and (not off or abs(at - spot) < off) then best, off = key, abs(at - spot) end
+	end
+	return best or D.Place(zone, spot, math.random(0, D.WAYS - 1)), side
+end
+
+-- how many turns are there, and the side that bleeds in one number
+function D.Pack(turns, side) return turns + (side or 0) / 16 end
+function D.TurnsOf(much) return isnumber(much) and math.floor(much) or nil end
+
 local BROKEN = 11 -- a broken bone counts as a wound of this size
 
 local function IsBroken(org, what)
@@ -222,12 +299,15 @@ if SERVER then
 			net.WriteUInt(s.under, 3)
 			net.WriteUInt(clamp(math.Round(s.load), 0, 255), 8)
 			net.WriteBool(s.sc or false)
+			local _, spot, way = D.Split(s.place)
+			net.WriteUInt((spot or 0) * D.WAYS + (way or 0), 5)
+			net.WriteUInt(s.side or 0, 4)
 		end
 		if only then net.Send(only) else net.SendPVS(Body(ply):GetPos()) end
 	end
 
 	-- the cloth stays on the body, whoever it is lying on at the moment
-	local function Show(target, zone, turns)
+	local function Show(target, zone, turns, side)
 		local org = target.organism
 		local all = { target }
 		local owner = org and org.owner
@@ -238,7 +318,8 @@ if SERVER then
 		for _, e in ipairs(all) do
 			e.bandaged_limbs = e.bandaged_limbs or {}
 			local was = e.bandaged_limbs[zone]
-			e.bandaged_limbs[zone] = clamp(max(isnumber(was) and was + 1 or 0, turns), 2, 7)
+			local lie = D.TurnsOf(was)
+			e.bandaged_limbs[zone] = D.Pack(clamp(max(lie and lie + 1 or 0, turns), 2, 7), side)
 			e:SetNetVar("bandaged_limbs", table.Copy(e.bandaged_limbs))
 		end
 	end
@@ -257,6 +338,13 @@ if SERVER then
 			left = left - n
 			org.bleed = max((org.bleed or 0) - n, 0)
 			org.avgpain = max((org.avgpain or 0) - n / 4, 0)
+			-- one that is somewhere else on that part gets a few turns of its own
+			if w[1] <= 0.05 then
+				local place, side = D.PlaceFor(s.target, w, Body(s.target), s.zone)
+				local _, a = D.Split(place)
+				local _, b = D.Split(s.place)
+				if a and b and abs(a - b) > (SPOTS[s.zone].near or 0) and not s.others[a] and table.Count(s.others) < 3 then s.others[a] = { place, side } end
+			end
 			if left <= 0.001 then break end
 		end
 		for i = #(org.wounds or {}), 1, -1 do if org.wounds[i][1] <= 0.05 then table.remove(org.wounds, i) end end
@@ -310,10 +398,19 @@ if SERVER then
 		end
 		if how ~= "done" then
 			-- what is on stays on
-			if s.p >= 0.9 then Show(s.target, s.zone, math.floor(s.p + 0.1) + 1) end
+			if s.p >= 0.9 then Show(s.target, s.place, math.floor(s.p + 0.1) + 1, s.side) end
 			return
 		end
-		Show(s.target, s.zone, s.turns)
+		Show(s.target, s.place, s.turns, s.side)
+		local lie = {}
+		for spot, o in pairs(s.others) do
+			local apart = true
+			for _, other in ipairs(lie) do if abs(other - spot) <= (SPOTS[s.zone].near or 0) then apart = false end end
+			if apart then
+				lie[#lie + 1] = spot
+				Show(s.target, o[1], 2, o[2])
+			end
+		end
 		if not IsValid(wep) or not IsValid(ply) then return end
 		Splint(s, ply)
 		if wep.poisoned2 then
@@ -415,9 +512,17 @@ if SERVER then
 		local one = me.larmamputated or me.rarmamputated
 		local per = 1.12 * (1 + 0.45 * clamp((me.pain or 0) / 100, 0, 1)) * (one and 1.5 or 1) * (hg.occs and hg.occs.Active(ply, "doctor") and 0.78 or 1)
 		local use = min(need, left)
-		local under = target.bandaged_limbs and target.bandaged_limbs[zone]
+		-- (on the worst wound there)
+		local place, side, worst = zone, 0, nil
+		if not tq then
+			for _, w in ipairs(org.wounds or {}) do
+				if (not worst or w[1] > worst[1]) and D.ZoneOf(w, Body(target)) == zone then worst = w end
+			end
+			place, side = D.PlaceFor(target, worst, Body(target), zone)
+		end
+		local under = target.bandaged_limbs and target.bandaged_limbs[place]
 		local s = { wep = wep, target = target, own = own, zone = zone, load = load[zone], use = use, given = 0, p = 0, at = CurTime(), per = per, beat = 0,
-			turns = D.Turns(min(load[zone], left + 5)), under = clamp(isnumber(under) and under or 0, 0, 7), mini = ply:GetInfoNum("hg_bandage_minigame", 0) > 0 }
+			turns = D.Turns(min(load[zone], left + 5)), under = clamp(D.TurnsOf(under) or 0, 0, 7), place = place, side = side, others = {}, mini = ply:GetInfoNum("hg_bandage_minigame", 0) > 0 }
 		s.kit = kit
 		s.sc = tq and ply:HasWeapon(D.SCISSORS)
 		if tq then s.tq, s.hurt, s.was, s.bone, s.turns, s.per, s.under = true, hurt, hurt[1], bone, D.TQTURNS, per * 0.82, 0 end
@@ -578,16 +683,19 @@ net.Receive("hg_dress", function()
 	s.at = CurTime() - net.ReadFloat()
 	s.under, s.load, s.p, s.want, s.phase = net.ReadUInt(3), net.ReadUInt(8), 0, 0, nil
 	s.sc = net.ReadBool()
+	local where = net.ReadUInt(5)
+	s.side = net.ReadUInt(4)
 	if not IsValid(ply) or not s.zone then return end
 	s.ply, s.info = ply, INFO[s.zone]
 	s.tq = s.info.tq
+	s.place = s.tq and s.zone or s.zone .. "@" .. where
 	s.fin = s.tq and TQFIN or FIN
 	if ply.hgDress then SafeRemoveEntity(ply.hgDress.roll) end
 	ply.hgDress, going[ply] = s, s
 	if s.mini and ply == LocalPlayer() and D.OpenGame then D.OpenGame(s) end
 	-- (the body is measured while the end of it is still being pulled out)
 	local body = BodyOf(target)
-	if body and hg.Wraps and hg.Wraps.Rings then hg.Wraps.Rings(body, s.zone) end
+	if body and hg.Wraps and hg.Wraps.Rings then hg.Wraps.Rings(body, s.place) end
 end)
 
 net.Receive("hg_dress_p", function()
@@ -983,8 +1091,8 @@ function D.Hands(ply, wpn, ent)
 	local at, axis, r
 	if own and info.arm and Can(ply, info.arm) then
 		local wrist, elbow = Offer(c, info.arm, info, s.zone, t, w)
-		local z = W.Zones[s.zone]
-		local rings = W.Rings(ent, s.zone)
+		local z = W.Zones[s.place]
+		local rings = W.Rings(ent, s.place)
 		r = rings and rings[1].r or z.r
 		if info.open then
 			axis = (wrist - elbow):GetNormalized()
@@ -994,7 +1102,7 @@ function D.Hands(ply, wpn, ent)
 			at = LerpVector((z.from + z.to) / 2, fr[info.arm], elbow)
 		end
 	else
-		at, axis, r = W.Where(IsValid(body) and body or ent, s.zone)
+		at, axis, r = W.Where(IsValid(body) and body or ent, s.place)
 		if not at then return end
 	end
 
@@ -1253,28 +1361,28 @@ function D.DrawOn(ent)
 	local W = hg.Wraps
 	for ply, s in pairs(going) do
 		if not s.tq and IsValid(s.target) and BodyOf(s.target) == ent and (s.w or 0) > 0 then
-			local at, axis, r, m, rings = W.Where(ent, s.zone)
+			local at, axis, r, m, rings = W.Where(ent, s.place)
 			if m then
 				if not s.phase and s.p > 0 and s.pos then
 					-- (in eighths, so that the finished one ends where this one did)
 					s.phase = math.floor(((W.PhaseOf(m, rings, s.pos) - s.p) % 1) * 8 + 0.5) % 8 / 8
 					local who = ent:IsRagdoll() and IsValid(ent:GetNWEntity("ply")) and ent:GetNWEntity("ply") or ent
 					who.hgWrapPhase = who.hgWrapPhase or {}
-					who.hgWrapPhase[s.zone] = s.phase * 8
+					who.hgWrapPhase[s.place] = s.phase * 8
 					-- where it bleeds: on the side that faces him, and whoever stands before him
 					local at = s.c.at
 					local out = (s.target == ply and Mouth(s.c) - at or s.c.fr.mid - at):GetNormalized() * 8
 					if s.target == ply then out = out + s.c.fr.fwd * (s.info.arm and 2 or 9) else out = out + s.c.fr.up * 5 end
-					s.spot = math.floor(W.PhaseOf(m, rings, at + out) * 8 + 0.5) % 8 / 8
+					s.spot = s.side > 0 and W.SideOf(rings, s.side) / 8 or math.floor(W.PhaseOf(m, rings, at + out) * 8 + 0.5) % 8 / 8
 					who.hgWrapSpot = who.hgWrapSpot or {}
-					who.hgWrapSpot[s.zone] = s.spot * 8
+					who.hgWrapSpot[s.place] = s.spot * 8
 				end
 				if s.phase then
-					W.Part(ent, s.zone, s.p, s.phase, clamp((s.turns - 1) / 5, 0.2, 1), s.under, s.f > 0.68 and (s.f > 0.96 and 1 or 0.5) or 0, s.spot)
+					W.Part(ent, s.place, s.p, s.phase, clamp((s.turns - 1) / 5, 0.2, 1), s.under, s.f > 0.68 and (s.f > 0.96 and 1 or 0.5) or 0, s.spot)
 					s.edge = W.EndAt(m, rings, max(s.p, 0.02), s.phase)
 					s.start = W.EndAt(m, rings, 0.001, s.phase)
 					-- (the finished one is made in pieces while the tape goes on)
-					if s.f > 0 then W.Ahead(ent, s.zone, max(s.under > 0 and s.under + 1 or 0, s.turns), s.phase, s.spot) end
+					if s.f > 0 then W.Ahead(ent, s.place, max(s.under > 0 and s.under + 1 or 0, s.turns), s.phase, s.spot) end
 				else
 					s.edge, s.start = nil, nil
 				end

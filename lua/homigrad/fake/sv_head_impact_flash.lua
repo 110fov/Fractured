@@ -45,6 +45,11 @@ local function Send(ply, rag, hitPos, k, speed)
 end
 hg.HeadImpactFlash = Send
 
+-- getting up: the animation itself drags the head along the floor and knocks it down there
+local function GettingUp(ply)
+	return hg.InGetup and hg.InGetup(ply) or ply:GetNWFloat("InGetup", 0) > CurTime()
+end
+
 hook.Add("Ragdoll Collide", "FRAC_HeadImpactFlash", function(rag, data)
 	if not hg_headimpact_flash:GetBool() then return end
 	if not IsValid(rag) or not rag:IsRagdoll() or data.HitEntity == rag then return end
@@ -53,6 +58,7 @@ hook.Add("Ragdoll Collide", "FRAC_HeadImpactFlash", function(rag, data)
 	local org = ply.organism
 	if org and (org.otrub or org.alive == false) then return end
 	if (ply.HeadDisorientFlashCooldown or 0) > CurTime() then return end
+	if GettingUp(ply) then return end
 
 	local phys = data.PhysObject
 	if not IsValid(phys) then return end
