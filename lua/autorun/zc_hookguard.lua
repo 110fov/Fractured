@@ -82,7 +82,13 @@ function P.Add(key, dt)
 	if dt > (P.peak[key] or 0) then P.peak[key] = dt end
 end
 
+local cvRounds = CreateConVar("zc_profile_rounds", "0", FCVAR_ARCHIVE, "Write down what takes the time in the first seconds of every round (costs time itself)", 0, 1)
 local rawSimple
+-- by itself at the start of a round: only when somebody is looking for something
+local function StartRound(reason)
+	if cvRounds:GetBool() then P.Start(reason) end
+end
+
 function P.Start(reason)
 	local now = SysTime()
 	if P.on then P.untilT = now + PROF_LEN return end
@@ -153,6 +159,7 @@ local function TimedFn(key, fn)
 	return function(...) return done(SysTime(), fn(...)) end
 end
 
+
 function P.DeepStart()
 	if P.undo then return end
 	P.undo = {}
@@ -218,6 +225,7 @@ function P.Finish()
 	P.on = false
 	local deep = P.undo ~= nil
 	P.DeepStop()
+
 	if rawSimple then timer.Simple = rawSimple end
 	for name, fn in pairs(P.netOrig or {}) do net.Receivers[name] = fn end
 	P.netOrig = nil
@@ -282,18 +290,18 @@ hook.Add("Think", "zc_profiler", function()
 end)
 
 if SERVER then
-	hook.Add("ZB_PreRoundStart", "zc_profiler", function() P.Start("round start") end)
-	hook.Add("ZB_StartRound", "zc_profiler", function() P.Start("round start") end)
+	hook.Add("ZB_PreRoundStart", "zc_profiler", function() StartRound("round start") end)
+	hook.Add("ZB_StartRound", "zc_profiler", function() StartRound("round start") end)
 end
-hook.Add("PreCleanupMap", "zc_profiler", function() P.Start("map cleanup / new round") end)
-hook.Add("PostCleanupMap", "zc_profiler", function() P.Start("map cleanup / new round") end)
+hook.Add("PreCleanupMap", "zc_profiler", function() StartRound("map cleanup / new round") end)
+hook.Add("PostCleanupMap", "zc_profiler", function() StartRound("map cleanup / new round") end)
 if CLIENT then
 	-- the client sees a new round as a new round start time
 	local lastStart
 	timer.Create("zc_profiler_watch", 0.2, 0, function()
 		local s = zb and zb.ROUND_START
 		if s and s ~= lastStart then
-			if lastStart ~= nil then P.Start("round start") end
+			if lastStart ~= nil then StartRound("round start") end
 			lastStart = s
 		end
 	end)
@@ -392,6 +400,7 @@ local function WrapsGuarded(fn, key, depth)
 end
 
 local function Guard()
+
 	local all = hook.GetTable()
 	for _, event in ipairs(EVENTS) do
 		local list = all[event]

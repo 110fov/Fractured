@@ -88,6 +88,8 @@ end
 hook.Add("PostDrawOpaqueRenderables", "bloodpartciels", function(depth, sky, sky3d)
 	-- (this comes several times a frame: once is what is seen)
 	if depth or sky or sky3d then return end
+	-- (nor in water, mirrors and screens: every drop asks for the light where it is, and they cost as much there)
+	if hg.viewAt and isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 then return end
 	local time = CurTime()
 	-- Each droplet runs a trace on every physics step. Cap the effective step
 	-- rate so a high hg_blood_fps setting cannot turn a blood-heavy fight into

@@ -140,6 +140,7 @@ function PANEL:Init()
     local K = hg.Kit
     self:SetPos(0, 0)
     self:SetSize(w, h)
+    self.madeW, self.madeH = w, h
     self.OpenTime = RealTime()
     self.fade0 = K.Covered() -- came from another menu: already dark, nothing to fade in
     if not self.fade0 then
@@ -345,13 +346,16 @@ function PANEL:Paint(w, h)
             "Built on Z-City by uzelezz, Sadsalat, Mr.Point, Zac90, Deka and Mannytko",
             game.GetMap() .. ", " .. player.GetCount() .. (player.GetCount() == 1 and " player" or " players"),
         }
+        -- (a narrow window: what would run into the list on the left is left out)
+        local room = rx - self.mx - U(230)
         for i, text in ipairs(lines) do
-            if text ~= "" then
+            surface.SetFont(i == 3 and "FracK_Text" or "FracK_Note")
+            if text ~= "" and surface.GetTextSize(text) < room then
                 draw.SimpleText(text, i == 3 and "FracK_Text" or "FracK_Note", rx, ry, Color(170, 165, 157, (i == 3 and 220 or 110) * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
                 ry = ry - U(i == 2 and 28 or 22)
             end
         end
-        draw.SimpleText(K.Say("menu host", K.Fit(GetHostName(), "FracK_Large", w * 0.4), 0.5), "FracK_Large", rx, ry - U(6), Color(230, 226, 217, 240 * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+        draw.SimpleText(K.Say("menu host", K.Fit(GetHostName(), "FracK_Large", math.min(w * 0.4, room)), 0.5), "FracK_Large", rx, ry - U(6), Color(230, 226, 217, 240 * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
     end
     K.Grain(0, 0, w, h, 4 * fade)
 end
@@ -403,6 +407,18 @@ function PANEL:Close()
     StopMusic() -- a menu opened right after (e.g. Settings) starts its own track
 end
 vgui.Register("ZMainMenu", PANEL, "EditablePanel")
+
+-- the window of the game got another size while the menu was open: it is laid out anew
+hook.Add("OnScreenSizeChanged", "FracMenuSize", function()
+    timer.Create("FracMenuSize", 0.15, 1, function()
+        local old = MainMenu
+        if not IsValid(old) or old.Closing or old.madeW == ScrW() and old.madeH == ScrH() then return end -- (its own size is stretched by the game)
+        MainMenu = vgui.Create("ZMainMenu")
+        MainMenu:MakePopup()
+        old.hgFadeDone = true
+        old:Remove()
+    end)
+end)
 
 hook.Add("OnPauseMenuShow", "OpenMainMenu", function()
     local run = hook.Run("OnShowZCityPause")

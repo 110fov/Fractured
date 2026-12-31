@@ -12,7 +12,7 @@ local BLOW = 22 -- damage of one blow to the head: sledgehammers, maces, a ram, 
 
 function hg.InBeatdown()
 	local r = CurrentRound and CurrentRound()
-	return r and r.name == "beatdown" or false
+	return r and (r.name == "beatdown" or r.name == "overdrive") or false
 end
 
 -- the head against something at this speed: how strong the frames are, nothing below the limit

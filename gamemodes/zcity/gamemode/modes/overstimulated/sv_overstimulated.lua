@@ -162,7 +162,7 @@ local threatLoadouts = {
 	},
 	Decrepit = {
 		primary = {"weapon_mini14", "weapon_ak74u", "weapon_vpo136", "weapon_handmadesmg", "weapon_tumbera"},
-		secondary = {"weapon_revolver357", "weapon_browninghp", "weapon_px4beretta"},
+		secondary = {"weapon_revolver357", "weapon_px4beretta"},
 		throwables = {"weapon_hg_pipebomb_tpik", "weapon_hg_molotov_tpik", "weapon_hg_rgd_tpik", "weapon_breachcharge"},
 		throwableCount = 2,
 	},

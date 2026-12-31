@@ -79,7 +79,7 @@ hook.Add("PostDrawTranslucentRenderables", "Beatdown_Loot", function(depth, sky)
 	if now > look then
 		look = now + 0.4
 		loot = {}
-		for _, e in ents.Iterator() do if e:IsWeapon() and e:GetNWBool("bd_loot") and not IsValid(e:GetOwner()) then loot[#loot + 1] = e end end
+		for _, e in ents.Iterator() do if (e:IsWeapon() or e.Base == "armor_base") and e:GetNWBool("bd_loot") and not IsValid(e:GetOwner()) then loot[#loot + 1] = e end end
 	end
 	if #loot == 0 then return end
 	local eye = EyePos()

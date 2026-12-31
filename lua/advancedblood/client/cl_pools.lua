@@ -1265,7 +1265,7 @@ end
 function P.Deposit(x, y, z, n, vol, surf, ent, kind, dx, dy, dz, K, owner)
 	if not (vol > 0) then return end
 	-- (the callers have booked the blood into the pools already: what cannot lie anywhere is written off)
-	if not (vol < 1e4 and ABL.InWorld(x, y, z) and n.x * n.x + n.y * n.y + n.z * n.z > 0.5) then
+	if not C.cl.pools:GetBool() or not (vol < 1e4 and ABL.InWorld(x, y, z) and n.x * n.x + n.y * n.y + n.z * n.z > 0.5) then
 		ABL.FlowCore.Move("pool", "lost", vol)
 		return
 	end
@@ -3103,6 +3103,8 @@ function P.Clear()
 end
 
 function P.Count() return #pools end
+
+cvars.AddChangeCallback("abl_pools", function(_, _, new) if new == "0" then P.Clear() end end, "abl_pools")
 
 -- The pools of one character. (An owner that is gone owns nothing: its pools are nobody's from
 -- then on, and count only toward the limit for all.)

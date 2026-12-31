@@ -90,11 +90,23 @@ hook.Add("PostDrawTranslucentRenderables", "hg_mouth_drips", function(depth, sky
 	if depth or sky or sky3 or next(on) == nil then return end
 	local now, eye, frame = CurTime(), EyePos(), FrameNumber()
 	local far = cv:GetInt() < 2 and 260 or 750
+	local dead
 	for ply, st in pairs(on) do
 		if not IsValid(ply) or cv:GetInt() < 1 then on[ply] = nil continue end
 		local since = now - st.last
 		if since > st.lasts or since < 0 then on[ply] = nil continue end
-		local body = F.BodyOf(ply)
+		local body = ply
+		if ply:IsPlayer() then
+			body = F.BodyOf(ply)
+			if ply:Alive() then st.rag = body ~= ply and body or nil
+			elseif not IsValid(body) then body = st.rag end
+			-- whoever dies keeps what hangs there: from now on it belongs to the body that lies there,
+			-- also when the player is somebody new
+			if not ply:Alive() and IsValid(body) then
+				dead = dead or {}
+				dead[#dead + 1] = { ply, body, st }
+			end
+		end
 		if not IsValid(body) or body:IsDormant() then continue end
 		if ply == LocalPlayer() and (not hg.InOwnEyes or hg.InOwnEyes(ply)) then continue end
 		local dist = body:GetPos():Distance(eye)
@@ -233,6 +245,12 @@ hook.Add("PostDrawTranslucentRenderables", "hg_mouth_drips", function(depth, sky
 				render.EndBeam()
 			end
 		end
+	end
+	for _, d in ipairs(dead or {}) do
+		local st = d[3]
+		on[d[1]] = nil
+		st.lasts = math.max(st.lasts, now - st.last + 45)
+		if not on[d[2]] then on[d[2]] = st end
 	end
 end)
 -- blood that is coughed or thrown up

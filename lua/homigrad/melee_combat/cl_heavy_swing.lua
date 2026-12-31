@@ -99,6 +99,16 @@ local function SwordKeys()
 			P(0.02, { 9.5, 8, -4 }, { 0.2, 0.25, 0.94 }), P(0.46, { 4, 9, 4 }, { -0.55, 0.3, 0.78 }), P(0.8, { 12, 7.5, 3 }, { 0.4, 0.5, 0.77 }),
 			P(1, { 18, 2, -5.5 }, { 0.96, 0, -0.22 }), P(1.12, { 14.5, -4, -12 }, { 0.5, -0.55, -0.67 }), P(1.3, { 9, -8, -14.5 }, { -0.1, -0.72, -0.69 }), P(1.62, { 10, -2, -11 }, { 0.35, -0.4, 0.85 }),
 		},
+		-- the point: the hilt back to the ribs on the right, then both arms and the shoulder behind it
+		{
+			P(0.02, { 10, 5, -8 }, { 0.6, 0.1, 0.8 }), P(0.46, { 4.5, 8.5, -7 }, { 0.96, -0.2, 0.08 }), P(0.8, { 12.5, 5, -6.4 }, { 0.98, -0.1, 0.04 }),
+			P(1, { 20, 2, -5.5 }, { 0.995, 0, 0.02 }), P(1.12, { 21, 1.6, -5.4 }, { 0.995, 0, 0 }), P(1.3, { 14, 4, -7 }, { 0.97, -0.05, 0.14 }), P(1.62, { 10, 5.5, -9 }, { 0.6, 0.02, 0.8 }),
+		},
+		-- from the left shoulder through them to the right hip
+		{
+			P(0.02, { 9.5, -1, -4 }, { 0.2, -0.3, 0.93 }), P(0.46, { 5, -5, 3 }, { -0.55, -0.4, 0.74 }), P(0.8, { 12.5, -2.5, 2.5 }, { 0.4, -0.55, 0.74 }),
+			P(1, { 18, 4.5, -6 }, { 0.96, 0, -0.22 }), P(1.12, { 14.5, 10, -11 }, { 0.5, 0.6, -0.62 }), P(1.3, { 9, 13, -13.5 }, { -0.1, 0.76, -0.64 }), P(1.62, { 10, 8, -10.5 }, { 0.35, 0.4, 0.85 }),
+		},
 	}
 	local full = {
 		{
@@ -120,9 +130,48 @@ local function SwordKeys()
 	}
 	for _, keys in ipairs(short) do Edges(keys, false) end
 	for _, keys in ipairs(full) do Edges(keys, true) end
+	-- a thrust has no way it cuts: the edge is down
+	local function Down(keys)
+		for _, k in ipairs(keys) do
+			local d = Vector(k[4], k[5], k[6])
+			local e = Vector(0, 0, -1) + d * d.z
+			if e:LengthSqr() < 0.01 then e = Vector(1, 0, 0) - d * d.x end
+			e:Normalize()
+			k[EX], k[EY], k[EZ] = e.x, e.y, e.z
+		end
+		return keys
+	end
+	Down(short[6])
 	local own = {}
 	for i, w in ipairs(K.WIND) do own[i] = w.own end
-	return { short = short, full = full, own = own }
+	-- (these two are put in after the others: Build)
+	local stab = Down({
+		P(0, { 1.5, 9.5, -6 }, { 0.96, -0.22, 0.08 }), P(0.45, { 5, 9, -6.2 }, { 0.97, -0.17, 0.07 }), P(0.78, { 14, 5, -6 }, { 0.985, -0.08, 0.04 }),
+		P(1, { 21.5, 2, -5 }, { 0.995, 0, 0.01 }), P(1.13, { 23, 1.5, -5 }, { 0.995, 0, 0 }), P(1.34, { 17, 3.5, -6.5 }, { 0.98, -0.04, 0.1 }), P(1.7, { 10.5, 5.5, -9 }, { 0.6, 0.02, 0.8 }),
+	})
+	-- the blood is flicked off: up beside the head, down to the right with a snap, held there, and back
+	local flick = {
+		P(0.02, { 10, 6, -8 }, { 0.35, 0.15, 0.92 }), P(0.5, { 8.5, 8, -1.5 }, { -0.2, 0.35, 0.9 }), P(0.8, { 12, 10.5, -6 }, { 0.6, 0.55, 0.55 }),
+		P(1, { 12.5, 12.5, -12 }, { 0.55, 0.62, -0.56 }), P(1.12, { 12.2, 13, -12.8 }, { 0.5, 0.6, -0.64 }), P(1.34, { 12, 12.8, -12.6 }, { 0.52, 0.6, -0.61 }), P(1.7, { 10.5, 8, -10 }, { 0.4, 0.2, 0.88 }),
+	}
+	Edges(flick, false)
+	return { short = short, full = full, own = own, stab = stab, flick = flick }
+end
+
+-- slanting down from the shoulder with everything behind it: half from the side, half from above
+local function Slant(a, b)
+	local out, x, y = {}, {}, {}
+	for i, t in ipairs({ 0, 0.45, 0.78, 1, 1.13, 1.34, 1.7 }) do
+		K.Along(a, t, x)
+		K.Along(b, t, y)
+		local k = { t = t }
+		for j = 1, K.N do k[j] = ((x[j] or 0) + (y[j] or 0)) * 0.5 end
+		local len = math.sqrt(k[4] ^ 2 + k[5] ^ 2 + k[6] ^ 2)
+		if len > 0.01 then for j = 4, 6 do k[j] = k[j] / len end end
+		out[i] = k
+	end
+	Edges(out, true)
+	return out
 end
 
 local function Build()
@@ -145,6 +194,17 @@ local function Build()
 		left.own[i] = { o[1], -o[2], o[3] }
 	end
 	SETS = { R = right, L = left, sword = SwordKeys() }
+	for _, set in pairs(SETS) do
+		local full, own = {}, set.own
+		for i = 1, 4 do full[i] = set.full[i] end
+		full[5] = Slant(full[1], full[3])
+		set.full = full
+		own[5] = { (own[1][1] + own[3][1]) / 2, (own[1][2] + own[3][2]) / 2, (own[1][3] + own[3][3]) / 2 }
+		if set.stab then
+			full[6], full[7] = set.stab, Slant(full[2], full[3])
+			own[6], own[7] = { 6, -1, 0.5 }, { 8, 0.5, -4 }
+		end
+	end
 	return true
 end
 
@@ -238,8 +298,27 @@ local function Charge(wep)
 	return math.Clamp((CurTime() - start) / wep.MeleeCharge.wind, 0, 1)
 end
 
+-- blood on a sword after it cut somebody: a moment later it is flicked off
+local function Wet(wep, ply)
+	if not wep.HeavyGeo.sword then return end
+	local wet, now = wep:GetNWFloat("hgWet", 0), CurTime()
+	if wet == 0 or wep.hgFlicked == wet or now - wet > 9 or now - wet < 1.5 then return end
+	if now - (wep.GetLastAttack and wep:GetLastAttack() or 0) < 1.5 or wep.GetBlocking and wep:GetBlocking() or wep.hgDraw or ply:GetVelocity():Length2D() > 230 or Charge(wep) then return end
+	return wet
+end
+local function Shaken(wep, ply)
+	local ea = Angle(0, ply:EyeAngles().y, 0)
+	local at = ply:EyePos() + ea:Forward() * 26 + ea:Right() * 24 - Vector(0, 0, 34)
+	sound.Play("weapons/tfa_l4d_mw2019/katana/katana_swing_miss" .. math.random(2) .. ".wav", at, 60, math.random(112, 122), 0.5)
+	timer.Simple(0.12, function() sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", at - Vector(0, 0, 24), 52, math.random(140, 165), 0.22) end)
+	for i = 1, 3 do
+		local way = ea:Forward() * math.Rand(0.1, 0.7) + ea:Right() * math.Rand(0.2, 0.9) - Vector(0, 0, 1)
+		util.Decal("Blood", at, at + way * 90, ply)
+	end
+end
+
 -- what the body does in it: the short one from below comes up from the left hip
-local function BodyKind(dir, full) return not full and dir == V.LOW and hg.MeleeBody.LOWLEFT or dir end
+local function BodyKind(dir, full) if dir == 7 then return hg.MeleeBody.CHOPLEFT end return not full and dir == V.LOW and hg.MeleeBody.LOWLEFT or dir end
 local sum = {}
 -- the pose is left in sum; w, a name for what is going on, how long it takes to come over to it
 local function Target(wep, ply, st, dt, own)
@@ -260,7 +339,8 @@ local function Target(wep, ply, st, dt, own)
 		local ph = Phase(act)
 		K.Along(act.keys, ph, sum)
 		hg.MeleeBody.Whip(K.Along, act.keys, ph, sum, 4, 5, 6, EX, EY, EZ)
-		hg.MeleeBody.Follow(st, BodyKind(act.dir, act.full), act.full and ph < 1 and 0.5 + 0.5 * ph or ph, act.full and 1.05 or 0.72, dt)
+		hg.MeleeBody.Follow(st, BodyKind(act.dir, act.full), act.full and ph < 1 and 0.5 + 0.5 * ph or ph, act.flick and 0.34 or act.full and 1.05 or 0.72, dt)
+		if act.flick and not act.done and act.t >= act.hit * 0.86 then act.done = true Shaken(wep, ply) end
 		if own and act.own then
 			local k = 1 - Smooth(ph / 0.7)
 			for j = 1, 3 do sum[j] = sum[j] + act.own[j] * k end
@@ -270,7 +350,7 @@ local function Target(wep, ply, st, dt, own)
 	end
 	local x = Charge(wep)
 	if x then
-		local dir = math.Clamp(wep.GetSwingDir and wep:GetSwingDir() or 3, 1, 4)
+		local dir = math.Clamp(wep.GetSwingDir and wep:GetSwingDir() or 3, 1, wep.HeavyGeo.sword and 7 or 5)
 		local set = SetOf(wep)
 		local def, o = set.full[dir][1], set.own[dir]
 		for j = 1, N do sum[j] = def[j] end
@@ -284,7 +364,7 @@ local function Target(wep, ply, st, dt, own)
 		for j = 4, 6 do sum[j] = sum[j] + (math.sin(now * (31 + j * 3)) + math.sin(now * (23 + j * 5) + j)) * sh end
 		sum[2] = sum[2] + math.sin(now * 37) * sh * 4
 		-- the body goes further round the longer it is held
-		hg.MeleeBody.Follow(st, dir, 0.5 * Smooth(math.min(x * 1.35, 1)), 0.9 + 0.3 * k, dt)
+		hg.MeleeBody.Follow(st, BodyKind(dir, true), 0.5 * Smooth(math.min(x * 1.35, 1)), 0.9 + 0.3 * k, dt)
 		-- most of the way at once, the last of it slowly
 		return Smooth(math.min(x * 1.35, 1)) * 0.92 + 0.08 * k, "wind" .. dir, 0.28
 	end
@@ -382,6 +462,12 @@ end
 function V.Hands(wep, ply, ent)
 	if ent ~= ply or not V.Can(wep, ply) then return end
 	local st = wep.hvSt
+	local wet = not (st and (st.act or st.token ~= "none")) and Wet(wep, ply)
+	if wet then
+		wep.hgFlicked = wet
+		st = State(wep)
+		st.act = { keys = SetOf(wep).flick, dir = V.CHOP, flick = true, t = 0, hit = 0.42, len = 1.25 }
+	end
 	if not st and not (V.Test and ply == LocalPlayer()) and not Charge(wep) then return end
 	local fr = H.Frame(ply)
 	if not fr then return end
@@ -498,7 +584,7 @@ function V.View(wep)
 	ViewPunch(Angle(-dz * k, -dy * k, dy * k * 0.4))
 end
 
-local NAMES = { right = 1, left = 2, over = 3, low = 4, chop = 5 }
+local NAMES = { right = 1, left = 2, over = 3, low = 4, chop = 5, stab = 6, chopleft = 7 }
 concommand.Add("heavy_pose_test", function(_, _, args)
 	local dir = NAMES[args[1] or ""]
 	V.Test = dir and { dir = dir, t = tonumber(args[2]) or 1, full = args[3] == "full" } or nil

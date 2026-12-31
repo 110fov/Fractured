@@ -962,6 +962,13 @@ function MH.Play(killer, victim, name)
 	drain(killer, cost)
 
 	killer:SetNWString("MH_Name", name)
+	-- for the camera (client/cl_execution_cam.lua)
+	killer:SetNWEntity("MH_With", vbody)
+	if victim:IsPlayer() then
+		victim:SetNWString("MH_Name", name)
+		victim:SetNWEntity("MH_By", kbody)
+	end
+	killer:SetNWEntity("MH_By", NULL)
 	timer.Create(scene.timers[2], k.len, 1, function() finish(scene, true) end)
 
 	if k.m2 then

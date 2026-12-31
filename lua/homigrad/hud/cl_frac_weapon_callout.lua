@@ -37,10 +37,16 @@ local function IsArmorEnt(ent)
 	return istable(ent.armor) and ent.placement ~= nil and string.StartWith(ent:GetClass(), "ent_armor_")
 end
 
+-- a chair, a paint can and so on that can be fought with (sh_prop_weapons.lua): its class
+local function PropClass(ent)
+	return not ent:IsWeapon() and hg.PropWeaponOf and hg.PropWeaponOf(ent) or nil
+end
+
 -- is this something the callout handles (and the old hint plate should skip)
 function hg.WeaponCalloutActive(ent)
 	if not (cvShow:GetBool() and IsValid(ent)) then return false end
 	if ent:IsWeapon() then return not IsValid(ent:GetOwner()) end
+	if PropClass(ent) then return not ent:GetNoDraw() end
 	return IsArmorEnt(ent)
 end
 
@@ -97,8 +103,10 @@ function hg.WeaponFacts(class)
 end
 
 local function Layout(ent)
-	local class = ent:GetClass()
-	local known = not hg.IsDiscovered or hg.IsDiscovered(class)
+	local prop = PropClass(ent)
+	local class = prop or ent:GetClass()
+	-- (everybody knows what a chair is)
+	local known = prop ~= nil or not hg.IsDiscovered or hg.IsDiscovered(class)
 	local key = class .. (known and "|k|" or "|u|") .. (cvLang and cvLang:GetString() or "")
 	local L = layouts[key]
 	if L then return L end
@@ -126,14 +134,14 @@ local function Layout(ent)
 		if mass and mass > 0 then L.facts[#L.facts + 1] = { "Weight", Num(mass) .. " " .. T("kg") } end
 		L.lines = { T("E to wear") }
 	elseif known then
-		local name = hg.DiscoveryRealName and hg.DiscoveryRealName(class) or language.GetPhrase(ent:GetPrintName())
+		local name = prop and language.GetPhrase(swep.PrintName or class) or hg.DiscoveryRealName and hg.DiscoveryRealName(class) or language.GetPhrase(ent:GetPrintName())
 		L.titleStr = (T(name))
 		local cat = isstring(swep.Category) and swep.Category or ""
 		if cat == "Other" then cat = "" end
 		cat = string.gsub(T(cat), "^[^%-]+%s%-%s", "") -- "Weapons - Pistols" -> "Pistols"
 		L.sub = cat ~= "" and cat or nil
 		L.facts = Facts(swep)
-		local desc = hg.DiscoveryDescription and hg.DiscoveryDescription(class) or ""
+		local desc = prop and (swep.Instructions or "") or hg.DiscoveryDescription and hg.DiscoveryDescription(class) or ""
 		if desc == "No notes on this one." then desc = "" end
 		desc = string.gsub(desc, "\n.*$", "") -- first paragraph only; the rest is controls
 		L.lines = desc ~= "" and Wrap(T(desc), "FracCallout_Body", maxW, 3) or {}

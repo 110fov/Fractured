@@ -1,9 +1,7 @@
 -- Drink and drugs that are not in organism/tier_1/modules/sv_opioid.lua, and putting them into
 -- something somebody else is going to swallow or smoke.
 --
---   alcohol       org.hgBooze: 1 = one bottle. A little takes pain and fear away, from about one
---                 and a half on they are drunk (sh_drunk.lua): they stumble with some control, can
---                 be led by the arm, are sick, and far beyond that they pass out. Nobody dies of it
+--   alcohol       sh_alcohol.lua
 --   thebaine      org.hgTheb: half a vial kills pain and slows the heart. More than that and the
 --                 muscles start to jerk by themselves, down to cramps that throw them to the floor.
 --                 The body gets used to it (ply.hgThebTol)
@@ -24,7 +22,7 @@ local clamp, min, max, sin, rand, random = math.Clamp, math.min, math.max, math.
 D.NAMES = { thebaine = "Thebaine", oxymorphone = "Oxymorphone", ketamine = "Ketamine" }
 D.VIALS = { weapon_thebaine = "thebaine", weapon_oxymorphone = "oxymorphone", weapon_ketamine = "ketamine" }
 -- what they can be put into
-D.INTO = { weapon_bigconsumable = true, weapon_smallconsumable = true, weapon_hg_beer = true, weapon_hg_cigs = true, weapon_painkillers = true }
+D.INTO = { weapon_bigconsumable = true, weapon_smallconsumable = true, weapon_hg_beer = true, weapon_hg_wine = true, weapon_hg_whiskey = true, weapon_hg_cigs = true, weapon_painkillers = true }
 
 function D.CanLace(ent) return IsValid(ent) and D.INTO[ent:GetClass()] or false end
 
@@ -103,18 +101,13 @@ if SERVER then
 		v = math.Round(v, 2)
 		if ply[key .. "Sent"] ~= v then ply[key .. "Sent"] = v ply:SetNWFloat(key, v) end
 	end
-	local function Calm(org, k)
-		for _, n in ipairs({ "fear", "anxiety", "anger", "despair" }) do if org[n] then org[n] = max(org[n] - k, 0) end end
-	end
 
-	local WARM = { "That's warm all the way down.", "Better. Much better.", "It doesn't hurt as much now." }
-	local DRUNK = { "The floor keeps moving.", "I'm fine. I'm totally fine.", "How many of those did I have?", "Whoa... easy... easy...", "Everybody here is so nice." }
 	local JERK = { "My arm moved by itself.", "Stop... twitching...", "My jaw is locking up.", "Every sound makes me jump." }
 	local COLD = { "I'm so cold...", "My heart is going so slow.", "My legs are water.", "I just need to lie down." }
 	local FLOAT = { "My hands are very far away.", "I can't feel my face.", "Am I moving, or is the room?", "None of this is happening to me." }
 
 	hook.Add("Org Clear", "hg_frac_drugs", function(org)
-		org.hgBooze, org.hgTheb, org.hgOxy, org.hgKet, org.hgNic = nil, nil, nil, nil, nil
+		org.hgTheb, org.hgOxy, org.hgKet, org.hgNic = nil, nil, nil, nil
 		org.hgJerk, org.hgKHole = nil, nil
 		local ply = org.owner
 		if IsValid(ply) and ply:IsPlayer() then NW(ply, "hgKet", 0) NW(ply, "hgNic", 0) end
@@ -124,35 +117,6 @@ if SERVER then
 		if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
 		local now = CurTime()
 		dt = clamp(dt or 0, 0, 0.5)
-
-		local b = org.hgBooze or 0
-		if b > 0 then
-			org.hgBooze = max(b - dt / 210, 0)
-			org.analgesia = max(org.analgesia or 0, min(b * 0.34, 0.8))
-			Calm(org, dt * 0.05 * min(b, 1.5))
-			if b > 0.25 then Tell(ply, "booze_warm", 120, WARM) end
-			local k = clamp((b - 1.1) / 1.5, 0, 1)
-			if k > 0.02 then
-				ply:SetNWFloat("hgDrunkFade", 1)
-				ply:SetNWFloat("hgDrunkTill", now + 3)
-				NW(ply, "hgDrunkK", 0.3 + 0.7 * k)
-				org.slur = max(org.slur or 0, 0.25 + 0.55 * k)
-				if k > 0.15 then Tell(ply, "booze_drunk", 26, DRUNK) end
-				if k > 0.5 then
-					org.hgBoozeSick = org.hgBoozeSick or now + rand(14, 30)
-					if now > org.hgBoozeSick then
-						org.hgBoozeSick = now + rand(28, 60)
-						org.hgBooze = b - 0.22
-						if hg.QueueVomit then hg.QueueVomit(ply, rand(0.2, 1), hg.PUKE_FOOD, rand(0.4, 0.8), { "Oh no... it's coming back up..." }) end
-					end
-				end
-				-- (out cold, but the breath goes on)
-				if b > 3.2 then
-					org.hgBoozeOut = org.hgBoozeOut or now + rand(4, 10)
-					if now > org.hgBoozeOut then org.unconUntil = max(org.unconUntil or 0, now + 1.5) end
-				else org.hgBoozeOut = nil end
-			end
-		end
 
 		local t = org.hgTheb or 0
 		if t > 0 then
@@ -243,7 +207,7 @@ if SERVER then
 		elseif D.NAMES[what] then D.Give(ply, what, much)
 		elseif what == "heroin" or what == "fentanyl" or what == "morphine" then org.opioidType = what org.analgesiaAdd = min((org.analgesiaAdd or 0) + much, 4)
 		elseif what == "sober" then
-			for _, key in ipairs({ "hgBooze", "hgTheb", "hgOxy", "hgKet", "hgNic" }) do org[key] = nil end
+			for _, key in ipairs({ "hgBooze", "hgBoozeIn", "hgTheb", "hgOxy", "hgKet", "hgNic" }) do org[key] = nil end
 			org.analgesia, org.analgesiaAdd, org.opioidOverdose, org.opioidOdSince = 0, 0, 0, nil
 			ply:SetNWFloat("hgDrunkTill", 0)
 			NW(ply, "hgKet", 0) NW(ply, "hgNic", 0)

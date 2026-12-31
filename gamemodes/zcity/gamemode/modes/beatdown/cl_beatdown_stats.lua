@@ -14,8 +14,10 @@ local function T(s) return hg.LangTranslate and hg.LangTranslate(s) or s end
 local WHITE = Color(250, 245, 232)
 local PAGE = 11.5 -- seconds the teams are up, then the people
 
--- how they celebrate, one after the other
-local ACTS = { "taunt_dance", "taunt_robot", "taunt_muscle", "gesture_wave", "taunt_cheer", "gesture_salute", "taunt_laugh", "gesture_bow", "taunt_persistence" }
+-- how they celebrate, one after the other. (The plain names, "taunt_dance", are only a layer that
+-- fades in and out over nothing: at both ends of them people stood there with their arms out.
+-- These are the whole movement; from one to the next S.Lineup turns one pose into the other.)
+local ACTS = { "taunt_dance_base", "taunt_robot_base", "taunt_muscle_base", "gesture_wave_original", "taunt_cheer_base", "gesture_salute_original", "taunt_laugh_base", "gesture_bow_original", "taunt_persistence_base" }
 local function Act(i, e)
 	if not e.bdActs then
 		e.bdActs = {}
@@ -24,12 +26,13 @@ local function Act(i, e)
 			local seq = e:LookupSequence(ACTS[(i * 4 - 4 + n) % #ACTS + 1])
 			if seq and seq > 0 then e.bdActs[#e.bdActs + 1] = seq end
 		end
-		e.bdActAt, e.bdActN = RealTime(), 1
+		e.bdActN = 1
 	end
 	if #e.bdActs == 0 then return end
 	local seq = e.bdActs[e.bdActN]
-	if RealTime() - e.bdActAt > max(e:SequenceDuration(seq), 1) + 0.05 then
-		e.bdActN, e.bdActAt = e.bdActN % #e.bdActs + 1, RealTime()
+	-- (the next one takes over while this one is still coming to rest)
+	if e.bdAct == seq and e:GetCycle() >= 1 - 0.3 / max(e:SequenceDuration(seq), 1) then
+		e.bdActN = e.bdActN % #e.bdActs + 1
 		seq = e.bdActs[e.bdActN]
 	end
 	return seq

@@ -153,7 +153,10 @@ function ZCBlood.IsInPool(pos)
 	return poolAt(pos) ~= nil
 end
 
+local cvPools
 local function startPool(ent, from)
+	cvPools = cvPools or GetConVar("abl_pools")
+	if cvPools and not cvPools:GetBool() then return end
 	local trace = util_TraceLine({start = from + vector_up * 16, endpos = from - vector_up * 128, mask = MASK_DEADSOLID, filter = ent})
 	if not trace.Hit then return end
 

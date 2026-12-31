@@ -208,10 +208,11 @@ function MODE:GiveLoadout(ply)
 		AllowTwoMains(ply)
 
 		-- 7.62x39 BP, 7.62x51 M993, 9x19 PBP and 5.56 M995 are the AP rounds.
-		GiveWeaponWithReserve(ply, "weapon_akm_nh1997", SPARE_MAGS, 3)
+		-- (akm_nh1997, g3_nh1997 and xm15_dissipator_nh1997 belong here: no model for now)
+		GiveWeaponWithReserve(ply, "weapon_akm", SPARE_MAGS, 3)
 
 		local index = ply.ShootoutRobberIndex or 1
-		local second = index == 1 and "weapon_g3_nh1997" or "weapon_xm15_dissipator_nh1997"
+		local second = index == 1 and "weapon_sr25" or "weapon_m4a1"
 
 		if index == 1 then
 			GiveWeaponWithReserve(ply, second, SPARE_MAGS, 2)
@@ -224,8 +225,8 @@ function MODE:GiveLoadout(ply)
 		timer.Simple(0.5, function()
 			if not IsValid(ply) or not ply:Alive() then return end
 
-			if not ply:HasWeapon("weapon_akm_nh1997") then
-				GiveWeaponWithReserve(ply, "weapon_akm_nh1997", SPARE_MAGS, 3)
+			if not ply:HasWeapon("weapon_akm") then
+				GiveWeaponWithReserve(ply, "weapon_akm", SPARE_MAGS, 3)
 			end
 
 			if not ply:HasWeapon(second) then

@@ -30,7 +30,7 @@ function hg.IsDiscoverable(class)
 	if not class or EXEMPT[class] then return false end
 	if string.find(class, "hands", 1, true) then return false end
 	local stored = weapons.GetStored(class)
-	if not stored then return false end
+	if not stored or stored.hgNoModel then return false end
 	return true
 end
 

@@ -1,7 +1,7 @@
 -- Throwing up. What comes up is what was in there: food, food with blood in it when something
 -- inside is torn, or thin bile once the stomach is empty.
 --   a hard blow to the liver              food; a sledgehammer, a mace or a bullet: blood and food
---   a bad head wound, a fit, posturing    now and then, often without any warning
+--   a bad head wound                      only in a fit, while posturing or out cold, and seldom
 --   a beheaded body                       a small chance (sv_emotion.lua)
 --   heat, morphine, TZP                   (sv_util.lua, sv_opioid.lua, sh_tzp.lua)
 -- Blood from inside alone is hg.organism.Vomit (sv_blood.lua), as before.
@@ -154,7 +154,7 @@ local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vo
 		if not org or not org.alive or org.otrub and not open then return end
 		if (org.hgLiverNext or 0) > CurTime() then return end
 		local bad = open and 0.55 + weight / 160 or heavy and 0.5 + weight / 90 or (weight - 26) / 26
-		local sick = open and 0.8 or heavy and 1 or clamp((weight - 9) / 15, 0, 1) ^ 1.3
+		local sick = open and 0.3 or heavy and 0.5 or 0.35 * clamp((weight - 14) / 20, 0, 1) ^ 1.3
 		if weight < 9 and not open then return end
 		org.hgLiverNext = CurTime() + 3
 		-- it folds you up: no air, legs like water, even before it hurts
@@ -212,16 +212,8 @@ local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vo
 	-- the head
 	---------------------------------------------------------------------------
 	local dizzy = { "The room won't stop turning. I couldn't keep it down.", "My head... it just came up.", "I didn't even feel it coming." }
-
-	hook.Add("HomigradDamage", "hg_puke_head", function(victim, dmgInfo, hitgroup)
-		if hitgroup ~= HITGROUP_HEAD or not dmgInfo then return end
-		local ply = Owner(victim)
-		if not ply or not ply.organism or (ply.hgHeadSickNext or 0) > CurTime() then return end
-		local raw = hg.RawHitDamage and hg.RawHitDamage(dmgInfo) or dmgInfo:GetDamage()
-		if raw < 20 then return end
-		ply.hgHeadSickNext = CurTime() + 20
-		if rand(0, 1) < clamp((raw - 14) / 80, 0.08, 0.5) then hg.QueueVomit(ply, rand(4, 13), FOOD, rand(0.5, 0.9), dizzy) end
-	end)
+	-- (a blow to the head alone makes nobody sick any more: only a fit or being out cold does)
+	hook.Remove("HomigradDamage", "hg_puke_head")
 
 	timer.Create("hg_puke_brain", 2, 0, function()
 		local now = CurTime()
@@ -230,11 +222,11 @@ local SOUNDS = { "vomit/vomit1.mp3", "vomit/vomit2.mp3", "vomit/vomit3.mp3", "vo
 			if not org or org.headamputated or (org.hgSickNext or 0) > now then continue end
 			local trauma = max((org.brainHemorrhage or 0) * 1.4, ((org.hgHeadTraumaUntil or 0) > now or (org.skull or 0) >= 0.5) and (org.brain or 0) or 0)
 			local every
-			if org.seizureActive then every = 15
-			elseif org.hgPostureVariant then every = 24
-			elseif trauma > 0.12 then every = 85 - 45 * clamp(trauma, 0, 1) end
+			if org.seizureActive then every = 70
+			elseif org.hgPostureVariant then every = 110
+			elseif org.otrub and trauma > 0.2 then every = 190 - 70 * clamp(trauma, 0, 1) end
 			if every and random() < 2 / every then
-				org.hgSickNext = now + rand(12, 26)
+				org.hgSickNext = now + rand(45, 80)
 				-- (out cold it only runs out of them)
 				local much = org.otrub and rand(0.3, 0.5) or org.seizureActive and rand(0.35, 0.6) or rand(0.6, 1)
 				if hg.Puke(ply, FOOD, much) and not org.otrub and not org.seizureActive and ply.Notify then ply:Notify(dizzy[random(#dizzy)], 8, "puke", 1.2) end

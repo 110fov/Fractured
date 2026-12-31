@@ -36,6 +36,7 @@ function G.Worn(ply) return IsValid(ply) and ply:GetNWBool("hgBodyCam", false) a
 function hg.LensOn()
 	cvOn, cvAllow = cvOn or GetConVar("hg_gopro"), cvAllow or GetConVar("hg_allow_gopro")
 	if G.Worn(LocalPlayer()) then return true end
+	if hg.ExecutionCam and hg.ExecutionCam.on then return true end -- (cl_execution_cam.lua)
 	return cvOn and cvOn:GetBool() or false
 end
 

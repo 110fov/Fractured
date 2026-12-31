@@ -6,6 +6,9 @@
 -- right moves along the edge hand over hand, duck lets go. They slip when the strength
 -- runs out, and only pull themselves up if nothing is pressed for a long time.
 --
+-- Only for people who did not mean to go over: tripped, knocked, shoved or stumbling. Whoever
+-- walks or jumps off by themselves just falls.
+--
 -- hg_ledge_grab 0/1         on or off
 -- hg_ledge_chance 0-2       how often it works, 1 = normal
 
@@ -430,6 +433,30 @@ local function Begin(ply, rag, L)
 	ply.hgLedgeDuck = ply:KeyDown(IN_DUCK)
 end
 
+-- did somebody or something else send them over the edge? Noted when the feet leave the ground
+-- (hit, shoved: hgPushedAt) or when the body goes limp without their own doing
+local function Note(ply, now)
+	if ply:OnGround() or ply:WaterLevel() > 0 then ply.hgWentOver = nil return end
+	if ply.hgWentOver == nil then ply.hgWentOver = now - (ply.hgPushedAt or -99) < 1.2 end
+end
+hook.Add("EntityTakeDamage", "hg_ledge_pushed", function(ent, dmg)
+	if not ent:IsPlayer() or dmg:IsDamageType(DMG_FALL) then return end
+	local by = dmg:GetAttacker()
+	if IsValid(by) and by ~= ent or dmg:IsExplosionDamage() then ent.hgPushedAt = CurTime() end
+end)
+local function Unwilling(ply, now)
+	if now - (ply.hgPushedAt or -99) < 1.5 then return true end
+	return ply.hgWentOver == true
+end
+-- gone limp: a stumble, a trip or a blow does it; the ragdoll key does not
+hook.Add("Ragdoll_Create", "hg_ledge_pushed", function(ply)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local now = CurTime()
+	-- walked off and only then went limp in the air: that is still their own doing
+	local own = now - (ply.hgVoluntaryFakeAt or -99) < 0.3 or ply.hgWentOver == false
+	ply.hgWentOver = not own or now - (ply.hgPushedAt or -99) < 1.5
+end)
+
 hook.Add("Think", "hg_ledge_grab", function()
 	if not hg.BodyDrive then return end
 	local now, dt = CurTime(), min(FrameTime(), 0.05)
@@ -439,7 +466,8 @@ hook.Add("Think", "hg_ledge_grab", function()
 		LG.next = now + 0.045
 		if cvOn:GetBool() then
 			for _, ply in player.Iterator() do
-				if ply:Alive() and now >= (ply.hgLedgeNext or 0) then
+				if not IsValid(ply.FakeRagdoll) then Note(ply, now) end
+				if ply:Alive() and now >= (ply.hgLedgeNext or 0) and Unwilling(ply, now) then
 					local rag = ply.FakeRagdoll
 					if IsValid(rag) then
 						local vel = rag:GetVelocity()

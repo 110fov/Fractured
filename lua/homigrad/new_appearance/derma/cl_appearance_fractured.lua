@@ -97,8 +97,9 @@ local function Dress(ent, tbl)
 end
 local function OwnColor(ent) return ent:GetNWVector("PlayerColor", Vector(1, 1, 1)) end
 
-local function WearAccessories(ent, list)
+local function WearAccessories(ent, list, colors)
 	ent.PredictedAccessories = list
+	ent.hgClothColors = colors or {}
 	for _, name in ipairs(list or {}) do
 		local data = hg.Accessories and hg.Accessories[name]
 		if data and DrawAccesories then DrawAccesories(ent, ent, name, data, false, true) end
@@ -116,7 +117,7 @@ local Sheet, SheetMat
 -- how the camera stands for each: height, how many units fit in the picture, turned
 local SHOT = {
 	look = { 57, 31, 14 }, model = { 63, 21, 14 }, facemap = { 65.5, 12, 8 }, hat = { 67, 17, 24 }, face = { 65.5, 13.5, 24 }, face2 = { 65.5, 13.5, 24 },
-	body = { 50, 36, 28 }, back = { 50, 36, 152 }, gloves = { 38, 17, 60, "ValveBiped.Bip01_R_Hand" }, jacket = { 49, 31, 14 }, pants = { 22, 44, 14 }, boots = { 5, 19, 32 },
+	robe = { 34, 78, 28 }, body = { 50, 36, 28 }, back = { 50, 36, 152 }, gloves = { 38, 17, 60, "ValveBiped.Bip01_R_Hand" }, jacket = { 49, 31, 14 }, pants = { 22, 44, 14 }, boots = { 5, 19, 32 },
 }
 
 function Photos.Reset()
@@ -181,6 +182,7 @@ local function Take(job)
 	if seq and seq >= 0 then ent:ResetSequence(seq) end
 	ent:SetCycle(0)
 	Dress(ent, look)
+	hg.Cloth.Ready(look.AAttachments, look.AColors)
 	ent:InvalidateBoneCache()
 	ent:SetupBones()
 
@@ -221,7 +223,7 @@ local function Take(job)
 		render.SetColorModulation(1, 1, 1)
 		local ok, err = pcall(function()
 			ent:DrawModel()
-			WearAccessories(ent, look.AAttachments)
+			WearAccessories(ent, look.AAttachments, look.AColors)
 		end)
 		render.SetColorModulation(1, 1, 1)
 		render.SuppressEngineLighting(false)
@@ -309,7 +311,7 @@ function hg.BuildFracAppearance(scr)
 			end,
 			shot = function(k)
 				local a = hg.Accessories[k]
-				return id == "body" and a and a.placement == "spine" and "back" or id
+				return a and a.shot or id == "body" and a and a.placement == "spine" and "back" or id
 			end,
 			wear = function(look, k) look.AAttachments = { k } end,
 		}
@@ -384,13 +386,65 @@ function hg.BuildFracAppearance(scr)
 	}
 	local function NameOf(s, v) return s.name and s.name(v) or string.NiceName(tostring(v)) end
 
+	-- the colour drawer is about the clothes, or about one of the things worn with them: a hat,
+	-- a mask, a scarf, the cloth or the pattern of a keffiyeh (sh_cloth.lua).
+	-- A part is { what, its name, its colour, what it is on }; without a colour it is as it was made
+	local Dye = {}
+	function Dye.Parts()
+		local out, on = {}, {}
+		for _, key in ipairs(tbl.AAttachments) do
+			for _, part in ipairs(hg.Cloth.PartsOf(key)) do
+				if not on[part] then
+					on[part] = true
+					local label = AccName(key)
+					for _, p in ipairs(hg.Cloth.Parts) do if p[1] == part then label = p[2] end end
+					out[#out + 1] = { part, label, tbl.AColors and tbl.AColors[part] or hg.Cloth.Default[part], key }
+				end
+			end
+		end
+		return out
+	end
+	function Dye.Of(part)
+		if not part then return tbl.AColor or color_white end
+		return hg.Cloth.Color(tbl.AColors and tbl.AColors[part] or hg.Cloth.Default[part] or 0xFFFFFF)
+	end
+	function Dye.Get() return Dye.Of(state.dye) end
+	function Dye.Set(c)
+		if not state.dye then tbl.AColor = Color(c.r, c.g, c.b) return end
+		tbl.AColors = tbl.AColors or {}
+		tbl.AColors[state.dye] = hg.Cloth.Number(c)
+	end
+	function Dye.Clear() if tbl.AColors and state.dye then tbl.AColors[state.dye] = nil end end
+	function Dye.Own() return state.dye and tbl.AColors and tbl.AColors[state.dye] ~= nil end
+	-- where to look while it is coloured
+	function Dye.Focus(key)
+		local a = hg.Accessories[key]
+		local place = a and a.placement
+		return a and a.shot == "robe" and "All" or (place == "torso" or place == "spine") and "Torso" or "Face"
+	end
+	-- one colour; one that was never chosen is an empty ring
+	function Dye.Dot(x, y, r, n)
+		if n then
+			local c = hg.Cloth.Color(n)
+			K.Disc(x, y, r, c.r, c.g, c.b, 255)
+		else
+			K.Disc(x, y, r, 150, 146, 139, 255)
+			K.Disc(x, y, r * 0.68, 30, 28, 27, 255)
+		end
+	end
+	function Dye.Key()
+		local out = {}
+		for part, n in SortedPairs(tbl.AColors or {}) do out[#out + 1] = part .. "=" .. tostring(n) end
+		return table.concat(out, ",")
+	end
+
 	-- the look as it was last settled on: trying something on does not count, so the
 	-- photographs are not all taken again for it
 	local settled, settledKey
 	local function Settle()
 		settled = table.Copy(tbl)
 		local c = tbl.AColor or color_white
-		settledKey = table.concat({ tostring(tbl.AModel), tostring(tbl.AFacemap), tostring(tbl.AClothes.main), tostring(tbl.AClothes.pants), tostring(tbl.AClothes.boots), tostring(tbl.ABodygroups.HANDS), c.r, c.g, c.b }, "|")
+		settledKey = table.concat({ tostring(tbl.AModel), tostring(tbl.AFacemap), tostring(tbl.AClothes.main), tostring(tbl.AClothes.pants), tostring(tbl.AClothes.boots), tostring(tbl.ABodygroups.HANDS), c.r, c.g, c.b, Dye.Key() }, "|")
 	end
 	Settle()
 	local Refill -- the drawer again, for another person or another part
@@ -573,7 +627,7 @@ function hg.BuildFracAppearance(scr)
 	end
 	local function StepFx()
 		local now = RealTime()
-		shown.AColor = tbl.AColor
+		shown.AColor, shown.AColors = tbl.AColor, tbl.AColors
 		local n = 0
 		for _, s in ipairs(slots) do
 			if s.kind ~= "colour" then
@@ -718,7 +772,7 @@ function hg.BuildFracAppearance(scr)
 		for i = 1, #worn do worn[i] = nil end
 		for i, name in ipairs(list) do worn[i] = name end
 		for _, s in ipairs(slots) do if s.idx and fx[s.id] and worn[s.idx] then worn[s.idx] = "none" end end
-		WearAccessories(ent, worn)
+		WearAccessories(ent, worn, shown.AColors)
 		ent.PredictedAccessories = list
 		for _, s in ipairs(slots) do if s.idx and fx[s.id] then WearFx(ent, s, fx[s.id]) end end
 	end
@@ -878,7 +932,12 @@ function hg.BuildFracAppearance(scr)
 			if s.kind == "colour" then
 				local c = tbl.AColor or color_white
 				K.Disc(x + U(21), h * 0.78, U(8), c.r, c.g, c.b, 255)
-				if s.locked then draw.SimpleText("kept", "FracK_Small", x + U(38), h * 0.78, Color(200, 92, 84), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+				-- (and those of what is worn over them)
+				local parts = Dye.Parts()
+				for j, p in ipairs(parts) do
+					Dye.Dot(x + U(21) + j * U(20), h * 0.78, U(8), p[3])
+				end
+				if s.locked then draw.SimpleText("kept", "FracK_Small", x + U(38) + #parts * U(20), h * 0.78, Color(200, 92, 84), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
 			else
 				local text = K.Fit(NameOf(s, s.get()) .. (s.locked and ", kept" or ""), "FracK_Small", w - U(20))
 				draw.SimpleText(text, "FracK_Small", x + U(12), h * 0.78, s.locked and Color(200, 92, 84) or SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
@@ -948,13 +1007,51 @@ function hg.BuildFracAppearance(scr)
 
 		if s.kind == "colour" then
 			local before
+			-- which colour: only asked when something is worn with the clothes
+			local parts, high = Dye.Parts(), 0
+			local there
+			for _, p in ipairs(parts) do if p[1] == state.dye then there = true end end
+			if not there then state.dye = nil end
+			if #parts > 0 then
+				local across = math.min(#parts + 1, cols)
+				local bw = math.floor((drawW - U(30)) / across)
+				high = U(8) + math.ceil((#parts + 1) / across) * U(42)
+				for i = 0, #parts do
+					local part, label = i > 0 and parts[i][1] or nil, i > 0 and parts[i][2] or "Clothes"
+					local b = vgui.Create("DButton", d)
+					b:SetText("")
+					b:SetPos(U(4) + i % across * bw, U(4) + math.floor(i / across) * U(42))
+					b:SetSize(bw, U(38))
+					b.k, b.on = 0, 0
+					b.Paint = function(self, w, h)
+						local hot = self:IsHovered()
+						if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+						self.was = hot
+						self.k = K.To(self.k, hot and 1 or 0, 14)
+						self.on = K.To(self.on, state.dye == part and 1 or 0, 13)
+						local k = K.Out(math.max(self.k * 0.999, self.on))
+						K.Stroke(0, U(4), w - U(6), h - U(8), k, 221, 216, 205, 255)
+						Dye.Dot(U(16), h / 2, U(6), not part and hg.Cloth.Number(Dye.Of()) or tbl.AColors and tbl.AColors[part] or hg.Cloth.Default[part])
+						local v = Lerp(k, 205, 18)
+						draw.SimpleText(K.Say("ap dye" .. (part or ""), K.Fit(label, "FracK_Small", w - U(38)), 0.05 + i * 0.05), "FracK_Small", U(28), h / 2, Color(v, v, v * 0.98), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+						return true
+					end
+					b.DoClick = function()
+						surface.PlaySound("shitty/tap_depress.wav")
+						state.dye = part
+						state.focus = part and Dye.Focus(parts[i][4]) or "Torso"
+						Settle()
+						Refill()
+					end
+				end
+			end
 			local mixer = vgui.Create("DColorMixer", d)
-			mixer:SetPos(U(4), U(8))
+			mixer:SetPos(U(4), U(8) + high)
 			mixer:SetSize(drawW - U(30), U(280))
 			mixer:SetPalette(false)
 			mixer:SetAlphaBar(false)
 			mixer:SetWangs(true)
-			mixer:SetColor(tbl.AColor or color_white)
+			mixer:SetColor(Dye.Get())
 			for _, id in ipairs({ "txtR", "txtG", "txtB" }) do
 				if IsValid(mixer[id]) then mixer[id]:SetTextColor(PALE) mixer[id]:SetFont("FracK_Small") end
 			end
@@ -964,7 +1061,7 @@ function hg.BuildFracAppearance(scr)
 				-- one drag is one step back
 				if not before then before = Snapshot() Remember(before) end
 				self.quiet = RealTime()
-				tbl.AColor = Color(c.r, c.g, c.b)
+				Dye.Set(c)
 			end
 			mixer.Think = function(self)
 				if before and RealTime() - self.quiet > 0.4 and not input.IsMouseDown(MOUSE_LEFT) then before = nil Settle() end
@@ -976,10 +1073,10 @@ function hg.BuildFracAppearance(scr)
 				local b = vgui.Create("DButton", d)
 				b:SetText("")
 				b:SetSize(cell, cell)
-				b:SetPos(U(4) + (i - 1) % per * cell, U(312) + math.floor((i - 1) / per) * cell)
+				b:SetPos(U(4) + (i - 1) % per * cell, U(312) + high + math.floor((i - 1) / per) * cell)
 				b.k, b.on = 0, 0
 				b.Paint = function(self, w, h)
-					local cur = tbl.AColor or color_white
+					local cur = Dye.Get()
 					local hot = self:IsHovered()
 					if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
 					self.was = hot
@@ -994,7 +1091,38 @@ function hg.BuildFracAppearance(scr)
 					Remember()
 					ready = false
 					mixer:SetColor(Color(c.r, c.g, c.b))
-					tbl.AColor = Color(c.r, c.g, c.b)
+					Dye.Set(c)
+					Settle()
+					Foley()
+					timer.Simple(0, function() ready = true end)
+				end
+			end
+			-- no colour at all: the way it was made
+			if state.dye then
+				local b = vgui.Create("DButton", d)
+				b:SetText("")
+				b:SetPos(U(4), U(320) + high + math.ceil(#CLOTH / per) * cell)
+				b:SetSize(drawW - U(30), U(38))
+				b.k, b.on = 0, 0
+				b.Paint = function(self, w, h)
+					local hot = self:IsHovered()
+					if hot and not self.was then surface.PlaySound("ui/buttonrollover.wav") end
+					self.was = hot
+					self.k = K.To(self.k, hot and 1 or 0, 14)
+					self.on = K.To(self.on, Dye.Own() and 0 or 1, 13)
+					local k = K.Out(math.max(self.k * 0.999, self.on))
+					K.Stroke(0, U(4), U(150), h - U(8), k, 221, 216, 205, 255)
+					Dye.Dot(U(16), h / 2, U(6), hg.Cloth.Default[state.dye])
+					local v = Lerp(k, 205, 18)
+					draw.SimpleText(K.Say("ap made", "As it was made", 0.2), "FracK_Small", U(28), h / 2, Color(v, v, v * 0.98), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					return true
+				end
+				b.DoClick = function()
+					if not Dye.Own() then return end
+					Remember()
+					ready = false
+					Dye.Clear()
+					mixer:SetColor(Dye.Get())
 					Settle()
 					Foley()
 					timer.Simple(0, function() ready = true end)
@@ -1343,6 +1471,11 @@ function hg.BuildFracAppearance(scr)
 			if s.kind == "colour" then
 				local c = HSVToColor(math.random(0, 359), math.Rand(0.1, 0.6), math.Rand(0.15, 0.85))
 				tbl.AColor = Color(c.r, c.g, c.b)
+				-- a pattern has to show on its cloth: one light, one dark
+				local light, dark = { 3, 4, 15 }, { 1, 5, 7, 8, 9, 11, 12, 14 }
+				local a, b = CLOTH[light[math.random(#light)]], CLOTH[dark[math.random(#dark)]]
+				if math.random() < 0.3 then a, b = b, a end
+				tbl.AColors = { keffiyeh = hg.Cloth.Number(a), pattern = hg.Cloth.Number(b), qamis = hg.Cloth.Number(CLOTH[math.random(#CLOTH)]) }
 			else
 				local opts = s.options()
 				if s.kind == "acc" then

@@ -696,6 +696,7 @@ MODE.LootTable = {
 		{0.25,"weapon_hg_axe"},
 		{0.25,"weapon_hg_sledgehammer"},
 		{0.12,"weapon_hg_mace"},
+		{0.12,"weapon_hg_katana"},
 		{0.27, "ent_armor_helmet2"},
 	}},
 	{16, {
@@ -710,7 +711,7 @@ MODE.LootTable = {
 		{9,"weapon_cz75"},
 		{9,"weapon_px4beretta"},
 		{9,"weapon_m9beretta"},
-		{7,"weapon_browninghp"},
+		--{7,"weapon_browninghp"}, -- no model
 		{7,"weapon_fn45"},
 		--{7,"weapon_ab10"},
 		{7,"weapon_pm9"},
@@ -742,6 +743,7 @@ MODE.LootTable = {
 		{0.1,"weapon_hg_axe"},
 		{0.1,"weapon_hg_sledgehammer"},
 		{0.05,"weapon_hg_mace"},
+		{0.05,"weapon_hg_katana"},
 	}},
 	{8, {
 		{5,"weapon_doublebarrel"},

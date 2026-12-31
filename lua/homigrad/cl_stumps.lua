@@ -568,9 +568,41 @@ local function Next(ent, mdl, bone, guess)
 	return true
 end
 
+-- Everything from this bone on drawn together into the joint. Used while a stump is still being
+-- measured, and for bodies that cannot be: a hand left where it was, with nothing between it and the
+-- elbow, pulled the sleeve out to a long thin string
+function hg.FoldAway(ent, bone)
+	local m = ent:GetBoneMatrix(bone)
+	if not m then return end
+	local at = m:GetTranslation()
+	local parent = ent:GetBoneParent(bone)
+	local pm = parent and parent >= 0 and ent:GetBoneMatrix(parent)
+	-- (never further off than the bone is long, wherever its own body has gone)
+	if pm then
+		local from, long = pm:GetTranslation(), ent:BoneLength(bone) or 11
+		if long > 1 then at = from + (pm:GetForward()) * (long * 0.9) end
+	end
+	local mdl = ent:GetModel() or ""
+	fits[mdl] = fits[mdl] or {}
+	local below = fits[mdl].below or {}
+	fits[mdl].below = below
+	if not below[bone] then
+		below[bone] = {}
+		for id in pairs(Below(ent, bone)) do below[bone][#below[bone] + 1] = id end
+	end
+	for _, id in ipairs(below[bone]) do
+		local bm = ent:GetBoneMatrix(id)
+		if bm then
+			bm:SetTranslation(at)
+			bm:SetScale(NOTHING)
+			ent:SetBoneMatrix(id, bm)
+		end
+	end
+end
+
 -- called for every body with something missing, with the bones of this frame ready
 function hg.DrawStump(ent, ply, limb, bone, code)
-	local cut = code >= 200
+	local cut, high = code >= 200 and code < 400, code >= 400
 	local bones, kind = cut and 2 or 1, math.Clamp(code % 10, 1, 3)
 	if not Source(bones, kind) then return false end
 	local mdl = ent:GetModel() or ""
@@ -596,7 +628,38 @@ function hg.DrawStump(ent, ply, limb, bone, code)
 	local pos, ang = m:GetTranslation(), m:GetAngles()
 
 	-- into the limb, so that the skin closes behind the wound
-	local fold = LocalToWorld(fit.axis * fit.fold + fit.side * (fit.fx or fit.cx) + fit.up * (fit.fy or fit.cy), angle_zero, pos, ang)
+	local foldAt = fit.axis * fit.fold + fit.side * (fit.fx or fit.cx) + fit.up * (fit.fy or fit.cy)
+	-- Off at the shoulder or the thigh: what is left of the bone is drawn as long as it still is, so it
+	-- ends in the same measured stump, only further up
+	local soakAt = m
+	if high then
+		local keep = hg.HighKeep[limb]
+		local short = Vector(keep, 1, 1)
+		if not fit.rest then
+			fit.rest = {}
+			local lost = {}
+			for i = 1, #fit.gone do lost[fit.gone[i]] = true end
+			for id in pairs(Below(ent, parent)) do if id ~= parent and not lost[id] then fit.rest[#fit.rest + 1] = id end end
+		end
+		local whole, inv = Matrix(m), m:GetInverseTR()
+		soakAt = Matrix(m)
+		soakAt:Scale(short)
+		ent:SetBoneMatrix(parent, soakAt)
+		for i = 1, #fit.rest do
+			local bm = ent:GetBoneMatrix(fit.rest[i])
+			if bm then
+				local p = inv * bm:GetTranslation()
+				p.x = p.x * keep
+				bm:SetTranslation(whole * p)
+				bm:Scale(short)
+				ent:SetBoneMatrix(fit.rest[i], bm)
+			end
+		end
+		foldAt.x = foldAt.x * keep
+		-- (the wound itself keeps its shape)
+		pos = whole * (fit.axis * (fit.stop * (keep - 1)))
+	end
+	local fold = LocalToWorld(foldAt, angle_zero, m:GetTranslation(), ang)
 	for i = 1, #fit.gone do
 		local id = fit.gone[i]
 		local bm = ent:GetBoneMatrix(id)
@@ -626,7 +689,7 @@ function hg.DrawStump(ent, ply, limb, bone, code)
 	end
 	if fit.soak then
 		-- (see-through, and the body itself is not drawn yet: it goes on top afterwards)
-		wet[#wet + 1] = { fit.soak, Matrix(m), holder, wound[1] }
+		wet[#wet + 1] = { fit.soak, Matrix(soakAt), holder, wound[1] }
 	end
 	holder.part = nil
 	return true

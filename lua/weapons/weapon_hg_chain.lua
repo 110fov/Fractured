@@ -11,6 +11,14 @@ SWEP.Instructions = "A steel chain, as long as two forearms.\n\nLMB from behind:
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 
+-- links that run over each other, and the clank of the whole of it
+local function Links_(self, level, pitch, vol, chan)
+	self:EmitSound("homigrad/player/footsteps/new/metal_chainlink_0" .. math.random(7) .. ".wav", level, pitch, vol, chan or CHAN_AUTO)
+end
+local function Clank(self, level, pitch, vol, chan)
+	self:EmitSound("physics/metal/chain_impact_hard" .. math.random(2) .. ".wav", level, pitch, vol, chan or CHAN_ITEM)
+end
+
 -- R: the chain is snapped tight between the fists. Taken out it pours into the hands
 local oldReload, oldDeploy = SWEP.Reload, SWEP.Deploy
 function SWEP:Reload()
@@ -18,14 +26,16 @@ function SWEP:Reload()
 	if (self.hgSnapNext or 0) > CurTime() then return end
 	self.hgSnapNext = CurTime() + 1.1
 	self:SetNWFloat("hgSnap", CurTime())
-	self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 66, 120, 0.6)
+	Links_(self, 74, math.random(98, 106), 0.9)
 	timer.Simple(0.3, function()
-		if IsValid(self) then self:EmitSound("physics/metal/chain_impact_hard" .. math.random(2) .. ".wav", 76, math.random(112, 124), 0.9, CHAN_ITEM) end
+		if not IsValid(self) then return end
+		Clank(self, 82, math.random(100, 108), 1)
+		Links_(self, 80, math.random(112, 120), 1)
 	end)
 end
 function SWEP:Deploy(...)
 	if SERVER then
-		for i = 0, 2 do timer.Simple(i * 0.13, function() if IsValid(self) then self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 64, 96 + i * 9, 0.6 - i * 0.12) end end) end
+		for i = 0, 2 do timer.Simple(i * 0.13, function() if IsValid(self) then Links_(self, 72, 94 + i * 7, 1 - i * 0.2) if i == 0 then Clank(self, 70, 92, 0.6) end end end) end
 		self:SetNWFloat("hgSnap", CurTime())
 	end
 	if oldDeploy then return oldDeploy(self, ...) end
@@ -34,10 +44,12 @@ end
 
 if SERVER then
 	local function Rattle(self, loud)
-		self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", loud and 80 or 72, math.random(92, 112), loud and 1 or 0.7, CHAN_ITEM)
+		Links_(self, loud and 86 or 78, math.random(92, 108), 1, CHAN_ITEM)
+		if loud or math.random(3) == 1 then Clank(self, loud and 84 or 76, math.random(94, 106), loud and 1 or 0.7, CHAN_AUTO) end
 	end
 	function SWEP:ChainStart()
-		self:EmitSound("physics/metal/chain_impact_hard" .. math.random(2) .. ".wav", 82, math.random(95, 105), 1, CHAN_ITEM)
+		Clank(self, 88, math.random(95, 103), 1)
+		Links_(self, 86, math.random(90, 98), 1)
 		self:EmitSound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav", 70, 90, 0.8, CHAN_BODY)
 		self.hgChainAt = CurTime()
 		-- the whole body hangs on it (gib/sh_neck_rip.lua)
@@ -47,8 +59,9 @@ if SERVER then
 			if IsValid(self) and IsValid(ply) and ply:Alive() and self:GetStrangling() and ply:GetActiveWeapon() == self then return end
 			timer.Remove(name)
 			if IsValid(ply) then ply:SetNWBool("hgNeckPull", false) end
-			if IsValid(self) then self:EmitSound("physics/metal/chain_impact_soft" .. math.random(3) .. ".wav", 72, 84, 0.9) end
-		end)		self.hgSlipAt = CurTime() + math.Rand(6, 9)
+			if IsValid(self) then Links_(self, 80, 88, 1) Clank(self, 74, 88, 0.7) end
+		end)
+		self.hgSlipAt = CurTime() + math.Rand(6, 9)
 	end
 	-- every tick of the choke. True: it is over
 	function SWEP:ChainThink()

@@ -730,7 +730,7 @@ local IsValid = IsValid
 			ent = IsValid(ent) and ent or self
 			if ent:GetMaterial() == "NULL" then return end
 			-- too far off to see the pose in it: the plain one
-			if hg.Perf and not hg.Perf.Shadow(ent) then ent:DrawModel(flags) return end
+			if hg.Perf and (ent.hgWall or not hg.Perf.Shadow(ent)) then ent:DrawModel(flags) return end
 			hg.InShadowPass = true
 			local ok, err = pcall(ShadowDraw, ent, self, flags)
 			hg.InShadowPass = nil
@@ -753,7 +753,9 @@ local IsValid = IsValid
 		-- own eyes, so your head, your face and all you wear on it belong in it, and the body
 		-- moves the way the others see it.
 		hg.OtherEye = isvector(hg.viewAt) and EyePos():DistToSqr(hg.viewAt) > 9 or nil
+		if ent.hgWall and hg.Perf and hg.Perf.Skip(ent) then return end -- (behind a wall: cl_perf.lua)
 
+		if hg.FaceSane then hg.FaceSane(ent) end -- (autorun/client/hg_pain_face_cl.lua)
 		local twin = hg.ShadowTwin and hg.ShadowTwin.Begin(ent)
 		if hg.LightBegin then hg.LightBegin(ent) end -- (cl_rip_halves.lua)
 		DrawPlayerRagdoll(ent, self)
@@ -940,18 +942,27 @@ local IsValid = IsValid
 --\\ Suicide
 	if SERVER then
 		concommand.Add("suicide", function(ply)
-			ply.suiciding = !ply.suiciding
+			ply.suiciding = !ply.suiciding and not (hg.Dual and hg.Dual.Left and hg.Dual.Left(ply))
 		end)
 	end
 
 	function hg.CanSuicide(ply)
 		if not IsValid(ply) or not ply.GetActiveWeapon then return false end
+		if hg.Dual and hg.Dual.Left and hg.Dual.Left(ply) then return false end -- (both triggers are busy: sh_dual_wield.lua)
 		local wep = ply:GetActiveWeapon()
+		if hg.GunClub and hg.GunClub.On(wep) then return false end
 		return ishgweapon(wep) and wep.CanSuicide and not wep.reload
 	end
 --//
 --\\ Calculate Weight 
 	function hg.CalculateWeight(ply,maxweight)
+		-- (asked on every tick for everyone: what they carry is only counted 5 times a second)
+		local now, at = CurTime(), ply.hgWeightAt
+		if at and now >= at and now - at < 0.2 then
+			ply.armors = ply:GetNetVar("Armor", {})
+			return 1 / (ply.hgWeight / maxweight + 1)
+		end
+
 		local weight = 0
 
 		local weps = ply:GetWeapons()
@@ -971,6 +982,7 @@ local IsValid = IsValid
 		for plc,arm in pairs(ply.armors) do
 			weight = weight + (hg.armor[plc][arm].mass or 1)
 		end
+		ply.hgWeight, ply.hgWeightAt = weight, now
 
 		local weightmul = (1 / (weight / maxweight + 1))
 		return weightmul
@@ -1242,6 +1254,7 @@ local IsValid = IsValid
 		end
 
 		if not flashlightwep then --custom flashlight
+			if hg.Dual and hg.Dual.Left and hg.Dual.Left(ply) then ply:SetNetVar("flashlight", false) return false end -- (no hand free for it)
 			if IsValid(wep) and (wep.IsPistolHoldType and not wep:IsPistolHoldType() and ply.PlayerClassName ~= "Gordon") then return end
 
 			local inv = ply:GetNetVar("Inventory",{})
@@ -1438,7 +1451,8 @@ local IsValid = IsValid
 
 		local wep = ply:GetActiveWeapon()
 		
-		if ( ply:IsTyping() ) or ( ply:GetNetVar("flashlight", false) and ( !wep.IsPistolHoldType or wep:IsPistolHoldType() or ply.PlayerClassName == "Gordon") ) then
+		-- (a weapon in the left hand stays there: no hand to the ear, that made it drop. sh_dual_wield.lua)
+		if not ( hg.Dual and hg.Dual.Left and hg.Dual.Left(ply) ) and ( ply:IsTyping() ) or ( ply:GetNetVar("flashlight", false) and ( !wep.IsPistolHoldType or wep:IsPistolHoldType() or ply.PlayerClassName == "Gordon") ) then
 			plyTable.ChatGestureWeight = math.Approach( plyTable.ChatGestureWeight, 1, FrameTime() * 3.0 )
 		else
 			plyTable.ChatGestureWeight = math.Approach( plyTable.ChatGestureWeight, 0, FrameTime() * 3.0 )

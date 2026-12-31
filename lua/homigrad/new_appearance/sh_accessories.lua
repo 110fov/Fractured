@@ -1518,6 +1518,52 @@ hg.Accessories = {
         SubMat = "distac/41/cap_fire",
         name = "Cool Cap"
     },
+    -- fractured: clothes in colours of your own that swing (sh_cloth.lua, cl_cloth.lua)
+    ["keffiyeh"] = {
+        model = "models/fractured/keffiyeh_m.mdl",
+        femmodel = "models/fractured/keffiyeh_f.mdl",
+        bone = "ValveBiped.Bip01_Head1",
+        malepos = {Vector(0,0,0),Angle(0,0,0),1},
+        fempos = {Vector(0,0,0),Angle(0,0,0),1},
+        skin = 0,
+        placement = "head",
+        norender = true,
+        bonemerge = true,
+        dye = { "keffiyeh", "pattern" }, -- sh_cloth.lua
+        vpos = Vector(0,0,64),
+        name = "Keffiyeh"
+    },
+    ["keffiyeh wrapped"] = {
+        model = "models/fractured/keffiyeh_wrap_m.mdl",
+        femmodel = "models/fractured/keffiyeh_wrap_f.mdl",
+        bone = "ValveBiped.Bip01_Head1",
+        malepos = {Vector(0,0,0),Angle(0,0,0),1},
+        fempos = {Vector(0,0,0),Angle(0,0,0),1},
+        skin = 0,
+        placement = "head",
+        norender = true,
+        bonemerge = true,
+        dye = { "keffiyeh", "pattern" }, -- sh_cloth.lua
+        vpos = Vector(0,0,64),
+        name = "Keffiyeh, wrapped"
+    },
+    ["qamis"] = {
+        model = "models/fractured/qamis_m.mdl",
+        femmodel = "models/fractured/qamis_f.mdl",
+        bone = "ValveBiped.Bip01_Spine2",
+        malepos = {Vector(0,0,0),Angle(0,0,0),1},
+        fempos = {Vector(0,0,0),Angle(0,0,0),1},
+        skin = 0,
+        placement = "torso",
+        norender = false,
+        bonemerge = true,
+        dye = { "qamis" },
+        underArmor = true,
+        shot = "robe",
+        vpos = Vector(0,0,36),
+        name = "Qamis"
+    },
+
     --vest
     ["vest_normal"] = {
         model = "models/distac/vest_m.mdl",

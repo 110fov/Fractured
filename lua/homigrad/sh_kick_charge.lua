@@ -321,11 +321,31 @@ function KC.Down(att, ent, where, dir, k, spin)
 	end
 end
 
-local function HitDoor(self, ent, dmg, dir, metal)
+-- A charged kick opens it, locked or not, and now and then it is not the lock that gives but the hinges
+local function HitDoor(self, ent, dmg, dir, metal, k)
+	k = clamp(k or 0, 0, 1)
 	ent.HP = (ent.HP or 200) - dmg * (metal and 1 or 2)
-	ent:EmitSound("physics/wood/wood_crate_impact_hard" .. math.random(4) .. ".wav")
-	if DoorIsOpen(ent) and not DoorIsOpen2(ent) and ent.FastOpenDoor then ent:FastOpenDoor(self, 5, true) end
-	if ent.HP <= 0 then hgBlastThatDoor(ent, dir * 160) end
+	ent:EmitSound("physics/wood/wood_crate_impact_hard" .. math.random(4) .. ".wav", 80, metal and 80 or 95)
+	if metal then ent:EmitSound("physics/metal/metal_solid_impact_hard" .. math.random(4, 5) .. ".wav", 80, 85, 0.7) end
+	util.ScreenShake(ent:WorldSpaceCenter(), 2 + 4 * k, 20, 0.35, 260)
+	local off = (0.08 + 0.34 * k) * (metal and 0.3 or 1) * (KC.Brawler(self) and 1.5 or 1)
+	if (ent.HP <= 0 or math.random() < off) and hook.Run("hg_CanDestroyDoor", ent, self, self:EyePos(), 1, 1) ~= false then
+		dir = Vector(dir.x, dir.y, max(dir.z, 0) + 0.12)
+		hgBlastThatDoor(ent, dir * (170 + 260 * k))
+		return
+	end
+	if DoorIsOpen2(ent) then return end
+	ent:Fire("Unlock")
+	-- (it takes the lock a moment to know that it is open)
+	timer.Simple(0.03, function()
+		if not IsValid(ent) or not IsValid(self) then return end
+		if ent.FastOpenDoor then ent:FastOpenDoor(self, 5, true) end
+		local old = self:GetName()
+		self:SetName("hg_kick_" .. self:EntIndex())
+		ent:Fire(ent:GetClass() == "prop_door_rotating" and "OpenAwayFrom" or "Open", self:GetName(), 0, self, self)
+		timer.Simple(0.1, function() if IsValid(self) then self:SetName(old) end end)
+		ent:EmitSound("physics/wood/wood_box_impact_hard3.wav", 80)
+	end)
 end
 
 -- the same as the ordinary kick (legkick/sv_legkick.lua)
@@ -398,7 +418,7 @@ local function Land(self, tr, dir, dmg, k, spin, kind, much)
 			end)
 		end
 	elseif hgIsDoor(ent) and not ent:GetNoDraw() then
-		HitDoor(self, ent, dmg, dir, tr.MatType == MAT_METAL)
+		HitDoor(self, ent, dmg, dir, tr.MatType == MAT_METAL, k)
 	elseif IsValid(phys) then
 		phys:ApplyForceOffset(dir * dmg * 260, tr.HitPos)
 	end

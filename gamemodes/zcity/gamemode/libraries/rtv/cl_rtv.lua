@@ -624,6 +624,117 @@ local function MakeStrips(parent)
 end
 
 ---------------------------------------------------------------------------
+-- Who is talking: a row along the foot, in the middle. A face, a name, and
+-- the voice running out of it. (The usual list is on the HUD, under this menu.)
+---------------------------------------------------------------------------
+
+local TALK_BARS = 14
+
+local function TalkVolume(ply)
+    if not ply:IsSpeaking() then return 0 end
+    local vol = ply:VoiceVolume()
+    -- (your own microphone reads nothing without voice_loopback)
+    if ply == LocalPlayer() and vol <= 0 then
+        return 0.1 + 0.14 * math.abs(math.sin(RealTime() * 9) * math.sin(RealTime() * 3.7))
+    end
+    return vol
+end
+
+local function MakeTalk(parent)
+    local p = vgui.Create("Panel", parent)
+    p:SetMouseInputEnabled(false)
+    p.list, p.by = {}, {}
+
+    function p:Think()
+        local now, dt = RealTime(), math.min(RealFrameTime(), 0.05)
+        for _, ply in player.Iterator() do
+            if ply:IsSpeaking() and not ply:IsMuted() then
+                local e = self.by[ply]
+                if not e then
+                    e = { ply = ply, k = 0, at = 0, slow = 0, bars = {} }
+                    for i = 1, TALK_BARS do e.bars[i] = 0 end
+                    local av = vgui.Create("AvatarImage", self)
+                    av:SetPlayer(ply, 64)
+                    av:SetMouseInputEnabled(false)
+                    av:SetAlpha(0)
+                    e.av = av
+                    self.by[ply] = e
+                    self.list[#self.list + 1] = e
+                end
+                e.last = now
+            end
+        end
+        for i = #self.list, 1, -1 do
+            local e = self.list[i]
+            local here = IsValid(e.ply)
+            -- a breath between words doesn't take them off the row
+            local on = here and now - e.last < 0.7
+            e.k = math.Clamp(e.k + (on and dt * 7 or -dt * 5), 0, 1)
+            if not here or (not on and e.k <= 0) then
+                if IsValid(e.av) then e.av:Remove() end
+                self.by[e.ply] = nil
+                table.remove(self.list, i)
+            elseif now > e.at then
+                e.at = now + 0.032
+                table.remove(e.bars)
+                table.insert(e.bars, 1, math.Clamp(TalkVolume(e.ply) * 2.4, 0, 1))
+            end
+            e.slow = e.slow + (e.bars[1] - e.slow) * (1 - math.exp(-dt * 9))
+        end
+    end
+
+    function p:Paint(w, h)
+        local rowH, gap, chip = U(38), U(12), U(226)
+        local y = h - rowH
+        local n = #self.list
+        local a = n > 0 and 230 or 110
+        draw.SimpleText(n > 0 and "TALKING" or "NOBODY IS TALKING", "FracRTV_Tag", w / 2, n > 0 and y - U(5) or h - U(6), White(255, a), TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+        if n == 0 then return end
+
+        -- as many as fit; the rest are counted
+        local fit = math.max(1, math.floor((w - U(60) + gap) / (chip + gap)))
+        local shown = math.min(n, fit)
+        chip = math.min(chip, w)
+        local x = (w - shown * chip - (shown - 1) * gap) / 2
+        for i, e in ipairs(self.list) do
+            if not IsValid(e.av) then continue end
+            e.av:SetVisible(i <= shown)
+            if i > shown or not IsValid(e.ply) then continue end
+            local to = x + (i - 1) * (chip + gap)
+            e.x = e.x and e.x + (to - e.x) * (1 - math.exp(-RealFrameTime() * 14)) or to
+            local k = EOut(e.k)
+            local cx, cy = math.Round(e.x), y + math.Round((1 - k) * U(12))
+            surface.SetDrawColor(0, 0, 0, 170 * k)
+            surface.DrawRect(cx, cy, chip, rowH)
+            -- the frame of the face lights up with the voice
+            local lit = 90 + 165 * math.min(e.slow * 2, 1)
+            surface.SetDrawColor(255, 255, 255, lit * k)
+            surface.DrawOutlinedRect(cx, cy, rowH, rowH, 2)
+            e.av:SetPos(cx + 2, cy + 2)
+            e.av:SetSize(rowH - 4, rowH - 4)
+            e.av:SetAlpha(255 * k)
+
+            local step = U(4)
+            local barsW = TALK_BARS * step
+            local tx = cx + rowH + U(10)
+            draw.SimpleText(Fit(e.ply:Nick(), "FracRTV_Sub", chip - rowH - barsW - U(28)), "FracRTV_Sub", tx, cy + rowH / 2, White(200 + 55 * math.min(e.slow * 2, 1), 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            local bx = cx + chip - U(8) - barsW
+            for b = 1, TALK_BARS do
+                local v = e.bars[b]
+                local bh = math.ceil(U(2) + rowH * 0.66 * v)
+                surface.SetDrawColor(255, 255, 255, 255 * k * (1 - (b - 1) / TALK_BARS) * (0.35 + 0.65 * math.min(v * 3, 1)))
+                surface.DrawRect(bx + (b - 1) * step, math.floor(cy + (rowH - bh) / 2), math.max(1, U(2)), bh)
+            end
+        end
+        if n > shown then
+            draw.SimpleText("+" .. (n - shown), "FracRTV_Sub", w, y + rowH / 2, White(200, 255), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+        end
+    end
+
+    return p
+end
+
+---------------------------------------------------------------------------
 -- The screen
 ---------------------------------------------------------------------------
 
@@ -704,6 +815,14 @@ function zb.RTVMenu()
         draw.SimpleText(voted .. " OF " .. players .. (players == 1 and " PLAYER HAS VOTED" or " PLAYERS HAVE VOTED"), "FracRTV_Sub", M, h - M + U(8), White(200, 255), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
     end
 
+    -- who is talking, between the count of votes and the close button
+    surface.SetFont("FracRTV_Sub")
+    local side = M + surface.GetTextSize("000 OF 000 PLAYERS HAVE VOTED") + U(24)
+    local talk = MakeTalk(fr)
+    talk:SetSize(ScrW() - side * 2, U(60))
+    talk:SetPos(side, ScrH() - U(12) - U(60))
+    fr.talk = talk
+
     -- close; !rtv brings it back while the vote is running
     local close = vgui.Create("DButton", fr)
     close:SetText("")
@@ -739,12 +858,26 @@ end
 local song, songOut
 local cvSong = CreateClientConVar("hg_rtv_music", "0.7", true, false, "How loud the map vote's song is", 0, 1)
 if hg.settings and hg.settings.Add then hg.settings:Add({ category = "Sound", convar = "hg_rtv_music", title = "Map vote music", desc = "How loud the song during the map vote is.", type = "float", min = 0, max = 1, decimals = 2 }) end
+-- WLS.mp3 with its first 16 seconds cut off, so it starts (and loops) where the song gets going
+local SONG = "sound/fractured/rtv_wls.mp3"
+local SONG_LOUD = 0.36 -- the file is mastered loud: this keeps it well under a voice
+local SONG_DUCK = 0.45 -- and it drops to this much of that while somebody else talks
+local function OthersTalk()
+    local me = LocalPlayer()
+    for _, p in player.Iterator() do
+        if p ~= me and p:IsSpeaking() and not p:IsMuted() then return true end
+    end
+    return false
+end
 local function Song()
     songOut = nil
     if IsValid(song) then song:Stop() end
     song = nil
     if cvSong:GetFloat() <= 0 then return end
-    sound.PlayFile("sound/fractured/rtv.mp3", "noplay noblock", function(ch)
+    -- (whoever hasn't got the new content yet hears the old song)
+    local path = file.Exists(SONG, "GAME") and SONG or "sound/fractured/rtv.mp3"
+    local duck, quietAt = 1, 0
+    sound.PlayFile(path, "noplay noblock", function(ch)
         if not IsValid(ch) then return end
         if IsValid(song) then song:Stop() end
         song = ch
@@ -758,7 +891,11 @@ local function Song()
             if not songOut and endTime and CurTime() > endTime + 3 then songOut = RealTime() end
             local v = math.Clamp((RealTime() - at) / 1.2, 0, 1)
             if songOut then v = v * (1 - math.Clamp((RealTime() - songOut) / 4, 0, 1)) end
-            ch:SetVolume(v * cvSong:GetFloat())
+            -- down fast when a voice starts, back up slowly once it has been quiet a moment
+            if OthersTalk() then quietAt = RealTime() + 0.6 end
+            local low = RealTime() < quietAt
+            duck = duck + ((low and SONG_DUCK or 1) - duck) * (1 - math.exp(-RealFrameTime() * (low and 10 or 2)))
+            ch:SetVolume(v * cvSong:GetFloat() * SONG_LOUD * duck)
             if songOut and v <= 0 then ch:Stop() song = nil hook.Remove("Think", "hg_rtv_song") end
         end)
     end)

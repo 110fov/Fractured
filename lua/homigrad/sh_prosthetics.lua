@@ -368,6 +368,8 @@ function hg.RenderProsthetics(ent, ply)
 	for limb, baseClass in pairs(data) do
 		-- only a hand or a foot is missing: it goes on at the wrist or the ankle
 		local cut = hg.LimbCut(ent, ply, limb)
+		-- (nothing to strap it to)
+		if hg.LimbHigh(ent, ply, limb) then continue end
 		local bone = P.StumpBone[limb] and ent:LookupBone(cut and hg.LimbEndBone[limb] or P.StumpBone[limb])
 		local mat = bone and ent:GetBoneMatrix(bone)
 		if not mat then continue end

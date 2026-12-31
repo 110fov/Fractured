@@ -44,6 +44,7 @@ if CLIENT then
 		maxSegs     = CreateClientConVar("abl_max_body_segments", "0", true, false, "Hard cap: body-surface streak segments.", 0, 20000),
 		maxPools    = CreateClientConVar("abl_max_pools", "0", true, false, "Hard cap: pools of all characters together.", 0, 400),
 		poolsPerBody = CreateClientConVar("abl_max_pools_per_body", "0", true, false, "Hard cap: pools kept for one bleeding character.", 0, 64),
+		pools       = CreateClientConVar("abl_pools", "1", true, false, "Blood gathers in pools on the floor. 0 = drops and stains only.", 0, 1),
 		poolMaxSize = CreateClientConVar("abl_pool_max_size", "48", true, false, "Units: a pool grows no wider than about this.", 0, 220),
 		poolMinSize = CreateClientConVar("abl_pool_min_size", "0", true, false, "Units: drops form a pool only once they bring enough blood.", 0, 12),
 		bodyCatch   = CreateClientConVar("abl_body_catch", "0", true, false, "Blood that lands on another character runs down that body.", 0, 1),

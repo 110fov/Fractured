@@ -435,5 +435,6 @@ function hg.DrawSettings(ParentPanel)
     pppanel23:SetPos(0,yOffset+12)
 end
 hg.settings:Add({ category = "View", convar = "mh_static", title = "Execution static", desc = "Video static while an execution plays. It flickers: turn it down or off if that bothers you.", type = "float", min = 0, max = 1, decimals = 2 })
+hg.settings:Add({ category = "View", convar = "mh_camera", title = "Executions in third person", desc = "Filmed from outside, another angle with every blow. Off, you see them through your own eyes.", type = "bool" })
 hg.settings:Add({ category = "View", convar = "mh_static_sound", title = "Execution static noise", desc = "The hiss that comes with it.", type = "bool" })
 hg.settings:Add({ category = "View", convar = "hg_fall_effects", title = "Deadly fall effects", desc = "What you see while you fall to your death. 0 turns it off.", type = "float", min = 0, max = 1, decimals = 2 })

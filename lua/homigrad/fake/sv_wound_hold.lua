@@ -230,6 +230,7 @@ local function Choose(st, ply, rag, now, o)
 	local old = { L = L.wound, R = R.wound }
 	L.wound, R.wound = nil, nil
 	if not list or not cvOn:GetBool() then return end
+	if hg.BrainOverNeck and hg.BrainOverNeck(ply.organism) then return end
 
 	local can, any = {}, false
 	for i = 1, 2 do

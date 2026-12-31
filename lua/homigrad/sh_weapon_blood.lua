@@ -23,10 +23,11 @@ if SERVER then
 
 	timer.Create("hg_weapon_blood_wash", 1, 0, function()
 		for _, ply in player.Iterator() do
-			local wep = ply:GetActiveWeapon()
-			if IsValid(wep) and ply:WaterLevel() >= 2 then
-				local b = wep:GetNWFloat("hgBlood", 0)
-				if b > 0 then wep:SetNWFloat("hgBlood", math.max(b - 0.12, 0)) end
+			if ply:WaterLevel() >= 2 then
+				for _, wep in ipairs({ ply:GetActiveWeapon(), hg.Dual and hg.Dual.Left(ply) or nil }) do
+					local b = IsValid(wep) and wep:GetNWFloat("hgBlood", 0) or 0
+					if b > 0 then wep:SetNWFloat("hgBlood", math.max(b - 0.12, 0)) end
+				end
 			end
 		end
 	end)

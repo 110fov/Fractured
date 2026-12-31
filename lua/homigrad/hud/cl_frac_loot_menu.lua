@@ -204,8 +204,8 @@ local function Collect(ent, mine)
 end
 
 -- first-fit packing, biggest first; c / r are cell coordinates
--- What you go through lies about in it: every box somewhere, not in rows. A box stays where it is
--- while others come and go. (rows it needs, or nil: no room, then they are packed)
+-- What you go through lies about in it: every box somewhere, not packed into the corner, but always
+-- right on the cells of the grid. A box stays where it is while others come and go. (rows it needs, or nil: no room, then they are packed)
 local function Scatter(list, cols, rows)
 	table.sort(list, function(a, b)
 		local aa, ba = a.w * a.h, b.w * b.h
@@ -229,8 +229,7 @@ local function Scatter(list, cols, rows)
 		if not (it.sc and it.sr + it.h <= rows and Free(it.sc, it.sr)) then
 			it.sc = nil
 			for try = 1, 140 do
-				-- (quarters of a box: they do not line up)
-				local c, r = math.random(0, (cols - w) * 4) / 4, math.random(0, math.max(rows - it.h, 0) * 4) / 4
+				local c, r = math.random(0, cols - w), math.random(0, math.max(rows - it.h, 0))
 				if Free(c, r) then it.sc, it.sr = c, r break end
 			end
 			if not it.sc then

@@ -138,10 +138,10 @@ if SERVER then
 				ent:SetPos(select(1, hg.eye(ply, 60, hg.GetCurrentCharacter(ply))) + dir * 6)
 				ent:SetAngles(dir:Angle())
 				ent.PointFirst, ent.mass, ent.MaxSpeed, ent.dragcoef, ent.knockback = true, 0.3, 1500, 0.02, 30
+				ent.modelscale = 0.5
 				ent:Spawn()
 				ent.wep, ent.owner, ent.localshit, ent.damage = "weapon_traitor_poison1", ply, Vector(0, 0, 0), 3
 				ent.AttackHitFlesh, ent.AttackHit, ent.dont_account_for_placement = "snd_jack_hmcd_needleprick.wav", "physics/glass/glass_bottle_impact_hard1.wav", true
-				ent:SetModelScale(0.5)
 				ent:AddCallback("PhysicsCollide", function(e, data)
 					local hit = data.HitEntity
 					local who = IsValid(hit) and (hit:IsPlayer() and hit or hit:IsRagdoll() and hg.RagdollOwner(hit))

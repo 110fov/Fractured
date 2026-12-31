@@ -58,7 +58,9 @@ local KNIFE = {
 local PUSH = { weapon_hg_pushdagger = true }
 -- Turned over end for end, the edge looks at the wrist: to slash, such a knife is rolled half round
 -- its own length as well, so that it is the edge that goes first. (true: it is, false: it is not, nil: as said)
-local ROLL = { weapon_hg_boxcutter = true, weapon_hg_swissknife = true }
+local ROLL = { weapon_hg_boxcutter = true, weapon_hg_swissknife = true, weapon_buck200knife = false }
+-- (the left one of two: homigrad/sh_dual_wield.lua)
+function MS.Roll(class) return ROLL[class] end
 local downward = {} -- class -> the model is made blade down
 local function Down(wep)
 	local c = wep:GetClass()
@@ -126,6 +128,11 @@ local STYLE = {
 		rest = P(10.8, -4.6, -4, 0.3, 0.42, -0.86, -0.45, 0.8, 0.22), wind = P(7.4, -14, -0.6, 0.55, 0.32, -0.74, -0.12, 0.92, 0.34),
 		hit = P(17.2, -1.8, -3, 0.5, 0.62, -0.56, -0.2, 0.76, 0.6), past = P(14.4, 4.4, -5.4, 0.16, 0.82, -0.5, -0.5, 0.6, 0.6),
 	},
+	-- the point down, up from beside the hip under the ribs
+	under = {
+		rest = P(10.8, -4.6, -4, 0.3, 0.42, -0.86, -0.45, 0.8, 0.22), wind = P(5.6, -11, -14, 0.62, 0.1, -0.78, -0.1, 0.98, 0.05),
+		hit = P(17, -2.8, -6.4, 0.93, 0.14, 0.34, -0.12, 0.98, -0.06), past = P(15.4, -1.4, 0.4, 0.62, 0.12, 0.78, -0.12, 0.98, -0.06),
+	},
 	-- the point down: from the left shoulder back out to the right
 	back = {
 		rest = P(10.8, -4.6, -4, 0.3, 0.42, -0.86, -0.45, 0.8, 0.22), wind = P(8.2, 6.4, -0.4, 0.35, -0.3, -0.86, -0.3, 0.76, -0.5),
@@ -141,7 +148,7 @@ local STYLE = {
 		hit = P(18, -2, -6.4, 0.94, -0.2, 0.22, 0.14, 0.72, -0.62, 42), past = P(20.2, -3.8, -5.8, 0.94, -0.26, 0.16, 0.2, 0.7, -0.64, 46),
 	},
 	thrustdown = {
-		rest = P(10.8, -5.8, -6.2, 0.8, 0.38, 0.46, -0.3, 0.8, 0.3, 34), wind = P(2.6, -8.6, 1.4, 0.9, 0.2, -0.3, -0.2, 0.95, 0.05, 40),
+		rest = P(10.8, -5.8, -6.2, 0.8, 0.38, 0.46, -0.3, 0.8, 0.3, 34), wind = P(6.4, -10.6, -1.8, 0.9, 0.2, -0.3, -0.2, 0.95, 0.05, 40),
 		hit = P(17.6, -2.4, -5, 0.84, 0.12, -0.5, -0.15, 0.96, -0.05, 46), past = P(18.4, -1.6, -8.4, 0.8, 0.1, -0.58, -0.12, 0.96, -0.05, 48),
 	},
 	thrustup = {
@@ -200,8 +207,8 @@ local STYLE = {
 }
 -- which one it is: by the way the eyes go (sh_heavy_swing.lua: V.Knife; 1 from the right, 2 from the
 -- left, 3 from above, 4 from below), and what the body does behind it (cl_melee_body.lua)
-local SLASHES, STABS, POINTS = { "slash", "cross", "chop", "rise" }, { "hook", "back", "stab", "hook" }, { "thrustright", "thrustleft", "thrustdown", "thrustup" }
-local BODY = { slash = 1, cross = 2, chop = 5, rise = 4, hook = 1, back = 2, stab = 3, thrust = 6, thrustright = 6, thrustleft = 10, thrustdown = 5, thrustup = 7,
+local SLASHES, STABS, POINTS = { "slash", "cross", "chop", "rise" }, { "hook", "back", "stab", "under" }, { "thrustright", "thrustleft", "thrustdown", "thrustup" }
+local BODY = { slash = 1, cross = 2, chop = 5, rise = 4, hook = 1, back = 2, stab = 3, under = 7, thrust = 6, thrustright = 6, thrustleft = 10, thrustdown = 5, thrustup = 7,
 	jab = 6, jabhook = 1, jabback = 2, jabdown = 5, jabup = 7, rake = 1, rakeback = 2, rakedown = 5, rakeup = 4 }
 local JABS, RAKES = { "jabhook", "jabback", "jabdown", "jabup" }, { "rake", "rakeback", "rakedown", "rakeup" }
 -- stab mode is a thrust with these, not from above
@@ -312,7 +319,7 @@ function MS.Stance(wep, owner)
 		if wep.hgStruck and not s.struckAt then
 			s.struckAt = now
 			-- (a point goes in and comes out again the way it came; so does all that met something hard)
-			s.back = s.kind == "stab" or s.kind == "jab" or string.find(s.kind, "thrust", 1, true) ~= nil or wep.hgStruckHard
+			s.back = s.kind == "stab" or s.kind == "under" or s.kind == "jab" or string.find(s.kind, "thrust", 1, true) ~= nil or wep.hgStruckHard
 			s.stop = math.max(Ease((now - hitAt + LEAD) / STROKE), 0.5)
 		end
 		local t, hold = now - hitAt, wep.hgStruckHard and 0.1 or 0.065
@@ -368,6 +375,26 @@ local function Guard(ply, wpn, s)
 	if not fr then return end
 	local k = math.Clamp(s.g * 1.15, 0, 1) -- 0 held out, 1 pulled in
 	local palm = fr.mid + fr.fwd * Lerp(k, 15, 7.4) - fr.right * Lerp(k, 5.2, 7) + fr.up * Lerp(k, 2.4, -3.4)
+	-- never through the other fist or its arm: it gives way, up to the shoulder and back
+	local tr = ply.cachedeyetrace
+	if s.cur and tr then
+		local e = ply:EyeAngles()
+		local fist = tr.StartPos + e:Forward() * s.cur.at.x - e:Right() * s.cur.at.y + e:Up() * s.cur.at.z
+		local arm = fr.R - fist
+		local len = math.max(arm:LengthSqr(), 1)
+		for _ = 1, 2 do
+			local near = fist + arm * math.Clamp((palm - fist):Dot(arm) / len, 0, 0.8)
+			local gap = palm - near
+			local d = gap:Length()
+			if d < 9.5 then
+				gap = gap + fr.up * 3 - fr.right * 2.5 - fr.fwd * 1.5
+				gap:Normalize()
+				palm = palm + gap * (9.5 - d)
+			end
+		end
+		s.gaveWay = LerpVector(1 - math.exp(-FrameTime() * 18), s.gaveWay or vector_origin, WorldToLocal(palm, angle_zero, fr.mid, e))
+		palm = LocalToWorld(s.gaveWay, angle_zero, fr.mid, e)
+	end
 	local fingers = fr.up * Lerp(k, 0.9, 0.62) + fr.fwd * Lerp(k, 0.35, 0.72) + fr.right * 0.12
 	local ang = H.PalmAngle(fingers, fr.right * Lerp(k, 0.5, 0.95) + fr.fwd * Lerp(k, 0.8, -0.1))
 	H.ElbowOut(ply, fr, "L", 8, 13, 1, w)
@@ -557,8 +584,11 @@ end
 function MS.TurnModel(wep, model, pos, ang, hand)
 	local deg, lift = Turned(wep)
 	if not deg then return pos, ang end
-	local b = model:LookupBone("ValveBiped.Bip01_R_Hand")
-	local hand = b and model:GetBoneMatrix(b)
+	-- (the hand it is really in: turned round the one the bare model has, it lay somewhere far off)
+	if not hand then
+		local b = model:LookupBone("ValveBiped.Bip01_R_Hand")
+		hand = b and model:GetBoneMatrix(b)
+	end
 	if not hand then return pos, ang end
 	local at, axis = Palm(hand)
 	local off, turn = pos - at, Angle()
@@ -604,7 +634,7 @@ function MS.Hands(ply, wpn)
 	local x = wpn.hgSwapAt and MS.Progress(wpn)
 	local H = hg.FracHands
 	local s = wpn.hgStance
-	if s then Guard(ply, wpn, s) end
+	if s and not (hg.Dual and hg.Dual.Left(ply)) then Guard(ply, wpn, s) end
 	-- a fist, always: the handle is inside of it
 	if H and s and PUSH[wpn:GetClass()] and hg.CanUseRightHand(ply) then
 		H.Fingers(ply, "R", { -74, -88, -60, w = s.on * s.held, tuck = 1 })

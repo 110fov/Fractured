@@ -3,7 +3,7 @@ if SERVER then AddCSLuaFile() end
 -- long as the key is down. What it does to them: homigrad/sh_tzp.lua
 SWEP.Base = "weapon_bandage_sh"
 SWEP.PrintName = "TZP-Inhalant"
-SWEP.Instructions = "A can of something nobody signed for. Hold LMB to breathe it in: you get lighter, faster and your voice goes up. The label says no more than 10 seconds, and the label is right."
+SWEP.Instructions = "A can of something nobody signed for. Hold LMB to breathe it in: you get lighter, faster and your voice goes up. Hold RMB behind somebody to force it on them. The label says no more than 10 seconds, and the label is right. Empty: hold RMB to aim at a head, LMB throws the can."
 SWEP.Category = "ZCity Medicine"
 SWEP.Spawnable = true
 SWEP.Primary.Automatic = true
@@ -42,6 +42,7 @@ function SWEP:SetupDataTablesAdd()
 	self:NetworkVar("Float", 3, "OutAt")   -- when it was let go of
 	self:NetworkVar("Float", 4, "Left")    -- seconds in the can
 	self:NetworkVar("Float", 5, "EmptyAt") -- when the button of an empty one was pressed
+	hg.CanThrow.Vars(self, 6)
 	if SERVER then self:SetLeft(22) end
 end
 
@@ -81,7 +82,9 @@ if SERVER then
 		if not IsValid(ply) or not ply:IsPlayer() then return end
 		local org = ply.organism
 		local now = CurTime()
+		if self:GetLeft() <= 0 and hg.CanThrow.Think(self, ply) then self:Stop(ply) return end
 		local can = org and not org.otrub and self:GetLeft() > 0 and ply:KeyDown(IN_ATTACK) and not org.rarmamputated and not ply:GetNWBool("BeingChoked", false)
+			and ply:GetNWFloat("hgTF", 0) <= 0 and ply:GetNWFloat("hgTFAt", 0) <= 0 -- (sh_tzp_force.lua)
 			and not IsValid(ply:GetNetVar("carryent"))
 		if not can then
 			if self:GetLeft() <= 0 and ply:KeyPressed(IN_ATTACK) and (self.empty or 0) < now then
@@ -137,10 +140,15 @@ if SERVER then
 		return true
 	end
 
-	function SWEP:Holster(wep) self:Stop(self:GetOwner()) return self.BaseClass.Holster(self, wep) end
+	function SWEP:Holster(wep)
+		if self:GetThrowAt() > 0 and not self:GetGone() then return false end
+		hg.CanThrow.Reset(self)
+		self:Stop(self:GetOwner())
+		return self.BaseClass.Holster(self, wep)
+	end
 	function SWEP:OnRemove() if self.hiss then self.hiss:Stop() self.hiss = nil end end
-	function SWEP:OnDrop() self:Stop() end
-	function SWEP:OwnerChanged() self:Stop() end
+	function SWEP:OnDrop() self:Stop() if self:GetGone() then self:Remove() else hg.CanThrow.Reset(self) end end
+	SWEP.OwnerChanged = SWEP.OnDrop
 	-- how much is left goes with it into a pocket or a box
 	function SWEP:SetInfo(info)
 		self.modeValues = info
@@ -150,7 +158,7 @@ if SERVER then
 end
 
 function SWEP:Think() self:SetHold(self.HoldType) end
-function SWEP:DrawHUD() end
+function SWEP:DrawHUD() hg.CanThrow.HUD(self) end
 
 ---------------------------------------------------------------------------
 -- the hand (called from hg.MainTPIKFunction in cl_tpik.lua)
@@ -333,6 +341,11 @@ end
 
 -- the rest of the body goes along (hg.BodyDip in cl_item_hands.lua): lean, twist, knees
 function SWEP:FracBody()
+	local who = self:GetOwner()
+	if IsValid(who) and who.hgTFSt and hg.TZP.Force then -- it is being forced on somebody
+		local l, tw, d, ro, sf, nod = hg.TZP.Force.Body(who)
+		if l then return l, tw, d, ro, sf, nod end
+	end
 	local st = self.hgT
 	local b = st and st.body
 	if not b then return end
@@ -461,6 +474,7 @@ end)
 
 -- what the face does (autorun/client/hg_pain_face_cl.lua)
 function hg.TZP.Face(ply)
+	if ply.hgTFVicSt and hg.TZP.Force then return hg.TZP.Force.Face(ply) end
 	local hi = hg.TZP.High(ply)
 	local wep = ply:GetActiveWeapon()
 	local st = IsValid(wep) and wep:GetClass() == "weapon_tzp" and wep.hgT
@@ -486,6 +500,13 @@ function hg.TZP.Face(ply)
 		end
 	end
 	if hi > 0.1 and not (st and wep:GetHuffAt() > 0) then list.startle = 0.35 * hi end
+	-- what somebody who is high makes of everybody else (homigrad/cl_tzp_faces.lua)
+	local goofy = hg.TZP.Goofy and hg.TZP.Goofy(ply) or 0
+	if goofy > 0.02 then
+		list.goofy = goofy
+		jaw = math.max(jaw, (0.2 + 0.07 * sin(CurTime() * 2.3 + ply:EntIndex())) * goofy)
+		shut = shut * (1 - goofy)
+	end
 	if next(list) == nil and jaw <= 0 then return end
 	return list, jaw, shut
 end
@@ -495,3 +516,12 @@ function SWEP:AfterDrawModel(model)
 	model:ManipulateBonePosition(1, Vector(0, 0, -0.34 * (IsValid(self:GetOwner()) and self.hgPress or 0)))
 	model:SetupBones()
 end
+
+-- an empty one can be thrown (homigrad/sh_empty_throw.lua)
+local OwnHold, OwnBody = SWEP.FracHold, SWEP.FracBody
+function SWEP:FracHold(ply, ent)
+	OwnHold(self, ply, ent)
+	if ent == ply and self:GetLeft() <= 0 then hg.CanThrow.Hold(self, ply) end
+end
+function SWEP:FracBody() return hg.CanThrow.Body(self, OwnBody(self)) end
+function SWEP:DrawWorldModel2(nodraw) return self.BaseClass.DrawWorldModel2(self, nodraw or self:GetGone()) end

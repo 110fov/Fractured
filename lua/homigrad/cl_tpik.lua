@@ -732,6 +732,9 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 			hg.NeckHands(ply, ent, wpn)
 		end
 
+		-- shot through the lung: a hand on the chest (sh_chest_shot.lua)
+		if hg.ChestHands and not ply.fracItem then hg.ChestHands(ply, ent, wpn) end
+
 		-- an arm round someone's neck (fake/cl_chokehold.lua)
 		if hg.ChokeHands then
 			hg.ChokeHands(ply, ent, wpn)
@@ -786,6 +789,8 @@ function hg.MainTPIKFunction(ent, ply, wpn)
 
 		-- pulling somebody up over an edge (movement/sh_help_up.lua)
 		if (ply.hgHelp or ply.hgHelpOut) and hg.HelpUp then hg.HelpUp.Hands(ply, ent, wpn) end
+		-- picking somebody up and slamming them down (movement/sh_bodyslam.lua)
+		if (ply.hgSlam or ply.hgSlamOut) and hg.BodySlam then hg.BodySlam.Hands(ply, ent, wpn) end
 
 		-- making something with both hands (sh_craft_hands.lua)
 		if ply.hgCraft and hg.CraftHands then hg.CraftHands(ply, ent, wpn) end

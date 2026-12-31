@@ -272,7 +272,7 @@ local function MarkAmputated(target, limb, code)
 end
 
 -- fractured: meat, nuggets, blood cloud and the severed limb itself
-local function StumpGore(ent, limb, pos, cut)
+local function StumpGore(ent, limb, pos, cut, bare)
 	SpawnMeatGore(ent, pos, cut and math.random(2, 3) or math.random(6, 8))
 
 	local out = pos - ent:WorldSpaceCenter()
@@ -291,18 +291,78 @@ local function StumpGore(ent, limb, pos, cut)
 	if hg.SpawnBloodCloud then
 		hg.SpawnBloodCloud(pos + VectorRand(-4, 4), Vector(out.x, out.y, math.max(out.z, 0) + 0.5):GetNormalized())
 	end
-	if hg.SpawnLimbGib then hg.SpawnLimbGib(ent, limb, pos, cut) end
+	-- (cut further up, the forearm or the lower leg still falls in one piece)
+	hg.LastLimbGib = not bare and hg.SpawnLimbGib and hg.SpawnLimbGib(ent, limb, pos, cut) or nil
 end
+
+-- A blade does not take a limb off by luck: it is chopped off, and every blow at the same joint counts.
+-- The hand goes first, then the elbow, the knee, the shoulder and the thigh. Long blades and axes are
+-- made for it, a small knife takes for ever. Swinging into the blow and drawing back for it helps
+-- (melee_combat/sh_heavy_swing.lua, V.Momentum)
+local CHOP = { hand = 34, foot = 58, elbow = 74, knee = 108, shoulder = 128, thigh = 176 }
+local ODDS = { hand = 80, foot = 55, elbow = 48, knee = 30, shoulder = 24, thigh = 13 } -- a full charged one goes through at once
+local JOINTS = {}
+for _, s in ipairs({ "L", "R" }) do
+	local k, B = string.lower(s), "ValveBiped.Bip01_"
+	JOINTS[k .. "arm"] = { { B .. s .. "_Hand", "hand", k .. "hand" }, { B .. s .. "_Forearm", "elbow", k .. "arm" }, { B .. s .. "_UpperArm", "shoulder", k .. "shoulder" } }
+	JOINTS[k .. "leg"] = { { B .. s .. "_Foot", "foot", k .. "foot" }, { B .. s .. "_Calf", "knee", k .. "leg" }, { B .. s .. "_Thigh", "thigh", k .. "thigh" } }
+end
+-- the joint a blow landed nearest to
+function hg.NearJoint(ent, org, limb, pos)
+	local best, off
+	for i, j in ipairs(JOINTS[limb] or {}) do
+		local b = ent:LookupBone(j[1])
+		local m = b and ent:GetBoneMatrix(b)
+		local at = m and m:GetTranslation()
+		local gone = org[limb .. "amputated"] and (i == 1 or i == 2 and not org[limb .. "cut"] or i == 3 and org[limb .. "high"])
+		if at and not gone then
+			-- (the top one is meant half way down the bone)
+			if i == 3 then at = at + m:GetForward() * 5 end
+			local d = at:DistToSqr(pos)
+			-- the hand is a big thing to hit, all of it counts
+			if i == 1 then d = math.max(math.sqrt(d) - 3, 0) ^ 2 end
+			if not off or d < off then best, off = j, d end
+		end
+	end
+	return best
+end
+function hg.ChopLimb(ent, org, limb, dmg, wep, pos)
+	if dmg < 1 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2 or wep.ismelee) then return end
+	local j = hg.NearJoint(ent, org, limb, pos)
+	if not j then return end
+	local sword = wep.HeavyGeo and wep.HeavyGeo.sword
+	local big = sword or hg.IsBlade and hg.IsBlade(wep) or wep.TwoHanded or (wep.weight or 0) >= 1.4
+	-- (the point goes in and comes out again)
+	if sword and wep.GetSwingDir and wep:GetSwingDir() == 6 then big, sword = false, false end
+	local swing, into = wep.hgSwing, wep.hgMomentum or 0
+	if swing and big and (swing.power or 0) > 0.6 then
+		swing.limbRolled = swing.limbRolled or {}
+		if not swing.limbRolled[ent] then
+			swing.limbRolled[ent] = true
+			if math.random(100) <= ODDS[j[2]] * (sword and 1 or 0.6) * (1 + 0.6 * into) then return j[3] end
+		end
+	end
+	org.limbChop = org.limbChop or {}
+	local n = (org.limbChop[j[3]] or 0) + dmg * (big and 1.25 or 0.28) * (1 + 0.5 * into)
+	org.limbChop[j[3]] = n
+	-- somebody who lies there does not move it out of the way
+	local need = CHOP[j[2]] * (org.alive == false and 0.7 or ent:IsRagdoll() and 0.85 or 1.15)
+	if n >= need then org.limbChop[j[3]] = nil return j[3] end
+end
+hook.Add("Org Clear", "hg_limb_chop", function(org) org.limbChop, org.neckChop, org.hgHandless = nil, nil, nil for _, l in ipairs({ "larm", "rarm", "lleg", "rleg" }) do org[l .. "high"] = false end end)
 
 local ents_Create = ents.Create
 -- limb: an arm or a leg, or only its end (lhand, rhand, lfoot, rfoot: sh_limb_cut.lua).
 -- how: "cut" (clean) or "blast" (blown apart), otherwise torn off
 function hg.organism.AmputateLimb(org, limb, how)
 	local cut = hg.LimbOfEnd[limb] ~= nil
-	limb = hg.LimbOfEnd[limb] or limb
+	local high = hg.LimbOfHigh[limb] ~= nil
+	limb = hg.LimbOfEnd[limb] or hg.LimbOfHigh[limb] or limb
 	if org[limb.."amputated"] == nil then return end
-	-- gone is gone, but an arm without its hand can still lose the rest
-	if org[limb.."amputated"] and (cut or not org[limb.."cut"]) then return end
+	-- gone is gone, but an arm without its hand can still lose the rest, and then what is above the elbow
+	local before = org[limb.."amputated"]
+	local bare = before and not org[limb.."cut"] -- elbow or knee is gone already: nothing whole left to fall
+	if before and (cut or not org[limb.."cut"]) and not (high and not org[limb.."high"]) then return end
 
 	local owner = org.owner
 	local ply = owner
@@ -319,7 +379,7 @@ function hg.organism.AmputateLimb(org, limb, how)
 	if !boneIndex then return end
 
 	local len = org.owner:BoneLength(boneIndex)
-	local vec = Vector(len, 0, 0)
+	local vec = Vector(len * (high and hg.HighKeep[limb] or 1), 0, 0)
 	local ang = Angle()
 	local parent = org.owner:GetBoneParent(boneIndex)
 	local boneup = parent and parent >= 0 and org.owner:GetBoneName(parent) or bone
@@ -339,9 +399,10 @@ function hg.organism.AmputateLimb(org, limb, how)
 
 	org[limb.."amputated"] = true
 	org[limb.."cut"] = cut
+	org[limb.."high"] = high
 
 	local kind = how == "cut" and (math.random(4) == 1 and 2 or 1) or how == "blast" and (math.random(3) == 1 and 2 or 3) or math.random(2, 3)
-	local code = kind + 10 * math.random(0, 11) + (cut and 200 or 0)
+	local code = kind + 10 * math.random(0, 11) + (cut and 200 or high and 400 or 0)
 	MarkAmputated(org.owner, limb, code)
 	MarkAmputated(hg.GetCurrentCharacter(org.owner), limb, code)
 	MarkAmputated(org.owner:GetNWEntity("RagdollDeath"), limb, code)
@@ -367,9 +428,10 @@ function hg.organism.AmputateLimb(org, limb, how)
 	local ent = hg.GetCurrentCharacter(org.owner)
 	local goreBone = IsValid(ent) and ent:LookupBone(bone)
 	local gorePos = goreBone and ent:GetBonePosition(goreBone)
-	if gorePos then StumpGore(ent, limb, gorePos, cut) end
+	hg.LastLimbGib = nil
+	if gorePos then StumpGore(ent, limb, gorePos, cut, bare) end
 
-	hook.Run("OnAmputateLimb", org, ent, limb, cut)
+	hook.Run("OnAmputateLimb", org, ent, limb, cut, high)
 
 	if org.owner:IsNPC() then
 		org.shock = 100
@@ -379,6 +441,7 @@ function hg.organism.AmputateLimb(org, limb, how)
 	local tbl = {}
 	tbl[limb.."amputated"] = true
 	tbl[limb.."cut"] = cut
+	tbl[limb.."high"] = high
 	tbl.owner = org.owner
 	net.WriteTable(tbl)
 	net.WriteBool(true)
@@ -1378,7 +1441,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	end
 	if hitgroup == HITGROUP_STOMACH and not org.stomachgibbed and hg.AttachStomachGore
 		and DamageBodyPart(org, hitgroup, bodyStack) >= player_stomach_gib_threshold then
-		hg.AttachStomachGore(ent, dirCool * len)
+		hg.AttachStomachGore(ent, hg.IsBlade and hg.IsBlade(dmgInfo:GetInflictor()) and (math.random(2) == 1 and 1 or -1) or nil)
+	end
+	-- a sword or a big axe with everything behind it (gib/sv_slice.lua)
+	-- (by the box that was really hit: on somebody who stands the other one often says something else)
+	local trunk = hitBoxGroup or hitgroup
+	if hg.SliceBody and (trunk == HITGROUP_STOMACH or trunk == HITGROUP_CHEST) and dmgInfo:IsDamageType(DMG_SLASH) then
+		hg.SliceBody(ent, org, rawDamage, dmgInfo:GetInflictor(), dmgInfo:GetAttacker(), dmgInfo:GetDamagePosition(), trunk == HITGROUP_STOMACH)
 	end
 
 	-- fractured: right next to a big blast the belly gives way (gib/sv_rip.lua)
@@ -1431,15 +1500,17 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 		-- a hand or a foot was hit: it takes a good half of what an arm takes, or one blow with
 		-- something big and sharp
 		local tip = not blast and hitBoxBone and hg.EndBoneLimb[ent:GetBoneName(hitBoxBone) or ""]
-		local tipOff = tip and not org[tip.."amputated"] and (stack[1] > gib_damage * 0.55
-			or slash and rawDamage >= 15 and IsValid(inf) and (inf.Base == "weapon_melee" or inf.ismelee2)
-			and (inf.TwoHanded or (inf.weight or 0) >= 1.4) and math.random(4) == 1)
-		if gibbed and blast then
+		local tipOff = tip and not org[tip.."amputated"] and stack[1] > gib_damage * 0.55
+		local chopped = slash and not blast and hg.ChopLimb(ent, org, hitgrouptolimb[hitgroup], rawDamage, inf, dmgInfo:GetDamagePosition())
+		if chopped then
+			stack[1], stack[2] = nil, nil
+			hg.organism.AmputateLimb(org, chopped, "cut")
+		elseif gibbed and blast then
 			stack[1], stack[2] = nil, nil
 			for _, limb in ipairs(blastLimbs) do
 				if (!org[limb.."amputated"] or org[limb.."cut"]) and math.random(5) < 200 / lend then
 					-- further off it takes the hand or the foot
-					hg.organism.AmputateLimb(org, math.random(100) < math.Clamp(lend * 0.7, 15, 80) and hg.EndOfLimb[limb] or limb, "blast")
+					hg.organism.AmputateLimb(org, math.random(100) < math.Clamp(lend * 0.7, 15, 80) and hg.EndOfLimb[limb] or lend < 110 and math.random(3) == 1 and hg.HighOfLimb[limb] or limb, "blast")
 				end
 			end
 		elseif tipOff then
@@ -1449,7 +1520,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			stack[1], stack[2] = nil, nil
 			local limb = hitgrouptolimb[hitgroup]
 			if !org[limb.."amputated"] or org[limb.."cut"] and not tip then
-				hg.organism.AmputateLimb(org, limb, slash and "cut" or nil)
+				-- (a shotgun in the shoulder takes the shoulder)
+				local j = not tip and hg.NearJoint(ent, org, limb, dmgInfo:GetDamagePosition())
+				hg.organism.AmputateLimb(org, j and hg.LimbOfHigh[j[3]] and j[3] or limb, slash and "cut" or nil)
 			end
 		end
 	end

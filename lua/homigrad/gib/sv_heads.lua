@@ -8,16 +8,9 @@ local holders = {}
 ---------------------------------------------------------------------------
 -- off it comes. Before Gib_Input takes the bone away (organism/tier_1/sv_input.lua, hg.ExplodeHead)
 ---------------------------------------------------------------------------
--- bones: how many of the neck come with it, left out: sometimes three to five
-function hg.SpawnHead(rag, force, bones)
-	if not IsValid(rag) or rag.noHead then return end
-	local id = rag:LookupBone(B .. "Head1")
-	local pos, ang = nil, nil
-	if id then pos, ang = rag:GetBonePosition(id) end
-	if not pos then return end
-	bones = bones or math.random(100) <= 35 and math.random(3, 5) or 0
-
-	local data = { m = rag:GetModel(), s = rag:GetSkin() or 0, x = rag:GetMaterial() or "", b = {}, t = {}, a = {}, n = bones, e = math.random(1000), at = CurTime() }
+-- what a body looks like, to draw a part of it again on its own (cl_heads.lua, cl_limbs.lua)
+function hg.BodyLook(rag)
+	local data = { m = rag:GetModel(), s = rag:GetSkin() or 0, x = rag:GetMaterial() or "", b = {}, t = {}, at = CurTime() }
 	for i = 0, rag:GetNumBodyGroups() - 1 do
 		local g = rag:GetBodygroup(i)
 		if g ~= 0 then data.b[#data.b + 1] = { i, g } end
@@ -27,12 +20,27 @@ function hg.SpawnHead(rag, force, bones)
 		if sub and sub ~= "" then data.t[#data.t + 1] = { i, sub } end
 	end
 	data.c = rag.GetPlayerColor and rag:GetPlayerColor() or rag:GetNWVector("PlayerColor", Vector(1, 1, 1))
+	return data
+end
+
+-- bones: how many of the neck come with it, left out: sometimes three to five
+function hg.SpawnHead(rag, force, bones)
+	if not IsValid(rag) or rag.noHead then return end
+	local id = rag:LookupBone(B .. "Head1")
+	local pos, ang = nil, nil
+	if id then pos, ang = rag:GetBonePosition(id) end
+	if not pos then return end
+	bones = bones or math.random(100) <= 35 and math.random(3, 5) or 0
+
+	local data = hg.BodyLook(rag)
+	data.a, data.n, data.e = {}, bones, math.random(1000)
 	-- what is worn on it stays on it
 	local worn = rag:GetNetVar("Accessories")
 	for _, key in ipairs(istable(worn) and worn or { worn }) do
 		local acc = hg.Accessories and hg.Accessories[key]
 		if acc and (acc.bone == B .. "Head1" or acc.placement == "head" or acc.placement == "face") then data.a[#data.a + 1] = key end
 	end
+	data.k = istable(worn) and worn.colors or nil -- the colours of a keffiyeh
 
 	local ent = ents.Create("ent_hg_head")
 	if not IsValid(ent) then return end
@@ -196,7 +204,7 @@ function hg.ChopNeck(ent, org, dmg, wep, alive, pos)
 	local neck = hg.NeckHit(ent, pos)
 	local swing = wep.hgSwing
 	local full = swing and (swing.power or 0) > 0.6
-	if full and neck and big then
+	if full and neck and big and not (sword and wep.GetSwingDir and wep:GetSwingDir() == 6) then -- (a thrust takes no heads)
 		-- (one roll for one blow, however often it touches)
 		if swing.neckRolled ~= ent then
 			swing.neckRolled = ent
@@ -221,13 +229,22 @@ local function CanHold(ply)
 	return true
 end
 
+local function Both(ply)
+	local org = ply.organism
+	return not (org and (org.larmamputated or org.rarmamputated))
+end
+
 function hg.TakeHead(ply, ent)
 	if not IsValid(ent) or IsValid(ent.hgBy) or holders[ply] or not CanHold(ply) then return false end
 	local hands
 	for class in pairs(HANDS) do if ply:HasWeapon(class) then hands = class end end
 	if not hands then return false end
 	local wep = ply:GetActiveWeapon()
-	if not IsValid(wep) or not HANDS[wep:GetClass()] then
+	-- a weapon stays out: the right hand keeps it, the left one takes the head
+	local side = IsValid(wep) and not HANDS[wep:GetClass()] and (wep.ismelee or wep.ismelee2 or wep.ishgweapon or wep.Base == "weapon_melee") and Both(ply)
+	ply:SetNWBool("hgHeadSide", side and true or false)
+	if side then
+	elseif not IsValid(wep) or not HANDS[wep:GetClass()] then
 		ply:SelectWeapon(hands)
 	else
 		if wep.SetCarrying then wep:SetCarrying() end
@@ -263,7 +280,8 @@ function hg.LetHeadGo(ply, vel, from)
 	ent:SetNWEntity("hgBy", NULL)
 	local ang = IsValid(ply) and Angle(0, ply:EyeAngles().y, 0) or Angle()
 	local eye = IsValid(ply) and ply:EyePos() or ent:GetPos()
-	from = from or eye + ang:Forward() * 14 - Vector(0, 0, 26)
+	from = from or IsValid(ply) and ply:GetNWBool("hgHeadSide", false) and eye + ang:Forward() * 10 - ang:Right() * 12 - Vector(0, 0, 34) or eye + ang:Forward() * 14 - Vector(0, 0, 26)
+	if IsValid(ply) then ply:SetNWBool("hgHeadSide", false) end
 	-- (not into a wall)
 	local tr = util.TraceHull({ start = eye, endpos = from, mins = Vector(-5, -5, -5), maxs = Vector(5, 5, 5), mask = MASK_SOLID, filter = { ply, ent } })
 	ent:SetParent(NULL)
@@ -321,7 +339,13 @@ hook.Add("Think", "hg_heads", function()
 			if ent.hgStump then PullSpine(ent, ply, now) end
 			local out = ply.hgHeadOut
 			local wep = ply:GetActiveWeapon()
-			if not CanHold(ply) or now - ply:GetNWFloat("hgHeadAt", 0) > 0.8 and not (IsValid(wep) and HANDS[wep:GetClass()]) then
+			local side = IsValid(wep) and not HANDS[wep:GetClass()]
+			if now - ply:GetNWFloat("hgHeadAt", 0) > 0.8 and side ~= ply:GetNWBool("hgHeadSide", false) then
+				ply:SetNWBool("hgHeadSide", side)
+				ply.hgHeadKey, ply.hgHeadOut, out = nil, nil, nil
+				ply:SetNWFloat("hgHeadWind", 0)
+			end
+			if not CanHold(ply) or side and not Both(ply) then
 				hg.LetHeadGo(ply)
 			elseif out and out[1] <= now then
 				ply.hgHeadOut = nil

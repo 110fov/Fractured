@@ -32,14 +32,7 @@ PO.STICK = {
 	weapon_scalpel = KNIFE, weapon_screwdriver = KNIFE, weapon_hg_scissors = KNIFE,
 	weapon_hatchet = AXE, weapon_hatchethmcd = AXE, weapon_tomahawk = AXE,
 	weapon_hg_axe = BIGAXE, weapon_hg_fireaxe = BIGAXE, weapon_hg_pickaxe = BIGAXE,
-	weapon_hg_cleaver = { chance = 0.06, need = 5, chop = true },
-	weapon_hg_sickle = { chance = 0.06, need = 5, chop = true },
-	weapon_hg_machete = { chance = 0.06, need = 5, chop = true },
-	weapon_hg_kukri = { chance = 0.05, need = 4, chop = true },
-	weapon_hg_taiga = { chance = 0.06, need = 5, chop = true },
-	weapon_hg_katana = { chance = 0.05, need = 5, chop = true, two = true },
-	weapon_hg_zweihander = { chance = 0.08, need = 7, chop = true, two = true },
-	weapon_hg_dragonslayer = { chance = 0.1, need = 9, chop = true, two = true },
+	-- (swords, machetes and whatever else is made for a cut goes through and out again: it does not stay in)
 	weapon_hg_spear = { chance = 0.12, need = 6, two = true },
 	weapon_hg_spear_pro = { chance = 0.12, need = 6, two = true },
 	weapon_hg_spear_knife = { chance = 0.12, need = 6, two = true },
@@ -1116,5 +1109,5 @@ hook.Add("HUDPaint", "hg_pullout", function()
 	surface.DrawRect(x + w / 2 - U(1), by - U(5), U(2), U(12))
 	surface.DrawRect(x + w / 2, by - U(1), U(34), U(4))
 	col.a = 120 * a
-	draw.SimpleText("hold to keep pulling, walk away to let go", "FracPullS", x, by + U(22), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText("press it over and over to pull, walk away to let go", "FracPullS", x, by + U(22), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end)

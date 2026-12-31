@@ -8,6 +8,9 @@
 --                                       wep: what is in the hand meanwhile (else bare hands)
 -- hg.Craft.Jump(ply, t)                 server: go on from another moment of the scene
 -- hg.Craft.Is(ply)                      in the middle of one?
+--
+-- scene.freeze: the clock waits at that moment, for as long as it takes, until the server jumps
+-- to a later one. c.held, c.held2: the attack keys while a scene runs (server)
 
 hg = hg or {}
 hg.Craft = hg.Craft or {}
@@ -65,6 +68,12 @@ S.belt = {
 	end,
 }
 
+-- a scene that waits (both sides, before anything asks what time it is)
+local function Wait(c)
+	local fz = S[c.name].freeze
+	if fz and not c.go and CurTime() - c.at > fz then c.at = CurTime() - fz end
+end
+
 function C.Is(ply)
 	local c = ply.hgCraft
 	return c and CurTime() < c.at + S[c.name].len and c.name or false
@@ -99,6 +108,8 @@ if SERVER then
 		running[ply] = nil
 		if IsValid(ply) then
 			ply.hgCraft = nil
+			-- (still holding the key: let go of it first, or the next one starts right away)
+			if S[c.name].freeze and (c.held or c.held2) then ply.hgCraftKeys = true end
 			if not finished then Tell(ply) end
 		end
 		local f = finished and c.done or c.off
@@ -109,6 +120,7 @@ if SERVER then
 		local c = running[ply]
 		if not c then return end
 		c.at = CurTime() - t
+		if S[c.name].freeze and t >= S[c.name].freeze then c.go = true end
 		local list = S[c.name].sounds
 		while list and list[c.snd] and list[c.snd][1] < t do c.snd = c.snd + 1 end
 		Tell(ply, c.name, t, c.info)
@@ -129,6 +141,7 @@ if SERVER then
 			local scene = S[c.name]
 			if not Fit(ply, c.wep) then C.Stop(ply)
 			else
+				Wait(c)
 				local t = now - c.at
 				local s = scene.sounds and scene.sounds[c.snd]
 				if s and t >= s[1] then
@@ -153,7 +166,10 @@ if SERVER then
 			local down = cmd:KeyDown(IN_ATTACK)
 			if down and c.up then c.tap = CurTime() end
 			c.up = not down
+			c.held, c.held2 = down, cmd:KeyDown(IN_ATTACK2)
 			cmd:RemoveKey(IN_ATTACK) cmd:RemoveKey(IN_ATTACK2) cmd:RemoveKey(IN_RELOAD)
+		elseif ply.hgCraftKeys then
+			if cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) then cmd:RemoveKey(IN_ATTACK) cmd:RemoveKey(IN_ATTACK2) else ply.hgCraftKeys = nil end
 		end
 	end)
 
@@ -242,7 +258,11 @@ net.Receive("hg_craft", function()
 	local ply, name, from, info = net.ReadEntity(), net.ReadString(), net.ReadFloat(), net.ReadString()
 	if not IsValid(ply) then return end
 	local old = ply.hgCraft
-	if old and from > 0 and old.name == name then old.at, old.jumped = CurTime() - from, true return end
+	if old and from > 0 and old.name == name then
+		old.at, old.jumped = CurTime() - from, true
+		if S[name].freeze and from >= S[name].freeze then old.go = true end
+		return
+	end
 	if old and old.models then for _, m in pairs(old.models) do SafeRemoveEntity(m) end end
 	ply.hgCraft = S[name] and { name = name, at = CurTime(), models = {}, info = info } or nil
 	busy[ply] = ply.hgCraft
@@ -254,7 +274,7 @@ hook.Add("Think", "hg_craft", function()
 			for _, m in pairs(c.models) do SafeRemoveEntity(m) end
 			busy[ply] = nil
 			if IsValid(ply) and ply.hgCraft == c then ply.hgCraft = nil end
-		end
+		else Wait(c) end
 	end
 end)
 

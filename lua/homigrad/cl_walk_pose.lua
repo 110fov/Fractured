@@ -621,7 +621,9 @@ function hg.WalkBody(ent, ply)
 			local tr = util.TraceLine({ start = want + UP * (16 - z), endpos = want - UP * (22 + z), filter = ply, mask = MASK_PLAYERSOLID })
 			local floor = tr.Hit and not tr.StartSolid and clamp(tr.HitPos.z - origin.z, -14, 14) or 0
 			mine.floor = Lerp(0.25, mine.floor or floor, floor)
-			want.z = want.z + mine.floor
+			-- (cl_stairs_pose.lua puts them there itself)
+			local own = ply.hgStairs
+			want.z = want.z + mine.floor * (1 - (own and own.weight or 0))
 			pos = LerpVector(creep, pos, want)
 			ang:RotateAroundAxis(r, -tip * creep)
 			bend = Lerp(creep, bend, 0.09 * s)

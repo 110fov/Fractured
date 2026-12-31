@@ -271,6 +271,10 @@ local function applyLook(ent, st, heat)
 				if mat then
 					entry = { restore = restore, kind = kind, mat = mat, name = name, colored = colored }
 					st.slots[slot] = entry
+					if Burn.kept then
+						Burn.kept[ent] = Burn.kept[ent] or {}
+						Burn.kept[ent][slot] = restore
+					end
 					mat:SetFloat("$detailblendfactor", 1)
 					ent:SetSubMaterial(slot, "!" .. name)
 				else
@@ -504,6 +508,8 @@ end
 -- A new life (cl_burnmarks.lua gets the word from the server): the burns go at once
 -- instead of easing away over the next seconds, along with any burnt material that
 -- nobody is keeping track of any more.
+local kept = setmetatable({}, { __mode = "k" }) -- [ent][slot] = what was there before it burnt
+Burn.kept = kept
 local stale = setmetatable({}, { __mode = "k" }) -- [ply] = heat of the last life, until it reads 0
 
 function Burn.ResetBody(ply)
@@ -514,7 +520,8 @@ function Burn.ResetBody(ply)
 		if isOurs(ply:GetSubMaterial(slot)) then ply:SetSubMaterial(slot, nil) end
 	end
 	local h = Burn.GetHeat(ply)
-	stale[ply] = h > 0 and { h, RealTime() + 3 } or nil
+	-- (however long the word that it is 0 again takes to get here)
+	stale[ply] = h > 0 and { h } or nil
 end
 
 -- finds burnt bodies (players + ragdolls) and starts tracking them
@@ -525,9 +532,19 @@ local function scan()
 			local h = Burn.GetHeat(ply)
 			local old = stale[ply]
 			if old then
-				if h == old[1] and RealTime() < old[2] then h = 0 else stale[ply] = nil end
+				if h == old[1] then h = 0 else stale[ply] = nil end
 			end
-			if h > 0 then tracked[ply] = newState(h) end
+			if h > 0 then
+				tracked[ply] = newState(h)
+			else
+				-- not burnt, and still wearing burnt skin or clothes: something put them back on
+				for slot = 0, #(ply:GetMaterials() or {}) - 1 do
+					if isOurs(ply:GetSubMaterial(slot)) then
+						local was = kept[ply] and kept[ply][slot]
+						ply:SetSubMaterial(slot, was and was ~= "" and not isOurs(was) and was or nil)
+					end
+				end
+			end
 		end
 	end
 	for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do

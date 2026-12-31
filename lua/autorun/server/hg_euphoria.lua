@@ -37,6 +37,7 @@ local vecBuffer = Vector(0, 0, 0)
 -- head-hit and death stiffening must not freeze it into another posture.
 local function NeckCutOwns(org)
 	if not org then return false end
+	if hg.BrainOverNeck and hg.BrainOverNeck(org) then return false end
 	if org.hgNeckSlashActive then return true end
 	local at = org.hgNeckSlashAt
 	return at ~= nil and (CurTime() - at) < 3

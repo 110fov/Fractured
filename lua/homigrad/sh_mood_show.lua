@@ -6,11 +6,11 @@
 --             shoulders and one hand goes over the eyes
 --   angry     chin down, shoulders up, fists, breathes hard
 --   happy     stands open, sways a little, smiles
---   scared    pulled in, both hands at the chest, looks everywhere, shakes
---   paranoid  hands half up, keeps looking over one shoulder
+--   scared    pulled in, looks everywhere, shakes
+--   paranoid  keeps looking over one shoulder
 --   brave     stands tall and still
---   lonely    holds itself, rubs its arm
--- and on top of it adrenaline: breathes fast, the eyes are wide open (the arms do not shake).
+--   lonely    hangs its head a little
+-- and on top of it adrenaline: breathes fast, the eyes are wide open (the arms do nothing).
 --
 -- hg_mood_show <mood|adrenaline|off> [0-1] [player]   (admins) to look at one
 -- (a traitor's urge to kill, and how good it felt, are not shown: it would give them away)
@@ -226,6 +226,7 @@ end
 -- the body (hg.MoveBody)
 ---------------------------------------------------------------------------
 function hg.MoodBody(ent, ply, wep)
+	if hg.ChestBody then hg.ChestBody(ent, ply) end -- shot through the lung (sh_chest_shot.lua)
 	if ent ~= ply or EyePos():DistToSqr(ply:GetPos()) > FAR then return end
 	local st = S.Of(ply)
 	local T = hg.PoseTools
@@ -303,7 +304,7 @@ function hg.MoodArms(ent, ply, wep)
 	local bare = Bare(wep) and not Busy(ply)
 	st.bare = (st.bare or 0) + ((bare and 1 or 0) - (st.bare or 0)) * (1 - exp(-(st.dt or 0) * 5))
 	local g = st.bare * st.free * st.free
-	local sad, scared, para, lone, angry, cry = w[SAD] * g, w[SCARED] * g, w[PARANOID] * g, w[LONELY] * g, w[ANGRY] * g, st.cry * g
+	local sad, angry, cry = w[SAD] * g, w[ANGRY] * g, st.cry * g
 	local head = T.PosOf(ent, B .. "Head1")
 	for _, side in ipairs({ "R", "L" }) do
 		local s = side == "R" and 1 or -1
@@ -324,16 +325,9 @@ function hg.MoodArms(ent, ply, wep)
 			end
 			-- heavy arms hang straight down, whatever the back does
 			if sad > 0.01 then To(shoulder + f * (2.6 + 0.5 * sin(now * 0.9 + seed + s)) + r * (s * 0.6) - UP * 23, sad * (1 - (s > 0 and cry or 0)), f * -0.8 + r * (s * 0.4), -UP + f * 0.22, r * -s - f * 0.25) end
-			-- (what you see of your own hands stays low)
-			local low = own and 1.5 or 0
 			if angry > 0.01 then To(shoulder + r * (s * 2.6) + f * (3.4 + 0.5 * sin(now * 3.3 + seed)) - UP * (21.2 + 0.4 * sin(now * 3.3 + seed)), angry, r * (s * 0.35) - f, -UP + f * 0.35, r * -s - f * 0.2) end
-			if lone > 0.01 then
-				-- each hand on the other arm, one of them rubbing it
-				local rub = s > 0 and 2.2 * sin(now * 2.7 + seed) * Ease(sin(now * 0.45 + seed) * 2) or 0
-				To(shoulder + f * (8.4 + (s > 0 and 1.7 or 0) + (own and 4 or 0)) - r * (s * 6.8) - UP * (8.6 + (s > 0 and 0 or 2.2) + rub + low * 0.6), lone, r * (s * 0.5) - UP - f * 0.1, r * -s + UP * 0.45 - f * 0.35, -f - r * (s * 0.35))
-			end
-			if para > 0.01 then To(shoulder + f * (12 + 1.2 * sin(now * 1.3 + seed + s)) - r * (s * 2) - UP * (9.5 - s + low * 0.5), para * 0.9, r * (s * 0.6) - UP, f * 0.55 + UP * 0.7 - r * (s * 0.3), f * 0.65 - UP * 0.55 - r * (s * 0.35)) end
-			if scared > 0.01 then To(shoulder + f * (8.5 + (own and 5 or 0)) - r * (s * 5.2) - UP * (6.2 - 1.1 * s + low), scared, r * (s * 0.35) - UP - f * 0.3, UP * 0.85 - r * (s * 0.55) + f * 0.15, -f * 0.55 - r * (s * 0.75)) end
+			-- (fear, paranoia, loneliness and adrenaline leave the hands where they are: held up at the chest
+			-- or folded over each other they only looked silly)
 			if cry > 0.01 and s > 0 and head and not own then
 				-- (over the eyes, wherever the head hangs)
 				local ha = BoneAng(ent, "Head1")
@@ -341,8 +335,8 @@ function hg.MoodArms(ent, ply, wep)
 				To(head + face * (5.6 - 0.4 * Sob(now, seed)) + top * 0.4 + r * 3.9, cry, r * 0.75 - UP, r * -0.75 + top * 0.65 - face * 0.12, -face - r * 0.25)
 			end
 			if full > 0.005 then
-				if angry > max(scared, para, lone) then Curl(ent, side, FIST, Ease(angry * 1.6))
-				else Curl(ent, side, (scared > 0.3 or lone > 0.3 or cry > 0.3 and s > 0) and HOLD or SOFT, full) end
+				if angry > 0.01 then Curl(ent, side, FIST, Ease(angry * 1.6))
+				else Curl(ent, side, cry > 0.3 and s > 0 and HOLD or SOFT, full) end
 			end
 		end
 	end

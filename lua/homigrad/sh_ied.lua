@@ -86,6 +86,16 @@ if SERVER then
 	for i = 0, TURNS - 1 do STEPS.shit[#STEPS.shit + 1] = { 0.55 + i * 0.42, "player/clothes_generic_foley_0" .. (i % 5 + 1) .. ".wav", 52, 128 } end
 	STEPS.shit[#STEPS.shit + 1] = { 3.1, "physics/metal/metal_solid_strain" .. 2 .. ".wav", 46, 220 }
 
+	-- The wire that is on it stays on it: how far they got (seconds into it), whole turns only,
+	-- and never past the last tug, so that it goes on with the next turn
+	local function Keep(wep, t)
+		local K = IED.Kind(wep)
+		if not K.wrap or t <= K.wrap[1] then return end
+		local each = (K.wrap[2] - K.wrap[1]) / TURNS
+		local done = math.floor((math.min(t, K.wrap[2]) - K.wrap[1]) / each)
+		if done > 0 then wep:SetNW2Float("iedKept", math.max(wep:GetNW2Float("iedKept", 0), K.wrap[1] + done * each)) end
+	end
+
 	-- true: it has been taken care of (also when it was refused)
 	function IED.Begin(wep, object)
 		local owner = wep:GetOwner()
@@ -107,13 +117,16 @@ if SERVER then
 			job, why = Spot(owner, K, tr, wep.CanWallAttach)
 			if not job then owner:Notify(why, 3) return true end
 		end
-		job.from, job.at, job.step = owner:GetPos(), CurTime(), 1
+		-- (on from the last turn of the wire)
+		local kept = math.max(wep:GetNW2Float("iedKept", 0) - 0.3, 0)
+		job.from, job.at, job.step = owner:GetPos(), CurTime() - kept, 1
 		wep.iedJob = job
 		wep:SetNW2Vector("iedPos", job.pos)
 		wep:SetNW2Angle("iedAng", job.ang)
 		wep:SetNW2Bool("iedIn", object ~= nil)
-		wep:SetNW2Float("iedAt", CurTime())
+		wep:SetNW2Float("iedAt", job.at)
 		local steps = STEPS[wep.IEDKind or "basic"] or STEPS.basic
+		while steps[job.step] and steps[job.step][1] < kept do job.step = job.step + 1 end
 		local name = "hg_ied_" .. wep:EntIndex()
 		timer.Create(name, 0.03, 0, function()
 			if not IsValid(wep) then timer.Remove(name) return end
@@ -124,6 +137,7 @@ if SERVER then
 					or hg.GetCurrentCharacter(owner) ~= owner or owner.organism and owner.organism.otrub
 					or owner:GetPos():DistToSqr(job.from) > 26 * 26
 					or object and (not IsValid(object) or object:GetPos():DistToSqr(job.start) > 30 * 30) then
+					Keep(wep, t)
 					Stop(wep)
 					return
 				end
@@ -219,10 +233,12 @@ local function Frame(wep, ply)
 	local ang = Angle(0, yaw + K.turn, 0)
 	ang:RotateAroundAxis(r, 5 + 3 * s.run)
 	ang:RotateAroundAxis(f, 2.5 * swing)
-	s.turns = 0
+	s.turns, s.wrapping = 0, 0
+	local kept = K.wrap and wep:GetNW2Float("iedKept", 0) or 0
+	if kept > 0 and not t then s.turns = clamp((kept - K.wrap[1]) / (K.wrap[2] - K.wrap[1]), 0, 1) * TURNS end
 	if t and not s.planted then
 		-- up to see what one is doing, then out and down with it
-		local up = E(t / 0.35)
+		local up = E((t - math.max(kept - 0.3, 0)) / 0.35)
 		local work = fr.mid + f * (8.6 + deep) - u * (7.6 + (side < 3 and 0 or 0.8)) + r * 0.6 + u * (0.1 * breath)
 		local wang = Angle(0, yaw + K.turn, 0)
 		wang:RotateAroundAxis(r, -13)

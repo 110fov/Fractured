@@ -127,7 +127,9 @@ if CLIENT then
 		end
 		
 	
-		if not ent.shouldTransmit or ent.NotSeen then
+		-- (out of the picture it is only not drawn, not thrown away and made anew)
+		if ent.shouldTransmit and ent.NotSeen then return end
+		if not ent.shouldTransmit then
 			if not ent.modelArmor then return end
 			for k,v in ipairs(ent.modelArmor) do
 				if IsValid(v) then

@@ -241,11 +241,18 @@ hook.Add("Think", "hg_floor_pain", function()
 		end
 	end
 
+	-- (several of them take turns, each on every other tick over the time of both, like a stumble)
+	FP.turn = (FP.turn or 0) + 1
+	local halves = next(run) ~= nil and next(run, (next(run))) ~= nil
 	for rag, A in pairs(run) do
 		local ply = A.ply
 		if not IsValid(rag) or not IsValid(ply) or not ply:Alive() or ply.FakeRagdoll ~= rag or not BD.Alive(A.body) then
 			run[rag] = nil
+		elseif halves and not A.owed and (rag:EntIndex() + FP.turn) % 2 == 0 then
+			A.owed = dt
 		else
+			local dt = min(dt + (A.owed or 0), 0.05)
+			A.owed = nil
 			-- comes and goes softly, but another system gets the body at once
 			A.fade = clamp(A.fade + (A.over and -dt / 0.5 or dt / 0.4), 0, 1)
 			if A.over and (A.fade <= 0 or not Free(ply, rag, now)) then

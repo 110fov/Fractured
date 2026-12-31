@@ -22,7 +22,7 @@ function SWEP:Heal() end
 -- Pepper spray: hold attack, the arm goes out and a cone of it comes. In the face it blinds
 -- (homigrad/sh_eyes_hurt.lua: stumbling, hands over the eyes, coughing)
 SWEP.PrintName = "Pepper Spray"
-SWEP.Instructions = "Hold LMB and point it at the face. They can't see or fight for a while. Masks stop it."
+SWEP.Instructions = "Hold LMB and point it at the face. They can't see or fight for a while. Masks stop it. Empty: hold RMB to aim at a head, LMB throws the can."
 SWEP.Category = "ZCity Other"
 SWEP.WorldModel = "models/fractured/pepperspray.mdl"
 SWEP.FallSnd = "physics/metal/soda_can_impact_soft2.wav"
@@ -38,6 +38,7 @@ function SWEP:InitializeAdd() self:SetHold(self.HoldType) self.modeValues = { [1
 function SWEP:SetupDataTablesAdd()
 	self:NetworkVar("Float", 1, "SprayAt")
 	self:NetworkVar("Float", 2, "Left")
+	hg.CanThrow.Vars(self, 3)
 	if SERVER then self:SetLeft(6) end
 end
 if SERVER then
@@ -57,6 +58,7 @@ if SERVER then
 		local ply, now = self:GetOwner(), CurTime()
 		self:NextThink(now)
 		if not IsValid(ply) or not ply:IsPlayer() then return true end
+		if self:GetLeft() <= 0 and hg.CanThrow.Think(self, ply) then self:Stop() return true end
 		local dt = math.min(now - (self.tick or now), 0.1)
 		self.tick = now
 		local org = ply.organism
@@ -66,6 +68,7 @@ if SERVER then
 		if not self.hiss then self.hiss = CreateSound(self, "fractured/tzp/hiss.wav") self.hiss:SetSoundLevel(68) self.hiss:PlayEx(1, 78) end
 		self:SetLeft(math.max(self:GetLeft() - dt, 0))
 		self.modeValues[1] = self:GetLeft()
+		if self:GetLeft() <= 0 and ply.Notify then ply:Notify("The can is empty.", 2, "pepper_empty", 0) end
 		if now < (self.hitNext or 0) then return true end
 		self.hitNext = now + 0.1
 		local dir = ply:GetAimVector()
@@ -91,15 +94,20 @@ if SERVER then
 		end
 		return true
 	end
-	function SWEP:Holster(w) self:Stop() return self.BaseClass.Holster(self, w) end
+	function SWEP:Holster(w)
+		if self:GetThrowAt() > 0 and not self:GetGone() then return false end
+		self:Stop()
+		hg.CanThrow.Reset(self)
+		return self.BaseClass.Holster(self, w)
+	end
 	function SWEP:OnRemove() self:Stop() end
-	function SWEP:OnDrop() self:Stop() end
-	function SWEP:OwnerChanged() self:Stop() end
+	function SWEP:OnDrop() self:Stop() if self:GetGone() then self:Remove() else hg.CanThrow.Reset(self) end end
+	SWEP.OwnerChanged = SWEP.OnDrop
 	function SWEP:SetInfo(info) self.modeValues = info self:SetLeft(istable(info) and tonumber(info[1]) or 6) end
 	return
 end
 function SWEP:Think() self:SetHold(self.HoldType) end
-function SWEP:DrawHUD() end
+function SWEP:DrawHUD() hg.CanThrow.HUD(self) end
 function SWEP:FracHold(ply, ent)
 	if ent ~= ply then return end
 	local H = hg.FracHands
@@ -155,3 +163,12 @@ function SWEP:FracBody()
 	return -7 * k, -9 * k, 1.2 * k, 3 * k, -2 * k, 4 * k
 end
 function SWEP:AfterDrawModel(m) m:ManipulateBonePosition(1, Vector(0, 0, -0.18 * (IsValid(self:GetOwner()) and self.hgPress or 0))) m:SetupBones() end
+
+-- an empty one can be thrown (homigrad/sh_empty_throw.lua)
+local OwnHold, OwnBody = SWEP.FracHold, SWEP.FracBody
+function SWEP:FracHold(ply, ent)
+	OwnHold(self, ply, ent)
+	if ent == ply and self:GetLeft() <= 0 then hg.CanThrow.Hold(self, ply) end
+end
+function SWEP:FracBody() return hg.CanThrow.Body(self, OwnBody(self)) end
+function SWEP:DrawWorldModel2(nodraw) return self.BaseClass.DrawWorldModel2(self, nodraw or self:GetGone()) end

@@ -26,7 +26,9 @@ end
 
 local function LoadPreset(strName)
     if not file.Exists(presetsDir .. strName .. ".json", "DATA") then return nil end
-    return util.JSONToTable(file.Read(presetsDir .. strName .. ".json", "DATA"))
+    local look = util.JSONToTable(file.Read(presetsDir .. strName .. ".json", "DATA"))
+    if look then hg.Cloth.Old(look.AAttachments) end
+    return look
 end
 
 local function GetPresetList()

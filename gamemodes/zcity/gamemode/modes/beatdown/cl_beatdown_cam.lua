@@ -378,6 +378,8 @@ local ACTS = {
 		hands = { { 0, "sides", "sides" }, { 0.22, "back", "sides" }, { 0.44, "throw", "low" }, { 0.98, "throw", "low" }, { 1.6, "float", "float" }, { 4.1, "float", "float" }, { 4.42, "cross", "cross" }, { 4.58, "open", "open" }, { 4.9, "low", "low" }, { 5.2, "sides", "sides" } } },
 }
 
+S.ACTS, S.FACES = ACTS, S.FACES or {}
+
 -- how a mate is brought round: three ways, on the beats the server pushes the body with
 local function Beat(list, t, before, after)
 	for i, b in ipairs(list) do if t > b - before and t < b + after then return i, (t - b) end end
@@ -550,6 +552,8 @@ local OPEN = { 6, -8, -6, w = 1, spread = { 11, 4, -4, -12 } }
 local LOOSE = { -16, -26, -18, w = 1, spread = { 4, 1, -2, -5 } }
 local function Spot(kind, c)
 	local s, f, r = c.s, c.f, c.r
+	-- (Overdrive has some of its own)
+	if S.SPOTS and S.SPOTS[kind] then return S.SPOTS[kind](c, s, f, r) end
 	if kind == "head" then
 		-- on the temples, fingers in the hair
 		return c.head + c.hr * (s * 5.4) - c.hu * 1.5 + c.hf * 2.4, c.H.PalmAngle(c.hu * 0.85 - c.hf * 0.45, c.hr * -s), f * 0.8 + r * (s * 0.75) - UP * 0.5, CLAW
@@ -599,6 +603,7 @@ local function Spot(kind, c)
 	return c.sh + r * (s * 16) - UP * 8.5 - f * 4, c.H.PalmAngle(r * (s * 0.75) - UP * 0.6 + f * 0.15, f + UP * 0.35), f * -1 + r * (s * 0.4) - UP * 0.4, CLAW
 end
 
+S.CURLS = { fist = FIST, claw = CLAW, flat = FLAT, grip = GRIP, open = OPEN, loose = LOOSE }
 local function Mix(a, b, k)
 	if a == b or k <= 0 then return a end
 	local s, q = a.spread or NONE, b.spread or NONE
@@ -697,6 +702,7 @@ function hg.BeatdownFace(ply)
 		local _, p, P = hg.BeatdownPower(ply)
 		if not P then return end
 		local function In(a, b) return Ease((p - a) / 0.12) * (1 - Ease((p - b) / 0.2)) end
+		if S.FACES[P.id] then return S.FACES[P.id](In, p) end
 		if P.id == "rally" then local k = In(0.46, 1.2) return { scream = k }, k, 0.3 * k
 		elseif P.id == "slam" then local k = In(0.8, 2) return { scream = k * 0.8, grimace = k * 0.4 }, k * 0.8, 0.2 * k
 		elseif P.id == "iron" or P.id == "rush" then local k = In(0.2, P.len - 0.25) return { grimace = k }, 0.12 * k, 0.4 * k

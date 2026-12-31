@@ -219,12 +219,24 @@ SWEP.modelscale2 = 1
 -- model renders as a solid white prop, which is what made dropped, fake and
 -- holstered weapons turn white. Always fall back to a model that is actually
 -- mounted. Shared so server-side fake/dropped props use it too.
+-- (asked on every draw of every melee weapon: looking on the disk each time cost up to a
+-- millisecond, with a model that is missing the most. What is there stays there, what is not
+-- is looked for again now and then.)
+local there, askAgain = {}, {}
+local function There(path)
+	if not path then return false end
+	if there[path] then return true end
+	if (askAgain[path] or 0) > RealTime() then return false end
+	if file.Exists(path, "GAME") then there[path] = true return true end
+	askAgain[path] = RealTime() + 20
+	return false
+end
 function SWEP:ResolveWorldModel(preferReal)
 	local primary = preferReal and self.WorldModelReal or self.WorldModel
-	if primary and file.Exists(primary, "GAME") then return primary end
-	if self.WorldModelReal and file.Exists(self.WorldModelReal, "GAME") then return self.WorldModelReal end
-	if self.WorldModelExchange and file.Exists(self.WorldModelExchange, "GAME") then return self.WorldModelExchange end
-	if self.WorldModel and file.Exists(self.WorldModel, "GAME") then return self.WorldModel end
+	if There(primary) then return primary end
+	if There(self.WorldModelReal) then return self.WorldModelReal end
+	if There(self.WorldModelExchange) then return self.WorldModelExchange end
+	if There(self.WorldModel) then return self.WorldModel end
 	return "models/weapons/w_physics.mdl"
 end
 
@@ -352,32 +364,33 @@ if CLIENT then
 
 	function SWEP:DrawWorldModel2(cameraOnly, drawnBody)
 		local owner = self:GetOwner()
+	local S = self:GetTable()
         
-        if not IsValid(self.worldModel) then
-            self.worldModel = self:GetWM()
+        if not IsValid(S.worldModel) then
+            S.worldModel = self:GetWM()
         end
         
-        self.worldModel:SetNoDraw(true)
+        S.worldModel:SetNoDraw(true)
         
         if IsValid(owner) and (not owner.shouldTransmit or owner.NotSeen) then return end
-        if not IsValid(owner) and (not self.shouldTransmit or self.NotSeen) then return end
+        if not IsValid(owner) and (not S.shouldTransmit or S.NotSeen) then return end
 
-		local WorldModel = self.worldModel
+		local WorldModel = S.worldModel
         
-        self.worldModel:SetModelScale(self.modelscale2)
+        S.worldModel:SetModelScale(S.modelscale2)
         local ent = IsValid(drawnBody) and drawnBody or hg.GetCurrentCharacter(owner)
 
         local inuse = self:InUse()
 
         -- being thrown: it hangs on the hand that swings it (homigrad/cl_item_hands.lua)
-        local tossing = (self.hgTossHand or 0) > CurTime()
+        local tossing = (S.hgTossHand or 0) > CurTime()
         local still = hg.MeleeSwap and IsValid(owner) and hg.MeleeSwap.Still(self)
         -- a big one that is being swung (melee_combat/cl_heavy_swing.lua)
-        local heavy = self.hvSt and hg.HeavySwing and hg.HeavySwing.On(self, owner)
+        local heavy = S.hvSt and hg.HeavySwing and hg.HeavySwing.On(self, owner)
         still = still or heavy
         -- everything with a grip hangs on the drawn hand, wherever the arm ended up. (Not while it is
         -- being drawn, the hand is still on its way to it then.)
-        local snap = inuse and not self.hgDraw and self.setrh and IsValid(owner) and owner:IsPlayer()
+        local snap = inuse and not S.hgDraw and S.setrh and IsValid(owner) and owner:IsPlayer()
 
         if IsValid(owner) then
             -- Switch to the held/real model before applying the sequence and
@@ -392,41 +405,41 @@ if CLIENT then
             -- winding up a charged attack: its own sequence and cycle
             local chargeCycle = hg.MeleeCharge and hg.MeleeCharge.AnimCycle(self, WorldModel)
             if chargeCycle then
-                self.lasthuyhuy = SysTime()
+                S.lasthuyhuy = SysTime()
                 WorldModel:SetCycle(chargeCycle)
-            elseif not self.cycling then
-                local dtime = SysTime() - (self.lasthuyhuy or SysTime())
-                self.lasthuyhuy = SysTime()
+            elseif not S.cycling then
+                local dtime = SysTime() - (S.lasthuyhuy or SysTime())
+                S.lasthuyhuy = SysTime()
                 
-                if self.stopanim and self.stopanim > 0 then
-                    self.animtime = self.animtime + dtime * game.GetTimeScale()
-                    self.stopanim = self.stopanim - dtime * game.GetTimeScale()
+                if S.stopanim and S.stopanim > 0 then
+                    S.animtime = S.animtime + dtime * game.GetTimeScale()
+                    S.stopanim = S.stopanim - dtime * game.GetTimeScale()
                 else
-                    self.stopanim = nil
+                    S.stopanim = nil
                 end
 
-                local timing = (1 - math.Clamp((self.animtime - CurTime()) / self.animspeed, 0, 1))
-                timing = self.reverseanim and (1 - timing) or timing
-				timing = self.CustomTiming and self:CustomTiming() or timing
+                local timing = (1 - math.Clamp((S.animtime - CurTime()) / S.animspeed, 0, 1))
+                timing = S.reverseanim and (1 - timing) or timing
+				timing = S.CustomTiming and self:CustomTiming() or timing
                 if hg.MeleeHit then timing = hg.MeleeHit.BackCycle(self) or hg.MeleeHit.Warp(self, timing) end
                 
                 WorldModel:SetCycle(timing)
                 --PrintTable( WorldModel:GetSequenceList() )
                 
-                if self.callback and timing == ((not self.reverseanim) and 1 or 0) then
+                if S.callback and timing == ((not S.reverseanim) and 1 or 0) then
                     self.callback(self)
-                    self.callback = nil
+                    S.callback = nil
                 end
             else
-                local timing = ((CurTime() - (self.animtime - self.animspeed))%self.animspeed) / self.animspeed
+                local timing = ((CurTime() - (S.animtime - S.animspeed))%S.animspeed) / S.animspeed
                 WorldModel:SetCycle(timing)
             end
             -- a knife moves by itself (cl_melee_swap.lua)
             if still then
-                local seq = WorldModel:LookupSequence(self.AnimList and self.AnimList["idle"] or "idle") or -1
+                local seq = WorldModel:LookupSequence(S.AnimList and S.AnimList["idle"] or "idle") or -1
                 if seq >= 0 then
                     if WorldModel:GetSequence() ~= seq then WorldModel:SetSequence(seq) end
-                    WorldModel:SetCycle(heavy and self.cycling and ((CurTime() - (self.animtime - self.animspeed)) % self.animspeed) / self.animspeed or 0)
+                    WorldModel:SetCycle(heavy and S.cycling and ((CurTime() - (S.animtime - S.animspeed)) % S.animspeed) / S.animspeed or 0)
                 end
             end
 
@@ -438,7 +451,7 @@ if CLIENT then
                 hg.MeleeSwap.Check(self, owner)
                 if pos and ang then pos, ang = hg.MeleeSwap.Pose(self, owner, pos, ang) end
             end
-            if pos and ang and self.hgBlockAt and hg.MeleeCombat and hg.MeleeCombat.BlockPose then
+            if pos and ang and S.hgBlockAt and hg.MeleeCombat and hg.MeleeCombat.BlockPose then
                 pos, ang = hg.MeleeCombat.BlockPose(self, pos, ang)
             end
 
@@ -459,7 +472,7 @@ if CLIENT then
             WorldModel:SetAngles(self:GetAngles())
 		end
 
-        self.hgLastSeq = WorldModel:GetSequence()
+        S.hgLastSeq = WorldModel:GetSequence()
         if IsValid(owner) then WorldModel:InvalidateBoneCache() end
         WorldModel:SetupBones()
 
@@ -467,12 +480,12 @@ if CLIENT then
         -- it hangs on the hand itself they would be chasing each other
         -- A fallback prop may lack the animated hand. It still follows the wrist.
         local hasGrip = WorldModel:LookupBone("ValveBiped.Bip01_R_Hand")
-        if inuse and IsValid(owner) and (snap or self.hgLook or self.hgWantMeasure or tossing or still) then
+        if inuse and IsValid(owner) and (snap or S.hgLook or S.hgWantMeasure or tossing or still) then
             local hold = {}
             for i = 0, WorldModel:GetBoneCount() - 1 do hold[i] = WorldModel:GetBoneMatrix(i) end
-            self.hgHold, self.hgHoldAt, self.hgHoldTurn = hold, WorldModel:GetPos(), WorldModel:GetAngles()
+            S.hgHold, S.hgHoldAt, S.hgHoldTurn = hold, WorldModel:GetPos(), WorldModel:GetAngles()
         else
-            self.hgHold = nil
+            S.hgHold = nil
         end
         
         -- The camera samples the animation before the final player pose exists.
@@ -480,15 +493,15 @@ if CLIENT then
         if cameraOnly then return end
 
         -- (looked over, it hangs on the hand too: cl_melee_inspect.lua)
-        if IsValid(owner) and (!inuse or snap or self.hgLook or self.hgWantMeasure or tossing or still) then
+        if IsValid(owner) and (!inuse or snap or S.hgLook or S.hgWantMeasure or tossing or still) then
             local bon = ent:LookupBone("ValveBiped.Bip01_R_Hand")
             if not bon then return end
             local mat = ent:GetBoneMatrix(bon)
             if not mat then return end
 
             -- looked at for the first time: measured in the hand it is really drawn in
-            if self.hgWantMeasure then self.hgDrawnHand = Matrix(mat) end
-            if self.hgLook and hg.MeleeInspect then mat = hg.MeleeInspect.Drawn(self, mat) end
+            if S.hgWantMeasure then S.hgDrawnHand = Matrix(mat) end
+            if S.hgLook and hg.MeleeInspect then mat = hg.MeleeInspect.Drawn(self, mat) end
 
             -- Keep the authored offset between the model origin and the
             -- animated grip. Moving the origin directly to the wrist makes
@@ -509,22 +522,22 @@ if CLIENT then
             if heavy and gripMatrix then hg.HeavySwing.Model(self, WorldModel, mat) end
         end
 
-        if self.hgDrawHide then return end -- the hand is still on its way to it
+        if S.hgDrawHide then return end -- the hand is still on its way to it
 
-        if not self.WorldModelExchange and not self.hgChain then
-            if not ((self.hgSwapAt or self.hgStance) and hg.MeleeSwap and hg.MeleeSwap.TurnedDraw(self, WorldModel)) then
+        if not S.WorldModelExchange and not S.hgChain then
+            if not ((S.hgSwapAt or S.hgStance) and hg.MeleeSwap and hg.MeleeSwap.TurnedDraw(self, WorldModel)) then
                 WorldModel:DrawModel()
                 if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, WorldModel) end
             end
         end
 
-        if IsValid(self.worldModel) and self.WorldModelExchange then
-            if not IsValid(self.worldModel2) then
-                self.worldModel2 = ClientsideModel(self.WorldModelExchange)
-                self.worldModel2:SetNoDraw(true)
-                self:HideEmbeddedHands(self.worldModel2)
-                self.worldModel2:SetupBones()
-                local model = self.worldModel2
+        if IsValid(S.worldModel) and S.WorldModelExchange then
+            if not IsValid(S.worldModel2) then
+                S.worldModel2 = ClientsideModel(S.WorldModelExchange)
+                S.worldModel2:SetNoDraw(true)
+                self:HideEmbeddedHands(S.worldModel2)
+                S.worldModel2:SetupBones()
+                local model = S.worldModel2
 
                 self:CallOnRemove("remove_worldmodel2",function()
                     if IsValid(model) then
@@ -534,46 +547,45 @@ if CLIENT then
                 end)
             end
 
-            self.worldModel2:SetNoDraw(true)
+            S.worldModel2:SetNoDraw(true)
 
-            local pos,ang = self.worldModel:GetPos(),self.worldModel:GetAngles()
-            local realModel = self.WorldModelReal and string.lower(self.worldModel:GetModel()) == string.lower(self.WorldModelReal)
+            local pos,ang = S.worldModel:GetPos(),S.worldModel:GetAngles()
+            local realModel = S.WorldModelReal and string.lower(S.worldModel:GetModel()) == string.lower(S.WorldModelReal)
             
-            if (IsValid(self:GetOwner()) or self.DontChangeDropped) then
-                local index = self.basebone or 1
+            if (IsValid(self:GetOwner()) or S.DontChangeDropped) then
+                local index = S.basebone or 1
                 local mat = realModel and index >= 0 and index < WorldModel:GetBoneCount() and WorldModel:GetBoneMatrix(index)
-                pos,ang = LocalToWorld(self.weaponPos,self.weaponAng,mat and mat:GetTranslation() or self.worldModel:GetPos(),mat and mat:GetAngles() or self.worldModel:GetAngles())
+                pos,ang = LocalToWorld(S.weaponPos,S.weaponAng,mat and mat:GetTranslation() or S.worldModel:GetPos(),mat and mat:GetAngles() or S.worldModel:GetAngles())
                 if hg.MeleeSwap and mat and IsValid(owner) then
-                    if self.ModePoses then pos, ang = hg.MeleeSwap.HammerPose(self, mat)
-                    elseif self.hgSwapAt or self.hgStance then pos, ang = hg.MeleeSwap.TurnModel(self, self.worldModel, pos, ang) end
+                    if S.ModePoses then pos, ang = hg.MeleeSwap.HammerPose(self, mat)
+                    elseif S.hgSwapAt or S.hgStance then pos, ang = hg.MeleeSwap.TurnModel(self, S.worldModel, pos, ang) end
                 end
             end
 
-            if hg.Dual then pos, ang = hg.Dual.BladePlace(self, pos, ang) end
-            self.worldModel2:SetModelScale(self.modelscale)
-            self.worldModel2:SetRenderOrigin(pos)
-            self.worldModel2:SetRenderAngles(ang)
-            self.worldModel2:SetPos(pos)
-            self.worldModel2:SetAngles(ang)
-            self.worldModel2:SetupBones()
+            S.worldModel2:SetModelScale(S.modelscale)
+            S.worldModel2:SetRenderOrigin(pos)
+            S.worldModel2:SetRenderAngles(ang)
+            S.worldModel2:SetPos(pos)
+            S.worldModel2:SetAngles(ang)
+            S.worldModel2:SetupBones()
             -- (half way onto the back or off it: sh_meleeholster.lua draws it)
-            if self.hgDraw and hg.MeleeDraw then
+            if S.hgDraw and hg.MeleeDraw then
                 local hb = ent:LookupBone("ValveBiped.Bip01_R_Hand")
                 local hm = hb and ent:GetBoneMatrix(hb)
                 if hg.MeleeDraw.Slide(self, pos, ang, hm and hm:GetTranslation()) then return end
             end
-            if not self.DrawExchange or self:DrawExchange(self.worldModel2, pos, ang) then self.worldModel2:DrawModel() end
-            if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, self.worldModel2) end
+            if not S.DrawExchange or self:DrawExchange(S.worldModel2, pos, ang) then S.worldModel2:DrawModel() end
+            if hg.DrawWeaponBlood then hg.DrawWeaponBlood(self, S.worldModel2) end
         end
 		
-		if self.hgWantMeasure and self.hgDrawnHand and hg.MeleeInspect then hg.MeleeInspect.Measure(self) end
+		if S.hgWantMeasure and S.hgDrawnHand and hg.MeleeInspect then hg.MeleeInspect.Measure(self) end
 
-		if(self.DrawPostWorldModel)then
+		if(S.DrawPostWorldModel)then
 			self:DrawPostWorldModel(ent)
 		end
 
         if self:WaterLevel() > 0 then
-            ClearDecalToEnt(IsValid(self.worldModel2) and self.worldModel2 or self.worldModel, self:EntIndex())
+            ClearDecalToEnt(IsValid(S.worldModel2) and S.worldModel2 or S.worldModel, self:EntIndex())
         end
 	end
 end
@@ -621,29 +633,29 @@ function SWEP:ModelAnim(model, pos, ang)
     local vel = ent:GetVelocity()
     local vellen = vel:Length()
 
-    local vellenlerp = self.velocityAdd and self.velocityAdd:Length() or vellen
+    local vellenlerp = S.velocityAdd and S.velocityAdd:Length() or vellen
 
     if !tr then return end
 
-    local dtime = SysTime() - (self.timetick2 or SysTime() + 0.015)
+    local dtime = SysTime() - (S.timetick2 or SysTime() + 0.015)
 
-    self.walkLerped = LerpFT(0.1, self.walkLerped or 0, (owner:InVehicle()) and 0 or vellenlerp * 200)
-	self.walkTime = self.walkTime or 0
+    S.walkLerped = LerpFT(0.1, S.walkLerped or 0, (owner:InVehicle()) and 0 or vellenlerp * 200)
+	S.walkTime = S.walkTime or 0
     
-	local walk = math.Clamp(self.walkLerped / 200, 0, 1)
+	local walk = math.Clamp(S.walkLerped / 200, 0, 1)
 	
-	self.walkTime = self.walkTime + walk * dtime * 7 * game.GetTimeScale() * (owner:OnGround() and 1 or 0)
+	S.walkTime = S.walkTime + walk * dtime * 7 * game.GetTimeScale() * (owner:OnGround() and 1 or 0)
     
-    self.velocityAdd = self.velocityAdd or Vector()
-    self.velocityAddVel = self.velocityAddVel or Vector()
+    S.velocityAdd = S.velocityAdd or Vector()
+    S.velocityAddVel = S.velocityAddVel or Vector()
 
     //vel.z = vel.z + ((owner:IsFlagSet(FL_ANIMDUCKING) and !owner:IsFlagSet(FL_DUCKING)) and (100) or (!owner:IsFlagSet(FL_ANIMDUCKING) and owner:IsFlagSet(FL_DUCKING)) and (-100) or 0)
-    self.velocityAddVel = LerpFT(0.9, self.velocityAddVel * 0.99, -vel * 0.01)
-    self.velocityAddVel[3] = self.velocityAddVel[3]
+    S.velocityAddVel = LerpFT(0.9, S.velocityAddVel * 0.99, -vel * 0.01)
+    S.velocityAddVel[3] = S.velocityAddVel[3]
 
-    self.velocityAdd = LerpFT(0.03, self.velocityAdd, self.velocityAddVel)
+    S.velocityAdd = LerpFT(0.03, S.velocityAdd, S.velocityAddVel)
 
-	local huy = self.walkTime
+	local huy = S.walkTime
 	
 	local x, y = math.cos(huy) * math.sin(huy) * walk + math.cos(CurTime() * 5) * walk * math.sin(CurTime() * 2) * 0.12, math.sin(huy) * walk * 1 + math.sin(CurTime() * 5) * walk * math.cos(CurTime() * 4) * 0.12
     
@@ -922,6 +934,11 @@ function SWEP:SetHandPos(noset)
 	if self.lhandik and !self.TwoHanded and hg.StumbleArm and hg.StumbleArm.On(ply) then self.lhandik = false end
 	-- a knife is held in one hand (cl_melee_swap.lua): the other is where the model would drag it
 	if self.lhandik and self.hgStance and self.hgStance.held > 0.5 then self.lhandik = false end
+	-- (there is another weapon in the left one: homigrad/sh_dual_wield.lua)
+	local dual = hg.Dual and hg.Dual.Left(ply) ~= nil
+	if dual then self.lhandik = false end
+	-- (a head in the left one: gib/cl_heads.lua)
+	if self.lhandik and IsValid(ply:GetNWEntity("hgHead")) then self.lhandik = false end
 
     local rhmat, lhmat = ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_R_Hand")), ent:GetBoneMatrix(ent:LookupBone("ValveBiped.Bip01_L_Hand"))
 
@@ -955,7 +972,7 @@ function SWEP:SetHandPos(noset)
 			ent:SetBoneMatrix(ply_boneindex, ply_bonematrix)
 			--ent:SetBonePosition(ply_boneindex, bonepos, boneang)
 		end
-    else
+    elseif not dual then
         if ply == ent then
             local ply_spine_index = ply:LookupBone("ValveBiped.Bip01_Spine4")
             if !ply_spine_index then return end
@@ -1079,6 +1096,14 @@ function SWEP:ThinkAdd()
 end
 
 function SWEP:Think()
+    -- the left one of two blades cuts with what it can do itself (homigrad/sh_dual_wield.lua)
+    local back = hg.Dual and hg.Dual.Borrow(self)
+    if back then
+        local ok, err = pcall(self.CustomThink, self)
+        back()
+        if not ok then ErrorNoHaltWithStack(err) end
+        return
+    end
     self:CustomThink()
 end
 
@@ -1168,7 +1193,8 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
     
     self.HitEnts = self.HitEnts or {owner, ent}
     
-    local vellen = math.min(owner:GetVelocity():Length() * 0.05, 40)
+    -- (it only reaches as far as it really does, running or not)
+    local vellen = math.min(owner:GetVelocity():Length() * 0.03, 9)
     local aim = owner:GetAimVector()
     -- stumbling: the blow lands where the weapon really is, not where they look
     if ent ~= owner and hg.StumbleArm and hg.StumbleArm.On(owner) then aim = hg.StumbleArm.Turn(owner, aim:Angle(), 1.5):Forward() end
@@ -1185,13 +1211,16 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
     local trace
 
     local amt = 6
+    -- as wide as the weapon travels in one tick: nothing slips through between two of them
+    local wide = (attacktype and self.AttackRads2 or self.AttackRads) or 65
+    local gap = math.Clamp(wide * engine.TickInterval() / math.max((attacktype and self.Attack2TimeLength or self.AttackTimeLength) or 0.1, 0.03) / amt, 1, 3)
 
     for i = 0, amt do
         local normal = eyetr.Normal:Angle()
 
         normal:RotateAroundAxis(normal:Forward(), (attacktype and self.SwingAng2 or self.SwingAng) or -90)
         normal:RotateAroundAxis(normal:Up(), ((0.5 - inattackLength) * ((attacktype and self.AttackRads2 or self.AttackRads) or 65)))
-        normal:RotateAroundAxis(normal:Up(), (i - amt * 0.5) * 1)
+        normal:RotateAroundAxis(normal:Up(), (i - amt * 0.5) * gap)
         
         --debugoverlay.Line(eyetr.StartPos, eyetr.StartPos + normal:Forward() * (self:GetAttackLength() + vellen), 3, color_white)
 
@@ -1267,6 +1296,14 @@ function SWEP:PlayEffects(trace, attacktype)
 end
 
 -- a charged thrust also bleeds more
+-- swinging into it: up to half as much again, and it goes through bone sooner (organism/tier_1/sv_input.lua)
+function SWEP:SwungInto(owner, attacktype)
+    if not SERVER or not owner:IsPlayer() or not hg.HeavySwing then return 1 end
+    local k = hg.HeavySwing.Momentum(self, owner, attacktype)
+    self.hgMomentum = math.max(k, 0)
+    return k >= 0 and 0.95 + 0.5 * k or 0.95 + 0.2 * k
+end
+
 function SWEP:DealMeleeDamage(ent, dmginfo)
     local bleed = self.hgSwing and self.hgSwing.bleed
     if not bleed then
@@ -1546,7 +1583,7 @@ function SWEP:CustomThink()
 
             local shouldhit = (IsValid(ent) or ent:IsWorld())
 
-            local dmg = math.random(self.DamagePrimary - 3, self.DamagePrimary + 3)
+            local dmg = math.random(self.DamagePrimary - 3, self.DamagePrimary + 3) * self:SwungInto(owner, false)
             if self.hgSwing then dmg = dmg * self.hgSwing.dmg end
 
             local soft = self:IsEntSoft(ent)
@@ -1613,7 +1650,7 @@ function SWEP:CustomThink()
                 self.attackedOnce = true
                 self.slash = nil
 
-                if SERVER and hg.TryStickMelee then
+                if SERVER and hg.TryStickMelee and not (hg.Dual and hg.Dual.IsBlades(self) and self.hgSwingLeft) then
                     local stickOK, stickErr = pcall(hg.TryStickMelee, owner, ent, self, trace, false, dmg)
                     if not stickOK then ErrorNoHalt("[stuck melee] " .. tostring(stickErr) .. "\n") end
                 end
@@ -1661,7 +1698,7 @@ function SWEP:CustomThink()
 
             local shouldhit = (IsValid(ent) or ent:IsWorld())
 
-            local dmg = math.random(self.DamageSecondary - 3, self.DamageSecondary + 3)
+            local dmg = math.random(self.DamageSecondary - 3, self.DamageSecondary + 3) * self:SwungInto(owner, true)
             if self.hgSwing then dmg = dmg * self.hgSwing.dmg end
 
             if !shouldhit then
@@ -1730,7 +1767,7 @@ function SWEP:CustomThink()
                 self.attackedOnce = true
                 self.slash = nil
 
-                if SERVER and hg.TryStickMelee then
+                if SERVER and hg.TryStickMelee and not (hg.Dual and hg.Dual.IsBlades(self) and self.hgSwingLeft) then
                     local stickOK, stickErr = pcall(hg.TryStickMelee, owner, ent, self, trace, true, dmg)
                     if not stickOK then ErrorNoHalt("[stuck melee] " .. tostring(stickErr) .. "\n") end
                 end
@@ -1855,16 +1892,23 @@ function SWEP:PrimaryAttack()
     if self.CanSuicide and ply.suiciding then return end
 
     if ply.organism and ply.organism.larmamputated and self.TwoHanded then return end
-    if (!hg.KeyDown(self:GetOwner(), IN_ATTACK2) or self.hgDualBlade) and not self:CanPrimaryAttack() then return end
+    if hg.HeadStops and hg.HeadStops(ply, self) then return end
+    if (!hg.KeyDown(self:GetOwner(), IN_ATTACK2) or hg.Dual and hg.Dual.IsBlades(self)) and not self:CanPrimaryAttack() then return end
     
     if self:GetLastBlocked() + 1 > CurTime() then
         //return
     end
 
     if self:GetBlocking() then
-        self:SecondaryAttack(true)
+        -- (a sword thrusts out of its guard: melee_combat/sh_heavy_swing.lua)
+        if self.HeavyGeo and self.HeavyGeo.sword then
+            if (self:GetLastAttack() + self:GetAttackWait()) > CurTime() then return end
+            self:SetBlocking(false)
+        else
+            self:SecondaryAttack(true)
 
-        return
+            return
+        end
     end
     
     local ply = self:GetOwner()
@@ -1874,7 +1918,7 @@ function SWEP:PrimaryAttack()
     if (self:GetLastAttack() + self:GetAttackWait()) > CurTime() then return end
     if self.lastattack and (self.lastattack + self.attackwait) > CurTime() then return end
 
-    if charge and not self.hgDualBlade and charge.Begin(self, ply, 1) then return end
+    if charge and charge.Begin(self, ply, 1) then return end
 
     local mul = 1 / math.Clamp((180 - self:GetOwner().organism.stamina[1]) / 90, 1, 2)
     local swing = charge and charge.Swing(self, 1) -- timing of a charged swing, nil for a normal one
@@ -2626,6 +2670,7 @@ THROW_POSE.weapon_hg_hookedwrench = THROW_POSE.weapon_leadpipe
 local TUMBLE = 760 -- degrees a second
 
 function SWEP:IsThrowableWeapon()
+    if hg.Dual and hg.Dual.IsBlades(self) then return false end -- (both buttons are taken)
 	return THROWABLE_MELEE[self.hgTwinOf or self:GetClass()] == true
 end
 

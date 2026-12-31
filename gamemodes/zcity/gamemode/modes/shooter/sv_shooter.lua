@@ -183,7 +183,7 @@ function MODE:GiveEquipment()
                         giveWithReserve("weapon_doublebarrel")
                         giveWithReserve("weapon_glock17")
                     elseif shooterIndex == 3 then
-                        giveWithReserve("weapon_hipoint2")
+                        giveWithReserve("weapon_colt9mm") -- was weapon_hipoint2 (no model)
                         giveWithReserve("weapon_tec9")
                     else
                         giveWithReserve("weapon_ruger")

@@ -12,6 +12,7 @@ local clamp, sin, cos, pi, floor, max, min = math.Clamp, math.sin, math.cos, mat
 
 local S = MODE.BeatUI or { feed = {}, num = {} }
 MODE.BeatUI = S
+hg.BeatUI = S
 
 K.Fonts("beatdown", function(mk)
 	mk("BD_Title", 330, 400, K.HEAD)
@@ -51,7 +52,7 @@ local function T(s) return hg.LangTranslate and hg.LangTranslate(s) or s end
 
 local FIST = Material("vgui/fractured/beatdown/fist.png", "smooth mips")
 local function Fist(x, y, s, r, g, b, a, rot)
-	surface.SetMaterial(FIST)
+	surface.SetMaterial(S.mark or FIST)
 	surface.SetDrawColor(r, g, b, a)
 	surface.DrawTexturedRectRotated(x, y, s, s, rot or 0)
 end
@@ -132,6 +133,48 @@ local function Duck(k, time) if hg.RoundMusic then hg.RoundMusic.Duck(k, time) e
 ---------------------------------------------------------------------------
 -- people, as they look right now, with their fists up (the intro, the end)
 ---------------------------------------------------------------------------
+-- from one movement into the next: the pose they were in when it changed, every bone of it to the
+-- one it hangs on, turned into the new one bit by bit
+local TURN = 0.45
+local function Hangs(e, i, all)
+	local p = e:GetBoneParent(i)
+	return p and p >= 0 and all[p] or nil
+end
+local function KeepPose(e)
+	local all, old = {}, {}
+	for i = 0, e:GetBoneCount() - 1 do all[i] = e:GetBoneMatrix(i) end
+	local root = Matrix()
+	root:SetTranslation(e:GetPos())
+	root:SetAngles(e:GetAngles())
+	for i, m in pairs(all) do
+		local up = Matrix(Hangs(e, i, all) or root)
+		if up:Invert() then old[i] = up * m end
+	end
+	return next(old) and old or nil
+end
+local function TurnPose(e, old, k)
+	local was, now = {}, {}
+	for i = 0, e:GetBoneCount() - 1 do was[i] = e:GetBoneMatrix(i) end
+	local root = Matrix()
+	root:SetTranslation(e:GetPos())
+	root:SetAngles(e:GetAngles())
+	for i = 0, e:GetBoneCount() - 1 do
+		local m, o = was[i], old[i]
+		local inv = m and Matrix(Hangs(e, i, was) or root)
+		if m and o and inv:Invert() then
+			local l = inv * m
+			local f, u = LerpVector(k, o:GetForward(), l:GetForward()), LerpVector(k, o:GetUp(), l:GetUp())
+			local r = Matrix()
+			r:SetTranslation(LerpVector(k, o:GetTranslation(), l:GetTranslation()))
+			r:SetAngles(f:AngleEx(u))
+			r:SetScale(l:GetScale())
+			m = (Hangs(e, i, now) or root) * r
+		end
+		now[i] = m
+	end
+	for i, m in pairs(now) do e:SetBoneMatrix(i, m) end
+end
+
 local cast = {}
 local function Fighter(ply)
 	local mdl = ply:GetModel()
@@ -143,6 +186,8 @@ local function Fighter(ply)
 		if not IsValid(e) then return end
 		e:SetNoDraw(true)
 		e.bdModel = mdl
+		-- (in here and not after SetupBones: what they wear has the bones built once more for itself)
+		e:AddCallback("BuildBonePositions", function(self) if self.bdOld and self.bdTurn then TurnPose(self, self.bdOld, self.bdTurn) end end)
 		cast[ply] = e
 		local seq = e:LookupSequence("idle_fist")
 		if not seq or seq < 0 then seq = e:LookupSequence("idle_all_01") end
@@ -226,15 +271,21 @@ function S.Lineup(list, x, y, w, h, o)
 			local up = o.rise and o.rise(d[4]) or 1
 			if up > 0 then
 				local i = d[4]
-				e:SetPos(Vector(d[3], d[2], -(1 - up) * 95))
-				e:SetAngles(Angle(0, -d[5] * 16 + (i == 1 and -14 or 0), 0))
 				-- (o.act: what that one is doing, by name; the fists stay down for it)
 				local act = o.act and o.act(i, e, ply) or nil
 				if act ~= e.bdAct then
+					e.bdOld, e.bdOldAt = e.bdSeen and KeepPose(e) or nil, RealTime()
 					e.bdAct = act
 					e:ResetSequence(act or e.bdIdle)
 					e:SetCycle(0)
 				end
+				e.bdSeen = true
+				if e.bdOld then
+					local k = (RealTime() - e.bdOldAt) / TURN
+					if k < 1 then e.bdTurn = K.InOut(k) else e.bdOld = nil end
+				end
+				e:SetPos(Vector(d[3], d[2], -(1 - up) * 95))
+				e:SetAngles(Angle(0, -d[5] * 16 + (i == 1 and -14 or 0), 0))
 				e:FrameAdvance(min(RealFrameTime(), 0.1) * (act and 1 or e.bdRate))
 				-- the chin down, looking at you from under the brows
 				e:SetPoseParameter("head_pitch", o.beaten and 46 or act and 0 or 12)
@@ -641,7 +692,7 @@ local function DrawPoster(w, h)
 	local a = 255 * (1 - go)
 	local pw, ph = U(286), U(372)
 	local come = K.Back(clamp(t / 0.24, 0, 1))
-	local x, y = w * 0.845 - pw / 2 + (1 - come) * U(420), h * 0.575 + go * U(90)
+	local x, y = w * 0.845 - pw / 2 + (1 - come) * U(420), h * (S.posterY or 0.575) + go * U(90)
 	local deg = 3 + n.seed % 4
 	local c = Paint(n.team)
 	S.combo = nil
@@ -689,7 +740,7 @@ net.Receive("bd_say", function()
 	local name = IsValid(who) and who:Nick() or ""
 	if what == 1 then
 		c = Paint(n)
-		if who == lp then text, sub = T("LAST ONE STANDING"), T("Your fists hit harder now")
+		if who == lp then text, sub = T("LAST ONE STANDING"), T(MODE.BD_ARMED and "You hit harder now" or "Your fists hit harder now")
 		else text, sub = T("LAST ONE STANDING"), name end
 	elseif what == 2 then text, sub = T("LAST MINUTE"), T("More supply drops are coming")
 	elseif what == 3 then c, text, sub = Paint(hg.BeatdownTeam(who)), T("FIRST ONE DOWN"), name
@@ -704,7 +755,7 @@ net.Receive("bd_say", function()
 end)
 local function DrawSaid(w, h)
 	local o = S.said and S.said[1]
-	if not o or S.big then return end
+	if not o or S.big or S.spat then return end -- (S.spat: Overdrive, something bigger is being said)
 	if not o.at then o.at = RealTime() Snd("slam", 74, 0.8) end
 	local t = RealTime() - o.at
 	if t > 2.5 then table.remove(S.said, 1) return end
@@ -778,8 +829,9 @@ local function DrawMine(w, h)
 	end
 	if lp:GetNWBool("bd_last") then
 		local say = T("Last one standing")
-		K.Stroke(x + s * 2.6, y - U(18), K.TextW(say, "BD_Small") + U(40), U(40), 1, 178, 20, 14, 240)
-		draw.SimpleText(say, "BD_Small", x + s * 2.6 + U(16), y + U(1), Color(248, 243, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		local at = x + s * (2.6 + (MODE.BD_LIVES - 3) * 0.94)
+		K.Stroke(at, y - U(18), K.TextW(say, "BD_Small") + U(40), U(40), 1, 178, 20, 14, 240)
+		draw.SimpleText(say, "BD_Small", at + U(16), y + U(1), Color(248, 243, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
 	local fury, charge = lp:GetNWFloat("bd_fury", 0) - CurTime(), hg.BeatdownCharge(lp)
 	local bx, by, bw, bh = x - s * 0.44, y - U(80), U(252), U(20)
@@ -1069,6 +1121,9 @@ timer.Simple(0, function()
 		return roleBefore and roleBefore(ply)
 	end
 end)
+
+-- (Overdrive puts its own picture together out of these: modes/overdrive/cl_overdrive.lua)
+S.Parts = { Mates = Mates, Duck = Duck, Drops = DrawDrops, Fallen = DrawFallen, Combo = DrawCombo, Mine = DrawMine, Count = DrawCount, Dead = DrawDead, Feed = DrawFeed, Note = DrawNote, Back = DrawBack, Tint = DrawTint, Crown = Crown }
 
 function MODE:HUDPaint()
 	local w, h = ScrW(), ScrH()

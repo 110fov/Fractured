@@ -304,6 +304,7 @@ local Boxes = {
 			 {1, "weapon_brick"},
 			 {1, "weapon_hg_sledgehammer"},
 			 {0.4, "weapon_hg_mace"},
+			 {0.4, "weapon_hg_katana"},
 			 {1, "weapon_hg_shovel"},
 			{1, "weapon_leadpipe"},
 			 {1, "weapon_hg_crowbar"},

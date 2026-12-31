@@ -1876,10 +1876,13 @@ hook.Add("SetupMove", "bm_force_foosteps", function(ply, mv)
 
 	if ply:InVehicle() then return end
 
+	local left = math.max((ply.bm_fsteptime or 0) - 1000 * FrameTime(), 0)
+	ply.bm_fsteptime = left
+	if left > 0 or not ply:OnGround() then return end -- (the last step is still going)
+
 	local should_play = false
 	local moving = (ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK) or ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT))
 
-	ply.bm_fsteptime = math.max((ply.bm_fsteptime or 0) - 1000 * FrameTime(), 0)
 	local fmaxspeed = ply:GetVelocity():Length()
 	-- https://github.com/lua9520/source-engine-2018-hl2_src/blob/3bf9df6b2785fa6d951086978a3e66f49427166a/game/shared/baseplayer_shared.cpp#L770
 	if ply:Crouching() then

@@ -54,9 +54,11 @@ HU.Of = Of
 ---------------------------------------------------------------------------
 -- (is the key itself down: the crouching below is put into the same command)
 local function Pressed(bind)
-	local key = input.LookupBinding(bind)
-	key = key and input.GetKeyCode(key) or 0
-	return key > 0 and input.IsButtonDown(key)
+	-- (any of the keys it is bound to)
+	for code = 1, BUTTON_CODE_LAST or 171 do
+		if input.IsButtonDown(code) and string.lower(input.LookupKeyBinding(code) or "") == bind then return true end
+	end
+	return false
 end
 
 hook.Add("StartCommand", "hg_help_up", function(ply, cmd)
@@ -207,7 +209,7 @@ if SERVER then
 	end
 
 	local function Check(helper, victim)
-		if helper == victim or victim.hgHelp or (victim.hgHelpNext or 0) > CurTime() then return end
+		if helper == victim or victim.hgHelp or victim.hgSlamBy or (victim.hgHelpNext or 0) > CurTime() then return end
 		local chest = ChestOf(victim)
 		local hp = helper:GetPos()
 		if abs(hp.x - chest.x) > 74 or abs(hp.y - chest.y) > 74 or hp.z < chest.z - 14 or hp.z > chest.z + 62 then return end

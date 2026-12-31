@@ -32,15 +32,26 @@ net.Receive("Frac_Eyes", function()
 end)
 
 local function EyesAt(ent)
-    local id = ent:LookupAttachment("eyes")
+    local mdl = ent:GetModel()
+    if ent.hgEyesOf ~= mdl then ent.hgEyesOf, ent.hgEyesAt = mdl, ent:LookupAttachment("eyes") end
+    local id = ent.hgEyesAt
     local att = id and id > 0 and ent:GetAttachment(id)
     if att then return att.Pos, att.Ang end
     return ent:EyePos(), ent:EyeAngles()
 end
 
+-- (everybody looks for it at the same moment: found once for all of them)
+local heads, headsAt = {}, -1
 local function HeadOf(ply)
-    local body = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
-    return (EyesAt(body))
+    local now = CurTime()
+    if headsAt ~= now then heads, headsAt = {}, now end
+    local at = heads[ply]
+    if not at then
+        local body = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+        at = EyesAt(body)
+        heads[ply] = at
+    end
+    return at
 end
 
 local function Pick(ply, eye, fwd)
@@ -81,7 +92,7 @@ hook.Add("Think", "Frac_EyesFollow", function()
     for _, ply in player.Iterator() do
         local s = state[ply]
         local org = ply.organism
-        local ok = ply ~= me and ply:Alive() and not ply:IsDormant() and not IsValid(ply.FakeRagdoll)
+        local ok = ply ~= me and not (hg.Perf and hg.Perf.Unseen and hg.Perf.Unseen(ply)) and ply:Alive() and not ply:IsDormant() and not IsValid(ply.FakeRagdoll)
             and ply:GetPos():DistToSqr(view) < RANGE and not (org and org.otrub)
             and ply:GetNWFloat("hgOD", 0) <= 0.04
         if not ok then

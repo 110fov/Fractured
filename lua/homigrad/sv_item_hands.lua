@@ -148,6 +148,30 @@ function hg.TossSpin(ent, amount)
 	if IsValid(phys) then phys:AddAngleVelocity(VectorRand() * (amount or 90)) end
 end
 
+-- something long thrown with both hands leaves them lying across, and stays that way: it turns only
+-- round itself, so it comes down flat and not on its end
+function hg.TossFlat(ply, ent)
+	local phys = ent:GetPhysicsObject()
+	if not IsValid(phys) then return end
+	local size = ent:OBBMaxs() - ent:OBBMins()
+	local axis = size.x >= size.y and size.x >= size.z and Vector(1, 0, 0) or size.y >= size.z and Vector(0, 1, 0) or Vector(0, 0, 1)
+	local middle = ent:WorldSpaceCenter()
+	local ang = ent:GetAngles()
+	local is = LocalToWorld(axis, angle_zero, vector_origin, ang)
+	local to = Angle(0, ply:EyeAngles().y, 0):Right()
+	if is:Dot(to) < 0 then to = to * -1 end
+	local round = is:Cross(to)
+	if round:LengthSqr() > 0.0001 then
+		round:Normalize()
+		ang:RotateAroundAxis(round, math.deg(math.acos(math.Clamp(is:Dot(to), -1, 1))))
+		ent:SetAngles(ang)
+		ent:SetPos(ent:GetPos() + middle - ent:WorldSpaceCenter())
+		phys:SetAngles(ang)
+		phys:SetPos(ent:GetPos())
+	end
+	phys:SetAngleVelocity(axis * math.Rand(60, 120) * (math.random(2) == 1 and 1 or -1))
+end
+
 -- the arm goes up and throws; `ent` is what it throws
 function hg.TossAnim(ply, ent, both)
 	if not CanMove(ply) then return end
@@ -188,6 +212,7 @@ function hg.ThrownFromHand(ply, wep, ent, kind)
 	phys:SetPos(hand)
 	phys:SetVelocity(dir * speed)
 	if ent.PointFirst and ent.UpdatePointFirst then ent:UpdatePointFirst(dir) end
+	if kind and hg.ItemMoves.TOSS[kind] and hg.ItemMoves.TOSS[kind].both then hg.TossFlat(ply, ent) end
 end
 
 -- the second half of a throw, for a weapon that has just left the hand
@@ -249,7 +274,7 @@ function hg.TossRelease(ply, ent, both, power, spin)
 			ply:ViewPunch(Angle(1.6, kind == 2 and 1.2 or -0.5, 0.4))
 			ply:EmitSound("weapons/slam/throw.wav", 50, math.random(105, 118), 0.35)
 		end
-		hg.TossSpin(ent, spin)
+		if T.both and IsValid(ply) then hg.TossFlat(ply, ent) else hg.TossSpin(ent, spin) end
 		hook.Run("HG_ItemReleased", ent, ply)
 	end)
 end

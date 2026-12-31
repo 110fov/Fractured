@@ -4,7 +4,7 @@
 -- The feet and the fall are the stumble's (autorun/server/hg_stumble.lua, kind
 -- "stump"), what happens on the floor is sv_floor_pain.lua.
 --
--- hg_amputate_test <larm|rarm|lleg|rleg|lhand|rhand|lfoot|rfoot>    whoever you look at, or you. admins
+-- hg_amputate_test <larm|rarm|lleg|rleg|lhand|rhand|lfoot|rfoot|lshoulder|rshoulder|lthigh|rthigh>    whoever you look at, or you. admins
 
 hg = hg or {}
 hg.Amputee = hg.Amputee or {}
@@ -40,7 +40,7 @@ function AM.Fall(ply, rag)
 	})
 end
 
-hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb, cut)
+hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb, cut, high)
 	if not STUMP[limb] then return end
 	local ply = Owner(org)
 	if not ply or not ply:Alive() then return end
@@ -53,7 +53,7 @@ hook.Add("OnAmputateLimb", "hg_amputee", function(org, _, limb, cut)
 			if table.HasValue(cut and BELOW_CUT[limb] or BELOW[limb], list[i].key) then table.remove(list, i) end
 		end
 	end
-	if hg.WoundHold then hg.WoundHold.Note(ply, cut and STUMP_CUT[limb] or STUMP[limb], cut and Vector((limb == "larm" or limb == "rarm") and 10 or 15, 0, 0) or Vector(16, -1, 0), 1.6, { stump = true, secs = 900 }) end
+	if hg.WoundHold then hg.WoundHold.Note(ply, cut and STUMP_CUT[limb] or STUMP[limb], cut and Vector((limb == "larm" or limb == "rarm") and 10 or 15, 0, 0) or Vector(high and 7 or 16, -1, 0), 1.6, { stump = true, secs = 900 }) end
 
 	timer.Simple(0, function()
 		if not IsValid(ply) or not ply:Alive() or ply.organism ~= org or org.otrub then return end
@@ -72,7 +72,7 @@ end)
 concommand.Add("hg_amputate_test", function(ply, _, args)
 	if not IsValid(ply) or not ply:IsAdmin() then return end
 	local limb = string.lower(args[1] or "larm")
-	if not STUMP[limb] and not hg.LimbOfEnd[limb] then return end
+	if not STUMP[limb] and not hg.LimbOfEnd[limb] and not hg.LimbOfHigh[limb] then return end
 	local who = ply:GetEyeTrace().Entity
 	if IsValid(who) and who:IsRagdoll() and hg.RagdollOwner then who = hg.RagdollOwner(who) end
 	if not IsValid(who) or not who:IsPlayer() then who = ply end

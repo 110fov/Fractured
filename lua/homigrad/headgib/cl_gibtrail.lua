@@ -11,7 +11,7 @@ local STEP = 0.05           -- emit interval
 net.Receive("hg_gibtrail", function()
 	local idx = net.ReadUInt(13)
 	if table.Count(tracked) >= MAX_TRACKED then return end
-	tracked[idx] = {untilT = CurTime() + TRAIL_TIME}
+	tracked[idx] = {untilT = CurTime() + TRAIL_TIME, born = CurTime()}
 end)
 
 local nextStep = 0
@@ -27,6 +27,22 @@ hook.Add("Think", "HG_GibBloodTrail", function()
 			tracked[idx] = nil
 		elseif IsValid(ent) and not ent:IsDormant() then
 			local pos = ent:WorldSpaceCenter()
+			-- a head, an arm: there is a lot more in it, and it comes out of the cut
+			local class = ent:GetClass()
+			if class == "ent_hg_head" or class == "ent_hg_limb" then
+				if not t.big then t.big = true t.untilT = t.born + 16 end
+				pos = class == "ent_hg_head" and (ent.hgHeadS and ent.hgHeadS.cutAt or pos - ent:GetUp() * 4) or ent:GetPos()
+				local v = t.last and (pos - t.last) / STEP
+				local left = 1 - (now - t.born) / 16
+				if v and v:LengthSqr() > 400 and v:LengthSqr() < 4000000 then
+					hg.addBloodPart(pos + VectorRand(-1, 1), v * 0.3 + VectorRand(-12, 12), nil, 2.4, 2.4, false, false)
+					if v:LengthSqr() > 22500 and left > 0.3 then hg.addBloodPart((pos + t.last) * 0.5, v * 0.2 + VectorRand(-14, 14), nil, 2, 2, false, false) end
+				elseif math.random() < 0.35 * left then
+					hg.addBloodPart(pos, VectorRand(-6, 6), nil, 1.7, 1.7, false, false)
+				end
+				t.last = pos
+				continue
+			end
 			if t.last then
 				local moved = pos - t.last
 				local speed = moved:Length() / STEP

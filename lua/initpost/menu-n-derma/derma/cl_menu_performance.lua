@@ -4,6 +4,8 @@
 local PRESET = {
 	-- lowest, low, medium, high
 	abl_quality                 = { 0, 1, 2, 3 },
+	abl_pool_envmap             = { 0, 1, 1, 1 },
+	hg_stairs_pose              = { 0, 1, 1, 1 },
 	abl_max_traces              = { 40, 80, 120, 150 },
 	abl_draw_distance           = { 1200, 2000, 2800, 3500 },
 	abl_wound_max               = { 4, 8, 12, 14 },
@@ -44,6 +46,11 @@ local PRESET = {
 	r_3dsky                     = { 0, 1, 1, 1 },
 	cl_ejectbrass               = { 0, 1, 1, 1 },
 	gmod_mcore_test             = { 1, 1, 1, 1 },
+	hg_perf_walls               = { 1, 1, 1, 1 },
+	hg_perf_unseen              = { 1, 1, 1, 1 },
+	hg_perf_crowd               = { 4, 8, 10, 16 },
+	hg_fps_threads              = { 1, 1, 1, 1 },
+	hg_fps_extras               = { 1, 1, 1, 1 },
 }
 
 local cvPreset = CreateClientConVar("hg_perf_preset", "0", true, false, "Performance preset last picked: 0 own, 1 lowest, 2 low, 3 medium, 4 high", 0, 4)
@@ -78,6 +85,14 @@ hg.settings:Add({ category = "Performance", convar = "hg_perf_preset", title = "
 hg.settings.tbl.Performance.hg_perf_preset.group = G
 Add(G, "hg_potatopc", "Potato PC mode", "Strips screen effects for very weak computers.", "bool")
 Add(G, "gmod_mcore_test", "Use several processor cores", "Usually a clear gain. Turn it off if the picture flickers.", "bool")
+Add(G, "hg_fps_threads", "Spread more work over the cores", "Bones, particles, ropes and models too. Off sets the game's own values again.", "bool")
+
+G = "Out of sight"
+Add(G, "hg_perf_walls", "Skip people behind walls", "Bodies the map hides from you are not drawn.", "bool")
+Add(G, "hg_perf_unseen", "Rest faces you can't see", "Mouths and eyes only move on people in your picture.", "bool")
+Add(G, "hg_perf_crowd", "Crowd limit", "With more people than this in view, the ones further away are posed every second frame. 0 turns it off.", "int", 0, 32)
+Add(G, "hg_perf_preload", "Load ahead when joining", "Seconds on the loading screen for guns, hats, shells and wounds, so the first shot doesn't stop the picture. 0 turns it off.", "int", 0, 40)
+Add(G, "hg_fps_extras", "Leave out sandbox extras", "Camera blur, frame blending and bone widgets. Nothing in a round uses them.", "bool")
 
 G = "Players"
 Add(G, "hg_perf_pose_reuse", "Pose everybody once per frame", "Shadows and water reuse the pose instead of working it out again. Looks the same.", "bool")
@@ -87,6 +102,7 @@ Add(G, "hg_anims_draw_distance", "Extra body movement up to", "Leaning, turning 
 Add(G, "hg_anim_fps", "Body movement rate", "How often per second it is worked out.", "int", 15, 120)
 Add(G, "hg_attachment_draw_distance", "Weapon attachments up to", "Scopes, lasers and grips on guns. 0 has no limit.", "int", 0, 4096)
 Add(G, "hg_walk_pose", "Detailed walking", "Steps while turning, leaning into corners, creeping.", "bool")
+Add(G, "hg_stairs_pose", "Stairs and slopes", "Feet stand on the real steps and the whole body works on the way up and down.", "bool")
 Add(G, "hg_dynamic_fabric", "Moving clothes", "Cloth that swings with the body.", "bool")
 
 G = "Blood and bodies"
@@ -98,6 +114,8 @@ hg.settings.tbl.Performance.hg_blood_quality.group = G
 Add(G, "abl_quality", "Blood quality", "The heaviest setting in a big fight. 0 is low, 3 is ultra, 4 is extreme.", "int", 0, 4)
 Add(G, "abl_max_traces", "Blood calculations per frame", "How much flying blood is checked against walls and floors.", "int", 10, 400)
 Add(G, "abl_max_droplets", "Most blood drops", "0 lets the blood quality decide.", "int", 0, 4000)
+Add(G, "abl_pools", "Blood pools", "Off, blood leaves drops and stains on the floor but never gathers in a pool.", "bool")
+Add(G, "abl_pool_envmap", "Reflections in blood pools", "Wet blood mirrors the room (cubemaps). Off, it only has a soft shine.", "bool")
 Add(G, "abl_max_pools", "Most blood pools", "0 lets the blood quality decide.", "int", 0, 400)
 Add(G, "abl_max_ground_stains", "Most stains on the ground", "0 lets the blood quality decide.", "int", 0, 4000)
 Add(G, "abl_draw_distance", "Blood up to", "Blood further away than this is not drawn.", "int", 500, 6000)

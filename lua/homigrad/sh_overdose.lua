@@ -114,6 +114,10 @@ hook.Add("Move", "hg_overdose", function(ply, mv)
 		mv:SetMaxSpeed(min(mv:GetMaxSpeed(), 118))
 	end
 	local k = ply:GetNWFloat("hgOD", 0)
+	-- (the same legs, but wide awake: sh_drunk.lua)
+	local drunk = hg.Drunk and hg.Drunk(ply) * 0.8 or 0
+	local merry = drunk > k
+	if merry then k = drunk end
 	local by = O.Leader(ply)
 	if k < 0.06 and not by or not cvStumble:GetBool() or not ply:IsOnGround() or not O.Standing(ply) or ply:WaterLevel() > 1 then return end
 	local now = CurTime()
@@ -131,7 +135,7 @@ hook.Add("Move", "hg_overdose", function(ply, mv)
 	end
 	local push, much, turn = O.Stagger(ply, now, k, l > 15 and own or nil)
 	own:Rotate(Angle(0, turn, 0))
-	own:Mul(much)
+	own:Mul(merry and 0.4 + 0.6 * much or much)
 	own:Add(push)
 	local n = own:Length()
 	if n < 2 and l < 2 then return end

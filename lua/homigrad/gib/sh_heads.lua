@@ -5,6 +5,13 @@
 -- it down.
 
 hg = hg or {}
+-- With a weapon out it hangs from the left hand instead and the weapon is held in the right one alone.
+-- R puts it down either way.
+-- made for both hands: it cannot be swung meanwhile and hangs at the side
+function hg.HeadTwoHanded(wep)
+	return IsValid(wep) and (wep.TwoHanded or wep.HeavyGeo ~= nil) and not wep.ishgweapon and true or false
+end
+function hg.HeadStops(ply, wep) return IsValid(ply:GetNWEntity("hgHead")) and hg.HeadTwoHanded(wep) end
 hg.HeadWind = 0.55 -- how long it takes to draw it back as far as it goes
 
 -- between the head bone and the middle of the skull. The bone sits on top of the neck, x is up, y is
@@ -33,23 +40,52 @@ if SERVER then
 	end)
 end
 local sentA, sentB = false, false
-
+if CLIENT then
+	-- straight from the mouse: other things take the buttons out of the command before it is seen
+	-- down there, and then nothing at all happened
+	-- (more than one key can be bound to it, Enter and the mouse for example: any of them will do)
+	local keys, looked = {}, 0
+	local function Held(bind)
+		if RealTime() > looked then
+			looked, keys = RealTime() + 5, {}
+			for code = 1, BUTTON_CODE_LAST or 171 do
+				local b = input.LookupKeyBinding(code)
+				b = b and string.lower(b)
+				if b == "+attack" or b == "+attack2" or b == "+reload" then keys[b] = keys[b] or {} table.insert(keys[b], code) end
+			end
+		end
+		for _, code in ipairs(keys[bind] or {}) do if input.IsButtonDown(code) then return true end end
+		return false
+	end
+	hook.Add("Think", "hg_head_keys", function()
+		local ply = LocalPlayer()
+		if not IsValid(ply) or not IsValid(ply:GetNWEntity("hgHead")) then sentA, sentB = false, false return end
+		local free = not vgui.CursorVisible() and not gui.IsGameUIVisible() and not ply:IsTyping()
+		local side = ply:GetNWBool("hgHeadSide", false)
+		local a, b = free and not side and Held("+attack"), free and (Held("+reload") or not side and Held("+attack2"))
+		if a == sentA and b == sentB then return end
+		sentA, sentB = a, b
+		net.Start("hg_head_keys")
+		net.WriteBool(a)
+		net.WriteBool(b)
+		net.SendToServer()
+	end)
+end
 hook.Add("StartCommand", "hg_heads", function(ply, cmd)
 	local has = IsValid(ply:GetNWEntity("hgHead"))
-	if not has then sentA, sentB, ply.hgHeadA, ply.hgHeadB = false, false, nil, nil end
+	if not has then ply.hgHeadA, ply.hgHeadB = nil, nil end
 	if not has and not ply.hgHeadMute then return end
 	local a, b = cmd:KeyDown(IN_ATTACK), cmd:KeyDown(IN_ATTACK2)
+	if has and ply:GetNWBool("hgHeadSide", false) then
+		-- the right hand does what it always does
+		if SERVER and hg.HeadKeys then hg.HeadKeys(ply, false, cmd:KeyDown(IN_RELOAD) or ply.hgHeadB) end
+		cmd:RemoveKey(IN_RELOAD)
+		if hg.HeadTwoHanded(ply:GetActiveWeapon()) then cmd:RemoveKey(IN_ATTACK) cmd:RemoveKey(IN_ATTACK2) end
+		return
+	end
 	if has then
 		ply.hgHeadMute = true
-		if CLIENT then
-			if a ~= sentA or b ~= sentB then
-				sentA, sentB = a, b
-				net.Start("hg_head_keys")
-				net.WriteBool(a)
-				net.WriteBool(b)
-				net.SendToServer()
-			end
-		elseif hg.HeadKeys then hg.HeadKeys(ply, a or ply.hgHeadA, b or ply.hgHeadB) end
+		if SERVER and hg.HeadKeys then hg.HeadKeys(ply, a or ply.hgHeadA, b or cmd:KeyDown(IN_RELOAD) or ply.hgHeadB) end
 	elseif not a and not b then ply.hgHeadMute = nil return end
 	cmd:RemoveKey(IN_ATTACK)
 	cmd:RemoveKey(IN_ATTACK2)

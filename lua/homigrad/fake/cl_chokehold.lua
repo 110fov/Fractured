@@ -166,7 +166,7 @@ hook.Add("HUDPaint", "hg_chokehold", function()
 		if blade then Line("Left click to use the blade", "FracChokeLine", x, y + 98 * s, RED, alpha * (0.7 + 0.3 * math.sin(RealTime() * 6))) end
 	else
 		Ring(x, y, 30 * s, 3.2 * s, shown, RED, alpha)
-		Line("Hold left click to squeeze", "FracChokeLine", x, y + 58 * s, WARM, alpha * 0.8)
+		Line("Click over and over to squeeze", "FracChokeLine", x, y + 58 * s, WARM, alpha * 0.8)
 		Line("Alt + " .. (input.LookupBinding("+use") or "e"):upper() .. " to let go", "FracChokeLine", x, y + 80 * s, WARM, alpha * 0.6)
 	end
 end)
@@ -194,7 +194,7 @@ hook.Add("Think", "hg_chokehold_music", function()
 	-- caught in the middle of a sentence
 	if on and not music and ply:IsSpeaking() then permissions.EnableVoiceChat(false) end
 	if on and not music then
-		music, vol = CreateSound(ply, "neckslash/victimmusic/selfstrangulation.mp3"), 0
+		music, vol = CreateSound(ply, "tension.mp3"), 0
 		if music then music:PlayEx(0, 100) end
 	end
 	if not music then return end

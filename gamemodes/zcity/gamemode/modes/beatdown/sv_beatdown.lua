@@ -136,13 +136,14 @@ local function Samples(n)
 	return out
 end
 
-local function Corners()
+local function Corners(want)
+	want = want or 4
 	local pool = Samples(60)
 	if #pool == 0 then return {} end
 	local best, bestScore
 	for _ = 1, 8 do
 		local got = { pool[math.random(#pool)] }
-		while #got < 4 do
+		while #got < want do
 			local far, d
 			for _, p in ipairs(pool) do
 				local near = 1e9
@@ -152,7 +153,7 @@ local function Corners()
 			got[#got + 1] = far
 		end
 		local score = 1e9
-		for i = 1, 4 do for j = i + 1, 4 do score = math.min(score, got[i]:DistToSqr(got[j])) end end
+		for i = 1, want do for j = i + 1, want do score = math.min(score, got[i]:DistToSqr(got[j])) end end
 		if not bestScore or score > bestScore then best, bestScore = got, score end
 	end
 	return best
@@ -225,6 +226,7 @@ local function Kit(ply)
 	ShowBeat(ply)
 	if ply.organism then ply.organism.unconUntil = nil end
 	SetOut(ply, nil)
+	if MODE.KitMore then MODE.KitMore(ply) end
 end
 
 local function Burst(ply, kind)
@@ -261,17 +263,23 @@ function MODE:CanLaunch()
 end
 
 function MODE:Intermission()
+	if hg.OverdriveRules then hg.OverdriveRules(self.name == "overdrive") end
 	game.CleanUpMap()
 	Reset()
 	local pool = {}
 	for _, ply in player.Iterator() do if ply:Team() ~= TEAM_SPECTATOR then pool[#pool + 1] = ply end end
 	for i = #pool, 2, -1 do local j = math.random(i) pool[i], pool[j] = pool[j], pool[i] end
 	-- (which colour gets the odd one out is dealt as well)
-	local deal = { 1, 2, 3, 4 }
-	for i = 4, 2, -1 do local j = math.random(i) deal[i], deal[j] = deal[j], deal[i] end
-	local spots, count = Corners(), {}
+	local deal = MODE.BD_DEAL and table.Copy(MODE.BD_DEAL) or { 1, 2, 3, 4 }
+	for i = #deal, 2, -1 do local j = math.random(i) deal[i], deal[j] = deal[j], deal[i] end
+	local spots, count = Corners(#deal), {}
+	if MODE.BD_DEAL then
+		local at = {}
+		for i, n in ipairs(deal) do at[n] = spots[i] end
+		spots = at
+	end
 	for i, ply in ipairs(pool) do
-		local n = ply.bdWant or deal[(i - 1) % 4 + 1]
+		local n = ply.bdWant or deal[(i - 1) % #deal + 1]
 		ply.bdWant = nil
 		count[n] = (count[n] or 0) + 1
 		SetTeam(ply, n)
@@ -460,6 +468,7 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	local vo = v.organism
 	if vo and not vo.otrub then
 		local k = hitgroup == HITGROUP_HEAD and 2.6 or (hitgroup == HITGROUP_CHEST or hitgroup == HITGROUP_STOMACH) and 1.5 or 1.15
+		if MODE.BD_SOAK then k = k * MODE.BD_SOAK(v, hitgroup, a) end
 		if v.bdIron then k = k * 0.2 end
 		if v.bdFury then k = k / MODE.BD_FURY_LIFE elseif (vo.analgesia or 0) > 0.2 then k = k * 0.75 end
 		v.bdBeat = (v.bdBeat or 0) + hit * k * MODE.BD_TOUGH
@@ -495,6 +504,24 @@ hook.Add("HomigradDamage", "Beatdown_Hits", function(victim, dmg, hitgroup, _, h
 	for _, p in ipairs(Players()) do if not p:Alive() and (p.chosenSpectEntity == v or p.chosenSpectEntity == a) then see[#see + 1] = p end end
 	if #see > 0 then Frames(see, k * 0.5, dir) end
 end, HOOK_HIGH)
+
+-- slammed onto the floor (homigrad/movement/sh_bodyslam.lua): a good part of a beating at once, on top of
+-- what the blow itself counted for. broken: their back is, and then they are out (whoever wakes them mends it: Awake)
+MODE.BD_SLAM = 40
+function hg.BeatdownSlam(a, v, broken)
+	if not InPlay() or not IsValid(a) or not IsValid(v) or not v:Alive() or (a.bdTeam or 0) == 0 or a.bdTeam == v.bdTeam then return end
+	local now, vo = CurTime(), v.organism
+	v.bdHit = { by = a, at = now }
+	if not vo then return end
+	if broken then v.bdSpine = true end
+	if vo.otrub then return end
+	v.bdBeat = (v.bdBeat or 0) + MODE.BD_SLAM / (v.bdFury and MODE.BD_FURY_LIFE or 1)
+	if broken or v.bdBeat >= 100 then
+		v.bdBeat, v.bdBeaten = 0, now
+		vo.unconUntil = now + MODE.BD_OUT + 3
+	end
+	ShowBeat(v)
+end
 
 ---------------------------------------------------------------------------
 -- dying
@@ -552,6 +579,7 @@ hook.Add("PlayerDeath", "Beatdown_Death", function(ply, _, by)
 			SetStreak(a, math.min((a.bdStreak or 0) + 1, MODE.BD_STREAK))
 		end
 	end
+	if MODE.Killed then MODE.Killed(a, ply) end
 	net.Start("bd_kill")
 	net.WriteEntity(a or NULL)
 	net.WriteString(a and a:Nick() or "")
@@ -652,6 +680,11 @@ local function Awake(ply)
 	org.unconUntil, org.needotrub, org.otrub = nil, false, false
 	org.consciousness, org.shock, org.painadd, org.disorientation = 1, 0, 0, 0
 	org.pain = math.min(org.pain or 0, 25)
+	-- (a back that a body slam broke: hg.BeatdownSlam)
+	if ply.bdSpine then
+		ply.bdSpine = nil
+		org.spine1, org.spine2 = math.min(org.spine1 or 0, 0.3), math.min(org.spine2 or 0, 0.3)
+	end
 	ply.bdAwake = nil
 	SetOut(ply, nil)
 end
@@ -740,7 +773,7 @@ local function May(ply, n)
 	local P = MODE.BD_POWERS[n]
 	if not P or not InPlay() or not ply:Alive() or (ply.bdTeam or 0) == 0 or (ply.bdStreak or 0) < P.cost then return end
 	if ply.bdAct or ply.bdCharge or ply.bdFury and P.id == "fury" or IsValid(ply.FakeRagdoll) or not ply:OnGround() or ply:InVehicle() then return end
-	if ply.organism and ply.organism.otrub or ply.hgHelp or IsValid(ply:GetNWEntity("bd_helps")) then return end
+	if ply.organism and ply.organism.otrub or ply.hgHelp or ply.hgSlam or ply.hgSlamBy or IsValid(ply:GetNWEntity("bd_helps")) then return end
 	return P
 end
 local function UsePower(ply, n)
@@ -752,7 +785,7 @@ local function UsePower(ply, n)
 	SetPower(ply, n)
 	ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, CurTime() + P.len + 0.2)
 	-- (nothing gets at them in the air or in the bubble)
-	if P.id == "bubble" or P.id == "slam" then SetSafe(ply, CurTime() + P.len + 0.5) end
+	if P.id == "bubble" or P.id == "slam" or P.safe then SetSafe(ply, CurTime() + P.len + 0.5) end
 	ply:SetVelocity(-ply:GetVelocity())
 	return true
 end
@@ -844,6 +877,7 @@ function MODE:SupplyDrop()
 		if not IsValid(e) then return end
 		e.Inside = {}
 		for i = 1, math.random(3, 4) do e.Inside[i] = Pick() end
+		if MODE.BD_LOOT then MODE.BD_LOOT(e) end
 		e.Ground = best[1]
 		e:SetPos(best[2])
 		e:SetAngles(Angle(0, yaw, 0))
@@ -1042,11 +1076,11 @@ end
 -- their hand for a moment, looks at it, and drops it
 local FUMBLE = 0.7
 hook.Add("PlayerCanPickupWeapon", "Beatdown_Fists", function(ply, wep)
-	if not MODE.BDActive() or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
+	if MODE.BD_ARMED or not MODE.BDActive() or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
 	if not ply:KeyDown(IN_USE) or (ply.bdFumble or 0) > CurTime() or ply.bdAct or ply.bdCharge or ply.organism and ply.organism.otrub then return false end
 end)
 hook.Add("WeaponEquip", "Beatdown_Fists", function(wep, ply)
-	if not MODE.BDActive() or not IsValid(ply) or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
+	if MODE.BD_ARMED or not MODE.BDActive() or not IsValid(ply) or (ply.bdTeam or 0) == 0 or MAY_CARRY[wep:GetClass()] then return end
 	ply.bdFumble = CurTime() + FUMBLE + 0.6
 	ply:SetNWFloat("bd_fumble", CurTime() + FUMBLE)
 	timer.Simple(0, function() if IsValid(ply) and IsValid(wep) and wep:GetOwner() == ply then ply:SelectWeapon(wep:GetClass()) end end)
@@ -1220,6 +1254,7 @@ function MODE:BeatTick()
 		end
 	end
 	LastOnes()
+	if MODE.MoreTick then MODE.MoreTick(now) end
 	if not MODE.Late and (zb.ROUND_START or now) + (MODE.ROUND_TIME or 720) - now <= MODE.BD_LATE then
 		MODE.Late = true
 		MODE.NextDrop = math.min(MODE.NextDrop or now, now + 3)
@@ -1300,6 +1335,10 @@ function MODE:EndRound()
 		end
 	end
 end
+
+-- what Overdrive builds on (modes/overdrive/sv_overdrive.lua)
+MODE.API = { Players = Players, Left = Left, InPlay = InPlay, SetStreak = SetStreak, SetSafe = SetSafe, SetPower = SetPower, SetOut = SetOut, ShowBeat = ShowBeat, Give = Give,
+	LASTS = LASTS, STEPS = STEPS, Say = Say, Who = Who, Thrown = Thrown, Burst = Burst, Roar = Roar, Whole = Whole, Awake = Awake, Pick = Pick, MAY_CARRY = MAY_CARRY, UsePower = UsePower }
 
 local function Admin(ply) return not IsValid(ply) or ply:IsAdmin() end
 -- beatdown_power <1-6> [name]: that one, for nothing. beatdown_kills: as much to spend as there can be

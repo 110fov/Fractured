@@ -88,6 +88,10 @@ local function SourceOwner(ent)
 	if IsValid(ragowner) then return ragowner end
 end
 
+-- how much wall there is between somebody and a thing that makes noise, kept for a moment:
+-- a gun or a pair of feet makes several sounds in that time, each one took up to 42 traces
+local heard, heardTill = {}, 0
+
 hook.Add("EntityEmitSound", "zc_muffle", function(data)
 	if rerouting or filtered then return end
 	-- somebody full of TZP squeaks (homigrad/sh_tzp.lua)
@@ -133,11 +137,26 @@ hook.Add("EntityEmitSound", "zc_muffle", function(data)
 		if IsValid(owner.FakeRagdoll) then filter[#filter + 1] = owner.FakeRagdoll end
 	end
 
+	local now = CurTime()
+	if now >= heardTill or now < heardTill - 1 then heard, heardTill = {}, now + 0.12 end
+	local from = IsValid(ent) and ent:EntIndex() or 0
+	local known = from > 0 and (heard[from] or {}) or nil
+	if known then heard[from] = known end
+
 	for _, ply in player.Iterator() do
+		if ply:IsBot() then continue end -- nobody there to hear it
 		local occ, gain = 0, 1
 		if walls and ply ~= owner and ply ~= predicted then
-			local ear = EarPos(ply)
-			if ear:DistToSqr(pos) <= maxdist then occ = hg.SoundOcclusion(ear, pos, filter) end
+			local was = known and known[ply]
+			if was then
+				occ = was
+			else
+				local ear = EarPos(ply)
+				if ear:DistToSqr(pos) <= maxdist then
+					occ = hg.SoundOcclusion(ear, pos, filter)
+					if known then known[ply] = occ end
+				end
+			end
 		end
 		if kind and ply ~= predicted then
 			local g = gains[ply]

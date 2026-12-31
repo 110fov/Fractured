@@ -197,7 +197,7 @@ hook.Add("RenderScreenspaceEffects", "hg_overdose", function()
 	local off = (0.004 + 0.019 * k * (0.6 + 0.4 * sin(t * 0.7)) + 0.008 * beat) * w * min(k * 3, 1)
 	if k > 0.05 then
 		local ox, oy = cos(t * 0.52) * off, sin(t * 0.71) * off * 0.6
-		local z = 0.012 * k * w
+		local z = max(0.012 * k * w, abs(ox), abs(oy)) + 2 -- (never so far aside that its edge comes into the picture)
 		Rect(SPLIT, ox - z, oy - z, w + 2 * z, h + 2 * z, 255, 70, 90, 38 * k + 30 * beat)
 		Rect(SPLIT, -ox - z, -oy - z, w + 2 * z, h + 2 * z, 40, 150, 255, 38 * k + 30 * beat)
 		-- (the light that puts in is taken out again)
@@ -225,16 +225,18 @@ hook.Add("RenderScreenspaceEffects", "hg_overdose", function()
 	local close = Smooth((k - 0.06) / 0.85)
 	if close > 0.01 and not TUNNEL:IsError() then
 		local size = Lerp(close, 2.3, 0.94) - 0.09 * beat - 0.1 * breath * close
-		local tw, th = w * size, max(h * size * 1.12, w * size * 0.6)
-		local x, y = (w - tw) / 2 + sin(t * 0.8) * 26 * k, (h - th) / 2 + cos(t * 0.63) * 20 * k
+		-- (whole pixels, and what is drawn round it only touches it: where the two overlapped there was a line)
+		local tw, th = math.floor(w * size), math.floor(max(h * size * 1.12, w * size * 0.6))
+		local x, y = math.floor((w - tw) / 2 + sin(t * 0.8) * 26 * k), math.floor((h - th) / 2 + cos(t * 0.63) * 20 * k)
 		local a = 255 * min(close * 1.7, 1)
 		Rect(TUNNEL, x, y, tw, th, 5, 2, 7, a)
 		-- (what it does not cover)
 		surface.SetDrawColor(5, 2, 7, a)
-		if x > 0 then surface.DrawRect(0, 0, math.ceil(x) + 1, h) end
-		if x + tw < w then surface.DrawRect(math.floor(x + tw) - 1, 0, w - x - tw + 2, h) end
-		if y > 0 then surface.DrawRect(0, 0, w, math.ceil(y) + 1) end
-		if y + th < h then surface.DrawRect(0, math.floor(y + th) - 1, w, h - y - th + 2) end
+		if y > 0 then surface.DrawRect(0, 0, w, y) end
+		if y + th < h then surface.DrawRect(0, y + th, w, h - y - th) end
+		local top, bottom = max(y, 0), min(y + th, h)
+		if x > 0 then surface.DrawRect(0, top, x, bottom - top) end
+		if x + tw < w then surface.DrawRect(x + tw, top, w - x - tw, bottom - top) end
 	end
 	-- and the light at the end of it
 	local gone = Smooth((k - 0.66) / 0.3)
@@ -246,10 +248,14 @@ hook.Add("RenderScreenspaceEffects", "hg_overdose", function()
 	if lids > 0.01 and not LID:IsError() then
 		local lh = h * 0.95
 		local y = -0.78 * lh + lids * 0.74 * h
+		-- (the last row of the picture runs over into its first one: a thin line right across the screen)
+		local rim = math.ceil(lh / 128) + 1
+		render.SetScissorRect(0, 0, w, max(y + lh - rim, 0), true)
 		Rect(LID, -w * 0.04, y, w * 1.08, lh, 9, 3, 4, 255)
+		render.SetScissorRect(0, 0, 0, 0, false)
 		if y > 0 then surface.SetDrawColor(9, 3, 4, 255) surface.DrawRect(0, 0, w, y + 1) end
 		local y2 = h - (0.22 * lh) - lids * 0.36 * h
-		render.SetScissorRect(0, y2 + 4, w, h, true)
+		render.SetScissorRect(0, y2 + rim, w, h, true)
 		Rect(LID, -w * 0.04, y2, w * 1.08, lh, 9, 3, 4, 255, 180)
 		render.SetScissorRect(0, 0, 0, 0, false)
 	end

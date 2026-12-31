@@ -52,8 +52,8 @@ local SHAPES = {
 		{ sf = 7, st = 8, hf = 6, ht = 22, R = { a = 40, o = 3, r = 56, e = 130, p = 20, w = 64 }, L = { a = 14, o = 7, r = 24, e = 62, p = 30, w = 40 } },
 	},
 	decereb = {
-		{ sf = -20, hf = -32, R = { a = -12, o = 13, r = -30, e = 4, p = 96, w = 52 }, L = { a = -9, o = 14, r = -30, e = 5, p = 96, w = 56 }, legs = { h = -7, q = 2, b = 2, t = 56 } },
-		{ sf = -14, st = 6, hf = -26, ht = -16, R = { a = -6, o = 20, r = -34, e = 3, p = 100, w = 60 }, L = { a = -14, o = 9, r = -26, e = 8, p = 88, w = 46 }, legs = { h = -5, q = 4, b = 3, t = 52 } },
+		{ sf = -20, hf = -32, R = { a = 7, o = 17, r = -30, e = 4, p = 96, w = 52 }, L = { a = 9, o = 16, r = -30, e = 5, p = 96, w = 56 }, legs = { h = -7, q = 2, b = 2, t = 56 } },
+		{ sf = -14, st = 6, hf = -26, ht = -16, R = { a = 6, o = 22, r = -34, e = 3, p = 100, w = 60 }, L = { a = 10, o = 15, r = -26, e = 8, p = 88, w = 46 }, legs = { h = -5, q = 4, b = 3, t = 52 } },
 	},
 	tuck = {
 		{ sf = 40, hf = 30, R = { a = 42, o = 6, r = 46, e = 104, p = 10, w = 34 }, L = { a = 36, o = 8, r = 42, e = 112, p = 10, w = 38 }, legs = { h = 104, q = 4, b = 122, t = 34 } },
@@ -149,7 +149,7 @@ function PROG.tuck(m, t, now, dt, w, add)
 		m.falling = t < 1.3
 		for i = 1, 2 do
 			local side = i == 1 and "R" or "L"
-			if t < 1.3 then w["a" .. side], w["o" .. side], w["e" .. side], w["r" .. side] = -34, 16, 14, 0 end
+			if t < 1.3 then w["a" .. side], w["o" .. side], w["e" .. side], w["r" .. side] = 14, 22, 14, 0 end
 			w["kA" .. side] = math.max(0.4 * trail, 0.4 * w["kA" .. side] * x)
 			w["kL" .. side] = 0.2 * w["kL" .. side] * x
 			w["h" .. side], w["b" .. side] = 80, 104 -- strong legs would push them up off the floor
@@ -266,7 +266,7 @@ PROG.kneel = function(m, t, now, dt)
 			k["th" .. side], k["ca" .. side], k["ft" .. side] = s, s, s
 		end
 	end
-	-- the arms trail behind, they catch nothing. Or both hands go to the wound
+	-- the arms hang down beside them, they catch nothing. Or both hands go to the wound
 	for i = 1, 2 do
 		local side = i == 1 and "R" or "L"
 		if m.data.clutch and Pt["up" .. side] then
@@ -275,7 +275,7 @@ PROG.kneel = function(m, t, now, dt)
 			k["up" .. side], k["fo" .. side], k["ha" .. side] = s, s, s * 0.6
 		elseif Pt["up" .. side] then
 			local s = i == 1 and -1 or 1
-			local arm = (M.RotAbout(-chest, left, 38 * over) + left * (0.22 * s)):GetNormalized()
+			local arm = (M.RotAbout(-chest, left, -24 * over) + left * (0.26 * s)):GetNormalized()
 			local hinge = (left - arm * left:Dot(arm)):GetNormalized()
 			ang["up" .. side], k["up" .. side] = arm:AngleEx(hinge), 0.35 * hold
 			if Pt["fo" .. side] then ang["fo" .. side], k["fo" .. side] = arm:AngleEx(hinge), 0.3 * hold end
@@ -289,6 +289,16 @@ end
 -- used by the rest
 ---------------------------------------------------------------------------
 P.Kinds = { fencing = "fence", decorticate = "decort", decerebrate = "decereb", "fence", "decort", "decereb" }
+
+-- A cut throat has its own way of lying there (sv_neck_anim.lua), but only as long as the brain still
+-- sends anything sensible. Hurt in the head and out, or in a fit, the body does what the brain does:
+-- every posture and every kind of seizure goes over it, and the hands come off the neck
+function hg.BrainOverNeck(org)
+	if not org or org.headamputated then return false end
+	if org.seizureActive or org.brainfuckv2Posture then return true end
+	if not org.otrub then return false end
+	return (org.hgPostureForced or org.hgPostureWant or org.hgPostureVariant or hg.HasHeadTrauma and hg.HasHeadTrauma(org)) and true or false
+end
 
 -- keeps the pose going for `secs` more. kind: a name or number of P.Kinds
 function P.Play(rag, kind, sub, secs, o)
@@ -333,7 +343,7 @@ end)
 hook.Add("Org Clear", "hg_trauma_kind", function(org) org.hgTrauma, org.hgTraumaAt, org.hgTraumaHead, org.hgTraumaUp = nil, nil, nil, nil end)
 
 local function GoDown(rag, org, dead)
-	if not IsValid(rag) or not rag:IsRagdoll() or not org or rag.hgFellFrom or org.ZC_Neck or org.hgNeckSlashActive then return end
+	if not IsValid(rag) or not rag:IsRagdoll() or not org or rag.hgFellFrom or org.hgNeckSlashActive and not hg.BrainOverNeck(org) then return end
 	if P.RagGone(rag) and org.hgTrauma ~= "stab" or M.Busy(rag, 4) then return end
 	local ago = CurTime() - (org.hgTraumaAt or 0)
 	if org.hgTrauma == "blunt" and org.hgTraumaHead and org.hgTraumaUp and ago < 0.7 then

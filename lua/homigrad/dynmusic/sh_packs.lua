@@ -171,7 +171,7 @@ DMusic:AddSequence( "splinter_cell", "Displace", Music )
 -- Lighthouse
 local Music = musMeta:CreateTbl()
 musMeta:AddMusic(Music, 0, "am_music/background/lighthouse(calm).mp3", 0.3 )
-musMeta:AddMusic(Music, 0, "am_music/background/lighthouse(calm2).mp3", 0.3 )
+musMeta:AddMusic(Music, 0, "am_music/suspense/lighthouse(suspense).mp3", 0.3 )
 musMeta:AddMusic(Music, 0.5, "am_music/suspense/lighthouse(suspense).mp3", 0.7 )
 musMeta:AddMusic(Music, 1, "am_music/battle/lighthouse(stress).mp3" )
 musMeta:AddMusic(Music, 3, "am_music/battle_intensive/lighthouse(intense).mp3" )

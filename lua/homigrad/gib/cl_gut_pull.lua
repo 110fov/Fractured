@@ -1,5 +1,5 @@
--- How somebody pulls at a gut (gib/sv_gut_pull.lua): hand over hand, leaning back with all of the
--- body, the feet braced. Called for every body that is drawn (cl_move_pose.lua).
+-- How somebody pulls at a gut (gib/sv_gut_pull.lua): both fists on it, one behind the other, the arms
+-- nearly straight, and heave after heave with the back and the hips, the feet braced. Called for every body that is drawn (cl_move_pose.lua).
 local B = "ValveBiped.Bip01_"
 local UP = Vector(0, 0, 1)
 local clamp, exp = math.Clamp, math.exp
@@ -24,10 +24,12 @@ local function State(ply)
 		local more = st.was > 0 and out > st.was
 		if more then st.busy = now + 0.35 end
 		st.was = out
-		-- one hand after the other, as fast as it comes out
+		-- a heave, a short rest, the next one, for as long as it comes out
 		local busy = (st.busy or 0) > now and 1 or 0
 		st.pull = Lerp(1 - exp(-dt * 6), st.pull, busy)
-		st.turn = st.turn + dt * (0.5 + 5.2 * st.pull) * (st.pull > 0.05 and 1 or 0)
+		st.turn = st.pull > 0.05 and st.turn + dt * 0.95 or 0
+		local x = st.turn % 1
+		st.heave = (x < 0.36 and Ease(x / 0.36) or 1 - Ease((x - 0.44) / 0.56)) * st.pull
 		gut.hgGrip = nil
 	elseif st.w <= 0 then ply.hgGutPose = nil return end
 	return st
@@ -39,8 +41,8 @@ function hg.GutBody(ent, ply)
 	if not st or not T then return end
 	local yaw = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = yaw:Forward(), yaw:Right()
-	local s = math.sin(st.turn)
-	local lean, twist = (-7 - 8 * st.pull) * st.on, 13 * s * st.pull * st.on
+	local h = st.heave or 0
+	local lean, twist = (3 - 8 * st.pull - 13 * h) * st.on, (5 + 11 * h) * st.on
 	local function Turn(name, k, extra)
 		local at = T.PosOf(ent, B .. name)
 		if at then T.TurnBone(ent, B .. name, at, r, -(lean * k + (extra or 0)), twist * k, vector_origin, false, f, 0) end
@@ -52,7 +54,7 @@ function hg.GutBody(ent, ply)
 		local lf, rf, hip = T.PosOf(ent, B .. "L_Foot"), T.PosOf(ent, B .. "R_Foot"), T.PosOf(ent, B .. "Pelvis")
 		if lb and rb and lf and rf and hip then
 			local la, ra = ent:GetBoneMatrix(lb):GetAngles(), ent:GetBoneMatrix(rb):GetAngles()
-			T.TurnBone(ent, B .. "Pelvis", hip, r, 0, twist * 0.5, (f * (-4 - 3 * st.pull) - UP * (4 + 2 * st.pull)) * stand, false, f, 0)
+			T.TurnBone(ent, B .. "Pelvis", hip, r, 0, twist * 0.5, (f * (-2 - 3 * st.pull - 5 * h) - UP * (3 + 2 * st.pull + 1.5 * h)) * stand, false, f, 0)
 			hg.ReachLimb(ent, B .. "L_Thigh", B .. "L_Calf", B .. "L_Foot", lf + (f * 9 - r) * stand, f * 30, 0.995)
 			hg.ReachLimb(ent, B .. "R_Thigh", B .. "R_Calf", B .. "R_Foot", rf + (r * 2 - f * 7) * stand, f * 30, 0.995)
 			T.TurnFoot(ent, lb, la)
@@ -82,27 +84,24 @@ function hg.GutArms(ent, ply)
 	local to = IsValid(st.gut) and st.gut.hgBelly
 	local dir = to and (to - (base + f * 14)):GetNormalized() or (f - UP * 0.6):GetNormalized()
 	dir = (dir + f * 0.35):GetNormalized()
-	local rear = base + f * 11 - UP * 1
-	local grips = {}
+	-- held low in front of the hip, drawn in to it with every heave
+	local h = st.heave or 0
+	local rear = base + f * (15 - 8 * h) + r * (1.5 + 2.5 * h) - UP * (2 + 1.5 * h)
+	st.shake = (math.sin(CurTime() * 31) + math.sin(CurTime() * 23)) * 0.12 * h
+	rear = rear + r * st.shake
 	for _, side in ipairs({ "R", "L" }) do
 		local s = side == "R" and 1 or -1
 		if not (hg.ArmLimp and hg.ArmLimp(ply, side)) then
-			-- far: how far out this hand is; on the way out it lets go and goes round above it
-			local a = st.turn + (s > 0 and 0 or math.pi)
-			local far = 0.5 + 0.5 * math.sin(a)
-			local open = math.max(math.cos(a), 0) * st.pull
-			if st.pull < 0.05 then far = Lerp(st.pull / 0.05, s > 0 and 0 or 1, far) end
-			local at = rear + dir * (far * 13) + r * (s * (1.2 + 3 * open)) + UP * (4 * open)
+			-- the left fist right in front of the right one
+			local at = rear + dir * (s > 0 and 0 or 4.6) + r * (s * 0.5)
 			local fingers = (r * -s + UP * 0.35 - dir * 0.1):GetNormalized()
 			local palm = H.PalmAngle(fingers, (UP * -1 + dir * 0.2):GetNormalized())
 			L.PutArm(ent, side, H.WristFor(at, palm), palm, r * (s * 0.8) - UP * 0.8, st.on)
-			H.Curl(ent, side, open > 0.35 and { -14, -20, -12, w = 1 } or FIST)
-			grips[#grips + 1] = { far, at }
+			H.Curl(ent, side, FIST)
 		end
 	end
-	if IsValid(st.gut) and grips[1] then
-		-- the end hangs out of the hand that is nearer to the body
-		local g = grips[2] and grips[2][1] < grips[1][1] and grips[2] or grips[1]
-		st.gut.hgGrip, st.gut.hgGripAt = g[2], FrameNumber()
+	if IsValid(st.gut) then
+		-- (its end is between the two fists)
+		st.gut.hgGrip, st.gut.hgGripAt = rear + dir * 1.2, FrameNumber()
 	end
 end

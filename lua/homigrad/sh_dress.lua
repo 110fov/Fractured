@@ -52,12 +52,12 @@ end
 D.Info = INFO
 
 -- where a tourniquet can go
-for _, z in ipairs({ "neck", "lupper", "lfore", "rupper", "rfore", "lthigh", "lcalf", "rthigh", "rcalf" }) do
+for _, z in ipairs({ "neck", "lupper", "lfore", "rupper", "rfore", "lthigh", "lcalf", "rthigh", "rcalf", "lwrist", "rwrist", "lankle", "rankle" }) do
 	local id = "tq_" .. z
 	D.List[#D.List + 1] = id
 	D.Id[id] = #D.List
 	local side = z ~= "neck" and z:sub(1, 1) or nil
-	local arm = side and (z:sub(2) == "upper" or z:sub(2) == "fore")
+	local arm = side and (z:sub(2) == "upper" or z:sub(2) == "fore" or z:sub(2) == "wrist")
 	D.Names[id] = side and (side == "l" and "left " or "right ") .. (arm and "arm" or "leg") or "neck"
 	INFO[id] = { arm = arm and side:upper() or nil, leg = side and not arm and side:upper() or nil, open = false, tq = true, base = z }
 end
@@ -65,6 +65,13 @@ end
 -- the place for it: above what bleeds. name: of the artery
 function D.TqZone(bone, name)
 	bone, name = isstring(bone) and bone or "", isstring(name) and name or ""
+	-- only the hand or the foot is hurt or gone: right above it, not on the other half of the limb
+	local end_ = bone:find("_Hand", 1, true) or bone:find("Finger", 1, true) or bone:find("Forearm", 1, true) and (name:find("_Hand", 1, true) or name:find("wristartery", 1, true))
+	local foot = bone:find("_Foot", 1, true) or bone:find("_Toe", 1, true) or bone:find("Calf", 1, true) and name:find("_Foot", 1, true)
+	if end_ or foot then
+		local side = bone:find("_L_", 1, true) and "l" or bone:find("_R_", 1, true) and "r"
+		if side then return "tq_" .. side .. (foot and "ankle" or "wrist") end
+	end
 	if name:find("amputated", 1, true) then name = "" end
 	if bone:find("Neck", 1, true) then return "tq_neck" end
 	local side = bone:find("_L_", 1, true) and "l" or bone:find("_R_", 1, true) and "r"
@@ -154,7 +161,7 @@ local SND = {
 		"weapons/nmrih/items/clothes_generic_foley_04.wav", "weapons/nmrih/items/clothes_generic_foley_05.wav" },
 	pull = { "ground_control/player/bandage1.mp3", "ground_control/player/bandage2.mp3", "ground_control/player/bandage3.mp3" },
 	rip = { TEXT .. "bandage_unravel_02.wav" },
-	stretch = { "fractured/med/rubber1.wav", "fractured/med/rubber2.wav", "fractured/med/rubber3.wav" },
+	stretch = { "ground_control/player/bandage1.mp3", "ground_control/player/bandage2.mp3", "ground_control/player/bandage3.mp3" },
 	snip = { "fractured/med/snip.wav" },
 	pat = { "weapons/zmirli/shared/cloth_soft1.wav", "weapons/zmirli/shared/cloth_soft2.wav", "weapons/zmirli/shared/cloth_soft3.wav" },
 }
@@ -764,10 +771,10 @@ function D.SnipHands(c, free, at, axis, r, rr, dir, roll)
 		local n = s.clicks or 0
 		if f <= 0 and CLICK[n + 1] and g > CLICK[n + 1] then
 			s.clicks = n + 1
-			c.ply:EmitSound("fractured/med/snip.wav", 52, n < 2 and 128 or 96 - n * 4, n < 2 and 0.22 or 0.5)
+			c.ply:EmitSound("weapons/zmirli/shared/cloth_soft" .. (n % 3 + 1) .. ".wav", 54, 104 - n * 2, n < 2 and 0.4 or 0.7)
 		elseif f > 0.36 and not s.flick then
 			s.flick = true
-			c.ply:EmitSound("fractured/med/snip.wav", 50, 132, 0.2)
+			c.ply:EmitSound("weapons/nmrih/items/clothes_generic_foley_02.wav", 50, 100, 0.35)
 		end
 	end
 	-- where the end is held
@@ -880,7 +887,7 @@ function D.TearHands(c, free, at, axis, r, rr, dir, roll)
 		local n = s.clicks or 0
 		if f <= 0 and CREAK[n + 1] and g > CREAK[n + 1] then
 			s.clicks = n + 1
-			c.ply:EmitSound("fractured/med/rubber" .. (n + 1) .. ".wav", 56, 92 - n * 7, 0.6)
+			c.ply:EmitSound("ground_control/player/bandage" .. (n % 3 + 1) .. ".mp3", 56, 100 - n * 2, 0.5)
 		end
 	end
 	local hold

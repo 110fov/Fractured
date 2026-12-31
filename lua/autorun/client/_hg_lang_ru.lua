@@ -344,6 +344,24 @@ local PATTERNS = {
 	{ "^(%d+) pts$", "%1 очк." },
 	{ "^level (%d+)$", "Уровень %1" },
 	{ "^lv (%d+)$", "ур. %1" },
+	-- the skill tree (true: what is caught is a word of ours and translated as well)
+	{ "^(%a+) pass$", "%1: допуск", true },
+	{ "^(%a+) tier (%d)$", "%1, ступень %2", true },
+	{ "^a checkpoint%. opens the way to the (%a+), one of the strongest roles%.$", "Допуск. Открывает путь к профессии «%1», одной из сильнейших.", true },
+	{ "^ability (%d+)%%$", "Способность %1%%" },
+	{ "^(%d+) abilities on, (%d+)%% each%.$", "Включено способностей: %1, по %2%% каждая." },
+	{ "^also tier (%d): (.+)$", "Ещё ступень %1: %2", true },
+	{ "^([%d.,%s]+) fracture%$ to spend$", "%1 Fracture$ на счету" },
+	{ "^([%d.,%s]+) fracture%$$", "%1 Fracture$" },
+	{ "^you are (%d+)$", "у тебя %1" },
+	{ "^you have ([%d.,]+)$", "у тебя %1" },
+	{ "^what (.+) has done so far$", "Что успел сделать %1" },
+	{ "^what (.+) did before all this$", "Кем был %1 до всего этого" },
+	{ "^unlock (%S+) first%.$", "Сначала открой %1.", true },
+	{ "^unlock the (%a+) base first%.$", "Сначала изучи профессию «%1».", true },
+	{ "^requires level (%d+)%.$", "Нужен уровень %1." },
+	{ "^requires (%d+) fracture%$%.$", "Нужно %1 Fracture$." },
+	{ "^(%d+) to go until level (%d+)$", "Ещё %1 до уровня %2" },
 }
 -- position-capture version of each pattern: "(x)" -> "()(x)()"
 for _, p in ipairs(PATTERNS) do
@@ -381,7 +399,8 @@ local ru = hg_language:GetInt() == 1
 local cache, cacheN = {}, 0
 local NONE = false
 
-local function Compute(s)
+local Compute
+function Compute(s)
 	local key = string.lower(string.Trim(s))
 	local suffix = ""
 	-- hg.LangExtra: the generated dictionary (_hg_lang_ru_extra.lua)
@@ -406,6 +425,7 @@ local function Compute(s)
 				local caps = {}
 				for i = 1, #r / 3 do
 					caps[i] = string.sub(orig, r[(i - 1) * 3 + 1], r[(i - 1) * 3 + 3] - 1)
+					if p[3] and hg.L then caps[i] = hg.L(caps[i]) end
 				end
 				tr = string.gsub(p[2], "%%(%d)", function(n) return caps[tonumber(n)] or "" end)
 				tr = string.gsub(tr, "%%%%", "%%")
@@ -429,6 +449,15 @@ local function Compute(s)
 				break
 			end
 		end
+	end
+	-- a text of several lines: each on its own
+	if not tr and string.find(s, "\n", 1, true) then
+		local any = false
+		local out = string.gsub(s, "[^\n]+", function(line)
+			local t = Compute(line)
+			if t then any = true return t end
+		end)
+		return any and out or NONE
 	end
 	if not tr then return NONE end
 

@@ -31,6 +31,7 @@ Shells["23x75waver"] = {m = "models/weapons/arc9/darsu_eft/shells/patron_23x75_w
 Shells["20/70"] = {m = "models/weapons/arc9/darsu_eft/shells/patron_23x75_sh10.mdl", s = "12Guage", vCustomScale = 0.75}
 
 hg_shelles = hg_shelles or {}
+hg.ShellModels = Shells -- (homigrad/cl_preload.lua)
 local gamemod = engine.ActiveGamemode()
 
 local Types = {

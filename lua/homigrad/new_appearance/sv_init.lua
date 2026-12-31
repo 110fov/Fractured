@@ -109,7 +109,7 @@ local function ForceApplyAppearance(ply, tbl, noModelChange)
     -- worn look shared its clothes / accessories tables with the player's saved
     -- one (CachedAppearance): anything a round changed on the worn look (Wild
     -- West's suits and hats...) was written into the saved look as well.
-    ply:SetNetVar("Accessories", istable(tbl.AAttachments) and table.Copy(tbl.AAttachments) or tbl.AAttachments)
+    ply:SetNetVar("Accessories", hg.Cloth.Worn(tbl.AAttachments, tbl.AColors)) -- (a copy, with the colours of the keffiyeh and the qamis)
     ply.CurAppearance = table.Copy(tbl)
 end
 

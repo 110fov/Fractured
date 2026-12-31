@@ -77,23 +77,37 @@ SM.Moves = {
 	kneedip = { secs = {0.55, 0.95}, speed = {10, 32}, way = {0, 40}, both = true, sag = {13, 18}, bend = 0.3, sway = 0.1, wild = 0.45, wide = 5 },
 	-- rubber legs: every step comes down somewhere else
 	noodle = { secs = {0.7, 1.4}, speed = {38, 70}, way = {0, 60}, both = true, wander = 110, weave = {35, 70}, freq = {4, 6.5}, sag = {5, 9}, sway = 0.24, wild = 0.6, wide = 4 },
+	-- pattering after their own weight on short quick steps
+	patter = { secs = {0.45, 0.95}, speed = {95, 135}, way = {0, 18}, both = true, wander = 45, weave = {10, 26}, freq = {5, 8}, lean = 0.2, sag = {1, 4}, bend = 0.1, wild = 0.75, high = 0.4, face = true, pulse = 0.2, after = { "hold", "kneedip", "skid" } },
+	-- it goes too fast: the heels dug in, hanging back against it
+	skid   = { secs = {0.35, 0.7}, speed = {12, 34}, way = {0, 20}, both = true, lean = -0.2, sag = {5, 9}, sway = 0.16, wild = 1, wide = 6, after = { "wobble", "sidestep" } },
+	-- all but on all fours and running to get up from under it
+	scramble = { secs = {0.5, 0.95}, speed = {95, 145}, way = {0, 14}, both = true, wander = 30, lean = 0.26, sag = {8, 13}, bend = 0.4, sway = 0.08, wild = 0.5, high = 1.5, face = true, pulse = 0.25, after = { "hold", "drift", "patter" } },
+	-- on the spot, round the middle, the knees give and hold in turn
+	wobble = { secs = {0.7, 1.4}, speed = {12, 32}, way = {0, 180}, both = true, wander = 110, spin = {25, 70}, sag = {3, 8}, sway = 0.36, wild = 0.75, wide = 4, pulse = 0.4 },
+	-- two or three quick ones to the side, the shoulders ahead of the hips
+	sidestep = { secs = {0.4, 0.8}, speed = {78, 118}, way = {78, 102}, both = true, lean = 0.26, sag = {2, 6}, sway = 0.08, wild = 0.8, high = 1.2, wide = 2, after = { "wobble", "back", "drift" } },
+	-- running backwards after their own shoulders
+	backpedal = { secs = {0.5, 0.95}, speed = {105, 150}, way = {165, 180}, both = true, wander = 30, lean = 0.22, bend = -0.08, sag = {2, 6}, wild = 1, high = 0.8, pulse = 0.2, after = { "skid", "kneedip", "circle" } },
+	-- turns half round to find something to hold on to
+	about  = { secs = {0.55, 1.0}, speed = {24, 52}, way = {0, 40}, both = true, spin = {130, 210}, sag = {1, 5}, sway = 0.2, wild = 0.55, wide = 2.5, face = true, after = { "patter", "hold", "veer" } },
 	-- got it: feet together, up straight
 	settle = { secs = {5, 5}, speed = {0, 0}, way = {0, 0}, wild = 0.15 },
 }
 
 SM.Decks = {
-	blunt    = { drift = 3, circle = 2, dip = 3, hold = 2, veer = 2, weave = 2, back = 1, kneedip = 1.5, noodle = 1.5 },
-	sharp    = { back = 3, veer = 3, hold = 2, drift = 2, lurch = 1, dip = 1 },
-	punch    = { hold = 2, dip = 2, drift = 3, circle = 2, veer = 2, back = 1, kneedip = 2, noodle = 2.5, spinout = 1 },
-	kick     = { catch = 4, hunch = 3, totter = 3 },
+	blunt    = { drift = 3, circle = 2, dip = 3, hold = 2, veer = 2, weave = 2, back = 1, kneedip = 1.5, noodle = 1.5, patter = 1.5, wobble = 2, about = 1.5, scramble = 1, sidestep = 1.5 },
+	sharp    = { back = 3, veer = 3, hold = 2, drift = 2, lurch = 1, dip = 1, sidestep = 2, backpedal = 1.5, about = 1 },
+	punch    = { hold = 2, dip = 2, drift = 3, circle = 2, veer = 2, back = 1, kneedip = 2, noodle = 2.5, spinout = 1, wobble = 2.5, backpedal = 1.5, sidestep = 1.5, about = 1 },
+	kick     = { catch = 4, hunch = 3, totter = 3, scramble = 1.5 },
 	side     = { crossing = 4, sidecatch = 3 },
 	slope    = { downhill = 4, stagger = 3 },
 	stump    = { recoil = 4, hunch = 2 },
-	worn     = { buckle = 4, reeling = 4, dip = 1, totter = 1.5 },
-	drop     = { lurch = 4, veer = 2, back = 2, weave = 1 },
+	worn     = { buckle = 4, reeling = 4, dip = 1, totter = 1.5, wobble = 2, scramble = 1 },
+	drop     = { lurch = 4, veer = 2, back = 2, weave = 1, scramble = 3, patter = 2, skid = 1.5 },
 	legs     = { limp = 5, dip = 3, veer = 2, lurch = 1, hold = 1 },
-	bullet   = { dip = 3, veer = 2, lurch = 2, hold = 2, drift = 2, back = 1 },
-	shove    = { lurch = 2, hold = 3, veer = 2, back = 2, drift = 2 },
+	bullet   = { dip = 3, veer = 2, lurch = 2, hold = 2, drift = 2, back = 1, sidestep = 1.5, wobble = 1.5, about = 1 },
+	shove    = { lurch = 2, hold = 3, veer = 2, back = 2, drift = 2, patter = 2.5, backpedal = 2, skid = 1.5, sidestep = 1.5 },
 	neck     = { drift = 3, weave = 3, veer = 3, circle = 2.5, back = 2, dip = 1.5, hold = 1.5, lurch = 1.5 },
 	fire     = { blaze = 6, whirl = 2, beat = 1.5, lurch = 2, veer = 1.5 },
 	neckrun  = { run = 4, weave = 2.5, lurch = 2.5, veer = 1.5, drift = 1 },
@@ -136,6 +150,8 @@ function SM.Set(st, name, time, yaw)
 		st.limpLeg = m.leg
 	end
 	st.move = m
+	-- one thing leads to another: running after it ends in a dip, digging the heels in ends in a sway
+	if M.after and not st.nextMove and not st.neck and random() < 0.6 then st.nextMove = M.after[random(#M.after)] end
 	st.moves = (st.moves or 0) + 1
 	return m
 end
@@ -216,8 +232,9 @@ function SM.Think(st, time, dt)
 		if st.side and time < st.side.till - 0.3 and not st.neck and not st.fire then deck = SM.Decks.side
 		elseif st.worn > 0.3 and not st.neck and not st.fire and random() < st.worn then deck = SM.Decks.worn end
 		if st.slopeKick and st.slope and not st.neck and not st.fire then deck = SM.Decks.slope end
-		SM.Set(st, st.nextMove or Pick(deck, m.name), time)
+		local then_ = st.nextMove
 		st.nextMove = nil
+		SM.Set(st, then_ or Pick(deck, m.name), time)
 		m = st.move
 	end
 	local M, mv = m.def, st.mv
@@ -267,6 +284,8 @@ function SM.Think(st, time, dt)
 		goal = st.V * 0.55
 	else
 		local speed = m.speed * energy
+		-- nobody falls about at one pace: every step catches some of it and lets it go again
+		speed = speed * (1 + (M.pulse or 0.1) * sin((time - m.at) * 7.5 + m.phase))
 		if haste > 0 then speed = speed * (1 + 0.35 * haste) + (m.name ~= "settle" and 22 * haste or 0)
 		else speed = speed * (1 + 0.5 * haste) end
 		goal = dir * speed		if m.weave > 0 then

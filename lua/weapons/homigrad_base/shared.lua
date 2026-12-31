@@ -211,6 +211,7 @@ function SWEP:Initialize()
 	end)
 
 	self:InitializePost()
+	if SERVER then timer.Simple(0, function() if IsValid(self) and self.FallDown then self:FallDown() end end) end
 end
 
 function SWEP:PhysicsCollide(ent, data)
@@ -268,9 +269,33 @@ function SWEP:ShouldDropOnDie()
 	return true
 end
 
+-- A gun whose floor model nobody has (it is in no addon) has no shape either: let go of, it stayed
+-- hanging in the air. Those get a box as big as they are (FloorBox in the weapon file)
+function SWEP:FallDown(push)
+	if CLIENT or IsValid(self:GetOwner()) or IsValid(self:GetPhysicsObject()) then return end
+	local box = self.FloorBox or self:IsPistolHoldType() and { Vector(-4, -0.7, 0), Vector(7, 0.7, 6) } or { Vector(-10, -0.9, -0.8), Vector(24, 0.9, 5.2) }
+	self:PhysicsInitBox(box[1], box[2], "weapon")
+	self:SetMoveType(MOVETYPE_VPHYSICS)
+	self:SetSolid(SOLID_VPHYSICS)
+	self:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+	local phys = self:GetPhysicsObject()
+	if not IsValid(phys) then return end
+	phys:SetMass(self:IsPistolHoldType() and 2 or 5)
+	phys:Wake()
+	if push then phys:SetVelocity(push) end
+end
+
 function SWEP:OwnerChanged()
 	self.init = true
 	self.reload = nil
+	if SERVER then
+		local now, before = self:GetOwner(), self.hgHeldBy
+		self.hgHeldBy = now
+		if not IsValid(now) then
+			local push = IsValid(before) and before:IsPlayer() and before:GetVelocity() + before:GetAimVector() * 160 or nil
+			timer.Simple(0, function() if IsValid(self) and self.FallDown then self:FallDown(push) end end)
+		end
+	end
 	
 	if CLIENT and IsValid(self.worldModel) then
 		--self.worldModel:Remove()
@@ -660,6 +685,7 @@ function SWEP:PrimaryAttack(broadcast)
 	if CLIENT and not IsFirstTimePredicted() then return end
 	if CLIENT and not self:IsClient() then return end
 	if hg.Dual and not self.hgDualFire and hg.Dual.Side(self) then return end
+	if hg.GunClub and hg.GunClub.On(self) then return end
 	if self:KeyDown(IN_USE) and !IsValid(self:GetOwner().FakeRagdoll) then return false end
 	
 	local huy = self:Shoot() ~= false

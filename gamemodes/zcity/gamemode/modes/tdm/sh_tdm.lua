@@ -54,7 +54,7 @@ AddItemToBUY( "MR-96", "Weapon", "weapon_revolver2", 750, "Pistols", {"supressor
 AddItemToBUY( "FNX-45", "Weapon", "weapon_fn45", 700, "Pistols", {"supressor4", "holo16", "laser3", "laser1"} )
 AddItemToBUY( "Colt M45A1", "Weapon", "weapon_m45", 450, "Pistols", {} )
 AddItemToBUY( "Colt M1911", "Weapon", "weapon_m1911", 400, "Pistols", {} )
-AddItemToBUY( "Browning Hi-Power", "Weapon", "weapon_browninghp", 700, "Pistols", {} )
+--AddItemToBUY( "Browning Hi-Power", "Weapon", "weapon_browninghp", 700, "Pistols", {} )
 AddItemToBUY( "Beretta PX4", "Weapon", "weapon_px4beretta", 400, "Pistols", {"supressor4"} )
 AddItemToBUY( "PL-15", "Weapon", "weapon_pl15", 500, "Pistols", {"supressor4"} )
 AddItemToBUY( "ČZ 75", "Weapon", "weapon_cz75", 500, "Pistols", {"supressor4"} )

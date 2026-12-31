@@ -14,6 +14,8 @@ local function drop(ply, wep, newWeapon, vel)
 	timer.Simple(isWep and 0.0 or 0.0,function()
 		if not IsValid(ply) or not IsValid(wep) then return end
 		local pos, ang
+		-- a wheelbarrow is let go of, not thrown: nothing for the arms to do
+		if wep.IsWheelbarrow then meant = false end
 		
 		if wep.WorldModel_Transform then
 			pos, ang = wep:WorldModel_Transform(true)
@@ -64,7 +66,7 @@ local function drop(ply, wep, newWeapon, vel)
 			end
 		end)
 
-		ply:ViewPunch(meant and Angle(0.6,-0.8,0.5) or Angle(-1,5,-2))
+		if not wep.IsWheelbarrow then ply:ViewPunch(meant and Angle(0.6,-0.8,0.5) or Angle(-1,5,-2)) end
 		wep:SetOwner()
 		if IsValid(wep.fakeGun) then wep:RemoveFake() end	
 	end)

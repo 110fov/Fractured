@@ -34,13 +34,15 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional)
         return false
     end
 	
-	if IsValid(owner) and (IsValid(owner:GetActiveWeapon()) and self == owner:GetActiveWeapon()) then
+	-- (one of two, in the left hand: homigrad/sh_dual_wield.lua. Without this it stayed at their feet, and so did what came out of it)
+	local inleft = IsValid(owner) and owner:IsPlayer() and hg.Dual and hg.Dual.Left(owner) == self
+	if IsValid(owner) and (inleft or IsValid(owner:GetActiveWeapon()) and self == owner:GetActiveWeapon()) then
 		local ent = IsValid(owner.FakeRagdoll) and owner.FakeRagdoll or owner
 		
 		local dtime = SysTime() - (self.last_transform or SysTime())
 		self.last_transform = SysTime()
 
-		local RHand = ent:LookupBone("ValveBiped.Bip01_R_Hand")
+		local RHand = ent:LookupBone(inleft and "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand")
 		
 		if not RHand then return end
 
@@ -53,7 +55,7 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional)
 		//self:ChangeGunPos()
 		
 		local matrixRAngRot = matrixR:GetAngles()
-		matrixRAngRot:RotateAroundAxis(matrixRAngRot:Forward(),180)
+		if not inleft then matrixRAngRot:RotateAroundAxis(matrixRAngRot:Forward(),180) end
 		local lerp = self:KeyDown(IN_ATTACK2) and 1 or 1
 		local _,ang = WorldToLocal(vecZero,matrixRAngRot,vecZero,aimvec)
 		ang = ang * lerp

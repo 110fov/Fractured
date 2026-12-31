@@ -237,6 +237,8 @@ end
 local function Curl(ent, side, o)
 	local w = o.w or 1
 	if w <= 0.01 then return end
+	-- (fingers taken from an animation: sh_smoke.lua)
+	if o.copy then return o.copy(ent, side, w) end
 	local hand = BoneMat(ent, "ValveBiped.Bip01_" .. side .. "_Hand")
 	if not hand then return end
 	local now = CurTime()
@@ -252,9 +254,10 @@ local function Curl(ent, side, o)
 		end)
 	end
 	if o.thumb then
-		Chain(ent, prefix .. "0", hand, function(la)
+		Chain(ent, prefix .. "0", hand, function(la, j)
 			la.p = la.p + o.thumb.p * w
-			la.y = la.y + o.thumb.y * w
+			-- (only its base opens. The other two bend towards the pad: above zero)
+			la.y = j == 1 and la.y + o.thumb.y * w or Lerp(w, la.y, math.max(la.y + o.thumb.y, j == 2 and 6 or 12))
 			la.r = la.r + o.thumb.r * w
 		end)
 	end
@@ -283,43 +286,66 @@ local function Curl(ent, side, o)
 end
 
 H.Curl = Curl
+H.Chain = Chain
 
--- the thumb's tip goes to a point (after the arm IK), w of the way
+-- the thumb's tip goes to a point (after the arm IK), w of the way.
+-- Only its base turns freely. The two joints after it are hinges: they bend towards the pad
+-- (positive yaw on these skeletons, both hands) and never backwards, the last one a little more
+-- than the one before it, as when something is pressed down
 local THUMB = { "0", "01", "02" }
+local function Flex(s) return 3 + 49 * s, 9 + 55 * s end
+local function Chain(s, l1, l2, l3)
+	local a, b = Flex(s)
+	a, b = math.rad(a), math.rad(a + b)
+	return l1 + l2 * math.cos(a) + l3 * math.cos(b), l2 * math.sin(a) + l3 * math.sin(b)
+end
 function H.ThumbTo(ent, side, target, w, tipLen)
 	if w <= 0.01 then return end
+	w = math.min(w, 1)
 	local P, A, M, I = {}, {}, {}, {}
 	for j = 1, 3 do
 		local m, id = BoneMat(ent, "ValveBiped.Bip01_" .. side .. "_Finger" .. THUMB[j])
 		if not m then return end
 		P[j], A[j], M[j], I[j] = m:GetTranslation(), m:GetAngles(), m, id
 	end
-	P[4] = P[3] + A[3]:Forward() * (tipLen or 1.1)
-	for _ = 1, 7 do
-		for j = 3, 1, -1 do
-			local a, b = (P[4] - P[j]):GetNormalized(), (target - P[j]):GetNormalized()
-			local axis = a:Cross(b)
-			local s = axis:Length()
-			if s > 0.0005 then
-				axis:Mul(1 / s)
-				-- the base of it turns less than the two joints after it
-				local by = math.min(math.deg(math.atan2(s, a:Dot(b))), j == 1 and 14 or 24) * w
-				for k = j, 3 do A[k]:RotateAroundAxis(axis, by) end
-				for k = j + 1, 4 do
-					local d = P[k] - P[j]
-					local c, sn = math.cos(math.rad(by)), math.sin(math.rad(by))
-					P[k] = P[j] + d * c + axis:Cross(d) * sn + axis * (axis:Dot(d) * (1 - c))
-				end
-			end
-		end
+	local l1, l2, l3 = P[1]:Distance(P[2]), P[2]:Distance(P[3]), tipLen or 1.1
+	local way = target - P[1]
+	local far = way:Length()
+	if far < 0.05 then return end
+	way:Mul(1 / far)
+	-- how far it has to bend for the tip to be as far away as the point is
+	local lo, hi = 0, 1
+	for _ = 1, 9 do
+		local mid = (lo + hi) / 2
+		local x, y = Chain(mid, l1, l2, l3)
+		if x * x + y * y > far * far then lo = mid else hi = mid end
 	end
+	local bend = (lo + hi) / 2
+	local x, y = Chain(bend, l1, l2, l3)
+	local f1, f2 = Flex(bend)
+	-- how the joints are now, seen from the one before
+	local _, a1 = WorldToLocal(vector_origin, A[2], vector_origin, A[1])
+	local _, a2 = WorldToLocal(vector_origin, A[3], vector_origin, A[2])
+	a1, a2 = LerpAngle(w, a1, Angle(0, f1, 0)), LerpAngle(w, a2, Angle(0, f2, 0))
+	-- the base turns until the tip points there
+	local tip = A[1]:Forward() * x - A[1]:Right() * y
+	tip:Normalize()
+	local axis = tip:Cross(way)
+	local s = axis:Length()
+	if s > 0.0005 then
+		axis:Mul(1 / s)
+		A[1]:RotateAroundAxis(axis, math.min(math.deg(math.atan2(s, tip:Dot(way))), 75) * w)
+	end
+	P[2] = P[1] + A[1]:Forward() * l1
+	_, A[2] = LocalToWorld(vector_origin, a1, vector_origin, A[1])
+	P[3] = P[2] + A[2]:Forward() * l2
+	_, A[3] = LocalToWorld(vector_origin, a2, vector_origin, A[2])
 	for j = 1, 3 do
 		M[j]:SetTranslation(P[j])
 		M[j]:SetAngles(A[j])
 		ent:SetBoneMatrix(I[j], M[j])
 	end
 end
-
 ---------------------------------------------------------------------------
 -- the wrist's twist. The arm solver rolls the forearm by its own rule and the
 -- hold rolls the hand; more than about a quarter turn between the two and the
@@ -436,6 +462,14 @@ local function Untwist(ply, side, w)
 		end
 	end
 end
+-- the same for an arm that was put somewhere after the arm solver (LimpKit.PutArm). keep: a table
+-- of its own to remember the turn in
+function H.Twist(ply, side, w, keep)
+	local was = ply.fracUntwist
+	ply.fracUntwist = keep
+	Untwist(ply, side, w)
+	ply.fracUntwist = was
+end
 function H.AfterIK(ply, ent)
 	if ent ~= ply then return end
 	local tw = ply.fracUntwist
@@ -457,6 +491,7 @@ function H.AfterIK(ply, ent)
 	end
 
 	if ply.hgCraft and hg.CraftAfterIK then hg.CraftAfterIK(ply) end
+	if hg.Give and hg.Give.AfterIK then hg.Give.AfterIK(ply) end
 
 	-- where a held wrist ended up: its blood starts here (organism/tier_1/cl_main.lua)
 	local side = ply.fracWristSide

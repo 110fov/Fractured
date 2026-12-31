@@ -98,7 +98,7 @@ if SERVER then
 		local now = CurTime()
 		if not st then st = { at = now, next = 0 } body.hgReach = st end
 		-- the hands it is about, and that have nothing in them
-		local left = (lKey or lArm) and not IsValid(body.ConsLH) and not org.larmamputated and not (IsValid(wep) and wep.reload)
+		local left = (lKey or lArm) and not (hg.Dual and hg.Dual.Left(ply)) and not IsValid(body.ConsLH) and not org.larmamputated and not (IsValid(wep) and wep.reload)
 		local right = (rKey or rArm) and not gun and not IsValid(body.ConsRH) and not org.rarmamputated
 		if not left and not right then return end
 		if st.next <= now then
@@ -136,59 +136,4 @@ if SERVER then
 		end
 		return out
 	end
-	return
 end
-
----------------------------------------------------------------------------
--- client: what it would be, and with which key
----------------------------------------------------------------------------
-local seen = { open = 0, next = 0 }
-local names = setmetatable({}, { __mode = "k" })
-local function NameOf(ent)
-	if names[ent] then return names[ent] end
-	local n = ent.PrintName
-	if not isstring(n) or n == "" then n = "" else
-		n = language.GetPhrase(n)
-		if hg.LangTranslate then n = hg.LangTranslate(n) or n end
-	end
-	names[ent] = n
-	return n
-end
-local function Bound(bind, else_) return string.upper(input.LookupBinding(bind) or else_) end
-
-hook.Add("HUDPaint", "hg_fake_reach", function()
-	local ply = LocalPlayer()
-	if not IsValid(ply) then return end
-	local body = ply:Alive() and ply:GetNWEntity("FakeRagdoll") or NULL
-	local on = IsValid(body) and not ply:InVehicle() and not (ply.organism and ply.organism.otrub) and GetViewEntity() == ply and hg.LootLocal == nil
-	if not on and seen.open <= 0 then seen.ent = nil return end
-	local now = RealTime()
-	if on and seen.next <= now then
-		seen.next = now + 0.2
-		local ent = FR.Pick(ply, body, seen.ent)
-		if IsValid(ent) and ent ~= seen.ent then seen.open = math.min(seen.open, 0.3) end
-		seen.want = ent
-		if ent then seen.ent = ent end
-	end
-	local ent = seen.ent
-	if not IsValid(ent) or ent:IsWeapon() and IsValid(ent:GetOwner()) then seen.ent, seen.open = nil, 0 return end
-	seen.open = math.Approach(seen.open, on and seen.want == ent and 1 or 0, FrameTime() * 7)
-	if seen.open <= 0 then return end
-	local K, ui = hg.Kit, hg.InspectUI
-	local at = ent:WorldSpaceCenter():ToScreen()
-	if not K or not at.visible then return end
-	local U = K.U
-	local a = 255 * K.InOut(seen.open)
-	if ui and ui.Dot then ui.Dot(at.x, at.y, a * 0.9, now * 0.8) end
-	-- (a weapon has its own plate with the name on it: hud/cl_frac_weapon_callout.lua)
-	local x, y = at.x + U(26), at.y + U(10)
-	local name = hg.CalloutOf == ent and FrameNumber() - (hg.CalloutAt or 0) < 3 and "" or NameOf(ent)
-	if name ~= "" then
-		K.Text(name, "FracLook_Body", x, y, Color(236, 230, 218, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-	end
-	local wep = ply:GetActiveWeapon()
-	local gun = IsValid(wep) and (ishgweapon(wep) or wep.ismelee2)
-	y = y + U(4)
-	x = x + K.Key(x, y, Bound("+speed", "SHIFT"), a, ply:KeyDown(IN_SPEED)) + U(4)
-	if not gun then K.Key(x, y, Bound("+walk", "ALT"), a, ply:KeyDown(IN_WALK)) end
-end)

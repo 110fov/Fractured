@@ -10,6 +10,9 @@
 --   occipital  turn     head and shoulders pulled round to one side
 --   any        dog      a sleeping dog's legs
 --   any        jolts    single jolts through the whole body (cold, fever, light injuries)
+--   any        atonic   all the strength is gone at once, comes back halfway, is gone again
+--   no air     hypoxic  slowly bent back like a bow, let go, single jerks here and there
+--   a blow     concussive  stiff for a moment, then short jerks that die away by themselves
 --   any        convulse the whole body shakes at once and does not stop: drumming, arching,
 --                       folded up or thrown from side to side, one after the other
 --
@@ -224,6 +227,71 @@ function FOCAL.jolts(m, t, now, dt, w, add)
 	Fist(m, true)
 	Settle(m, dt, 4)
 end
+
+-- the strength goes out of them, all of it, head first; they gather themselves and it goes again
+function FOCAL.atonic(m, t, now, dt, w, add)
+	if not m.dropEnd or now > m.dropEnd then
+		m.dropAt = m.dropEnd and now + rand(0.7, 1.8) or now
+		m.dropEnd = m.dropAt + rand(2.4, 5)
+		m.lift = rand(0.5, 1)
+	end
+	-- up: slowly, with effort. Down: at once
+	local up = now < m.dropAt and Smooth(1 - (m.dropAt - now) / 1.8) * m.lift or m.lift * clamp(1 - (now - m.dropAt) / 0.12, 0, 1)
+	m.rate = up > 0.05 and 4 or 14
+	Both(w, { a = 14 + 18 * up, o = 14, r = 10, e = 24 + 34 * up, w = 8, p = 20, h = 8 + 14 * up, b = 14 + 20 * up, t = 10 })
+	w.sf, w.hf, w.ht = 6 + 8 * up, 24 - 34 * up, 14 * Drift(m, now, 0.6, 5)
+	Tone(w, 0.02 + 0.3 * up)
+	local shake = 3 * up
+	add["e" .. m.side], add.hf = shake * sin(now * 31), shake * 0.7 * sin(now * 27)
+	Fist(m, false)
+	Settle(m, dt, 4)
+end
+
+-- the brain runs out of air: the body draws itself out long and bends back, holds, sinks together
+-- again, and in between one limb or another jerks on its own
+function FOCAL.hypoxic(m, t, now, dt, w, add)
+	local x = (t + m.seed) % 9
+	local on = Smooth(x / 1.6) * Smooth((5.2 - x) / 1.5)
+	m.rate = 4
+	Both(w, { a = 12 + 8 * on, o = 15 + 5 * on, r = 26 * on, e = 34 - 26 * on, w = 12 + 38 * on, p = 30 + 45 * on, h = 10 - 14 * on, b = 20 - 14 * on, t = 16 + 30 * on, q = 6 })
+	w.sf, w.hf = 5 - 25 * on, 8 - 34 * on
+	Tone(w, 0.06 + 0.52 * on)
+	local s = 1.4 * on
+	add.eR, add.eL, add.sf = s * sin(now * 47), s * sin(now * 51), s * 0.6 * sin(now * 43)
+	if now >= (m.nextJerk or 0) then
+		m.jerkAt, m.nextJerk = now, now + rand(0.35, 1.3)
+		m.which, m.jerkPow = ({ "aR", "aL", "hR", "hL", "eR", "eL", "hf" })[random(7)], rand(0.4, 1)
+	end
+	local j = (now - m.jerkAt) / 0.26
+	if j < 1 then
+		add[m.which] = (add[m.which] or 0) + 26 * m.jerkPow * Jerk(j)
+		w.kAR, w.kAL, w.kLR, w.kLL = math.max(w.kAR or 0, 0.4), math.max(w.kAL or 0, 0.4), math.max(w.kLR or 0, 0.35), math.max(w.kLL or 0, 0.35)
+	end
+	Fist(m, on > 0.4)
+	Settle(m, dt, 4)
+end
+
+-- knocked: stiff at once, one arm up and one out, then jerks that get weaker until nothing is left
+function FOCAL.concussive(m, t, now, dt, w, add)
+	local s, o = m.side, Other(m.side)
+	local sign = s == "L" and 1 or -1
+	local stiff = Smooth(t / 0.15) * Smooth((3 - t) / 1.2)
+	local jerks = Smooth((t - 1.8) / 0.8) * clamp(1 - (t - 2.6) / 13, 0, 1)
+	m.rate = 9
+	Set(w, s, { a = 24 + 56 * stiff, o = 18 + 22 * stiff, r = 6, e = 36 - 26 * stiff, p = 40 * stiff, w = 24, h = 8, b = 14, t = 14 + 34 * stiff, q = 5 })
+	Set(w, o, { a = 24 + 44 * stiff, o = 18, r = 24 * stiff, e = 40 + 72 * stiff, p = 10, w = 34, h = 10, b = 18, t = 14 + 30 * stiff, q = 5 })
+	w.sf, w.hf, w.ht = -6 * stiff, -12 * stiff, sign * 26 * stiff
+	Tone(w, 0.05 + 0.6 * stiff + 0.25 * jerks)
+	m.phase = (m.phase or 0) + dt * Lerp(jerks, 1.6, 4.2)
+	local j = 20 * jerks * Jerk(m.phase)
+	add.eR, add.eL, add.aR, add.aL = j, j * 0.85, j * 0.5, j * 0.6
+	add.bR, add.bL, add.sf, add.hf = j * 0.7, j * 0.6, j * 0.3, j * 0.4
+	Fist(m, stiff + jerks > 0.3)
+	Settle(m, dt, 5)
+end
+
+-- the names doctors have for them
+local NAMES = { focal = "march", myoclonic = "jolts", hypermotor = "hyper", absence = "absent", tonic = "fencing", twitch = "jolts", twitching = "jolts" }
 
 -- everything at once, right from the start ----------------------------------------
 -- Four ways of it that go over into each other. What stays the same in all of them is
@@ -582,10 +650,14 @@ local function Choose(org)
 		local kinds = LOBES[best]
 		kind = kinds[random(#kinds)]
 	end
-	if not kind or random() < 0.16 then kind = random(2) == 1 and "dog" or "jolts" end
+	if not kind or random() < 0.16 then kind = ({ "dog", "jolts", "atonic" })[random(3)] end
 	-- badly hurt: more often than not all of it at once
 	-- (and most of the time anyway: stiff, then jerking, is what a seizure looks like)
 	if random() < clamp(0.35 + hurt * 0.9, 0.35, 0.75) then kind = "convulse" end
+	-- no air for long: that looks like nothing else. And a blow that did little damage is over quickly
+	local air = org.o2 and org.o2[1]
+	if air and air < 8 then kind = "hypoxic"
+	elseif org.hgFencingAt and CurTime() - org.hgFencingAt < 4 and hurt < 0.2 then kind = "concussive" end
 	return kind, hurt
 end
 
@@ -593,6 +665,7 @@ end
 function hg.SeizureBegin(org, len, kind, spread)
 	local hurt
 	local now = CurTime()
+	kind = kind and NAMES[kind] or kind
 	local whole = kind and not FOCAL[kind]
 	if whole then kind = nil spread = true end
 	if not kind then kind, hurt = Choose(org) end
@@ -673,8 +746,9 @@ concommand.Add("hg_seizure_test", function(ply, _, args)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end
 	local function Say(msg) if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, "[seizure] " .. msg) else print("[seizure] " .. msg) end end
 	local kind = string.lower(args[1] or "")
+	kind = NAMES[kind] or kind
 	if kind ~= "general" and not FOCAL[kind] then
-		Say("kinds: general convulse hyper fencing march absent writhe turn dog jolts")
+		Say("kinds: general convulse hyper fencing march absent writhe turn dog jolts atonic hypoxic concussive (also focal, myoclonic, hypermotor, absence, tonic, twitch)")
 		return
 	end
 	local target = ply

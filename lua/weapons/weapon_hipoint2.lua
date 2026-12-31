@@ -1,7 +1,8 @@
 -- "addons\\homigrad-weapons\\lua\\weapons\\weapon_ruger.lua"
 -- Retrieved by https://github.com/lewisclark/glua-steal
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden: its model is in no addon. Has it come back: set to true and take hgNoModel out
+SWEP.hgNoModel = true
 SWEP.AdminOnly = false
 SWEP.PrintName = " Hi-Point 995"
 SWEP.Author = "Hi-Point"

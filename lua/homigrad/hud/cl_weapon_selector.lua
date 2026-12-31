@@ -84,13 +84,18 @@ function WS.GetWeaponTable( ply )
         [0] = {}, [1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {},
     }
 
-    table.sort(WeaponsGet, function(a, b) return (a.SlotPos or 0) > (b.SlotPos or 0) end)
+    -- (the same place every time, also for two with the same number)
+    table.sort(WeaponsGet, function(a, b)
+        local p, q = a.SlotPos or 0, b.SlotPos or 0
+        if p ~= q then return p > q end
+        return a:EntIndex() < b:EntIndex()
+    end)
 
     for k,wep in ipairs(WeaponsGet) do
-        local tTbl = FormatedTable[wep.Slot or 0]
-        local iMinPos = math.min( (wep.SlotPos and wep.SlotPos) or 1, ((#tTbl or 0) + 1)) - 1
-        local iPos = tTbl[ iMinPos ] and #tTbl + 1 or iMinPos
-        tTbl[ iPos ] = wep
+        -- one after the other from 0. (By their own number, 0 came to lie before the first place,
+        -- where nothing is drawn: those items were in the wheel but nobody could see them)
+        local tTbl = FormatedTable[math.Clamp(wep.Slot or 0, 0, 5)]
+        tTbl[ tTbl[0] and #tTbl + 1 or 0 ] = wep
     end
     return FormatedTable
 end
@@ -401,9 +406,9 @@ local function canUseSelector(ply)
     return IsAiming(ply) or (IsValid(wep) and wep:GetClass() == "weapon_physgun" and ply:KeyDown(IN_ATTACK)) or (lply.organism and lply.organism.pain and lply.organism.pain > 100) or GetGlobalBool("RadialInventory", false)
 end
 
-function WS.ChangeSelectionWep( ply, key )
+function WS.ChangeSelectionWep( ply, key, down )
     -- winding up a blow, the wheel takes it to another side (melee_combat/sh_heavy_swing.lua)
-    if hg.HeavySwing and hg.HeavySwing.Wheel and hg.HeavySwing.Wheel( ply, key ) then return true end
+    if hg.HeavySwing and hg.HeavySwing.Wheel and hg.HeavySwing.Wheel( ply, key, down ) then return true end
     if not IsValid( ply ) or not ply:Alive() or GetGlobalBool("RadialInventory", false) then return end
     if ply.organism and ply.organism.otrub then return end
     if canUseSelector( ply ) then return end

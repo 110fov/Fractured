@@ -505,7 +505,9 @@ function Gib_Input(rag, bone, force, quiet)
 			cloudDir = Vector(cloudDir.x, cloudDir.y, math.max(cloudDir.z, 0) + 0.6)
 			cloudDir:Normalize()
 			rag.hgDecapCloudAt = CurTime()
-			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.4, 2)		end
+			pcall(hg.SpawnBloodCloud, (headPos or pos) + VectorRand(-3, 3), cloudDir, 1.8, 3)
+			if hg.DarkCloud then hg.DarkCloud(headPos or pos, cloudDir, 1.15) end
+		end
 
 		-- The stump spews arterial blood: an initial burst (addfountain) and then
 		-- a main stream plus a side stream, each pulsing with the heartbeat on
@@ -584,15 +586,18 @@ end
 -- The intestines themselves are drawn by every client (gib/cl_guts.lua). What hangs on the
 -- body here only says whose they are: the old lump of a model is not seen any more
 local gutsId = 0
-local function MarkGuts(gore, id)
+local function MarkGuts(gore, id, cut)
     if not id then gutsId = gutsId + 1 id = gutsId end
     gore:SetNWInt("hgGuts", id)
+    if cut then gore.hgCut = cut gore:SetNW2Int("hgGutsCut", cut) end
     gore:SetNW2Int("hgGuts", id) -- (this one is there the moment the thing is)
     gore:SetRenderMode(RENDERMODE_NONE)
     gore:DrawShadow(false)
 end
 
-function hg.AttachStomachGore(target)
+-- cut: opened by a sword, one long cut from the ribs down across the belly (1 or -1: from which side);
+-- otherwise it is a torn hole
+function hg.AttachStomachGore(target, cut)
     if not IsValid(target) then return end
     if target.StomachGoreEnt and IsValid(target.StomachGoreEnt) then return end
 
@@ -625,8 +630,9 @@ function hg.AttachStomachGore(target)
             gore:FollowBone(attachEnt, bone)
         end
     end
+    cut = isnumber(cut) and (cut < 0 and -1 or 1) or nil
     gore:Spawn()
-    MarkGuts(gore)
+    MarkGuts(gore, nil, cut)
 
     do
         if not gore._hgStomachExploded then
@@ -635,7 +641,15 @@ function hg.AttachStomachGore(target)
             net.Start("blood particle explode")
             net.WriteVector(basePos)
             net.Broadcast()
-            SpawnIntestineChunks(attachEnt, basePos)
+            -- it all comes out at once: a big dark cloud, and you hear it
+            local spine = attachEnt:GetBoneMatrix(bone)
+            local front = spine and spine:GetAngles():Right() * -1 or attachEnt:GetForward()
+            if hg.SpawnBloodCloud then hg.SpawnBloodCloud(basePos + front * 7, front, 1.5, 3) end
+            if hg.DarkCloud then hg.DarkCloud(basePos + front * 6, front, 1) end
+            sound.Play("physics/flesh/flesh_bloody_break.wav", basePos, 82, math.random(82, 92), 1)
+            sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav", basePos, 80, math.random(66, 78), 1)
+            timer.Simple(0.25, function() if IsValid(gore) then gore:EmitSound("physics/flesh/flesh_squishy_impact_hard" .. math.random(1, 4) .. ".wav", 74, math.random(58, 70), 0.8) end end)
+            if not cut then SpawnIntestineChunks(attachEnt, basePos) end
             gore._hgStomachExploded = true
         end
     end
@@ -808,7 +822,7 @@ local function CreateStomachGoreOnRagdoll(rag, old)
         end
     end
     gore:Spawn()
-    MarkGuts(gore, IsValid(old) and old:GetNWInt("hgGuts", 0) or nil)
+    MarkGuts(gore, IsValid(old) and old:GetNWInt("hgGuts", 0) or nil, IsValid(old) and old.hgCut or nil)
 
     rag.StomachGoreEnt = gore
 end

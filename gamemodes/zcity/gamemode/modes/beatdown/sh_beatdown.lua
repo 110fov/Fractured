@@ -57,9 +57,11 @@ MODE.BD_TEAMS = {
 
 function MODE.BDActive()
 	local r = CurrentRound and CurrentRound()
-	return r ~= nil and r.name == "beatdown"
+	-- (Overdrive runs on the same engine, with rules of its own: modes/overdrive/sh_overdrive.lua)
+	return r ~= nil and (r.name == "beatdown" or r.name == "overdrive")
 end
 hg = hg or {}
+hg.BeatdownMode = MODE
 function hg.BeatdownTeam(ply) return IsValid(ply) and ply:GetNWInt("bd_team", 0) or 0 end
 -- how far into the charge somebody is (seconds), or nil
 function hg.BeatdownCharge(ply)

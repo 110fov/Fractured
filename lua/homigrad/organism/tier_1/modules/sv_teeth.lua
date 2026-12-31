@@ -288,6 +288,23 @@ if SERVER then
         return (isvector(f) and f:LengthSqr() > 1) and f:GetNormalized() or nil
     end
 
+    -- how many teeth this blow may take: none for a bullet, a blast or a blade, now and then one for
+    -- a fist, a few for something heavy that lands in the face
+    local function TeethFor(dmgInfo, broke)
+        if not dmgInfo then return broke and math.random(2, 4) or 0 end
+        if dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_BLAST + DMG_BURN) then return 0 end
+        if not dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH + DMG_FALL + DMG_VEHICLE) then return 0 end
+        local inf, att = dmgInfo:GetInflictor(), dmgInfo:GetAttacker()
+        local wep = IsValid(inf) and inf:IsWeapon() and inf or IsValid(att) and att:IsPlayer() and att:GetActiveWeapon() or nil
+        if IsValid(wep) and wep:GetClass() == "weapon_hands_sh" then
+            return (broke and math.random(100) <= 60 or math.random(100) <= 9) and 1 or 0
+        end
+        local hard = dmgInfo:GetDamage()
+        if broke then return hard >= 18 and math.random(2, 4) or math.random(1, 2) end
+        if hard < 18 or math.random(100) > math.Clamp(hard * 1.2, 20, 55) then return 0 end
+        return hard >= 32 and math.random(1, 3) or 1
+    end
+
     -- the jaw just broke (called once per break by whoever took org.jaw to 1):
     -- a crack, a small mist at the mouth and a bunch of teeth. The sound and the
     -- mist come even when there are no teeth left to lose.
@@ -301,7 +318,8 @@ if SERVER then
 
         body:EmitSound("bones/bone" .. math.random(8) .. ".mp3", 78, math.random(82, 94), 1, CHAN_AUTO)
         sound.Play("physics/flesh/flesh_squishy_impact_hard" .. math.random(4) .. ".wav", pos, 72, math.random(105, 118), 0.7)
-        if hg.organism.KnockTeeth(org, math.random(5, 9), { dir = ThrowDir(dmgInfo), speed = 110 }) == 0 then
+        local count = TeethFor(dmgInfo, true)
+        if count == 0 or hg.organism.KnockTeeth(org, count, { dir = ThrowDir(dmgInfo), speed = 110 }) == 0 then
             MouthMist(owner, pos, 5)
         end
     end
@@ -310,18 +328,9 @@ if SERVER then
     -- input_list.jaw). A hard blunt hit takes a bunch at once.
     function hg.organism.TeethOnJawDamage(org, delta, dmgInfo, boneindex)
         if (delta or 0) <= 0 or not dmgInfo then return end
-        hg.organism.LoosenTooth(org, dmgInfo)
-        local club = dmgInfo:IsDamageType(DMG_CLUB) or dmgInfo:IsDamageType(DMG_CRUSH)
-        local bullet = dmgInfo:IsDamageType(DMG_BULLET) or dmgInfo:IsDamageType(DMG_BUCKSHOT)
-        local chance = club and 75 or (bullet and 35 or 45) -- percent
-        if math.random(100) > chance then return end
-
-        local count = math.random(1, 2)
-        if club then
-            local hard = delta >= 0.3 or dmgInfo:GetDamage() >= 25
-            count = hard and math.random(4, 7) or math.random(1, 3)
-        end
-        hg.organism.KnockTeeth(org, count, { dir = ThrowDir(dmgInfo) })
+        if dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH + DMG_FALL) then hg.organism.LoosenTooth(org, dmgInfo) end
+        local count = TeethFor(dmgInfo)
+        if count > 0 then hg.organism.KnockTeeth(org, count, { dir = ThrowDir(dmgInfo) }) end
     end
 
     ---------------------------------------------------------------------------
@@ -331,7 +340,7 @@ if SERVER then
     -- (the hands, the head and the face: homigrad/cl_toothspit.lua)
     ---------------------------------------------------------------------------
     util.AddNetworkString("hg_toothspit")
-    local LOOSE_CHANCE = 0.4
+    local LOOSE_CHANCE = 0.14
     local LOOSE_MIN, LOOSE_MAX = 9, 32 -- seconds until it comes out
     local SPIT_AT, FLOOR_LEN = 1.42, 2.9
     local HAND_DROP, HAND_LEN = 3.35, 3.9
@@ -354,7 +363,7 @@ if SERVER then
     function hg.organism.LoosenTooth(org, dmgInfo, sure)
         if not org or org.looseTooth or not org.teeth_state then return end
         org.looseHit = CurTime()
-        if not sure and (dmgInfo and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) or math.random() > LOOSE_CHANCE) then return end
+        if not sure and (dmgInfo and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SLASH + DMG_BLAST) or math.random() > LOOSE_CHANCE) then return end
         local how = "any"
         if dmgInfo then
             local inf, att = dmgInfo:GetInflictor(), dmgInfo:GetAttacker()

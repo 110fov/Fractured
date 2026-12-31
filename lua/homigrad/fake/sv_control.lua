@@ -485,7 +485,9 @@ hook.Add("Think", "Fake", function()
 			ang:RotateAroundAxis(ang:Up(), 30)
 		end
 
-		if (!ply:InVehicle() && (ply:KeyDown(IN_USE) || ply.GetupRaising || ((ishgweapon(wep)) && (ply:KeyDown(IN_ATTACK2) || (wep.IsResting and wep:IsResting()))) || (wep.ismelee && (ply:KeyDown(IN_ATTACK2) || ply:KeyDown(IN_ATTACK))))) || (ply:InVehicle() && not ply:KeyDown(IN_USE)) or ragdollcombat then
+		-- something in the left hand as well (homigrad/sh_dual_wield.lua)
+		local inLeft = hg.Dual and hg.Dual.Left(ply) or nil
+		if (!ply:InVehicle() && (ply:KeyDown(IN_USE) || (inLeft and ply:KeyDown(IN_ATTACK)) || ply.GetupRaising || ((ishgweapon(wep)) && (ply:KeyDown(IN_ATTACK2) || (wep.IsResting and wep:IsResting()))) || (wep.ismelee && (ply:KeyDown(IN_ATTACK2) || ply:KeyDown(IN_ATTACK))))) || (ply:InVehicle() && not ply:KeyDown(IN_USE)) or ragdollcombat then
 			if org.canmove and (!((ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT)) and ragdoll:IsOnFire()) or ply:InVehicle()) then
 				local angl = angZero
 				angl:Set(ang)
@@ -623,7 +625,7 @@ hook.Add("Think", "Fake", function()
 			local reach = not legKick and not fallCoverActive and hg.FakeReach and not (IsValid(wep) and wep.GetIsChoking and wep:GetIsChoking())
 				and hg.FakeReach.Aim(ply, ragdoll, org, wep, ishgweapon(wep) or wep.ismelee2) or nil
 			local force = math.max(1 - org.larm / 1.3, 0)
-			if IsValid(lhand) and not legKick and not fallCoverActive and (reach and reach.L or !IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and !ishgweapon(wep)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
+			if IsValid(lhand) and not legKick and not fallCoverActive and (reach and reach.L or !IsValid(ragdoll.ConsLH) and (ply:KeyDown(IN_ATTACK) and (!ishgweapon(wep) or inLeft)) or (((ishgweapon(wep) and (!wep:IsResting() or ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK))) or wep.ismelee2) and (ply:KeyDown(IN_USE) or ply:KeyDown(IN_ATTACK2)))) then// || ply:InVehicle() then
 				if org.canmove then
 					//if !ply:InVehicle() then
 						local angles = reach and reach.L or angles
@@ -819,7 +821,7 @@ hook.Add("Think", "Fake", function()
 				ply:Notify( math.random(1,2) == 1 and "I'm at my limits here!" or "I can't hold much longer...", 25, "ragdoll_almostfall", 0, nil, Color(200, 55, 55))
 			end
 
-			if not fallCoverActive and not handsChoking and IsValid(lhand) and ply:KeyDown(IN_SPEED) and org.canmove and !org.larmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
+			if not fallCoverActive and not handsChoking and not inLeft and IsValid(lhand) and ply:KeyDown(IN_SPEED) and org.canmove and !org.larmamputated and (!ply.HandsStun or ply.HandsStun < CurTime()) then
 				if IsValid(ragdoll.ConsLH) then
 					if hg_fake_stamina:GetBool() then
 						org.stamina.subadd = org.stamina.subadd + 0.06 * (ragdoll.staminaLeftModifyer or 0.5) * ( IsValid(ragdoll.ConsRH) and 0.35 or 1.25) * (on_ground and 0.25 or 1)

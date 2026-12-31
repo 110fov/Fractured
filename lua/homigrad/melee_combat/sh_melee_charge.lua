@@ -107,7 +107,8 @@ function CH.GetProfile(wep)
 	if own == false then return end
 	if istable(own) then return own end
 
-	local class = CLASSES[wep:GetClass()]
+	local class = CLASSES[wep.hgTwinOf or wep:GetClass()]
+	if class == false and hg.Dual and hg.Dual.IsBlades(wep) then class = nil end
 	if class ~= nil then return class or nil end
 
 	local model = wep.WorldModelReal
@@ -151,13 +152,17 @@ end
 function CH.Begin(wep, ply, kind)
 	if wep.hgChargeRelease ~= nil or not CH.Enabled:GetBool() then return false end
 	-- bots keep the button pressed; scripted attacks don't press it at all: both swing at once
-	if not ply:IsPlayer() or ply:IsBot() or not hg.KeyDown(ply, IN_ATTACK) then return false end
-	if IsValid(ply.FakeRagdoll) or hg.KeyDown(ply, IN_ATTACK2) then return false end
+	if not ply:IsPlayer() or ply:IsBot() then return false end
+	-- a blade in each hand: every arm winds up with its own button (homigrad/sh_dual_wield.lua)
+	local dual = hg.Dual and hg.Dual.IsBlades(wep) or false
+	local key = dual and hg.Dual.BladeKey(wep) or IN_ATTACK
+	if not hg.KeyDown(ply, key) then return false end
+	if IsValid(ply.FakeRagdoll) or not dual and hg.KeyDown(ply, IN_ATTACK2) then return false end
 
 	local prof = CH.GetProfile(wep)
 	if not prof or (kind == 2 and not prof.slash) then return false end
 
-	wep.hgCharge = {kind = kind, prof = prof, start = CurTime() + (prof.delay or 0.15)}
+	wep.hgCharge = {kind = kind, prof = prof, start = CurTime() + (prof.delay or 0.15), key = key, dual = dual}
 
 	return true
 end
@@ -165,7 +170,7 @@ end
 local function canHold(wep, ply)
 	if not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:GetActiveWeapon() ~= wep then return false end
 	if ply.suiciding or not wep:InUse() or wep:GetBlocking() then return false end
-	if hg.KeyDown(ply, IN_ATTACK2) or hg.KeyDown(ply, IN_RELOAD) then return false end
+	if not wep.hgCharge.dual and hg.KeyDown(ply, IN_ATTACK2) or hg.KeyDown(ply, IN_RELOAD) then return false end
 
 	local org = ply.organism
 	if org and (org.otrub or (org.larmamputated and wep.TwoHanded)) then return false end
@@ -174,9 +179,9 @@ local function canHold(wep, ply)
 end
 
 local function cancel(wep, ply)
-	local wound = wep.hgCharge.wound
+	local wound, key = wep.hgCharge.wound, wep.hgCharge.key
 	CH.Clear(wep)
-	wep.hgChargeLock = hg.KeyDown(ply, IN_ATTACK) or nil
+	wep.hgChargeLock, wep.hgChargeKey = hg.KeyDown(ply, key) or nil, key
 	if wound then wep:PlayAnim("idle", 10, true, nil, false, false) end
 end
 
@@ -187,7 +192,9 @@ local function release(wep, charge)
 	CH.Clear(wep)
 	-- false: a normal swing. The attack code picks it up in CH.Swing.
 	wep.hgChargeRelease = frac >= prof.min and {frac = frac, prof = prof} or false
+	wep.hgDualBlade = charge.dual and charge.key == IN_ATTACK2 or nil
 	wep:PrimaryAttack()
+	wep.hgDualBlade = nil
 	wep.hgChargeRelease = nil
 end
 
@@ -196,10 +203,9 @@ function CH.Think(wep, ply)
 	if not ply:IsPlayer() then return CH.Clear(wep) end
 	if CLIENT and (ply ~= LocalPlayer() or not (game.SinglePlayer() or IsFirstTimePredicted())) then return end
 
-	local down = hg.KeyDown(ply, IN_ATTACK)
-	if not down then wep.hgChargeLock = nil end
-
 	local charge = wep.hgCharge
+	local down = hg.KeyDown(ply, charge and charge.key or wep.hgChargeKey or IN_ATTACK)
+	if not down then wep.hgChargeLock = nil end
 	if not charge then return end
 
 	if not canHold(wep, ply) then return cancel(wep, ply) end

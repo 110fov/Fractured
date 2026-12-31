@@ -436,7 +436,19 @@ input_list.eyeR = function(org, bone, dmg, dmgInfo)
 	return 0
 end
 
+-- a lung that is torn open by something with force behind it: you feel it (homigrad/sh_chest_shot.lua)
+local function ChestShot(org, side, was, dmg, dmgInfo)
+	local bullet = dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT)
+	if was >= 0.5 or org[side][2] < 0.5 or dmg < 0.4 or not (bullet or dmgInfo:IsDamageType(DMG_SLASH)) or not hg.ChestShot then return end
+	local by = dmgInfo:GetAttacker()
+	local from = IsValid(by) and by:GetPos() or dmgInfo:GetDamagePosition()
+	local owner = org.owner
+	-- (when all of this damage is dealt with: they may be dead or down by then)
+	timer.Simple(0.05, function() if IsValid(owner) then hg.ChestShot(owner, side == "lungsL" and "L" or "R", from, bullet) end end)
+end
+
 input_list.lungsL = function(org, bone, dmg, dmgInfo)
+	local open = org.lungsL[2]
 	local prot = math.max(0.3 - org.lungsL[1],0)
 	local oldval = org.lungsL[1]
 
@@ -446,6 +458,7 @@ input_list.lungsL = function(org, bone, dmg, dmgInfo)
 	if (dmgInfo:IsDamageType(DMG_BULLET+DMG_SLASH+DMG_BUCKSHOT)) or (math.random(3) == 1) then org.lungsL[2] = math.min(org.lungsL[2] + dmg * 1, 1) end
 
 	org.internalBleed = org.internalBleed + (org.lungsL[1] - oldval) * 2
+	ChestShot(org, "lungsL", open, dmg, dmgInfo)
 	
 	dmgInfo:ScaleDamage(0.8)
 
@@ -453,6 +466,7 @@ input_list.lungsL = function(org, bone, dmg, dmgInfo)
 end
 
 input_list.lungsR = function(org, bone, dmg, dmgInfo)
+	local open = org.lungsR[2]
 	local oldval = org.lungsR[1]
 
 	hg.AddHarmToAttacker(dmgInfo, (dmg * 0.25), "Lung right damage harm")
@@ -461,6 +475,7 @@ input_list.lungsR = function(org, bone, dmg, dmgInfo)
 	if (dmgInfo:IsDamageType(DMG_BULLET+DMG_SLASH+DMG_BUCKSHOT)) or (math.random(3) == 1) then org.lungsR[2] = math.min(org.lungsR[2] + dmg * 1, 1) end
 
 	org.internalBleed = org.internalBleed + (org.lungsR[1] - oldval) * 2
+	ChestShot(org, "lungsR", open, dmg, dmgInfo)
 
 	dmgInfo:ScaleDamage(0.8)
 

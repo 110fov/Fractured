@@ -1,7 +1,7 @@
 -- What the body does when its head comes off. The moves are the "behead" program
 -- in sv_body_motor.lua: the spine still has reflexes of its own for a while.
 --   shaking arms and legs that slow down / the arms lift, cross and fall /
---   legs that keep running / everything stretched out, then slack
+--   one heel drawn in, hands to the chest / everything stretched out, then slack
 -- A body that was standing goes down first: the legs stop, or it takes a moment
 -- to notice and folds forward.
 

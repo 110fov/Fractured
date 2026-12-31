@@ -27,6 +27,15 @@ local ROPES = {
 	{ n = 17, len = 1.35, r = 0.86, from = { 0.9, -2.4 }, to = { 2.8, -0.4 } },
 	{ n = 15, len = 1.4, r = 0.95 },
 }
+-- out of the long cut of a sword (hg.AttachStomachGore with a side): more of them, one below the other.
+-- Across is measured from the cut itself
+local SLICED = {
+	{ n = 48, len = 1.45, r = 1.0, fold = 0.72, from = { 0, -3.1 } },
+	{ n = 34, len = 1.42, r = 0.94, fold = 0.8, from = { 0.35, 1.6 }, to = { -0.25, -2.2 } },
+	{ n = 40, len = 1.4, r = 0.88, fold = 0.66, from = { -0.2, -0.7 } },
+	{ n = 21, len = 1.35, r = 0.84, from = { 0.1, 3.6 }, to = { 0.15, 0.4 } },
+	{ n = 14, len = 1.4, r = 0.92 },
+}
 -- link: ends in the other half; low: hangs on the other half; tear: how far apart until it goes by itself
 local TORN = {
 	{ n = 36, len = 1.4, r = 0.9, fold = 0.58, from = { -0.8, 1.6 } },
@@ -84,12 +93,15 @@ local function Start(S, ent)
 	if not pos then return false end
 	S.deep = hg.Belly and hg.Belly.Deep(ent) or ThatPlyIsFemale and ThatPlyIsFemale(ent) and 5.6 or 6.3
 	if hg.Belly then hg.Belly.Free(S) end
+	local side = not S.torn and S.ent:GetNW2Int("hgGutsCut", 0) or 0
+	S.cut = side ~= 0 and hg.Belly and hg.Belly.CutX and side or nil
+	local small = ThatPlyIsFemale and ThatPlyIsFemale(ent) and 0.86 or 1
 	S.x, S.y, S.z, S.px, S.py, S.pz, S.r, S.fl, S.rope, S.pin = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 	S.fold, S.w1, S.w2 = {}, {}, {}
 	S.ropes, S.n, S.decals, S.awake, S.still = {}, 0, 0, true, 0
 	S.skin, S.fresh = nil, true
 	local other = Legs(S)
-	for k, R in ipairs(S.torn and TORN or ROPES) do
+	for k, R in ipairs(S.torn and TORN or S.cut and SLICED or ROPES) do
 		if not R.link and not R.low or other then
 			local first = S.n + 1
 			local pos, out, up, right = pos, out, up, right
@@ -122,7 +134,12 @@ local function Start(S, ent)
 				S.fold[n], S.w1[n], S.w2[n] = fold, w1, w2
 				S.r[n], S.rope[n], S.fl[n] = thick, k, -1e9
 			end
-			S.ropes[#S.ropes + 1] = { a = first, b = S.n, len = R.len, r = R.r, from = R.from, to = R.to, link = R.link, low = R.low, tear = R.tear and R.tear * rand(0.8, 1.3), folds = R.fold, off = rand(0, 1), k = k }
+			local from, to = R.from, R.to
+			if S.cut then
+				from = from and { hg.Belly.CutX(S.cut, small, from[2]) + from[1], from[2] }
+				to = to and { hg.Belly.CutX(S.cut, small, to[2]) + to[1], to[2] }
+			end
+			S.ropes[#S.ropes + 1] = { a = first, b = S.n, len = R.len, r = R.r, from = from, to = to, link = R.link, low = R.low, tear = R.tear and R.tear * rand(0.8, 1.3), folds = R.fold, off = rand(0, 1), k = k }
 		end
 	end
 	return true
@@ -752,7 +769,10 @@ local function DrawAll(now, frame)
 	for _, S in ipairs(order) do
 		local ent = S.body
 		if S.x or Start(S, ent) then
-			local pos, out, up, right = Anchor(S, ent)
+			local skin, out, up, right = Anchor(S, ent)
+			-- (the belly bends, what hangs out of it goes along: cl_belly_wound.lua)
+			local gone = skin and hg.Belly and hg.Belly.Gone and hg.Belly.Gone(S, out, up, right)
+			local pos = gone and skin + gone or skin
 			S.legs = Legs(S) or IsValid(S.legs) and S.legs or nil
 			if pos then
 				-- in somebody's hand
@@ -826,7 +846,7 @@ local function DrawAll(now, frame)
 				Light(S, pos, now)
 				local open = false
 				if not S.torn then
-					open = S.d < 1440000 and hg.Belly and hg.Belly.Draw(S, ent, pos, out, up, right, S.d < 360000)
+					open = S.d < 1440000 and hg.Belly and hg.Belly.Draw(S, ent, skin, out, up, right, S.d < 360000)
 					if not open then
 						render.SetMaterial(HOLE)
 						Hole(S, pos, out, up, right)

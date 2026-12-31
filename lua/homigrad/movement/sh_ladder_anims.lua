@@ -56,6 +56,17 @@ hook.Add("CalcMainActivity", "hg_LadderClimb", function(ply)
 	return ACT_INVALID, ply._hgLadderSeq
 end)
 
+-- a little slower than it was; with the sprint key as fast as before
+local hg_ladder_calm = CreateConVar("hg_ladder_calm", "0.72", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "How fast ladders are climbed without the sprint key, as a part of hg_movement_ladderclimbspeed", 0.2, 1)
+hook.Add("SetupMove", "hg_LadderPace", function(ply, mv)
+	if ply:GetMoveType() ~= MOVETYPE_LADDER then return end
+	local full = GetConVar("hg_movement_ladderclimbspeed")
+	local want = math.floor((full and full:GetInt() or 100) * (mv:KeyDown(IN_SPEED) and 1 or hg_ladder_calm:GetFloat()))
+	if ply._hgLadderPace == want then return end
+	ply._hgLadderPace = want
+	ply:SetLadderClimbSpeed(want)
+end)
+
 hook.Add("UpdateAnimation", "hg_LadderClimb", function(ply)
 	if not isClimbing(ply) then return end
 	-- the cycle is set from height above; stop the engine advancing it.

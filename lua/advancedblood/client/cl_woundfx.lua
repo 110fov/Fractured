@@ -110,6 +110,22 @@ W.Kinds = { entry = true, exit = true, graze = true, cut = true, stab = true, bl
 -- variants per texture family (tools/texgen)
 local NV = { bruise = 3, knock = 6, soot = 2, stipple = 3, collar = 3, wipe = 2, defect = 4, stellate = 2, tear = 4, blood = 4, crust = 3, furrow = 2, imprint = 2, clothhole = 3, clothtear = 3, soak = 2 }
 
+-- every picture a wound can be made of, as jobs for homigrad/cl_preload.lua
+function W.WarmList()
+	local out = {}
+	for family, n in pairs(NV) do
+		for i = 1, n do
+			local tex = "wounds/" .. family .. i
+			if file.Exists("materials/advancedblood/" .. tex .. ".vtf", "GAME") then
+				if family == "soak" then out[#out + 1] = { LayerMat, tex, PASS_FILTER } end
+				out[#out + 1] = { LayerMat, tex, PASS_COLOUR }
+			end
+			if file.Exists("materials/advancedblood/" .. tex .. "_g.vtf", "GAME") then out[#out + 1] = { LayerMat, tex .. "_g", PASS_GLOSS } end
+		end
+	end
+	return out
+end
+
 local function Layer(layers, tex, pass, kind, half, st, rot, ox, oy, alpha, detail)
 	local l = { mat = LayerMat("wounds/" .. tex, pass), tex = tex, pass = pass, kind = kind, half = half, half0 = half, st = st or 1, rot = rot or 0, ox = ox or 0, oy = oy or 0, a = alpha or 1, detail = detail or false }
 	layers[#layers + 1] = l
@@ -1180,6 +1196,8 @@ local RAMP_GLINT = { { 0, 128, 128, 255, 0 }, { 0.05, 128, 128, 255, 0 }, { 0.17
 -- cloth dark with blood, a red shape lying on the body: run wf3.) The numbers are what the eye
 -- sees of white under full light with so much left (v, then red, green, blue, 0..255).
 local RAMP_IN = { { 0, 133, 52, 52 }, { V_LIP, 133, 52, 52 }, { V_WALL, 117, 34, 35 }, { 0.75, 81, 21, 23 }, { 0.94, 52, 13, 14 }, { 1, 43, 11, 11 } }
+-- (made while loading, homigrad/cl_preload.lua: with the first wound it stopped the picture for 50 ms)
+function W.WantForms() FS.want = true end
 function W.Prepare()
 	if not FS.want then return end
 	local now = RealTime()

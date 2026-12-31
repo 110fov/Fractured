@@ -13,7 +13,7 @@ for _, n in ipairs({
 }) do util.AddNetworkString(n) end
 
 local VIP, GUARD, KILLER = 1, 2, 3
-local PISTOLS = { "weapon_browninghp", "weapon_cz75", "weapon_fn45", "weapon_glock17", "weapon_hk_usp", "weapon_m1911", "weapon_m9beretta", "weapon_p22", "weapon_p99", "weapon_pl15", "weapon_px4beretta", "weapon_tokarev", "weapon_silverballer" }
+local PISTOLS = { "weapon_cz75", "weapon_fn45", "weapon_glock17", "weapon_hk_usp", "weapon_m1911", "weapon_m9beretta", "weapon_p22", "weapon_p99", "weapon_pl15", "weapon_px4beretta", "weapon_tokarev", "weapon_hardballer" }
 local RIFLES = { "weapon_ar15", "weapon_mini14", "weapon_sr25", "weapon_sok94", "weapon_vpo136", "weapon_vpo209" }
 local SHOTGUNS = { "weapon_remington870", "weapon_m590a1", "weapon_nova" }
 local GREYS = { Color(26, 26, 28), Color(44, 44, 47), Color(74, 75, 78), Color(112, 113, 115), Color(158, 158, 158), Color(212, 211, 207) }
@@ -261,13 +261,13 @@ local function Dress(ply)
 		local worn, keep = ply:GetNetVar("Accessories"), {}
 		if isstring(worn) then worn = { worn } end
 		if istable(worn) then
-			for _, n in pairs(worn) do
+			for _, n in ipairs(worn) do
 				local d = hg.Accessories and hg.Accessories[n]
 				local low = string.lower(tostring(n))
 				local eyes = low:find("glass", 1, true) or low:find("aviator", 1, true)
 				if d and (d.placement == "face" or d.placement == nil) and not eyes and n ~= "none" and not low:find("earmuff", 1, true) then else keep[#keep + 1] = n end
 			end
-			if #keep < table.Count(worn) then ply:SetNetVar("Accessories", keep) end
+			if #keep < #worn then ply:SetNetVar("Accessories", hg.Cloth.Worn(keep, worn.colors)) end
 		end
 	elseif ply.vipSide == KILLER then Wear(ply, ply.vipGrey or GREYS[1], { ply.vipMask or "arctic_balaclava" }) end
 end

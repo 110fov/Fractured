@@ -106,7 +106,7 @@ function SWEP:PrimaryAttackAdd(ent, trace)
         if IsValid(owner) then
             local currentTime = CurTime()
             if currentTime - self.LastAxeHitSoundTime >= self.AxeHitSoundCooldown then
-                owner:EmitSound("snd_jack_hmcd_axehit.wav", 50, math.random(95, 105))
+                owner:EmitSound("snd_jack_hmcd_axehit.wav", 48, math.random(95, 105), 0.35)
                 self.LastAxeHitSoundTime = currentTime
             end
         end

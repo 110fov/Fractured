@@ -222,6 +222,17 @@ function ENT:Initialize()
 		self:SetSolid(SOLID_VPHYSICS)
 		phys = self:GetPhysicsObject()
 	end
+	if not IsValid(phys) then
+		-- (made without anything to collide with, like the syringe: a box as big as it is, or it hangs in the air)
+		local lo, hi = self:GetModelBounds()
+		local s = self.modelscale or 1
+		lo, hi = (lo or Vector(-1, -1, -1)) * s, (hi or Vector(1, 1, 1)) * s
+		for i = 1, 3 do if hi[i] - lo[i] < 1.5 then local mid = (hi[i] + lo[i]) / 2 lo[i], hi[i] = mid - 0.75, mid + 0.75 end end
+		self:PhysicsInitBox(lo, hi)
+		self:SetMoveType(MOVETYPE_VPHYSICS)
+		self:SetSolid(SOLID_VPHYSICS)
+		phys = self:GetPhysicsObject()
+	end
 	if IsValid(phys) then
 		phys:SetMass(tonumber(self.mass) or 2)
 		if self.dragcoef then

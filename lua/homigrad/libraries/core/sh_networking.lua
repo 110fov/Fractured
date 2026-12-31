@@ -100,11 +100,12 @@ if (CLIENT) then
     	return value != nil and value or default
     end
 
+    local EntIndex = entityMeta.EntIndex
     function entityMeta:GetNetVar(key, default)
-    	local index = self:EntIndex()
-
-    	if (zb.net[index] and zb.net[index][key] != nil) then
-    		return zb.net[index][key]
+    	local vars = zb.net[EntIndex(self)]
+    	if vars then
+    		local var = vars[key]
+    		if var ~= nil then return var end
     	end
 
     	return default
@@ -339,8 +340,10 @@ else
     end
 
     function entityMeta:GetNetVar(key, default)
-    	if (zb.net.list[self] and zb.net.list[self][key] != nil) then
-    		return zb.net.list[self][key]
+    	local vars = zb.net.list[self]
+    	if vars then
+    		local var = vars[key]
+    		if var ~= nil then return var end
     	end
 
     	return default

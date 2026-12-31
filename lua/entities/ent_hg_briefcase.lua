@@ -95,7 +95,7 @@ end
 
 local HULL, WIDE = Vector(4, 4, 4), Vector(9, 9, 7)
 local function Solid(ent) -- people and what they carry are not walls
-	return not (ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon() or ent:GetClass() == "ent_hg_briefcase")
+	return not (ent:IsPlayer() or ent:IsNPC() or ent:IsRagdoll() or ent:IsWeapon() or ent:GetClass() == "ent_hg_briefcase" or ent.hgEmptyCan)
 end
 local function Clear(self, to)
 	return not util.TraceHull({ start = self:GetPos(), endpos = to, mins = -WIDE, maxs = WIDE, filter = Solid, mask = MASK_SOLID }).Hit

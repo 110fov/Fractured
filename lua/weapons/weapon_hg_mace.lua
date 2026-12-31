@@ -210,7 +210,7 @@ function SWEP:CheckOvertake(target)
     return true
 end
 
-function SWEP:PrimaryAttackAdd(ent)
+function SWEP:PrimaryAttackAdd(ent, trace)
     if hgIsDoor(ent) and math.random(7) > 3 then
         hgBlastThatDoor(ent,self:GetOwner():GetAimVector() * 50 + self:GetOwner():GetVelocity())
     end
@@ -220,7 +220,7 @@ function SWEP:PrimaryAttackAdd(ent)
     if SERVER and IsValid(ent) and self:IsEntSoft(ent) then
         self:GetOwner():EmitSound("sledgehit/hit" .. math.random(1,3) .. ".mp3", 50, math.random(95, 115))
     end
-    if SERVER then hg.HeavySwing.Landed(self, ent) end
+    if SERVER then hg.HeavySwing.Landed(self, ent, trace) end
 end
 
 SWEP.NoHolster = true

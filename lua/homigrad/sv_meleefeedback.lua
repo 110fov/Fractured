@@ -94,12 +94,15 @@ local function BladeSound(ent, snd, pos, wep)
 	end
 	-- one short, plain recording for each: no mixes, nothing drawn out afterwards
 	local dead = ent:IsRagdoll() and 0.95 or 1
-	if big then
+	if blade == "katanahit" then
+		Emit(ent, snd, 58, math.random(96, 104) * dead, 0.34)
+	elseif big then
 		Emit(ent, snd, 66, math.random(96, 104) * dead, 0.7)
 	elseif cut then
 		Emit(ent, "snd_jack_hmcd_slash.wav", 62, math.random(95, 105) * dead, 0.6)
 	else
-		Emit(ent, bare and "weapons/awoi/melee/knife_hitflesh.wav" or "snd_jack_hmcd_knifestab.wav", 62, math.random(95, 104) * dead, 0.6)
+		-- (a stab: the sounds of the cleaver, a little higher and shorter for a small blade)
+		Emit(ent, "cleaver/hit" .. math.random(3) .. ".mp3", 64, math.random(104, 114) * dead, bare and 0.7 or 0.6)
 	end
 	return true
 end
@@ -175,7 +178,9 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 		end
 
 		if dmg > 2 and hg.WeaponBlood and IsValid(attacker) and attacker.GetActiveWeapon then
-			hg.WeaponBlood(attacker:GetActiveWeapon(), blunt and (headhit and 0.07 or 0.03) or math.Clamp(dmg / 200, 0.06, 0.18))
+			local with = attacker:GetActiveWeapon()
+			if hg.Dual and IsValid(with) then with = hg.Dual.Swung(with) end
+			hg.WeaponBlood(with, blunt and (headhit and 0.07 or 0.03) or math.Clamp(dmg / 200, 0.06, 0.18))
 		end
 
 		-- a deep cut or a really heavy blow throws a cloud, by how hard it was

@@ -81,6 +81,13 @@ local function Think(ply, wep)
 	local right = bare and hg.CanUseRightHand(ply) and not IsValid(ply:GetNetVar("carryent"))
 	st.L, st.R = Near(st.L, left and 1 or 0, 10, dt), Near(st.R, right and 1 or 0, 10, dt)
 
+	-- what is in the right hand: along the barrel only while it is used or there is room for it, away
+	-- from the ladder; else it is carried upright in front of the shoulder (hg.LadderGun)
+	st.away = math.AngleDifference(ply:EyeAngles().y, st.yaw)
+	if busy or hg.KeyDown(ply, IN_ATTACK) then st.used = now end
+	local room = abs(st.away) > (st.carry and st.carry < 0.5 and 58 or 72)
+	st.carry = Near(st.carry or 0, (room or now - (st.used or -9) < 0.9) and 0 or 1, 7, dt)
+
 	-- how far round they look: above zero to the left. Straight behind counts to the side they
 	-- came from; with one hand to hold on with they open to the other side sooner
 	local look = math.AngleDifference(ply:EyeAngles().y, st.yaw)
@@ -288,8 +295,44 @@ function hg.LadderBody(ent, ply, wep)
 		T.TurnBone(ent, B .. "Pelvis", T.PosOf(ent, B .. "Pelvis"), r, 0, 0, st.pull * w)
 	end
 
+	local shoulder, head = T.PosOf(ent, B .. "R_UpperArm"), T.PosOf(ent, B .. "Head1")
+	if shoulder then st.shoulder = shoulder - origin end
+	if head then st.eye = head - origin + seen * 3.6 + UP * 2.6 end
+
 	Leg(ent, ply, st, "L", bf, br, w)
 	Leg(ent, ply, st, "R", bf, br, w)
+end
+
+-- where the gun is (from PosAngChanges, homigrad_base/sh_worldmodel.lua). That works it out from where
+-- the eyes of the plain animation are, and it hung in the air beside the hands of the body on the ladder.
+-- (That frame is upside down: its up is the belly of the gun)
+function hg.LadderGun(wep, ply, pos, ang)
+	local st = ply.hgLadder
+	if not st or not st.on or not st.shoulder or CurTime() - (st.drawn or 0) > 0.3 then return pos, ang end
+	-- (your own eyes hang on the gun: it stays where they expect it)
+	if Own(ply) then return pos, ang end
+	-- (from the eyes as they are on the ladder. Where they are in the plain animation is known one time
+	-- with the body bent already and one time without)
+	if st.eye and wep.fuckingfuckpos then
+		pos = LerpVector(st.on, pos, ply:GetPos() + st.eye + (pos - wep.fuckingfuckpos))
+	end
+	-- (no further off than the arm reaches)
+	do
+		local sh = ply:GetPos() + st.shoulder
+		local len = pos:Distance(sh)
+		if len > 17.5 then pos = pos + (sh - pos) * ((len - 17.5) / len * st.on) end
+	end
+	local w = st.on * Smooth(st.carry or 0)
+	if w < 0.01 then return pos, ang end
+	local cf, cr = Turn(st.chest, st.f, st.r)
+	local long = not (wep.IsPistolHoldType and wep:IsPistolHoldType())
+	local d = (UP - cf * (long and 0.1 or 0.02) + cr * (long and 0.26 or 0.1)):GetNormalized()
+	local belly = cf - d * cf:Dot(d)
+	belly:Normalize()
+	local at = ply:GetPos() + st.shoulder + cr * (long and 2.5 or 0.5) + cf * (long and 7.5 or 8.5) - UP * (long and 12 or 7)
+	-- (it goes along with the climbing a little)
+	at = at + UP * (0.8 * sin(CurTime() * 1.7 + ply:EntIndex()) * st.rest)
+	return LerpVector(w, pos, at), LerpAngle(w, ang, d:AngleEx(belly))
 end
 
 function hg.LadderArms(ent, ply, wep)

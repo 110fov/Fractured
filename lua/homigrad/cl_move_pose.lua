@@ -29,6 +29,7 @@ end
 -- walking and all of that in one go, with the bones written once (hg.BonePass, cl_bones.lua)
 local function Whole(ent, ply, wep)
 	if hg.WalkBody then hg.WalkBody(ent, ply) end
+	if hg.StairsBody and ent == ply then hg.StairsBody(ply) end -- (cl_stairs_pose.lua)
 	pcall(hg.MoveBody, ent, ply, wep)
 end
 function hg.WholeBody(ent, ply, wep) return hg.BonePass(ent, Whole, ent, ply, wep) end
@@ -46,8 +47,10 @@ function hg.MoveArms(ent, ply, wep)
 	if hg.HeadArms then hg.HeadArms(ent, ply) end
 	if hg.GutArms then hg.GutArms(ent, ply) end
 	if hg.Dual then hg.Dual.Arms(ent, ply) end
+	if hg.GunClub then hg.GunClub.Arms(ent, ply, wep) end -- (sh_gun_melee.lua)
 	if hg.Smoke and hg.Smoke.Arms then hg.Smoke.Arms(ent, ply, wep) end
 	if hg.BackKill and hg.BackKill.Arms then hg.BackKill.Arms(ent, ply) end
+	if hg.TZP and hg.TZP.Force then hg.TZP.Force.Arms(ent, ply) end -- (sh_tzp_force.lua)
 	if hg.Mines and hg.Mines.Arms then hg.Mines.Arms(ent, ply, wep) end
 	if hg.GunDraw and ent == ply then hg.GunDraw.Note(ply, wep) end
 end

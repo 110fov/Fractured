@@ -258,7 +258,7 @@ function G.Patch(SWEP, class)
 	end
 	local hud = Base("DrawHUD")
 	function SWEP:DrawHUD() if not Busy(self) or kit and self:GetOwner().hgDress then return hud(self) end end
-	function SWEP:DrawWorldModel() if not Busy(self) then return draw(self) end end
+	function SWEP:DrawWorldModel() if not Busy(self) and not (pills and IsValid(self:GetOwner()) and G.Carries(self:GetOwner())) then return draw(self) end end
 	function SWEP:DrawWorldModel2(hidden)
 		if hidden or not Busy(self) then return draw2(self, hidden) end
 		local owner = self:GetOwner()
@@ -671,6 +671,12 @@ local function GiveHands(ply, wpn, c, fr, H, ent, what, w, k, press, tool)
 	else
 		goal = Tip(tool, spot, u, f, 3.4 - 4.6 * E((k - 0.6) / 0.4))
 	end
+	-- too far for the arm: you go in after it, until it is there
+	if c.gapN ~= FrameNumber() then
+		c.gapN = FrameNumber()
+		local gap = goal.g:Distance(fr.R) - 21.5
+		c.gap = clamp((c.gap or 0) + gap * min(FrameTime(), 0.05) * (k > 0.15 and 3.5 or 0), 0, 1 * 14)
+	end
 	local pose = Mix(E(k / 0.7), rest, goal)
 	Left(ply, wpn, fr, H, LerpVector(E(k / 0.5), At(fr, 13, -6, -7), lp), LerpVector(E(k / 0.5), Dir(fr, 0.9, 0.2, 0), lf), LerpVector(E(k / 0.5), Dir(fr, 0, 0.5, -0.8), ln), w, 0.4)
 	C.Watch(c, fr, pose.g, lp)
@@ -687,7 +693,8 @@ local function GiveBody(c, ply, press)
 	c.lowK = Lerp(1 - math.exp(-FrameTime() * 7), c.lowK or 0, low)
 	low = c.lowK
 	local lean, drop, tw, ro, sh, nod, look = C.Follow(c, 0, 0)
-	return (4 + 24 * low + 3 * press) * w + lean * 0.5, (0.6 + 10 * low) * w + (drop or 0) * 0.4, (tw or 0) - 5 * press * w, ro or 0, sh or 0, (nod or 0) * 0.8, look or 0, 5 * low * w, 0
+	local far = (c.gap or 0) * E((c.k or 1) / 0.6)
+	return (4 + 24 * low + 3 * press + 0.9 * far) * w + lean * 0.5, (0.6 + 10 * low) * w + (drop or 0) * 0.4, (tw or 0) - 5 * press * w, ro or 0, sh or 0, (nod or 0) * 0.8, look or 0, (5 * low + 0.62 * far) * w, 0
 end
 
 GIVE.hands = function(ply, wpn, c, t, fr, H)
@@ -754,11 +761,51 @@ hook.Add("Think", "hg_give", function()
 	end
 end)
 
+-- carried in the right hand, up where you see it and not at the end of an arm that hangs down:
+-- needles and pens in the fist with the thumb on top, bottles by the neck
+local carried = setmetatable({}, { __mode = "k" })
+local function Empty(ply)
+	local c = carried[ply]
+	if c then for _, m in pairs(c.models) do SafeRemoveEntity(m) end end
+	carried[ply] = nil
+end
+local function Carry(ply, wpn, kind, pills)
+	local H, class, now = hg.FracHands, wpn:GetClass(), CurTime()
+	local fr = H.Frame(ply)
+	if not fr or not hg.CanUseRightHand(ply) then return end
+	local c = carried[ply]
+	if c and (c.class ~= class or now - c.at > 0.4) then Empty(ply) c = nil end
+	if not c then c = { models = {}, w = 0, at = now, draw = 1 } carried[ply] = c end
+	local dt = clamp(now - c.at, 0, 0.1)
+	c.at, c.n, c.class, c.wpn, c.kind, c.pills = now, FrameNumber(), class, wpn, kind, pills
+	c.w = math.Approach(c.w, 1, dt / 0.4)
+	local own = ply == LocalPlayer() and (not hg.ThroughOwnEyes or hg.ThroughOwnEyes())
+	-- (lower while running, and it goes along with the steps a little)
+	local v = ply:GetVelocity():Length2D()
+	c.run = Lerp(1 - math.exp(-dt * 5), c.run or 0, clamp((v - 170) / 90, 0, 1))
+	c.walk = Lerp(1 - math.exp(-dt * 5), c.walk or 0, clamp(v / 150, 0, 1))
+	local x = own and 18 or 13.5
+	local at = At(fr, x - 3 * c.run, 6.4 + 0.18 * sin(now * 0.9) + 0.3 * c.walk * sin(now * 5), (own and -0.8 or -5.8) + 0.16 * sin(now * 1.7) + 0.25 * c.walk * sin(now * 10) - 5 * c.run)
+	local up = pills or kind.vial
+	local pose = up and Pose(at, Dir(fr, -0.12, 0.2, -0.95), Dir(fr, 0.8, -0.58, 0.05)) or Pose(at, Dir(fr, 0.42, -0.42, -0.8), Dir(fr, 0.82, -0.5, 0.2))
+	Right(ply, wpn, fr, H, pose, E(c.w), up and (pills and 0.6 or 0.68) or 0.86, nil, nil, nil, true)
+	local o = ply.fracFingers and ply.fracFingers.R
+	if o then o.localw, o.local_ = 0.9, up and Vector(3.3, pills and 2.6 or 2.1, 1.2) or Vector(3.1, 1.5, 2.2) end
+end
+-- is it drawn like that now?
+function G.Carries(ply)
+	local c = carried[ply]
+	return c ~= nil and FrameNumber() - c.n <= 1
+end
+
 -- called by the medical weapons before their arms are set (FracHold). true: these are the hands now
 function G.Hold(ply, wpn, ent)
-	if ent ~= ply or ply.hgCraft or ply.hgDress then return end
+	if ent ~= ply or ply.hgDress then return end
 	local bag = wpn:GetClass() == "weapon_bloodbag"
 	local kind = I.Kinds[wpn:GetClass()]
+	local pills = PILLS[wpn:GetClass()]
+	if kind or pills then Carry(ply, wpn, kind, pills) end
+	if ply.hgCraft then return end
 	if not bag and not kind and wpn:GetClass() ~= "weapon_medkit_sh" then return end
 	local giving = ply:GetNW2Bool("hgGiving", false)
 	local want = giving and 1 or bag and (wpn:GetHolding() or 0) > 0 and 1 or 0
@@ -841,8 +888,10 @@ function G.BagHands(ply, wpn, c, fr, H, giving)
 	-- the right one: brings the needle, then takes the bag where it has to be
 	local stick = Pose(spot + Dir(fr, 1.4, 3.0, 1.5), Dir(fr, -0.35, -0.65, -0.6), Dir(fr, 0.55, -0.75, -0.1))
 	local rest = Pose(At(fr, 12, 5, -8), Dir(fr, 0.1, 0.2, -1), Dir(fr, 0.8, -0.6, 0))
-	local high = Pose(At(fr, 11.5 + 0.3 * sway, 13.5, 13.5 + 0.3 * sin(now * 1.1)), Dir(fr, -0.1, 0.95, -0.12), Dir(fr, 0.35, 0.05, 0.92))
-	local low = Pose(At(fr, 8.5, 11.5 + 0.3 * sway, -17.5), Dir(fr, 0.15, 0.9, -0.2), Dir(fr, 0.55, 0.05, -0.8))
+	-- (your own eyes have to see it: over the head or down at the hip it was out of the picture)
+	local own = ply == LocalPlayer() and (not hg.ThroughOwnEyes or hg.ThroughOwnEyes())
+	local high = Pose(own and At(fr, 17.5 + 0.3 * sway, 7.5, 4.5 + 0.3 * sin(now * 1.1)) or At(fr, 11.5 + 0.3 * sway, 13.5, 13.5 + 0.3 * sin(now * 1.1)), Dir(fr, -0.1, 0.95, -0.12), Dir(fr, 0.35, 0.05, 0.92))
+	local low = Pose(own and At(fr, 16.5, 8 + 0.3 * sway, -6.5) or At(fr, 8.5, 11.5 + 0.3 * sway, -17.5), Dir(fr, 0.15, 0.9, -0.2), Dir(fr, 0.55, 0.05, -0.8))
 	local pose = Mix(needle, rest, stick)
 	pose = Mix(lift, pose, Mix(hi, low, high))
 	-- (out to the side on the way, not past the own eyes)
@@ -877,7 +926,7 @@ local function LookAtIt(ply, view)
 	if not c or c.class ~= "weapon_bloodbag" or c.spot or not view.angles then return end
 	if hg.ThroughOwnEyes and not hg.ThroughOwnEyes() then return end
 	local lift, hi = c.lift or 0, c.hi or 0
-	c.view = Lerp(1 - math.exp(-FrameTime() * 9), c.view or 0, 30 * (1 - lift) + lift * Lerp(hi, 26, 17) - 9 * (c.prick or 0))
+	c.view = Lerp(1 - math.exp(-FrameTime() * 9), c.view or 0, 30 * (1 - lift) + lift * Lerp(hi, 20, 5) - 9 * (c.prick or 0))
 	view.angles.p = clamp(view.angles.p + c.view * (c.w or 0), -89, 89)
 end
 hook.Add("PostHGCalcView", "hg_give", LookAtIt)
@@ -902,12 +951,31 @@ function G.Face(ply)
 	return f, 0, 0.6 * (c.prick or 0) * w
 end
 
--- after the arms are solved
+-- as soon as the arms are solved: later on the bones are back where the animation has them
+function G.AfterIK(ply)
+	local a, b, n = carried[ply], held[ply], FrameNumber()
+	if a and a.n == n then PILL.after(ply, a) end
+	if b and b.n == n then PILL.after(ply, b) end
+end
 hook.Add("PostDrawOpaqueRenderables", "hg_give", function(depth, sky)
-	if depth or sky or next(held) == nil then return end
+	if depth or sky then return end
+	for ply, c in pairs(carried) do
+		if not IsValid(ply) or not IsValid(c.wpn) or FrameNumber() - c.n > 60 then Empty(ply)
+		elseif G.Carries(ply) and not G.Gives(ply) and not (ply.hgCraft and (ply.hgCraft.w or 0) > 0) then
+			if c.pills then
+				if c.grip then G.Bottle(c, c.grip, -c.u, c.f, true) end
+			elseif c.grip and c.kind.vial then
+				X.Vial(c, c.kind.vial, c.grip - c.u * 1.0, -c.u, c.f)
+			elseif c.grip then
+				local v = c.wpn:GetNetVar("modeValues") or c.wpn.modeValues
+				c.p = 1 - clamp(istable(v) and tonumber(v[1]) or 1, 0, 1)
+				X.DRAW[c.kind.tool](c, X.TOOLS[c.kind.tool], c.u, c.side, c.grip, c.p, c.p < 0.01, false, c.wpn.Color, c.wpn)
+			end
+		end
+	end
+	if next(held) == nil then return end
 	for ply, c in pairs(held) do
 		if IsValid(ply) and c.n and FrameNumber() - c.n <= 1 and IsValid(c.wpn) and (c.w or 0) > 0 then
-			PILL.after(ply, c)
 			if c.class == "weapon_bloodbag" then G.DrawBag(ply, c)
 			elseif c.tool and c.kind and c.grip then
 				if c.class == "weapon_medkit_sh" then KIT.Hang(ply) end
@@ -918,7 +986,8 @@ hook.Add("PostDrawOpaqueRenderables", "hg_give", function(depth, sky)
 end)
 
 -- is the thing drawn by this now, and not by itself?
-function G.Draws(ply) local c = ply.hgGive return c ~= nil and c.n ~= nil and FrameNumber() - c.n <= 1 and (c.w or 0) > 0 end
+function G.Gives(ply) local c = ply.hgGive return c ~= nil and c.n ~= nil and FrameNumber() - c.n <= 1 and (c.w or 0) > 0 end
+function G.Draws(ply) return G.Gives(ply) or G.Carries(ply) end
 
 function G.DrawBag(ply, c)
 	local m = C.Model(c, "bag", BAG)

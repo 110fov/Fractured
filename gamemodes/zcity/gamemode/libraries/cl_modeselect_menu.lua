@@ -542,6 +542,7 @@ if CLIENT then
             ["disguised"] = true, ["confusion"] = true, ["meleecity"] = true, ["fractured"] = true,
             ["supermario"] = true, ["suicidelunatic"] = true,
             ["brawl"] = true, ["dm"] = true, ["coop"] = true,
+            ["beatdown"] = true, ["overdrive"] = true,
             ["defense"] = true, ["sc"] = true, ["pathowogen"] = true,
             ["midnight_horrors"] = true, ["insurgency_conflict"] = true,
             ["hl2dm"] = true, ["tdm"] = true,

@@ -18,7 +18,11 @@ local clamp, sin, cos, pi, min, max = math.Clamp, math.sin, math.cos, math.pi, m
 if SERVER then
 	function ENT:Initialize()
 		self:SetModel(CRATE)
+		-- (Overdrive: bigger ones, with smoke in another colour)
+		if self.Big then self:SetModelScale(self.Big, 0) self:SetNWFloat("big", self.Big) end
+		if self.Hue then self:SetNWBool("hue", true) end
 		self:PhysicsInit(SOLID_VPHYSICS)
+		if self.Big then self:Activate() end
 		self:SetMoveType(MOVETYPE_NONE)
 		self:SetSolid(SOLID_VPHYSICS)
 		self:SetCollisionGroup(COLLISION_GROUP_DEBRIS_TRIGGER)
@@ -36,6 +40,19 @@ if SERVER then
 	end
 
 	function ENT:Think()
+		-- something in there is not a weapon
+		if self.Rest and self.Eats then
+			if (self.Stir or 0) < CurTime() then
+				if self.Stir then
+					self:SetNWFloat("knock", CurTime())
+					self:EmitSound("npc/barnacle/barnacle_digesting" .. math.random(1, 2) .. ".wav", 62, math.random(70, 82), 0.7)
+					if math.random(2) == 1 then self:EmitSound("physics/wood/wood_box_impact_soft" .. math.random(1, 3) .. ".wav", 66, 82) end
+				end
+				self.Stir = CurTime() + math.Rand(2.4, 5)
+			end
+			self:NextThink(CurTime() + 0.2)
+			return true
+		end
 		if self.Rest then return end
 		local now = CurTime()
 		if self.Down then
@@ -85,6 +102,16 @@ if SERVER then
 		if self.Opened or not self.Down then return end
 		self.Opened = true
 		local at = self:GetPos() + Vector(0, 0, 12)
+		-- one in ten, in Overdrive (ent_od_maw.lua)
+		if self.Eats and IsValid(by) and by:IsPlayer() and by:Alive() and not IsValid(by.FakeRagdoll) then
+			local e = ents.Create("ent_od_maw")
+			if IsValid(e) then
+				e.Who = by
+				e:SetPos(self.Ground)
+				e:Spawn()
+				self.Inside = {}
+			end
+		end
 		self:EmitSound("physics/wood/wood_crate_break" .. math.random(1, 5) .. ".wav", 82, 96)
 		local n = #(self.Inside or {})
 		for i, class in ipairs(self.Inside or {}) do
@@ -145,6 +172,7 @@ end
 local GLOW = Material("sprites/light_glow02_add")
 local SMOKE = "particle/smokesprites_00%02d"
 local LAMP, CAN = Vector(-9.4, 8.8, 25), Vector(9.6, -8.8, 24.2)
+local function Big(e) return e:GetNWFloat("big", 1) end
 
 function ENT:Initialize() self.Next = 0 end
 
@@ -160,7 +188,7 @@ function ENT:Think()
 	if not em then em = ParticleEmitter(self:GetPos()) self.Em = em end
 	if not em then return end
 	em:SetPos(self:GetPos())
-	local p = em:Add(SMOKE:format(math.random(1, 16)), self:LocalToWorld(CAN) + VectorRand() * 1.5)
+	local p = em:Add(SMOKE:format(math.random(1, 16)), self:LocalToWorld(CAN * Big(self)) + VectorRand() * 1.5)
 	if not p then return end
 	local big = down > 0
 	p:SetVelocity(Vector(math.Rand(-9, 9), math.Rand(-9, 9), big and math.Rand(62, 96) or math.Rand(6, 20)))
@@ -171,7 +199,7 @@ function ENT:Think()
 	p:SetStartSize(math.Rand(2.5, 4)) p:SetEndSize(big and math.Rand(38, 62) or math.Rand(16, 26))
 	p:SetRoll(math.Rand(0, 360)) p:SetRollDelta(math.Rand(-0.6, 0.6))
 	local v = math.Rand(0.75, 1.05)
-	p:SetColor(196 * v, 30 * v, 24 * v)
+	if self:GetNWBool("hue") then p:SetColor(min(250 * v, 255), 138 * v, 22 * v) else p:SetColor(196 * v, 30 * v, 24 * v) end
 	p:SetLighting(false)
 end
 
@@ -190,7 +218,7 @@ function ENT:Draw()
 	-- the lamp
 	local on = max(0, 1 - (now % 1.1) / 0.32)
 	if on > 0 then
-		local at = self:LocalToWorld(LAMP)
+		local at = self:LocalToWorld(LAMP * Big(self))
 		render.SetMaterial(GLOW)
 		render.DrawSprite(at, 26 * on, 26 * on, Color(255, 60, 40, 255 * on))
 		render.DrawSprite(at, 60 * on, 60 * on, Color(255, 40, 24, 90 * on))
@@ -235,10 +263,10 @@ function ENT:Draw()
 		a = 1 - clamp((t - 11.5) / 2.5, 0, 1)
 	end
 	local ang = self:GetAngles()
-	c:SetPos(self:LocalToWorld(Vector(0, 0, 26.4)) + off)
+	c:SetPos(self:LocalToWorld(Vector(0, 0, 26.4 * Big(self))) + off)
 	c:SetAngles(Angle(ang.p * 0.3 + tip, ang.y, ang.r * 0.3))
 	local m = Matrix()
-	m:Scale(Vector(wide * flat, wide, tall))
+	m:Scale(Vector(wide * flat, wide, tall) * Big(self))
 	c:EnableMatrix("RenderMultiply", m)
 	c:SetupBones()
 	if a < 1 then render.SetBlend(a) end

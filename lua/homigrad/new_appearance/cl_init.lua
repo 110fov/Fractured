@@ -133,9 +133,11 @@ local function FlexName(model)
 	return name or nil
 end
 
+local ENT = FindMetaTable("Entity")
 local function WriteDown(ent)
 	for k in pairs(laid) do laid[k] = nil end
-	for b in pairs(wornBones[ent:GetModel() or ""] or laid) do laid[b] = ent:GetBoneMatrix(b) end
+	local get = ENT.GetBoneMatrix
+	for b in pairs(wornBones[ent:GetModel() or ""] or laid) do laid[b] = get(ent, b) end
 	laidOf = ent
 end
 
@@ -158,7 +160,11 @@ end
 
 local function LayOn(model)
 	local ent = laidOf
-	if not IsValid(ent) or model.hgWornBy ~= ent then return end
+	if not IsValid(ent) or model.hgWornBy ~= ent then
+		-- (a portrait, the menu: nothing was written down, but cloth hangs there too)
+		if model.hgDye and IsValid(model.hgWornBy) then hg.Cloth.Lay(model, model.hgWornBy, nil, FrameToken()) end
+		return
+	end
 	local a, b = model:GetModel() or "", ent:GetModel() or ""
 	shared[a] = shared[a] or {}
 	local list = shared[a][b]
@@ -173,12 +179,21 @@ local function LayOn(model)
 			end
 		end
 		if #list > 0 then shared[a][b] = list end
+		-- what loose cloth has to stay outside of
+		if model.hgDye then
+			for _, name in ipairs(hg.Cloth.Need(model) or {}) do
+				local on = ent:LookupBone(name)
+				if on then wornBones[b][on] = true end
+			end
+		end
 		return
 	end
+	local set = ENT.SetBoneMatrix
 	for i = 1, #list do
 		local m = laid[list[i][2]]
-		if m then model:SetBoneMatrix(list[i][1], m) end
+		if m then set(model, list[i][1], m) end
 	end
+	if model.hgDye then hg.Cloth.Lay(model, ent, laid, FrameToken()) end
 end
 
 function RenderAccessories(ply, accessories, setup)
@@ -226,7 +241,9 @@ function RenderAccessories(ply, accessories, setup)
 		return
 	end
 
-	if not ent.shouldTransmit or ent.NotSeen then
+	-- (out of the picture they are only not drawn: they used to be thrown away and made anew every time you turned round)
+	if ent.shouldTransmit and ent.NotSeen then return end
+	if not ent.shouldTransmit then
 		if not ent.modelAccess then return end
 		for k,v in ipairs(ent.modelAccess) do
 			if IsValid(v) then
@@ -261,7 +278,10 @@ end
 local huy_addvec = Vector(0.4,0,0.4)
 function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, tAccessories, seenOutside, fem, entModel, token)
 	if not accessories then return end
-	if not accessData then return end
+	-- ("none" is an empty entry: no model and no bone. Looking its bone up is an error, and that error
+	-- took everything drawn after it along: weapons, items, a held head)
+	if not accessData or not accessData["model"] then return end
+	local boneName = accessData["bone"]
 
 	ply.modelAccess = ply.modelAccess or {}
 
@@ -273,7 +293,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 	if IsValid(cachedModel) and cachedModel.hgParentEnt == ent and cachedModel.hgParentModel == entModel and cachedModel.hgParentBone then
 		bone = cachedModel.hgParentBone
 	else
-		bone = IsValid(ent) and ent.LookupBone and ent:LookupBone(accessData["bone"]) or nil
+		bone = boneName and IsValid(ent) and ent.LookupBone and ent:LookupBone(boneName) or nil
 	end
 	-- The cached accessory model is built for one body sex: when the player's
 	-- model changes (disguise swap / random appearance) recreate it with the
@@ -302,6 +322,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		model.hgParentModel = entModel
 		if accessData.bonemerge then
 			model:AddEffects(EF_BONEMERGE)
+			model.hgDye = accessData.dye -- keffiyeh and qamis: colours of their own, and cloth that swings
 			model:AddCallback("BuildBonePositions", LayOn)
 		end
 		if accessData["bSetColor"] then
@@ -366,12 +387,13 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 
 	if not IsValid(model) then ply.modelAccess[accessories] = nil return end
 
-	if ply.armors and accessData["placement"] and ply.armors[accessData["placement"]] then
+	-- (a qamis stays on under a vest)
+	if not accessData.underArmor and ply.armors and accessData["placement"] and ply.armors[accessData["placement"]] then
 
 		return
 	end
 
-	if accessData["placement"] and hg.EquipmentAppearanceSlots[accessData["placement"]] and IsValid(ply:GetEquipmentBySlot(hg.EquipmentAppearanceSlots[accessData["placement"]])) then
+	if not accessData.underArmor and accessData["placement"] and hg.EquipmentAppearanceSlots[accessData["placement"]] and IsValid(ply:GetEquipmentBySlot(hg.EquipmentAppearanceSlots[accessData["placement"]])) then
 
 		return
 	end
@@ -391,7 +413,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		if hg.HeadGone(ent, ply) then return end
 	end
 
-	local ampBone = hg.amputatedlimbs2 and hg.amputatedlimbs2[accessData["bone"]]
+	local ampBone = boneName and hg.amputatedlimbs2 and hg.amputatedlimbs2[boneName]
 	if ampBone then
 		local gone = (ent.GetNWBool and (ent:GetNWBool("HG_Amputated_" .. ampBone, false)
 			or ent:GetNWBool("HG_LegAmputated_" .. ampBone, false)))
@@ -441,7 +463,14 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 
 	if model:GetParent() != ent then model:SetParent(ent, bone) end
 	if !(islply and accessData.norender) and (!setup or accessData.bonemerge) then
-		if accessData["bSetColor"] then
+		-- a colour of your own on it (cl_cloth.lua)
+		local own = not accessData.dye and hg.Cloth.Own(ent, ply, tAccessories, accessories) or nil
+		if own then
+			hg.Cloth.Paint(model, accessData, own)
+		elseif model.hgPainted then
+			hg.Cloth.Bare(model, accessData)
+		end
+		if accessData["bSetColor"] and not own then
 			local colorDraw = accessData["vecColorOveride"] or ( ply.GetPlayerColor and ply:GetPlayerColor() or ply:GetNWVector("PlayerColor",Vector(1,1,1)) )
 			render.SetColorModulation( colorDraw[1],colorDraw[2],colorDraw[3] )
 		end
@@ -450,9 +479,9 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 			model.hgWornBy = ent
 			model:InvalidateBoneCache()
 		end
-		model:DrawModel()
+		if accessData.dye then hg.Cloth.Draw(model, accessData.dye, ent, ply, tAccessories) else model:DrawModel() end
 		
-		if accessData["bSetColor"] then
+		if accessData["bSetColor"] or own then
 			render.SetColorModulation( 1, 1, 1 )
 		end
 	end
@@ -636,7 +665,9 @@ function CoolRenderAccessories(ply, accessories)
 		return
 	end
 
-	if not ent.shouldTransmit or ent.NotSeen then
+	-- (out of the picture they are only not drawn: they used to be thrown away and made anew every time you turned round)
+	if ent.shouldTransmit and ent.NotSeen then return end
+	if not ent.shouldTransmit then
 		if not ent.modelAccess then return end
 		for k,v in ipairs(ent.modelAccess) do
 			if IsValid(v) then

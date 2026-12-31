@@ -88,7 +88,7 @@ function SWEP:ChangeGunPos(dtime)
 	-- 	func(self, ply, huya)
 	-- end
 
-	if (ply.posture == 7 or ply.posture == 8) and not self.reload and not ply.suiciding then
+	if (ply.posture == 7 or ply.posture == 8 or IsValid(ply:GetNWEntity("hgHead"))) and not self.reload and not ply.suiciding then
 		--gangsta mode!!!
 		if ply.posture == 7 then
 			self.weaponAng[3] = self.weaponAng[3] - (not self:IsZoom() and 60 or 0)
@@ -162,6 +162,7 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	self.setrhik = true
 	self.setlhik = !self:IsPistolHoldType() or !ply.suiciding
 	self.setlhik = !self:IsResting() and (not (ply.posture == 7 or ply.posture == 8 or ( (self:IsPistolHoldType() or self.CanEpicRun) and self:IsSprinting() and !(ply.organism and ply.organism.rarmamputated) ) or (self:IsPistolHoldType() and ply.posture == 9) or (self:IsPistolHoldType() and ply.suiciding) ) or self.reload and self.setlhik or false)
+	if IsValid(ply:GetNWEntity("hgHead")) then self.setlhik = false end -- (gib/cl_heads.lua)
 	self.setlhik = !(self:IsPistolHoldType() and (self:GetButtstockAttack() - CurTime() > -0.5)) and self.setlhik
 
 	-- stumbling: a small gun is held in one hand, the other one is for the balance
@@ -297,6 +298,8 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 
 	-- down on the knees with a long one (homigrad/sh_kneel_gun.lua)
 	if CLIENT and ply.hgKneel and ent == ply and hg.KneelGunPlace then desiredPos, desiredAng = hg.KneelGunPlace(self, ply, desiredPos, desiredAng) end
+	-- on a ladder (homigrad/movement/cl_ladder_pose.lua)
+	if CLIENT and ply.hgLadder and ent == ply and hg.LadderGun then desiredPos, desiredAng = hg.LadderGun(self, ply, desiredPos, desiredAng) end
 
 	if CLIENT and hg.LimpGun then
 		if ent == ply and hg.ArmLimp(ply, "R") then self.setlhik = false end
@@ -304,6 +307,8 @@ function SWEP:PosAngChanges(ply, desiredPos, desiredAng, bNoAdditional, closeani
 	end
 
 	if hg.Dual then desiredPos, desiredAng = hg.Dual.Place(self, ply, desiredPos, desiredAng) end
+	-- held by the barrel as a club (homigrad/sh_gun_melee.lua)
+	if CLIENT and hg.GunClub then desiredPos, desiredAng = hg.GunClub.Place(self, ply, desiredPos, desiredAng) end
 
     return desiredPos, desiredAng
 end
@@ -347,7 +352,8 @@ local function DrawWorldModel(self, force)
 		local inleft = hg.Dual and IsValid(owner) and owner:IsPlayer() and hg.Dual.Left(owner) == self
 		if inleft then
 			self:WorldModel_Transform()
-			willdraw = true
+			-- on its way out of the clothes (homigrad/sh_dual_wield.lua)
+			willdraw = not hg.Dual.PlaceLeft(self, owner)
 		elseif IsValid(owner) and (owner.GetActiveWeapon and (owner:GetActiveWeapon() ~= self) or owner:IsRagdoll()) then
 			if not self.shouldntDrawHolstered then
 				self:WorldModel_Transform_Holstered()
@@ -645,13 +651,15 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		
 		-- if not should then ent:SetupBones() end
 		
-		local RHand = ent:LookupBone("ValveBiped.Bip01_R_Hand")
+		-- (one of two: homigrad/sh_dual_wield.lua)
+		local inleft = hg.Dual and owner:IsPlayer() and hg.Dual.Left(owner) == self
+		local RHand = ent:LookupBone(inleft and "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand")
 		
 		if not RHand then return end
 
 		local matrixR = ent:GetBoneMatrix(RHand)
 		if not matrixR then
-			local arm = ent:LookupBone("ValveBiped.Bip01_R_Forearm")
+			local arm = ent:LookupBone(inleft and "ValveBiped.Bip01_L_Forearm" or "ValveBiped.Bip01_R_Forearm")
 			matrixR = arm and ent:GetBoneMatrix(arm)
 			if not matrixR then return end
 		end
@@ -661,7 +669,7 @@ function SWEP:WorldModel_Transform(bNoApply, bNoAdditional, model)
 		local desiredAng = aimvec
 		if ent ~= owner then
 			local wrist = matrixR:GetAngles()
-			wrist:RotateAroundAxis(wrist:Forward(), 180)
+			if not inleft then wrist:RotateAroundAxis(wrist:Forward(), 180) end -- (the bone of the left hand lies the other way up)
 			local _, relative = WorldToLocal(vecZero, wrist, vecZero, aimvec)
 			local _, world = LocalToWorld(vecZero, relative, vecZero, aimvec)
 			world[3] = wrist[3]
@@ -941,6 +949,10 @@ function hg.RenderWeapons(ent, owner)
 		DrawWorldModel(wep)
     end
 
+	-- (the one in the left hand is held like the other, and belongs in the shadow with it)
+	local left = hg.Dual and owner:IsPlayer() and hg.Dual.Left(owner) or nil
+	if left and left.ishgweapon then DrawWorldModel(left) end
+
 	-- only what is in the hands is wanted in the shadow
 	if hg.ShadowTwin and hg.ShadowTwin.Held() == 1 then hg.ShadowTwin.Rest() end
 
@@ -950,7 +962,7 @@ function hg.RenderWeapons(ent, owner)
 		local hide = (owner.fracGrabHideAt or 0) > CurTime() and owner.fracGrabHide or -1
 		for i = 1, #weps do
 			local wep2 = weps[i]
-			if wep2.ishgweapon and wep2 ~= wep and wep2:EntIndex() ~= hide then
+			if wep2.ishgweapon and wep2 ~= wep and wep2 ~= left and wep2:EntIndex() ~= hide then
 				DrawWorldModel(wep2)
 			end
 		end
@@ -982,7 +994,7 @@ hook.Add("PostDrawTranslucentRenderables", "huyCock333", function()
 			count = count + 1
 			if count ~= i then list[count] = wep end
 			local owner = wep:GetOwner()
-			if wep.shouldntDrawHolstered and IsValid(owner) and owner.GetActiveWeapon and owner:GetActiveWeapon() ~= wep then
+			if wep.shouldntDrawHolstered and IsValid(owner) and owner.GetActiveWeapon and owner:GetActiveWeapon() ~= wep and not (hg.Dual and owner:IsPlayer() and hg.Dual.Left(owner) == wep) then
 				removeFlashlights(wep)
 			elseif wep.attachments then
 				local slot = wep.attachments.underbarrel

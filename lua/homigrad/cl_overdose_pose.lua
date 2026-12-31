@@ -79,7 +79,10 @@ local function Floor(ply, at, z)
 end
 
 -- something in the eyes makes the same legs (sh_eyes_hurt.lua), but they are wide awake
-local function Eyes(ply) return hg.EyesHurt and hg.EyesHurt.K(ply) or 0 end
+local function Hurt(ply) return hg.EyesHurt and hg.EyesHurt.K(ply) or 0 end
+-- and so does drink (sh_alcohol.lua)
+local function Merry(ply) return hg.Drunk and hg.Drunk(ply) or 0 end
+local function Eyes(ply) return max(Hurt(ply), 1.25 * Merry(ply)) end
 
 local function State(ply)
 	local st = ply.hgODPose
@@ -113,14 +116,14 @@ local function State(ply)
 	vel.z = 0
 	local speed = vel:Length()
 	st.speed = Near(st.speed or speed, speed, 8, dt)
-	st.fold = Near(st.fold, awake and 0.26 * eyes or O.Fold(ply, now, O.Of(ply)), awake and 6 or 2.6, dt)
+	st.fold = Near(st.fold, awake and max(0.26 * Hurt(ply), 0.1 * Merry(ply)) or O.Fold(ply, now, O.Of(ply)), awake and 6 or 2.6, dt)
 	local nod, caught = O.Nod(ply, now)
 	if awake then nod, caught = 0.15, 0 end
 	st.nod, st.caught = nod, caught
 	st.still = 1 - Smooth((st.speed - 12) / 60)
 	-- acid: it drives them. The pain comes in blows, and each one doubles them up or throws
 	-- them back; in between they shake their head and cannot keep a foot on the ground
-	local acid = awake and hg.EyesHurt.Kind(ply) == hg.EyesHurt.ACID and eyes or 0
+	local acid = awake and hg.EyesHurt and hg.EyesHurt.Kind(ply) == hg.EyesHurt.ACID and Hurt(ply) or 0
 	st.acid = Near(st.acid or 0, acid, 5, dt)
 	local blow = 0
 	if st.acid > 0.02 then
@@ -191,12 +194,13 @@ local function State(ply)
 			end
 		end
 		local other = worst and st.feet[worst == "R" and "L" or "R"]
-		if worst and far > thr and (other.u >= 1 or other.u > 0.62 and speed > 70) then
+		-- (whoever is awake is quicker on their feet: shorter steps, and never both in the air for long)
+		if worst and far > thr and (other.u >= 1 or other.u > (awake and 0.86 or 0.62) and speed > 70) then
 			local foot = st.feet[worst]
 			local s = worst == "R" and 1 or -1
 			foot.count = foot.count + 1
 			local h1, h2, h3 = Hash(ply, foot.count + s * 0.5), Hash(ply, foot.count + s * 0.5 + 7.1), Hash(ply, foot.count + s * 0.5 + 3.3)
-			local long = clamp(0.46 - speed * 0.0013, 0.2, 0.46) * (0.88 + 0.3 * h1) * (1 - 0.24 * hot)
+			local long = clamp(0.46 - speed * (awake and 0.0018 or 0.0013), awake and 0.14 or 0.2, 0.46) * (0.88 + 0.3 * h1) * (1 - 0.24 * hot)
 			-- as far in front as the body will be by the time it is stood on, and a little beside it
 			local to = pos + vel * (long + 0.16) + st.lean * 0.3 + r * (s * (4.2 + 2.4 * kk) + (h2 - 0.5) * 13 * kk) + f * ((h3 - 0.4) * 9 * kk)
 			-- one foot in front of the other: it crosses over

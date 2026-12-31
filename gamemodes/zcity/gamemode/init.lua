@@ -259,6 +259,21 @@ local hullscale = Vector(1, 1, 1)
 
 util.AddNetworkString("ZB_ChooseSpecPly")
 
+-- The free camera starts where the picture was, behind whoever you looked at. It used to start at
+-- their feet, half in the floor. With nobody to look at: over your own body
+local BOX = Vector(6, 6, 6)
+local function FreeStart(ply, who)
+	local filter, from = { ply }, ply:GetPos() + Vector(0, 0, 40)
+	local body = IsValid(who) and who ~= ply and hg.GetCurrentCharacter(who) or ply:GetNWEntity("RagdollDeath")
+	if IsValid(body) then
+		filter[2] = body
+		from = body:IsPlayer() and body:EyePos() or body:WorldSpaceCenter() + Vector(0, 0, 30)
+	end
+	local tr = util.TraceHull({ start = from, endpos = from - ply:EyeAngles():Forward() * 110, mins = -BOX, maxs = BOX, mask = MASK_SOLID_BRUSHONLY, filter = filter })
+	ply:SetPos((tr.StartSolid and from or tr.HitPos) - ply:GetCurrentViewOffset())
+	ply:SetLocalVelocity(vector_origin)
+end
+
 net.Receive("ZB_ChooseSpecPly",function(len,ply)
 	if ply:Alive() then return end
 	-- a mode that shows the dead what it wants them to see (Beatdown)
@@ -268,7 +283,19 @@ net.Receive("ZB_ChooseSpecPly",function(len,ply)
 	local key = net.ReadInt(32)
 	local tbl = zb:CheckAlive()
 	
-	if #tbl == 0 then return end
+	if #tbl == 0 then
+		-- nobody left to look at: the free camera still works
+		if key == IN_RELOAD and ply.viewmode ~= 3 then
+			ply.viewmode = 3
+			FreeStart(ply)
+			net.Start("ZB_SpectatePlayer")
+			net.WriteEntity(NULL)
+			net.WriteEntity(NULL)
+			net.WriteInt(3, 4)
+			net.Send(ply)
+		end
+		return
+	end
 	
 	ply.chosenspect = ply.chosenspect and isnumber(ply.chosenspect) and ply.chosenspect or 1
 	ply.viewmode = ply.viewmode or 1
@@ -298,7 +325,8 @@ net.Receive("ZB_ChooseSpecPly",function(len,ply)
 	end
 
 	if key == IN_RELOAD then
-		ply.viewmode = (ply.viewmode % 3) + 1  
+		ply.viewmode = (ply.viewmode % 3) + 1
+		if ply.viewmode == 3 then FreeStart(ply, tbl[ply.chosenspect]) end
 		
 		net.Start("ZB_SpectatePlayer")
 		net.WriteEntity(tbl[ply.chosenspect] or NULL)

@@ -56,6 +56,7 @@ if SERVER then
             org[key .. "artery"] = 0
             org[key .. "amputated"] = false
             org[key .. "cut"] = false
+		org[key .. "high"] = false
         end
         org.larmartery = 0
         org.rarmartery = 0

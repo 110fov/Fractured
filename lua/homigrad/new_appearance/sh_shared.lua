@@ -183,7 +183,9 @@ end
 --fuck you
 hg.Appearance.Clothes = {}
 hg.Appearance.Clothes[1] = {
-	normal = "models/humans/male/group01/normal",
+	-- (group01/normal is the blue uniform of the citizens of Half-Life 2. This one takes your colour,
+	-- like the one for women always did)
+	normal = "models/humans/male/group01/players_sheet",
 	formal = "models/humans/male/group01/formal",
 	plaid = "models/humans/male/group01/plaid",
 	striped = "models/humans/male/group01/striped",
@@ -489,6 +491,7 @@ hg.Appearance.ValidateFunctions = {
 	end,
 	AAttachments = function(tbl)
 		if not istable(tbl) then return false end
+		hg.Cloth.Old(tbl)
 		-- slots: 1 headwear, 2 face, 3 body, 4 second face
 		if table.Count(tbl) > 4 then return false, "Too many" end
 		local SLOT_LIMIT = { face = 2 } -- two face accessories may be worn together

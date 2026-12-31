@@ -29,6 +29,7 @@ end)
 
 hook.Add("CalcMainActivity", "CustomAnim_Activity", function(ply, vel)
 	local str = ply:GetNWString("hg_CustomAnim", "")
+	if str == "" then return end
 	local num = ply:GetNWFloat("hg_CustomAnimDelay")
 	local st = ply:GetNWFloat("hg_CustomAnimStartTime")
 	local needAutoStop = ply:GetNWBool("hg_NeedAutoStop", false)

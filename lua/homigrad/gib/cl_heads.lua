@@ -58,6 +58,7 @@ local function Make(d)
 	for i, n in ipairs(JAW) do local f = mdl:GetFlexIDByName(n) if f then mdl:SetFlexWeight(f, i == 1 and jaw or jaw * 0.6) end end
 
 	local S = { mdl = mdl, fem = ThatPlyIsFemale and ThatPlyIsFemale(mdl) and true or false, look = util.SharedRandom("hgHead", -1, 1, d.e + 2), worn = {} }
+	mdl.hgClothColors = d.k
 	for _, key in ipairs(d.a) do if hg.Accessories and hg.Accessories[key] then S.worn[#S.worn + 1] = key end end
 	local on = Parts(mdl, id)
 	local at, fold, size = Matrix(), Matrix(), Vector(1, 1, 1)
@@ -299,6 +300,7 @@ function hg.DrawHead(ent, pos, ang)
 	-- the cut
 	S.cut = S.fem and CUT.f or CUT.m
 	local cut = S.bone + up * (S.cut[1] * size) + face * (S.cut[2] * size)
+	S.cutAt = cut
 	local side = up:Cross(face)
 	Bit(d.n > 0 and "head_neck_open" or "head_neck", cut, side:AngleEx(up), size * S.cut[3])
 
@@ -357,6 +359,7 @@ local function State(ply)
 	-- picked up off the floor: bent down for it first
 	st.bend = has and Ease(st.t / 0.12) * (1 - Ease((st.t - 0.16) / 0.42)) or 0
 	st.got = Ease((st.t - 0.08) / 0.5)
+	st.side = math.Approach(st.side or (ply:GetNWBool("hgHeadSide", false) and 1 or 0), ply:GetNWBool("hgHeadSide", false) and 1 or 0, dt / 0.35)
 	local wind, throw = ply:GetNWFloat("hgHeadWind", 0), ply:GetNWFloat("hgHeadThrow", 0)
 	local gone = throw > 0 and now - throw or 9
 	if gone < 0.6 then
@@ -382,9 +385,11 @@ function hg.HeadBody(ent, ply)
 	local yaw = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = yaw:Forward(), yaw:Right()
 	-- leaning back a little under it, bent down to pick it up, drawn back and thrown with the whole back
-	local lean = -4 * st.on + 58 * st.bend - 15 * st.k + 30 * st.go * st.after
+	local lean = -4 * st.on * (1 - st.side) + 58 * st.bend - 15 * st.k + 30 * st.go * st.after
 	-- one hand takes it back over the shoulder: the chest turns away with it, then all of it comes round
 	local twist = -34 * st.k + 30 * st.go * st.after
+	-- (one arm hangs with the weight of it)
+	twist = twist + 4 * st.side * st.on
 	local breath = sin(CurTime() * 1.7 + ply:EntIndex()) * 0.7 * st.on
 	local function Turn(name, k, extra)
 		local at = T.PosOf(ent, B .. name)
@@ -457,10 +462,56 @@ local function Place(ent, ply, st)
 	return pos, ang, f, r
 end
 
+-- With a weapon in the right hand: the head hangs from the left one by its hair, beside the thigh, and
+-- swings with the steps. A weapon made for two hands hangs down the other side
+local GRIP = { -48, -62, -38, w = 1 }
+local function AtSide(ent, ply, st, L, H)
+	local um, rm = BoneAt(ent, "L_UpperArm"), BoneAt(ent, "R_UpperArm")
+	if not um or not rm then return end
+	local r = rm:GetTranslation() - um:GetTranslation()
+	r.z = 0
+	r:Normalize()
+	local f = UP:Cross(r)
+	local v = ply:GetVelocity()
+	local go = clamp(v:Length2D() / 200, 0, 1)
+	local now, id = CurTime(), ply:EntIndex()
+	local sway = sin(now * (2 + 6 * go) + id) * (0.6 + 3.2 * go)
+	local low = ply:Crouching() and 15 or 21.5
+	local w = st.on * Ease(st.side)
+	local armOk = not (hg.ArmLimp and hg.ArmLimp(ply, "L"))
+	local palmAt = um:GetTranslation() - UP * low - r * 5.5 + f * (3 + sway)
+	-- it hangs behind its own movement
+	st.lag = LerpVector(1 - exp(-FrameTime() * 9), st.lag or v, v)
+	local hang = (UP * -1 - (v - st.lag) * 0.004 - f * (sway * 0.03)):GetNormalized()
+	local up = hang * -1
+	local pos = palmAt + hang * 7.4
+	local ang = (f * 0.75 - r * 0.65):GetNormalized()
+	ang = (ang - up * ang:Dot(up)):AngleEx(up)
+	if st.got < 1 and st.ent then
+		local k = st.got
+		pos, ang = LerpVector(k, ply:GetNWVector("hgHeadFrom"), pos), LerpAngle(k, ply:GetNWAngle("hgHeadTurn"), ang)
+		palmAt = pos + ang:Up() * 7.4
+	end
+	st.pos, st.ang = pos, ang
+	if armOk then
+		local palm = H.PalmAngle(UP * -1 + f * 0.12, r)
+		L.PutArm(ent, "L", H.WristFor(palmAt, palm), palm, r * -0.6 - f * 0.7, w * (st.ent and Ease(st.t / 0.14) or 1))
+		H.Curl(ent, "L", st.ent and GRIP or OPEN)
+	end
+	local wep = ply:GetActiveWeapon()
+	if st.ent and hg.HeadTwoHanded(wep) and not (hg.ArmLimp and hg.ArmLimp(ply, "R")) and not wep.hgDraw then
+		-- (the blade goes on along the thumb: forward and a little down)
+		local palm = H.PalmAngle(UP * -0.93 - f * 0.36, r * -1)
+		L.PutArm(ent, "R", H.WristFor(rm:GetTranslation() - UP * low + r * 5 + f * (2.5 - sway), palm), palm, r * 0.6 - f * 0.7, w)
+	end
+	return true
+end
+
 function hg.HeadArms(ent, ply)
 	if ent ~= ply then return end
 	local st, L, H = State(ply), hg.LimpKit, hg.FracHands
 	if not st or not L or not H then return end
+	if st.side > 0.5 and AtSide(ent, ply, st, L, H) then return end
 	local pos, ang, f, r = Place(ent, ply, st)
 	if not pos then return end
 	if st.got < 1 and st.ent then
@@ -517,7 +568,7 @@ end)
 ---------------------------------------------------------------------------
 -- what the buttons do, said the first few times
 ---------------------------------------------------------------------------
-local told, hint, since = 0, nil, nil
+local told, hint, since, aside = 0, nil, nil, nil
 hook.Add("HUDPaint", "hg_heads", function()
 	local lp = LocalPlayer()
 	if not IsValid(lp) then return end
@@ -525,7 +576,11 @@ hook.Add("HUDPaint", "hg_heads", function()
 	if not since then since = CurTime() told = told + 1 end
 	local t = CurTime() - since
 	if told > 3 or t > 6 then return end
-	hint = hint or markup.Parse("<font=ZCity_SuperTiny><colour=215,210,205>LMB</colour><colour=140,135,130>  hold to draw back, let go to throw     </colour><colour=215,210,205>RMB</colour><colour=140,135,130>  put down</colour></font>")
+	local L = hg.L or function(s) return s end
+	local function Key(k, text) return "<colour=215,210,205>" .. k .. "</colour><colour=140,135,130>  " .. L(text) .. "     </colour>" end
+	hint = hint or markup.Parse("<font=ZCity_SuperTiny>" .. Key("LMB", "hold to draw back, let go to throw") .. Key("R", "put down") .. "</font>")
+	aside = aside or markup.Parse("<font=ZCity_SuperTiny>" .. Key("R", "put the head down") .. "</font>")
+	local hint = lp:GetNWBool("hgHeadSide", false) and aside or hint
 	hint:Draw(ScrW() * 0.5, ScrH() * 0.86, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 255 * Ease(t / 0.4) * (1 - Ease((t - 5) / 1)))
 end)
 

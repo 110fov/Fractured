@@ -2,7 +2,7 @@ if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_bandage_sh"
 SWEP.Category = "ZCity Medicine"
 SWEP.Spawnable = true
-SWEP.Primary.Automatic = true
+SWEP.Primary.Automatic = false
 SWEP.HoldType = "slam"
 SWEP.ViewModel = ""
 SWEP.Slot = 5
@@ -19,129 +19,224 @@ function SWEP:PrimaryAttack() end
 function SWEP:SecondaryAttack() end
 function SWEP:Reload() end
 function SWEP:Heal() end
--- A packet of cigarettes. Attack: one out of it into the mouth, the lighter under it. From then on
--- it burns by itself in the other hand (homigrad/sh_smoke.lua), whatever you take in this one
+-- A packet of cigarettes. Attack: it is opened and lifted to the mouth, the lips take one out of it, the
+-- packet is put away, the lighter comes up under it. From then on it burns by itself in a hand that is
+-- free (homigrad/sh_smoke.lua, which moves the arms here as well)
 SWEP.PrintName = "Cigarettes"
-SWEP.Instructions = "LMB: light one. It calms you down and steadies the hands. It stays in your left hand while you hold a pistol. LMB again throws it away. One after the other makes you cough."
-SWEP.WorldModel = "models/fractured/cigpack.mdl"
+SWEP.Instructions = "LMB: light one. It calms you down and steadies the hands. It stays in your left hand while you hold a pistol. With empty hands: R flicks it away, and so does raising your fists. One after the other makes you cough."
+SWEP.WorldModel = "models/weapons/stalker/cigarette/w_cigarettestandalone.mdl"
 SWEP.FallSnd = "physics/cardboard/cardboard_box_impact_soft1.wav"
 SWEP.modeNames = { [1] = "cigarettes" }
 SWEP.modeValuesdef = { [1] = { 6, true } }
-SWEP.Primary.Automatic = false
-SWEP.LEN = 3
+SWEP.LIT, SWEP.LEN = 5.4, 6.67 -- when it burns, when the hands are done with the packet
 if CLIENT then
-	SWEP.WepSelectIcon = Material("vgui/icons/ico_cigpack.png")
-	SWEP.IconOverride = "vgui/icons/ico_cigpack.png"
+	SWEP.WepSelectIcon = Material("entities/stalker_cigarettestandalone_consumable.png")
+	SWEP.IconOverride = "entities/stalker_cigarettestandalone_consumable.png"
 	SWEP.BounceWeaponIcon = false
 end
+local CIG = "weapons/stalker/cigstandalone/ciga0"
 function SWEP:InitializeAdd() self:SetHold(self.HoldType) self.modeValues = { [1] = 6 } end
 function SWEP:SetupDataTablesAdd() self:NetworkVar("Float", 1, "LightAt") end
 function SWEP:Think() self:SetHold(self.HoldType) end
 
 if SERVER then
+	function SWEP:Quiet()
+		if self:GetLightAt() > 0 and CurTime() - self:GetLightAt() < self.LEN then
+			for i = 1, 2 do self:StopSound(CIG .. i .. ".ogg") end
+		end
+		self:SetLightAt(0)
+	end
 	function SWEP:PrimaryAttack()
 		local ply, now = self:GetOwner(), CurTime()
 		if not IsValid(ply) or not ply:IsPlayer() or now < (self.nextUse or 0) then return end
 		local org = ply.organism
 		if not org or org.otrub or org.rarmamputated or ply:WaterLevel() > 2 then return end
 		self.nextUse = now + 0.8
-		if hg.Smoke.Of(ply) then hg.Smoke.Stop(ply, true) return end
+		if hg.Smoke.Of(ply) then hg.Smoke.Flick(ply) return end
 		if (self.modeValues[1] or 0) <= 0 then return end
-		self.nextUse = now + self.LEN + 0.3
+		self.nextUse = now + self.LEN + 0.4
 		self:SetLightAt(now)
-		for _, t in ipairs({ 1.35, 1.62 }) do timer.Simple(t, function() if IsValid(self) and ply:GetActiveWeapon() == self then self:EmitSound("weapons/pistol/pistol_empty.wav", 55, 210, 0.35) end end) end
-		timer.Simple(2.25, function()
-			if not IsValid(self) or not IsValid(ply) or not ply:Alive() or ply:GetActiveWeapon() ~= self then return end
+		local function At(t, fn)
+			timer.Simple(t, function()
+				if IsValid(self) and IsValid(ply) and ply:Alive() and ply:GetActiveWeapon() == self and math.abs(self:GetLightAt() - now) < 0.05 then fn() end
+			end)
+		end
+		self:EmitSound(CIG .. "1.ogg", 58, 140, 1)
+		At(3.25, function() self:EmitSound("zippoopen.mp3", 52, 100, 0.45) end)
+		At(4.167, function() self:EmitSound(CIG .. "2.ogg", 56, 100, 0.8) end)
+		At(5.95, function() self:EmitSound("zippoclose.mp3", 52, 100, 0.4) end)
+		At(self.LIT, function()
 			self.modeValues[1] = self.modeValues[1] - 1
 			self:SetNetVar("modeValues", self.modeValues)
 			hg.Smoke.Light(ply, self)
-			if self.modeValues[1] <= 0 then
-				timer.Simple(0.9, function()
-					if not IsValid(self) then return end
-					self:SpawnGarbage(self.WorldModel)
-					if IsValid(ply) and ply:GetActiveWeapon() == self then ply:SelectWeapon("weapon_hands_sh") end
-					self:Remove()
-				end)
-			end
+		end)
+		At(self.LEN, function()
+			-- the packet is in the pocket, the hands are free for the cigarette
+			ply:SelectWeapon("weapon_hands_sh")
+			if self.modeValues[1] <= 0 then self:SpawnGarbage(self.WorldModel) self:Remove() end
 		end)
 	end
+	function SWEP:Holster(w) self:Quiet() return baseclass.Get("weapon_bandage_sh").Holster(self, w) end
+	function SWEP:OnDrop() self:Quiet() end
 	return
 end
 
-function SWEP:FracHold(ply, ent)
-	if ent ~= ply then return end
-	local H = hg.FracHands
-	local fr = H.Frame(ply)
-	if not fr or not hg.CanUseRightHand(ply) then return end
-	local E, now = H.Ease, CurTime()
-	local st = self.hgT or { at = now, w = 0 }
-	self.hgT = st
-	st.w = math.Approach(st.w, 1, math.Clamp(now - st.at, 0, 0.1) / 0.35)
-	st.at = now
-	local t = self:GetLightAt() > 0 and now - self:GetLightAt() or 99
-	local busy = t < self.LEN
-	local f, r, z, eye = fr.fwd, fr.right, fr.up, ply:EyeAngles()
-	local mouth = hg.Smoke.Mouth(ply)
-	-- the packet goes down out of the way, the lighter comes up
-	local swap = busy and E((t - 0.75) / 0.3) * (1 - E((t - 2.5) / 0.4)) or 0
-	local light = busy and E((t - 1.0) / 0.35) * (1 - E((t - 2.35) / 0.35)) or 0
-	st.lighter = busy and t > 0.98 and t < 2.6
-	local rest = fr.mid + f * 12.5 + r * 6 - z * (8 + 7 * math.sin(swap * math.pi))
-	local tip = mouth + eye:Forward() * 3.7
-	local grip = LerpVector(light, rest, tip - z * 3.4 + r * 0.4)
-	local nose, cup = -r, (z + r * 0.1 - f * 0.05):GetNormalized()
-	nose = (nose - cup * nose:Dot(cup)):GetNormalized()
-	local ang = H.PalmAngle(nose:Cross(cup), nose)
-	H.ElbowOut(ply, fr, "R", 7, 11 - 3 * light, 3)
-	H.Place(ply, self, "R", H.Reach(fr, "R", grip - ang:Forward() * 3.5 - ang:Right() * 1.2, 24), ang, E(st.w))
-	H.Fingers(ply, "R", { -30, -40, -28, w = st.w, at = grip + cup * 2.1 + ang:Forward() * -0.3, atw = light })
-	st.flame = light > 0.9 and t > 1.62 and t < 2.35 and grip + cup * 2.3 or nil
+-- what the two hands do, on one clock (seconds since the click). The left one brings the packet up, the
+-- thumb pushes it open, a jerk of the wrist and one of them stands out; the lips take it. The packet goes
+-- away on the left while the lighter comes up on the right, and the left hand is back in time to
+-- shield the flame. (S.Pose, S.Track: homigrad/sh_smoke.lua. Forward, out, up)
+local LIGHTER, LP, LA = "models/weapons/w_zippolg.mdl", Vector(3.016, -1.69, -0.004), Angle(1.546, 46.261, 157.28) -- (how the fist has it)
+local lighter, L, R, B, IDLE_L, IDLE_R
+local ELBOW = { -0.2, 0.4, -0.95 }
+local function Paths()
+	local S = hg.Smoke
+	local P, O = S.Pose, S.Off
+	local held = P({ 10.2, 3.6, -8 }, { 0.84, -0.42, 0.34 }, { -0.36, -0.82, 0.12 }, ELBOW)
+	local open = P({ 10.6, 1.9, -6.4 }, { 0.84, -0.38, 0.4 }, { -0.5, -0.5, 0.7 }, ELBOW)
+	local lips = P({ 3.59, 5.08, -0.69 }, { -0.06, -0.8, 0.6 }, { -0.31, -0.55, -0.77 }, { 0.05, 0.5, -0.88 }, 1)
+	local cup = P({ 4, 3.61, -2.04 }, { -0.03, -0.83, 0.56 }, { -0.4, -0.51, -0.76 }, { 0.05, 0.5, -0.88 }, 1)
+	-- (the hand turns over in front of the ribs, not all at once)
+	local over = P({ 7.8, 8.6, -9.2 }, { 0.62, -0.66, -0.22 }, { -0.62, -0.72, -0.25 }, { -0.35, 0.5, -0.8 })
+	local pocket = P({ 0.6, 8.8, -18 }, { 0.12, -0.2, -1 }, { -0.1, -1, 0.1 }, { -1, 0.55, -0.1 })
+	local fire = P({ 3.55, 2.9, -4.18 }, { 0.42, -0.87, 0.26 }, { -0.89, -0.35, 0.29 }, { 0.05, 0.6, -0.85 }, 1)
+	local flip = P({ 9.4, 6.2, -7 }, { 0.72, -0.5, 0.48 }, { -0.5, -0.75, 0.1 }, ELBOW)
+	IDLE_L = S.Track({ { 0, held }, { 1, held } })
+	IDLE_R = S.Track({ { 0, S.BELOW }, { 1, S.BELOW } })
+	L = S.Track({ { 0, held }, { 0.12, held }, { 0.62, open }, { 1.12, O(open, 0.2, -0.1, 0.4) },
+		{ 1.3, O(open, 0, 0, -0.7, nil, { 0.05, 0, -0.12 }) }, { 1.42, O(open, 0.1, 0, 1.2, nil, { -0.08, 0, 0.14 }) }, { 1.66, O(open, 0.1, 0, 0.5) }, { 1.9, O(open, 0, 0.1, 0.6) },
+		{ 2.55, lips }, { 2.92, O(lips, 0.1, 0, -0.05) }, { 3.12, O(lips, 1.6, 0.9, -0.9) }, { 3.48, over }, { 3.86, pocket }, { 3.96, O(pocket, 0, 0, -0.3) },
+		{ 4.34, over }, { 4.78, cup }, { 5.2, O(cup, 0, 0.05, 0.12) }, { 5.78, cup },
+		{ 6.12, P({ 8.6, 7.6, -7.4 }, { 0.7, -0.3, 0.4 }, { -0.3, -0.85, -0.3 }, { -0.2, 0.55, -0.85 }) }, { 6.6, S.BELOW } })
+	R = S.Track({ { 0, S.BELOW }, { 1.95, S.BELOW }, { 2.35, O(pocket, 0.2, 0.3, 1.6) }, { 2.55, pocket }, { 2.7, O(pocket, 0, 0, -0.2) },
+		{ 3.12, O(flip, -0.6, 1.2, -1.2) }, { 3.27, O(flip, 0.6, 0.2, 1, nil, { -0.1, 0.45, 0.2 }) }, { 3.5, flip }, { 3.62, O(flip, 0, -0.1, 0.1) },
+		{ 4.15, fire }, { 4.9, O(fire, 0, -0.05, 0.1) }, { 5.78, fire }, { 5.94, O(flip, 0.2, 0, 0.6) }, { 6.02, O(flip, 0.2, 0.3, -0.2, nil, { 0.1, 0.35, -0.2 }) }, { 6.5, pocket }, { 6.7, S.BELOW } })
+	-- lean, twist, drop, roll, nod
+	B = S.Track({ { 0, { 0, 0, 0, 0, 0 } }, { 0.6, { 2.5, 3.5, 0.3, 0.5, 9 } }, { 1.36, { 2.2, 3, 0.3, 0.4, 9.5 } }, { 1.9, { 2, 2, 0.3, 0.2, 7 } }, { 2.55, { 4.5, -2, 0.5, -0.4, 7 } }, { 2.92, { 2.6, -1.4, 0.3, -0.2, 1 } },
+		{ 3.5, { 1.2, -4, 0.3, -0.8, 5 } }, { 4.6, { 6.5, -1, 0.9, 0, 10 } }, { 5.3, { 6.8, -1, 0.9, 0, 10.5 } }, { 5.8, { 2, 0, 0.3, 0, 1 } }, { 6.3, { -1.6, 1.4, 0, 0.3, -3 } }, { 6.7, { -0.6, 1, 0, 0.2, -1 } } }, 5)
+end
 
-	-- left: one out of the packet, into the mouth, then round the flame
-	if busy and hg.CanUseLeftHand(ply) then
-		local w = E(t / 0.3) * (1 - E((t - 2.4) / 0.4))
-		local take, lips, cupd = rest + z * 2.8 - r * 1.5, mouth + eye:Forward() * 2.4 - r * 1.2, tip - r * 2.6 + f * 1.2 - z * 0.5
-		local k, c = E((t - 0.42) / 0.38), E((t - 1.05) / 0.3)
-		local at = LerpVector(c, LerpVector(k, take, lips), cupd)
-		local la = H.PalmAngle(LerpVector(c, r * 0.8 + z * 0.4, z * 0.8 + r * 0.35 + f * 0.3), LerpVector(c, -z * 0.4 - f * 0.6, r * 0.8 - f * 0.5))
-		local wr, a, pole = H.Settle(ply, fr, "L", at, la, 23)
-		ply.lerp_lh = 1
-		H.Pole(ply, "L", pole, w)
-		H.Place(ply, self, "L", wr, a, w)
-		H.Fingers(ply, "L", { Lerp(c, -30, -14), Lerp(c, -34, -20), Lerp(c, -18, -14), w = w, at = c < 0.5 and at + r * 1.4 or nil })
-	end
-	st.cig = busy and t > 0.4 and t < 2.3
-	st.k = busy and E((t - 0.42) / 0.38) or 0
-	st.b = light
+function SWEP:Clock()
+	local at = self:GetLightAt()
+	local t = at > 0 and CurTime() - at or -1
+	-- (gone from the hands until the server has taken it out of them)
+	return t >= 0 and t < self.LEN + 0.6 and t or nil
 end
-function SWEP:FracBody()
-	local st = self.hgT
-	if not st then return end
-	return 5 * (st.b or 0), -3 * (st.b or 0), 0.5 * (st.b or 0), 0, 0, 13 * (st.b or 0)
+function SWEP:Busy() return self:Clock() ~= nil end
+function SWEP:FracHold(ply, ent) if ent == ply then self.hgHeld = FrameNumber() end end
+function SWEP:PackArms(side)
+	if not L then Paths() end
+	local t = self:Clock()
+	if side == "L" then return t and L or IDLE_L, t or 0 end
+	return t and R or IDLE_R, t or 0
 end
-local PACK, FIRE = "models/fractured/cigpack.mdl", Material("sprites/fire1")
-local lighter
-function SWEP:DrawWorldModel2(nodraw)
-	local st, ply = self.hgT, self:GetOwner()
-	self.WorldModel = IsValid(ply) and st and st.lighter and "models/fractured/lighter.mdl" or PACK
-	weapons.GetStored("weapon_bandage_sh").DrawWorldModel2(self, nodraw)
-	self.WorldModel = PACK
-	if nodraw or not IsValid(ply) or not st then return end
-	if st.cig and not hg.Smoke.Of(ply) then
-		local m, e = hg.Smoke.Mouth(ply), ply:EyeAngles()
-		local pos, dir = m, e:Forward()
-		if st.k < 1 then
-			local h = ply:GetBoneMatrix(ply:LookupBone("ValveBiped.Bip01_L_Finger12") or 0)
-			if h then pos, dir = LerpVector(st.k, h:GetTranslation(), m), LerpVector(st.k, vector_up, dir) end
+function SWEP:PackBody()
+	local t = self:Clock()
+	if t then return B, t end
+end
+
+local function Mix(k, a, b)
+	if k <= 0 then return a elseif k >= 1 then return b end
+	local o = {}
+	for i = 0, 4 do o[i] = {} for j = 1, 3 do if a[i][j] and b[i][j] then o[i][j] = LerpAngle(k, a[i][j], b[i][j]) end end end
+	return o
+end
+local F
+function SWEP:PackFingers(ent, st)
+	local S, E = hg.Smoke, hg.FracHands.Ease
+	if not F then
+		F = {}
+		for k, q in pairs({ shut = { 28, "L" }, open = { 90, "L" }, lips = { 112, "L" }, cup = { 205, "L" }, fist = { 205, "R" } }) do
+			local o = S.Read(q[1])
+			if not o then F = nil return end
+			F[k] = o[q[2]].f
 		end
-		hg.Smoke.DrawCig(pos, dir, 0, st.flame and 1 or 0)
 	end
-	if st.flame then
-		render.SetMaterial(Material("sprites/light_glow02_add"))
-		render.DrawSprite(st.flame + vector_up * 0.7, 9, 9, Color(255, 150, 60, 150))
-		render.DrawSprite(st.flame + vector_up * (0.55 + 0.1 * math.sin(CurTime() * 40)), 1.1, 2.6, Color(255, 200, 110))
-		render.DrawSprite(st.flame + vector_up * 0.3, 0.8, 1.2, Color(255, 240, 210))
-		local l = DynamicLight(self:EntIndex() + 3000)
-		if l then l.pos = st.flame + ply:EyeAngles():Forward() l.r, l.g, l.b, l.brightness, l.size, l.decay, l.dietime = 255, 150, 70, 1, 70, 900, CurTime() + 0.1 end
+	local t = self:Clock() or 0
+	if hg.CanUseLeftHand(st.fr and self:GetOwner()) then
+		local f = Mix(E((t - 0.3) / 0.3), F.shut, F.open)
+		f = Mix(E((t - 2) / 0.5), f, F.lips)
+		f = Mix(E((t - 3.95) / 0.7), f, F.cup)
+		S.Fingers(ent, "L", f, 1 - E((t - 5.85) / 0.5))
 	end
+	if t > 2.28 and hg.CanUseRightHand(self:GetOwner()) then S.Fingers(ent, "R", F.fist, E((t - 2.3) / 0.42) * (1 - E((t - 6.35) / 0.3))) end
+end
+
+local GLOW = Material("sprites/light_glow02_add")
+local function Hand(ply, side) local m = hg.FracHands.BoneMat(ply, "ValveBiped.Bip01_" .. side .. "_Hand") if m then return m:GetTranslation(), m:GetAngles() end end
+-- how the packet lies in the hand, how the lid hangs on it, where the cigarette is in it
+local PACK_P, PACK_A, LID_P, CIG_P, CIG_A = Vector(3.98, -1.38, -0.37), nil, Vector(-0.01, 1.83, -0.33), Vector(0.88, 0.54, 0.12), nil
+function SWEP:DrawWorldModel2(nodraw)
+	local ply = self:GetOwner()
+	local st = IsValid(ply) and ply.hgSmoke
+	if not st or st.at ~= CurTime() or self.hgHeld ~= FrameNumber() then return baseclass.Get("weapon_bandage_sh").DrawWorldModel2(self, nodraw) end
+	if nodraw or hg.Give and hg.Give.Draws and hg.Give.Draws(ply) then return end
+	local S, E = hg.Smoke, hg.FracHands.Ease
+	local t = self:Clock()
+	if not PACK_A then
+		local o = S.Read(28)
+		if not o then return end
+		PACK_A = select(2, WorldToLocal(o.pack[1], o.pack[2], o.L[1], o.L[2]))
+		CIG_A = select(2, WorldToLocal(o.cig[1], o.cig[2], o.pack[1], o.pack[2]))
+	end
+	local lp, la = Hand(ply, "L")
+	local T = t or 0
+	if T < 3.88 and lp and hg.CanUseLeftHand(ply) then
+		local p, a = LocalToWorld(PACK_P, PACK_A, lp, la)
+		-- the lid goes over with the thumb and shuts again on the way to the pocket
+		local open = E((T - 0.38) / 0.24) * (1 - E((T - 3.2) / 0.22))
+		local q, b = LocalToWorld(LID_P, Angle(Lerp(open, 93, -56 + 6 * math.sin(T * 9) * (T > 1.2 and T < 1.7 and 1 or 0)), -90, -90), p, a)
+		S.DrawPack({ p, a }, { q, b })
+		if T > 0.4 and T < 2.75 then
+			-- one of them stands out after the jerk
+			local out = E((T - 1.33) / 0.12)
+			local cp, ca = LocalToWorld(CIG_P + Vector(0, 1.42 * out, 0), CIG_A, p, a)
+			self.hgCigP, self.hgCigA = cp, ca
+			S.DrawCig(cp, ca, 0, 0)
+		end
+	end
+	if not t then return end
+	if T >= 2.75 and not S.Of(ply) then
+		-- the lips have it
+		local p, a = S.AtLips(ply)
+		if p then
+			local k = E((T - 2.75) / 0.12)
+			if k < 1 and self.hgCigP then p, a = LerpVector(k, self.hgCigP, p), S.MixA(k, self.hgCigA, a) end
+			S.DrawCig(p, a, 0, E((T - 5.25) / 0.25))
+		end
+	end
+	if T < 2.62 or T > 6.48 then return end
+	local rp, ra = Hand(ply, "R")
+	if not rp then return end
+	if not IsValid(lighter) then
+		lighter = ClientsideModel(LIGHTER, RENDERGROUP_OTHER)
+		if not IsValid(lighter) then return end
+		lighter:SetNoDraw(true)
+		lighter:SetModelScale(0.8)
+	end
+	local p, a = LocalToWorld(LP, LA, rp, ra)
+	lighter:SetPos(p) lighter:SetAngles(a)
+	lighter:SetupBones()
+	lighter:DrawModel()
+	local wick = p + a:Up() * 1.35
+	-- it does not catch at once
+	if (T > 4.27 and T < 4.37) or (T > 4.77 and T < 4.87) then
+		render.SetMaterial(GLOW)
+		render.DrawSprite(wick, 2.6, 2.6, Color(255, 220, 170, 230))
+	end
+	local on = E((T - 5.07) / 0.1) * (1 - E((T - 5.76) / 0.1))
+	if on < 0.02 then return end
+	local now = CurTime()
+	-- drawn into the cigarette each time they pull
+	local pull = 0.5 + 0.5 * math.sin((T - 5.07) * 16.5)
+	local flick = 0.09 * math.sin(now * 41) + 0.06 * math.sin(now * 67)
+	local high = (1.5 - 0.45 * pull + flick) * on
+	render.SetMaterial(GLOW)
+	render.DrawSprite(wick + vector_up * 0.8, 9 * on, 9 * on, Color(255, 140, 50, 130))
+	for i = 0, 5 do
+		local k = i / 5
+		local wide = (0.55 * math.sin(math.pi * (0.18 + 0.75 * k)) + 0.06) * on
+		render.DrawSprite(wick + vector_up * (high * k), wide * 2, wide * 2.8, k < 0.25 and Color(90, 120, 255, 150) or Color(255, 205 - 60 * k, 110 - 60 * k, 235))
+	end
+	local l = DynamicLight(self:EntIndex() + 3000)
+	if l then l.pos = wick + ply:EyeAngles():Forward() * 2 l.r, l.g, l.b, l.brightness, l.size, l.decay, l.dietime = 255, 150, 70, (1.2 + 3 * flick) * on, 85, 900, now + 0.1 end
 end

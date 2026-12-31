@@ -76,7 +76,8 @@ local function resolveOwner(ent)
 	if ent:IsRagdoll() then
 		if not ent:LookupBone("ValveBiped.Bip01_Pelvis") then return nil end -- humanoid skeletons only
 		local ply = ent.ply
-		if IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == ent then
+		-- (the body of an earlier life burns on by itself: it does not burn who has spawned since)
+		if IsValid(ply) and ply:IsPlayer() and ply:Alive() and ply.FakeRagdoll == ent and (ent.hgFakeStartTime or math.huge) >= (ply.hgBurnBorn or 0) then
 			return ply
 		end
 		return ent
@@ -269,6 +270,7 @@ timer.Simple(0, wrapAppearanceRagdoll)
 hook.Add("PlayerSpawn", "hg_burn_reset", function(ply)
 	if OverrideSpawn then return end
 	burning[ply] = nil
+	ply.hgBurnBorn = CurTime()
 	if ply:IsOnFire() then ply:Extinguish() end
 	-- the player only: Burn.Clear would clean the old body as well
 	local oldStage = Burn.StageFromHeat(ply.hgBurnHeat or 0)

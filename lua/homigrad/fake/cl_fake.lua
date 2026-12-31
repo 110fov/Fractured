@@ -325,7 +325,9 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 	hg.cam_things(ply, view, angleZero)
 	
-	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (fakeTimer and fakeTimer > CurTime()) then
+	-- (the timer is for the dead only. One frame of "not alive" right after a spawn, which a high ping
+	-- gives, started it again: the next fall was then seen from outside for up to 30 seconds)
+	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (not lply:Alive() and fakeTimer and fakeTimer > CurTime()) then
 		local ownFakeRag = IsValid(lply.FakeRagdoll) and lply.FakeRagdoll or lply:GetNWEntity("FakeRagdoll")
 		local ownFake = IsValid(ownFakeRag) and follow == ownFakeRag
 		if hg_firstperson_death:GetBool() or (hg.ForceFirstPersonDeath and not lply:Alive()) then -- dead: always first person (cl_death_shatter.lua)
@@ -745,6 +747,20 @@ timer.Create("hg_watch_falls", 0.3, 0, function()
 			if ply.hgMissedFall == rag then funcrag(ply, "FakeRagdoll", nil, rag) else ply.hgMissedFall = rag end
 		else ply.hgMissedFall = nil end
 	end
+end)
+
+-- the own body is looked for every frame: until it is found the view stays up where you stood and
+-- looks down at yourself. With a high ping the message can come before the body does
+local ownSeen, ownSince
+hook.Add("Think", "hg_watch_own_fall", function()
+	local ply = lply
+	if not IsValid(ply) or not ply:Alive() then ownSeen = nil return end
+	local rag = ply:GetNWEntity("FakeRagdoll")
+	if not IsValid(rag) or rag:GetNWEntity("ply") ~= ply or follow == rag and ply.FakeRagdoll == rag then ownSeen = nil return end
+	if ownSeen ~= rag then ownSeen, ownSince = rag, RealTime() return end
+	if RealTime() - ownSince < 0.04 then return end
+	ownSeen = nil
+	if ply.FakeRagdoll == rag then follow = rag else funcrag(ply, "FakeRagdoll", nil, rag) end
 end)
 
 hook.Add("Player Getup", "Fake", function(ply)

@@ -91,7 +91,7 @@ local function Wrap(dt, now, my, size)
 	end
 	local b = floor(G.p * 2)
 	if b ~= G.beat then
-		if b > G.beat then D.UI.Snd("fractured/med/rubber" .. math.random(3) .. ".wav", 0.35, 92 + b * 4) end
+		if b > G.beat then D.UI.Snd("ground_control/player/bandage" .. math.random(3) .. ".mp3", 0.35, math.random(96, 104)) end
 		G.beat = b
 	end
 	if G.p >= need then
@@ -146,18 +146,18 @@ local function Snip(dt, now, mx, my, cx, cy, size, half)
 				G.done = true
 				if G.deep > 0.98 then
 					G.cut = now
-					D.UI.Snd("fractured/med/snip.wav", 0.9, 92)
-					D.UI.Snd("fractured/med/rubber" .. math.random(3) .. ".wav", 0.6, 128)
+					D.UI.Snd("weapons/zmirli/shared/cloth_soft" .. math.random(3) .. ".wav", 0.9, math.random(94, 106))
+					D.UI.Snd("ground_control/player/bandage" .. math.random(3) .. ".mp3", 0.6, math.random(96, 104))
 					D.UI.Send(s.turns + 1)
 					s.snipped = true
 				else
 					G.tick = now
-					D.UI.Snd("fractured/med/snip.wav", 0.6, 104 - floor(G.deep * 12))
+					D.UI.Snd("weapons/zmirli/shared/cloth_soft" .. math.random(3) .. ".wav", 0.6, math.random(94, 106))
 				end
 			end
 		elseif G.bit == false and G.open <= 0 and not G.done then
 			G.done, G.miss = true, now
-			D.UI.Snd("fractured/med/snip.wav", 0.25, 128)
+			D.UI.Snd("weapons/zmirli/shared/cloth_soft" .. math.random(3) .. ".wav", 0.25, math.random(94, 106))
 		end
 		if G.open > 0.5 then G.done = nil end
 	end
@@ -184,17 +184,17 @@ local function Tear(dt, now, mx, my, cx, cy, size, half)
 	end
 	local was = G.pull
 	G.pull = Lerp(1 - exp(-dt * (want > G.pull and 11 or 8)), G.pull, want)
-	if G.pull > 0.3 and was <= 0.3 then D.UI.Snd("fractured/med/rubber" .. math.random(3) .. ".wav", 0.45, 84) end
+	if G.pull > 0.3 and was <= 0.3 then D.UI.Snd("ground_control/player/bandage" .. math.random(3) .. ".mp3", 0.45, math.random(96, 104)) end
 	if G.grab and not G.gave and G.pull > 0.94 then
 		G.gave, G.tick = true, now
 		G.deep = min(G.deep + 1 / BITES, 1)
 		if G.deep > 0.98 then
 			G.cut = now
 			D.UI.Snd("weapons/nmrih/items/bandage/bandage_unravel_02.wav", 0.6, 92)
-			D.UI.Snd("fractured/med/rubber" .. math.random(3) .. ".wav", 0.9, 132)
+			D.UI.Snd("ground_control/player/bandage" .. math.random(3) .. ".mp3", 0.9, math.random(96, 104))
 			D.UI.Send(s.turns + 1)
 			s.snipped = true
-		else D.UI.Snd("fractured/med/rubber" .. math.random(3) .. ".wav", 0.6, 112) end
+		else D.UI.Snd("ground_control/player/bandage" .. math.random(3) .. ".mp3", 0.6, math.random(96, 104)) end
 	end
 	s.gamePull, s.gameDeep = G.pull, min(G.deep, 0.9)
 end

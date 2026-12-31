@@ -23,7 +23,7 @@ hg.PropWeapons = {
 	["models/props_wasteland/controlroom_chair001a.mdl"] = "weapon_hg_chairmetal3",
 	-- bottles
 	["models/props_junk/glassbottle01a.mdl"] = "weapon_hg_bottle",
-	["models/props_junk/garbage_glassbottle003a.mdl"] = "weapon_hg_bottle",
+	["models/props_junk/garbage_glassbottle003a.mdl"] = "weapon_hg_bottle5",
 	["models/props_junk/glassjug01.mdl"] = "weapon_hg_bottle2",
 	["models/props_junk/garbage_glassbottle001a.mdl"] = "weapon_hg_bottle3",
 	["models/props_junk/garbage_glassbottle002a.mdl"] = "weapon_hg_bottle4",
@@ -236,6 +236,14 @@ end)
 -- let go of in any other way: by somebody who fell over, or died with it in their hands
 hook.Add("PlayerDroppedWeapon", "hg_prop_weapons", function(ply, wep)
 	if not wep.IsPropWeapon then return end
+	-- the wheelbarrow itself stands there already: what was in the hands is only the grip on it
+	if wep.IsWheelbarrow then
+		if wep.Leave then wep:Leave() end
+		wep.gone = true
+		wep:SetNoDraw(true)
+		SafeRemoveEntityDelayed(wep, 0)
+		return
+	end
 	local id = "hg_prop_drop" .. wep:EntIndex()
 	timer.Create(id, 0.25, 40, function()
 		if not IsValid(wep) or IsValid(wep:GetOwner()) then timer.Remove(id) return end

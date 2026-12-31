@@ -22,7 +22,12 @@ zb.BlockedModes.criresp = true
 zb.BlockedModes.nwar = true
 -- NPC Defense: taken out on request (2026-12-23). An admin can still force it.
 zb.BlockedModes.defense = true
-if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense blocked, indian_war rare") end
+-- Unfinished, taken out on request (2026-12-31). Homicide's Suicide Lunatic (suicidelunatic) stays in.
+zb.BlockedModes.dm_africa = true
+zb.BlockedModes.dm_london = true
+zb.BlockedModes.lunatics = true
+zb.BlockedModes.undercover = true
+if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense/dm_africa/dm_london/lunatics/undercover blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])
@@ -114,8 +119,19 @@ function zb:GetMode(round)
 	end
 end
 
+-- CurrentRound() is asked a hundred times a tick, and every time went through all entities
+local campaign, campaignAt = false, -1
+local function OnCampaignMap()
+	local now = engine.TickCount()
+	if now ~= campaignAt then
+		campaignAt = now
+		campaign = IsValid(ents.FindByClass("trigger_changelevel")[1])
+	end
+	return campaign
+end
+
 function CurrentRound()
-	if IsValid(ents.FindByClass( "trigger_changelevel" )[1]) then
+	if OnCampaignMap() then
 		zb.nextround = "coop"
 		zb.CROUND = zb.CROUND or "coop"
 		return zb.modes["coop"]

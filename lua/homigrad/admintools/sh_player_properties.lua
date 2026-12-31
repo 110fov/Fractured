@@ -300,26 +300,35 @@ properties.Add( "ragdollize", {
 	end 
 } )
 
+-- what comes up: food, blood from inside, or both at once
+local SICK = { { "Normal", "icon16/bug.png" }, { "Blood", "icon16/heart.png" }, { "Both", "icon16/arrow_join.png" } }
 properties.Add( "vomit", {
-	MenuLabel = "Make vomit", -- Name to display on the context menu
-	Order = 9, -- The order to display this property relative to other properties
-	MenuIcon = "pluv/pluv51.png", -- The icon to display next to the property
+	MenuLabel = "Make vomit",
+	Order = 9,
+	MenuIcon = "pluv/pluv51.png",
 
 	Filter = check,
-	Action = function( self, ent ) -- The action to perform upon using the property ( Clientside )
-		self:MsgStart()
-			net.WriteEntity( ent )
-		self:MsgEnd()
+	MenuOpen = function( self, option, ent )
+		local sub = option:AddSubMenu()
+		for i, s in ipairs( SICK ) do
+			sub:AddOption( s[1], function()
+				self:MsgStart()
+					net.WriteEntity( ent )
+					net.WriteUInt( i, 2 )
+				self:MsgEnd()
+			end ):SetIcon( s[2] )
+		end
 	end,
-	Receive = function( self, length, ply ) -- The action to perform upon using the property ( Serverside )
-		local ent = net.ReadEntity()
-
-		if not self:Filter(ent, ply) then return end
-        ent = hg.RagdollOwner(ent) or ent
-
-		hg.organism.Vomit(ent)
-		print(tostring(ply:Nick() or ply) .." forced ".. tostring(ent:Nick() or ent) .." to vomit.")
-	end 
+	Action = function() end,
+	Receive = function( self, length, ply )
+		local ent, what = net.ReadEntity(), net.ReadUInt( 2 )
+		if not self:Filter( ent, ply ) then return end
+		ent = hg.RagdollOwner( ent ) or ent
+		if not IsValid( ent ) or not ent.organism then return end
+		if what == 2 or not hg.Puke then return hg.organism.Vomit( ent ) end
+		ent.organism.hgPukeBusy, ent.organism.hgPuked = nil, 0
+		hg.Puke( ent, what == 3 and hg.PUKE_BLOOD or hg.PUKE_FOOD, 0.8 )
+	end
 } )
 
 properties.Add( "lobotomize", {
@@ -566,7 +575,7 @@ properties.Add( "amputate_limb", {
 		rleg:SetIsCheckable(true)
 		rleg.OnChecked = function(s, checked) self:AmputateLimb(ent, 4) end
 
-		for i, name in ipairs({ "Left Hand", "Right Hand", "Left Foot", "Right Foot" }) do
+		for i, name in ipairs({ "Left Hand", "Right Hand", "Left Foot", "Right Foot", "Left Shoulder", "Right Shoulder", "Left Thigh", "Right Thigh" }) do
 			submenu:AddOption(name, function() self:AmputateLimb(ent, 4 + i) end)
 		end
 	end,
@@ -598,8 +607,8 @@ properties.Add( "amputate_limb", {
 			hg.organism.AmputateLimb(ent.organism, "lleg")
 		elseif limb == 4 then
 			hg.organism.AmputateLimb(ent.organism, "rleg")
-		elseif limb >= 5 and limb <= 8 then
-			hg.organism.AmputateLimb(ent.organism, ({ "lhand", "rhand", "lfoot", "rfoot" })[limb - 4])
+		elseif limb >= 5 and limb <= 12 then
+			hg.organism.AmputateLimb(ent.organism, ({ "lhand", "rhand", "lfoot", "rfoot", "lshoulder", "rshoulder", "lthigh", "rthigh" })[limb - 4])
 		end
 	end
 } )

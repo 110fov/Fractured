@@ -35,7 +35,7 @@ function CLASS.On(self, data)
 
         Appearance.AAttachments = { mask, "terrorist_band" }
         table.Add(Appearance.AAttachments, kept)
-        self:SetNetVar("Accessories", table.Copy(Appearance.AAttachments))
+        self:SetNetVar("Accessories", hg.Cloth.Worn(Appearance.AAttachments, Appearance.AColors))
         
         self.CurAppearance = Appearance
     end)

@@ -200,7 +200,28 @@ function hg.KneelGunHands(ply, ent, wpn)
 	end
 end
 
--- no turning round on the knees
+-- The knees are on the floor: the body stays the way it went down and only the head and the back look
+-- about. (The engine turned the whole body after the eyes in one go, and the legs snapped round.)
+-- Somebody who has surrendered can turn: slowly, once they look far enough to one side
+hook.Add("UpdateAnimation", "hg_kneel_gun", function(ply)
+	local gun, up = ply.hgKneel, ply:GetNWBool("Kneeling", false)
+	if not gun and not up then ply.hgKneelYaw = nil return end
+	if IsValid(ply.FakeRagdoll) or ply:InVehicle() then return end
+	local eye = ply:EyeAngles().y
+	if gun then ply.hgKneelYaw = gun.yaw
+	else
+		local yaw = ply.hgKneelYaw or eye
+		local off = math.AngleDifference(eye, yaw)
+		local k = ply.hgKneelTurns
+		if math.abs(off) > 50 then k = true elseif math.abs(off) < 6 then k = false end
+		ply.hgKneelTurns = k
+		if k or math.abs(off) > 70 then yaw = math.ApproachAngle(yaw, eye, FrameTime() * clamp(math.abs(off) * 2.2, 25, 170)) end
+		ply.hgKneelYaw = yaw
+	end
+	ply:SetRenderAngles(Angle(0, ply.hgKneelYaw, 0))
+end)
+
+-- no turning round on the knees with a gun
 hook.Add("CreateMove", "hg_kneel_gun", function(cmd)
 	local ply = LocalPlayer()
 	local st = IsValid(ply) and ply.hgKneel

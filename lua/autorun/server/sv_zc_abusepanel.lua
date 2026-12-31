@@ -80,7 +80,7 @@ local function Heal(ply)
 	ply:Extinguish()
 end
 
-local END_NAMES = {lhand = "left hand", rhand = "right hand", lfoot = "left foot", rfoot = "right foot"}
+local END_NAMES = {lhand = "left hand", rhand = "right hand", lfoot = "left foot", rfoot = "right foot", lshoulder = "left arm at the shoulder", rshoulder = "right arm at the shoulder", lthigh = "left leg at the thigh", rthigh = "right leg at the thigh"}
 local LIMB_NAMES = {larm = "left arm", rarm = "right arm", lleg = "left leg", rleg = "right leg"}
 
 local function OrgOf(ply)
@@ -358,8 +358,8 @@ local TARGET = {
 		local list = arg == "all" and {"larm", "rarm", "lleg", "rleg"} or {arg}
 		local done = {}
 		for _, limb in ipairs(list) do
-			local whole = hg.LimbOfEnd[limb] or limb
-			if (LIMB_NAMES[limb] or END_NAMES[limb]) and (not org[whole .. "amputated"] or whole == limb and org[limb .. "cut"]) then
+			local whole = hg.LimbOfEnd[limb] or hg.LimbOfHigh[limb] or limb
+			if (LIMB_NAMES[limb] or END_NAMES[limb]) and (not org[whole .. "amputated"] or whole == limb and org[limb .. "cut"] or hg.LimbOfHigh[limb] and not org[whole .. "high"]) then
 				local ok = pcall(hg.organism.AmputateLimb, org, limb)
 				if ok and org[whole .. "amputated"] then done[#done + 1] = LIMB_NAMES[limb] or END_NAMES[limb] end
 			end

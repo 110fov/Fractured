@@ -35,7 +35,7 @@ function hg.FistKey(ply, key)
 end
 
 hook.Add("PlayerButtonDown", "zc_fakepush", function(ply, button)
-	if button ~= MOUSE_MIDDLE or not IsValid(ply.FakeRagdoll) then return end
+	if button ~= MOUSE_MIDDLE or not IsValid(ply.FakeRagdoll) or ply.hgSlamBy then return end
 	if CLIENT and not IsFirstTimePredicted() then return end
 	local wep = hg.FakeFists(ply)
 	if wep and wep.FakePush then wep:FakePush(ply) end

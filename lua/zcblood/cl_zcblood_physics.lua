@@ -95,14 +95,15 @@ end
 local function allowDripSound()
 	local now = CurTime()
 	if dripBudgetTime < now then
-		dripBudgetTime = now + 0.1
+		dripBudgetTime = now + 0.3
 		dripBudget = 0
 	end
-	if dripBudget >= 3 then return false end
+	if dripBudget >= 2 then return false end
 	dripBudget = dripBudget + 1
 	return true
 end
 
+local metalDrop -- (is that sound there: asked once)
 local function decalBlood(pos, normal, trace, artery, owner, quiet, hitVel)
 	-- Screen blood only when a blood droplet is actually falling onto the
 	-- local player's face. Side sprays, upward splashes and blood running
@@ -148,8 +149,9 @@ local function decalBlood(pos, normal, trace, artery, owner, quiet, hitVel)
 	if not allowDripSound() then return end
 
 	local metal = trace.MatType == MAT_METAL
-	sound.Play("homigrad/blooddrip" .. math_random(1, 4) .. ".wav", pos, math_random(10, 60), metal and math_random(100, 120) or math_random(80, 120))
-	if metal and file.Exists("sound/zbattle/blood_drop_metal.mp3", "GAME") then
+	sound.Play("homigrad/blooddrip" .. math_random(1, 4) .. ".wav", pos, math_random(10, 55), metal and math_random(95, 108) or math_random(70, 95), 0.7)
+	if metalDrop == nil then metalDrop = file.Exists("sound/zbattle/blood_drop_metal.mp3", "GAME") end
+	if metal and metalDrop then
 		sound.Play("zbattle/blood_drop_metal.mp3", pos, math_random(10, 40), math_random(100, 120))
 	end
 end

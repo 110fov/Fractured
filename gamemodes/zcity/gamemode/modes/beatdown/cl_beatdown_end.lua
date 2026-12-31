@@ -88,18 +88,21 @@ local function Board(f, t, x, y, w, h)
 				local v = me and 24 or first and 240 or 188
 				local col = Color(v, v * 0.98, v * 0.94, a)
 				local font = line > U(31) and "BD_Small" or "BD_Tiny"
-				draw.SimpleText(K.Fit(p.name, font, w - U(250)), font, bx + U(26), py, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+				local wide = (MODE.BD_LIVES - 3) * line * 0.72
+				draw.SimpleText(K.Fit(p.name, font, w - U(250) - wide), font, bx + U(26), py, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 				draw.SimpleText(p.kills, font, bx + w - U(24), py, col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 				-- lives spent, as marks
 				for q = 1, MODE.BD_LIVES do
 					local on = q > p.deaths
-					S.Fist(bx + w - U(170) + q * line * 0.72, py, line * 0.72, on and c.r or 70, on and c.g or 66, on and c.b or 62, a * (on and 1 or 0.7), 0)
+					S.Fist(bx + w - U(170) - wide + q * line * 0.72, py, line * 0.72, on and c.r or 70, on and c.g or 66, on and c.b or 62, a * (on and 1 or 0.7), 0)
 				end
 			end
 		end
 		cy = cy + bh + gap
 	end
 end
+
+S.Board = Board
 
 function S.DrawEnd(f, w, h)
 	local t = RealTime() - f.at

@@ -519,7 +519,8 @@ function hg.StopSeizure(org)
 end
 
 local function start_seizure(owner, org, len, kind)
-	if org.hgNeckSlashActive then org.seizure = 0 return end
+	-- a cut throat alone does not make anybody seize, a hurt brain on top of it does
+	if org.hgNeckSlashActive and not kind and not (hg.HasHeadTrauma and hg.HasHeadTrauma(org)) then org.seizure = 0 return end
 	if org.seizureActive or not IsValid(owner) or not owner:IsPlayer() or not owner:Alive() then return end
 	if hg.Posture and hg.Posture.Gone(org) then org.seizure = 0 return end -- nothing left that could seize
 
@@ -980,7 +981,8 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 
 	org.health = owner:Health()
 	local rag = owner:IsPlayer() and owner.FakeRagdoll or owner
-	if IsValid(rag) and rag:IsRagdoll() and (not owner.lastFake or owner.lastFake == 0) then rag:SetCollisionGroup((rag:GetVelocity():LengthSqr() > (200*200)) and COLLISION_GROUP_NONE or COLLISION_GROUP_WEAPON) end
+	-- (hgSoft: somebody has it in their arms, movement/sh_bodyslam.lua. Solid, it would throw them across the map)
+	if IsValid(rag) and rag:IsRagdoll() and (not owner.lastFake or owner.lastFake == 0) and (rag.hgSoft or 0) < CurTime() then rag:SetCollisionGroup((rag:GetVelocity():LengthSqr() > (200*200)) and COLLISION_GROUP_NONE or COLLISION_GROUP_WEAPON) end
 	if isPly then
 		if org.otrub or org.fake then hg.Fake(owner,nil,true) end
 		if not org.alive and owner:Alive() then owner:Kill() end

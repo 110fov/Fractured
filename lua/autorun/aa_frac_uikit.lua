@@ -464,6 +464,8 @@ function K.Motes(x, y, w, h, n, a)
 end
 
 function K.Wrap(text, font, maxW)
+	-- (whole, before it is cut into lines: half a sentence is in no dictionary)
+	if hg.LangTranslate then text = hg.LangTranslate(text) end
 	surface.SetFont(font)
 	local lines, line = {}, ""
 	for word in string.gmatch(text or "", "%S+") do

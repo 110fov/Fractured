@@ -54,17 +54,18 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 
 	local vomitVPAng, vecZero = Angle(1, 0, 0), Vector()
 	hook.Add("SetupMove", "HG(StartCommand)", function(ply, mv, cmd)
+		local tab = ply:GetTable() -- (ply.x goes through a function every time)
 		--\\ DeltaTime
-			ply.LastStartCommand = ply.LastStartCommand or SysTime()
-			local delta_time = SysTime() - ply.LastStartCommand--FrameTime()
-			ply.LastStartCommand = SysTime()
+			tab.LastStartCommand = tab.LastStartCommand or SysTime()
+			local delta_time = SysTime() - tab.LastStartCommand--FrameTime()
+			tab.LastStartCommand = SysTime()
 		--//
 
 		if(not IsValid(ply) or not ply:Alive())then
 			return
 		end
 
-		local org = ply.organism
+		local org = tab.organism
 
 		if( ( not org ) or ( not org.brain ) )then
 			return
@@ -74,7 +75,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		-- legs are theirs again. They used to be held (and ducked) until it was gone.
 		local upFor = CurTime() - ply:GetNWFloat("hgUpAt", -10)
 		local risen = upFor >= 0 and upFor < 1
-		if !hg.RagdollCombatInUse(ply) and IsValid(ply.FakeRagdoll) and not (CLIENT and risen and ply.FakeRagdoll == ply.hgUpBody) then
+		if IsValid(tab.FakeRagdoll) and !hg.RagdollCombatInUse(ply) and not (CLIENT and risen and tab.FakeRagdoll == tab.hgUpBody) then
 			cmd:SetForwardMove(0)
 			cmd:SetSideMove(0)
 
@@ -88,8 +89,8 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			if not ply:IsBot() then cmd:AddKey(IN_DUCK) end
 			mv:AddKey(IN_DUCK)
 
-			if ply.MovementInertia then
-				ply.MovementInertia:Zero()
+			if tab.MovementInertia then
+				tab.MovementInertia:Zero()
 			end
 		end
 
@@ -116,7 +117,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			cmd:RemoveKey(IN_BACK)
 		end]]
 
-		if backsprint_mul <= 0 and not IsValid(ply.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
+		if backsprint_mul <= 0 and not IsValid(tab.FakeRagdoll) and ply:KeyDown(IN_SPEED) and not ply:Crouching() and ply:KeyDown(IN_BACK) then
 			cmd:RemoveKey(IN_SPEED)
 		end
 
@@ -133,7 +134,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		local crouch_walk_speed = ply:GetCrouchedWalkSpeed()
 		local weightmul = hg.CalculateWeight(ply, 140)
 		local rag = hg.GetCurrentCharacter(ply)
-		ply.weightmul = weightmul
+		tab.weightmul = weightmul
 		weightmul = math.max(weightmul > 0.9 and 1 or weightmul / 0.9, 0.1)
 
 		--\\ Experimental pz-like sprint code
@@ -187,21 +188,21 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		end
 
 		--\\ Running
-		ply.CurrentSpeed = ply.CurrentSpeed or walk_speed
-		ply.CurrentFrictionMul = ply.CurrentFrictionMul or 1
-		ply.FrictionGainMul = 0.01
-		ply.FrictionLoseMul = 0.2
+		tab.CurrentSpeed = tab.CurrentSpeed or walk_speed
+		tab.CurrentFrictionMul = tab.CurrentFrictionMul or 1
+		tab.FrictionGainMul = 0.01
+		tab.FrictionLoseMul = 0.2
 
-		ply.SpeedGainMul = 240 * weightmul * (ply.organism.superfighter and 5 or 1) * (ply:GetNWInt("SpeedGainClassMul", 1) or 1)
-		ply.SpeedGainMul = ply.SpeedGainMul * hg_movement_speed_gain_mul:GetFloat()
+		tab.SpeedGainMul = 240 * weightmul * (tab.organism.superfighter and 5 or 1) * (ply:GetNWInt("SpeedGainClassMul", 1) or 1)
+		tab.SpeedGainMul = tab.SpeedGainMul * hg_movement_speed_gain_mul:GetFloat()
 
-		ply.SpeedLoseMul = 10000
-		ply.SpeedLoseMul = ply.SpeedLoseMul * hg_movement_speed_lose_mul:GetFloat()
+		tab.SpeedLoseMul = 10000
+		tab.SpeedLoseMul = tab.SpeedLoseMul * hg_movement_speed_lose_mul:GetFloat()
 
-		ply.SpeedSharpLoseMul = 0.007
-		ply.InertiaBlend = 2000 * weightmul * (ply.organism.superfighter and 100 or 1)
-		ply.DuckingSlowdown = ply.DuckingSlowdown or 0
-		-- ply.InertiaBlend = 15 * weightmul * ply.CurrentFrictionMul
+		tab.SpeedSharpLoseMul = 0.007
+		tab.InertiaBlend = 2000 * weightmul * (tab.organism.superfighter and 100 or 1)
+		tab.DuckingSlowdown = tab.DuckingSlowdown or 0
+		-- tab.InertiaBlend = 15 * weightmul * tab.CurrentFrictionMul
 		local inertia_blend_mul = 1
 
 		if(velLen <= slow_walk_speed)then
@@ -209,23 +210,23 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		end
 
 		--[[
-		if ply.WasDucking and not ply:KeyDown(IN_DUCK) then
-			ply.WasDucking = false
-			ply.DuckingSlowdown = math.Approach(ply.DuckingSlowdown,5,delta_time * 5000)
+		if tab.WasDucking and not ply:KeyDown(IN_DUCK) then
+			tab.WasDucking = false
+			tab.DuckingSlowdown = math.Approach(tab.DuckingSlowdown,5,delta_time * 5000)
 		end
 
-		ply:SetDuckSpeed(0.4 * (5 - ply.DuckingSlowdown) / 5)
-		ply:SetUnDuckSpeed(0.4 * (5 - ply.DuckingSlowdown) / 5)
+		ply:SetDuckSpeed(0.4 * (5 - tab.DuckingSlowdown) / 5)
+		ply:SetUnDuckSpeed(0.4 * (5 - tab.DuckingSlowdown) / 5)
 
-		ply.WasDucking = ply:KeyDown(IN_DUCK)
-		ply.DuckingSlowdown = math.Approach(ply.DuckingSlowdown,0,-delta_time * 1)
+		tab.WasDucking = ply:KeyDown(IN_DUCK)
+		tab.DuckingSlowdown = math.Approach(tab.DuckingSlowdown,0,-delta_time * 1)
 		--]]
 
-		ply.InertiaBlend = ply.InertiaBlend * inertia_blend_mul
+		tab.InertiaBlend = tab.InertiaBlend * inertia_blend_mul
 
 		hook.Run("HG_MovementCalc", vel, velLen, weightmul, ply, cmd, mv)
 
-		local mul = {(ply.move or ply.CurrentSpeed) / ply:GetRunSpeed()}
+		local mul = {(tab.move or tab.CurrentSpeed) / ply:GetRunSpeed()}
 
 		hook.Run("HG_MovementCalc_2", mul, ply, cmd, mv)
 
@@ -238,25 +239,25 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		mul = mul * (ply:GetNWBool("TauntStopMoving", false) and 0.01 or 1)
 
 		if(runnin and velLen >= 10)then
-			ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, (ply.move or ply:GetRunSpeed()) * mul, delta_time * ply.SpeedGainMul)
+			tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, (tab.move or ply:GetRunSpeed()) * mul, delta_time * tab.SpeedGainMul)
 		else
 			if(ply:Crouching())then
-				ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, crouch_walk_speed * mul, delta_time * ply.SpeedLoseMul)
+				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, crouch_walk_speed * mul, delta_time * tab.SpeedLoseMul)
 			elseif(slow_walking)then
-				ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, slow_walk_speed * mul, delta_time * ply.SpeedLoseMul)
+				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, slow_walk_speed * mul, delta_time * tab.SpeedLoseMul)
 			elseif(aiming)then
-				ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, slow_walk_speed * mul, delta_time * ply.SpeedLoseMul)
+				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, slow_walk_speed * mul, delta_time * tab.SpeedLoseMul)
 			else
-				ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, walk_speed * mul, delta_time * ply.SpeedLoseMul)
+				tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, walk_speed * mul, delta_time * tab.SpeedLoseMul)
 			end
 		end
 		--//
 
 		--\\ Speed acceleration & deceleration
-		ply.LastVelocity = ply.LastVelocity or vel
-		ply.LastVelocityLen = ply.LastVelocityLen or velLen
+		tab.LastVelocity = tab.LastVelocity or vel
+		tab.LastVelocityLen = tab.LastVelocityLen or velLen
 		local vel1 = velLen
-		local vel2 = ply.LastVelocityLen
+		local vel2 = tab.LastVelocityLen
 
 		if(vel1 == 0)then
 			vel1 = 1
@@ -266,21 +267,21 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			vel2 = 1
 		end
 
-		local change = math.abs(math.AngleDifference(calc_vector2d_angle(ply.LastVelocity), calc_vector2d_angle(vel))) // * (SERVER and 0 or 5)
+		local change = math.abs(math.AngleDifference(calc_vector2d_angle(tab.LastVelocity), calc_vector2d_angle(vel))) // * (SERVER and 0 or 5)
 
-		if ply.LastVelocity == vel and ply.LastChangeVelocity then // this is so bullshit but it works
-			change = ply.LastChangeVelocity
+		if tab.LastVelocity == vel and tab.LastChangeVelocity then // this is so bullshit but it works
+			change = tab.LastChangeVelocity
 		end
 
-		local change_mul = math.abs(ply.CurrentSpeed - slow_walk_speed)
+		local change_mul = math.abs(tab.CurrentSpeed - slow_walk_speed)
 
-		ply.LastChangeVelocity = change
-		ply.CurrentSpeed = math.Approach(ply.CurrentSpeed, slow_walk_speed * mul, delta_time * change * change_mul * ply.SpeedSharpLoseMul * 0.25 * 200)
-		ply.LastVelocity = vel
-		ply.LastVelocityLen = velLen
+		tab.LastChangeVelocity = change
+		tab.CurrentSpeed = math.Approach(tab.CurrentSpeed, slow_walk_speed * mul, delta_time * change * change_mul * tab.SpeedSharpLoseMul * 0.25 * 200)
+		tab.LastVelocity = vel
+		tab.LastVelocityLen = velLen
 		--//
 
-		local speed = ply.CurrentSpeed
+		local speed = tab.CurrentSpeed
 		-- the first steps after getting up pick up speed instead of starting at once
 		if risen then
 			local pick = math.min(upFor / 0.6, 1)
@@ -289,7 +290,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		--\\ Inertia
 		local ply_angles = cmd:GetViewAngles()
 
-		ply.MovementInertia = ply.MovementInertia or vel
+		tab.MovementInertia = tab.MovementInertia or vel
 
 		--\\ Side & back running debuffs
 			fm = fm / math.abs(fm ~= 0 and fm or 1)
@@ -344,52 +345,52 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		--\\ Friction
 			local consciousness = 1
 
-			if ply.organism and ply.organism.consciousness then
-				consciousness = consciousness * ply.organism.consciousness
-				consciousness = consciousness * math.Clamp(ply.organism.blood / 4000, 0.5, 1)
+			if tab.organism and tab.organism.consciousness then
+				consciousness = consciousness * tab.organism.consciousness
+				consciousness = consciousness * math.Clamp(tab.organism.blood / 4000, 0.5, 1)
 			end
 
 			local consmul = math.Clamp(((consciousness - 1) * 4 + 1), 0.1, 1)
 
 			//if(water_level > 0)then
-			//	ply.CurrentFrictionMul = math.Approach(ply.CurrentFrictionMul, 0.2, delta_time * ply.FrictionLoseMul * water_level)
+			//	tab.CurrentFrictionMul = math.Approach(tab.CurrentFrictionMul, 0.2, delta_time * tab.FrictionLoseMul * water_level)
 			//else
-				// ply.CurrentFrictionMul = math.Approach(ply.CurrentFrictionMul, consmul, delta_time * ply.FrictionGainMul * (consmul < ply.CurrentFrictionMul and 100 or 10))
+				// tab.CurrentFrictionMul = math.Approach(tab.CurrentFrictionMul, consmul, delta_time * tab.FrictionGainMul * (consmul < tab.CurrentFrictionMul and 100 or 10))
 			//end
 
-			ply.CurrentFrictionMul = 0.5 / hg_inertiamul:GetFloat()
-			ply.InertiaBlend = ply.InertiaBlend * ply.CurrentFrictionMul
+			tab.CurrentFrictionMul = 0.5 / hg_inertiamul:GetFloat()
+			tab.InertiaBlend = tab.InertiaBlend * tab.CurrentFrictionMul
 
-			-- local new_inertia = LerpVector(0.5^(delta_time * ply.InertiaBlend), ply.MovementInertia, inertia_to)
-			-- local new_inertia = LerpVector(1 - 0.5^(delta_time * ply.InertiaBlend), ply.MovementInertia, inertia_to)
-			//local new_inertia = approach_vector(ply.MovementInertia, inertia_to, 1000)//SERVER and delta_time * ply.InertiaBlend * ply:Ping() / 100 or delta_time * ply.InertiaBlend)
-			//local new_inertia = approach_vector_smooth(ply.MovementInertia, inertia_to, hg.lerpFrameTime2(0.075, delta_time))
+			-- local new_inertia = LerpVector(0.5^(delta_time * tab.InertiaBlend), tab.MovementInertia, inertia_to)
+			-- local new_inertia = LerpVector(1 - 0.5^(delta_time * tab.InertiaBlend), tab.MovementInertia, inertia_to)
+			//local new_inertia = approach_vector(tab.MovementInertia, inertia_to, 1000)//SERVER and delta_time * tab.InertiaBlend * ply:Ping() / 100 or delta_time * tab.InertiaBlend)
+			//local new_inertia = approach_vector_smooth(tab.MovementInertia, inertia_to, hg.lerpFrameTime2(0.075, delta_time))
 			if !ply:OnGround() then
-				ply.MovementInertia = ply.LastVelocity	
+				tab.MovementInertia = tab.LastVelocity	
 			end
 
-			local new_inertia = approach_vector(ply.MovementInertia, inertia_to, delta_time * ply.InertiaBlend)
+			local new_inertia = approach_vector(tab.MovementInertia, inertia_to, delta_time * tab.InertiaBlend)
 
-			ply.MovementInertia = new_inertia
+			tab.MovementInertia = new_inertia
 
-			local inertia_len = math.sqrt(ply.MovementInertia.x * ply.MovementInertia.x + ply.MovementInertia.y * ply.MovementInertia.y)
+			local inertia_len = math.sqrt(tab.MovementInertia.x * tab.MovementInertia.x + tab.MovementInertia.y * tab.MovementInertia.y)
 
-			/*if (SERVER or (ply.huy or 0) < SysTime()) and inertia_len > 10 then
-				if CLIENT then ply.huy = SysTime() + engine.ServerFrameTime() end
+			/*if (SERVER or (tab.huy or 0) < SysTime()) and inertia_len > 10 then
+				if CLIENT then tab.huy = SysTime() + engine.ServerFrameTime() end
 				print(new_inertia, inertia_to)
 			end*/
 
-			local forward_move, side_move = calc_forward_side_moves(ply.MovementInertia, ply_angles)
+			local forward_move, side_move = calc_forward_side_moves(tab.MovementInertia, ply_angles)
 
 			if(CLIENT)then
-				ply.MovementInertiaAddView = ply.MovementInertiaAddView or Angle(0,0,0)
-				ply.MovementInertiaAddView.r = ply.MovementInertiaAddView.r + side_move * delta_time * inertia_len * 0.03
-				ply.MovementInertiaAddView.p = ply.MovementInertiaAddView.p + math.abs(side_move) * delta_time * inertia_len * 0.01
+				tab.MovementInertiaAddView = tab.MovementInertiaAddView or Angle(0,0,0)
+				tab.MovementInertiaAddView.r = tab.MovementInertiaAddView.r + side_move * delta_time * inertia_len * 0.03
+				tab.MovementInertiaAddView.p = tab.MovementInertiaAddView.p + math.abs(side_move) * delta_time * inertia_len * 0.01
 			end
 		--//
 
 		local move = ply:GetRunSpeed() * 1.1
-		k = 1 * math.min(weightmul / hg_movement_weightmul_mul:GetFloat(), 1)
+		local k = 1 * math.min(weightmul / hg_movement_weightmul_mul:GetFloat(), 1)
 		k = k * math.Clamp(consmul, 0.7, 1)
 		k = k * math.Clamp((org.temperature and (1 - (org.temperature - 38) * 0.25) or 1), 0.5, 1)
 		k = k * math.Clamp((org.temperature and ((org.temperature - 35) * 0.25 + 1) or 1), 0.5, 1)
@@ -463,14 +464,14 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 		end
 
 		move = move * k
-		ply.move = move
+		tab.move = move
 
-		if SERVER and not IsValid(ply.FakeRagdoll) then
-			ply.eyeAnglesOld = ply.eyeAnglesOld or ply:EyeAngles()
-			local cosine = ply:EyeAngles():Forward():Dot(ply.eyeAnglesOld:Forward())
-			ply.eyeAnglesOld = ply:EyeAngles()
+		if SERVER and not IsValid(tab.FakeRagdoll) then
+			local eyes = ply:EyeAngles()
+			local before = tab.eyeAnglesOld or eyes
+			tab.eyeAnglesOld = eyes
 
-			if (velLen > 200 and (math.random(150) == 1 or cosine <= 0.99)) then
+			if (velLen > 200 and (math.random(150) == 1 or eyes:Forward():Dot(before:Forward()) <= 0.99)) then
 				local tr = {}
 				tr.start = ply:GetPos()
 				tr.endpos = tr.start - vector_up * 1
@@ -501,9 +502,9 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 
 		--// Dive jump
 		if hg_divejump:GetBool() then
-			ply.lastInDuck = ply:KeyPressed(IN_DUCK) and CurTime() or ply.lastInDuck or 0
-			ply.lastInJump = ply:KeyPressed(IN_JUMP) and CurTime() or ply.lastInJump or 0
-			if(SERVER && rag == ply && (ply.lastInJump + 0.1 > CurTime()) && (ply.lastInDuck + 0.1 > CurTime()))then
+			tab.lastInDuck = ply:KeyPressed(IN_DUCK) and CurTime() or tab.lastInDuck or 0
+			tab.lastInJump = ply:KeyPressed(IN_JUMP) and CurTime() or tab.lastInJump or 0
+			if(SERVER && rag == ply && (tab.lastInJump + 0.1 > CurTime()) && (tab.lastInDuck + 0.1 > CurTime()))then
 				local force = ply:GetAimVector() * 400
 				force[3] = 0
 				local torso = ply:TranslateBoneToPhysBone(ply:LookupBone("ValveBiped.Bip01_Spine2"))
@@ -520,14 +521,14 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 			inertia_len = 100
 		end
 
-		if org.noradrenaline and org.noradrenaline > 0 and inertia_len > 0 then
+		if org.noradrenaline and org.noradrenaline > 0 and inertia_len > 0 and ply:GetMoveType() ~= MOVETYPE_LADDER then
 			inertia_len = inertia_len + 200 * math.Round(org.noradrenaline, 1)
 		end
 		
 		mv:SetMaxSpeed(inertia_len)
 		mv:SetMaxClientSpeed(inertia_len)
 		ply:SetMaxSpeed(math.max(100, inertia_len))
-		ply:SetJumpPower(DEFAULT_JUMP_POWER * math.min(k, 1.1) * (not ply:GetNWBool("TauntStopMoving", false) and 1 or 0) * (ply.organism.superfighter and 1.5 or 1) * (ply.JumpPowerMul or 1))
+		ply:SetJumpPower(DEFAULT_JUMP_POWER * math.min(k, 1.1) * (not ply:GetNWBool("TauntStopMoving", false) and 1 or 0) * (tab.organism.superfighter and 1.5 or 1) * (tab.JumpPowerMul or 1))
 
 		if(CLIENT)then
 			local fwangs = math.rad(GetViewPunchAngles2()[2] + GetViewPunchAngles3()[2])

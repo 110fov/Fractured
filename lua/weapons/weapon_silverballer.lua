@@ -1,5 +1,5 @@
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- the same gun as weapon_hardballer, which is the one in the menus. Kept so old saves and maps still work
 SWEP.AdminOnly = false
 SWEP.PrintName = "ICA19 Silverballer"
 SWEP.Author = "Colt"

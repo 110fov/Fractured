@@ -690,6 +690,7 @@ local cvThird
 -- third person show you the way everybody else sees you.
 function hg.ThroughOwnEyes()
 	if hg.OtherEye then return false end -- (a mirror: hg.renderOverride in sh_utility.lua)
+	if hg.ExecutionCam and hg.ExecutionCam.on then return false end -- (cl_execution_cam.lua)
 	cvThird = cvThird or GetConVar("hg_thirdperson")
 	if cvThird and cvThird:GetBool() then return false end
 	local me = LocalPlayer()

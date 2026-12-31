@@ -32,6 +32,38 @@ for i = 0, VIG_SEGS do
 	vigCos[i], vigSin[i] = math.cos(i / VIG_SEGS * math.pi * 2), math.sin(i / VIG_SEGS * math.pi * 2)
 end
 
+-- the corners of all the pieces, kept: it is drawn several times a frame while you are hurt
+local vigKept, vigMade, vigW, vigH = {}, 0, 0, 0
+local function VigCorners(from, hw, hh)
+	if hw ~= vigW or hh ~= vigH or vigMade > 150 then vigKept, vigMade, vigW, vigH = {}, 0, hw, hh end
+	local key = math.Round(from * 100)
+	local rings = vigKept[key]
+	if rings then return rings end
+	rings, vigMade = {}, vigMade + 1
+	for ring = 0, VIG_RINGS do
+		local rad, row = Lerp(ring / VIG_RINGS, key / 100, VIG_OUT), {}
+		for i = 0, VIG_SEGS do row[i] = Vector(hw + vigCos[i] * hw * rad, hh + vigSin[i] * hh * rad, 0) end
+		rings[ring] = row
+	end
+	vigKept[key] = rings
+	return rings
+end
+
+local function VigDraw(rings, r, g, b, alpha)
+	local Position, Color, Next = mesh.Position, mesh.Color, mesh.AdvanceVertex
+	for ring = 0, VIG_RINGS - 1 do
+		local a0 = math.floor(alpha * math.min(ring / VIG_RINGS * 1.9, 1) ^ 1.5)
+		local a1 = math.floor(alpha * math.min((ring + 1) / VIG_RINGS * 1.9, 1) ^ 1.5)
+		local inner, outer = rings[ring], rings[ring + 1]
+		for i = 0, VIG_SEGS - 1 do
+			Position(inner[i]) Color(r, g, b, a0) Next()
+			Position(outer[i]) Color(r, g, b, a1) Next()
+			Position(outer[i + 1]) Color(r, g, b, a1) Next()
+			Position(inner[i + 1]) Color(r, g, b, a0) Next()
+		end
+	end
+end
+
 -- size: how far in from the edge it reaches, as a share of the screen
 function hg.PainVignette(alpha, r, g, b, size)
 	alpha = math.Clamp(alpha, 0, 255)
@@ -40,22 +72,9 @@ function hg.PainVignette(alpha, r, g, b, size)
 	local from = math.max(1.08 - size * 1.9, 0.05)
 
 	render.SetMaterial(vigMat)
-	mesh.Begin(MATERIAL_TRIANGLES, VIG_SEGS * VIG_RINGS * 2)
-	local ok, err = pcall(function()
-		local function V(i, k)
-			local rad = Lerp(k, from, VIG_OUT)
-			mesh.Position(Vector(hw + vigCos[i] * hw * rad, hh + vigSin[i] * hh * rad, 0))
-			mesh.Color(r, g, b, math.floor(alpha * math.min(k * 1.9, 1) ^ 1.5))
-			mesh.AdvanceVertex()
-		end
-		for ring = 0, VIG_RINGS - 1 do
-			local k0, k1 = ring / VIG_RINGS, (ring + 1) / VIG_RINGS
-			for i = 0, VIG_SEGS - 1 do
-				V(i, k0) V(i, k1) V(i + 1, k1)
-				V(i, k0) V(i + 1, k1) V(i + 1, k0)
-			end
-		end
-	end)
+	local rings = VigCorners(from, hw, hh)
+	mesh.Begin(MATERIAL_QUADS, VIG_SEGS * VIG_RINGS)
+	local ok, err = pcall(VigDraw, rings, r, g, b, alpha)
 	mesh.End()
 	if not ok then ErrorNoHaltWithStack(err) end
 end

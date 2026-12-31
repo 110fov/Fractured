@@ -4125,6 +4125,17 @@ local function Tick(ply)
     -- ===== everything else the body does: homigrad/fake/sv_neck_anim.lua =====
     local anim = hg.NeckAnim
     if not anim or not st.anim then return end
+    -- a hurt brain has the body: posture or fit (fake/sv_posture_motor.lua)
+    if hg.BrainOverNeck and hg.BrainOverNeck(ply.organism) then
+        if not st.brainHas then
+            st.brainHas = true
+            SetTorsoMass(st, 1)
+            anim.Fingers(ply, 0, 0, 0)
+            if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "passed out") end
+        end
+        return
+    end
+    st.brainHas = nil
     SetTorsoMass(st, 1)
     if out then
         if hg.StopRagdollStumble then hg.StopRagdollStumble(rag, "passed out") end

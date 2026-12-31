@@ -1,5 +1,6 @@
 SWEP.Base = "homigrad_base"
-SWEP.Spawnable = true
+SWEP.Spawnable = false -- hidden: its model is in no addon. Has it come back: set to true and take hgNoModel out
+SWEP.hgNoModel = true
 SWEP.AdminOnly = false
 SWEP.PrintName = "Browning Hi-Power"
 SWEP.Author = "Browning Arms Company"

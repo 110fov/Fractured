@@ -17,10 +17,9 @@ end
 
 hook.Add("CalcMainActivity", "SLCAnim_Activity", function(ply, vel)
 	local str = ply:GetNWString("hg_CustomAnim", "")
+	if str == "" then return end
 	local num = ply:GetNWFloat("hg_CustomAnimDelay")
 	local st = ply:GetNWFloat("hg_CustomAnimStartTime")
-	local needAutoStop = ply:GetNWBool("hg_NeedAutoStop", false)
-	local autostopAdjust = ply:GetNWFloat("hg_AutoStopAdjust", 0)
 
 	-- the standing kicks are posed by hand (cl_kick_pose.lua), over the ordinary stance
 	if hg.KickStyleOf and hg.KickStyleOf(ply) then return end

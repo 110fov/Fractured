@@ -752,7 +752,10 @@ players : 1 humans, 0 bots (20 max)
 		end
 
 		local function mouthmove(ply)
+			if ply:IsSpeaking() or (ply.hgVoiceAt or 0) < RealTime() then
+			ply.hgVoiceAt = RealTime() + 0.2
 			ply:SetVoiceVolumeScale(!hg.muteall and (!hg.mutespect or ply:Alive()) and (hg.playerInfo[ply:SteamID()] and hg.playerInfo[ply:SteamID()][2] or 1) or 0)
+			end
 
 			if not ply:Alive() then return end
 			
@@ -766,6 +769,7 @@ players : 1 humans, 0 bots (20 max)
 				end
 			end
 
+			if ply ~= lply and hg.Perf and hg.Perf.Unseen and hg.Perf.Unseen(ent) then return end
 			if lply:GetPos():DistToSqr(ent:GetPos()) > 1500 * 1500 then return end
 			
 			local flexes = MouthFlexes(ent)

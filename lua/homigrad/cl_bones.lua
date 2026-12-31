@@ -87,14 +87,15 @@
 			local id
 			local mat
 
+			local get, set = entmeta.GetBoneMatrix, entmeta.SetBoneMatrix
 			for i = 1, #children do
 				id = children[i]
 
-				mat = ent:GetBoneMatrix(id)
+				mat = get(ent, id)
 
 				if not mat then continue end
 
-				ent:SetBoneMatrix(id, translate * mat)
+				set(ent, id, translate * mat)
 			end
 
 			ent:SetBoneMatrix(bone, new_matrix)

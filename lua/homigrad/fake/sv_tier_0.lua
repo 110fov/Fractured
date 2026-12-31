@@ -1499,8 +1499,10 @@ end)
 
 function hg.GetCurrentCharacter(ply)
 	if not IsValid(ply) then return false end
-	local rag = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or IsValid(ply:GetNWEntity("FakeRagdoll",NULL)) and ply:GetNWEntity("FakeRagdoll",NULL)
-	return (IsValid(rag) and rag) or ply
+	local rag = ply.FakeRagdoll
+	if IsValid(rag) then return rag end
+	rag = ply:GetNWEntity("FakeRagdoll", NULL)
+	return IsValid(rag) and rag or ply
 end
 
 hook.Add("PlayerDisconnected", "Fake", function(ply) hg.ragdollFake[ply] = nil end)

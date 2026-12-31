@@ -139,7 +139,7 @@ if CLIENT then
     hook.Add("HUDPaint", "FracGraceCountdown", function()
         local left = graceUntil - CurTime()
         if left <= 0 then return end
-        if zb and (zb.CROUND == "indian_war" or zb.CROUND == "lunatics" or zb.CROUND == "vip" or zb.CROUND == "beatdown") then return end -- has its own intro
+        if zb and (zb.CROUND == "indian_war" or zb.CROUND == "lunatics" or zb.CROUND == "vip" or zb.CROUND == "beatdown" or zb.CROUND == "overdrive") then return end -- has its own intro
         local start = zb and zb.ROUND_START
         if not start or CurTime() < start + INTRO_END then return end
         local ply = LocalPlayer()

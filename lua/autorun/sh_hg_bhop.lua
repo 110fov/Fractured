@@ -132,8 +132,6 @@ if SERVER then
 		end
 
 		local jumped = move and move.GetFinalJumpVelocity and move:GetFinalJumpVelocity() ~= vecZero
-		local run = RunSpeed(ply)
-		local speed = ply:GetVelocity():Length2D()
 
 		local onGround = ply:OnGround()
 		if onGround and ply.hgBhopOnGround == false then
@@ -142,6 +140,8 @@ if SERVER then
 		ply.hgBhopOnGround = onGround
 
 		if jumped then
+			local run = RunSpeed(ply)
+			local speed = ply:GetVelocity():Length2D()
 			local landAt = ply.hgBhopLandAt
 			local bhop = landAt ~= nil
 				and (now - landAt) >= 0 and (now - landAt) <= cvWindow:GetFloat()

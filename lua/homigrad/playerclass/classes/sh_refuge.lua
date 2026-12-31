@@ -114,7 +114,6 @@ local primary = {
 
 local secondary = {
     "weapon_m9beretta",
-    "weapon_browninghp",
     "weapon_revolver357",
     "weapon_revolver2",
     "weapon_hk_usp",

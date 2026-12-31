@@ -60,6 +60,8 @@ local EXPR = {
 	sad     = { inner_raiser = 0.95, lowerer = 0.3, corner_depressor = 0.85, chin_raiser = 0.5, lid_droop = 0.35 },
 	furious = { lowerer = 1, lid_tightener = 0.65, wrinkler = 0.55, upper_raiser = 0.4, tightener = 0.5, jaw_clencher = 0.7, lid_raiser = 0.2 },
 	glad    = { corner_puller = 0.9, smile = 0.55, cheek_raiser = 0.6, part = 0.2, outer_raiser = 0.2 },
+	-- everybody, to somebody full of TZP (homigrad/cl_tzp_faces.lua)
+	goofy   = { corner_puller = 1, smile = 1, part = 0.75, lower_lip = 0.35, upper_raiser = 0.25, lid_raiser = 1, outer_raiser = 1, inner_raiser = 0.85 },
 	wary    = { lowerer = 0.4, inner_raiser = 0.4, lid_raiser = 0.55, tightener = 0.4, presser = 0.3, stretcher = 0.2 },
 	resolve = { lowerer = 0.6, lid_tightener = 0.45, tightener = 0.45, chin_raiser = 0.35, jaw_clencher = 0.4 },
 	wired   = { lid_raiser = 0.9, outer_raiser = 0.35, dilator = 0.8, part = 0.35, stretcher = 0.25 },
@@ -220,6 +222,21 @@ local function JawHang(ent, fs, info, on)
 	end
 end
 
+-- that grin is wider than a face goes. k: how much of it
+local function Grin(ent, fs, k)
+	local cur = ent:GetFlexScale() or 1
+	if k <= 0.02 then
+		if fs.grin then
+			if math.abs(cur - fs.grin) < 0.01 then ent:SetFlexScale(fs.grinWas or 1) end
+			fs.grin, fs.grinWas = nil, nil
+		end
+		return
+	end
+	if not fs.grin or math.abs(cur - fs.grin) > 0.01 then fs.grinWas = cur end
+	fs.grin = fs.grinWas + math.max(1.8 - fs.grinWas, 0) * k
+	if math.abs(cur - fs.grin) > 0.001 then ent:SetFlexScale(fs.grin) end
+end
+
 local function JawBrokenOf(ply)
 	if ply == LocalPlayer() and ply.organism then
 		local org = ply.organism
@@ -228,24 +245,84 @@ local function JawBrokenOf(ply)
 	return ply:GetNWBool("HG_JawBroken", false)
 end
 
+local ENT = FindMetaTable("Entity")
+local GetFlexWeight, SetFlexWeight = ENT.GetFlexWeight, ENT.SetFlexWeight
 local function Write(ent, fs, info, dt, up, down, blinkTarget, blinkRate)
 	for _, id in ipairs(info.list) do
 		local t = math.Clamp(tgt[id] or 0, id == info.slide and -1 or 0, 1)
 		local c = fs.cur[id] or 0
+		-- (not a number: it would stay in the face for good, and could pull it across the whole map)
+		if t ~= t then t = 0 end
+		if c ~= c then c = 0 end
 		c = c + (t - c) * math.min(1, dt * ((t > c) and up or down))
 		fs.cur[id] = c
-		ent:SetFlexWeight(id, c)
+		SetFlexWeight(ent, id, c)
 	end
 	if info.blink and blinkTarget then
 		local c = fs.blink or 0
+		if blinkTarget ~= blinkTarget then blinkTarget = 0 end
+		if c ~= c then c = 0 end
 		c = c + (blinkTarget - c) * math.min(1, dt * (blinkRate or 40))
 		fs.blink = c
 		ent:SetFlexWeight(info.blink, math.Clamp(c, 0, 1))
 	end
 end
 
+-- The last look at a face before it is drawn (homigrad/sh_utility.lua). A number far too big in
+-- it throws the lips across the whole map, as flat sheets in the colours of the skin. The widest
+-- one meant to be is 6 (homigrad/funban), and 9 for how strongly a face is worked (the painkillers).
+local WIDEST, STRONGEST = 7, 10
+function hg.FaceSane(ent)
+	-- (once a picture, not in every pass of it)
+	local token = hg.Perf and hg.Perf.Token and hg.Perf.Token()
+	if token then
+		if ent.hgFaceSaneAt == token then return end
+		ent.hgFaceSaneAt = token
+	end
+	local bad
+	local s = ent:GetFlexScale()
+	if s and not (s >= -STRONGEST and s <= STRONGEST) then
+		bad = "scale " .. tostring(s)
+		ent:SetFlexScale(1)
+	end
+	for id = 0, (ent:GetFlexNum() or 0) - 1 do
+		local w = GetFlexWeight(ent, id)
+		if not (w >= -WIDEST and w <= WIDEST) then
+			bad = (bad and bad .. ", " or "") .. tostring(ent:GetFlexName(id)) .. " " .. tostring(w)
+			ent:SetFlexWeight(id, 0)
+		end
+	end
+	if bad then Face.bad = os.date("%H:%M:%S ") .. tostring(ent:GetModel()) .. ": " .. bad end
+	return bad
+end
+
+-- hg_face_report: everything there is to know about the faces around, into garrysmod/data/fractured_face_report.txt.
+-- For when one looks wrong: type it while it does
+concommand.Add("hg_face_report", function()
+	local out = { os.date("%Y-%m-%d %H:%M:%S ") .. game.GetMap(), "last bad number: " .. (Face.bad or "none") }
+	for _, name in ipairs({ "mat_queue_mode", "gmod_mcore_test", "r_flex", "mat_dxlevel" }) do
+		local cv = GetConVar(name)
+		if cv then out[#out + 1] = name .. " " .. cv:GetString() end
+	end
+	for _, e in ents.Iterator() do
+		if e:IsPlayer() or e:IsRagdoll() then
+			out[#out + 1] = ("\n%s  %s  scale %s  speed %d"):format(tostring(e), tostring(e:GetModel()), tostring(e:GetFlexScale()), e:GetVelocity():Length())
+			for id = 0, (e:GetFlexNum() or 0) - 1 do
+				local w = e:GetFlexWeight(id)
+				if w ~= 0 then out[#out + 1] = ("  %d %s %s"):format(id, tostring(e:GetFlexName(id)), tostring(w)) end
+			end
+			local head = e:LookupBone("ValveBiped.Bip01_Head1")
+			local m = head and e:GetBoneMatrix(head)
+			if m then out[#out + 1] = "  head at " .. tostring(m:GetTranslation()) .. " size " .. tostring(m:GetScale()) .. ", body at " .. tostring(e:GetPos()) end
+		end
+	end
+	file.Write("fractured_face_report.txt", table.concat(out, "\n"))
+	print("[face] written to garrysmod/data/fractured_face_report.txt")
+end)
+
 local function Clear(ent)
 	if not IsValid(ent) then return end
+	if faces[ent] and faces[ent].grin then Grin(ent, faces[ent], 0) end
 	local info = ModelInfo(ent)
 	if info then
 		for _, id in ipairs(info.list) do ent:SetFlexWeight(id, 0) end
@@ -328,6 +405,7 @@ function MV.Level(ev, now)
 	if not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED then MV.Stop(ev) ev.achDead = true return end
 	local l, r = ch:GetLevel()
 	local lv = math.max(l or 0, r or 0)
+	if lv ~= lv then lv = 0 end
 	ev.peak = math.max((ev.peak or 0) * 0.996, lv)
 	if ev.peak < 0.003 then
 		-- nothing readable after a moment: give up on this one
@@ -352,6 +430,7 @@ local function Lip(ev, now)
 		if not IsValid(ch) or ch:GetState() == GMOD_CHANNEL_STOPPED then return nil end
 		local l, r = ch:GetLevel()
 		local lv = math.max(l or 0, r or 0) * 2.6
+		if lv ~= lv then lv = 0 end
 		-- fast open, slower close, like a real jaw
 		ev.lv = (ev.lv or 0) + (lv - (ev.lv or 0)) * ((lv > (ev.lv or 0)) and 0.6 or 0.18)
 		return math.Clamp(ev.lv, 0, 1)
@@ -525,6 +604,18 @@ function Face.Apply(ply, ent, voice)
 		end
 	end
 
+	-- the mouth pulled open for a cyanide capsule (homigrad/sh_poison_feed.lua). Out cold: only the jaw
+	local fedOpen = 0
+	if hg.Fed and hg.Fed.Face then
+		local list, open, shut = hg.Fed.Face(ply)
+		if list and out then fedOpen = open or 0
+		elseif list then
+			for name, k in pairs(list) do Max(info, name, k, k > 0.8 and 0.12 or 0, now) end
+			if (open or 0) > 0 then AddJaw(info, open) end
+			blinkHold = math.max(blinkHold or 0, shut or 0)
+		end
+	end
+
 	-- a fury coming on (modes/beatdown/cl_beatdown_cam.lua)
 	if not out and hg.BeatdownFace then
 		local list, open, shut = hg.BeatdownFace(ply)
@@ -537,7 +628,7 @@ function Face.Apply(ply, ent, voice)
 
 	if out then
 		events[ply] = nil
-		jaw, blinkHold, blinkRate = 0.18, 1, 4
+		jaw, blinkHold, blinkRate = math.max(0.18, fedOpen), 1, 4
 		-- open throat: the face stays locked for a moment before it goes slack,
 		-- the lids not quite shut
 		if ply:GetNWBool("ZC_NeckActive", false) then
@@ -792,6 +883,7 @@ function Face.Apply(ply, ent, voice)
 		JawSkew(info, ply:EntIndex() % 2 + 1, 1.25, now, seed)
 	end
 	JawHang(ent, fs, info, broken)
+	Grin(ent, fs, not broken and not out and hg.TZP and hg.TZP.Goofy and hg.TZP.Goofy(ply) or 0)
 
 	local blink = 0
 	if info.blink then

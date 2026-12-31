@@ -12,7 +12,8 @@
 
 local FrameNumber, setmetatable = FrameNumber, setmetatable
 local kept = setmetatable({}, { __mode = "k" })
-local HAS_COPY = FindMetaTable("Entity").CopyBoneMatrix ~= nil
+local Copy = FindMetaTable("Entity").CopyBoneMatrix
+local HAS_COPY = Copy ~= nil
 local GetBone = FindMetaTable("Entity").GetBoneMatrix
 local FAR = 1700 * 1700
 
@@ -36,7 +37,7 @@ function ABL.KeepPose(ent)
 		for i = 0, n - 1 do
 			local t = m[i]
 			if not t then t = Matrix() m[i] = t end
-			ent:CopyBoneMatrix(i, t)
+			Copy(ent, i, t)
 		end
 	else
 		for i = 0, n - 1 do m[i] = GetBone(ent, i) end

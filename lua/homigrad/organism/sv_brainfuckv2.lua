@@ -270,6 +270,7 @@ local postureChance = 0.85
 
 -- fractured: a neck cut owns the body, its animations must not be posed over
 local function neckCutOwns(org)
+	if hg.BrainOverNeck and hg.BrainOverNeck(org) then return false end
 	if org.hgNeckSlashActive then return true end
 	return org.hgNeckSlashAt ~= nil and CurTime() - org.hgNeckSlashAt < 3
 end

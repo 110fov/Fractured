@@ -980,20 +980,20 @@ PROG.behead = function(m, t, now, dt, w, add)
 		add["b" .. m.side], add["t" .. m.side] = 18 * Jerk(m.phase) * left, 20 * Jerk(m.phase) * left
 		if Jerk(m.phase) > 0.2 then w["kL" .. m.side] = 0.4 end
 	elseif m.mode == 3 then
-		-- the legs keep running, the arms stay stiff
-		m.phase = m.phase + dt * Lerp(left, 0.7, 2.5)
-		Both(w, { a = 8, o = 24, e = 18, w = 40, p = 60 })
-		w.sf = -10
-		w.kT, w.kAR, w.kAL, w.kLR, w.kLL = 0.35, 0.35, 0.35, 0.3 + 0.35 * left, 0.3 + 0.35 * left
-		for i = 1, 2 do
-			local side = i == 1 and "R" or "L"
-			local a = (m.phase + (i - 1) * 0.5) * TAU
-			local amp = (0.35 + 0.65 * left) * go
-			w["h" .. side] = 34 + 30 * amp * sin(a)
-			w["b" .. side] = 54 + 40 * amp * sin(a + 0.9)
-			w["t" .. side] = 18 + 18 * amp * cos(a)
-		end
-		m.rate = 14
+		-- the hands close and drag themselves up to the chest, one heel is drawn in once, slowly, and
+		-- slides away again. (The legs used to keep running here: it looked like it was walking.)
+		local s, o = m.side, m.side == "R" and "L" or "R"
+		m.pull = m.pull or rand(0.9, 2.2)
+		local draw = Smooth((t - m.pull) / 1.5) * Smooth((m.pull + 3.4 - t) / 1.7)
+		local close = Smooth(t / 0.9) * Smooth(left / 0.4)
+		Both(w, { a = 14 + 26 * close, o = 14, r = 10 + 40 * close, e = 24 + 74 * close, w = 46, p = 35, h = 6, b = 12, t = 30 })
+		w["h" .. s], w["b" .. s], w["t" .. s] = 6 + 40 * draw, 12 + 66 * draw, 30 - 22 * draw
+		w.sf = -4 + 10 * close
+		w.kT, w.kAR, w.kAL = 0.3 * close, 0.38 * close + 0.05, 0.38 * close + 0.05
+		w["kL" .. s], w["kL" .. o] = 0.1 + 0.34 * draw, 0.12 * left
+		local shake = 2.4 * left
+		add.eR, add.eL, add.wR, add.wL = shake * sin(now * 46), shake * sin(now * 41), shake * sin(now * 58), shake * sin(now * 52)
+		m.rate = 4
 	else
 		-- everything stretches out, back hollow, then slackens limb by limb
 		Both(w, { a = -6, o = 16, r = -10, e = 9, w = 52, p = 85, h = -8, b = 3, t = 48, q = 2 })
@@ -1014,6 +1014,7 @@ local function NeckCutOwns(rag)
 	local ply = rag.ply
 	local org = rag.organism or (IsValid(ply) and ply.organism) or nil
 	if not org then return false end
+	if hg.BrainOverNeck and hg.BrainOverNeck(org) then return false end
 	return org.hgNeckSlashActive or (org.hgNeckSlashAt ~= nil and CurTime() - org.hgNeckSlashAt < 3)
 end
 
@@ -1132,6 +1133,16 @@ local function Step(rag, m, now, dt)
 	local pose = m.pose or {}
 	m.pose = pose
 	for key, value in pairs(v) do pose[key] = value + (add[key] or 0) end
+	-- no hand ever ends up behind the back: an arm goes back no further than beside the body
+	if m.prio <= 5 then
+		for i = 1, 2 do
+			local side = i == 1 and "R" or "L"
+			if pose["a" .. side] < 5 then
+				pose["a" .. side] = 5
+				if pose["o" .. side] < 12 then pose["o" .. side] = 12 end
+			end
+		end
+	end
 	ApplyPose(m, pose, dt)
 	Still(m, now, dt)
 end

@@ -883,13 +883,15 @@ end
 -- A straight goes where you look. A right hook comes round in a wide arc: everything in
 -- front of you counts, the middle first, then further and further out, and the step
 -- that goes with it makes it reach further than an arm. how: nil straight, "hook", "upper"
-local REACH = { straight = 46, hook = 74, upper = 58 }
-local SWEEP = { hook = { 0, 9, -9, 18, -18, 27, -27, 36 }, upper = { 0, 8, -8, 16, -16 } } -- + = to the right
-local HEIGHT = { hook = { 0, 10, -10 }, upper = { 0, -10, 12 } } -- + = down
+local REACH = { straight = 50, hook = 60, upper = 54 }
+-- (as wide as a fist, a forearm and a bit of a turn: not wider, or somebody is hurt by nothing)
+local SWEEP = { straight = { 0, 5, -5, 10, -10 }, hook = { 0, 8, -8, 16, -16, 24 }, upper = { 0, 7, -7, 13, -13 } } -- + = to the right
+local HEIGHT = { straight = { 0, 7, -7 }, hook = { 0, 10, -10 }, upper = { 0, -10, 12 } } -- + = down
 local LOOSE = { prop_physics = true, prop_physics_multiplayer = true, prop_ragdoll = true }
 local function Living(ent) return IsValid(ent) and (ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() or ent:IsRagdoll()) end
 function hg.FistTrace(ply, how)
-	local reach = REACH[how or "straight"]
+	how = how or "straight"
+	local reach = REACH[how]
 	local mid = hg.eyeTrace(ply, reach)
 	if not mid or not SWEEP[how] or Living(mid.Entity) then return mid end
 	local loose = mid.Hit and IsValid(mid.Entity) and LOOSE[mid.Entity:GetClass()] and mid or nil
@@ -1822,6 +1824,11 @@ end
 function SWEP:FistHitThink(owner)
 	local hit = self.hgFistHit
 	if not hit or CurTime() < hit[1] then return end
+	-- the arm is out for a moment: whoever is not there yet can still come into it
+	if CurTime() - hit[1] < 0.09 and hit[5] ~= "pound" and owner:Alive() and owner:GetActiveWeapon() == self then
+		local tr = hg.FistTrace(owner, hit[2] and (hit[5] == 1 and "upper" or "hook") or nil)
+		if not tr or not Living(tr.Entity) then return end
+	end
 	self.hgFistHit = nil
 	if CurTime() - hit[1] > 0.3 or not owner:Alive() or owner:GetActiveWeapon() ~= self then return end
 	if Floored(owner) or (owner.organism and owner.organism.otrub) then return end
@@ -1996,6 +2003,13 @@ function SWEP:PrimaryAttack(forcespecial)
 	local olddown = self:GetNextDown()
 	self:SetNextDown(CurTime() + 7)
 	if not self:GetFists() then
+		-- the cigarette is flicked away first, then they come up (sh_smoke.lua)
+		if hg.Smoke and hg.Smoke.Of(owner) and not IsValid(owner.FakeRagdoll) then
+			self:SetNextDown(olddown)
+			self:SetNextPrimaryFire(CurTime() + 1)
+			if SERVER then hg.Smoke.FistsAfter(owner, self) end
+			return
+		end
 		self:SetFists(true)
 		self:DoBFSAnimation("Draw",1)
 		self:SetNextPrimaryFire(CurTime() + .35)
@@ -2269,7 +2283,7 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 		local Dam = DamageInfo()
 		Dam:SetAttacker(owner)
 		Dam:SetInflictor(self.Weapon)
-		Dam:SetDamage(DamageAmt * Mul * 0.75)
+		Dam:SetDamage(DamageAmt * Mul * 0.64)
 		Dam:SetDamageForce(AimVec * Mul ^ 2)
 		Dam:SetDamageType(DMG_CLUB)
 		Dam:SetDamagePosition(HitPos)
@@ -2725,6 +2739,11 @@ function SWEP:Reload()
 	if not IsFirstTimePredicted() then return end
 	-- on the floor R raises them as well: fake/sv_fakefists.lua
 	if IsValid(self:GetOwner().FakeRagdoll) then return end
+	-- nothing in the hands but a cigarette: away with it (sh_smoke.lua)
+	if not self:GetFists() and not IsValid(self:GetCarrying()) and hg.Smoke and hg.Smoke.Of(self:GetOwner()) then
+		if SERVER then hg.Smoke.Flick(self:GetOwner()) end
+		return
+	end
 	self:SetFists(false)
 	self:SetBlocking(false)
 	self:SetIsShoving(false)

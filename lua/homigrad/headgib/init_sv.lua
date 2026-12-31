@@ -41,7 +41,8 @@ timer.Create("hg_gib_cleanup", 0.5, 0, function()
 		local ent = liveGibs[i]
 		if not IsValid(ent) then
 			over = over - 1
-		elseif over > 0 or life > 0 and now - ent.hgGibAt > life * ent.hgGibMul then
+		-- (a whole arm or leg is not pushed out by little bits, only by its age)
+		elseif over > 0 and (life <= 0 or ent.hgGibMul < 5) or life > 0 and now - ent.hgGibAt > life * ent.hgGibMul then
 			over = over - 1
 			ent:SetModelScale(0, GIB_SHRINK)
 			SafeRemoveEntityDelayed(ent, GIB_SHRINK)
@@ -216,6 +217,18 @@ function hg.SpawnBloodCloud(pos, dir, scale, bursts)
 	-- solid blood burst that doesn't depend on any custom material
 	bloodImpact(pos, d, 1.5 * scale, true)
 	bloodImpact(pos + VectorRand(-5, 5), vector_up, 1.2 * scale, true)
+end
+
+-- A big dark one on top of it, for a head that comes off or a torso that is opened (gib/cl_dark_cloud.lua)
+util.AddNetworkString("hg_dark_cloud")
+function hg.DarkCloud(pos, dir, scale)
+	if not isvector(pos) then return end
+	dir = isvector(dir) and dir:LengthSqr() > 0.0001 and dir:GetNormalized() or vector_up
+	net.Start("hg_dark_cloud")
+	net.WriteVector(pos)
+	net.WriteNormal(dir)
+	net.WriteFloat(tonumber(scale) or 1)
+	net.SendPVS(pos)
 end
 
 local function PhysCallback(ent, data)
@@ -446,6 +459,35 @@ hg.SpawnNuggets = SpawnNuggets
 
 -- spawn the matching severed limb as a physics prop, right where the limb was
 function hg.SpawnLimbGib(ent, limb, pos, cut)
+	-- the very arm or leg it was, with the sleeve, the skin and the shoe it had (gib/cl_limbs.lua)
+	local root = IsValid(ent) and ent:LookupBone(cut and hg.LimbEndBone[limb] or hg.LimbRootBone[limb])
+	local at, turn
+	if root and hg.BodyLook then at, turn = ent:GetBonePosition(root) end
+	if at and at:DistToSqr(pos) < 40 * 40 then
+		local piece = ents_Create("ent_hg_limb")
+		if IsValid(piece) then
+			piece.hgPart = limb .. (cut and "end" or "")
+			piece:SetPos(at)
+			piece:SetAngles(turn)
+			piece:Spawn()
+			local data = hg.BodyLook(ent)
+			data.l, data.cut, data.k = limb, cut or nil, math.random(1, 2)
+			-- (an arm whose hand was gone already)
+			local org = ent.organism
+			if not cut and org and org.hgHandless and org.hgHandless[limb] then data.no = true end
+			if cut and org then org.hgHandless = org.hgHandless or {} org.hgHandless[limb] = true end
+			piece:SetNetVar("Limb", data)
+			local phys = piece:GetPhysicsObject()
+			if IsValid(phys) then
+				local out = (at - ent:WorldSpaceCenter()):GetNormalized()
+				phys:SetVelocity(ent:GetVelocity() * 0.7 + out * math.Rand(30, 90) + VectorRand(-25, 25) + vector_up * math.Rand(30, 80))
+				phys:AddAngleVelocity(VectorRand(-160, 160))
+			end
+			hg.MakeGibBloodTrail(piece)
+			hg.TrackGib(piece, 5)
+			return piece
+		end
+	end
 	local models = cut and endGibs[limb] or goreLimbs[limb]
 	if not models or #models == 0 then return end
 

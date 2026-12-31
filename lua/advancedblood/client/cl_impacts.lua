@@ -33,13 +33,22 @@ end
 ------------------------------------------------------------------------------------------
 local dripSounds
 local nextSound = 0
+local busy, busyAt = 0, 0
+local clamp = math.Clamp
 local function DripSound(x, y, z, vol, metal)
 	if not C.cl.sounds:GetBool() then return end
 	local now = RealTime()
+	-- A cut throat rains hundreds of drops: one drip a drop, high and close together, sounded like
+	-- bubbles in a cartoon. They are the odd drip in between now, and the more there are the quieter,
+	-- lower and further apart they get
+	busy = max(busy - (now - busyAt) * 9, 0)
+	busyAt = now
+	busy = min(busy + 1, 40)
 	if now < nextSound then return end
 	local dx, dy, dz = x - L.eyeX, y - L.eyeY, z - L.eyeZ
 	if dx * dx + dy * dy + dz * dz > 450 * 450 then return end
-	nextSound = now + 0.07
+	local crowd = clamp((busy - 4) / 20, 0, 1)
+	nextSound = now + math.Rand(0.09, 0.16) + crowd * math.Rand(0.2, 0.5)
 	if not dripSounds then
 		dripSounds = {}
 		for i = 1, 4 do
@@ -49,7 +58,7 @@ local function DripSound(x, y, z, vol, metal)
 	end
 	local snd = dripSounds[math.random(#dripSounds)]
 	local level = math.Clamp(45 + vol * 150, 45, 70)
-	sound.Play(snd, Vector(x, y, z), level, math.Clamp((metal and 115 or 100) - vol * 60 + math.random(-8, 8), 70, 140), math.Clamp(0.25 + vol * 3, 0.2, 0.9))
+	sound.Play(snd, Vector(x, y, z), level, math.Clamp((metal and 104 or 90) - vol * 60 - 14 * crowd + math.random(-7, 5), 62, 112), math.Clamp(0.22 + vol * 2.4, 0.18, 0.7) * (1 - 0.6 * crowd))
 end
 
 ------------------------------------------------------------------------------------------

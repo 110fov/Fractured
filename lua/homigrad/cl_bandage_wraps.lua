@@ -57,6 +57,9 @@ for _, s in ipairs({ "L", "R" }) do
 	ZONES["tq_" .. k .. "fore"] = Of(ZONES[k .. "upper"], Of(T, { from = 0.67, to = 0.7 }))
 	ZONES["tq_" .. k .. "thigh"] = Of(ZONES[k .. "thigh"], Of(T, { from = 0.3, to = 0.325, wide = 1.4 }))
 	ZONES["tq_" .. k .. "calf"] = Of(ZONES[k .. "thigh"], Of(T, { from = 0.8, to = 0.825, wide = 1.4 }))
+	-- only the hand or the foot: a bit above the end that is left
+	ZONES["tq_" .. k .. "wrist"] = Of(ZONES[k .. "fore"], Of(T, { from = 0.66, to = 0.69, r = 1.5 }))
+	ZONES["tq_" .. k .. "ankle"] = Of(ZONES[k .. "calf"], Of(T, { from = 0.68, to = 0.7, r = 2.1 }))
 end
 ZONES.tq_neck = Of(ZONES.neck, { from = 0.4, to = 0.46, wide = 1.1, tilt = 1.5, band = true })
 W.Zones = ZONES

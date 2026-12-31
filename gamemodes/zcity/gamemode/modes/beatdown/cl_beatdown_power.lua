@@ -64,7 +64,9 @@ hook.Add("Think", "Beatdown_Wheel", function()
 	local lp = LocalPlayer()
 	if not IsValid(lp) then return end
 	local down = Can(lp) and Down()
-	if down and not W.open and not W.held then
+	-- (somebody stumbles right in front of you: then the button is for the body slam)
+	local slam = string.lower(cvKey:GetString()) == "mouse3" and hg.BodySlam and hg.BodySlam.Owns and hg.BodySlam.Owns(lp)
+	if down and not W.open and not W.held and not slam then
 		W.open, W.held, W.x, W.y, W.pick = true, true, 0, 0, nil
 		MODE.BeatSound("slam", 150, 0.25)
 	elseif not down and W.open then
@@ -127,6 +129,8 @@ local function Piece(cx, cy, r0, r1, a0, a1, seed, r, g, b, a)
 	end
 end
 
+S.Piece = Piece
+
 function S.DrawWheel(w, h)
 	W.k = K.To(W.k, W.open and 1 or 0, W.open and 16 or 20)
 	if W.k < 0.02 then return end
@@ -188,9 +192,9 @@ function S.DrawWheel(w, h)
 	end
 end
 
--- a kill has bought something: it comes down over the picture, then sinks to the bottom of it and
--- says how it is used
-local GAIN, SINK = 3.4, 0.85
+-- a kill has bought something: a strip at the bottom of the picture, out of the way of the fight.
+-- (How it is used stands over the meter, S.PowerKey)
+local GAIN = 2.8
 local had
 hook.Add("Think", "Beatdown_Gain", function()
 	local lp = LocalPlayer()
@@ -201,7 +205,7 @@ hook.Add("Think", "Beatdown_Gain", function()
 		for _, P in ipairs(MODE.BD_POWERS) do if P.cost <= n and P.cost > had then new[#new + 1] = P end end
 		local fresh = #new > 0
 		if not fresh then for _, P in ipairs(MODE.BD_POWERS) do if P.cost <= n then new[#new + 1] = P end end end
-		S.gain = { at = RealTime() + 0.5, list = new, fresh = fresh, n = n, seed = math.random(99) }
+		S.gain = { at = RealTime() + (S.spat and 2.2 or 0.5), list = new, fresh = fresh, n = n, seed = math.random(99) }
 	elseif n < (had or 0) then S.gain = nil end
 	had = n
 end)
@@ -212,42 +216,30 @@ function S.DrawGain(w, h)
 	local t = RealTime() - g.at
 	if t < 0 then return end
 	if t > GAIN or W.open then S.gain = nil return end
-	if not g.heard then g.heard = true MODE.BeatSound("fury", 150, 0.35) MODE.BeatSound("title", 118, 0.8) end
-	local lp = LocalPlayer()
-	local team = hg.BeatdownTeam(lp)
+	if not g.heard then g.heard = true MODE.BeatSound("slam", 128, 0.4) end
+	local team = hg.BeatdownTeam(LocalPlayer())
 	local c, ink = S.Paint(team), S.InkOn(team, 255)
-	local come, sink, go = K.Out(t / 0.16), K.InOut((t - SINK) / 0.28), K.InOut((t - GAIN + 0.3) / 0.3)
-	-- all of the screen for a moment, then a band of it
-	local tall = Lerp(K.InOut((t - 0.3) / 0.2), h * 1.4, h * 0.46)
-	tall = Lerp(sink, tall, U(212)) * (1 - go * 0.4)
-	local cy = Lerp(sink, h * 0.5, h - U(150)) + go * U(330)
-	local frame = math.floor(RealTime() * 12)
-	K.Tilt(nil, w / 2, cy, Lerp(sink, -4, -1), 1)
-	local x = -w * 0.15 - (1 - come) * w * 1.3
-	K.Sheet(x, cy - tall / 2 - U(16), w * 1.3, tall / 2 + U(17), 10, 9, 9, 255, g.seed, false, U(34))
-	K.Sheet(x, cy, w * 1.3, tall / 2 + U(16), 10, 9, 9, 255, g.seed + 3, true, U(34))
-	K.Sheet(x, cy - tall / 2, w * 1.3, tall / 2 + 1, c.r, c.g, c.b, 255, g.seed + 5, false, U(34))
-	K.Sheet(x, cy, w * 1.3, tall / 2, c.r, c.g, c.b, 255, g.seed + 8, true, U(34))
-	K.TiltEnd()
-	if t < 0.42 and come >= 1 then S.Rays(w / 2, cy, h * 0.2, w, 34, frame, 0.03, c.r * 0.55, c.g * 0.55, c.b * 0.55, 120 * (1 - sink)) end
+	local come, go = K.Back(t / 0.24), K.InOut((t - GAIN + 0.3) / 0.3)
 	local n = #g.list
-	local size = Lerp(sink, U(170), U(82))
-	local gap = Lerp(sink, U(230), U(196))
-	if sink < 0.5 then S.Slam(T("POWER UP"), "BD_Title", w / 2, cy - h * 0.12, t - 0.12, Color(250, 245, 232, 255 * (1 - sink * 2)), { deep = U(13), shake = 24, tilt = -4 }) end
-	local iy = cy + Lerp(sink, h * 0.1, -U(40))
+	local names = {}
+	for i, P in ipairs(g.list) do names[i] = T(P.name) end
+	local say = g.fresh and n <= 2 and table.concat(names, ", ") or g.n .. " " .. (g.n == 1 and T("kill to spend") or T("kills to spend"))
+	say = K.Fit(say, "BD_Sub", U(420))
+	local tall, icon, gap = U(58), U(46), U(50)
+	local wide = U(24) + n * gap + U(10) + K.TextW(say, "BD_Sub") + U(30)
+	local x, y = w / 2 - wide / 2, h - U(40) - tall + (1 - come + go) * U(150)
+	K.Tilt(nil, w / 2, y + tall / 2, -1, 1)
+	K.Stroke(x - U(8) + U(4), y + U(5), wide * 1.1, tall, 1, 8, 7, 6, 190)
+	K.Stroke(x - U(8), y, wide * 1.1, tall, 1, c.r, c.g, c.b, 255)
 	for i, P in ipairs(g.list) do
-		local k = K.Back((t - 0.24 - i * 0.05) / 0.22)
-		if t > 0.24 + i * 0.05 then
-			local ix = w / 2 + (i - (n + 1) / 2) * gap
-			S.PowerIcon(P.id, ix, iy, size * k, ink.r, ink.g, ink.b, 255, sin(RealTime() * 7 + i) * 3)
-			if sink > 0.3 then draw.SimpleText(T(P.name), "BD_Tiny", ix, iy + size * 0.62, Color(ink.r, ink.g, ink.b, 255 * sink), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER) end
-		end
+		local k = K.Back((t - 0.12 - i * 0.05) / 0.2)
+		if t > 0.12 + i * 0.05 then S.PowerIcon(P.id, x + U(24) + (i - 0.5) * gap, y + tall / 2, icon * k, ink.r, ink.g, ink.b, 255, sin(RealTime() * 7 + i) * 3) end
 	end
-	if sink > 0.3 then
-		local say = S.PowerKeyName() .. " " .. T("to use power")
-		K.Stroke(w / 2 - K.TextW(say, "BD_Mid") / 2 - U(40), cy + U(32), K.TextW(say, "BD_Mid") + U(100), U(68), sink, 12, 10, 9, 245)
-		draw.SimpleText(say, "BD_Mid", w / 2, cy + U(65), Color(250, 245, 232, 255 * sink), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	end
+	draw.SimpleText(K.Say("bd_gain" .. g.seed, say, 0.1, 0.35), "BD_Sub", x + U(34) + n * gap, y + tall / 2, ink, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	local head = T("Power up")
+	K.Stroke(x + U(6), y - U(20), K.TextW(head, "BD_Tiny") + U(40), U(30), 1, 238, 230, 212, 250)
+	draw.SimpleText(head, "BD_Tiny", x + U(22), y - U(6), Color(150, 22, 16), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	K.TiltEnd()
 end
 
 -- what is still going on, over the meter. Returns how high it got
@@ -301,6 +293,7 @@ local SHOTS = {
 	bubble = { { 0, 24, 84, -6, 8, 62 }, { 0.5, 14, 92, -18, 22, 60 }, { 0.95, -8, 118, -24, 24, 62 }, { 1.7, -60, 150, -14, 2, 60 }, { 3.9, -205, 138, 20, 0, 56 }, { 4.55, -238, 120, 4, 2, 62 }, { 4.7, -240, 150, 4, 0, 72 }, { 5.3, -200, 110, 16, 6, 74 } },
 	slam = { { 0, 158, 96, 14, 6, 70 }, { 0.5, 152, 112, -10, 14, 72 }, { 0.95, 140, 150, 2, 4, 74 }, { 1.3, 132, 150, 34, -10, 78 }, { 2.3, 158, 120, 30, 0, 74 } },
 }
+S.SHOTS = SHOTS
 function S.PowerShot(P)
 	local list = SHOTS[P.id]
 	if not list or not hg.ShotCamera then return end
@@ -386,6 +379,7 @@ local function HandAt(e, side)
 	return m and m:GetTranslation() + m:GetForward() * 4
 end
 
+S.Lens, S.HandAt = Lens, HandAt
 -- where the ball is and how big: out of the hand, up, and then down over them
 local LEAVES, OVER, POPS = 0.48, 0.96, 4.55
 local function Ball(p, e, t)
@@ -504,6 +498,7 @@ local function Puff(at, n, fast, c, size, a)
 end
 local DUST = Color(150, 138, 122)
 
+S.Puff, S.RingAt, S.Free = Puff, RingAt, Free
 net.Receive("bd_power", function()
 	local ply, what, at = net.ReadEntity(), net.ReadUInt(3), net.ReadVector()
 	if not IsValid(ply) then return end
@@ -595,20 +590,49 @@ end)
 ---------------------------------------------------------------------------
 -- a song for whoever is only watching
 ---------------------------------------------------------------------------
+-- (Overdrive runs on the same engine and has it too.) The dead, and whoever came too late to be on
+-- a team. Played the way the round's own music is: that one works for everybody
 local SONG = "sound/fractured/music/bd_spectate.mp3"
+local function Watching(lp)
+	if not IsValid(lp) or not MODE.BDActive() or zb.ROUND_STATE ~= 1 then return false end
+	if S.intro and S.intro < 9 then return false end
+	if hg.BeatdownTeam(lp) <= 0 then return true end
+	return not lp:Alive() and (not S.died or RealTime() - S.died.at > 2.6)
+end
+local function StopSong() if S.song and IsValid(S.song.ch) then S.song.ch:Stop() end S.song = nil end
 hook.Add("Think", "Beatdown_SpectSong", function()
-	local lp = LocalPlayer()
-	local on = IsValid(lp) and not lp:Alive() and MODE.BDActive() and zb.ROUND_STATE == 1 and not S.intro and hg.BeatdownTeam(lp) > 0
-		and (not S.died or RealTime() - S.died.at > 2.6)
+	local on, now = Watching(LocalPlayer()), RealTime()
+	local s = S.song
 	if on then
 		if hg.RoundMusic then hg.RoundMusic.Duck(0, 0.4) end
-		if not S.song and (S.songNext or 0) < RealTime() and hg.PlayFadeSound then
-			S.songNext = RealTime() + 5
-			local slider = GetConVar("snd_musicvolume")
-			S.song = hg.PlayFadeSound(SONG, 0.5 * (slider and slider:GetFloat() or 1), 1.4, true)
+		if not s and (S.songNext or 0) < now then
+			S.songNext = now + 5
+			s = { k = 0, at = now }
+			S.song = s
+			sound.PlayFile(SONG, "noplay", function(ch, code, err)
+				if not IsValid(ch) then
+					print("[beatdown] " .. SONG .. ": " .. tostring(err or code))
+					if S.song == s then S.song = nil end
+					S.songNext = RealTime() + 30
+					return
+				end
+				if S.song ~= s then ch:Stop() return end
+				s.ch = ch
+				ch:SetVolume(0)
+				ch:EnableLooping(true)
+				ch:Play()
+			end)
 		end
-	elseif S.song then
-		S.song:FadeOut(0.9)
-		S.song = nil
 	end
+	if not s then return end
+	if not IsValid(s.ch) then
+		-- (gone, or never came: once more)
+		if s.ch or not on or now - s.at > 15 then S.song = nil end
+		return
+	end
+	s.k = math.Approach(s.k, on and 1 or 0, RealFrameTime() / (on and 1.4 or 0.9))
+	if s.k <= 0 and not on then StopSong() return end
+	local slider = GetConVar("snd_musicvolume")
+	s.ch:SetVolume(clamp(0.5 * s.k * (slider and slider:GetFloat() or 1), 0, 1))
+	if on and s.ch:GetState() == GMOD_CHANNEL_STOPPED then s.ch:Play() end
 end)

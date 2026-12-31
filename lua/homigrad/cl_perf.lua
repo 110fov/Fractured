@@ -14,7 +14,10 @@ local cvMax = CreateClientConVar("hg_perf_max_corpses", "0", true, false, "Draw 
 
 local cvFar = CreateClientConVar("hg_perf_far_pose", "800", true, false, "Players further away than this get a new pose every third frame and glide in between (0 = every frame for everybody)", 0, 8192)
 
+local cvCrowd = CreateClientConVar("hg_perf_crowd", "10", true, false, "With more people than this in the picture, those further than 300 units away get a new pose every second frame (0 = never)", 0, 64)
+
 local FrameNumber = FrameNumber
+local ENT = FindMetaTable("Entity")
 
 -- FrameNumber advances for the engine's separate render passes too (world, shadows,
 -- water, screens), so it cannot tell whether a body was posed in this picture
@@ -32,8 +35,19 @@ function P.Token() return frame end
 -- passes overwrite each other and re-pose both every time.
 local poses = P.poses
 if not poses then poses = setmetatable({}, { __mode = "k" }) P.poses = poses end
-function P.GetPose(ent)
-	local pose = poses[ent]
+-- Several per body: your own one moves another way in a mirror, and in its shadow. There was one place for
+-- all of them, so with water or a mirror in the picture every pass threw away the pose of the one before,
+-- and everybody was worked out from the start each time. Other people look the same from everywhere: one for all.
+local function Slot(ent, ply)
+	local lp = LocalPlayer()
+	if ply == lp or ent == lp or IsValid(lp) and ply == lp:GetNWEntity("spect") then
+		return (hg.InShadowPass and 2 or 1) + (hg.OtherEye and 2 or 0)
+	end
+	-- (faces that melt are only for your own eyes: cl_overdose_pose.lua)
+	return hg.InShadowPass and hg.Overdose and (hg.Overdose.Sight or 0) > 0.02 and 2 or 1
+end
+function P.GetPose(ent, slot)
+	local pose = poses[ent] and poses[ent][slot or 1]
 	if pose and pose.model == ent:GetModel() and pose.count == ent:GetBoneCount() - 1 then return pose end
 end
 
@@ -53,18 +67,23 @@ end
 local SLIDE = Matrix()
 local function Far(ent, ply, pose)
 	local d = cvFar:GetFloat()
-	if d <= 0 or ent ~= ply or not pose.pos or ply == LocalPlayer() or hg.OtherEye then return false end
+	if ent ~= ply or not pose.pos or ply == LocalPlayer() then return false end
 	local old = frame - pose.frame
 	if old < 1 or old > 2 then return false end
 	local pos = ent:GetPos()
-	if pos:DistToSqr(hg.viewAt or EyePos()) < d * d then return false end
+	local far = pos:DistToSqr(hg.viewAt or EyePos())
+	if d <= 0 or far < d * d then
+		-- a crowd: half of them in this frame, the other half in the next
+		local crowd = cvCrowd:GetInt()
+		if crowd <= 0 or old > 1 or far < 90000 or #(hg.seenents or {}) <= crowd or (frame + ent:EntIndex()) % 2 == 0 then return false end
+	end
 	local move = pos - pose.pos
 	if move:LengthSqr() > 900 or math.abs(math.AngleDifference(ent:GetRenderAngles().y, pose.yaw)) > 3 then return false end
 	SLIDE:SetTranslation(move)
-	local bones, count = pose.bones, pose.count
+	local bones, count, set = pose.bones, pose.count, ENT.SetBoneMatrix
 	for i = 0, count do
 		local m = bones[i]
-		if m then ent:SetBoneMatrix(i, SLIDE * m) end
+		if m then set(ent, i, SLIDE * m) end
 	end
 	return true
 end
@@ -72,17 +91,13 @@ end
 -- true: the pose of this frame is on the body again
 function P.Reuse(ent, ply)
 	if not cvReuse:GetBool() then return false end
-	local pose = P.GetPose(ent)
+	local pose = P.GetPose(ent, Slot(ent, ply))
 	if not pose or pose.ply ~= ply then return false end
-	-- A shadow pass leaves out what only the eyes see, and a mirror moves your
-	-- own body the way the others see it: neither may be given another pass's pose.
-	if pose.shadow ~= hg.InShadowPass then return false end
-	if pose.other ~= hg.OtherEye then return false end
 	if pose.frame ~= frame then return Far(ent, ply, pose) end
-	local bones, count = pose.bones, pose.count
+	local bones, count, set = pose.bones, pose.count, ENT.SetBoneMatrix
 	for i = 0, count do
 		local m = bones[i]
-		if m then ent:SetBoneMatrix(i, m) end
+		if m then set(ent, i, m) end
 	end
 	SetLegacy(ply, pose)
 	return true
@@ -90,14 +105,17 @@ end
 
 function P.Store(ent, ply)
 	if not cvReuse:GetBool() then return end
-	local pose = poses[ent]
-	if not pose then pose = {} poses[ent] = pose end
+	local all, slot = poses[ent], Slot(ent, ply)
+	if not all then all = {} poses[ent] = all end
+	local pose = all[slot]
+	if not pose then pose = {} all[slot] = pose end
 	local bones = pose.bones or {}
 	pose.bones = bones
 	local n = ent:GetBoneCount() - 1
 	pose.model = ent:GetModel()
 	for i = n + 1, pose.count or -1 do bones[i] = nil end
-	for i = 0, n do bones[i] = ent:GetBoneMatrix(i) end
+	local get = ENT.GetBoneMatrix
+	for i = 0, n do bones[i] = get(ent, i) end
 	pose.ply, pose.ent, pose.frame, pose.count = ply, ent, frame, n
 	pose.shadow, pose.other = hg.InShadowPass, hg.OtherEye
 	if ent == ply and ply:IsPlayer() then
@@ -203,3 +221,64 @@ hook.Add("InitPostEntity", "hg_perf_preload", function()
 		end)
 	end
 end)
+
+-- What you can't see is not worked out or drawn. The game itself leaves out whoever is outside
+-- the picture; somebody behind a wall it draws in full, hands, clothes, wounds and all. Here a few
+-- lines go from your eye to the body: when the map itself is in the way of every one of them it is
+-- hidden. The lines reach out round the body and ahead of where it runs, so it is back before it shows.
+local cvWalls = CreateClientConVar("hg_perf_walls", "1", true, false, "Don't draw people and bodies behind walls", 0, 1)
+local cvUnseen = CreateClientConVar("hg_perf_unseen", "1", true, false, "Faces and eyes of people outside the picture rest", 0, 1)
+local wallTr, wallOut = { mask = MASK_OPAQUE }, {}
+wallTr.output = wallOut
+local AROUND = { { 0, 0 }, { 0, 30 }, { 0, -30 }, { 34, 8 }, { -34, 8 }, { 34, -28 }, { -34, -28 }, { 0, 52 } }
+
+local function Behind(ent, eye)
+	local at = ent:WorldSpaceCenter() + ent:GetVelocity() * 0.12
+	local dx, dy = at.x - eye.x, at.y - eye.y
+	local far = math.sqrt(dx * dx + dy * dy)
+	if far < 150 then return false end
+	local rx, ry = -dy / far, dx / far
+	wallTr.start, wallTr.filter = eye, LocalPlayer()
+	-- (the line that was free the last time first: one is enough for most)
+	local first = ent.hgWallRay or 1
+	for i = 0, #AROUND - 1 do
+		local k = (first + i - 1) % #AROUND + 1
+		local o = AROUND[k]
+		wallTr.endpos = Vector(at.x + rx * o[1], at.y + ry * o[1], at.z + o[2])
+		util.TraceLine(wallTr)
+		if not wallOut.HitWorld or wallOut.HitTexture == "**studio**" then ent.hgWallRay = k return false end
+	end
+	return true
+end
+
+hook.Add("Think", "hg_perf_walls", function()
+	local eye, now = hg.viewAt, RealTime()
+	if not cvWalls:GetBool() or not eye then
+		if P.walls then
+			P.walls = false
+			for _, e in ipairs(ents.GetAll()) do e.hgWall = nil end
+		end
+		return
+	end
+	P.walls = true
+	local lp = LocalPlayer()
+	local own = IsValid(lp) and lp.FakeRagdoll
+	for _, ent in ipairs(hg.seenents or {}) do
+		if IsValid(ent) and ent ~= lp and ent ~= own and now >= (ent.hgWallNext or 0) then
+			local hid = Behind(ent, eye) or nil
+			ent.hgWall = hid
+			-- somebody hidden is looked at again soon, somebody in view has time
+			ent.hgWallNext = now + (hid and 0.035 or 0.2 + (ent:EntIndex() % 8) * 0.01)
+		end
+	end
+end)
+
+-- hg.renderOverride asks this. Not for mirrors and cameras, and not while a glow is drawn round it
+function P.Skip(ent)
+	return ent.hgWall and RealTime() - (ent.hgWallNext or 0) < 0.25 and not hg.OtherEye and not IsValid(halo.RenderedEntity())
+end
+
+-- is anybody going to see this face?
+function P.Unseen(ent)
+	return cvUnseen:GetBool() and (ent.NotSeen or ent.hgWall) and true or false
+end

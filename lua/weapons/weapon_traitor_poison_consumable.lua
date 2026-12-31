@@ -9,7 +9,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_base"
 SWEP.PrintName = "Cyanide Capsule"
-SWEP.InstructionsBasic = "Potassium cyanide powder in a capsule\nToxic (time to incapacitation ~90 seconds from 140mg)\nSugary drinks will decompose KCN upon consumption\nNOT to be mixed with food or applied to bandages, you don't want to kill anyone with it do you?"	--; TODO Mansion tea cup
+SWEP.InstructionsBasic = "Potassium cyanide powder in a capsule\nToxic (time to incapacitation ~90 seconds from 140mg)\nSugary drinks will decompose KCN upon consumption\nNOT to be mixed with food or applied to bandages, you don't want to kill anyone with it do you?\nLMB on somebody unconscious: pull their head back and empty all of it into their mouth. They foam, seize, and die or never wake up again."	--; TODO Mansion tea cup
 SWEP.Instructions = SWEP.InstructionsBasic
 SWEP.Category = "ZCity Other"
 SWEP.Spawnable = true
@@ -80,6 +80,8 @@ function SWEP:DrawWorldModel()
 	self.model = IsValid(self.model) and self.model or ClientsideModel(self.Model)
 	local WorldModel = self.model
 	local owner = self:GetOwner()
+	-- (being poured into somebody: homigrad/sh_poison_feed.lua draws it)
+	if self.hgSpent or IsValid(owner) and hg.Fed and hg.Fed.Draws and hg.Fed.Draws(owner) then return end
 	WorldModel:SetNoDraw(true)
 	WorldModel:SetModelScale(self.ModelScale or 1)
 	if IsValid(owner) then
@@ -130,17 +132,26 @@ local poisonable_entities = {
 	["weapon_painkillers"] = true,
 	["weapon_betablock"] = true,
 	["weapon_hg_beer"] = true,
+	["weapon_hg_wine"] = true,
+	["weapon_hg_whiskey"] = true,
 	["weapon_hg_cigs"] = true,
 }
 
 if CLIENT then
 	function SWEP:DrawHUD()
-		if not hg.PoisonLook then return end
+		if not hg.PoisonLook or LocalPlayer().hgCraft then return end
+		local person = hg.Fed and hg.Fed.Person and hg.Fed.Person(LocalPlayer())
+		local who = person and self:GetUsesLeft() > 0 and hg.Fed.Target(LocalPlayer())
+		if who then
+			hg.PoisonLook(self, { ent = hg.GetCurrentCharacter(who), tag = "Potassium cyanide", verb = "Empty it into their mouth",
+				note = "Uses up the whole capsule", uses = self:GetUsesLeft(), maxUses = 5 })
+			return
+		end
 		local tr = self:GetEyeTrace()
 		local ent = tr and IsValid(tr.Entity) and self:CanPoison(tr.Entity) and tr.Entity or nil
 		hg.PoisonLook(self, { ent = ent, tag = "Potassium cyanide", verb = "Pour a dose in",
 			note = "Slow: about a minute and a half per dose", uses = self:GetUsesLeft(), maxUses = 5,
-			idle = "Look at food, drink or medicine" })
+			idle = person and "They have to be unconscious" or "Look at food, drink, medicine or somebody unconscious" })
 	end
 end
 
@@ -232,6 +243,12 @@ if(SERVER)then
 	end)
 end
 
+-- down on the knees beside them (hg.BodyDip in homigrad/cl_item_hands.lua; the rest of the body: hg.Craft.Body)
+function SWEP:FracBody()
+	if hg.Fed and hg.Fed.Kneels and hg.Fed.Kneels(self:GetOwner()) then return 0, 0, 0 end
+	self.hgKneel = 0
+end
+
 function SWEP:SecondaryAttack()
 end
 
@@ -241,6 +258,14 @@ function SWEP:PrimaryAttack()
 		if(self:GetUsesLeft() == 0)then
 			self:GetOwner():ChatPrint("The capsule is empty.")
 			self:SetNextPrimaryFire(CurTime() + 0.8)
+
+			return
+		end
+
+		-- somebody out cold in front of you: straight into the mouth (homigrad/sh_poison_feed.lua)
+		local who = hg.Fed and hg.Fed.Person and hg.Fed.Person(self:GetOwner())
+		if who and hg.Fed.Begin(self, who) then
+			self:SetNextPrimaryFire(CurTime() + 0.3)
 
 			return
 		end

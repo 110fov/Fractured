@@ -818,6 +818,8 @@ function SWEP:FireBullet()
 	local f4 = owner:IsPlayer() and owner:InVehicle() and owner.FakeRagdoll
 	local f5 = IsValid(owner.OldRagdoll) and owner.OldRagdoll or nil
 	
+	-- (two at once, one of them is never far from your own legs)
+	if owner:IsPlayer() and hg.Dual and hg.Dual.Side(self) and IsValid(ent) and ent ~= owner then table.insert(bullet.Filter, 1, ent) end
 	if IsValid(f1) then table.insert(bullet.Filter, 1, f1) end
 	if IsValid(f2) then table.insert(bullet.Filter, 1, f2) end
 	if IsValid(f3) then table.insert(bullet.Filter, 1, f3) end

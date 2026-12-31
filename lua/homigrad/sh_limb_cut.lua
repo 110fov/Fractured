@@ -2,8 +2,14 @@
 -- body can still do (org.larmamputated), org.larmcut says that it was only the hand: the forearm
 -- is still there. The same for a foot and its leg.
 -- hg.organism.AmputateLimb(org, "lhand" | "rhand" | "lfoot" | "rfoot") takes one off.
+-- "lshoulder" | "rshoulder" | "lthigh" | "rthigh": all of it, up to where the arm or the thigh begins
+-- (org.larmhigh). What is left of the bone is drawn short, with the same measured stump at its end.
 
 hg.LimbOfEnd = { lhand = "larm", rhand = "rarm", lfoot = "lleg", rfoot = "rleg" }
+hg.LimbOfHigh = { lshoulder = "larm", rshoulder = "rarm", lthigh = "lleg", rthigh = "rleg" }
+hg.HighOfLimb = { larm = "lshoulder", rarm = "rshoulder", lleg = "lthigh", rleg = "rthigh" }
+-- how much of the upper arm or the thigh is still there then
+hg.HighKeep = { larm = 0.4, rarm = 0.4, lleg = 0.46, rleg = 0.46 }
 hg.EndOfLimb = { larm = "lhand", rarm = "rhand", lleg = "lfoot", rleg = "rfoot" }
 hg.LimbRootBone = {
 	larm = "ValveBiped.Bip01_L_Forearm", rarm = "ValveBiped.Bip01_R_Forearm",
@@ -29,7 +35,8 @@ function hg.BoneLost(org, bone)
 end
 
 -- What a stump looks like goes round as one number: 1-3 the kind (cut clean, torn, blown apart),
--- + 10 x how it is turned (0-11), + 200 when only the hand or the foot is gone.
+-- + 10 x how it is turned (0-11), + 200 when only the hand or the foot is gone, + 400 when it is
+-- gone from the shoulder or the thigh on.
 function hg.StumpCode(ent, ply, limb)
 	local n = ent:GetNWInt("HG_Stump_" .. limb, 0)
 	if n == 0 and IsValid(ply) and ply ~= ent then n = ply:GetNWInt("HG_Stump_" .. limb, 0) end
@@ -38,5 +45,9 @@ end
 
 -- only the hand or the foot
 function hg.LimbCut(ent, ply, limb)
-	return hg.StumpCode(ent, ply, limb) >= 200
+	local code = hg.StumpCode(ent, ply, limb)
+	return code >= 200 and code < 400
+end
+function hg.LimbHigh(ent, ply, limb)
+	return hg.StumpCode(ent, ply, limb) >= 400
 end

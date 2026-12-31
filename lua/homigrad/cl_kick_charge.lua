@@ -796,7 +796,7 @@ end
 ST[13] = { pose = Slam, cam = SlamCam, last = 2.3 }
 
 -- Wound up for it: side by side on both feet, lower and lower into the knees, the chest over them and
--- the arms drawn back behind, the heels coming off the floor as it gets near the end
+-- the arms out for balance, the heels coming off the floor as it gets near the end
 function hg.StompChargePose(ent, ply, wep, st, s, w, T)
 	local yaw = ply:EyeAngles().y
 	local f, r = Dir(yaw), Dir(yaw - 90)
@@ -828,10 +828,14 @@ function hg.StompChargePose(ent, ply, wep, st, s, w, T)
 			local o = side == "R" and 1 or -1
 			local shoulder = T.PosOf(ent, B .. side .. "_UpperArm")
 			if shoulder then
-				local back = own and 0.35 or 1
-				local to = shoulder + f * ((own and 7 or 2) - 15 * deep * back) + r * (o * (5 + 2.5 * deep)) - UP * (18 - 5 * deep + 0.4 * breath) + r * (0.25 * shake)
+				-- held out beside them and a little ahead, the way anybody keeps their balance before a jump.
+				-- They come up as it is wound up, and tip with the hips
+				local c = T.Smooth(st.c)
+				local wide = own and 0.6 or 1
+				local to = shoulder + f * (7 + 3 * deep + (side == "L" and 2 or 0)) + r * (o * (5 + (5 + 4 * c) * deep) * wide)
+					- UP * (17.5 - (4 + 4 * c) * deep + 0.4 * breath - o * 1.6 * sway) + r * (0.15 * shake)
 				local up = IsValid(wep) and wep.GetFists and wep:GetFists() and own
-				Fist(ent, T, side, to, r * (o * 0.7) - f * 0.5, up and 0 or w)
+				Fist(ent, T, side, to, r * (o * 0.8) - f * 0.35 - UP * 0.35, up and 0 or w)
 			end
 		end
 	end

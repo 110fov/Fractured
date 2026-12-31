@@ -149,7 +149,9 @@ end
 ---------------------------------------------------------------------------
 -- what it looks like from inside. All of it grows with the dose
 ---------------------------------------------------------------------------
-local tex = render.GetScreenEffectTexture and render.GetScreenEffectTexture()
+local cvMusic = CreateClientConVar("hg_tzp_music", "0.16", true, false, "How loud the music of a TZP high is, 0 is off", 0, 1)
+local cvSway = CreateClientConVar("hg_tzp_sway", "1", true, false, "How much the view sways and twists on TZP", 0, 1)
+Z.Self = 0 -- 0..1, how high the one at this screen is (cl_tzp_faces.lua)
 local function Copy(name, add)
 	return CreateMaterial("hg_tzp_" .. name, "UnlitGeneric", {
 		["$basetexture"] = "_rt_FullFrameFB", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1,
@@ -157,15 +159,66 @@ local function Copy(name, add)
 	})
 end
 local GHOST, SPLIT = Copy("ghost"), Copy("split", true)
-local GLOW = Material("particle/particle_glow_04_additive")
+local FRONT = CreateMaterial("hg_tzp_front", "UnlitGeneric", { ["$basetexture"] = "_rt_FullFrameFB", ["$vertexcolor"] = 1, ["$ignorez"] = 1 })
+
+-- the picture on a net whose knots go round: twisted about the middle, and running in slow
+-- waves. The rim of it stays where it is, so nothing from outside of the screen is ever needed
+local GX, GY = 24, 14
+local px, py, pu, pv, knot = {}, {}, {}, {}, Vector()
+local function Twist(w, h, much, t)
+	local n = 0
+	local turn = much * (0.62 * sin(t * 0.41) + 0.24 * sin(t * 1.07 + 1))
+	for j = 0, GY do
+		local v = j / GY
+		for i = 0, GX do
+			local u = i / GX
+			local dx, dy = (u - 0.5) * w / h, v - 0.5
+			local rim = (1 - (2 * u - 1) ^ 2) * (1 - (2 * v - 1) ^ 2) -- 1 in the middle, 0 at the edge
+			local a = turn * rim * (0.45 + 0.55 * math.sqrt(dx * dx + dy * dy) * 2)
+			local c, s = math.cos(a), sin(a)
+			local x, y = (dx * c - dy * s) * h / w + 0.5, dx * s + dy * c + 0.5
+			x = x + much * rim * (0.016 * sin(v * 7 + t * 1.3) + 0.007 * sin(v * 17 - t * 1.9 + u * 4))
+			y = y + much * rim * (0.018 * sin(u * 6 + t * 1.1) + 0.007 * sin(u * 15 + t * 1.6))
+			n = n + 1
+			px[n], py[n] = u * w, v * h
+			pu[n], pv[n] = clamp(x, 0, 1), clamp(y, 0, 1)
+		end
+	end
+	render.SetMaterial(FRONT)
+	mesh.Begin(MATERIAL_QUADS, GX * GY)
+	local row = GX + 1
+	for j = 0, GY - 1 do
+		for i = 1, GX do
+			local a = j * row + i
+			for q = 1, 4 do
+				local id = q == 1 and a or q == 2 and a + 1 or q == 3 and a + 1 + row or a + row
+				knot:SetUnpacked(px[id], py[id], 0)
+				mesh.Position(knot)
+				mesh.TexCoord(0, pu[id], pv[id])
+				mesh.Color(255, 255, 255, 255)
+				mesh.AdvanceVertex()
+			end
+		end
+	end
+	mesh.End()
+end
+-- (particle_glow_04 is a whole sheet of pictures: drawn like this every speck was a square full of dots)
+local GLOW = Material("fractured/od/soft_add")
 local FOG = {}
 for i = 1, 6 do FOG[i] = Material("particle/smokesprites_000" .. i) end
 
 local k, over, down = 0, 0, 0
 local puff, rush, fog = 0, 0, 0 -- breathing it in right now, what it does when it is let go of, gas before the eyes
 local music
+local song, asked -- fractured/tzp/peak.mp3
+local function StopSong()
+	if IsValid(song) then song:Stop() end
+	song, Z.Song = nil, nil
+end
+-- (always so much bigger than the screen that its edge never comes into the picture)
 local function Layer(mat, x, y, zoom, r, g, b, a)
 	local w, h = ScrW(), ScrH()
+	zoom = max(zoom, 2 * math.abs(x), 2 * math.abs(y)) + 0.003
 	surface.SetMaterial(mat)
 	surface.SetDrawColor(r, g, b, a)
 	surface.DrawTexturedRect(x * w - w * zoom / 2, y * h - h * zoom / 2, w * (1 + zoom), h * (1 + zoom))
@@ -200,7 +253,8 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 	-- at the can: every breath of it, and what it does once the can comes down
 	local wep = alive and ply:GetActiveWeapon()
 	local at = IsValid(wep) and wep:GetClass() == "weapon_tzp" and wep.GetHuffAt and wep
-	local gone = at and at:GetHuffAt() > 0 and now - at:GetGasAt() or -1
+	local forced = alive and ply:GetNWFloat("hgTFAt", 0) or 0 -- (somebody holds it over their mouth: sh_tzp_force.lua)
+	local gone = forced > 0 and now - forced - (Z.Force and Z.Force.GAS or 0.75) or at and at:GetHuffAt() > 0 and now - at:GetGasAt() or -1
 	local breath = gone > 0 and 0.35 + 0.65 * sin(clamp(gone % 1.75 / 1.75, 0, 1) * math.pi) or 0
 	puff = puff + (breath - puff) * (1 - math.exp(-ft * 7))
 	fog = math.Approach(fog, gone > 0 and 1 or 0, ft * (gone > 0 and 0.9 or 0.45))
@@ -209,6 +263,28 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 	if gone <= 0 and not Z.took then rush = max(rush - ft / 3.2, 0) end
 
 	local any = max(k, down * 0.6)
+	Z.Self = k
+
+	-- the song: quiet, there as long as they are up, and gone with the high
+	local loud = cvMusic:GetFloat() * clamp((k - 0.04) * 2.6, 0, 1)
+	if loud > 0.002 then
+		if not song and (asked or 0) < now then
+			asked = now + 5
+			sound.PlayFile("sound/fractured/tzp/peak.mp3", "noplay noblock", function(ch)
+				if not IsValid(ch) then return end
+				if IsValid(song) or Z.Self < 0.04 then ch:Stop() return end
+				song, Z.Song = ch, ch
+				ch:EnableLooping(true)
+				ch:SetVolume(0)
+				ch:Play()
+			end)
+		elseif IsValid(song) then
+			song:SetVolume(system.HasFocus() and loud or 0)
+			-- (it goes sour with too much of it)
+			song:SetPlaybackRate(clamp(1 + 0.012 * sin(now * 0.8) - (0.16 + 0.07 * sin(now * 2.3)) * over, 0.6, 1.1))
+		elseif song then song = nil end
+	elseif song then StopSong() end
+
 	if max(any, puff, rush, fog) < 0.005 then
 		if music then music:Stop() music = nil end
 		return
@@ -216,7 +292,8 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 
 	if not music and any > 0.02 and system.HasFocus() then music = CreateSound(ply, "fractured/tzp/high.wav") if music then music:PlayEx(0.01, 100) end end
 	if music then
-		music:ChangeVolume(clamp(any * 0.55 + over * 0.4 + rush * 0.2, 0.01, 1), 0)
+		-- (low, under the song)
+		music:ChangeVolume(clamp(any * 0.22 + over * 0.4 + rush * 0.15, 0.01, 1), 0)
 		music:ChangePitch(clamp(92 + 14 * sin(now * 0.7) + 40 * over + 16 * rush - 24 * down, 40, 200), 0)
 	end
 
@@ -224,10 +301,6 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 	local breathe = 0.5 + 0.5 * sin(t * (2.1 + 2.4 * over))
 	local high = max(k, rush * 0.8)
 	local w, h = ScrW(), ScrH()
-
-	-- the air itself runs: slow at first, then like looking up from under water
-	local warp = 0.012 * high + 0.03 * over + 0.008 * puff + 0.006 * down
-	if warp > 0.002 then DrawMaterialOverlay("effects/water_warp01", warp * (0.75 + 0.25 * breathe)) end
 
 	local c = Tint(t * 0.16)
 	local much = 0.055 * high + 0.05 * over + 0.03 * puff
@@ -240,20 +313,25 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 	-- whatever is bright runs over
 	local glow = 0.75 * high + 0.5 * over
 	if glow > 0.06 then DrawBloom(0.78 - 0.06 * rush, glow * 0.6 * (0.8 + 0.2 * breathe), 11, 11, 1, 1.2, 0.8 + 0.4 * c.x, 0.8 + 0.4 * c.y, 0.8 + 0.4 * c.z) end
-	if any > 0.15 then DrawMotionBlur(Lerp(any, 0.6, 0.16), min(0.25 + 0.5 * any + 0.15 * over, 0.88), 0.01) end
 
 	render.UpdateScreenEffectTexture()
 	cam.Start2D()
-	-- the colours come apart from the middle outwards
-	local s = (0.004 + 0.013 * high * (0.6 + 0.4 * breathe) + 0.016 * over + 0.01 * puff) * min(max(any, puff, rush) * 3, 1)
-	local ax, ay = math.cos(t * 0.9) * s * 0.3, sin(t * 1.3) * s * 0.25
-	Layer(SPLIT, ax, ay, s, 255, 20, 90, 40 * high + 40 * over + 16 * puff)
-	Layer(SPLIT, -ax, -ay, -s, 30, 90, 255, 40 * high + 40 * over + 16 * puff)
+	-- all of it turns about the middle, one way and then the other
+	local much2 = (0.75 * high + 0.55 * over + 0.12 * puff + 0.12 * down) * cvSway:GetFloat()
+	if much2 > 0.01 then
+		Twist(w, h, much2, t)
+		render.UpdateScreenEffectTexture()
+	end
+	-- the colours come apart, red one way and blue the other
+	local s = (0.003 + 0.011 * high * (0.6 + 0.4 * breathe) + 0.014 * over + 0.008 * puff) * min(max(any, puff, rush) * 3, 1)
+	local ax, ay = math.cos(t * 0.9) * s, sin(t * 1.3) * s * 0.6
+	Layer(SPLIT, ax, ay, 0, 255, 20, 90, 40 * high + 40 * over + 16 * puff)
+	Layer(SPLIT, -ax, -ay, 0, 30, 90, 255, 40 * high + 40 * over + 16 * puff)
 	-- and it breathes: a second one swells out of the first
-	local a = (70 * k + 60 * over + 40 * down + 50 * rush) * (0.55 + 0.45 * sin(t * 1.7))
-	Layer(GHOST, sin(t * 0.8) * 0.012 * any, math.cos(t * 0.63) * 0.01 * any, 0.02 + 0.05 * max(any, rush) * breathe, 255, 255, 255, a)
+	local a = (62 * k + 50 * over + 34 * down + 44 * rush) * (0.55 + 0.45 * sin(t * 1.7))
+	Layer(GHOST, sin(t * 0.8) * 0.012 * any, math.cos(t * 0.63) * 0.01 * any, 0.02 + 0.06 * max(any, rush) * breathe, 255, 255, 255, a)
 	if over > 0.02 then
-		Layer(GHOST, sin(t * 7.1) * 0.02 * over, sin(t * 5.3) * 0.016 * over, 0.12 * over * breathe, 255, 210, 255, 90 * over)
+		Layer(GHOST, sin(t * 3.1) * 0.02 * over, sin(t * 2.3) * 0.016 * over, 0.12 * over * breathe, 255, 210, 255, 80 * over)
 	end
 
 	-- the gas that goes past the mouth: up from below, and drawn back down with the breath
@@ -280,40 +358,48 @@ hook.Add("RenderScreenspaceEffects", "hg_tzp", function()
 			local r = m.r * (0.86 + 0.14 * sin(t * 0.6 + m.p)) - 0.12 * rush
 			local tw = 0.5 + 0.5 * sin(t * 2.3 + m.p * 3)
 			local col = Tint(m.c + t * 0.2)
-			local z = m.s * h / 1080 * (1 + 1.4 * tw * lit)
+			local z = 1.6 * m.s * h / 1080 * (1 + 1.4 * tw * lit)
 			surface.SetDrawColor(120 + 135 * col.x, 120 + 135 * col.y, 120 + 135 * col.z, 235 * lit * tw * clamp(r * 1.5 - 0.45, 0, 1))
 			surface.DrawTexturedRectRotated(w * (0.5 + 0.5 * math.cos(g) * r), h * (0.5 + 0.5 * sin(g) * r), z, z, 0)
 		end
 	end
-	cam.End2D()
-
 	-- closing in: a soft ring, lilac while it is good and black once it is not
 	if hg.PainVignette then
 		if high + puff > 0.02 then hg.PainVignette(60 * high + 34 * puff, 40 + 60 * c.x, 14 + 24 * c.y, 60 + 60 * c.z, 0.24 + 0.08 * breathe) end
 		local v = 170 * over * (0.7 + 0.3 * breathe) + 90 * down
 		if v > 2 then hg.PainVignette(min(v, 235), 12, 4, 18, 0.34 + 0.16 * over * breathe + 0.06 * down) end
 	end
+	cam.End2D()
 	if over > 0.05 then DrawSharpen(1.2 * over, 1.4 * over) end
 end)
 
--- the head goes back with every breath of it, floats while it lasts, and drops when it is over
+-- the head goes back with every breath of it. While it lasts the whole world sways, twists and
+-- turns under them, and it drops when it is over
+local viewed, viewedAt
 local function View(ply, view)
-	if ply ~= LocalPlayer() then return end
-	local h = max(k, rush)
+	if ply ~= LocalPlayer() or not view or not view.angles then return end
+	-- (knocked down, both hooks run on the same picture: once is enough)
+	if viewed == view and viewedAt == FrameNumber() then return end
+	viewed, viewedAt = view, FrameNumber()
+	local h = max(k, rush * 0.6)
 	if h < 0.01 and puff < 0.01 and down < 0.05 then return end
-	local t = CurTime()
-	view.angles = view.angles + Angle(-2.6 * puff + 0.9 * sin(t * 0.9) * h + 1.2 * down * sin(t * 0.5), 0.8 * sin(t * 0.62) * h, (2.6 * sin(t * 0.74) * h + 1.6 * down * sin(t * 0.4) + 3 * over * sin(t * 2.7)))
-	if view.fov then view.fov = view.fov + 7 * rush * (1 - puff) - 4 * puff + 2.2 * k * sin(t * 1.1) end
+	local t, m = CurTime(), cvSway:GetFloat()
+	view.angles = view.angles + Angle(
+		-2.6 * puff + (2.4 * sin(t * 0.83) + 1.3 * sin(t * 1.9 + 2)) * h * m + 1.2 * down * sin(t * 0.5),
+		(4.2 * sin(t * 0.57) + 1.9 * sin(t * 1.37 + 1)) * h * m,
+		((9 * sin(t * 0.47) + 4 * sin(t * 1.13 + 1)) * h + 8 * over * sin(t * 1.9)) * m + 1.6 * down * sin(t * 0.4))
+	if view.fov then view.fov = view.fov + 7 * rush * (1 - puff) - 4 * puff + (6 * sin(t * 0.71) + 2 * sin(t * 1.7)) * k * m end
 end
 hook.Add("PostHGCalcView", "hg_tzp", View)
 hook.Add("PostPostHGCalcView", "hg_tzp", View)
+hook.Add("ShutDown", "hg_tzp", StopSong)
 
 -- the aim swims with it
 hook.Add("CreateMove", "hg_tzp", function(cmd)
-	if k < 0.35 and over < 0.05 and down < 0.3 then return end
+	if k < 0.2 and over < 0.05 and down < 0.3 then return end
 	local ply = LocalPlayer()
 	if not IsValid(ply) or not ply:Alive() or vgui.CursorVisible() then return end
-	local t, a = CurTime(), ((k - 0.35) * 0.05 + 0.13 * over + 0.03 * down) * FrameTime() * 66
+	local t, a = CurTime(), (max(k - 0.2, 0) * 0.08 + 0.13 * over + 0.03 * down) * FrameTime() * 66
 	if a <= 0 then return end
 	local ang = cmd:GetViewAngles()
 	ang.p = clamp(ang.p + sin(t * 1.3) * a, -89, 89)

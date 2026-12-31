@@ -433,7 +433,10 @@ local BLINK_COUNT_MAX = 4
             if (not noclipping) and maxS > minS then
                 t = math.Clamp((vlen - minS) / (maxS - minS), 0, 1); t = t ^ (eye.windCurve or 1.4) -- gentle start, ramps up at high speed
             end
-            local targetWind = noclipping and 0 or ((eye.windMax or 0.35) * t)
+            -- drugs that make you fast (Fury-13, Fury-16) keep the eyes open at any speed
+            local org = alive and lp.organism
+            local drugged = org and ((org.noradrenaline or 0) > 0.05 or (org.berserk or 0) > 0.05)
+            local targetWind = (noclipping or drugged) and 0 or ((eye.windMax or 0.35) * t)
             if bhopping then
                 local gust = math.sin(now * 23) * math.sin(now * 7.3) * 0.5 + math.sin(now * 3.1) * 0.5
                 targetWind = math.min(targetWind, eye.windMaxBhop) * (1 + 0.22 * gust)

@@ -12,6 +12,26 @@ local ENTITY, PLAYER, WEAPON = FindMetaTable("Entity"), FindMetaTable("Player"),
 if not ENTITY or not PLAYER or not WEAPON then return end
 local GetTable, GetOwner = ENTITY.GetTable, ENTITY.GetOwner
 
+-- IsValid is asked more than anything else (9000 times a frame with twenty people): it read .IsValid
+-- of the thing twice through the __index below. For what the engine knows it goes straight there now.
+local EntValid = ENTITY.IsValid
+local VALID = { [ENTITY] = EntValid, [PLAYER] = EntValid, [WEAPON] = EntValid }
+for _, name in ipairs({ "NPC", "Vehicle", "NextBot", "CSEnt" }) do
+	local meta = FindMetaTable(name)
+	if meta then VALID[meta] = EntValid end
+end
+local PHYS = FindMetaTable("PhysObj")
+if PHYS and PHYS.IsValid then VALID[PHYS] = PHYS.IsValid end
+local getmetatable = getmetatable
+function IsValid(object)
+	if not object then return false end
+	local known = VALID[getmetatable(object)]
+	if known then return known(object) end
+	local isvalid = object.IsValid
+	if not isvalid then return false end
+	return isvalid(object)
+end
+
 local kept = {}
 local function Clear() kept = {} end
 hook.Add("Think", "00_fast_index", Clear)

@@ -67,6 +67,8 @@ function SWEP:PrimarySpread()
 		mul = mul * (((organism.larm or 0) + (organism.rarm or 0) + 2) / 1 + ((organism.larmamputated and 5 or 0) + (organism.rarmamputated and 5 or 0)))
 		mul = mul * (owner.holdingWeapon and 2 or hg.PoseAim and hg.PoseAim(owner, self) or 1)
 		mul = mul * self.RecoilMul
+		-- one hand on it, a head in the other
+		if IsValid(owner:GetNWEntity("hgHead")) then mul = mul * (self:IsPistolHoldType() and 1.3 or 2.2) end
 		if hg.Dual and hg.Dual.Side(self) then mul = mul * hg.Dual.Recoil end
 		local sprintAimMul = self.GetSprintAimRecoil and self:GetSprintAimRecoil() or 1
 		mul = mul * sprintAimMul

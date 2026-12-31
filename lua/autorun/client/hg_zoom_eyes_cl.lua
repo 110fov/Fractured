@@ -120,12 +120,13 @@ hook.Add("PostDrawOpaqueRenderables", "hg_zoom_eyes_draw", function(bDepth, bSky
 		if not IsValid(ply) or not ply:Alive() then continue end
 		if ply == lply and IsLocalFirstPerson(lply) then continue end
 
-		local zooming = ply:GetNWBool("HG_Zooming", false)
-		local st = eyeStates[ply]
+		local zooms = ply:GetNWBool("HG_Zooming", false)
+		-- (you are high on TZP: everybody else has them out. homigrad/cl_tzp_faces.lua)
+		local zooming = zooms or hg.TZP and hg.TZP.Goofy and hg.TZP.Goofy(ply) > 0.1 or false		local st = eyeStates[ply]
 
 		if zooming then
 			if not st or not st.zooming then
-				local startAt = ply:GetNWFloat("HG_ZoomingAt", now)
+				local startAt = zooms and ply:GetNWFloat("HG_ZoomingAt", now) or now
 				if not startAt or startAt <= 0 then startAt = now end
 				st = { zooming = true, start = startAt }
 				eyeStates[ply] = st

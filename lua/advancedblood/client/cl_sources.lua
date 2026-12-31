@@ -484,6 +484,16 @@ function S.Update()
 				src.nextSync = now + 0.35
 				S.Sync(src)
 				local pulse, alive, blood = Z.Vitals(src.body or key, src.owner)
+				-- (fractured: the heart goes on for a while when the head is off, and the open neck shows it.
+				-- Only what drains by itself came out of it before, which was next to nothing)
+				if not alive and Z.StumpWounds(src.body or key) then
+					src.stumpAt = src.stumpAt or now
+					local since = now - src.stumpAt
+					if since < 24 then
+						alive, pulse = true, since < 6 and 115 or math.max(115 * (1 - (since - 6) / 18), 12)
+						blood = math.max(blood, 3200)
+					end
+				end
 				if src.alive and not alive then src.deathTime = src.deathTime or now end
 				if alive then src.deathTime = nil end
 				src.pulse, src.alive, src.blood = pulse, alive, blood

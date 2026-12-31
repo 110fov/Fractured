@@ -907,10 +907,20 @@ hook.Add("Player-Ragdoll think", "organism-think-client-blood", function(ply, en
 	end
 
 	local fountains = GetNetVar("fountains")
-	if fountains and fountains[ent] then
+	-- (a body that is made as the head comes off is not known here yet when that list arrives, and its
+	-- neck stayed dry: it says so itself)
+	local list = fountains and fountains[ent]
+	if not list and ent:IsRagdoll() and ent:GetNWBool("HG_HeadAmputated", false) then
+		list = ent.hgStumpStream
+		if not list then
+			local neck = ent:LookupBone("ValveBiped.Bip01_Neck1") or ent:LookupBone("ValveBiped.Bip01_Head1")
+			list = { neck and { bone = neck, lpos = ThatPlyIsFemale(ent) and Vector(4, 0, 0) or Vector(5, 0, 0), lang = Angle(0, 0, 0) } }
+			ent.hgStumpStream = list
+		end
+	end
+	if list then
 		-- a head stump pours several arterial streams; the entry is a list of
 		-- fountains (older single-table entries are still supported)
-		local list = fountains[ent]
 		if list.bone then list = { list } end
 
 		-- A headless body's heart stops almost at once, which left the stump
@@ -1231,6 +1241,9 @@ end
 
 function hg.GoreCalc(ent, ply)
 	-- torn in half: the wound covers it, there are no legs with stumps of their own
+	-- (nothing missing a moment ago: that is nearly everybody, and this ran for every pass of every picture)
+	if (ent.hgWholeTill or 0) > RealTime() and not ent.HG_HeadHidden then return end
+	local whole = not ent.HG_HeadHidden -- (hidden for one's own eyes: a mirror needs it back at once)
 	local halved = ent:IsRagdoll() and hg.TorsoGone and hg.TorsoGone(ent)
 	if halved then hg.TorsoCut(ent) end
 
@@ -1272,6 +1285,7 @@ function hg.GoreCalc(ent, ply)
 		if flagged then
 			org = {}
 		else
+			ent.hgWholeTill = RealTime() + 0.05
 			return
 		end
 	end
@@ -1327,6 +1341,9 @@ function hg.GoreCalc(ent, ply)
 
 			if !ent:GetManipulateBoneScale(bon):IsEqualTol(vecFull, 0.01) then
 				ent:ManipulateBoneScale(bon, vecFull)
+				-- (and the hand or the foot with it: left at nothing it drew the limb out to a thin string)
+				local tip = goreBones.ends[bone]
+				if tip and !ent:GetManipulateBoneScale(tip):IsEqualTol(vecFull, 0.01) then ent:ManipulateBoneScale(tip, vecFull) end
 			end
 
 			-- Broken legs are gameplay state only now. The old visual knee
@@ -1337,9 +1354,10 @@ function hg.GoreCalc(ent, ply)
 			continue
 		end
 		
+		whole = false
 		-- only the hand or the foot came off: everything above it stays
 		local code = bone ~= "head" and hg.StumpCode(ent, ply, bone) or 0
-		local cut = code >= 200
+		local cut = code >= 200 and code < 400
 		local bon = cut and goreBones.ends[bone] or goreBones[bone]
 		if cut then
 			nam = hg.LimbEndBone[bone]
@@ -1350,7 +1368,11 @@ function hg.GoreCalc(ent, ply)
 
 		-- the stump: what is gone folds away inside the limb, the wound closes the end (cl_stumps.lua)
 		if hg.TornOff and hg.TornOff(ent, bone) then continue end
-		if bone ~= "head" and hg.DrawStump(ent, ply, bone, bon, code) then continue end
+		if bone ~= "head" then
+			-- (not measured yet: drawn in, without the wound, for a few frames)
+			if !hg.DrawStump(ent, ply, bone, bon, code) then hg.FoldAway(ent, bon) end
+			continue
+		end
 
 		local mat = ent:GetBoneMatrix(bon)
 		local mat2 = ent:GetBoneMatrix(bon - 1)
@@ -1391,6 +1413,7 @@ function hg.GoreCalc(ent, ply)
 			headboom_mdl:DrawModel()
 		end
 	end
+	if whole and not halved then ent.hgWholeTill = RealTime() + 0.05 end
 end
 
 local prank = {}

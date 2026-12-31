@@ -34,7 +34,9 @@ end
 function E.Blind(ply) return ply:GetNWBool("hgBlind", false) end
 function E.Sight(ply) return max(E.K(ply), E.Blind(ply) and 1 or 0) end
 -- the hands are over the eyes and good for nothing else
-function E.Holding(ply) return E.K(ply) > 0.42 end
+-- (gas: for as long as they stumble about)
+function E.Holds(kind) return kind == E.GAS and 0.16 or 0.42 end
+function E.Holding(ply) return E.K(ply) > E.Holds(E.Kind(ply)) end
 
 local function Standing(ply)
 	return ply:Alive() and not ply:InVehicle() and ply:GetMoveType() == MOVETYPE_WALK
@@ -59,6 +61,14 @@ hook.Add("Move", "hg_eyes_hurt", function(ply, mv)
 	own:Rotate(Angle(0, turn * w, 0))
 	own:Mul(Lerp(w, 1, much))
 	own:Add(push * (w * 0.9))
+	-- gas: they hardly decide any more where the feet go. Something pulls them one way, then another,
+	-- also when they would rather stand still (the same on server and client: only time and who it is)
+	if E.Kind(ply) == E.GAS then
+		local t, id = CurTime(), ply:EntIndex()
+		own:Mul(Lerp(w, 1, 0.62))
+		local a = sin(t * 0.83 + id * 1.7) * 2.6 + sin(t * 0.31 + id * 4.1) * 3.4
+		own:Add(Vector(math.cos(a), sin(a), 0) * (64 * w * (0.62 + 0.38 * sin(t * 1.9 + id))))
+	end
 	local n = own:Length()
 	if n < 2 and l < 2 then return end
 	mv:SetForwardSpeed(own:Dot(yaw:Forward()))
@@ -88,6 +98,30 @@ local SAY = {
 }
 local BETTER = { "I can almost open them again...", "Everything's blurry... but it's coming back.", "Still stings like hell..." }
 
+-- a scream when it gets them, then they sob and cry for as long as it burns (recorded voices; the
+-- mouth moves with them)
+local CRIES = {
+	male = { "armartery/male/sob_1.mp3", "armartery/male/sob_2.mp3", "armartery/male/sob_3.mp3" },
+	female = { "armartery/female/femalecry.mp3", "armartery/female/sob_1.mp3", "armartery/female/sob_2.mp3", "armartery/female/sob_3.mp3" },
+}
+local function Hush(ply)
+	local s = ply.hgEyesVoice
+	ply.hgEyesVoice = nil
+	if s and IsValid(s[1]) then s[1]:StopSound(s[2]) end
+end
+local function Cry(ply, scream)
+	local now = CurTime()
+	ply.hgEyesCry = now + (scream and rand(2.6, 3.6) or rand(4.4, 6.2))
+	if not scream and (ply.hgVoiceBusy or 0) > now then ply.hgEyesCry = now + 1 return end
+	local sex = ThatPlyIsFemale and ThatPlyIsFemale(ply) and "female" or "male"
+	local ent = hg.GetCurrentCharacter(ply)
+	if not IsValid(ent) then return end
+	Hush(ply)
+	local snd = scream and "zcitysnd/" .. sex .. "/pain_" .. random(8) .. ".mp3" or CRIES[sex][random(#CRIES[sex])]
+	ply.hgEyesVoice = { ent, snd }
+	ent:EmitSound(snd, scream and 82 or 72, random(96, 104), 1, CHAN_VOICE)
+end
+
 function hg.HurtEyes(ply, kind, k, len)
 	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
 	local org = ply.organism
@@ -97,21 +131,27 @@ function hg.HurtEyes(ply, kind, k, len)
 	if left > k then k = left end
 	ply:SetNWInt("hgEyesKind", kind)
 	ply:SetNWFloat("hgEyesK", k)
-	ply:SetNWFloat("hgEyesAt", CurTime())
+	-- (more of it while the hands are there already: they stay where they are, it only lasts longer)
+	ply:SetNWFloat("hgEyesAt", CurTime() - (left > 0.3 and 0.13 or 0))
 	ply:SetNWFloat("hgEyesLen", len or 12)
 	ply.hgEyesTold, ply.hgEyesCough = nil, CurTime() + rand(0.6, 1.4)
 	ply.suiciding = false
 	if org.otrub then return end
 	if IsValid(ply.hgEyesNoSwitch) then ply.hgEyesNoSwitch = nil end
 	local wep = ply:GetActiveWeapon()
-	if k > 0.42 and Standing(ply) and IsValid(wep) and wep:GetClass() ~= "weapon_hands_sh" and ply:HasWeapon("weapon_hands_sh") then
+	if k > E.Holds(kind) and Standing(ply) and IsValid(wep) and wep:GetClass() ~= "weapon_hands_sh" and ply:HasWeapon("weapon_hands_sh") then
 		ply:SelectWeapon("weapon_hands_sh")
 	end
-	if ply.Notify then ply:Notify(SAY[kind][random(#SAY[kind])], 6, "eyes_hurt", 0) end
+	if kind == E.GAS and left < 0.3 then
+		Cry(ply, true)
+		ply.hgEyesCough = CurTime() + rand(2.4, 3.4)
+	end
+	if ply.Notify and left < 0.3 then ply:Notify(SAY[kind][random(#SAY[kind])], 6, "eyes_hurt", 0) end
 end
 
 function E.Clear(ply)
 	ply:SetNWFloat("hgEyesLen", 0)
+	Hush(ply)
 	local s = hg.Gestures and hg.Gestures.on and hg.Gestures.on[ply]
 	if s and s.o.name == "hurteyes" then hg.Gestures.Stop(ply) end
 end
@@ -136,6 +176,12 @@ timer.Create("hg_eyes_hurt", 0.1, 0, function()
 			end
 		elseif mine then
 			G.Stop(ply)
+		end
+		if out then Hush(ply)
+		elseif k > 0.14 and E.Kind(ply) == E.GAS and now > (ply.hgEyesCry or 0) then
+			-- (as long as it is at its worst also another scream)
+			Cry(ply, k > 0.6 and random() < 0.35)
+			ply.hgEyesCough = max(ply.hgEyesCough or 0, now + rand(2.6, 4))
 		end
 		if not out and k > 0.2 and E.Kind(ply) == E.GAS and now > (ply.hgEyesCough or 0) then
 			ply.hgEyesCough = now + rand(1.6, 4)

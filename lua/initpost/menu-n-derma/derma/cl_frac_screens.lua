@@ -151,14 +151,9 @@ hg.FracCredits = {
     { id = "STEAM_0:0:580791802", tier = 2, roles = { "DEVELOPER" },              made = "Fizzy made the burning visuals and settings menu then he sold his pc for a wrestling career or something i dont even know bro. He will be back soon." }, -- FIZZYSPITE
 }
 
--- the people who made MeleeCity
-hg.FracCreditsMelee = {
-    { id = "STEAM_0:0:722358330", tier = 1, roles = { "MELEECITY" }, made = "Kazoo made anything here from meleecity / remorse." }, -- kazoo
-    { id = "STEAM_0:0:777844892", tier = 2, roles = { "MELEECITY" }, made = "Crow is just a bebeh / i have no idea what he has made." }, -- CROW
-}
-
 -- people whose work helped build Fractured
 hg.FracThanks = {
+    { id = "STEAM_0:0:722358330", tier = 1, roles = { "THANKS" }, made = "Kazoo made anything here from meleecity / remorse." }, -- kazoo
     { id = "STEAM_0:0:635171750", tier = 1, roles = { "THANKS" }, made = "Made the Fractured logo." },
     { id = "STEAM_0:0:601135498", tier = 2, roles = { "THANKS" }, made = "Features taken from Judge and his blood effects." },
     { id = "STEAM_0:1:522363077", tier = 2, roles = { "THANKS", "FUNDING" }, made = "Overdosing visual effects and funding me and grandpapa by pumping his api keys in us through major parts of development." },
@@ -252,9 +247,9 @@ function hg.OpenCreditsMenu(opts)
     })
     local content = scr.Content
     local cw, ch = content:GetWide(), content:GetTall()
-    local c1W = math.floor(cw * 0.44)
-    local c2W = math.floor((cw - c1W) / 2)
-    local X1, X2, X3 = c1W / 2, c1W + c2W / 2, c1W + c2W * 1.5 -- column centres
+    local c1W = math.floor(cw * 0.56)
+    local c2W = cw - c1W
+    local X1, X2 = c1W / 2, c1W + c2W / 2 -- column centres
     local headH = U(126)
     local n = 0
 
@@ -300,11 +295,9 @@ function hg.OpenCreditsMenu(opts)
     local bodyH = ch - headH
     Pyramid(hg.FracCredits, 0, headH, c1W, bodyH, U(220), { 1, 0.86 })
     Pyramid(hg.FracThanks, c1W, headH, c2W, bodyH, U(200), { 1, 1 })
-    Pyramid(hg.FracCreditsMelee, c1W + c2W, headH, c2W, bodyH, U(200), { 1, 1 })
 
-    -- a heading over each column: the two logos, and the thanks
+    -- a heading over each column: the logo, and the thanks
     local fracLogo = Material("fractured/logo.png", "smooth mips")
-    local meleeLogo = Material("fractured/meleecity_logo.png", "smooth mips")
     local opened = RealTime()
     local function Logo(mat, cx, cy, maxW, maxH, a, u0, v0, u1, v1)
         if not mat or mat:IsError() then return false end
@@ -370,14 +363,10 @@ function hg.OpenCreditsMenu(opts)
         if not Logo(fracLogo, X1, cy, c1W * 0.5, U(72), a) then
             K.Text(K.Say("cr h1", "Fractured", 0.1), "FracK_Head", X1, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end
-        if not Logo(meleeLogo, X3, cy, c2W * 0.72, U(84), a, 0.05, 0.3, 0.96, 0.72) then
-            K.Text(K.Say("cr h3", "Meleecity", 0.3), "FracK_Head", X3, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        end
         K.Text(K.Say("cr h2", "Special thanks", 0.2), "FracK_Head", X2, cy, Color(232, 229, 221, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         local sub = Color(150, 146, 139, 255 * a)
         draw.SimpleText(K.Say("cr s1", "Who makes it", 0.25), "FracK_Text", X1, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         draw.SimpleText(K.Say("cr s2", "Their work helped build it", 0.35), "FracK_Text", X2, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        draw.SimpleText(K.Say("cr s3", "Who made Meleecity", 0.45), "FracK_Text", X3, U(88), sub, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     end
     return scr
 end

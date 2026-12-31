@@ -5,6 +5,7 @@
 --   push force (weapon_hands_sh.lua)
 --   kick force (sh_mightyfootengaged.lua)
 --   blunt melee damage (below)
+--   strength in a body slam (movement/sh_bodyslam.lua)
 -- (admin) hg_brawler [name / me / all] [on / off]: gives anybody all of it without being a traitor. On its
 -- own it switches yours on and off. It stays through death and new rounds until it is switched off
 -- Tune the numbers here.
@@ -17,6 +18,7 @@ hg.Brawler = {
 	push = 1.5,
 	kick = 1.2,
 	blunt = 1.15,
+	slam = 1.22, -- every press in the struggle of a body slam, lifting or held (movement/sh_bodyslam.lua)
 }
 
 function hg.IsBrawler(ply)

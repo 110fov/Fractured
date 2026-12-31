@@ -12,6 +12,7 @@ SWEP.ViewModel = ""
 -- dropped model. Its frame: barrel along +X, butt plate at X -10.2, stock wrist X -1..1, bore at Z 4.33,
 -- sight tops at Z 5.16, muzzle at X 34.8
 SWEP.WorldModel = "models/worldmodels/w_kf2_winchester.mdl"
+SWEP.FloorBox = { Vector(-10.2, -0.9, -0.8), Vector(34.8, 0.9, 5.2) }
 -- animated model (KF2 rig, has ValveBiped hand + finger helper bones for the hands to follow)
 -- idle frame 0: RW_Weapon at (4.46, 0, -3.18), sight tops at Z -0.02, bore at Z -0.85, muzzle at X 35.65,
 -- ValveBiped R Hand at (-0.52, -1.21, -2.71)
