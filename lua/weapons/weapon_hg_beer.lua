@@ -31,7 +31,7 @@ SWEP.modeValuesdef = { [1] = { 1, true } }
 -- strength: against a bottle of beer. whole: seconds to empty it. rad: how thick where it is held.
 -- top, grip: along the model. turn: the label away from the palm.
 -- cap: the model of the top, how far its middle sits under the rim, how high it is, what it sounds like
-SWEP.Bottle = { strength = 1, whole = 8, rad = 1.42, top = 5.3, grip = -1.2, turn = 0, fizz = true, twist = true,
+SWEP.Bottle = { strength = 1, whole = 8, rad = 1.42, top = 5.3, grip = -1.2, turn = -60, fizz = true, twist = true,
 	cap = { "models/fractured/drink_beer_cap.mdl", 0.06, 0.3, "metal" }, empty = "weapon_hg_beer_empty" }
 SWEP.offsetVec, SWEP.offsetAng = Vector(3, -2, -1.2), Angle(0, 0, 180)
 if CLIENT then
@@ -226,7 +226,7 @@ function SWEP:FracHold(ply, ent)
 	H.Pole(ply, "R", H.ElbowFor(fr, "R", wrist, ang), st.w)
 	H.Place(ply, self, "R", wrist, ang, E(st.w))
 	local thick = clamp((B.rad - 1.8) / 0.9, -0.5, 1)
-	H.Fingers(ply, "R", { Lerp(thick, -38, -26), Lerp(thick, -50, -40), Lerp(thick, -30, -24), w = st.w, at = G - fd * (B.rad * 0.2) + C * 1.6 - n * -(B.rad + 0.3), atw = 0.8 })
+	H.Fingers(ply, "R", { Lerp(thick, -38, -26), Lerp(thick, -50, -40), Lerp(thick, -30, -24), w = st.w, at = G - fd * (B.rad + 0.7) + n * (B.rad * 0.5) + C * 1.4, atw = 0.8 })
 	-- where the bottle is in that hand
 	-- (up along the neck, the label away from the palm)
 	local ba = Turn(n, C, B.turn):AngleEx(C)

@@ -7,7 +7,7 @@ SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.WorldModel = "models/fractured/drink_wine_empty.mdl"
 SWEP.WorldModelExchange = "models/fractured/drink_wine_empty.mdl"
-SWEP.weaponPos = Vector(-0.2, -0.5, 1.8)
+SWEP.weaponPos = Vector(-0.24, -1.1, -0.5)
 SWEP.Chunks = {}
 SWEP.BreakInto = "weapon_hg_wine_broken"
 if CLIENT then

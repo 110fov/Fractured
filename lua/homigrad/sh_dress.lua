@@ -125,8 +125,9 @@ for _, s in ipairs({ "L", "R" }) do
 	SPOTS[k .. "ankle"] = { n = 2 }
 end
 D.Spots = SPOTS
--- the middle of the parts that do not lie round their bone, across it (y: to the back, z: to the right)
-local MIDDLE = { head = { -0.6, 0 }, chest = { -1.5, 0 }, belly = { -1.5, 0 } }
+-- the middle of the parts that do not lie round their bone, across it, measured on the models
+-- (the head: y to the back, z to the right. the spine: y to the front, z to the left)
+local MIDDLE = { head = { -1.3, 0 }, chest = { 1.7, 0 }, belly = { 1.6, 0 } }
 
 -- "lfore@6" -> "lfore", spot 1, way 2
 function D.Split(place)
@@ -147,12 +148,14 @@ function D.SpotOf(wound, ent, zone)
 	local spot, mid = 0, nil
 	if zone == "head" then
 		-- (x: up, y: to the back, z: to the right)
-		spot = p.x < 1.4 and 3 or p.x > 5.6 and 4 or p.y < -1.5 and p.x < 4.4 and (p.z > 0.4 and 2 or p.z < -0.4 and 1) or 0
+		spot = p.x < 1.4 and 3 or p.x > 5.6 and 4 or p.y < -1.5 and p.x < 4.4 and (p.z > 0.4 and 1 or p.z < -0.4 and 2) or 0
 	elseif zone == "chest" then
-		if bone == "L_Clavicle" then spot = 2 elseif bone == "R_Clavicle" then spot = 3
-		else spot = p.x < 2.5 and 0 or 1 end
+		-- (2: over the right shoulder, 3: over the left one)
+		if bone == "L_Clavicle" then spot = 3 elseif bone == "R_Clavicle" then spot = 2
+		elseif bone == "Spine4" or p.x > 5.4 then spot = p.z > 3.5 and 3 or p.z < -3.5 and 2 or 1
+		else spot = p.x < 2.6 and 0 or 1 end
 	elseif zone == "belly" then
-		spot = bone == "Pelvis" and 0 or bone == "Spine" and 1 or p.x < 1.5 and 2 or 3
+		spot = bone == "Pelvis" and 0 or bone == "Spine" and (p.x < 1.3 and 1 or 2) or p.x < -2.8 and 1 or p.x < 0.3 and 2 or 3
 	elseif zone:find("ankle", 1, true) then spot = (bone:find("Foot", 1, true) or bone:find("Toe", 1, true)) and 1 or 0
 	elseif S.from then
 		local id = IsValid(ent) and ent:LookupBone("ValveBiped.Bip01_" .. S.child)
@@ -163,7 +166,11 @@ function D.SpotOf(wound, ent, zone)
 	end
 	local M = MIDDLE[zone]
 	local y, z = p.y - (M and M[1] or 0), p.z - (M and M[2] or 0)
-	if M and bone ~= 'Pelvis' and not bone:find('Clavicle', 1, true) then mid = y * y + z * z > 4 end
+	-- these lie another way round: turned into front and left like the spine
+	if bone == "Pelvis" then y, z = p.z, p.x
+	elseif bone == "L_Clavicle" then y, z = p.z, 0
+	elseif bone == "R_Clavicle" then y, z = -p.z, 0 end
+	if M then mid = y * y + z * z > 1 end
 	return spot, mid and math.floor((math.atan2(z, y) / (2 * pi) % 1) * 8 + 0.5) % 8 + 1 or 0
 end
 
@@ -684,7 +691,7 @@ net.Receive("hg_dress", function()
 	s.under, s.load, s.p, s.want, s.phase = net.ReadUInt(3), net.ReadUInt(8), 0, 0, nil
 	s.sc = net.ReadBool()
 	local where = net.ReadUInt(5)
-	s.side = net.ReadUInt(4)
+	s.bleeds = net.ReadUInt(4)
 	if not IsValid(ply) or not s.zone then return end
 	s.ply, s.info = ply, INFO[s.zone]
 	s.tq = s.info.tq
@@ -1373,7 +1380,7 @@ function D.DrawOn(ent)
 					local at = s.c.at
 					local out = (s.target == ply and Mouth(s.c) - at or s.c.fr.mid - at):GetNormalized() * 8
 					if s.target == ply then out = out + s.c.fr.fwd * (s.info.arm and 2 or 9) else out = out + s.c.fr.up * 5 end
-					s.spot = s.side > 0 and W.SideOf(rings, s.side) / 8 or math.floor(W.PhaseOf(m, rings, at + out) * 8 + 0.5) % 8 / 8
+					s.spot = s.bleeds > 0 and W.SideOf(rings, s.bleeds) / 8 or math.floor(W.PhaseOf(m, rings, at + out) * 8 + 0.5) % 8 / 8
 					who.hgWrapSpot = who.hgWrapSpot or {}
 					who.hgWrapSpot[s.place] = s.spot * 8
 				end

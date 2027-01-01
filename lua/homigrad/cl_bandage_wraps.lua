@@ -645,6 +645,8 @@ end
 function W.SideOf(rings, side)
 	local ring, a = rings[1], (side - 1) / 4 * pi
 	local d = Vector(0, cos(a), sin(a))
+	-- the pelvis: its y points up, z to the front and x to the left
+	if abs(ring.u:Cross(ring.v).y) > 0.7 then d = Vector(sin(a), 0, cos(a)) end
 	return floor((math.atan2(d:Dot(ring.v), d:Dot(ring.u)) / (2 * pi) % 1) * 8 + 0.5) % 8
 end
 

@@ -1203,16 +1203,13 @@ else
 			if id and id >= 0 then model:SetBodygroup(id, 1) end
 		end
 
+		-- (hg.get_children gives a list that everybody shares: writing the name of the bone into it
+		-- made every body with this model vanish)
 		for k, v in pairs(hg.amputatedlimbs2) do
-			local children = hg.get_children(ent, k)
-			table.insert(children, k)
-
-			for k2, v2 in ipairs(children) do
-				if ent.bandaged_limbs[v2] and ent.organism and ent.organism[hg.amputatedlimbs2[v2].."amputated"] then
-					local group = ThatPlyIsFemale(ent) and BodyGroupsFemale[v2] or BodyGroupsMale[v2]
-					local id = group and model:FindBodygroupByName(group)
-					if id and id >= 0 then model:SetBodygroup(id, 0) end
-				end
+			if ent.organism and ent.organism[v .. "amputated"] then
+				local group = ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k]
+				local id = group and model:FindBodygroupByName(group)
+				if id and id >= 0 then model:SetBodygroup(id, 0) end
 			end
 		end
 

@@ -7,7 +7,7 @@ SWEP.PrintName = "Wine"
 SWEP.Instructions = "Hold LMB: pull the cork, then drink. Stronger than beer: a whole bottle and you are properly drunk. The empty bottle is a weapon."
 SWEP.WorldModel = "models/fractured/drink_wine.mdl"
 SWEP.modeNames = { [1] = "wine" }
-SWEP.Bottle = { strength = 1.7, whole = 11, rad = 1.7, top = 6.86, grip = -1.6, turn = 0, fizz = false, twist = false, -- (left out they would come from the beer)
+SWEP.Bottle = { strength = 1.7, whole = 11, rad = 1.7, top = 6.86, grip = -1.6, turn = -60, fizz = false, twist = false, -- (left out they would come from the beer)
 	cap = { "models/fractured/drink_wine_cork.mdl", 0.1, 0.84, "cork" }, empty = "weapon_hg_wine_empty" }
 SWEP.offsetVec = Vector(3, -2.3, -1.6)
 if CLIENT then

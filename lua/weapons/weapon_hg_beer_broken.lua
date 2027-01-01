@@ -3,6 +3,7 @@ if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_hg_bottlebroken4"
 SWEP.PrintName = "Broken Beer Bottle"
 SWEP.Instructions = "The neck is still in one piece, the rest is sharp.\n\nLMB to stab.\nRMB to block."
+SWEP.weaponPos = Vector(-0.05, 2.5, 0.5) -- (the neck in the middle of the fist)
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.WorldModel = "models/fractured/drink_beer_broken.mdl"

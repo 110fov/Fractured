@@ -958,15 +958,11 @@ else
 				model:SetBodygroup(model:FindBodygroupByName( ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k] or ""), 1)
 			end
 
+			-- (not into the list of hg.get_children: everybody shares it)
 			for k, v in pairs(hg.amputatedlimbs2) do
-				local children = hg.get_children(ent, k)
-				table.insert(children, k)
-				
-				for k2, v2 in ipairs(children) do
-					if ent.bandaged_limbs[v2] and ent.organism and ent.organism[hg.amputatedlimbs2[v2].."amputated"] then
-						model:SetBodygroup(model:FindBodygroupByName( ThatPlyIsFemale(ent) and BodyGroupsFemale[v2] or BodyGroupsMale[v2] or ""), 0)
-					end
-				end
+				local group = ent.organism and ent.organism[v .. "amputated"] and (ThatPlyIsFemale(ent) and BodyGroupsFemale[k] or BodyGroupsMale[k])
+				local id = group and model:FindBodygroupByName(group)
+				if id and id >= 0 then model:SetBodygroup(id, 0) end
 			end
 
 			model.BodygroupsApplied = true
