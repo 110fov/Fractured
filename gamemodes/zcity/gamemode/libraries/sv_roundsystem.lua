@@ -27,7 +27,8 @@ zb.BlockedModes.dm_africa = true
 zb.BlockedModes.dm_london = true
 zb.BlockedModes.lunatics = true
 zb.BlockedModes.undercover = true
-if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense/dm_africa/dm_london/lunatics/undercover blocked, indian_war rare") end
+zb.BlockedModes.shootout = true -- (2027-01-01)
+if SERVER then print("[zcity] queue filters: pathowogen/tension/fear/shooter/criresp/nwar/defense/dm_africa/dm_london/lunatics/undercover/shootout blocked, indian_war rare") end
 
 function zb.CanQueueMode(key)
 	return isstring(key) and key ~= "" and not (zb.BlockedModes and zb.BlockedModes[key])

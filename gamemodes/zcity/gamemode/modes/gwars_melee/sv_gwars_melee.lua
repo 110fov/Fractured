@@ -21,7 +21,8 @@ function MODE.GuiltCheck(Attacker, Victim, add, harm, amt)
 	return 1, true--returning true so guilt bans
 end
 
-util.AddNetworkString("gwars_start")
+-- (names of its own: with those of Gang Wars its client file took them away from that mode)
+util.AddNetworkString("gwars_melee_start")
 function MODE:Intermission()
 	game.CleanUpMap()
 
@@ -34,7 +35,7 @@ function MODE:Intermission()
 		ply:SetupTeam(ply:Team())
 	end
 
-	net.Start("gwars_start")
+	net.Start("gwars_melee_start")
 	net.Broadcast()
 end
 
@@ -242,10 +243,10 @@ end
 function MODE:CanSpawn()
 end
 
-util.AddNetworkString("gwars_roundend")
+util.AddNetworkString("gwars_melee_roundend")
 function MODE:EndRound()
 	timer.Simple(2,function()
-		net.Start("gwars_roundend")
+		net.Start("gwars_melee_roundend")
 		net.Broadcast()
 	end)
 

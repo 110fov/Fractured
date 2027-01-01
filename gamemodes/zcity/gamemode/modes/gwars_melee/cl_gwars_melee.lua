@@ -8,7 +8,7 @@ local MeleeEndHandle
 
 local MusicVolume = GetConVar("snd_musicvolume")
 
-net.Receive("gwars_start", function()
+net.Receive("gwars_melee_start", function()
 	if zb.CROUND ~= "gwars_melee" then return end
 
 	if MeleeIntroHandle then MeleeIntroHandle:FadeOut(1.0) end
@@ -173,7 +173,7 @@ function MODE:HUDPaint()
 end
 
 local CreateEndMenu
-net.Receive("gwars_roundend", function()
+net.Receive("gwars_melee_roundend", function()
 	if zb.CROUND ~= "gwars_melee" then return end
 
 	ended = true
