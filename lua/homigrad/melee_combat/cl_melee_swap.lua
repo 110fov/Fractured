@@ -61,6 +61,16 @@ local PUSH = { weapon_hg_pushdagger = true }
 local ROLL = { weapon_hg_boxcutter = true, weapon_hg_swissknife = true, weapon_buck200knife = false }
 -- (the left one of two: homigrad/sh_dual_wield.lua)
 function MS.Roll(class) return ROLL[class] end
+-- Held for a thrust a knife leans towards the fingers. Leaning about the middle of the palm the handle of this
+-- one came out through the first two of them: it leans less, and about the top of the fist, between the first
+-- finger and the thumb. { how much of the lean, how far up the fist }. Only the stab; the slash stays as it is
+local LEAN = { weapon_pocketknife = { 0.7, 1.8 } }
+-- (the left one of two: homigrad/sh_dual_wield.lua)
+function MS.Lean(class) return LEAN[class] end
+local function Slant(s)
+	local l = s.lean
+	return s.cur.slant * (l and Lerp(s.slash, l[1], 1) or 1)
+end
 local downward = {} -- class -> the model is made blade down
 local function Down(wep)
 	local c = wep:GetClass()
@@ -274,6 +284,7 @@ function MS.Stance(wep, owner)
 	s.t0, s.t1 = ((not thrust) == not down) and 1 or 0, down and 1 or 0 -- stab mode, slash mode
 	if PUSH[wep:GetClass()] then s.t0, s.t1 = 0, 0 end
 
+	s.lean = LEAN[wep:GetClass()]
 	s.roll = ROLL[wep:GetClass()]
 	if s.roll == nil then s.roll = down end
 
@@ -446,7 +457,7 @@ local function Move(wep, pos, ang, eye, w, add, tilt, side)
 	local cur = s.cur
 	-- where the blade points out of the hand, as it is turned in there now
 	local blade, over = Vector(wep.hgMeasure.axis), Angle()
-	over:RotateAroundAxis(PALM, 180 * Lerp(s.slash, s.t0, s.t1) + cur.slant)
+	over:RotateAroundAxis(PALM, 180 * Lerp(s.slash, s.t0, s.t1) + Slant(s))
 	blade:Rotate(over)
 	local h = Basis(blade, PALM, cur.to, cur.palm)
 	h:RotateAroundAxis(Vector(0, 1, 0), tilt)
@@ -519,7 +530,7 @@ local function Turned(wep)
 	if s and s.t0 and s.cur then
 		local look = wep.hgLook and 1 - Ease(wep.hgLook.w or 0) or 1
 		if not x then
-			local deg = (180 * Lerp(s.slash, s.t0, s.t1) + s.cur.slant) * look * s.held
+			local deg = (180 * Lerp(s.slash, s.t0, s.t1) + Slant(s)) * look * s.held
 			if deg == 0 then return end
 			return deg, 0
 		end
@@ -527,7 +538,7 @@ local function Turned(wep)
 		local k = Ease((x - TURN_FROM) / (TURN_TO - TURN_FROM))
 		local was, to = s.t1, s.t0
 		if wep.hgSwapMode then was, to = to, was end
-		return was * 180 + (was == to and 360 or 540) * k + s.cur.slant, 2.4 * math.sin(k * math.pi)
+		return was * 180 + (was == to and 360 or 540) * k + Slant(s), 2.4 * math.sin(k * math.pi)
 	end
 	if not x then return end
 	local k = Ease((x - TURN_FROM) / (TURN_TO - TURN_FROM))
@@ -591,6 +602,9 @@ function MS.TurnModel(wep, model, pos, ang, hand)
 	end
 	if not hand then return pos, ang end
 	local at, axis = Palm(hand)
+	local s = wep.hgStance
+	-- (up the fist, on the side of the thumb)
+	if s and s.lean and not wep.ModePoses then at = at - hand:GetAngles():Up() * (s.lean[2] * (1 - s.slash)) end
 	local off, turn = pos - at, Angle()
 	local roll, along = Rolled(wep, hand)
 	ang = Angle(ang)

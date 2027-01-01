@@ -852,7 +852,7 @@ local function Lies(ply, act, left)
 	if roll == nil then roll = h.down end
 	local fake = {
 		GetOwner = function() return ply end, hgMeasure = h.measure, hgSwapAt = act.hgSwapAt, hgSwapMode = act.hgSwapMode, hgLook = act.hgLook,
-		hgStance = { t0 = Way(s and s.t0 or 0), t1 = Way(s and s.t1 or 0), slash = s and s.slash or 0, cur = s and s.cur or { slant = 0 }, held = s and s.held or 1, roll = s and roll or false },
+		hgStance = { t0 = Way(s and s.t0 or 0), t1 = Way(s and s.t1 or 0), slash = s and s.slash or 0, cur = s and s.cur or { slant = 0 }, held = s and s.held or 1, roll = s and roll or false, lean = s and MS.Lean and MS.Lean(left.hgTwinOf or left:GetClass()) or nil },
 	}
 	local hand = Matrix()
 	return h, Mat(MS.TurnModel(fake, nil, h.rel:GetTranslation(), h.rel:GetAngles(), hand))
