@@ -1,6 +1,10 @@
 <div align="center">
 
-# Fractured 
-work in progress https://discord.gg/eyTEX6NbuH
+# 𝙵𝚛𝚊𝚌𝚝𝚞𝚛𝚎𝚍
+as reality shatters around us
 
-the next time you say some bullshit like this im going to hang you by the nuts
+https://discord.gg/XYkMdKKrnw
+
+content: [https://www.steamcommunity.com/sharedfiles/filedetails/?id=3833689075](https://www.steamcommunity.com/sharedfiles/filedetails/?id=3833689075)
+
+</div>
