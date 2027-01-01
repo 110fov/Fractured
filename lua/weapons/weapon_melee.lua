@@ -1876,6 +1876,7 @@ end
 function SWEP:PrimaryAttack()
     if not game.SinglePlayer() and not IsFirstTimePredicted() then return end
     local ply = self:GetOwner()
+    if hg.HammerKnife and hg.HammerKnife.Input(self) then return end
 
     -- LMB+RMB throw: route through the exact secondary-attack path the
     -- hatchet uses, so the attack2 wind-up animation and gesture play before
@@ -1883,6 +1884,7 @@ function SWEP:PrimaryAttack()
     -- a blade in each hand: every arm has its own button (homigrad/sh_dual_wield.lua)
     if hg.Dual then hg.Dual.Swing(self) end
     if IsValid(ply) and self.IsThrowableWeapon and self:IsThrowableWeapon() and not self.hgDualBlade
+        and not (hg.Dual and hg.Dual.IsBlades(self))
         and hg.KeyDown(ply, IN_ATTACK2) then
         -- Do not restart the wind-up while a forced throw is already queued.
         if self.hgThrowForceUntil and self.hgThrowForceUntil > CurTime() then return end

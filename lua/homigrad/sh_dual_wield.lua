@@ -1,4 +1,4 @@
--- Two at once: two pistols, two small blades, or a briefcase in the left hand and a pistol in the right.
+-- Two at once: two pistols, two small blades, a hammer and knife, or a briefcase and pistol.
 -- With one in the hand, taking another one (off the ground or out of the pocket) asks first: E holds
 -- both, R only changes. Pistols: the left button fires the left one, the right button the right one. No
 -- sights, more recoil and no hand free to reload. Blades: every arm swings with its own button, and held
@@ -27,10 +27,17 @@ local BLADES = {}
 for _, c in ipairs({ "weapon_melee", "weapon_buck200knife", "weapon_kabar", "weapon_kitchenknife", "weapon_sogknife", "weapon_pocketknife", "weapon_bayonet", "weapon_tridagger",
 	"weapon_scalpel", "weapon_screwdriver", "weapon_hg_scissors", "weapon_hg_boxcutter", "weapon_hg_razor", "weapon_hg_swissknife", "weapon_hg_taiga", "weapon_hg_glassshard", "weapon_hg_glassshard_taped",
 	"weapon_hg_kukri", "weapon_hg_cleaver", "weapon_hg_pushdagger", "weapon_hatchet", "weapon_tomahawk", "weapon_hatchethmcd" }) do BLADES[c] = true BLADES[c .. "_twin"] = true end
-local GUN, BLADE, CASE = 1, 2, 3
+-- These knives have a point and a lodged model. The hammer stays in the right hand.
+local KNIVES = {}
+for _, c in ipairs({ "weapon_melee", "weapon_buck200knife", "weapon_kabar", "weapon_kitchenknife", "weapon_sogknife", "weapon_pocketknife", "weapon_bayonet", "weapon_tridagger" }) do KNIVES[c] = true end
+local GUN, BLADE, CASE, HAMMER = 1, 2, 3, 4
+function D.IsHammer(wep)
+	return IsValid(wep) and (wep.hgTwinOf or wep:GetClass()) == "weapon_hammer"
+end
 function D.Kind(wep)
 	if not IsValid(wep) then return end
 	if wep:GetClass() == "weapon_hg_briefcase" then return not (wep.GetGone and wep:GetGone()) and CASE or nil end
+	if D.IsHammer(wep) then return HAMMER end
 	if D.Fits(wep) then return GUN end
 	return BLADES[wep:GetClass()] and wep.ismelee2 and BLADE or nil
 end
@@ -39,6 +46,10 @@ local function Pair(a, b)
 	local k, l = D.Kind(a), D.Kind(b)
 	if not k or not l or a == b then return false end
 	if k == CASE or l == CASE then return k == GUN or l == GUN end
+	if k == HAMMER or l == HAMMER then
+		local knife = k == HAMMER and b or a
+		return KNIVES[knife.hgTwinOf or knife:GetClass()] == true and knife.ismelee2 == true
+	end
 	return k == l
 end
 
@@ -359,6 +370,7 @@ if SERVER then
 	function D.Start(ply, gun)
 		local act = ply:GetActiveWeapon()
 		if not IsValid(gun) or gun == act or gun:GetOwner() ~= ply or not Pair(act, gun) or D.Kind(act) == CASE then return end
+		if D.IsHammer(gun) then return end
 		if ply:GetNetVar("flashlight", false) then
 			ply:SetNetVar("flashlight", false)
 			if IsValid(ply.flashlight) then ply.flashlight:Remove() end
@@ -407,9 +419,9 @@ if SERVER then
 					-- (the engine puts a new gun straight into the hand)
 					timer.Simple(0, function()
 						if not IsValid(ply) or not IsValid(gun) or not IsValid(o.act) or not ply:Alive() or o.act:GetOwner() ~= ply then return end
-						-- the briefcase is always the one on the left
+						-- the briefcase is always on the left; the hammer is always on the right
 						local right, left = o.act, gun
-						if D.Kind(right) == CASE then right, left = left, right end
+						if D.Kind(right) == CASE or D.IsHammer(left) then right, left = left, right end
 						if ply:GetActiveWeapon() ~= right then
 							ply.hgDualSure = CurTime() + 0.4
 							if IsValid(ply.FakeRagdoll) then ply:SetActiveWeapon(right) else ply:SelectWeapon(right:GetClass()) end
@@ -777,8 +789,10 @@ end
 local HOLD = {}
 local function Hold(wep)
 	local c = wep.hgTwinOf or wep:GetClass()
-	if HOLD[c] ~= nil then return HOLD[c] or nil end
-	HOLD[c] = false
+	local mode = wep.ModePoses and wep:GetNetVar("AttackMode", 1)
+	local cache = mode and c .. ":" .. mode or c
+	if HOLD[cache] ~= nil then return HOLD[cache] or nil end
+	HOLD[cache] = false
 	local m = ClientsideModel(wep.WorldModelReal or wep.WorldModel)
 	if not IsValid(m) then return end
 	m:SetNoDraw(true)
@@ -797,7 +811,8 @@ local function Hold(wep)
 	if hand and (base or not own) then
 		local at = Mat(vector_origin, angle_zero)
 		if own then
-			at = Mat(LocalToWorld(wep.weaponPos, wep.weaponAng, base:GetTranslation(), base:GetAngles()))
+			local pose = mode and wep.ModePoses[mode]
+			at = Mat(LocalToWorld(pose and pose[1] or wep.weaponPos, pose and pose[2] or wep.weaponAng, base:GetTranslation(), base:GetAngles()))
 			seen = ClientsideModel(own)
 			if IsValid(seen) then
 				seen:SetNoDraw(true)
@@ -813,14 +828,14 @@ local function Hold(wep)
 			scale = own and (wep.modelscale or 1) or wep.modelscale2 or 1 }
 		local MI = hg.MeleeInspect
 		if MI and MI.Measure then
-			h.measure = MI.Measure({ GetClass = function() return c end, hgDrawnHand = Matrix(flat), worldModel = m, worldModel2 = seen ~= m and seen or nil, cycling = true, BladeAxis = wep.BladeAxis })
+			h.measure = MI.Measure({ GetClass = function() return cache end, hgDrawnHand = Matrix(flat), worldModel = m, worldModel2 = seen ~= m and seen or nil, cycling = true, BladeAxis = wep.BladeAxis })
 		end
 		h.down = h.measure and h.measure.axis.z > 0.3 or false
-		HOLD[c] = h
+		HOLD[cache] = h
 	end
 	if seen ~= m and IsValid(seen) then seen:Remove() end
 	m:Remove()
-	return HOLD[c] or nil
+	return HOLD[cache] or nil
 end
 
 -- the same for the left one just now: it lies in the hand as the right one does, turned over for a stab or a slash
@@ -972,6 +987,8 @@ end
 function D.Arms(ent, ply)
 	if not ply:IsPlayer() or ent ~= ply and ent ~= ply.FakeRagdoll or not hg.LimpKit or not hg.FracHands then return end
 	local left = D.Left(ply)
+	if left and hg.HammerKnife and hg.HammerKnife.Of(ply)
+		and hg.HammerKnife.Arms(ent, ply, Hold(left), Hold(ply:GetActiveWeapon())) then return end
 	local look = ply:EyeAngles()
 	local f, r, u = look:Forward(), look:Right(), look:Up()
 	if not left then
@@ -1001,7 +1018,10 @@ function D.DrawLeft(ply, ent)
 	if p and p < (case and 0.2 or IN - 0.02) then return end
 	local h, lies
 	if case then h = { model = left.WorldModelExchange or "models/fractured/briefcase.mdl", scale = 1 }
-	else h, lies = Lies(ply, ply:GetActiveWeapon(), left) end
+	else
+		h, lies = Lies(ply, ply:GetActiveWeapon(), left)
+		if h and hg.HammerKnife and hg.HammerKnife.Of(ply) then lies = h.rel end
+	end
 	if not h then return end
 	local m = left.hgLeftModel
 	if not IsValid(m) then
@@ -1039,7 +1059,7 @@ end
 
 -- "E both, R change": two paper keys low in the middle
 local shown, two = 0, "change"
-local CHANGE = { "change gun", "change blade", "only that one" }
+local CHANGE = { "change gun", "change blade", "only that one", "change hammer" }
 hook.Add("HUDPaint", "hg_dual", function()
 	local me = LocalPlayer()
 	local K = hg.Kit

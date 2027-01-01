@@ -1,7 +1,7 @@
 if SERVER then AddCSLuaFile() end
 SWEP.Base = "weapon_melee"
 SWEP.PrintName = "Hammer"
-SWEP.Instructions = "A regular household hammer, which has a blunt and a sharp side. Use it to block off paths or restrict someone from moving.\n\nLMB to attack.\nR + LMB to change attack mode.\nRMB to block.\nRMB + LMB to nail."
+SWEP.Instructions = "A regular household hammer, which has a blunt and a sharp side. Use it to block off paths or restrict someone from moving.\n\nLMB to attack.\nR + LMB to change attack mode.\nRMB to block.\nRMB + LMB to nail.\n\nWith a knife in the other hand: LMB swings the knife, RMB swings the hammer. Aim at a nearby ragdoll's head and hold Alt and click LMB 3-5 times to brace the knife and hammer it in. Release Alt or look away to cancel."
 SWEP.Category = "Weapons - Melee"
 SWEP.Spawnable = true
 SWEP.AdminOnly = false
@@ -91,6 +91,12 @@ local weppos1, wepang1, weppos2, wepang2 = Vector(-2, 4.5, -11), Angle(14, -90, 
 SWEP.ModePoses = { { weppos1, wepang1 }, { weppos2, wepang2 } }
 function SWEP:ThinkAdd()
 	local ply = self:GetOwner()
+	if hg.HammerKnife and hg.HammerKnife.Of(ply) then
+		self.weaponPos, self.weaponAng = weppos1, wepang1
+		return
+	end
+	-- The base is borrowing the left knife's stats for this swing.
+	if hg.Dual and hg.Dual.IsBlades(self) and self.hgSwingLeft then return end
 	if SERVER and ply.suiciding then
 		self:SetNetVar("AttackMode", 1)
 	end
@@ -274,6 +280,12 @@ end
 
 local vpang = Angle(3, 0, 0)
 function SWEP:SecondaryAttack(override, forceThrow)
+	if hg.HammerKnife and hg.HammerKnife.Of(self:GetOwner()) then return end
+	-- Two weapons use one button per hand, including the hammer's custom secondary.
+	if not override and hg.Dual and hg.Dual.Swing(self, true) then return end
+	if override and not forceThrow and hg.Dual and hg.Dual.IsBlades(self) then
+		return self.BaseClass.SecondaryAttack(self, true)
+	end
 	-- The hammer overrides SecondaryAttack for nailing, which used to swallow
 	-- the base melee throw input. LMB+RMB (forceThrow) or RMB while LMB is held
 	-- throws it like the other THROWABLE_MELEE weapons; plain RMB still nails.

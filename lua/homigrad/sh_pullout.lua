@@ -89,9 +89,11 @@ end
 -- how far it has to come before it is free
 function PO.Deep(entry)
 	local g, k = PO.Geo(entry.model), entry.scale or 1
-	if not g then return 5 end
-	if g.from then return math.min((g.tip - g.from) * k * 0.85, 9) end
-	return (g.deep or 3) * k
+	local deep = not g and 5 or g.from and math.min((g.tip - g.from) * k * 0.85, 9) or (g.deep or 3) * k
+	-- Deliberately braced head strikes stop before the far side. The same depth
+	-- drives the held pose, lodged model and distance needed to pull it free.
+	if isnumber(entry.EmbedDepth) then deep = math.min(deep, math.max(entry.EmbedDepth, 0.5)) end
+	return deep
 end
 
 function PO.Can(entry)
@@ -291,9 +293,9 @@ if SERVER then
 		return b and b >= 0 and b or body:LookupBone(B .. "Spine2")
 	end
 
-	function PO.Stick(owner, target, wep, tr, dmg, force)
-		local kind = PO.STICK[wep:GetClass()]
-		if not kind or not PO.Can({}) then return end
+	function PO.Stick(owner, target, wep, tr, dmg, force, keepActive)
+		local kind = PO.STICK[wep.hgTwinOf or wep:GetClass()]
+		if not kind or wep.hgLodging or not PO.Can({}) then return end
 		local body = target
 		local victim = OwnerOf(target)
 		if victim == owner then return end
@@ -311,7 +313,11 @@ if SERVER then
 		if not m then return end
 		local into = isvector(tr.Normal) and tr.Normal:LengthSqr() > 0.01 and tr.Normal:GetNormalized() or owner:GetAimVector()
 		local ang = into:Angle()
-		ang:RotateAroundAxis(into, kind.chop and rand(-35, 35) or rand(-180, 180))
+		if keepActive and isangle(tr.LodgeAngle) then
+			ang = Angle(tr.LodgeAngle)
+		else
+			ang:RotateAroundAxis(into, kind.chop and rand(-35, 35) or rand(-180, 180))
+		end
 		local at = tr.HitPos
 		if body:IsPlayer() and hg.LodgeSpot then
 			local spot, b = hg.LodgeSpot(body, at, into)
@@ -326,20 +332,22 @@ if SERVER then
 			OffsetPos = lpos, OffsetAng = lang,
 			model = wep.ResolveLodgedModel and wep:ResolveLodgedModel() or wep.WorldModel,
 			scale = tonumber(exchange and wep.modelscale or wep.modelscale2) or 1,
-			takeent = wep:GetClass(),
+			takeent = wep.hgTwinOf or wep:GetClass(),
 			StuckMelee = true, Into = true, Out = 0,
+			EmbedDepth = keepActive and tonumber(tr.LodgeDepth) or nil,
 			Chop = kind.chop, Two = kind.two, Need = kind.need,
 		}
 		Number(entry)
 		org.LodgedEntities = org.LodgedEntities or {}
 		org.LodgedEntities[#org.LodgedEntities + 1] = entry
+		wep.hgLodging = true
 		Tell(org)
 
 		-- out of the hand that swung it (not in the middle of its own code)
 		timer.Simple(0, function()
 			if IsValid(wep) then wep:Remove() end
 			if not IsValid(owner) then return end
-			if owner:HasWeapon("weapon_hands_sh") then owner:SelectWeapon("weapon_hands_sh") end
+			if not keepActive and owner:HasWeapon("weapon_hands_sh") then owner:SelectWeapon("weapon_hands_sh") end
 			Say(owner, "It's stuck in there.", "stuck")
 			if victim and IsValid(victim) and victim:Alive() then
 				Say(victim, "It's still in me.", "in")
@@ -349,11 +357,79 @@ if SERVER then
 			end
 		end)
 		-- they never let go of it
-		timer.Simple(0.12, function()
-			local now = IsValid(victim) and BodyOf(victim) or body
-			if IsValid(owner) and IsValid(now) then PO.Start(owner, now, entry) end
-		end)
+		-- The combo leaves the knife in place until somebody chooses to pull it.
+		-- keepActive only keeps the hammer selected; the knife is still consumed.
+		if not keepActive then
+			timer.Simple(0.12, function()
+				local now = IsValid(victim) and BodyOf(victim) or body
+				if IsValid(owner) and IsValid(now) then PO.Start(owner, now, entry) end
+			end)
+		end
 		return entry
+	end
+
+	-- Each deliberate click is one blow. Only the last blow releases the knife.
+	function hg.TryHammerKnife(owner, target, hammer, tr, dmg)
+		local dual, combo = hg.Dual, hg.HammerKnife
+		if not dual or not combo or not dual.IsHammer(hammer) or not dmg or dmg <= 0 then return end
+		local action = hammer.hgHammerKnife
+		if not action or action.body ~= target or action.done or not action.hit
+			or CurTime() < action.strike + combo.HIT or action.applied == action.strike then return end
+		if not IsValid(owner) or not owner:IsPlayer() or not owner:Alive() or not dual.CanHold(owner) then return end
+		if owner:GetActiveWeapon() ~= hammer or hammer:GetNetVar("AttackMode", 1) ~= 1 then return end
+		if not IsValid(target) or not target:IsRagdoll() then return end
+		local knife = dual.Left(owner)
+		if not IsValid(knife) or knife ~= action.knife or knife.NoStuckMelee then return end
+		local kind = PO.STICK[knife.hgTwinOf or knife:GetClass()]
+		if not kind or kind.chop or kind.two then return end
+		local head = target:LookupBone(B .. "Head1")
+		local phys = head and target:TranslateBoneToPhysBone(head)
+		if not phys or phys < 0 or tr.PhysicsBone ~= phys then return end
+		local org = OrgOf(target)
+		if not org then return end
+
+		local count = action.count + 1
+		local final = count >= action.need
+		local trace = { HitPos = tr.HitPos, Normal = tr.Normal, LodgeAngle = tr.LodgeAngle, LodgeDepth = tr.LodgeDepth, PhysicsBone = phys, HitGroup = HITGROUP_HEAD }
+		if final then
+			local entry = PO.Stick(owner, target, knife, trace, dmg, true, true)
+			if not entry then return end
+		end
+		action.count, action.applied = count, action.strike
+		org.lastAttacker = owner
+		target:SetPhysicsAttacker(owner, 15)
+		org.skull = math.min((org.skull or 0) + 0.04, 1)
+		org.painadd = (org.painadd or 0) + 5
+		org.shock = (org.shock or 0) + 2
+		if final then
+			action.done = true
+			org.skull = math.max(org.skull, 0.55)
+			if math.Rand(0, 1) < combo.LETHAL_CHANCE then
+				org.brain = 1
+				org.alive = false
+			else
+				-- Severe lasting lobe damage, below the global brain damage levels
+				-- that automatically stop breathing/the heart. Existing injuries remain.
+				org.brainFrontal = math.max(org.brainFrontal or 0, math.Rand(0.8, 0.95))
+				org.brainParietal = math.max(org.brainParietal or 0, math.Rand(0.3, 0.45))
+				org.brain = math.max(org.brain or 0, math.Rand(0.28, 0.38))
+				org.consciousness = math.min(org.consciousness or 1, 0.2)
+				org.disorientation = math.max(org.disorientation or 0, 1.2)
+				org.needotrub = true
+			end
+			dual.Stop(owner)
+		end
+		local victim = OwnerOf(target)
+		if IsValid(victim) then
+			victim.fullsend = true
+			victim.hgLastHitBy, victim.hgLastHitAt = owner, CurTime()
+		end
+		-- Feedback/attribution without a full ordinary head stab on every tap, which
+		-- would kill the survival branch before the chosen injury could take effect.
+		if hg.AddHarm then hg.AddHarm(owner, final and 15 or 1, "Hammer and knife head injury") end
+		target:EmitSound("snd_jack_hmcd_hammerhit.wav", 65, math.random(90, 105))
+		if hg.MeleeImpactFeedback then hg.MeleeImpactFeedback(owner, target, tr.HitPos, trace.Normal, final and 15 or 4, DMG_SLASH, hammer.weight, trace) end
+		return true
 	end
 
 	-- weapon_melee.lua, after a hit
