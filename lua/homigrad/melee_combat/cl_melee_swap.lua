@@ -608,7 +608,7 @@ end
 -- The hammer: from the one way it lies in the hand (weapon_hammer.lua: ModePoses) round its
 -- own handle (its Y) to the other. mat: the bone both are written down for
 function MS.HammerPose(wep, mat)
-	if hg.HammerKnife and hg.HammerKnife.Of(wep:GetOwner()) then
+	if hg.HammerKnife and hg.HammerKnife.Posing(wep:GetOwner()) then
 		local pose = wep.ModePoses[1]
 		return LocalToWorld(pose[1], pose[2], mat:GetTranslation(), mat:GetAngles())
 	end

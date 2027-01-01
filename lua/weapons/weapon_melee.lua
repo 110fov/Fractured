@@ -393,6 +393,9 @@ if CLIENT then
         -- being thrown: it hangs on the hand that swings it (homigrad/cl_item_hands.lua)
         local tossing = (S.hgTossHand or 0) > CurTime()
         local still = hg.MeleeSwap and IsValid(owner) and hg.MeleeSwap.Still(self)
+        -- The combo measures the grip at idle cycle zero. Keep the carrier at
+        -- that same pose so its exchange model cannot drift off the solved hand.
+        still = still or hg.HammerKnife and IsValid(owner) and owner:GetActiveWeapon() == self and hg.HammerKnife.Posing(owner)
         -- a big one that is being swung (melee_combat/cl_heavy_swing.lua)
         local heavy = S.hvSt and hg.HeavySwing and hg.HeavySwing.On(self, owner)
         still = still or heavy

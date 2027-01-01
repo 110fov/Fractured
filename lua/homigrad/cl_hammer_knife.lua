@@ -24,7 +24,7 @@ hook.Add("HUDPaint", "hg_hammer_knife", function()
 			if (look.next or 0) < now then
 				look.next, look.body = now + 0.1, C.Can(ply)
 			end
-			if IsValid(look.body) then text = "Brace knife and hammer (3–5 strikes)" end
+			if IsValid(look.body) then text = "Brace knife and hammer" end
 		end
 	end
 	if text and not hg.Tip("people") then text = nil end

@@ -368,6 +368,50 @@ if SERVER then
 		return entry
 	end
 
+	local BRAIN = { brainFrontal = true, brainParietal = true, brainTemporal = true, brainOccipital = true }
+	-- Only the part of the point's travel that enters an organ counts. The
+	-- model's organ boxes and the head bone move together as the body reacts.
+	local function ThroughBox(from, to, pos, ang, size)
+		local a = WorldToLocal(from, angle_zero, pos, ang)
+		local b = WorldToLocal(to, angle_zero, pos, ang)
+		local d, first, last = b - a, 0, 1
+		for i = 1, 3 do
+			if math.abs(d[i]) < 0.00001 then
+				if math.abs(a[i]) > size[i] then return 0 end
+			else
+				local near, far = (-size[i] - a[i]) / d[i], (size[i] - a[i]) / d[i]
+				if near > far then near, far = far, near end
+				first, last = math.max(first, near), math.min(last, far)
+				if first >= last then return 0 end
+			end
+		end
+		return (last - first) * d:Length()
+	end
+
+	local function BrainTravel(body, head, tr, previous, depth)
+		local matrix = body:GetBoneMatrix(head)
+		local O = hg.organism
+		local organs = O and O.GetHitBoxOrgans and O.GetHitBoxOrgans(body:GetModel(), body)
+		local parts = organs and organs[B .. "Head1"]
+		if not matrix or not parts or depth <= previous then return {}, 0 end
+		local pos, ang = matrix:GetTranslation(), matrix:GetAngles()
+		local into = tr.Normal:GetNormalized()
+		local from = WorldToLocal(tr.HitPos + into * previous, angle_zero, pos, ang)
+		local to = WorldToLocal(tr.HitPos + into * depth, angle_zero, pos, ang)
+		local hits, total = {}, 0
+		for _, part in ipairs(parts) do
+			if BRAIN[part[1]] and isvector(part[3]) and isvector(part[5]) then
+				local distance = ThroughBox(from, to, part[3], part[4] or angle_zero, part[5])
+				if distance > 0.0001 then
+					hits[part[1]] = (hits[part[1]] or 0) + distance
+					total = total + distance
+				end
+			end
+		end
+		-- Adjacent organ boxes can overlap. They must not multiply global injury.
+		return hits, math.min(total, depth - previous)
+	end
+
 	-- Each deliberate click is one blow. Only the last blow releases the knife.
 	function hg.TryHammerKnife(owner, target, hammer, tr, dmg)
 		local dual, combo = hg.Dual, hg.HammerKnife
@@ -386,21 +430,60 @@ if SERVER then
 		local phys = head and target:TranslateBoneToPhysBone(head)
 		if not phys or phys < 0 or tr.PhysicsBone ~= phys then return end
 		local org = OrgOf(target)
-		if not org then return end
+		if not org or org.godmode then return end
 
 		local count = action.count + 1
 		local final = count >= action.need
+		local model = knife.ResolveLodgedModel and knife:ResolveLodgedModel() or knife.WorldModel
+		local exchange = isstring(knife.WorldModelExchange) and knife.WorldModelExchange ~= ""
+		local scale = tonumber(exchange and knife.modelscale or knife.modelscale2) or 1
+		local deep = PO.Deep({ model = model, scale = scale, EmbedDepth = tr.LodgeDepth })
+		local inserted = deep * math.min(count / action.need, 1)
+		local lobes, travel = BrainTravel(target, head, tr, action.inserted or 0, inserted)
 		local trace = { HitPos = tr.HitPos, Normal = tr.Normal, LodgeAngle = tr.LodgeAngle, LodgeDepth = tr.LodgeDepth, PhysicsBone = phys, HitGroup = HITGROUP_HEAD }
 		if final then
 			local entry = PO.Stick(owner, target, knife, trace, dmg, true, true)
 			if not entry then return end
 		end
-		action.count, action.applied = count, action.strike
+		action.count, action.applied, action.inserted = count, action.strike, inserted
 		org.lastAttacker = owner
 		target:SetPhysicsAttacker(owner, 15)
 		org.skull = math.min((org.skull or 0) + 0.04, 1)
 		org.painadd = (org.painadd or 0) + 5
 		org.shock = (org.shock or 0) + 2
+		local victim = OwnerOf(target)
+		if travel > 0 then
+			local progress = count / action.need
+			local injury = clamp(travel * 0.16, 0.025, 0.24)
+			for lobe, distance in pairs(lobes) do
+				org[lobe] = math.min((org[lobe] or 0) + clamp(distance * 0.18 + 0.025, 0.025, 0.35), 1)
+			end
+			-- Advance the existing brain state on contact, while keeping a healthy
+			-- survivor below the automatic respiratory/heart-stop thresholds.
+			org.brain = math.min((org.brain or 0) + injury * 0.4, 1)
+			org.consciousness = math.min(org.consciousness or 1, 0.65 - progress * 0.35)
+			org.disorientation = math.max(org.disorientation or 0, 0.6 + progress * 0.8)
+			org.painadd = org.painadd + 4 + injury * 18
+			org.shock = org.shock + 3 + injury * 8
+			org.unconUntil = math.max(org.unconUntil or 0, CurTime() + 0.6 + progress * 0.6)
+			org.hgFencingAt, org.needotrub = CurTime(), true
+			if IsValid(victim) and victim:Alive() and victim.AddTinnitus then victim:AddTinnitus(1.5 + progress * 2, true) end
+		end
+		-- A single entrance wound persists when the move is interrupted. Repeated
+		-- blows deepen that track instead of manufacturing another full head stab.
+		if not action.wounded and IsValid(victim) and victim:Alive() and hg.organism and hg.organism.AddWoundManual then
+			local matrix = target:GetBoneMatrix(head)
+			if matrix then
+				local pos, ang = WorldToLocal(tr.HitPos, tr.LodgeAngle or tr.Normal:Angle(), matrix:GetTranslation(), matrix:GetAngles())
+				hg.organism.AddWoundManual(victim, 6, pos, ang, B .. "Head1", CurTime())
+				action.wounded = true
+			end
+		end
+		local headPhys = target:GetPhysicsObjectNum(phys)
+		if IsValid(headPhys) then
+			headPhys:ApplyForceOffset(tr.Normal:GetNormalized() * clamp(headPhys:GetMass(), 1, 12) * (travel > 0 and 125 or 75), tr.HitPos)
+		end
+		if owner.ViewPunch then owner:ViewPunch(Angle(1.8, count % 2 == 0 and 0.35 or -0.35, -0.5)) end
 		if final then
 			action.done = true
 			org.skull = math.max(org.skull, 0.55)
@@ -419,7 +502,6 @@ if SERVER then
 			end
 			dual.Stop(owner)
 		end
-		local victim = OwnerOf(target)
 		if IsValid(victim) then
 			victim.fullsend = true
 			victim.hgLastHitBy, victim.hgLastHitAt = owner, CurTime()

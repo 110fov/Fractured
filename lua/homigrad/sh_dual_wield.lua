@@ -788,6 +788,7 @@ end
 -- how a blade lies in a right hand that just holds it: { hand to model, model file, drawn how big, the blade points down }
 local HOLD = {}
 local function Hold(wep)
+	if not IsValid(wep) then return end
 	local c = wep.hgTwinOf or wep:GetClass()
 	local mode = wep.ModePoses and wep:GetNetVar("AttackMode", 1)
 	local cache = mode and c .. ":" .. mode or c
@@ -987,8 +988,8 @@ end
 function D.Arms(ent, ply)
 	if not ply:IsPlayer() or ent ~= ply and ent ~= ply.FakeRagdoll or not hg.LimpKit or not hg.FracHands then return end
 	local left = D.Left(ply)
-	if left and hg.HammerKnife and hg.HammerKnife.Of(ply)
-		and hg.HammerKnife.Arms(ent, ply, Hold(left), Hold(ply:GetActiveWeapon())) then return end
+	if hg.HammerKnife and hg.HammerKnife.Posing(ply)
+		and hg.HammerKnife.Arms(ent, ply, left and Hold(left), Hold(ply:GetActiveWeapon())) then return end
 	local look = ply:EyeAngles()
 	local f, r, u = look:Forward(), look:Right(), look:Up()
 	if not left then
@@ -1020,7 +1021,7 @@ function D.DrawLeft(ply, ent)
 	if case then h = { model = left.WorldModelExchange or "models/fractured/briefcase.mdl", scale = 1 }
 	else
 		h, lies = Lies(ply, ply:GetActiveWeapon(), left)
-		if h and hg.HammerKnife and hg.HammerKnife.Of(ply) then lies = h.rel end
+		if h and hg.HammerKnife and hg.HammerKnife.Posing(ply) then lies = h.rel end
 	end
 	if not h then return end
 	local m = left.hgLeftModel

@@ -654,6 +654,15 @@ function MI.Measure(wep)
 	end
 	for k = (last or -1) + 1, 10 do core[k] = last and core[last] or grip end
 	m.core = core
+	-- The visible ends, including their offset from the grip/longest axis.
+	-- A contact animation needs the butt itself rather than a point on that axis.
+	local tip, heel, nt, nh = Vector(), Vector(), 0, 0
+	for _, p in ipairs(pts) do
+		local d = (p - grip):Dot(axis)
+		if d >= len - 0.12 then tip, nt = tip + p, nt + 1 end
+		if d <= back + 0.2 then heel, nh = heel + p, nh + 1 end
+	end
+	m.tip, m.butt = nt > 0 and tip / nt or nil, nh > 0 and heel / nh or nil
 	measured[class] = m
 	wep.hgMeasure = m
 	return m

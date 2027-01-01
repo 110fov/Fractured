@@ -501,6 +501,10 @@ function hg.BodyDip(ply, ent, wpn)
 	if MB and IsValid(wpn) and wpn.ismelee then
 		if MB.Test and ply == LocalPlayer() then swing = MB.TEST elseif not swing and MB.Clip(wpn) then swing = MB.CLIP end
 	end
+	-- Both hands braced on a head have their own weight transfer and recovery.
+	-- This takes priority over the hammer's ordinary melee clip.
+	local hammerKnife = hg.HammerKnife
+	if hammerKnife and hammerKnife.Posing(ply) then swing = hammerKnife end
 	-- wiping the face with the palm (autorun/client/cl_screen_blood.lua)
 	if not swing and IsValid(wpn) and wpn:GetOwner() == ply and hg.FaceWipeBody and hg.FaceWipeBody(ply) then swing = WIPE_BODY end
 	if ply.hgMineSt and not swing and hg.Mines and hg.Mines.Body(ply) then swing = MINE_BODY end
@@ -594,8 +598,18 @@ function hg.BodyDip(ply, ent, wpn)
 		end
 	end
 	if swing then
-		local l, tw, dr, ro, sf, hd, x = swing.Body(wpn, ply)
-		if l and swing ~= hg.Dual and hg.Dual and hg.Dual.LeftArm and hg.Dual.LeftArm(wpn, ply) then tw, ro = -tw, -(ro or 0) end
+		local reach
+		if swing == hammerKnife then
+			local weight, pos = hammerKnife.BodyWeight(ply)
+			if pos then
+				local need = BendFor(ply, { pos = pos }, "L", ply:Crouching() and 1 or 0, fwd, right)
+				st.hkReach = Lerp(1 - math.exp(-dt * 12), st.hkReach or need, need)
+				reach = st.hkReach
+			end
+			most, lifts, hips = 88, weight * 0.55, (reach or 0) * 0.1 * weight
+		end
+		local l, tw, dr, ro, sf, hd, x = swing.Body(wpn, ply, reach)
+		if l and swing ~= hg.Dual and swing ~= hammerKnife and hg.Dual and hg.Dual.LeftArm and hg.Dual.LeftArm(wpn, ply) then tw, ro = -tw, -(ro or 0) end
 		if l then
 			-- on the move the legs are busy
 			local still = x and math.Clamp(1.6 - ply:GetVelocity():Length2D() / 70, 0, 1) or 1
