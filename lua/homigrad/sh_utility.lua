@@ -701,9 +701,36 @@ local IsValid = IsValid
 		if IsValid(ent) and ent:IsRagdoll() then return not ent:IsDormant() end
 		return self.shouldTransmit
 	end
+	-- While some animations play (letting go of the fiber wire, most of all) the engine works the bones out anew
+	-- inside DrawModel. The body sprang back into its plain pose then, arms thrown out, and the hat, the glasses and
+	-- what was in the hands stayed where the posed one had been. Set up once more right before it, they hold.
+	-- Your own body always gets that; it costs 0.05 ms, so the others get it once they are seen doing it.
+	local function Tell(ent)
+		local a, b = ent:LookupBone("ValveBiped.Bip01_Head1"), ent:LookupBone("ValveBiped.Bip01_R_Hand")
+		a, b = a and ent:GetBoneMatrix(a), b and ent:GetBoneMatrix(b)
+		return a and a:GetTranslation(), b and b:GetTranslation()
+	end
+	local posed = {}
+	local function DrawPosed(ent, self, flags)
+		local a, b = Tell(ent)
+		if self == LocalPlayer() or (ent.hgSprung or 0) > CurTime() then
+			local n = ent:GetBoneCount() - 1
+			for i = 0, n do posed[i] = ent:GetBoneMatrix(i) or false end
+			ent:SetupBones()
+			for i = 0, n do
+				if posed[i] then ent:SetBoneMatrix(i, posed[i]) end
+				posed[i] = nil
+			end
+			if flags then ent:DrawModel(flags) else ent:DrawModel() end
+			return
+		end
+		if flags then ent:DrawModel(flags) else ent:DrawModel() end
+		local a2, b2 = Tell(ent)
+		if a and a2 and a:DistToSqr(a2) > 0.25 or b and b2 and b:DistToSqr(b2) > 0.25 then ent.hgSprung = CurTime() + 1 end
+	end
 	local function ShadowDraw(ent, self, flags)
 		DrawPlayerRagdoll(ent, self)
-		ent:DrawModel(bit.bor(flags, STUDIO_SKIP_DECALS)) -- (no holes in a shadow)
+		DrawPosed(ent, self, bit.bor(flags, STUDIO_SKIP_DECALS)) -- (no holes in a shadow)
 		DrawAppearance(ent, self)
 	end
 
@@ -771,10 +798,10 @@ local IsValid = IsValid
 			local od = self:GetNWFloat("hgOD", 0)
 			if od > 0.05 then
 				render.SetColorModulation(1 - 0.24 * od, 1 - 0.1 * od, 1 - 0.02 * od)
-				ent:DrawModel()
+				DrawPosed(ent, self)
 				render.SetColorModulation(1, 1, 1)
 			else
-				ent:DrawModel()
+				DrawPosed(ent, self)
 			end
 		else
 			DrawConversion(ent, self)
