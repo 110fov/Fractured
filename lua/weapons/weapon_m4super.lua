@@ -30,6 +30,7 @@ SWEP.Primary.Damage = 16
 SWEP.Primary.Spread = Vector(0.01, 0.01, 0.01)
 SWEP.Primary.Force = 12
 SWEP.Primary.Sound = {"toz_shotgun/toz_fp.wav", 80, 70, 75}
+SWEP.SupressedSound = {"toz_shotgun/toz_suppressed_fp.wav", 65, 90, 100}
 SWEP.Primary.Wait = 0.2
 SWEP.NumBullet = 8
 SWEP.DeploySnd = {"homigrad/weapons/draw_hmg.mp3", 55, 100, 110}
