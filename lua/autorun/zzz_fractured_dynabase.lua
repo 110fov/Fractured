@@ -204,4 +204,39 @@ function wOS.DynaBase:ReloadAnimations()
 	wOS.DynaBase.ReloadModelBool = true
 end
 
+-- The xdReanims base (workshop 2143558752) replaces m_anm.mdl too. Its copy pulls in the old
+-- Dead Realm walk (models/xdreanims/*_slot_039), whose clips have the same names as the ordinary
+-- ones: with nothing in the hands you then walk as if you carried a rifle. Our server does not
+-- send it any more, but people can be subscribed to it themselves. Whoever ends up with that
+-- m_anm.mdl gets the one of DynaBase put on top of it, for this session.
+if CLIENT then
+	local DYNABASE = "2916561591"
+
+	local function WrongBase()
+		for _, path in ipairs({"models/m_anm.mdl", "models/f_anm.mdl"}) do
+			local data = file.Read(path, "GAME")
+			if data and string.find(data, "models/xdreanims/", 1, true) then return true end
+		end
+		return false
+	end
+
+	local function Repair()
+		if not WrongBase() then return end
+		steamworks.DownloadUGC(DYNABASE, function(path)
+			if path then game.MountGMA(path) end
+			if not path or WrongBase() then
+				print("[Fractured] Your walking animations are replaced by another addon (xdReanims base, 2143558752). Unsubscribe from it and restart the game.")
+				return
+			end
+			-- load the models again, without the chat message of the menu
+			wOS.DynaBase.FIRST_TIME_LOADED = nil
+			wOS.DynaBase.ReloadModelBool = true
+			print("[Fractured] Walking animations repaired (xdReanims base was in the way)")
+		end)
+	end
+
+	-- after DynaBase has tried to put its own on top
+	hook.Add("InitPostEntity", "Fractured.RepairWalkAnimations", function() timer.Simple(1, Repair) end)
+end
+
 print("[Fractured] DynaBase include writer override loaded")

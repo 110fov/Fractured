@@ -14,7 +14,9 @@ if SERVER and hg_loadcontent:GetBool() then
 	resource.AddWorkshop("3859101170") -- Fractured content 2
 	resource.AddWorkshop("3837816021") -- FracturedSoundContent
 	resource.AddWorkshop("3257937532") -- distac content
-	resource.AddWorkshop("2143558752") -- xdReanims base (animation base models)
+	-- Not 2143558752 (xdReanims base): its m_anm.mdl pulls in the old Dead Realm walk (slot 039),
+	-- and whoever got that one walked with empty hands as if carrying a rifle. Content 1 has all
+	-- that is needed of it.
 	resource.AddWorkshop("2916561591") -- wOS DynaBase (m_wos base + pointer models)
 end
 -- if hg.GitHub_ReposOwner and hg.GitHub_ReposOwner != "" then
