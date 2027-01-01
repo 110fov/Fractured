@@ -1662,6 +1662,31 @@ local function Slashed(st, time, dmg, had)
 	SDebug(string.format("%s: slashed again (%d), stumbles on for %.1fs", IsValid(st.ply) and st.ply:Nick() or "?", st.combo, st.endTime - time))
 end
 
+-- Pushed while they stumble: there is nothing left to catch it with. A step or two the way they
+-- were pushed, and down. (A push does no damage, so the damage hook below never hears of it.)
+-- power: 0-100. Returns true if it took them down
+function hg.ShoveStumbler(ply, dir, power, from)
+	local st = hg.GetStumbleState(ply)
+	if not st or st.fall or st.over or not isvector(dir) or not Finite(dir) then return false end
+	dir = Flat2(dir)
+	if dir:LengthSqr() < 0.0001 then return false end
+	dir:Normalize()
+	local time = CurTime()
+	power = clamp(power or 40, 25, 100)
+	TakeHit(st, {part = "body", kind = "shove", dir = dir, damage = power, speed = clamp(power * 3, 120, 190), from = from})
+	hg.StumbleMoves.Hit(st, "shove", time)
+	st.carry = dir * max(st.V:Dot(dir), 90)
+	st.settleAt, st.still = nil, nil
+	st.willFall, st.noRecover = true, true
+	st.endTime = min(st.endTime, time + rand(0.12, 0.35))
+	if st.teeter then
+		-- on an edge: over it, or back from it onto the floor
+		if dir:Dot(st.teeter.dir) > 0 then st.teeter.till = time else st.teeter = nil end
+	end
+	SDebug((IsValid(ply) and ply:Nick() or "?") .. ": pushed while stumbling, goes down")
+	return true
+end
+
 local function EndReason(rag, st, time)
 	local ply = st.ply
 	if not IsValid(ply) or not ply:Alive() or ply.FakeRagdoll ~= rag then return "died or got up" end

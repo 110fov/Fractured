@@ -217,6 +217,7 @@ end
 
 -- { a normal blow, one that was drawn right back }, of a hundred that go for the neck
 local OFF = { sword = { 35, 85 }, axe = { 18, 55 }, blade = { 10, 35 } }
+local KNIFE = { 7, 18 } -- (only where bodies are fragile)
 local function Edge(wep)
 	if wep.HeavyGeo and wep.HeavyGeo.sword then return OFF.sword end
 	local class = wep:GetClass()
@@ -230,6 +231,9 @@ end
 function hg.ChopNeck(ent, org, dmg, wep, alive, pos, att)
 	if dmg < 1 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2 or wep.ismelee) then return false end
 	local odds = Edge(wep)
+	local frail = hg.FragileBodies and hg.FragileBodies()
+	local big = odds or wep.TwoHanded or (wep.weight or 0) >= 1.4
+	if frail and not odds then odds = KNIFE end
 	-- (the point goes in and comes out again)
 	if odds == OFF.sword and wep.GetSwingDir and wep:GetSwingDir() == 6 then odds = nil end
 	local down = ent:IsRagdoll()
@@ -243,17 +247,16 @@ function hg.ChopNeck(ent, org, dmg, wep, alive, pos, att)
 		if not last or last[1] ~= blow or last[2] ~= wep then
 			org.neckRoll = { blow, wep }
 			local full = wep.hgSwing and (wep.hgSwing.power or 0) > 0.6
-			if math.random(100) <= odds[full and 2 or 1] * (not alive and 2 or down and 1.4 or 1) then return true end
+			if math.random(100) <= odds[full and 2 or 1] * (not alive and 2 or down and 1.4 or 1) * (frail and 2.3 or 1) then return true end
 		end
 	end
 	local neck = meant or hg.NeckHit(ent, pos) and pos:Distance(ent:GetBonePosition(ent:LookupBone("ValveBiped.Bip01_Neck1"))) < 9
 	if not neck then return false end
-	local big = odds or wep.TwoHanded or (wep.weight or 0) >= 1.4
 	local need
 	if big then need = not alive and 60 or down and 110 or 170
 	else need = not alive and 110 or down and 200 or 320 end
 	org.neckChop = (org.neckChop or 0) + dmg * (big and 1.2 or 0.6)
-	return org.neckChop >= need
+	return org.neckChop >= need * (frail and 0.35 or 1)
 end
 ---------------------------------------------------------------------------
 -- in somebody's hands

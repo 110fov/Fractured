@@ -18,9 +18,17 @@ function hg.IsFragileRound()
     return mode ~= nil and mode.Type == "fragile"
 end
 
+-- Heads and limbs come off easily: in a Fragile round, and in any mode that says
+-- MODE.FragileBodies = true (gib/sv_heads.lua, organism/tier_1/sv_input.lua)
+function hg.FragileBodies()
+    if hg.IsFragileRound() then return true end
+    local mode = zb and zb.modes and zb.modes[zb.CROUND_MAIN or zb.CROUND or ""]
+    return mode ~= nil and mode.FragileBodies == true
+end
+
 if SERVER then
     -- Fragile unconsciousness: when a player goes unconscious (otrub), their
-    -- head explodes and they die.  Also apply extra bleeding/pain in fragile rounds.
+    -- head falls off and they die.  Also apply extra bleeding/pain in fragile rounds.
     local pending = {}
 
     local function FragileSnap(ply)
@@ -39,9 +47,9 @@ if SERVER then
             org.fearadd = (org.fearadd or 0) + 1
         end
 
-        -- the head explodes instead of a neck snap (ExplodeHead resolves the
-        -- death ragdoll, gibs the head and marks headexploded)
-        hg.ExplodeHead(ply)
+        -- the head falls off in one piece (ExplodeHead resolves the death
+        -- ragdoll, takes the head off it and marks headexploded)
+        hg.ExplodeHead(ply, nil, true)
 
         timer.Simple(0.5, function() pending[ply] = nil end)
     end

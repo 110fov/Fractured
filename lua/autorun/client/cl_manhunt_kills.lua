@@ -24,6 +24,14 @@ net.Receive("mh_close_sound", function()
 	end
 end)
 
+-- who one of the Damned could execute now, and what is missing (server/manhunt_kills.lua). Drawn by
+-- the prompt of the seekers (modes/hideandseek/cl_hideandseek.lua)
+net.Receive("mh_damned", function()
+	local state = net.ReadUInt(3)
+	hg = hg or {}
+	hg.DamnedExec = state > 0 and { state = state, victim = net.ReadEntity(), title = net.ReadString() } or nil
+end)
+
 local black = 0
 local blackfor = 0
 

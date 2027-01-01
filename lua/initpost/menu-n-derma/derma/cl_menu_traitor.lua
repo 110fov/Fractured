@@ -327,6 +327,7 @@ local RoleConfigs = {
             }},
             ["damned"] = {cost = 36, name = "Damned", desc = "You start with nothing.", details = {
                 "The only skillset that can perform executions",
+                "Alt + E behind someone standing, with a melee weapon out. Find one first",
                 "Takes your whole point budget: no gear",
                 "Normal traitor stamina",
             }},

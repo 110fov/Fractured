@@ -93,7 +93,7 @@ local TEACH = {
 		{ { "Alt", "E" }, "Open a door quietly", "Alt + mouse wheel sets how far it opens." },
 	} },
 	{ "Hide and Seek", {
-		{ { "Alt", "E" }, "Execute", "As a seeker, behind somebody and with a weapon out. A prompt shows when it works." },
+		{ { "Alt", "E" }, "Execute", "As a seeker or as the Damned traitor, behind somebody and with a weapon out. A prompt shows when it works." },
 	} },
 }
 

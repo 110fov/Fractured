@@ -1788,6 +1788,12 @@ function SWEP:CustomThink()
 
                 self:PunchPlayer(ent, true, trace.Normal, dmg)
 
+                -- a push with the weapon takes somebody who stumbles off their feet
+                if SERVER and hg.ShoveStumbler and self.DamageType == DMG_CLUB and self.AnimList and self.AnimList["attack2"] == "Shove" and ent:IsRagdoll() then
+                    local victim = hg.RagdollOwner(ent)
+                    if IsValid(victim) then hg.ShoveStumbler(victim, trace.Normal, 50, owner) end
+                end
+
                 -- melee impact feedback: blood, crunch sounds, stagger, knockdown
                 if hg.MeleeImpactFeedback then
                     hg.MeleeImpactFeedback(owner, ent, trace.HitPos, trace.Normal, dmg, self.DamageType, self.weight, trace)

@@ -765,12 +765,17 @@ local function CanExecuteWith(wep)
 end
 
 local EXEC_READY, EXEC_BEHIND, EXEC_WEAPON = 1, 2, 3
-local EXEC_TEXT = { "Execute", "Get behind them", "Take out your melee weapon" }
+local EXEC_TEXT = { "Execute", "Get behind them", "Take out your melee weapon", "Find a melee weapon", "Out of breath" }
 local EXEC_KEYS = { "Alt", "E" }
 local exec = { k = 0, ready = 0 } -- what is shown, easing towards what is true
 
 -- who, and what is missing
 local function ExecState(lp)
+	-- one of the Damned, in any other round (lua/autorun/server/manhunt_kills.lua)
+	local damned = hg.DamnedExec
+	if damned and IsValid(lp) and lp:Alive() and lp:GetNWFloat("MH_Kill", 0) <= CurTime() and IsValid(damned.victim) then
+		return damned.victim, damned.state, damned.title
+	end
 	if not Active() or not IsSeeker() or InCine() then return end
 	if not IsValid(lp) or not lp:Alive() or lp:GetNWFloat("MH_Kill", 0) > CurTime() then return end
 	-- the server picks the target (it knows who seeks); the local guess is only
@@ -811,11 +816,11 @@ end
 -- and the keys. Not ready yet, the same scrap says what is missing.
 hook.Add("HUDPaint", "HNS_ExecutePrompt", function()
 	local lp = LocalPlayer()
-	local victim, state = ExecState(lp)
+	local victim, state, planned = ExecState(lp)
 	local dt = math.min(FrameTime(), 0.1)
 	exec.k = math.Approach(exec.k, victim and 1 or 0, dt / (victim and 0.2 or 0.16))
 	if victim then
-		local name = lp:GetNWString("hns_exec_name", "")
+		local name = planned or lp:GetNWString("hns_exec_name", "")
 		exec.title = state == EXEC_READY and (name ~= "" and name or EXEC_TEXT[1]) or EXEC_TEXT[state]
 		exec.state = state
 		local char = hg.GetCurrentCharacter and hg.GetCurrentCharacter(victim) or victim

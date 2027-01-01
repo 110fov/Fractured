@@ -2447,11 +2447,43 @@ function SWEP:FakePush(owner)
 	self:ShoveAttack()
 end
 
+-- Somebody stumbling sways about, and the one line of the aim goes past them more often than not:
+-- two open hands in front of them do not. Returns their body, where, and which part
+local function StumblerInFront(owner)
+	if not hg.IsStumbling then return end
+	local eye, aim = select(1, hg.eye(owner)), owner:GetAimVector()
+	local best, bestPos, bestDot
+	for _, ply in player.Iterator() do
+		if ply ~= owner and ply:Alive() and hg.IsStumbling(ply) then
+			local rag = ply.FakeRagdoll
+			local num = hg.realPhysNum(rag, 1)
+			local chest = rag:GetPhysicsObjectNum(num)
+			local pos = IsValid(chest) and chest:GetPos() or rag:GetPos()
+			local to = pos - eye
+			local dot = to:GetNormalized():Dot(aim)
+			if to:LengthSqr() < 72 * 72 and dot > (bestDot or 0.8)
+				and not util.TraceLine({ start = eye, endpos = pos, mask = MASK_SOLID_BRUSHONLY }).Hit then
+				best, bestPos, bestDot = rag, pos, dot
+			end
+		end
+	end
+	return best, bestPos, best and hg.realPhysNum(best, 1)
+end
+
+-- on their feet, but only just: drunk, or a blow has just sent them reeling
+local function Unsteady(ply)
+	return CurTime() - (ply.hgStumbledAt or -9) < 0.9 or ply:GetNWFloat("hgOD", 0) > 0.3
+end
+
 function SWEP:ShoveHit(owner, pow)
 	pow = pow or 0
 	owner:LagCompensation(true)
 	local Ent, HitPos, _, physbone = WhomILookinAt(owner, .6, 70) -- Increased cone (.4 to .6) and range (50 to 70)
 	local AimVec = owner:GetAimVector()
+	if not (IsValid(Ent) and (Ent:IsPlayer() or Ent:IsNPC() or Ent:IsRagdoll())) then
+		local rag, pos, num = StumblerInFront(owner)
+		if rag then Ent, HitPos, physbone = rag, pos, num end
+	end
 	
 	-- Calculate horizontal push vector to prevent vertical flinging
 	local pushAng = owner:EyeAngles()
@@ -2537,13 +2569,18 @@ function SWEP:ShoveHit(owner, pow)
 			Ent:ViewPunch(Angle(isBehindPush and punch or -punch, math.Rand(-punch, punch) * 0.4, math.Rand(-4, 4)))
 
 			if not attackerIsBart and Ent:Alive() and not IsValid(Ent.FakeRagdoll) and not Ent:IsBerserk() then
-				if hg.NoteKnock then hg.NoteKnock(Ent, PushVec, (isBehindPush and 60 or 40) * (1 + 0.6 * pow)) end
+				if hg.NoteKnock then hg.NoteKnock(Ent, PushVec, (isBehindPush and 60 or 40) * (1 + 0.6 * pow), nil, nil, Unsteady(Ent) and 1 or nil) end
 				-- a moment later: the shove is seen before the legs go
 				timer.Simple(0.06, function()
 					if not IsValid(Ent) or not Ent:Alive() or IsValid(Ent.FakeRagdoll) then return end
 					hg.LightStunPlayer(Ent, (isBehindPush and 2.5 or 1.5) + 0.8 * pow)
 				end)
 			end
+		end
+
+		-- already stumbling: that was the last of their balance
+		if not isPlayerTarget and IsValid(victim) and hg.ShoveStumbler and owner.PlayerClassName ~= "bart" then
+			hg.ShoveStumbler(victim, PushVec, 45 * (1 + 0.6 * pow), owner)
 		end
 
 		if not isPlayerTarget and IsValid(Phys) and Phys:IsMotionEnabled() then

@@ -10,6 +10,7 @@ AddCSLuaFile("entities/mh_anim/shared.lua")
 AddCSLuaFile("entities/mh_anim/cl_init.lua")
 util.AddNetworkString("mh_close_sound")
 util.AddNetworkString("mh_black")
+util.AddNetworkString("mh_damned") -- who one of the Damned could execute now (told to nobody else)
 util.AddNetworkString("mh_static_hit") -- a blow landed: the static surges (cl_execution_static.lua)
 
 local IsValid, CurTime, random = IsValid, CurTime, math.random
@@ -29,6 +30,7 @@ local live = {}
 
 -- Cleared on spawn; ApplyTraitorLoadout sets it back only for the Damned.
 hook.Add("PlayerSpawn", "manhunt_kills_damned_reset", function(ply)
+	if OverrideSpawn then return end -- (getting up off the floor is a spawn too, and every execution ends with that)
 	ply.HG_DamnedSkillset = false
 end)
 
@@ -1147,6 +1149,83 @@ function MH.TryKill(ply, want, target)
 	if debug_cv:GetBool() then ply:ChatPrint(name) end
 	return true
 end
+
+-- The Damned: Alt + E behind somebody, with a prompt beside them (drawn with the one of the seekers,
+-- modes/hideandseek/cl_hideandseek.lua). What is missing is said there too.
+local READY, BEHIND_, TAKE_OUT, FIND, BREATH = 1, 2, 3, 4, 5
+local REACH = 130
+
+local function usable(cls)
+	return (MH.ByWeapon[cls] or MH.KillsFor and MH.KillsFor[cls] or MH.NewFor and MH.NewFor[cls]) and true or false
+end
+
+-- whoever they look at and really can see: nobody is given away through a wall
+local function damnedTarget(ply)
+	local eye, aim = ply:EyePos(), ply:GetAimVector()
+	local best, most = nil, 0.8
+	for _, v in player.Iterator() do
+		if v ~= ply and v:Alive() and not v.isTraitor and not IsValid(v.FakeRagdoll) and not live[v] and not busy(v) then
+			local to = v:WorldSpaceCenter() - eye
+			local flat = aim:Dot(to:GetNormalized())
+			local up = aim:Dot((v:EyePos() - eye):GetNormalized())
+			local dot = math.max(flat, up)
+			if to:Length() <= REACH and dot > most
+				and not util.TraceLine({ start = eye, endpos = v:WorldSpaceCenter(), mask = MASK_SOLID, filter = solid }).Hit then
+				best, most = v, dot
+			end
+		end
+	end
+	return best
+end
+
+local function damnedState(ply, victim)
+	local back = ply:GetPos() - victim:GetPos()
+	back.z = 0
+	local behind = back:GetNormalized():Dot(Angle(0, victim:EyeAngles().yaw, 0):Forward()) <= BEHIND
+	local wep = ply:GetActiveWeapon()
+	local cls = IsValid(wep) and wep:GetClass() or ""
+	if not usable(cls) then
+		ply.mhPlan = nil
+		if not behind then return end -- (not for everybody they walk past)
+		for _, w in ipairs(ply:GetWeapons()) do if usable(w:GetClass()) then return TAKE_OUT, "" end end
+		return FIND, ""
+	end
+	if not behind then return BEHIND_, "" end
+	if not ply.mhPlan or ply.mhPlanFor ~= cls .. victim:EntIndex() or not MH.Fits(ply, ply.mhPlan) then
+		ply.mhPlan, ply.mhPlanFor = pick(ply), cls .. victim:EntIndex()
+	end
+	local k = ply.mhPlan and MH.Kills[ply.mhPlan]
+	if not k then return BREATH, "" end
+	return READY, k.title or MH.Titles and MH.Titles[ply.mhPlan] or ""
+end
+
+hook.Add("PlayerPostThink", "manhunt_kills_damned", function(ply)
+	if not ply.HG_DamnedSkillset and not ply.mhTold then return end
+	if (ply.mhScan or 0) > CurTime() then return end
+	ply.mhScan = CurTime() + 0.1
+	local victim, state, title
+	if ply.HG_DamnedSkillset and ply:Alive() and not IsValid(ply.FakeRagdoll) and not live[ply] and not busy(ply) then
+		victim = damnedTarget(ply)
+		if victim then state, title = damnedState(ply, victim) end
+	end
+	local key = state and (victim:EntIndex() .. " " .. state .. " " .. title) or nil
+	if key == ply.mhTold then return end
+	ply.mhTold = key
+	net.Start("mh_damned")
+	net.WriteUInt(state or 0, 3)
+	if state then net.WriteEntity(victim) net.WriteString(title) end
+	net.Send(ply)
+end)
+
+hook.Add("KeyPress", "manhunt_kills_damned", function(ply, key)
+	if key ~= IN_USE or not ply.HG_DamnedSkillset or not ply:KeyDown(IN_WALK) or not ply:Alive() or IsValid(ply.FakeRagdoll) then return end
+	if (ply.mhNext or 0) > CurTime() then return end
+	local victim = damnedTarget(ply)
+	if not victim then return end
+	ply.mhNext = CurTime() + 0.5
+	-- (the prompt says what is missing)
+	if damnedState(ply, victim) == READY and MH.TryKill(ply, ply.mhPlan, victim) then ply.mhPlan = nil end
+end)
 
 concommand.Add("mh_kill", function(ply, _, args)
 	MH.TryKill(ply, args[1])

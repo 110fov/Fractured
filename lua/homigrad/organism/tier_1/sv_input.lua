@@ -335,18 +335,19 @@ function hg.ChopLimb(ent, org, limb, dmg, wep, pos)
 	-- (the point goes in and comes out again)
 	if sword and wep.GetSwingDir and wep:GetSwingDir() == 6 then big, sword = false, false end
 	local swing, into = wep.hgSwing, wep.hgMomentum or 0
+	local frail = hg.FragileBodies and hg.FragileBodies()
 	if swing and big and (swing.power or 0) > 0.6 then
 		swing.limbRolled = swing.limbRolled or {}
 		if not swing.limbRolled[ent] then
 			swing.limbRolled[ent] = true
-			if math.random(100) <= ODDS[j[2]] * (sword and 1 or 0.6) * (1 + 0.6 * into) then return j[3] end
+			if math.random(100) <= ODDS[j[2]] * (sword and 1 or 0.6) * (1 + 0.6 * into) * (frail and 2 or 1) then return j[3] end
 		end
 	end
 	org.limbChop = org.limbChop or {}
 	local n = (org.limbChop[j[3]] or 0) + dmg * (big and 1.25 or 0.28) * (1 + 0.5 * into)
 	org.limbChop[j[3]] = n
 	-- somebody who lies there does not move it out of the way
-	local need = CHOP[j[2]] * (org.alive == false and 0.7 or ent:IsRagdoll() and 0.85 or 1.15)
+	local need = CHOP[j[2]] * (org.alive == false and 0.7 or ent:IsRagdoll() and 0.85 or 1.15) * (frail and 0.45 or 1)
 	if n >= need then org.limbChop[j[3]] = nil return j[3] end
 end
 hook.Add("Org Clear", "hg_limb_chop", function(org) org.limbChop, org.neckChop, org.neckRoll, org.hgHandless = nil, nil, nil, nil for _, l in ipairs({ "larm", "rarm", "lleg", "rleg" }) do org[l .. "high"] = false end end)
@@ -1472,7 +1473,8 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	stack[2] = CurTime()
 	stack[3] = (stack[3] or 0) + partDamage / 500
 
-	local gibbed = stack[1] > gib_damage
+	local frail = hg.FragileBodies and hg.FragileBodies() -- (sh_fragile.lua)
+	local gibbed = stack[1] > gib_damage * (frail and 0.55 or 1)
 	-- a blade that goes for the neck, whatever it touched first on the way there (gib/sv_heads.lua)
 	if hg.ChopNeck and not ent.headexploded and not org.headamputated and rawDamage >= 1
 		and dmgInfo:IsDamageType(DMG_SLASH) and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER + DMG_BLAST)
@@ -1491,6 +1493,12 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			and (inf.Base == "weapon_melee" or inf.ismelee2) and (inf.TwoHanded or (inf.weight or 0) >= 1.4)
 			and math.random(inf.hgSwing and 9 or 20) == 1 then
 			headOff = true
+		end
+
+		-- where bodies are fragile a fist or a bat knocks it clean off, the harder the sooner
+		if frail and not headOff and not blast and dmgInfo:IsDamageType(DMG_CLUB) and rawDamage >= 2
+			and math.random(100) <= math.min(4 + rawDamage * 1.5, 70) then
+			headOff, cut = true, true
 		end
 
 		if headOff and not ent.headexploded and not org.headamputated then
