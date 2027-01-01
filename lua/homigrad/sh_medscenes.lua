@@ -261,7 +261,7 @@ function G.Patch(SWEP, class)
 	function SWEP:DrawWorldModel() if not Busy(self) and not (pills and IsValid(self:GetOwner()) and G.Carries(self:GetOwner())) then return draw(self) end end
 	if kit then
 		-- the whole body helps to carry it (cl_medkit_hold.lua)
-		function SWEP:FracBody() return KIT.Body and KIT.Body(self:GetOwner()) end
+		function SWEP:FracBody() if KIT.Body then return KIT.Body(self:GetOwner()) end end
 	end
 	function SWEP:DrawWorldModel2(hidden)
 		local owner = self:GetOwner()
@@ -515,7 +515,8 @@ local function KitModel(ply, pos, ang, scale, open, v, out)
 	end
 	c.used = CurTime()
 	c:SetModelScale(scale)
-	c:SetPos(pos) c:SetAngles(ang) c:SetRenderOrigin(pos) c:SetRenderAngles(ang)
+	local lies = KIT.Lies and KIT.Lies(ang) or ang
+		c:SetPos(pos) c:SetAngles(lies) c:SetRenderOrigin(pos) c:SetRenderAngles(lies)
 	c:SetupBones()
 	if (open or 0) > 0.01 and KIT.Open then KIT.Open(c, pos, ang, scale, open, v, out) else c:DrawModel() end
 end

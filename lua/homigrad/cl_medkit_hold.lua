@@ -24,6 +24,8 @@ local function Bump(t, a, l) return sin(clamp((t - a) / l, 0, 1) * pi) end
 -- how big it is in the hands and on the hip. The model: x to the right strap, y out of the front, z up, from the middle of its bottom
 local SIZE, HIP = 0.84, 0.7
 KIT.Size, KIT.HipSize = SIZE, HIP
+-- (that is how everything here counts. The model itself lies a quarter turn round)
+function KIT.Lies(ang) return ang:Right():AngleEx(ang:Up()) end
 local CUT = 6.2 -- where the lid starts
 local STRAP, HIGH = 6.0, 4.0 -- the strap on its side: how far out, how high up
 
@@ -119,11 +121,13 @@ function KIT.Open(m, pos, ang, s, open, v, out)
 	la:RotateAroundAxis(x, -128 * open)
 	local lx, ly, lz = la:Forward(), -la:Right(), la:Up()
 	local lp = hinge - (ly * 2.3 + lz * CUT) * s
-	m:SetPos(lp) m:SetAngles(la) m:SetRenderOrigin(lp) m:SetRenderAngles(la)
+	local lies = KIT.Lies(la)
+	m:SetPos(lp) m:SetAngles(lies) m:SetRenderOrigin(lp) m:SetRenderAngles(lies)
 	m:SetupBones()
 	X.Clipped(m, lz, lp + lz * (CUT * s), function() m:DrawModel() end)
 	Lining(lp, lx, ly, lz, s, lit, true)
-	m:SetPos(pos) m:SetAngles(ang) m:SetRenderOrigin(pos) m:SetRenderAngles(ang)
+	lies = KIT.Lies(ang)
+	m:SetPos(pos) m:SetAngles(lies) m:SetRenderOrigin(pos) m:SetRenderAngles(lies)
 	m:SetupBones()
 end
 
@@ -232,7 +236,7 @@ function KIT.Carry(ply, wpn)
 	local roll = 0.05 * side * walk - st.sway * 0.006
 	local fx = (Dir(fr, -sin(a), cos(a), 0) + fr.up * roll)
 	local lean = -0.1 - 0.16 * peek - 0.02 * breath -- (the top comes towards you)
-	local front = Bag(At(fr, (own and 17.2 or 12.6) - 1.0 * peek, (own and 1.2 or 0.4) - 0.05 * st.sway + 0.35 * side * walk, (own and -8.9 or -15.6) + lift),
+	local front = Bag(At(fr, (own and 17.2 or 12.6) - 1.0 * peek, (own and 1.2 or 0.4) - 0.05 * st.sway + 0.35 * side * walk, (own and -5.4 or -15.6) + lift),
 		fx, Dir(fr, lean, 0, 1))
 	local bag = front
 	if run > 0 then

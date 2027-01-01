@@ -24,7 +24,7 @@ SWEP.offsetVec = Vector(4, -0.5, -3)
 SWEP.offsetAng = Angle(-30, 20, 90)
 -- (by its strap, out of a hand that hangs down: homigrad/sh_medscenes.lua)
 SWEP.heldVec, SWEP.heldAng = Vector(4, -0.5, -3), Angle(-30, 20, 90)
-SWEP.hangVec, SWEP.hangAng = Vector(3.5 + 6 * 0.84, -1.25, 4 * 0.84), Angle(180, 0, 0)
+SWEP.hangVec, SWEP.hangAng = Vector(3.5 + 6 * 0.84, -1.25, 4 * 0.84), Angle(180, 0, 0):Right():AngleEx(Angle(180, 0, 0):Up())
 SWEP.modes = 5
 SWEP.modeNames = {
 	[1] = "bandaging",
