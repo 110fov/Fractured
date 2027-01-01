@@ -19,7 +19,7 @@ local head_otrub_consciousness_cap = 0.04
 local instant_pain_shock_scale = 0.75
 local gib_damage = 100 -- fractured: as before the new organism, see "dmgstack" below
 local blastLimbs = {"lleg", "rleg", "larm", "rarm"}
-local player_stomach_gib_threshold = 260
+local player_stomach_gib_threshold = 480
 local full_body_blast_gib_threshold = 3500
 local full_body_blast_damage_threshold = 1000
 local full_body_physics_speed_threshold = 2800
@@ -1439,9 +1439,9 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	if hg.FullBodyExplode and !org.fullbodyexploded and blast and hg.CanFullBodyGib and hg.CanFullBodyGib(ent, org, ply) and (bodyStack >= full_body_blast_gib_threshold or dmg_before >= full_body_blast_damage_threshold) then
 		return hg.FullBodyExplode(ent, dirCool * len, dmgInfo) or true
 	end
-	if hitgroup == HITGROUP_STOMACH and not org.stomachgibbed and hg.AttachStomachGore
+	if hitgroup == HITGROUP_STOMACH and not org.stomachgibbed and hg.OpenBelly
 		and DamageBodyPart(org, hitgroup, bodyStack) >= player_stomach_gib_threshold then
-		hg.AttachStomachGore(ent, hg.IsBlade and hg.IsBlade(dmgInfo:GetInflictor()) and (math.random(2) == 1 and 1 or -1) or nil)
+		hg.OpenBelly(ent, hg.IsBlade and hg.IsBlade(dmgInfo:GetInflictor()) and (math.random(2) == 1 and 1 or -1) or nil)
 	end
 	-- a sword or a big axe with everything behind it (gib/sv_slice.lua)
 	-- (by the box that was really hit: on somebody who stands the other one often says something else)
