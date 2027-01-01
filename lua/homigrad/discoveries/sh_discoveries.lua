@@ -477,18 +477,19 @@ local function ComputeFit(ent, mdl, hideArms)
 
 	local list = {}
 	for b in pairs(hide) do list[#list + 1] = b end
-	return { center = (mins + maxs) * 0.5, size = math.max((maxs - mins):Length(), 6), hide = list }
+	return { center = (mins + maxs) * 0.5, size = math.max((maxs - mins):Length(), 6), hide = list, mins = mins, maxs = maxs }
 end
 
 local function ApplyFit(panel, ent, fit)
 	for _, b in ipairs(fit.hide) do ent:ManipulateBoneScale(b, Vector(0, 0, 0)) end
 	panel.center = fit.center
 	panel.dist = math.max(fit.size, 8) * (panel.fitMul or 1.6)
+	panel.previewFit = fit
 end
 
 -- Call after panel:SetModel(mdl). Poses the entity like the held weapon
 -- (bodygroups, idle pose); the camera is fitted on the first draw.
-function hg.SetupWeaponPreview(panel, mdl, bodygroups, hideArms)
+function hg.SetupWeaponPreview(panel, mdl, bodygroups, hideArms, idle)
 	local ent = panel.Entity
 	if not IsValid(ent) then return end
 	local own = isstring(bodygroups) and string.match(bodygroups, "^own:(.+)$")
@@ -502,13 +503,14 @@ function hg.SetupWeaponPreview(panel, mdl, bodygroups, hideArms)
 	if isstring(bodygroups) and bodygroups ~= "" then ent:SetBodyGroups(bodygroups) end
 	if hg.FixArmorSkin then hg.FixArmorSkin(ent, mdl) end
 	if hideArms then
-		local seq = ent:LookupSequence("idle")
+		local seq = ent:LookupSequence(idle or "idle")
+		if not seq or seq < 0 then seq = ent:LookupSequence("idle") end
 		if not seq or seq < 0 then seq = ent:LookupSequence("idle1") end
 		if seq and seq >= 0 then ent:ResetSequence(seq) end
 		ent:SetCycle(0)
 		ent:SetPlaybackRate(0)
 	end
-	local key = mdl .. "|" .. tostring(bodygroups) .. "|" .. tostring(hideArms)
+	local key = mdl .. "|" .. tostring(bodygroups) .. "|" .. tostring(hideArms) .. "|" .. tostring(idle) .. "|" .. ent:GetModelScale()
 	if fitCache[key] then
 		ApplyFit(panel, ent, fitCache[key])
 		ent.hgFit = nil

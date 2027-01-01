@@ -59,39 +59,89 @@ hook.Add("Think", "frac_item_hands", function()
 		-- it is in the other hand already, whichever way it got there: never two of them
 		if IsValid(wep) and not a.toss and not up then
 			if a.first == nil then a.first = wep
-			elseif a.first ~= wep then up = wep.WorldModelExchange == a.model or wep:GetModel() == a.model end
+			elseif a.first ~= wep then up = wep.WorldModelExchange == a.model or wep.WorldModelFake == a.model or wep:GetModel() == a.model end
 		end
 		if up and IsValid(a.ghost) then
 			a.ghost:SetNoDraw(true)
 			a.ghost:Remove()
 		end
 		-- (nobody is being drawn with it, or no longer: it does not hang in the air alone)
-		if IsValid(a.ghost) and a.seen then a.ghost:SetNoDraw(FrameNumber() - a.seen > 2) end
+		if IsValid(a.ghost) and a.seen then a.ghost:SetNoDraw(a.fit ~= nil or FrameNumber() - a.seen > 2) end
 		if up or not IsValid(ply) or ply.fracItem ~= a then busy[ply] = nil end
 	end
 end)
 
 local function Ghost(ply, a)
 	a.seen = FrameNumber()
-	if a.ghost ~= nil then return IsValid(a.ghost) and a.ghost or nil end
-	a.ghost = false
-	-- (looked at for the first time when it is all but over)
-	if not busy[ply] then return end
-	if a.model == "" or not util.IsValidModel(a.model) then return end
-	local g = ClientsideModel(a.model, RENDERGROUP_OPAQUE)
-	if not IsValid(g) then return end
-	g:SetModelScale(a.scale)
+	local g = a.ghost
+	if g ~= nil and not IsValid(g) then return end
+	if IsValid(g) and a.center then return g end
+	if not IsValid(g) then
+		-- (looked at for the first time when it is all but over)
+		if not busy[ply] then return end
+		local wep = Entity(a.wep or 0)
+		-- Its entity can arrive after the event. Wait for the real model
+		-- rather than flashing the physics placeholder for a frame.
+		if (a.wep or 0) > 0 and not IsValid(wep) then return end
+		a.ghost = false
+		local gun = IsValid(wep) and isstring(wep.WorldModelFake) and wep.WorldModelFake ~= ""
+		local live = gun and wep.GetWM and wep:GetWM()
+		local same = IsValid(live) and live:GetModel() == wep.WorldModelFake
+		if gun then
+			-- The server sends the CSS physics model. The animation needs an
+			-- isolated copy of the gun we actually see, just like the menu.
+			a.model, a.scale = wep.WorldModelFake, wep.FakeScale or 1
+			if not hg.SetupWeaponPreview or not hg.WeaponPreviewPreDraw then return end
+		end
+		if a.model == "" or not (same or util.IsValidModel(a.model) or file.Exists(a.model, "GAME")) then return end
+		g = ClientsideModel(a.model, RENDERGROUP_OPAQUE)
+		if not IsValid(g) then return end
+		a.ghost = g
+		g:SetModelScale(a.scale, 0)
+		g:DrawShadow(false)
+		if gun then
+			g:SetNoDraw(true)
+			-- Shared fits are in model space. Never cache world coordinates
+			-- from the place this particular weapon was picked up.
+			g:SetPos(vector_origin)
+			g:SetAngles(angle_zero)
+			local groups = wep.GetRandomBodygroups and wep:GetRandomBodygroups()
+			if not isstring(groups) or groups == "" then groups = wep.FakeBodyGroups end
+			if same then
+				local digits, out = "0123456789abcdefghijklmnopqrstuvwxyz", {}
+				for i = 0, live:GetNumBodyGroups() - 1 do
+					local n = live:GetBodygroup(i)
+					out[#out + 1] = string.sub(digits, n + 1, n + 1)
+				end
+				groups = table.concat(out)
+				g:SetSkin(live:GetSkin())
+			else
+				g:SetSkin(wep.GetGlockSkin and wep:GetGlockSkin() or wep:GetSkin())
+			end
+			a.fit = { Entity = g }
+			hg.SetupWeaponPreview(a.fit, a.model, groups, true, wep.AnimList and wep.AnimList.idle)
+		end
+		-- whatever happens to the player, it doesn't stay behind
+		SafeRemoveEntityDelayed(g, a.toss and 1 or a.T.len + 1)
+	end
+	local lo, hi
+	if a.fit then
+		if not a.fit.previewFit then hg.WeaponPreviewPreDraw(a.fit, g) end
+		local fit = a.fit.previewFit
+		if not fit then return end
+		lo, hi, a.fit = fit.mins, fit.maxs, nil
+	else
+		lo, hi = g:GetModelBounds()
+		lo, hi = lo * a.scale, hi * a.scale
+	end
+	a.center = (lo + hi) * 0.5
+	if a.org and not a.toss then a.pos = LocalToWorld(a.center, angle_zero, a.org, a.ang) end
 	g:SetPos(a.pos)
 	g:SetAngles(a.ang)
-	a.ghost = g
-	local lo, hi = g:GetModelBounds()
-	a.center = (lo + hi) * 0.5 * a.scale
-	if a.org and not a.toss then a.pos = LocalToWorld(a.center, angle_zero, a.org, a.ang) end
+	g:SetNoDraw(false)
 	local s = hi - lo
 	a.axis = s.x >= s.y and s.x >= s.z and Vector(1, 0, 0) or s.y >= s.z and Vector(0, 1, 0) or Vector(0, 0, 1)
-	a.half = math.min(math.max(s.x, s.y, s.z) * a.scale * 0.28, 9)
-	-- whatever happens to the player, it doesn't stay behind
-	SafeRemoveEntityDelayed(g, a.toss and 1 or a.T.len + 1)
+	a.half = math.min(math.max(s.x, s.y, s.z) * 0.28, 9)
 	return g
 end
 

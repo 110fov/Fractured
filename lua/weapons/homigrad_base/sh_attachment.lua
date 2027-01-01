@@ -2,6 +2,11 @@ AddCSLuaFile()
 local angFull = Angle(-30, 30, 30)
 local angZero = Angle(0, 0, 0)
 hg.attachments = hg.attachments or {}
+if SERVER then
+	AddCSLuaFile("homigrad/cl_attachment_preview.lua")
+elseif not hg.CreateAttachmentPreview then
+	include("homigrad/cl_attachment_preview.lua")
+end
 SWEP.availableAttachments = {}
 local hg_random_atts = ConVarExists("hg_random_atts") and GetConVar("hg_random_atts") or CreateConVar("hg_random_atts", 0, FCVAR_SERVER_CAN_EXECUTE, "Toggle random attachments on weapon spawn", 0, 1)
 function SWEP:ClearAttachments()
@@ -847,8 +852,6 @@ if CLIENT then
 
 	local SLOT_ORDER = { "sight", "mount", "barrel", "grip", "underbarrel", "magwell" }
 	local SLOT_NAME = { sight = "Sight", mount = "Mount", barrel = "Muzzle", grip = "Grip", underbarrel = "Underbarrel", magwell = "Magazine" }
-	-- where each slot sits along the gun (t: 0 back .. 1 front) and up/down (-1..1)
-	local SLOT_ANCHOR = { sight = { 0.45, 1 }, mount = { 0.68, 0.85 }, barrel = { 1, 0.3 }, grip = { 0.52, -0.95 }, underbarrel = { 0.74, -0.6 }, magwell = { 0.4, -0.85 } }
 	-- box positions on the stage (fractions), for a gun whose muzzle points right
 	local SLOT_BOX = { sight = { 0.28, 0.13 }, mount = { 0.62, 0.13 }, barrel = { 0.84, 0.44 }, grip = { 0.40, 0.84 }, underbarrel = { 0.70, 0.78 }, magwell = { 0.12, 0.72 } }
 
@@ -914,8 +917,8 @@ if CLIENT then
 		end
 
 		-------------------------------------------------------------------
-		-- stage: the weapon turning slowly, a box per slot with a line to
-		-- roughly where that part sits on the gun. Clicking a box filters
+		-- stage: the actual held gun, a box per slot with a line to
+		-- that part. Dragging the gun turns it; clicking a box filters
 		-- the list on the right to that slot.
 		-------------------------------------------------------------------
 		frame.filter = nil
@@ -936,77 +939,19 @@ if CLIENT then
 
 		local anchors = {} -- slot -> {x, y} in stage coords, filled while the model draws
 		local frontRight = true
-		local mdl = vgui.Create("DModelPanel", stage)
-		mdl:Dock(FILL)
-		mdl:SetMouseInputEnabled(false)
-		mdl:SetFOV(28)
-		mdl:SetAmbientLight(Color(55, 55, 55))
-		mdl:SetDirectionalLight(BOX_TOP, Color(255, 255, 255))
-		mdl:SetDirectionalLight(BOX_FRONT, Color(150, 150, 150))
-		mdl:SetDirectionalLight(BOX_RIGHT, Color(80, 80, 80))
-		local geo -- model geometry, worked out once the model is set
-		local worldModel = IsValid(wep) and isstring(wep.WorldModel) and wep.WorldModel ~= "" and wep.WorldModel or nil
-		if worldModel then
-			mdl:SetModel(worldModel)
-			local ent = mdl:GetEntity()
-			if IsValid(ent) then
-				local mins, maxs = ent:GetRenderBounds()
-				local size = maxs - mins
-				local center = (mins + maxs) * 0.5
-				-- the long horizontal axis is the barrel; the muzzle attachment
-				-- (if the model has one) says which end is the front
-				local L = size.x >= size.y and Vector(1, 0, 0) or Vector(0, 1, 0)
-				local half = (size.x >= size.y and size.x or size.y) * 0.5
-				local front = 1
-				local mz = ent:LookupAttachment("muzzle")
-				if mz and mz > 0 then
-					local a = ent:GetAttachment(mz)
-					if a then
-						local lp = ent:WorldToLocal(a.Pos)
-						if (lp - center):Dot(L) < 0 then front = -1 end
-					end
-				end
-				geo = { center = center, L = L * front, half = half, halfZ = size.z * 0.5, len = size:Length() }
-				local perp = L:Cross(Vector(0, 0, 1))
-				mdl:SetLookAt(vector_origin)
-				mdl:SetCamPos(perp * geo.len * 1.9 + Vector(0, 0, geo.len * 0.18))
-			end
+		local mdl = hg.CreateAttachmentPreview(stage, wep, anchors)
+		function mdl:OnPreviewReady()
+			if anchors.barrel then frontRight = anchors.barrel.x >= self:GetWide() / 2 end
 		end
-
-		function mdl:LayoutEntity(ent)
-			if not geo then return end
-			-- gentle sway instead of a full spin, so the side stays readable
-			local ang = Angle(0, math.sin(RealTime() * 0.45) * 16, 0)
-			ent:SetAngles(ang)
-			local c = Vector(geo.center)
-			c:Rotate(ang)
-			ent:SetPos(-c)
-		end
-
-		function mdl:PostDrawModel(ent)
-			if not geo then return end
-			-- where the slot points are in the picture, worked out from the camera
-			-- (ToScreen gives screen numbers here, not the panel's)
-			local w, h = self:GetSize()
-			local cp = self:GetCamPos()
-			local cam = self.aLookAngle or (self:GetLookAt() - cp):Angle()
-			local fw, rt, up = cam:Forward(), cam:Right(), cam:Up()
-			local lens = w / 2 / math.tan(math.rad(self:GetFOV() / 2))
-			for slot, an in pairs(SLOT_ANCHOR) do
-				local lp = geo.center + geo.L * ((an[1] - 0.5) * 2 * geo.half) + Vector(0, 0, an[2] * geo.halfZ)
-				local d = ent:LocalToWorld(lp) - cp
-				local deep = math.max(d:Dot(fw), 1)
-				local a = anchors[slot] or {}
-				a.x = math.Clamp(w / 2 + d:Dot(rt) / deep * lens, 0, w)
-				a.y = math.Clamp(h / 2 - d:Dot(up) / deep * lens, 0, h)
-				anchors[slot] = a
-			end
-			if anchors.barrel then frontRight = anchors.barrel.x >= w / 2 end
+		-- Server attachment actions always affect the active weapon. Close this
+		-- menu on a switch rather than leaving a different gun in the preview.
+		frame.Think = function(self)
+			if not IsValid(lply) or not lply:Alive() or lply:GetActiveWeapon() ~= wep then self:Remove() end
 		end
 
 		-- which slots this weapon has, and what's on them
 		local function SlotState()
-			local fitted = IsValid(wep) and wep:GetNetVar("attachments") or {}
+			local fitted = IsValid(wep) and wep:GetNetVar("attachments", {}) or {}
 			local av = IsValid(wep) and wep.availableAttachments or {}
 			local pockets = {}
 			for _, v in ipairs(refreshtbl() or {}) do
@@ -1033,8 +978,9 @@ if CLIENT then
 		end
 
 		mdl.PaintOver = function(self, w, h)
-			if not geo then
-				draw.SimpleText(IsValid(wep) and "" or "Nothing in your hands.", "FracEq_Sub", w / 2, h / 2, Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+			if not self.ready then
+				local status = not IsValid(wep) and "Nothing in your hands." or not IsValid(self.Entity) and "Weapon model unavailable." or ""
+				draw.SimpleText(status, "FracEq_Sub", w / 2, h / 2, Color(110, 110, 110), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 				return
 			end
 			-- lines from each box to its point on the gun
@@ -1058,7 +1004,7 @@ if CLIENT then
 		local function BuildBoxes()
 			for _, b in ipairs(stage.boxes or {}) do if IsValid(b) then b:Remove() end end
 			stage.boxes = {}
-			if not geo then return end
+			if not IsValid(mdl.Entity) then return end
 			for i, st in ipairs(SlotState()) do
 				local box = vgui.Create("DButton", stage)
 				box:SetText("")
@@ -1162,6 +1108,7 @@ if CLIENT then
 		end
 
 		function frame:RefreshTbl()
+			mdl:Refresh()
 			local list = refreshtbl() or {}
 			if IsValid(scroll) then scroll:Remove() end
 			BuildBoxes()
