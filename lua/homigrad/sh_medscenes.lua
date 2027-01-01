@@ -259,9 +259,21 @@ function G.Patch(SWEP, class)
 	local hud = Base("DrawHUD")
 	function SWEP:DrawHUD() if not Busy(self) or kit and self:GetOwner().hgDress then return hud(self) end end
 	function SWEP:DrawWorldModel() if not Busy(self) and not (pills and IsValid(self:GetOwner()) and G.Carries(self:GetOwner())) then return draw(self) end end
+	if kit then
+		-- the whole body helps to carry it (cl_medkit_hold.lua)
+		function SWEP:FracBody() return KIT.Body and KIT.Body(self:GetOwner()) end
+	end
 	function SWEP:DrawWorldModel2(hidden)
-		if hidden or not Busy(self) then return draw2(self, hidden) end
 		local owner = self:GetOwner()
+		if kit and not hidden and IsValid(owner) and KIT.DrawCarried and KIT.DrawCarried(owner, self) then return end
+		if hidden or not Busy(self) then
+			if not kit then return draw2(self, hidden) end
+			-- (lying down it hangs from the hand by its strap)
+			local down = IsValid(owner) and (owner:IsRagdoll() or owner:IsPlayer() and IsValid(owner.FakeRagdoll))
+			self.ModelScale = IsValid(owner) and 0.84 or 1
+			self.offsetVec, self.offsetAng = down and self.hangVec or self.heldVec, down and self.hangAng or self.heldAng
+			return draw2(self, hidden)
+		end
 		if kit then
 			if owner.hgDress and hg.Dress.DrawRoll then hg.Dress.DrawRoll(owner, self) end
 			if not (owner.hgCraft and owner.hgCraft.name == "kit_open") then KIT.Hang(owner) end
@@ -493,7 +505,7 @@ end
 -- the kit
 ---------------------------------------------------------------------------
 local kits = setmetatable({}, { __mode = "k" })
-local function KitModel(ply, pos, ang, scale)
+local function KitModel(ply, pos, ang, scale, open, v, out)
 	local c = kits[ply]
 	if not IsValid(c) then
 		c = ClientsideModel(KITMDL, RENDERGROUP_OPAQUE)
@@ -505,8 +517,9 @@ local function KitModel(ply, pos, ang, scale)
 	c:SetModelScale(scale)
 	c:SetPos(pos) c:SetAngles(ang) c:SetRenderOrigin(pos) c:SetRenderAngles(ang)
 	c:SetupBones()
-	c:DrawModel()
+	if (open or 0) > 0.01 and KIT.Open then KIT.Open(c, pos, ang, scale, open, v, out) else c:DrawModel() end
 end
+KIT.Draw = KitModel
 timer.Create("hg_medkit_models", 5, 0, function()
 	for ply, m in pairs(kits) do
 		if not IsValid(ply) or not IsValid(m) or CurTime() - (m.used or 0) > 5 then SafeRemoveEntity(m) kits[ply] = nil end
@@ -519,13 +532,16 @@ local function HipOf(ply, fr)
 	local q = Bone(ply, "Pelvis")
 	if not p or not q then return end
 	local side = -fr.right
-	return p + side * 4.6 + fr.fwd * 1.4 + Vector(0, 0, -2.4 + 0.25 * sin(CurTime() * 2.2)), fr.right:AngleEx(Vector(0, 0, 1) + side * 0.14)
+	-- (flat against the hip, the cross to the outside)
+	local up = (Vector(0, 0, 1) + side * 0.1):GetNormalized()
+	return p + side * 5.6 + fr.fwd * 1.4 + Vector(0, 0, -2.4 + 0.25 * sin(CurTime() * 2.2)), (fr.fwd - up * fr.fwd:Dot(up)):AngleEx(up)
 end
+KIT.HipOf = HipOf
 function KIT.Hang(ply)
 	local fr = hg.FracHands and hg.FracHands.Frame(ply)
 	if not fr then return end
 	local pos, ang = HipOf(ply, fr)
-	if pos then KitModel(ply, pos - ang:Up() * 2.8, ang, 0.66) end
+	if pos then KitModel(ply, pos - ang:Up() * 2.8, ang, KIT.HipSize or 0.7) end
 end
 
 OPEN.hands = function(ply, wpn, c, t, fr, H)
@@ -539,15 +555,15 @@ OPEN.hands = function(ply, wpn, c, t, fr, H)
 	-- the bag against the belly, the opening up
 	local mid = At(fr, 11.2 + 0.25 * root, -0.8 + 0.3 * sin(t * 13) * dig, -12.4 + 0.3 * root)
 	local hip = HipOf(ply, fr) or mid
-	c.bag, c.hang = mid, hang
+	c.bag, c.hang, c.dig = mid, hang, dig
 	mid = LerpVector(hang, mid, hip + fr.right * 1)
 	-- the left hand carries it from below, and takes it to the hip
-	local lp = mid + Dir(fr, 0.4, -2.6, -2.9)
+	local lp = mid + Dir(fr, 0.2, -2.4, -3.9)
 	lp = LerpVector(hang, lp, hip + Dir(fr, 2.6, -0.6, 1.8))
 	Left(ply, wpn, fr, H, lp, LerpVector(hang, Dir(fr, 0.62, 0.75, 0.12), Dir(fr, 0.55, 0.1, -0.8)), LerpVector(hang, Dir(fr, -0.1, 0.05, 1), Dir(fr, -0.2, 1, 0)), w, 0.42)
 	-- the right one: the zip along the top, then in up to the wrist, turning things over
 	local zf = Dir(fr, 0.35, -0.55, -0.76)
-	local pull = Pose(mid + Dir(fr, -0.4, -3.8 + 7.8 * zip, 4.9), Dir(fr, 0.75, 0.55, -0.1), zf)
+	local pull = Pose(mid + Dir(fr, -1.7, -3.9 + 7.8 * zip, 3.5), Dir(fr, 0.75, 0.55, -0.1), zf)
 	local inside = Pose(mid + Dir(fr, 0.3 + 0.9 * sin(t * 11), 0.6 + 1.8 * sin(t * 15.5), 3.3 - 0.8 * root), Dir(fr, 0.8, 0.5 + 0.3 * root, 0.1), Dir(fr, 0.12, -0.38, -0.92))
 	local out = Pose(At(fr, 13, 3.4, -5.4), Dir(fr, 0.3, -0.3, -0.9), Dir(fr, 0.75, -0.62, 0.1))
 	local pose = Mix(E((t - KO.dig + 0.12) / 0.16), pull, inside)
@@ -584,24 +600,31 @@ OPEN.draw = function(ply, c, t)
 	local k = c.hang or 0
 	-- (it comes from where the hand had it)
 	local w = c.w or 1
-	local front = (-fr.fwd):AngleEx(fr.up)
-	local pos = LerpVector(k, c.bag, hip)
+	-- the cross to the front, the top open to the one who looks in (cl_medkit_hold.lua)
+	local front = (fr.right - fr.fwd * (0.05 * sin(t * 13) * (c.dig or 0))):AngleEx(fr.up - fr.fwd * 0.12)
+	local size, small = KIT.Size or 0.84, KIT.HipSize or 0.7
+	local pos = LerpVector(k, c.bag - front:Up() * (4.1 * size), hip - ha:Up() * 2.8)
 	local ang = LerpAngle(k, front, ha)
-	if t < 0.35 then
-		local rp, ra = Hand(ply, "R")
-		if rp then pos = LerpVector(E(t / 0.3), rp + ra:Forward() * 4 - Vector(0, 0, 4), pos) end
+	local st = KIT.State and KIT.State(ply)
+	if t < 0.36 and st and st.bag then
+		-- (from where it was carried)
+		local x = E(t / 0.32)
+		pos, ang = LerpVector(x, st.bag.p, pos), LerpAngle(x, KIT.Angles(st.bag), ang)
 	end
-	KitModel(ply, pos - ang:Up() * (Lerp(k, 3.4, 2.8)), ang, Lerp(k, 0.8, 0.66))
+	local mode, wpn = tonumber(c.info) or 1, c.wpn
+	KitModel(ply, pos, ang, Lerp(k, size, small), E((t - KO.zip - 0.12) / 0.26) * (1 - E((t - KO.hang + 0.06) / 0.24)), IsValid(wpn) and (wpn.modeValues or wpn:GetNetVar("modeValues")), t > KO.out - 0.22 and mode or nil)
 	-- what came out of it
 	if t < KO.out - 0.08 or not c.grip then return end
-	local mode = tonumber(c.info) or 1
+	KIT.Item(c, mode, wpn)
+end
+function KIT.Item(c, mode, wpn)
 	if mode == 2 then G.Bottle(c, c.grip, -c.u, c.f, true)
 	elseif mode == 3 or mode == 5 then
 		local kind = I.Kinds[mode == 3 and "kit_txa" or "kit_needle"]
 		c.draw = 0
-		X.DRAW[kind.tool](c, X.TOOLS[kind.tool], c.u, c.side, c.grip, 0, true, false, nil, c.wpn)
+		X.DRAW[kind.tool](c, X.TOOLS[kind.tool], c.u, c.side, c.grip, 0, true, false, nil, wpn)
 	else
-		local m = C.Model(c, "roll", mode == 1 and "models/fractured/bandage.mdl" or "models/fractured/tourniquet_roll.mdl")
+		local m = C.Model(c, mode == 1 and "roll" or "band", mode == 1 and "models/fractured/bandage.mdl" or "models/fractured/tourniquet_roll.mdl")
 		if not m then return end
 		m:SetModelScale(mode == 1 and 0.9 or 1.05)
 		m:SetPos(c.grip) m:SetAngles(c.f:AngleEx(c.u))
@@ -712,6 +735,7 @@ GIVE.hands = function(ply, wpn, c, t, fr, H)
 	GiveHands(ply, wpn, c, fr, H, ent, pills and "mouth" or c.info == "weapon_fury13" and "limb" or "chest", w, E(t / (GI.act - 0.12)), c.press, c.tool)
 end
 GIVE.after = PILL.after
+G.GripOf = PILL.after
 GIVE.face = function(t, c)
 	local f, w = Mien(), c.w or 0
 	f.probe = 0.6 * w
@@ -801,6 +825,7 @@ end
 -- called by the medical weapons before their arms are set (FracHold). true: these are the hands now
 function G.Hold(ply, wpn, ent)
 	if ent ~= ply or ply.hgDress then return end
+	if KIT.Carry and wpn:GetClass() == "weapon_medkit_sh" then KIT.Carry(ply, wpn) end
 	local bag = wpn:GetClass() == "weapon_bloodbag"
 	local kind = I.Kinds[wpn:GetClass()]
 	local pills = PILLS[wpn:GetClass()]
@@ -956,6 +981,7 @@ function G.AfterIK(ply)
 	local a, b, n = carried[ply], held[ply], FrameNumber()
 	if a and a.n == n then PILL.after(ply, a) end
 	if b and b.n == n then PILL.after(ply, b) end
+	if KIT.AfterIK then KIT.AfterIK(ply) end
 end
 hook.Add("PostDrawOpaqueRenderables", "hg_give", function(depth, sky)
 	if depth or sky then return end
@@ -978,7 +1004,9 @@ hook.Add("PostDrawOpaqueRenderables", "hg_give", function(depth, sky)
 		if IsValid(ply) and c.n and FrameNumber() - c.n <= 1 and IsValid(c.wpn) and (c.w or 0) > 0 then
 			if c.class == "weapon_bloodbag" then G.DrawBag(ply, c)
 			elseif c.tool and c.kind and c.grip then
-				if c.class == "weapon_medkit_sh" then KIT.Hang(ply) end
+				-- (until it has got there it is drawn on its way: cl_medkit_hold.lua)
+				local st = KIT.State and KIT.State(ply)
+				if c.class == "weapon_medkit_sh" and not (st and st.bag) then KIT.Hang(ply) end
 				X.DRAW[c.kind.tool](c, c.tool, c.u, c.side, c.grip, c.p or 0, (c.k or 0) < 0.45, false, c.wpn.Color, c.wpn)
 			end
 		end
