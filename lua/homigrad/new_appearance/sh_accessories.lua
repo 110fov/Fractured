@@ -1564,6 +1564,44 @@ hg.Accessories = {
         name = "Qamis"
     },
 
+    -- a mouth full of them. The mouth is held open around them in a grin
+    -- (autorun/client/hg_pain_face_cl.lua: mouthful), and every face has its own place for them
+    ["green grapes"] = {
+        model = "models/fractured/grapes_mouth.mdl",
+        bone = "ValveBiped.Bip01_Head1",
+        malepos = {Vector(0.8,-5.75,0),Angle(0,0,0),1},
+        fempos = {Vector(0.1,-5.68,0),Angle(0,0,0),0.95},
+        faces = {
+            male_01 = {Vector(1.1,-6.53,-0.1), Angle(0,0,0), 0.92},
+            male_02 = {Vector(0.78,-5.77,-0.13), Angle(0,0,0), 0.94},
+            male_03 = {Vector(1.23,-6.03,-0.25), Angle(0,0,0), 1.1},
+            male_04 = {Vector(0.99,-5.57,0.02), Angle(0,0,0), 0.92},
+            male_05 = {Vector(0.59,-5.52,0.05), Angle(0,0,0), 1},
+            male_06 = {Vector(0.78,-6.43,-0.04), Angle(0,0,0), 1.14},
+            male_07 = {Vector(0.55,-5.5,0.08), Angle(0,0,0), 0.97},
+            male_08 = {Vector(0.65,-5.55,0.02), Angle(0,0,0), 1.12},
+            male_09 = {Vector(0.69,-5.75,0.02), Angle(0,0,0), 1.02},
+            female_01 = {Vector(-0.1,-5.61,-0.04), Angle(0,0,0), 0.87},
+            female_02 = {Vector(-0.1,-5.78,-0.04), Angle(0,0,0), 0.86},
+            female_03 = {Vector(0.01,-5.71,-0.01), Angle(0,0,0), 0.89},
+            female_04 = {Vector(0.09,-5.48,0.05), Angle(0,0,0), 1.1},
+            female_06 = {Vector(0.21,-5.63,-0.04), Angle(0,0,0), 1.02},
+            female_07 = {Vector(0.31,-5.87,0.02), Angle(0,0,0), 1.02},
+        },
+        skin = 0,
+        norender = true,
+        norandom = true, -- never rolled onto random appearances
+        mouthful = true,
+        placement = "face",
+        vpos = Vector(0,0,64),
+        -- (somebody in a menu or a picture: players and bodies have their face worked already)
+        modelPreRenderCallback = function(ply, ent)
+            if ent:IsPlayer() or ent:IsRagdoll() or not hg.Face or not hg.Face.Figure then return end
+            hg.Face.Figure(ent, true)
+        end,
+        name = "Green Grapes"
+    },
+
     --vest
     ["vest_normal"] = {
         model = "models/distac/vest_m.mdl",

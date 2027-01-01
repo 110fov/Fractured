@@ -371,6 +371,13 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 		if flexId then model:SetFlexWeight(flexId, 1) end
 	end
 
+	-- something that was measured on every face by itself (the grapes)
+	local place = accessData.faces and mdl and accessData.faces[mdl]
+	if place and model.hgFaceFor ~= mdl then
+		model:SetModelScale(place[3])
+		model.hgFaceFor = mdl
+	end
+
 	if accessData["modelPreRenderCallback"] then
 		accessData["modelPreRenderCallback"](ply,ent,model,tAccessories)
 	end
@@ -447,7 +454,7 @@ function DrawAccesories(ply, ent, accessories,accessData, islply, force, setup, 
 
 			local addvec = ((entModel == "models/player/group01/male_06.mdl") and ((accessData.placement == "head") or (accessData.placement == "face"))) and huy_addvec or nil
 
-			local lp = accessData[fem and "fempos" or "malepos"]
+			local lp = place or accessData[fem and "fempos" or "malepos"]
 			pos, ang = LocalToWorld(lp[1], lp[2], bonePos, boneAng)
 			if addvec then pos, ang = LocalToWorld(addvec, angle_zero, pos, ang) end
 

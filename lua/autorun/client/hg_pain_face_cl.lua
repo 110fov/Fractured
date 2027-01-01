@@ -82,6 +82,14 @@ local JAW_SKEW = { mouth_drop = 0.3, part = 0.18, corner_depressor = 0.3, stretc
 -- hinge the whole face is worked harder, and everything but the jaw that much less
 local JAW_SCALE = 2.2
 
+-- a mouth full of something (an accessory with mouthful = true: the grapes). Held wide open around
+-- it in a grin: where it sits was measured on exactly this face, so nothing may shut it. Every
+-- part of a mouth counts in full from 1 on, and some fall away again when they are pushed too far
+local FULL = { jaw_drop = 0.78, mouth_drop = 0.92, part = 1, lower_lip = 0.31, upper_raiser = 1, corner_puller = 0.47, smile = 1, stretcher = 0.75 }
+local FULL_SCALE = 1.8
+local FULL_SHUT = { puckerer = 1, funneler = 1, chin_raiser = 1, tightener = 1, presser = 1, bite = 1, jaw_clencher = 1, corner_depressor = 1 }
+EXPR.stuffed = { lid_raiser = 1, outer_raiser = 1, inner_raiser = 0.5 }
+
 -- FACS-named models (au1, au4 ...)
 local ALIAS = {
 	inner_raiser = "au1", outer_raiser = "au2", lowerer = "au4", lid_raiser = "au5",
@@ -128,7 +136,8 @@ local function ModelInfo(ent)
 		return out
 	end
 
-	info = { expr = {}, jaw = resolve(JAW), mouth = resolve(MOUTH), clench = resolve({ jaw_clencher = 1, chin_raiser = 1, tightener = 1, puckerer = 1 }), blink = byName["blink"], list = {} }
+	info = { expr = {}, jaw = resolve(JAW), mouth = resolve(MOUTH), clench = resolve({ jaw_clencher = 1, chin_raiser = 1, tightener = 1, puckerer = 1 }), blink = byName["blink"], list = {},
+		full = resolve(FULL), shut = resolve(FULL_SHUT), drop = resolve({ mouth_drop = 1 }) }
 	local owned = {}
 	-- one-sided mouth flexes, for a broken jaw hanging crooked
 	local function side(prefix)
@@ -152,6 +161,7 @@ local function ModelInfo(ent)
 		for id in pairs(info.expr[name]) do owned[id] = true end
 	end
 	for id in pairs(info.jaw) do owned[id] = true end
+	for id in pairs(info.full) do owned[id] = true end
 	if info.blink then owned[info.blink] = nil end -- written on its own
 	for id in pairs(owned) do info.list[#info.list + 1] = id end
 
@@ -235,6 +245,44 @@ local function Grin(ent, fs, k)
 	if not fs.grin or math.abs(cur - fs.grin) > 0.01 then fs.grinWas = cur end
 	fs.grin = fs.grinWas + math.max(1.8 - fs.grinWas, 0) * k
 	if math.abs(cur - fs.grin) > 0.001 then ent:SetFlexScale(fs.grin) end
+end
+
+-- is there something in that mouth? (a mask over it: nothing to see, and nothing to hold)
+local function Mouthful(list)
+	local all = hg.Accessories
+	if not all or not list then return false end
+	if not istable(list) then return all[list] and all[list].mouthful or false end
+	for i = 1, #list do
+		local a = all[list[i]]
+		if a and a.mouthful then return true end
+	end
+	return false
+end
+local function Stuffed(ent, ply)
+	if ply and ply.armors and ply.armors.face then return false end
+	return Mouthful(ply and ply:GetNetVar("Accessories") or ent:GetNetVar("Accessories") or ent.PredictedAccessories)
+end
+-- k: how much of it, talk: how hard they try to talk around it. After the scale is set, before the targets are written
+local function HoldOpen(ent, info, k, talk)
+	local s = math.max(ent:GetFlexScale() or 1, 1)
+	for id, v in pairs(tgt) do
+		if not info.full[id] then tgt[id] = Lerp(k, v, info.shut[id] and 0 or v / s) end
+	end
+	for id, w in pairs(info.full) do
+		if info.drop[id] then w = w * (1 - 0.75 * talk) end
+		tgt[id] = Lerp(k, tgt[id] or 0, math.min(w * FULL_SCALE / s, 1))
+	end
+end
+-- somebody who only stands in a menu or a picture: nothing else works their face
+function Face.Figure(ent, list)
+	local on = list == true or Mouthful(list)
+	if not on and not ent.fracFull then return end
+	local info = ModelInfo(ent)
+	if not info then return end
+	for id, w in pairs(info.full) do ent:SetFlexWeight(id, on and w or 0) end
+	for id, w in pairs(info.expr.stuffed) do ent:SetFlexWeight(id, on and w / FULL_SCALE or 0) end
+	ent:SetFlexScale(on and FULL_SCALE or 1)
+	ent.fracFull = on or nil
 end
 
 local function JawBrokenOf(ply)
@@ -883,7 +931,11 @@ function Face.Apply(ply, ent, voice)
 		JawSkew(info, ply:EntIndex() % 2 + 1, 1.25, now, seed)
 	end
 	JawHang(ent, fs, info, broken)
-	Grin(ent, fs, not broken and not out and hg.TZP and hg.TZP.Goofy and hg.TZP.Goofy(ply) or 0)
+	local full = not broken and Stuffed(ent, ply) and 1 or 0
+	fs.full = math.Approach(fs.full or full, full, dt * 5)
+	if fs.full > 0 and not out then Max(info, "stuffed", fs.full * (1 - math.min(pain * 2, 1)), 0, now) end
+	Grin(ent, fs, math.max(fs.full, not broken and not out and hg.TZP and hg.TZP.Goofy and hg.TZP.Goofy(ply) or 0))
+	if fs.full > 0 then HoldOpen(ent, info, fs.full, talking and math.Clamp(jaw, 0, 1) or 0) end
 
 	local blink = 0
 	if info.blink then
@@ -954,6 +1006,15 @@ local function DeadJaw(info, d, jaw, now)
 	JawSkew(info, d.jawSide, 1, now, d.seed)
 end
 
+-- it stays in there
+local function DeadFull(corpse, fs, info, d)
+	if d.jawSide then return end
+	local on = Stuffed(corpse)
+	if not on and not fs.grin then return end
+	Grin(corpse, fs, on and 1 or 0)
+	if on then HoldOpen(corpse, info, 1, 0) end
+end
+
 local function AnimateDeath(corpse, d, now)
 	local info = ModelInfo(corpse)
 	if not info then deaths[corpse] = nil return end
@@ -968,6 +1029,7 @@ local function AnimateDeath(corpse, d, now)
 			AddJaw(info, d.deadJaw)
 			if d.jawSide then DeadJaw(info, d, d.deadJaw, 0) end
 			JawHang(corpse, fs, info, d.jawSide)
+			DeadFull(corpse, fs, info, d)
 			Write(corpse, fs, info, 1, 50, 50, info.blink and d.deadLid, 50)
 			corpse:SetEyeTarget(d.stare)
 		end
@@ -1035,6 +1097,7 @@ local function AnimateDeath(corpse, d, now)
 	AddJaw(info, jaw)
 	if d.jawSide then DeadJaw(info, d, jaw, now) end
 	JawHang(corpse, fs, info, d.jawSide)
+	DeadFull(corpse, fs, info, d)
 	Write(corpse, fs, info, dt, 10, 3.5, info.blink and blink, 18)
 end
 

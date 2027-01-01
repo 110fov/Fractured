@@ -183,6 +183,7 @@ local function Take(job)
 	ent:SetCycle(0)
 	Dress(ent, look)
 	hg.Cloth.Ready(look.AAttachments, look.AColors)
+	if hg.Face and hg.Face.Figure then hg.Face.Figure(ent, look.AAttachments or {}) end
 	ent:InvalidateBoneCache()
 	ent:SetupBones()
 
@@ -607,6 +608,7 @@ function hg.BuildFracAppearance(scr)
 			local want = ModelData(shown)
 			if want then self:SetModel(want.mdl) end
 		end
+		if hg.Face and hg.Face.Figure then hg.Face.Figure(ent, shown.AAttachments or {}) end
 
 		-- head and eyes follow the camera; past the shoulder the head eases back
 		-- to straight instead of snapping round
