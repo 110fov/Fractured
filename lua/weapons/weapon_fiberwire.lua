@@ -728,17 +728,22 @@ function SWEP:OnDrop()
     end
 end
 
--- Function to hide bone index 60 (dummy model bone)
+-- The held model has a second, coiled up wire in it, on bones of its own (Grip_3): it hung in the
+-- air next to whoever held the wire. Shrunk away on the model that is really drawn.
+-- (the one that lies on the ground is another model, without that bone)
+local nothing = Vector(0, 0, 0)
+local function HideSpare(model)
+    if not IsValid(model) then return end
+    local bone = model:LookupBone("Grip_3")
+    if bone then model:ManipulateBoneScale(bone, nothing) end
+end
 function SWEP:HideDummyBone()
-    if CLIENT then
-        local owner = self:GetOwner()
-        if not IsValid(owner) then return end
-        local vm = owner:GetViewModel()
-        if not IsValid(vm) then return end
-        -- Hide bone index 60 to hide the dummy model
-        vm:ManipulateBoneScale(60, Vector(0, 0, 0))
-        vm:ManipulateBonePosition(60, Vector(0, 0, 0))
-    end
+    if CLIENT then HideSpare(self.worldModel) end
+end
+-- (called for every model that weapon_melee.lua makes or changes)
+function SWEP:HideEmbeddedHands(model)
+    self.BaseClass.HideEmbeddedHands(self, model)
+    HideSpare(model)
 end
 
 -- make sure re-equip returns to idle with LH IK off

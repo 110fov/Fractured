@@ -680,6 +680,13 @@ end
 
 -- Where the barrel is, seen from the place a gun is put at: its end, where it points, and which way the grip hangs.
 -- Every gun lies there a little differently, so all that follows is reckoned from its own barrel
+-- How much further out than the barrel that is drawn the muzzle was written down (the P99 has the numbers of the longer
+-- P22): the fist closed in front of the gun. Measured on the models. Only for the hands, the bullets stay as they are
+local SHORT = {
+	weapon_p99 = 4.5, weapon_deagle = 4.8, weapon_osapb = 2.7, weapon_px4beretta = 2.4, weapon_fn45 = 1.4, weapon_glock26 = 1.3,
+	weapon_svd = 7.4, weapon_doublebarrel = 6.8, weapon_doublebarrel_short = 4.6, weapon_pkm = 4.4, weapon_vpo136 = 3.9, weapon_vpo209 = 3.9,
+	weapon_sr25 = 3.7, weapon_m60 = 3.3, weapon_akm = 3.2, weapon_ak203 = 3.2, weapon_asval = 3.1, weapon_xm1014 = 3, weapon_m249 = 2.1, weapon_ak74u = 1.7,
+}
 local function Barrel(wep)
 	local g = wep.hgClubGeo
 	if g then return g end
@@ -688,6 +695,7 @@ local function Barrel(wep)
 	a:RotateAroundAxis(a:Forward(), 180)
 	p, a = LocalToWorld(wep.LocalMuzzlePos, wep.LocalMuzzleAng or angle_zero, p, a)
 	local two, d = C.Two(wep), a:Forward()
+	p = p - d * (SHORT[wep.hgTwinOf or wep:GetClass()] or 0)
 	-- (a few have no muzzle written down)
 	if p.x ~= p.x or p.x < 2 or p.x > 80 or d.x < 0.8 then p, d = Vector(two and 24 or 6.5, 0, -2), Vector(1, 0, 0) end
 	local len = p.x
