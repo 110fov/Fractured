@@ -157,7 +157,7 @@ local ang2 = Angle(0, 60, 0)
 function SWEP:AnimHoldPost()
 	self:BoneSet("l_finger0", vector_origin, ang1)
 	self:BoneSet("l_finger02", vector_origin, ang2)
-	if not self.reload then
+	if not self.reload and self:GetWM() then
 		self:GetWM():SetBodygroup(1,math.min(self:Clip1()-1,1))
 	end
 end

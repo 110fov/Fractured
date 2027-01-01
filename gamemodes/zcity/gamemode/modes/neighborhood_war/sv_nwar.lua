@@ -332,6 +332,7 @@ function MODE:PlayerAppearance(ply, app)
 	local block = Blocks[ply:Team()]
 	if not block then return end
 	app.AColor = Color(block.color.r, block.color.g, block.color.b)
+	hg.Cloth.Team(app, block.color)
 	return app
 end
 

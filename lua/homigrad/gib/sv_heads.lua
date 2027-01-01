@@ -195,30 +195,66 @@ function hg.NeckHit(ent, pos)
 	return (pos - neck):Dot(up) < (head - neck):Length() + 1.6
 end
 
--- a sword drawn right back and let go at the neck does it three times out of four. Everything else has
--- to go at it for a while, a small blade for a long while, and only in the neck itself
-function hg.ChopNeck(ent, org, dmg, wep, alive, pos)
-	if dmg < 6 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2 or wep.ismelee) then return false end
-	local sword = wep.HeavyGeo and wep.HeavyGeo.sword
-	local big = sword or wep.TwoHanded or (wep.weight or 0) >= 1.4
-	local neck = hg.NeckHit(ent, pos)
-	local swing = wep.hgSwing
-	local full = swing and (swing.power or 0) > 0.6
-	if full and neck and big and not (sword and wep.GetSwingDir and wep:GetSwingDir() == 6) then -- (a thrust takes no heads)
-		-- (one roll for one blow, however often it touches)
-		if swing.neckRolled ~= ent then
-			swing.neckRolled = ent
-			if math.random(100) <= (sword and 75 or 30) then return true end
-		end
+-- Did they go for the neck? A swing comes in from the side and stops at the first thing it meets: a
+-- raised arm, a shoulder, the jaw. What they looked at says more than where it touched. Somebody who
+-- runs is not quite where the blade met them any more (lag compensation), so there is some slack
+function hg.NeckMeant(ent, pos, att)
+	local n, h = ent:LookupBone("ValveBiped.Bip01_Neck1"), ent:LookupBone("ValveBiped.Bip01_Head1")
+	n, h = n and ent:GetBoneMatrix(n), h and ent:GetBoneMatrix(h)
+	if not n or not h or not pos then return false end
+	local neck, head = n:GetTranslation(), h:GetTranslation()
+	local mid = (neck + head) * 0.5
+	local late = IsValid(att) and att:IsPlayer() and math.min(ent:GetVelocity():Length() * (att:Ping() / 1000 + 0.05), 12) or 0
+	if pos:Distance(mid) < 4.5 then return true end
+	if not IsValid(att) or not att:IsPlayer() or pos:Distance(mid) > 15 + late then return false end
+	local eye, aim = att:EyePos(), att:GetAimVector()
+	for k = 0, 2 do
+		local p = neck + (head - neck) * (k * 0.5)
+		if (eye + aim * math.max((p - eye):Dot(aim), 0)):Distance(p) < 4.5 + late then return true end
 	end
-	if not neck and not (big and full) then return false end
-	local need
-	if big then need = not alive and 90 or ent:IsRagdoll() and 170 or 280
-	else need = not alive and 130 or ent:IsRagdoll() and 230 or 360 end
-	org.neckChop = (org.neckChop or 0) + dmg * (big and 1.2 or 0.6) * (neck and 1 or 0.5)
-	return org.neckChop >= need
+	return false
 end
 
+-- { a normal blow, one that was drawn right back }, of a hundred that go for the neck
+local OFF = { sword = { 35, 85 }, axe = { 18, 55 }, blade = { 10, 35 } }
+local function Edge(wep)
+	if wep.HeavyGeo and wep.HeavyGeo.sword then return OFF.sword end
+	local class = wep:GetClass()
+	if string.find(class, "pickaxe", 1, true) then return end
+	if class == "weapon_hg_axe" or class == "weapon_hg_fireaxe" then return OFF.axe end
+	if hg.IsBlade and hg.IsBlade(wep) or string.find(class, "hatchet", 1, true) or string.find(class, "tomahawk", 1, true) then return OFF.blade end
+end
+
+-- a sword takes it off in one blow more often than not, an axe or a machete in a few. Everything else
+-- has to go at it for a while, a small blade for a long while, and only in the neck itself
+function hg.ChopNeck(ent, org, dmg, wep, alive, pos, att)
+	if dmg < 1 or not IsValid(wep) or not (wep.Base == "weapon_melee" or wep.ismelee2 or wep.ismelee) then return false end
+	local odds = Edge(wep)
+	-- (the point goes in and comes out again)
+	if odds == OFF.sword and wep.GetSwingDir and wep:GetSwingDir() == 6 then odds = nil end
+	local down = ent:IsRagdoll()
+	-- (what somebody does to themselves does not take the whole head)
+	local own = IsValid(att) and (att == ent or att.organism ~= nil and att.organism == org)
+	local meant = odds and not own and hg.NeckMeant(ent, pos, att)
+	if meant then
+		-- (one roll for one blow, however often it touches)
+		local blow = wep.HitEnts or CurTime()
+		local last = org.neckRoll
+		if not last or last[1] ~= blow or last[2] ~= wep then
+			org.neckRoll = { blow, wep }
+			local full = wep.hgSwing and (wep.hgSwing.power or 0) > 0.6
+			if math.random(100) <= odds[full and 2 or 1] * (not alive and 2 or down and 1.4 or 1) then return true end
+		end
+	end
+	local neck = meant or hg.NeckHit(ent, pos) and pos:Distance(ent:GetBonePosition(ent:LookupBone("ValveBiped.Bip01_Neck1"))) < 9
+	if not neck then return false end
+	local big = odds or wep.TwoHanded or (wep.weight or 0) >= 1.4
+	local need
+	if big then need = not alive and 60 or down and 110 or 170
+	else need = not alive and 110 or down and 200 or 320 end
+	org.neckChop = (org.neckChop or 0) + dmg * (big and 1.2 or 0.6)
+	return org.neckChop >= need
+end
 ---------------------------------------------------------------------------
 -- in somebody's hands
 ---------------------------------------------------------------------------

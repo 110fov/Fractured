@@ -40,7 +40,7 @@ SWEP.weaponPos = Vector(0,0,-2)
 SWEP.weaponAng = Angle(0,0,-80)
 
 SWEP.DamageType = DMG_SLASH
-SWEP.DamagePrimary = 55
+SWEP.DamagePrimary = 85
 
 SWEP.BleedMultiplier = 3
 SWEP.PainMultiplier = 2
@@ -103,7 +103,7 @@ SWEP.AttackRads2 = 90
 SWEP.SwingAng = -15
 SWEP.SwingAng2 = 0
 
-SWEP.MultiDmg1 = true
+SWEP.MultiDmg1 = false -- (one whole blow. In slices most of it was lost: only a few of them ever landed)
 SWEP.MultiDmg2 = false
 
 

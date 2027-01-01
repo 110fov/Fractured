@@ -193,6 +193,7 @@ local function Wear(ply)
 			local look = table.Copy(cur)
 			look.AClothes = { main = "normal", pants = "normal", boots = "normal" }
 			look.AColor = Color(col.r, col.g, col.b)
+			hg.Cloth.Team(look, col)
 			look.bdWorn = ply:GetModel() .. ply.bdTeam
 			pcall(AP.ForceApplyAppearance, ply, look, true)
 		end
@@ -1198,7 +1199,8 @@ function MODE:BeatTick()
 	end
 	for _, ply in player.Iterator() do
 		-- somebody who joined after it began: where they are fewest, with one life less
-		if (ply.bdTeam or 0) == 0 and ply:Team() ~= TEAM_SPECTATOR and ply:Team() ~= TEAM_CONNECTING and ply:Team() ~= TEAM_UNASSIGNED then
+		-- (the gamemode leaves them in no team at all, so that is nothing to wait for)
+		if (ply.bdTeam or 0) == 0 and not ply.initialspawn and ply:Team() ~= TEAM_SPECTATOR and ply:Team() ~= TEAM_CONNECTING then
 			local few, n
 			for i = 1, 4 do local c = #Players(i) if not MODE.Gone[i] and c > 0 and (not n or c < n) then few, n = i, c end end
 			if few then

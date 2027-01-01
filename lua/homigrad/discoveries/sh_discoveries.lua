@@ -589,7 +589,7 @@ function hg.DiscoveryDisplayName(wep, animate)
 	local class = ClassOf(wep)
 	if not class then return "" end
 	if hg.IsDiscovered(class) then
-		if IsValid(wep) and not isstring(wep) then
+		if not isstring(wep) and IsValid(wep) and wep.GetPrintName then
 			return language.GetPhrase(wep:GetPrintName())
 		end
 		return hg.DiscoveryRealName(class)

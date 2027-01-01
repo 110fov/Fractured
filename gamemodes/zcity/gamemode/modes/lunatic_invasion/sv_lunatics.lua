@@ -436,8 +436,9 @@ function MODE:LunTick()
 	if not MODE.LunActive() or zb.ROUND_STATE ~= 1 then timer.Remove("Lunatics_Tick") return end
 	local now = CurTime()
 	-- somebody who joined after it began: one more lunatic
+	-- (the gamemode leaves them in no team at all, so that is nothing to wait for)
 	for _, ply in player.Iterator() do
-		if (ply.lunSide or 0) == 0 and ply:Team() ~= TEAM_SPECTATOR and ply:Team() ~= TEAM_CONNECTING and ply:Team() ~= TEAM_UNASSIGNED then
+		if (ply.lunSide or 0) == 0 and not ply.initialspawn and ply:Team() ~= TEAM_SPECTATOR and ply:Team() ~= TEAM_CONNECTING then
 			SetSide(ply, LUNATIC)
 			SetLives(ply, MODE.LUN_LIVES)
 			ply.lunMax = MODE.LUN_LIVES

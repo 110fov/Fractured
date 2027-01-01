@@ -69,6 +69,7 @@ SWEP.FakeReloadEvents = {
 			self:GetWM():ManipulateBoneScale(55, vector_origin)
 			self:GetWM():ManipulateBoneScale(56, vector_origin)
 			self:GetOwner():PullLHTowards("ValveBiped.Bip01_L_Thigh", 0.8 * timeMul,nil,nil,function() 
+				if not IsValid(self) or not self:GetWM() then return end
 				self:GetWM():ManipulateBoneScale(55, vector_full)
 				self:GetWM():ManipulateBoneScale(56, vector_full)
 			end)

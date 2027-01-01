@@ -23,6 +23,8 @@ local function WeaponName(wep)
     -- (where every weapon is announced by name there is nothing to discover)
     local mode = zb and zb.CROUND
     if hg.DiscoveryDisplayName and mode ~= "brawl" and mode ~= "gungame" then return hg.DiscoveryDisplayName(wep) end
+    -- (a weapon the client has only just heard of has no name of its own yet)
+    if not wep.GetPrintName then return hg.DiscoveryRealName and hg.DiscoveryRealName(wep:GetClass()) or wep:GetClass() end
     return language.GetPhrase(wep:GetPrintName())
 end
 

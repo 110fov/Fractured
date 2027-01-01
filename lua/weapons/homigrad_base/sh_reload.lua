@@ -67,7 +67,8 @@ if CLIENT then
 		local ent = net.ReadEntity()
 		local ammo = net.ReadInt(10)
 
-		if IsValid(ent) then
+		-- (a gun the client has only just heard of is not a weapon yet)
+		if IsValid(ent) and ent.SetClip1 and ent.ReloadEnd then
 			ent:SetClip1(ammo)
 			ent.reload = nil
 			ent.countevent = nil

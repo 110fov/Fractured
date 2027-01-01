@@ -293,13 +293,13 @@ local vector_full = Vector(1,1,1)
 local function reloadFunc(self)
 	if not SERVER then return end
 	if SERVER then self:SetNetVar("shootgunReload",CurTime() + 1.1) end
-	if self.MagIndex then
+	if self.MagIndex and self:GetWM() then
 		self:GetWM():ManipulateBoneScale(self.MagIndex, vector_full)
 	end
 	
 	self:PlayAnim(self.AnimList["insert"] or "Reload_Insert", 1, false, function() 
 		self:InsertAmmo(1) 
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 		end
 		

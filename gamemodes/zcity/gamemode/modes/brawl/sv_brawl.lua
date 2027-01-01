@@ -109,6 +109,24 @@ local function SyncHUD(ply)
     if hg.RoundKills then hg.RoundKills.Show(ply, pr.stage, pr.kills) end
 end
 
+-- Somebody who was not there when the round began (joined late, or came back from the
+-- spectators): the first weapon, the role, and what the others were told at the start
+local function Enter(ply)
+    if MODE.PlayerProgress[ply] or zb.ROUND_STATE ~= 1 then return end
+    InitPlayer(ply, MODE:GetWeaponPool(), MODE:GetFinalWeapon())
+    SafeGiveRole(ply, "Brawler", Color(190, 60, 60))
+    net.Start("brawl_start") net.WriteUInt(MODE.ROUND_TIME, 16) net.Send(ply)
+    if (MODE._graceEnd or 0) > CurTime() then
+        net.Start("brawl_grace") net.WriteFloat(MODE._graceEnd) net.Send(ply)
+    end
+    for other, pr in pairs(MODE.PlayerProgress) do
+        if IsValid(other) and pr.stage >= pr.stagesTotal then
+            net.Start("brawl_laststage_start") net.WriteEntity(other) net.Send(ply)
+            break
+        end
+    end
+    Debug("%s joined the round", ply:Nick())
+end
 -- the last weapon is a gun: loaded, and enough powder for a few more tries
 local function LoadGun(ply, wep)
     if not IsValid(wep) or not wep.GetMaxClip1 then return end
@@ -581,7 +599,7 @@ end
 hook.Add("Think", "brawl_death_detect", function()
     if not IsBrawlActive() then return end
     for _, ply in ipairs(player.GetAll()) do
-        if not IsValid(ply) then continue end
+        if not IsValid(ply) or ply.initialspawn then continue end -- (still being let in)
         if ply:Team() == TEAM_SPECTATOR then
             lastAliveState[ply] = nil
             continue
@@ -592,6 +610,10 @@ hook.Add("Think", "brawl_death_detect", function()
             Debug("Think detected death: %s", ply:Nick())
             Brawl_OnKill(ply, nil)
             MODE:FullDeath("Think", ply, nil, nil)
+            ScheduleRespawn(ply)
+        elseif wasAlive == nil and not isAlive and not MODE._respawnDue[ply] and zb.ROUND_STATE == 1 then
+            -- just arrived: brought in like after a death, but it is nobody's kill
+            MODE._respawnDue[ply] = true
             ScheduleRespawn(ply)
         end
         -- If respawn due is set but player is now alive, clear it
@@ -666,9 +688,12 @@ end)
 hook.Add("PlayerSpawn", "brawl_clear_claim", function(ply)
     if not OverrideSpawn then ply.hgThrewAt, ply.hgThrownEnt = nil, nil end
     if not IsBrawlActive() then return end
+    -- (the gamemode puts everybody who joins among the dead first: that is not a life)
+    if ply.initialspawn then lastAliveState[ply] = nil return end
     lastHit[ply] = nil
     if MODE.DamageLog then MODE.DamageLog[ply] = nil end
     lastAliveState[ply] = true
+    Enter(ply)
     timer.Simple(0.3, function()
         if not IsValid(ply) or not ply:Alive() then return end
         local pr = MODE.PlayerProgress[ply]
@@ -769,6 +794,7 @@ hook.Add("RagdollDeath", "brawl_dissolve_dead", function(ply, rag)
     timer.Simple(0.5, function()
         if IsValid(rag) then
             MakeDissolver(rag, rag:GetPos(), 0)
+            SafeRemoveEntityDelayed(rag, 6) -- (one that was cut up does not always dissolve)
         end
     end)
 end)

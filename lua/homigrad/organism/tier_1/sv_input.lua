@@ -349,7 +349,7 @@ function hg.ChopLimb(ent, org, limb, dmg, wep, pos)
 	local need = CHOP[j[2]] * (org.alive == false and 0.7 or ent:IsRagdoll() and 0.85 or 1.15)
 	if n >= need then org.limbChop[j[3]] = nil return j[3] end
 end
-hook.Add("Org Clear", "hg_limb_chop", function(org) org.limbChop, org.neckChop, org.hgHandless = nil, nil, nil for _, l in ipairs({ "larm", "rarm", "lleg", "rleg" }) do org[l .. "high"] = false end end)
+hook.Add("Org Clear", "hg_limb_chop", function(org) org.limbChop, org.neckChop, org.neckRoll, org.hgHandless = nil, nil, nil, nil for _, l in ipairs({ "larm", "rarm", "lleg", "rleg" }) do org[l .. "high"] = false end end)
 
 local ents_Create = ents.Create
 -- limb: an arm or a leg, or only its end (lhand, rhand, lfoot, rfoot: sh_limb_cut.lua).
@@ -1473,7 +1473,13 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 	stack[3] = (stack[3] or 0) + partDamage / 500
 
 	local gibbed = stack[1] > gib_damage
-	if hitgroup == HITGROUP_HEAD then
+	-- a blade that goes for the neck, whatever it touched first on the way there (gib/sv_heads.lua)
+	if hg.ChopNeck and not ent.headexploded and not org.headamputated and rawDamage >= 1
+		and dmgInfo:IsDamageType(DMG_SLASH) and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER + DMG_BLAST)
+		and hg.ChopNeck(ent, org, rawDamage, inf, org.alive ~= false and not org.otrub, dmgInfo:GetDamagePosition(), dmgInfo:GetAttacker()) then
+		stack[1], stack[2] = nil, nil
+		hg.ExplodeHead(ent, rawDamage, true, dirCool * len)
+	elseif hitgroup == HITGROUP_HEAD then
 		local headOff = gibbed and dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER + DMG_BLAST)
 		-- (a bullet never takes a head off in one piece, whatever else it is marked as)
 		local cut = dmgInfo:IsDamageType(DMG_SLASH) and not dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT + DMG_SNIPER)
@@ -1485,10 +1491,6 @@ hook.Add("EntityTakeDamage", "homigrad-damage", function(ent, dmgInfo)
 			and (inf.Base == "weapon_melee" or inf.ismelee2) and (inf.TwoHanded or (inf.weight or 0) >= 1.4)
 			and math.random(inf.hgSwing and 9 or 20) == 1 then
 			headOff = true
-		end
-		-- a blade gets through the neck after a few blows, soon with somebody who lies there (gib/sv_heads.lua)
-		if cut and not headOff and dmgInfo:IsDamageType(DMG_SLASH) and hg.ChopNeck then
-			headOff = hg.ChopNeck(ent, org, rawDamage, inf, org.alive ~= false and not org.otrub, dmgInfo:GetDamagePosition())
 		end
 
 		if headOff and not ent.headexploded and not org.headamputated then

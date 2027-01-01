@@ -80,6 +80,7 @@ if CLIENT then
 			self:GetWM():ManipulateBoneScale(71, vector_origin)
 				self:GetWM():ManipulateBoneScale(70, vector_origin)
 				self:GetOwner():PullLHTowards("ValveBiped.Bip01_Spine2", 1.2 * timeMul,nil,nil,function() 
+					if not IsValid(self) or not self:GetWM() then return end
 					self:GetWM():ManipulateBoneScale(70, vector_full)
 					self:GetWM():ManipulateBoneScale(71, vector_full)
 					--self:GetWM():ManipulateBoneScale(44, vector_full)
@@ -93,6 +94,7 @@ if CLIENT then
 				self:GetWM():ManipulateBoneScale(71, vector_origin)
 				self:GetWM():ManipulateBoneScale(70, vector_origin)
 				self:GetOwner():PullLHTowards("ValveBiped.Bip01_Spine2", 1 * timeMul,nil,nil,function() 
+					if not IsValid(self) or not self:GetWM() then return end
 					self:GetWM():ManipulateBoneScale(70, vector_full)
 					self:GetWM():ManipulateBoneScale(71, vector_full)
 					--self:GetWM():ManipulateBoneScale(44, vector_full)

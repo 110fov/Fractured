@@ -217,6 +217,7 @@ if SERVER then
 		if not ply:IsAdmin() then return end
 		local plya = #args > 1 and args[1] or ply:Name()
 		local mdl = #args > 1 and args[2] or args[1]
+		if not mdl or mdl == "" then ply:ChatPrint("Usage: !setmodel [player] <model>") return end
 
 		for i, ply2 in pairs(player.GetListByName(plya)) do
 			if ply2:Alive() then
@@ -241,7 +242,8 @@ if SERVER then
 	COMMANDS.setscale = {function(ply, args)
 		if not ply:IsAdmin() then return end
 		local plya = #args > 1 and args[1] or ply:Name()
-		local scale = #args > 1 and args[2] or args[1]
+		local scale = tonumber(#args > 1 and args[2] or args[1])
+		if not scale then ply:ChatPrint("Usage: !setscale [player] <number>") return end
 
 		for i, ply2 in pairs(player.GetListByName(plya)) do
 			if ply2:Alive() then

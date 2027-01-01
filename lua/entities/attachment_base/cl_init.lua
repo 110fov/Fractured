@@ -5,11 +5,12 @@ function ENT:Draw()
 		return
 	end
 
-	local model = self.model
-
 	if not IsValid(self.model) then
 		self.model = ClientsideModel(self.Model, RENDERGROUP_OPAQUE)
+		if not IsValid(self.model) then return end
+		self.model:SetNoDraw(true)
 	end
+	local model = self.model
 
 	local pos, ang = LocalToWorld(self.PhysPos, self.PhysAng, self:GetPos(), self:GetAngles())
 	model:SetRenderOrigin(pos)

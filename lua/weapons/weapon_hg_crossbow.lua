@@ -197,7 +197,7 @@ function SWEP:Shoot(override)
 	self:EmitShoot()
 	self:PrimarySpread()
 	self:TakePrimaryAmmo(1)
-	self:GetWM():SetSkin(0)
+	if self:GetWM() then self:GetWM():SetSkin(0) end -- (far away there is no model)
 	self:PlayAnim("fire",1,false,nil,false,false,true)
 end
 SWEP.dort = true

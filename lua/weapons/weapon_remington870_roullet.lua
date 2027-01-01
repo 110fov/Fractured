@@ -336,13 +336,13 @@ local function reloadFunc(self)
 
 	self:SetNetVar("shootgunReload",CurTime() + 1.1)
 
-	if self.MagIndex then
+	if self.MagIndex and self:GetWM() then
 		self:GetWM():ManipulateBoneScale(self.MagIndex, vector_full)
 	end
 	
 	self:PlayAnim(self.AnimList["insert"] or "sgreload_insert", 1, false, function() 
 		self:InsertAmmo(1)
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 		end
 		
@@ -356,9 +356,9 @@ local function reloadFunc(self)
 
 		if self:GetChamber() == "Nothing" then
 			cock(self,1)
-			self:PlayAnim(self.AnimList["finish_empty"] or "sgreload_finish_empty", 1,false,function(self) self:SetNetVar("shootgunReload",0) if self.MagIndex then self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin) end end,false,true) 
+			self:PlayAnim(self.AnimList["finish_empty"] or "sgreload_finish_empty", 1,false,function(self) self:SetNetVar("shootgunReload",0) if self.MagIndex and self:GetWM() then self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin) end end,false,true) 
 		else
-			self:PlayAnim(self.AnimList["finish"] or "sgreload_finish", 1,false,function(self) self:SetNetVar("shootgunReload",0) if self.MagIndex then self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin) end end,false,true) 
+			self:PlayAnim(self.AnimList["finish"] or "sgreload_finish", 1,false,function(self) self:SetNetVar("shootgunReload",0) if self.MagIndex and self:GetWM() then self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin) end end,false,true) 
 		end
 	end, false, true)
 end

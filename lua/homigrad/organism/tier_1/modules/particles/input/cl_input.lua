@@ -174,6 +174,7 @@ net.Receive("bloodsquirt", function()
 	local pos = net.ReadVector()
 	local dir = net.ReadVector()
 	local len = dir:Length()
+	if not bone then return end
 
 	local ent = hg.RagdollOwner(ent) or ent
 
@@ -220,6 +221,7 @@ net.Receive("bloodsquirt2", function()
 	local pos = net.ReadVector()
 	local dir = net.ReadVector()
 	local len = dir:Length()
+	if not bone then return end
 
 	local ent = hg.RagdollOwner(ent) or ent
 	local ply = ent

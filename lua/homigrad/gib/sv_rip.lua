@@ -161,7 +161,7 @@ local function MakeLegs(rag, w)
 	-- fresh out of each other: they may not push until they are apart
 	local nc = constraint.NoCollide(rag, legs, w.top, w.low)
 	if IsValid(nc) then SafeRemoveEntityDelayed(nc, 1.5) end
-	if zb and zb.CROUND and zb.CROUND ~= "hmcd" or engine.ActiveGamemode() == "sandbox" then SafeRemoveEntityDelayed(legs, 180) end
+	if zb and zb.CROUND and zb.CROUND ~= "hmcd" or engine.ActiveGamemode() == "sandbox" then SafeRemoveEntityDelayed(legs, hg.QuickBodies and hg.QuickBodies() or 180) end
 	return legs
 end
 

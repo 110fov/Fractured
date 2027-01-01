@@ -172,9 +172,10 @@ if CLIENT then
 		self:SetHold(self.ReloadHold or self.HoldType)
 		self:GetOwner():SetAnimation(PLAYER_RELOAD)
 		if self.ReloadSound then self:GetOwner():EmitSound(self.ReloadSound, 60, 100, 0.8, CHAN_AUTO) end
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_full)
 			timer.Simple(self.ReloadTime - 1.7, function()
+				if not IsValid(self) or not self:GetWM() then return end
 				self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 			end)
 		end
@@ -184,7 +185,7 @@ if CLIENT then
 		self:InsertAmmo(1)
 		self.ReloadNext = CurTime() + self.ReloadCooldown
 		self:Draw()
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 		end
 	end
@@ -199,7 +200,7 @@ if CLIENT then
 		if self:ShouldUseFakeModel() then
 			self:PlayAnim(self:Clip1() == 0 and "reload_empty" or "reload", (self.StaminaReloadTime or self.ReloadTime), false, function()
 				self:PlayAnim("idle", 1, not self.NoIdleLoop)
-				if self.MagIndex then
+				if self.MagIndex and self:GetWM() then
 					self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 				end
 			end)

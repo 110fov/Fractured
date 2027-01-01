@@ -86,6 +86,8 @@ if CLIENT then
 		local text = net.ReadString()
 		local bWhisper = net.ReadBool()
 
+		-- (somebody who just joined or left is not known here)
+		if not IsValid(speaker) then return end
 		speaker.ChatWhisper = bWhisper
 
 		CHAT_SPEAKER = speaker

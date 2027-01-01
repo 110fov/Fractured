@@ -1657,7 +1657,7 @@ function SWEP:CustomThink()
                 dmginfo:SetDamageType(ent:GetClass() == "func_breakable_surf" and DMG_SLASH or self.DamageType)
                 dmginfo:SetDamagePosition(trace.HitPos)
                 
-                self.slash = self.MultiDmg1
+                self.slash = self.MultiDmg1 or (self.HeavyGeo and self.HeavyGeo.sword and self:GetSwingDir() ~= 6) or nil
                 self:DealMeleeDamage(ent, dmginfo)
                 self.attackedOnce = true
                 self.slash = nil

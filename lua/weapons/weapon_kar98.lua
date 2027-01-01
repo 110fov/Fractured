@@ -215,13 +215,13 @@ local function reloadFunc(self)
 
 	self:SetNetVar("shootgunReload",CurTime() + 1.1)
 
-	if self.MagIndex then
+	if self.MagIndex and self:GetWM() then
 		self:GetWM():ManipulateBoneScale(self.MagIndex, vector_full)
 	end
 
 	self:PlayAnim(self.AnimList["insert"] or "Reload_Insert", 1, false, function() 
 		self:InsertAmmo(1) 
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 		end
 

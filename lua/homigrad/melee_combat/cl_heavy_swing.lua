@@ -370,7 +370,8 @@ local function Target(wep, ply, st, dt, own)
 	end
 	-- nothing: back into the hands
 	hg.MeleeBody.Follow(st, nil, 0, 0, dt)
-	if st.shown then for j = 1, N do sum[j] = st.shown[j] end end
+	-- (nothing shown yet, and perhaps nothing by any weapon: sum is empty the first time)
+	for j = 1, N do sum[j] = st.shown and st.shown[j] or 0 end
 	return 0, "none", 0.26
 end
 

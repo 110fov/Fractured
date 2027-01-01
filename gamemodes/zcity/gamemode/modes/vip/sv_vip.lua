@@ -244,6 +244,7 @@ local function Wear(ply, col, masks)
 			local look = table.Copy(cur)
 			look.AClothes = { main = "normal", pants = "normal", boots = "normal" }
 			look.AColor = Color(col.r, col.g, col.b)
+			hg.Cloth.Team(look, col)
 			look.vipWorn = key
 			pcall(AP.ForceApplyAppearance, ply, look, true)
 		end

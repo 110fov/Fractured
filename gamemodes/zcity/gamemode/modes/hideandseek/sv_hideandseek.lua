@@ -149,6 +149,7 @@ local function Outfit(ply, col)
 	local look = table.Copy(cur)
 	look.AClothes = { main = style, pants = style, boots = style }
 	look.AColor = Color(col.r, col.g, col.b)
+	hg.Cloth.Team(look, col)
 	look.hnsWorn = ply:GetModel()
 	AP.ForceApplyAppearance(ply, look, true)
 end

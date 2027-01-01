@@ -137,6 +137,8 @@ local function Swing(S, n, top, down, now)
 		for i = 0, n do P[i] = top + down * (step * i) Q[i] = Vector(P[i]) end
 		S.P, S.Q, S.still, S.swung = P, Q, 0, now
 	end
+	-- (more bones than before: they came out while this head was not seen)
+	for i = #P + 1, n do P[i] = P[i - 1] + down * step Q[i] = Vector(P[i]) end
 	if P[0]:DistToSqr(top) > 0.01 or not S.down or S.down:Dot(down) < 0.9998 then S.still = 0 end
 	S.down = down
 	local dt = min(now - S.swung, 0.05)

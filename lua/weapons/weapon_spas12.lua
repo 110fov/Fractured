@@ -249,14 +249,14 @@ local function reloadFunc(self)
 	
 	self:SetNetVar("shootgunReload",CurTime() + 1.1)
 
-	if self.MagIndex then
+	if self.MagIndex and self:GetWM() then
 		self:GetWM():ManipulateBoneScale(self.MagIndex, vector_full)
 	end
 	--self:GetOwner():PullLHTowards("ValveBiped.Bip01_Spine2", 0.58)
 
 	self:PlayAnim(self.AnimList["insert"] or "sgreload_insert", 1, false, function() 
 		self:InsertAmmo(1) 
-		if self.MagIndex then
+		if self.MagIndex and self:GetWM() then
 			self:GetWM():ManipulateBoneScale(self.MagIndex, vector_origin)
 		end
 		

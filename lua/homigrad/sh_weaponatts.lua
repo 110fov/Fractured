@@ -296,7 +296,7 @@ hg.attachments.sight = {
 		PhysAng = Angle(0, 90, 0),
 
 		transformFunction = function(self,model,vecadd,ang) -- in transformfunction
-			vecadd:Add(ang:Forward()*-self.shooanim*self.SightSlideOffset)
+			vecadd:Add(ang:Forward()*-(self.shooanim or 0)*self.SightSlideOffset)
 		end,
 		valid = true,
 	},

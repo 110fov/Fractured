@@ -94,7 +94,7 @@ SWEP.AttackRads = 65
 
 SWEP.SwingAng = -15
 
-SWEP.MultiDmg1 = true
+SWEP.MultiDmg1 = false -- (one whole blow. In slices most of it was lost: only a few of them ever landed)
 
 
 SWEP.LastAxeHitSoundTime = 0

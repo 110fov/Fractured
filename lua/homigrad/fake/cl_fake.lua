@@ -654,7 +654,15 @@ end)
 local vec123 = Vector(0,0,0)
 local entityMeta = FindMetaTable("Entity")
 
+-- (this one is found before one that was given to a single entity: a limb on the floor, a head or a
+-- copy of somebody said its colour and nobody asked, so their clothes were black)
 function entityMeta:GetPlayerColor()
+	local own = self:GetTable()
+	own = own and own.GetPlayerColor
+	if own and own ~= entityMeta.GetPlayerColor then
+		local col = own(self)
+		if col then return col end
+	end
 	return self:GetNWVector("PlayerColor",vec123)
 end
 

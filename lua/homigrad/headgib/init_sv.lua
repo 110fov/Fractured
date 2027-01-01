@@ -32,15 +32,44 @@ function hg.TrackGib(ent, mul)
 	liveGibs[#liveGibs + 1] = ent
 end
 
+-- where people come back again and again, whole arms, legs and heads pile up: there they go after
+-- QUICK_LIFE seconds, and only the last QUICK_MOST of them stay
+local QUICK = { beatdown = true, overdrive = true, brawl = true, gungame = true, nwar = true }
+local QUICK_LIFE, QUICK_MOST = 10, 8
+function hg.QuickBodies()
+	local round = CurrentRound and CurrentRound()
+	return round and QUICK[round.name] and QUICK_LIFE or nil
+end
+
+-- nothing of it is taken along into the next round
+hook.Add("ZB_PreRoundStart", "hg_gib_wipe", function()
+	for _, ent in ipairs(liveGibs) do
+		if IsValid(ent) then
+			if IsValid(ent.hgBy) and hg.LetHeadGo then hg.LetHeadGo(ent.hgBy) end
+			ent:Remove()
+		end
+	end
+	table.Empty(liveGibs)
+end)
+
 timer.Create("hg_gib_cleanup", 0.5, 0, function()
 	local n = #liveGibs
 	if n == 0 then return end
 	local now, life, kept = CurTime(), cvGibLife:GetFloat(), 0
 	local over = n - cvGibMax:GetInt()
+	local quick, big = hg.QuickBodies(), 0
+	if quick then
+		for i = 1, n do if IsValid(liveGibs[i]) and liveGibs[i].hgGibMul >= 3 then big = big + 1 end end
+		big = big - QUICK_MOST
+	end
 	for i = 1, n do
 		local ent = liveGibs[i]
 		if not IsValid(ent) then
 			over = over - 1
+		elseif quick and ent.hgGibMul >= 3 and not IsValid(ent.hgBy) and (big > 0 or now - ent.hgGibAt > quick) then
+			big, over = big - 1, over - 1
+			ent:SetModelScale(0, GIB_SHRINK)
+			SafeRemoveEntityDelayed(ent, GIB_SHRINK)
 		-- (a whole arm or leg is not pushed out by little bits, only by its age)
 		elseif over > 0 and (life <= 0 or ent.hgGibMul < 5) or life > 0 and now - ent.hgGibAt > life * ent.hgGibMul then
 			over = over - 1

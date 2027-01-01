@@ -27,6 +27,13 @@ function C.Color(n)
 	return Color(band(rshift(n, 16), 255), band(rshift(n, 8), 255), band(n, 255))
 end
 
+-- a round that gives everybody the colour of their team: the qamis is in it as well. look: a copy
+-- of their look, before it is put on
+function C.Team(look, col)
+	look.AColors = istable(look.AColors) and look.AColors or {}
+	look.AColors.qamis = C.Number(col)
+end
+
 -- what can be coloured on one thing that is worn
 function C.PartsOf(key)
 	local a = hg.Accessories and hg.Accessories[key]
