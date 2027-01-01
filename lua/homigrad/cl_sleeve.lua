@@ -552,7 +552,9 @@ local function Quad(s, x, y, w, turnU, turnV)
 	surface.DrawPoly({ C(x, y, -1, -1), C(x + w, y, 1, -1), C(x + w, y + w, 1, 1), C(x, y + w, -1, 1) })
 end
 local function Skin(name, d)
-	local id = name .. "|" .. #d.spots .. string.format("%.3f", d.spots[1][1])
+	-- (light and dark hands are on the same sheet, one right above the other: only v tells them apart)
+	local at = d.spots[1]
+	local id = name .. "|" .. #d.spots .. string.format("|%.4f|%.4f", at[1], at[2])
 	local k = skins[id]
 	if k == false then return end
 	if not k then
