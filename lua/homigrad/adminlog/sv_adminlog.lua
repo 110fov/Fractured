@@ -15,8 +15,8 @@
 -- survive map changes and restarts, plus a plain text copy per day in
 -- data/frac_adminlog/ as a backup.
 --
--- Only the owner below can read the logs. Every net message is checked against
--- the owner's SteamID64 on the server; nobody else is ever sent any log data.
+-- Only the accounts below can read the logs. Every net message is checked against
+-- them on the server; nobody else is ever sent any log data.
 -- ============================================================================
 if not SERVER then return end
 
@@ -24,19 +24,24 @@ hg = hg or {}
 local AL = hg.AdminLog or {}
 hg.AdminLog = AL
 
--- The only account that may read the logs: steamcommunity.com/id/DantesDante1
+-- The owner's account: steamcommunity.com/id/DantesDante1
 -- (resolved through the profile's ?xml=1 page, <steamID64>, on 2026-12-20).
 local OWNER_SID64 = "76561199122973900"
 
 -- Who may read the logs (all checked here, on the server):
 --   * the hardcoded owner account above
+--   * the accounts in LOG_ACCESS, whatever their rank is
 --   * anyone in the ULX usergroup "owner" (exactly that name)
 --   * the listen-server host (whoever hosts the game from their own client)
 local OWNER_GROUP = "owner"
+local LOG_ACCESS = {
+	["76561198721105855"] = true, -- Chekone, lead admin (STEAM_0:1:380420063)
+}
 
 local function IsOwner(ply)
 	if not IsValid(ply) or not ply:IsPlayer() or ply:IsBot() then return false end
-	if ply:SteamID64() == OWNER_SID64 then return true end
+	local sid = ply:SteamID64()
+	if sid == OWNER_SID64 or LOG_ACCESS[sid or ""] then return true end
 	if ply:IsListenServerHost() then return true end
 	return ply:GetUserGroup() == OWNER_GROUP
 end
