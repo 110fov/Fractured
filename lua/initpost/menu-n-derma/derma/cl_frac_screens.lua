@@ -156,6 +156,7 @@ hg.FracCredits = {
 hg.FracThanks = {
     { id = "STEAM_0:0:722358330", tier = 1, roles = { "THANKS" }, made = "Kazoo made anything here from meleecity / remorse." }, -- kazoo
     { id = "STEAM_0:0:635171750", tier = 1, roles = { "THANKS" }, made = "Made the Fractured logo." },
+    { id = "STEAM_0:1:742415741", tier = 1, roles = { "THANKS" }, made = "Came up with the name Fractured." }, -- neon
     { id = "STEAM_0:0:601135498", tier = 2, roles = { "THANKS" }, made = "Features taken from Judge and his blood effects." },
     { id = "STEAM_0:0:632180647", tier = 2, roles = { "THANKS" }, made = "She helped alot with the suggestions and also gave alot of the music for gamemodes." },
     { id = "STEAM_0:1:522363077", tier = 2, roles = { "THANKS", "FUNDING" }, made = "Overdosing visual effects and funding me and grandpapa by pumping his api keys in us through major parts of development." },
