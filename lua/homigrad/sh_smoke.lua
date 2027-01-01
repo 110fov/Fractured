@@ -2,6 +2,7 @@
 -- that is free: the right one when there is nothing in them, the left one next to a pistol. When both
 -- are needed it stays in the corner of the mouth. Every few seconds it is drawn on, now and then the
 -- ash is tapped off. Fists up or R with empty hands: it is flicked away.
+-- Where it lands it is hot for a while yet: oil on the floor (liquidystuff/sh_liquidystuff.lua) catches fire
 -- org.hgNic: each drag puts a little in. Some of it calms and steadies the aim, one cigarette
 -- after the other makes them cough and shake
 --
@@ -18,6 +19,27 @@ S.LEN, S.CYC, S.T0 = 84, 13, 5.77 -- seconds it burns, from one drag to the next
 S.FLICK, S.FLICKED = 0.6, 1.15 -- when it leaves the fingers, when the hand is done
 local clamp, min, max, sin, floor = math.Clamp, math.min, math.max, math.sin, math.floor
 local function E(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+
+S.HOT = 14 -- so long one on the floor still glows
+-- how it leaves the finger: a flat bow to the side and away. The server lets it fly as well (it has to know
+-- where it lands), so what is left to chance comes from the moment it was flicked and is the same for everybody
+function S.Away(ply, at, left)
+	local e, n = ply:EyeAngles(), floor(at * 4 + 0.5) % 4096
+	local function R(k) local x = sin(n * 12.9898 + k * 78.233) * 43758.5453 return (x - floor(x)) * 28 - 14 end
+	return ply:GetVelocity() + e:Forward() * 180 + e:Right() * (left and -45 or 45) + Vector(R(1), R(2), 70 + R(3))
+end
+-- one step of its way. What it hit, and how hard
+function S.Fly(b, dt, filter)
+	b.vel.z = b.vel.z - 560 * dt
+	local to = b.pos + b.vel * dt
+	local tr = util.TraceLine({ start = b.pos, endpos = to, mask = MASK_SOLID_BRUSHONLY, filter = filter })
+	if not tr.Hit or tr.StartSolid then b.pos = to return end
+	b.pos = tr.HitPos + tr.HitNormal * 0.2
+	local hard = b.vel:Length()
+	b.vel = (b.vel - tr.HitNormal * (2 * b.vel:Dot(tr.HitNormal))) * 0.28
+	if tr.HitNormal.z > 0.6 and hard < 60 then b.still = true end
+	return tr, hard
+end
 
 function S.Of(ply)
 	local at = ply:GetNWFloat("hgCigAt", 0)
@@ -42,17 +64,71 @@ if SERVER then
 		ply:SetNWFloat("hgCigAt", CurTime())
 		ply.hgCigDrag, ply.hgCigFrom = -1, { hgLaced = from and from.hgLaced and table.Copy(from.hgLaced), ConsumePoisoned_KCN = from and from.ConsumePoisoned_KCN, PoisonKCNOrganism = from and from.PoisonKCNOrganism, IsValid = function() return true end }
 	end
-	-- (where it falls to everybody sees for themselves)
-	function S.Stop(ply) if ply:GetNWFloat("hgCigAt", 0) > 0 then ply:SetNWFloat("hgCigAt", 0) end end
+	-- the ones that were thrown away, for as long as they are hot
+	local butts = {}
+	local function Touch(b)
+		if not hg.gasolinePath or not hg.gasolinePath[1] or not hg.oil or not hg.oil.Near then return end
+		local wet
+		-- (as wide as the puddle looks)
+		hg.oil.Near(b.pos, 40, function(p)
+			if p[2] == false and p[1]:DistToSqr(b.pos) < clamp(p[6] * 1.5, 15, 40) ^ 2 then wet = p return true end
+		end)
+		if not wet then return end
+		sound.Play("ambient/fire/ignite.wav", b.pos, 70, math.random(96, 108), 0.7)
+		hg.oil.Ignite(wet[1], 4, b.who)
+		return true
+	end
+	local function Fall()
+		local now = CurTime()
+		for i = #butts, 1, -1 do
+			local b = butts[i]
+			local gone = now - b.at > S.HOT
+			if not gone and not b.still then
+				local dt = min(now - b.last, 0.15)
+				b.last = now
+				if S.Fly(b, dt) then gone = Touch(b) end
+				if bit.band(util.PointContents(b.pos), CONTENTS_WATER) ~= 0 then gone = true end
+			elseif not gone and (b.look or 0) < now then
+				-- it lies there, and oil comes to it
+				b.look = now + 0.25
+				gone = Touch(b)
+			end
+			if gone then table.remove(butts, i) end
+		end
+		if not butts[1] then hook.Remove("Think", "hg_smoke_butts") end
+	end
+	local function Lands(ply, pos, vel)
+		if #butts > 40 then table.remove(butts, 1) end
+		butts[#butts + 1] = { pos = pos, vel = vel, at = CurTime(), last = CurTime(), who = ply }
+		hook.Add("Think", "hg_smoke_butts", Fall)
+	end
+	hook.Add("PostCleanupMap", "hg_smoke_butts", function() butts = {} end)
+
+	-- fell: out of the mouth or the hand of somebody who is down
+	function S.Stop(ply, fell)
+		if ply:GetNWFloat("hgCigAt", 0) <= 0 then return end
+		if fell and ply:WaterLevel() < 2 then
+			local body = IsValid(ply.FakeRagdoll) and ply.FakeRagdoll or ply
+			local m = body:LookupBone("ValveBiped.Bip01_Head1")
+			m = m and body:GetBoneMatrix(m)
+			Lands(ply, m and m:GetTranslation() + ply:GetForward() * 5 or ply:EyePos(), ply:GetVelocity() + ply:GetForward() * 22)
+		end
+		ply:SetNWFloat("hgCigAt", 0)
+	end
 	function S.Flicking(ply) return CurTime() - ply:GetNWFloat("hgCigFlick", 0) < S.FLICKED end
 	-- away with it. True when there was one
 	function S.Flick(ply)
 		if not S.Of(ply) or S.Flicking(ply) then return false end
-		local at = CurTime()
+		local at, wep = CurTime(), ply:GetActiveWeapon()
+		local left = IsValid(wep) and not wep.GetFists -- (something in the right hand: it was in the other one)
 		ply:SetNWFloat("hgCigFlick", at)
 		timer.Simple(S.FLICK, function()
 			-- (what goes over the network is not as exact as the clock)
 			if not IsValid(ply) or math.abs(ply:GetNWFloat("hgCigFlick", 0) - at) > 0.05 then return end
+			if S.Of(ply) then
+				local e = Angle(0, ply:EyeAngles().y, 0)
+				Lands(ply, ply:EyePos() + e:Forward() * 25 + e:Right() * (left and -7 or 6) - vector_up * 14, S.Away(ply, at, left))
+			end
 			S.Stop(ply)
 			ply:EmitSound("player/clothes_generic_foley_0" .. math.random(5) .. ".wav", 48, 130, 0.35)
 		end)
@@ -73,7 +149,7 @@ if SERVER then
 		for _, ply in player.Iterator() do
 			if ply:GetNWFloat("hgCigAt", 0) <= 0 then continue end
 			local t, org = S.Of(ply), ply.organism
-			if not t or not org or not ply:Alive() or org.otrub or ply:WaterLevel() > 2 then S.Stop(ply) continue end
+			if not t or not org or not ply:Alive() or org.otrub or ply:WaterLevel() > 2 then S.Stop(ply, true) continue end
 			if S.Flicking(ply) then continue end
 			local wep = ply:GetActiveWeapon()
 			local bare = IsValid(wep) and wep.GetFists
@@ -104,7 +180,8 @@ if SERVER then
 			end
 		end
 	end)
-	for _, n in ipairs({ "PlayerSpawn", "PlayerDeath" }) do hook.Add(n, "hg_smoke", function(ply) if not OverrideSpawn then S.Stop(ply) end end) end
+	hook.Add("PlayerSpawn", "hg_smoke", function(ply) if not OverrideSpawn then S.Stop(ply) end end)
+	hook.Add("PlayerDeath", "hg_smoke", function(ply) if not OverrideSpawn then S.Stop(ply, true) end end)
 	return
 end
 
@@ -308,30 +385,24 @@ hook.Add("PostDrawOpaqueRenderables", "hg_smoke_butts", function(depth, sky)
 		local dt = min(now - b.last, 0.15)
 		b.last = now
 		if not b.still and dt > 0 then
-			b.vel.z = b.vel.z - 560 * dt
-			local to = b.pos + b.vel * dt
-			local tr = util.TraceLine({ start = b.pos, endpos = to, mask = MASK_SOLID_BRUSHONLY, filter = b.who })
-			if tr.Hit and not tr.StartSolid then
-				b.pos = tr.HitPos + tr.HitNormal * 0.2
-				local hard = b.vel:Length()
-				b.vel = (b.vel - tr.HitNormal * (2 * b.vel:Dot(tr.HitNormal))) * 0.28
+			local tr, hard = S.Fly(b, dt, b.who)
+			if tr then
 				b.spin = b.spin * 0.4
 				-- the ember bursts on whatever it hits
 				if hard > 90 then for _ = 1, 5 do local p = b.em or ParticleEmitter(b.pos) b.em = p local s = p and p:Add("sprites/light_glow02_add", b.pos)
 					if s then s:SetVelocity(b.vel + VectorRand(-26, 26)) s:SetGravity(Vector(0, 0, -260)) s:SetDieTime(math.Rand(0.2, 0.5)) s:SetStartAlpha(255) s:SetEndAlpha(0) s:SetStartSize(0.5) s:SetEndSize(0.1) s:SetColor(255, 120, 40) end
 				end end
-				if tr.HitNormal.z > 0.6 and hard < 60 then
-					b.still = true
+				if b.still then
 					-- flat on the floor
 					local on = -b.ang:Right()
 					on = (on - tr.HitNormal * on:Dot(tr.HitNormal)):GetNormalized()
 					b.ang = tr.HitNormal:Cross(on):AngleEx(tr.HitNormal)
 				end
-			else b.pos = to end
+			end
 			b.ang:RotateAroundAxis(b.spin:GetNormalized(), b.spin:Length() * dt)
 		end
 		if eye:DistToSqr(b.pos) > 1100 * 1100 then continue end
-		local hot = 0.5 * (1 - age / 14)
+		local hot = 0.5 * (1 - age / S.HOT)
 		local tip = S.DrawCig(b.pos, b.ang, b.burnt, max(hot, 0))
 		if tip and hot > 0 and (b.next or 0) < now then
 			b.next = now + (b.still and 0.09 or 0.02)
@@ -793,9 +864,7 @@ function S.Arms(ent, ply, wep)
 	end
 	if st.clip == "flick" and fl >= S.FLICK and not st.gone then
 		st.gone = true
-		local e = ply:EyeAngles()
-		-- off the finger: a flat bow to the side and away
-		Drop(st.pos or pos, st.ang or ang, ply:GetVelocity() + e:Forward() * 180 + e:Right() * (st.side == "L" and -45 or 45) + Vector(0, 0, 70) + VectorRand(-14, 14), st.t / S.LEN, ply)
+		Drop(st.pos or pos, st.ang or ang, S.Away(ply, flickAt, st.side == "L"), st.t / S.LEN, ply)
 	end
 	st.pull = E((s + 0.05) / 0.35) * (1 - E((s - 1.45) / 0.35)) * (1 - st.sip)
 	st.out = st.clip ~= "flick" and st.sip < 0.3 and s > ex and s < ex + 1.6 and (s - ex) / 1.6 or nil
