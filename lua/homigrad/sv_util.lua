@@ -555,8 +555,23 @@ function hg.HitPhysBone(ent, pos, hitgroup)
 	if phys and phys >= 0 then return phys end
 end
 
+-- Somebody nothing takes off their feet (org.hgSteady: the slasher, modes/slasher). Only what nobody
+-- stands through does: out cold, or a leg gone. Going down by themselves is asked for with hgOwnFakeAt
+function hg.StaysUp(ply)
+	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return false end
+	local org = ply.organism
+	if not org or not org.hgSteady or org.otrub or org.torsoamputated then return false end
+	return not (org.llegamputated and not org.llegprosthetic or org.rlegamputated and not org.rlegprosthetic)
+end
+
+-- what still knocks them out: no blood, no air, no heart or no brain left
+function hg.SteadyAwake(org)
+	return org.alive and not org.heartstop and (org.blood or 5000) >= 2400 and (org.brain or 0) < 0.5 and (not org.o2 or (org.o2[1] or 30) >= 4)
+end
+
 function hg.StunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.StaysUp(ply) then return end
 	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end -- the neck cut drops the body on its own timing
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
 
@@ -565,6 +580,7 @@ end
 
 function hg.LightStunPlayer(ply,time)
 	if !IsValid(ply) or !ply:IsPlayer() then return end
+	if hg.StaysUp(ply) then return end
 	if hg.NeckCutStanding and hg.NeckCutStanding(ply) then return end
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply,nil,true) end
 

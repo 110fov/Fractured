@@ -485,6 +485,7 @@ hook.Add("Think", "hg_ledge_grab", function()
 							local L = not Line(at, at - WUP * cvDrop:GetFloat()).Hit and Find(at + WUP * 50, vel, ply)
 							if L and Deep(at + WUP * 50, L) then
 								ply.hgVoluntaryFakeAt = now -- a grab, not a stumble
+								ply.hgOwnFakeAt = CurTime()
 								hg.Fake(ply, nil, nil, true)
 							end
 						end

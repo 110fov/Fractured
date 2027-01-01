@@ -137,7 +137,7 @@ function SWEP:Tie(tr)
 	--self:EmitSound()
 	--timer.Simple(1,function()
 		if IsValid(ent) and IsValid(self) and IsValid(self:GetOwner()) and self:GetOwner():Alive() and self:GetOwner():GetPos():Distance(ent:GetPos()) < 500 then
-			if IsValid(ent) and (ent:IsRagdoll() or (ent:IsPlayer() and ent:GetVelocity():Length() < 1)) and hg.RagdollOwner(ent) ~= self:GetOwner() then
+			if IsValid(ent) and (ent:IsRagdoll() or (ent:IsPlayer() and ent:GetVelocity():Length() < 1 and not hg.StaysUp(ent))) and hg.RagdollOwner(ent) ~= self:GetOwner() then
 				--if ent.handcuffed then return end
 				local criswat = zb and zb.CROUND == "criresp" and self:GetOwner():Team() == 0
 

@@ -10,6 +10,7 @@ local function ToggleFake(ply)
 	--ply.fakecd = CurTime() + cooldown
 	if not IsValid(ply.FakeRagdoll) then
 		ply.hgVoluntaryFakeAt = CurTime() -- going down on purpose never stumbles
+		ply.hgOwnFakeAt = CurTime() -- (hg.StaysUp)
 		hg.Fake(ply)
 	else
 		-- Stand-up animation (sv_getup.lua). If it cannot start (in the air,

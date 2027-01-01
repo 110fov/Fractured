@@ -127,7 +127,7 @@ if SERVER then
 		if not IsValid(ent) or ent == self then return false end
 		if ent:IsPlayer() then
 			-- already ragdolled players are handled through their ragdoll
-			return ent:Alive() and not IsValid(ent.FakeRagdoll)
+			return ent:Alive() and not IsValid(ent.FakeRagdoll) and not (hg.StaysUp and hg.StaysUp(ent))
 		end
 		return ent:IsRagdoll()
 	end

@@ -299,6 +299,7 @@ if SERVER then
 		local body = target
 		local victim = OwnerOf(target)
 		if victim == owner then return end
+		if victim and hg.StaysUp(victim) then return end -- (they cannot be held by it)
 		-- the blow that kills leaves it in the corpse
 		if victim and not victim:Alive() then body = BodyOf(victim) or target end
 		local org = IsValid(body) and OrgOf(body)

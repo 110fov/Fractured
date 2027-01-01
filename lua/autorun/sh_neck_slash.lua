@@ -4356,6 +4356,7 @@ end
 function ZC_NeckSlash(ply, weaponClass, bullet, sevOverride)
     if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or ply.ZC_Neck then return false end
     if ply.MH_HoldUntil then return false end -- the execution starts it when it is done (manhunt_kills.lua)
+    if hg.StaysUp and hg.StaysUp(ply) then return false end -- a cut like any other
 
     local org = ply.organism
     if not org or not org.arterialwounds then

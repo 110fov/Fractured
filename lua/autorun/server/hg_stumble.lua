@@ -480,6 +480,7 @@ end
 local function StartStumble(rag, ply, ...)
 	-- a charged kick (homigrad/sh_kick_charge.lua) puts them on the floor
 	if IsValid(ply) and (ply.hgNoStumble or 0) > CurTime() then return false, "kicked down" end
+	if hg.StaysUp and hg.StaysUp(ply) then return false, "nothing makes this one stumble" end
 	local ok, why = TryStart(rag, ply, ...)
 	local who = IsValid(ply) and ply:Nick() or "?"
 	if ok then

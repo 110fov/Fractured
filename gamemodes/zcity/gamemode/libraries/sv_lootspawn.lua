@@ -319,7 +319,7 @@ function hg.GenerateLoot(ply,ent,func)
 	if not isstring(entName) then return end
 
 	pool = pool or tab
-	if not any and istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
+	if not any and not curRound.NoWeaponLoot and istable(pool) and math.random() < NAIL_CHANCE and not HasNails(pool) then entName = NAILS end
 	if not any then entName = GunLoot(curRound) or entName end
 
 	if hg.PluvTown.Active and (entName == "weapon_bigconsumable" or entName == "weapon_smallconsumable") then

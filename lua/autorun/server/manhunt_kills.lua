@@ -636,6 +636,7 @@ local function down(ply, pos, ang, dur)
 
 	ply.hg_no_fake_until = nil
 	ply.MH_HoldUntil = CurTime() + dur -- before going down: nothing is dropped for it
+	ply.hgOwnFakeAt = CurTime()
 	if !IsValid(ply.FakeRagdoll) then hg.Fake(ply) end
 	ply:SetNWFloat("MH_Kill", CurTime() + dur)
 
@@ -900,6 +901,7 @@ function MH.Play(killer, victim, name)
 	if live[killer] or busy(killer) then return false, "already busy with someone" end
 	if live[victim] or busy(victim) then return false, "he is already in an execution" end
 	if !isfunction(hg.Fake) then return false, "this gamemode has no hg.Fake" end
+	if hg.StaysUp and hg.StaysUp(victim) then return false, "nobody does that to this one" end
 
 	for _, s in pairs(live) do
 		if s.victim == victim or s.killer == victim then return false, "he is already in an execution" end

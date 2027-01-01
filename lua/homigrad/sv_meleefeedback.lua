@@ -216,6 +216,7 @@ function hg.MeleeImpactFeedback(attacker, ent, hitpos, normal, dmg, dmgtype, wei
 			if not IsValid(victim.FakeRagdoll) and victim:OnGround() then
 				local push = normal * math.Clamp(force * 7, 40, 380)
 				push.z = math.max(push.z, 0) + 30
+				if hg.StaysUp(victim) then push = Vector(push.x, push.y, 0) * 0.25 end
 				victim:SetVelocity(push)
 			end
 

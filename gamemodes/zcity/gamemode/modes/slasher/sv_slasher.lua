@@ -7,32 +7,68 @@ MODE.ROUND_TIME = 600
 MODE.LootSpawn = true
 MODE.Chance = 0.04
 
--- Until the slasher walks in this is Homicide Regular for everyone else: its intro and its loot.
+-- Until the slasher walks in this is Homicide Regular for everyone else: its intro.
 -- Nobody else has a part in it: no traitor, no hero.
-function MODE:GetLootTable()
-    local hmcd = zb and zb.modes and zb.modes["hmcd"]
-    return hmcd and (hmcd.LootTableStandard or hmcd.LootTable)
-end
+-- Nothing to fight him with lies around: no blade, no club, no gun, no glass bottle, no lighter.
+MODE.NoWeaponLoot = true -- (libraries/sv_lootspawn.lua: no nails either)
+local LOOT = {
+    {15,"weapon_smallconsumable"}, {12,"weapon_bigconsumable"}, {3,"weapon_hg_bottlewater"}, {2.5,"weapon_hg_milkbig"},
+    {8,"weapon_bandage_sh"}, {1.5,"weapon_bigbandage_sh"}, {8,"weapon_tourniquet"}, {6,"weapon_painkillers"}, {5,"weapon_bloodbag"},
+    {1,"weapon_medkit_sh"}, {0.5,"weapon_needle"}, {0.5,"weapon_thiamine"}, {0.6,"weapon_betablock"},
+    {7,"weapon_ducttape"}, {5,"hg_flashlight"}, {2,"weapon_walkie_talkie"}, {3,"weapon_hg_cigs"}, {2,"weapon_tzp"},
+}
+function MODE:GetLootTable() return LOOT end
 
 -- the slasher: shrugs most of it off and does not get tired
-local SLASHER = { hurt = 0.38, stamina = 460, pain = 40, shock = 18 }
+-- blood, close: what comes back and what closes up by itself in a second; limb: how broken anything of him can get
+local SLASHER = { hurt = 0.22, health = 400, stamina = 900, regen = 3, pain = 12, shock = 4, blood = 12, close = 3, limb = 0.4 }
 
 local function Harden(ply)
     local org = ply.organism
     if not org then return end
     org.hgTough = SLASHER.hurt
+    -- nothing takes him off his feet (sv_util.lua: hg.StaysUp)
+    org.hgSteady = true
+    ply:SetNWBool("hgSteady", true)
     if istable(org.stamina) then
         org.stamina.max, org.stamina.range, org.stamina[1] = SLASHER.stamina, SLASHER.stamina, SLASHER.stamina
-        org.stamina.regen = 1.6
+        org.stamina.regen = SLASHER.regen
     end
-    ply:SetMaxHealth(250)
-    ply:SetHealth(250)
+    ply:SetMaxHealth(SLASHER.health)
+    ply:SetHealth(SLASHER.health)
 end
-hook.Add("Org Clear", "slasher_tough", function(org) org.hgTough = nil end)
-hook.Add("Org Think", "slasher_tough", function(ply, org)
+hook.Add("Org Clear", "slasher_tough", function(org)
+    if org.hgSteady and IsValid(org.owner) and org.owner:IsPlayer() then org.owner:SetNWBool("hgSteady", false) end
+    org.hgTough, org.hgSteady = nil, nil
+end)
+
+local function Cap(org, key, most)
+    if isnumber(org[key]) and org[key] > most then org[key] = most end
+end
+local function Close(list, much)
+    for _, wound in pairs(list or {}) do
+        if isnumber(wound[1]) then wound[1] = math.max(wound[1] - much, 0) end
+    end
+end
+local LIMBS = { "lleg", "rleg", "larm", "rarm", "chest", "pelvis", "spine1", "spine2", "spine3", "pneumothorax" }
+hook.Add("Org Think", "slasher_tough", function(ply, org, dt)
     if not org.hgTough or not ply:IsPlayer() or not ply:Alive() then return end
-    if isnumber(org.pain) then org.pain = math.min(org.pain, SLASHER.pain) end
-    if isnumber(org.shock) then org.shock = math.min(org.shock, SLASHER.shock) end
+    Cap(org, "pain", SLASHER.pain)
+    Cap(org, "avgpain", SLASHER.pain)
+    Cap(org, "painadd", SLASHER.pain)
+    Cap(org, "shock", SLASHER.shock)
+    Cap(org, "disorientation", 0.3)
+    Cap(org, "immobilization", 2)
+    Cap(org, "seizure", 0)
+    Cap(org, "tranquilizer", 0)
+    org.stun, org.lightstun, org.unconUntil = 0, 0, nil
+    for _, key in ipairs(LIMBS) do Cap(org, key, SLASHER.limb) end
+    dt = dt or 0
+    Close(org.wounds, SLASHER.close * dt)
+    Close(org.arterialwounds, SLASHER.close * dt)
+    if isnumber(org.internalBleed) then org.internalBleed = math.max(org.internalBleed - SLASHER.close * dt, 0) end
+    if isnumber(org.blood) and org.blood > 0 and org.blood < 5000 then org.blood = math.min(org.blood + SLASHER.blood * dt, 5000) end
+    if hg.SteadyAwake(org) and isnumber(org.consciousness) then org.consciousness = math.max(org.consciousness, 0.9) end
 end)
 local function shuffle(tbl)
     local len = #tbl

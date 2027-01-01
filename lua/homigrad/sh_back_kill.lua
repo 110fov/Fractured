@@ -39,6 +39,7 @@ function B.Target(ply)
 	local tr = util.TraceHull({ start = eye, endpos = eye + aim * REACH, filter = ply, mins = Vector(-6, -6, -6), maxs = Vector(6, 6, 6), mask = MASK_SHOT })
 	local v = tr.Entity
 	if not IsValid(v) or not v:IsPlayer() or not v:Alive() or IsValid(v:GetNWEntity("FakeRagdoll")) or v:InVehicle() then return end
+	if v:GetNWBool("hgSteady", false) then return end -- (the slasher)
 	local to = v:GetPos() - ply:GetPos()
 	if math.abs(to.z) > 24 then return end
 	to.z = 0

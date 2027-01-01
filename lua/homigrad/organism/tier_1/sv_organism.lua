@@ -874,6 +874,10 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	end--]]
 	--bullshit
 
+	-- (the slasher: nothing short of dying puts them out)
+	local steady = isPly and org.hgSteady
+	if steady and org.needotrub and hg.SteadyAwake(org) then org.needotrub = false end
+
 	if org.otrub then
 		org.uncon_timer = org.uncon_timer or 0
 		org.uncon_timer = org.uncon_timer + timeValue
@@ -965,6 +969,7 @@ hook.Add("Org Think", "Main", function(owner, org, timeValue)
 	if isPly and org.needfake and not org.needotrub and NeckCutStanding(owner) then org.needfake = false end
 
 	org.otrub = org.needotrub
+	if steady and org.needfake and hg.StaysUp(owner) then org.needfake = false end
 	org.fake = org.needfake
 	
 	if org.needfake and owner:IsNPC() then

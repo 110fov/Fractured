@@ -28,7 +28,7 @@ end
 -- off. The body's part of it is drawn by the clients (cl_item_hands.lua: BodyDip)
 function MC.StumbleBack(ply, from, power)
 	if not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() or IsValid(ply.FakeRagdoll) or ply:InVehicle() then return false end
-	if not ply:OnGround() or (ply.hgStumbledAt or 0) > CurTime() - 0.7 then return false end
+	if not ply:OnGround() or (ply.hgStumbledAt or 0) > CurTime() - 0.7 or hg.StaysUp(ply) then return false end
 	ply.hgStumbledAt = CurTime()
 	local dir = ply:GetPos() - from
 	dir.z = 0
@@ -53,6 +53,7 @@ end
 -- ── stagger: cut the attacker's swing short and stop them swinging again for a moment ──
 
 function MC.Stagger(ply, wep, time)
+	if hg.StaysUp(ply) then time = time * 0.5 end
 	if IsValid(wep) then
 		if wep.SetInAttack and wep.GetInAttack and wep:GetInAttack() then
 			wep:SetInAttack(false)

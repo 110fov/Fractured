@@ -15,6 +15,7 @@ function hg.ForceDown(ply, duration, reason)
 
 	local org = ply.organism
 	if not org then return false end
+	if hg.StaysUp and hg.StaysUp(ply) then return false end
 
 	if duration and duration > 0 then
 		org.hgDownUntil = math.max(org.hgDownUntil or 0, CurTime() + duration)

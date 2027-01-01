@@ -1085,6 +1085,7 @@ function hg.Fake(ply, huyragdoll, no_freemove, force)
 	if not force and (ply.hg_no_fake_until or 0) > CurTime() then return end
 	if ply:GetMoveType() == 0 and not ply:IsBot() then return end
 	if ply.InVehicle and ply:InVehicle() and not force then return end
+	if not IsValid(huyragdoll) and hg.StaysUp(ply) and ply.hgOwnFakeAt ~= CurTime() and not ply:InVehicle() then return end
 	if not IsValid(huyragdoll) and (not IsValid(ply) or IsValid(ply.FakeRagdoll) or not (ply:IsPlayer() and ply:Alive())) then return end
 	local ragdoll = IsValid(huyragdoll) and huyragdoll or Ragdoll_Create(ply)
 

@@ -525,6 +525,7 @@ local Angle, Vector, AngleRand, VectorRand, math, hook, util, game = Angle, Vect
 				local torso = ply:TranslateBoneToPhysBone(ply:LookupBone("ValveBiped.Bip01_Spine2"))
 				local phystorso = hg.IdealMassPlayer["ValveBiped.Bip01_Spine2"]
 				hg.AddForceRag(ply, torso, force * phystorso, 0.5)
+				ply.hgOwnFakeAt = CurTime()
 				hg.Fake(ply)
 			end
 		end
