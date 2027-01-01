@@ -33,7 +33,8 @@ local function OwnerOf(ent)
 	if ent:IsPlayer() then return ent end
 	if ent:IsRagdoll() and hg.RagdollOwner then
 		local o = hg.RagdollOwner(ent)
-		if IsValid(o) and o:IsPlayer() then return o end
+		-- (the body of an earlier life burns on by itself: no marks for who has spawned since)
+		if IsValid(o) and o:IsPlayer() and (ent.hgFakeStartTime or math.huge) >= (o.hgBurnBorn or 0) then return o end
 	end
 end
 

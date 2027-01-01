@@ -102,7 +102,7 @@ function SWEP:HasAttachment(whereabouts, attachment)
 		has = has[1] ~= "empty"
 	end
 	
-	return has and self.attachments[whereabouts], has and hg.attachments[whereabouts][self.attachments[whereabouts][1]]
+	return has and self.attachments[whereabouts], has and hg.attachments[whereabouts] and hg.attachments[whereabouts][self.attachments[whereabouts][1]]
 end
 
 function SWEP:GetAttachmentModel(whereabouts, attachment)
@@ -215,8 +215,17 @@ function SWEP:DrawAttachments()
 	self.modelAtt = self.modelAtt or {}
 	local flagRemovehuy = false
 	for plc,att in pairs(self.attachments) do
-		local attdata = hg.attachments[plc][att[1]]
-		
+		local slot = hg.attachments[plc]
+		local attdata = slot and istable(att) and slot[att[1]]
+		-- a slot or a part nobody knows is not drawn (an empty slot has no part either)
+		if not attdata then
+			if (not slot or istable(att) and att[1]) and not self.hgOddAtt then
+				self.hgOddAtt = true
+				print("[Fractured] unknown attachment on " .. self:GetClass() .. ": slot " .. tostring(plc) .. ", part " .. tostring(istable(att) and att[1] or att))
+			end
+			continue
+		end
+
 		local tblhuy = self:HasAttachment(plc) and available[plc] and ((available[plc][att[1]] and istable(available[plc][att[1]]) and available[plc][att[1]][2]) or (istable(available[plc]["removehuy"]) and available[plc]["removehuy"][attdata.mountType] or available[plc]["removehuy"]))
 		if tblhuy then flagRemovehuy = true end
 		

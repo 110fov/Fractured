@@ -1280,7 +1280,9 @@ if CLIENT then
 	SWEP.AmmoDrawMetod = "Default"
 
 	function SWEP:DrawHUD()
-		if not IsValid(self:GetOwner()) then return end
+		local owner = self:GetOwner()
+		-- (just taken from a body, that body is still its owner here for a moment)
+		if not IsValid(owner) or not owner:IsPlayer() then return end
 		local ammotype = (hg.ammotypeshuy[self.Primary.Ammo] and hg.ammotypeshuy[self.Primary.Ammo].BulletSettings and hg.ammotypeshuy[self.Primary.Ammo].BulletSettings.Icon) or matPistolAmmo
 		self.DrawAmmoMetods[self.AmmoDrawMetod](self,ammotype)
 		
@@ -1288,8 +1290,9 @@ if CLIENT then
 		if self.attachments then
 			for plc,att in pairs(self.attachments) do
 				if not self:HasAttachment(plc) then continue end
-				if hg.attachments[plc][att[1]].sightFunction then
-					hg.attachments[plc][att[1]].sightFunction(self)
+				local data = hg.attachments[plc] and hg.attachments[plc][att[1]]
+				if data and data.sightFunction then
+					data.sightFunction(self)
 				end
 			end
 		end

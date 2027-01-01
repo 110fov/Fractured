@@ -242,7 +242,9 @@ end
 local function Back(ply)
 	local spot = BackSpot(ply)
 	ply.chosenSpectEntity = nil
+	OverrideSpawn = nil -- (left behind by somebody getting up, it makes this half a spawn: fake/sv_tier_0.lua)
 	ply:Spawn()
+	if not ply:Alive() then return end
 	if spot then hg.tpPlayer(spot, ply, math.random(6), 0) end
 	Kit(ply)
 	SetBack(ply, nil)
@@ -1183,12 +1185,16 @@ local function CleanBodies(now)
 	end
 end
 
+-- (each of them on their own: something that goes wrong with one used to stop it for everybody after
+-- them, nobody came back or was counted out any more, and the round waited for them without an end)
+local function Safe(...) return zb.SafeCall(...) end
+local One
 function MODE:BeatTick()
 	if not InPlay() then timer.Remove("Beatdown_Tick") return end
 	local now = CurTime()
 	if (MODE.NextClean or 0) <= now then
 		MODE.NextClean = now + 1
-		CleanBodies(now)
+		Safe("Beatdown bodies", CleanBodies, now)
 	end
 	for _, ply in player.Iterator() do
 		-- somebody who joined after it began: where they are fewest, with one life less
@@ -1198,63 +1204,18 @@ function MODE:BeatTick()
 			if few then
 				SetTeam(ply, few)
 				SetLives(ply, 2)
+				-- (counted from here on: without these the end screen could not put them in order, and nobody got one)
+				ply.bdKills, ply.bdDeaths = 0, 0
+				ply:SetNWInt("bd_kills", 0) ply:SetNWInt("bd_deaths", 0)
+				ply.bdSum = { hits = 0, heads = 0, dealt = 0, took = 0, best = 0, used = 0, raised = 0 }
 				if ply:Alive() then ply:KillSilent() end
 				SetBack(ply, now + 4)
 			end
 		end
 	end
-	for _, ply in ipairs(Players()) do
-		if ply:Alive() then
-			local org = ply.organism
-			if (ply.bdWear or 0) < now and istable(ply.CurAppearance) and ply.CurAppearance.bdWorn ~= ply:GetModel() .. ply.bdTeam then
-				ply.bdWear = now + 2
-				Wear(ply)
-			end
-			if ply.bdSafe and ply.bdSafe <= now then SetSafe(ply, nil) end
-			if org then
-				-- left alone they get over it
-				if (ply.bdBeat or 0) > 0 and now - (ply.bdHit and ply.bdHit.at or 0) > 4 then
-					ply.bdBeat = math.max(ply.bdBeat - ((org.analgesia or 0) > 0.2 and 1.4 or 0.5), 0)
-					ShowBeat(ply)
-				end
-				-- out cold: five seconds
-				if org.otrub then
-					ply.bdAwake = nil
-					if not ply.bdOutAt then SetOut(ply, now + MODE.BD_OUT)
-					elseif now >= ply.bdOutAt then
-						ply.bdCounted = true
-						ply:Kill()
-					else Helping(ply, now) end
-				elseif ply.bdOutAt then
-					ply.bdAwake = ply.bdAwake or now
-					if now - ply.bdAwake > 0.25 then SetOut(ply, nil) ply.bdAwake = nil NoHelp(ply) end
-				end
-				for id, key in pairs(LASTS) do if ply[key] and now >= ply[key] then Give(ply, id, nil) end end
-				if ply.bdRush and org.stamina then org.stamina[1] = org.stamina.max or org.stamina[1] end
-				if ply.bdIron then ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, now + 0.3) end
-				-- (bots spend theirs as well)
-				if ply:IsBot() and (ply.bdStreak or 0) > 0 and math.random(60) == 1 then UsePower(ply, math.random(#MODE.BD_POWERS)) end
-				-- owed a fury: as soon as they stand
-				if ply.bdOwed and now >= ply.bdOwed and not org.otrub and not IsValid(ply.FakeRagdoll) and ply:OnGround() then StartCharge(ply) end
-				if ply.bdCharge and now - ply.bdCharge >= MODE.BD_CHARGE then LetGo(ply) end
-				-- a real dose of Fury 13 does the same
-				if not ply.bdFury and not ply.bdCharge and (org.berserk or 0) > 1.5 and not org.otrub then
-					SetFury(ply, now + MODE.BD_FURY)
-					ply.MeleeDamageMul = Fists(ply)
-					LetGo(ply)
-				end
-				if ply.bdFury then
-					org.berserk = math.Clamp(org.berserk or 0, 0.9, 2)
-					if now >= ply.bdFury then EndFury(ply) end
-				end
-			end
-		else
-			Watch(ply)
-			if ply.bdBack and now >= ply.bdBack then Back(ply) end
-		end
-	end
-	LastOnes()
-	if MODE.MoreTick then MODE.MoreTick(now) end
+	for _, ply in ipairs(Players()) do Safe("Beatdown player", One, ply, now) end
+	Safe("Beatdown last ones", LastOnes)
+	if MODE.MoreTick then Safe("Beatdown more", MODE.MoreTick, now) end
 	if not MODE.Late and (zb.ROUND_START or now) + (MODE.ROUND_TIME or 720) - now <= MODE.BD_LATE then
 		MODE.Late = true
 		MODE.NextDrop = math.min(MODE.NextDrop or now, now + 3)
@@ -1264,6 +1225,71 @@ function MODE:BeatTick()
 		MODE.NextDrop = now + (MODE.Late and math.Rand(13, 18) or math.Rand(38, 55))
 		if #ents.FindByClass("ent_hg_supplydrop") < 3 then self:SupplyDrop() end
 	end
+end
+
+function One(ply, now)
+	if ply:Alive() then
+		local org = ply.organism
+		if (ply.bdWear or 0) < now and istable(ply.CurAppearance) and ply.CurAppearance.bdWorn ~= ply:GetModel() .. ply.bdTeam then
+			ply.bdWear = now + 2
+			Wear(ply)
+		end
+		if ply.bdSafe and ply.bdSafe <= now then SetSafe(ply, nil) end
+		if org then
+			-- left alone they get over it
+			if (ply.bdBeat or 0) > 0 and now - (ply.bdHit and ply.bdHit.at or 0) > 4 then
+				ply.bdBeat = math.max(ply.bdBeat - ((org.analgesia or 0) > 0.2 and 1.4 or 0.5), 0)
+				ShowBeat(ply)
+			end
+			-- out cold: five seconds
+			if org.otrub then
+				ply.bdAwake = nil
+				if not ply.bdOutAt then SetOut(ply, now + MODE.BD_OUT)
+				elseif now >= ply.bdOutAt then
+					ply.bdCounted = true
+					ply:Kill()
+				else Helping(ply, now) end
+			elseif ply.bdOutAt then
+				ply.bdAwake = ply.bdAwake or now
+				if now - ply.bdAwake > 0.25 then SetOut(ply, nil) ply.bdAwake = nil NoHelp(ply) end
+			end
+			for id, key in pairs(LASTS) do if ply[key] and now >= ply[key] then Give(ply, id, nil) end end
+			if ply.bdRush and org.stamina then org.stamina[1] = org.stamina.max or org.stamina[1] end
+			if ply.bdIron then ply.hg_no_fake_until = math.max(ply.hg_no_fake_until or 0, now + 0.3) end
+			-- (bots spend theirs as well)
+			if ply:IsBot() and (ply.bdStreak or 0) > 0 and math.random(60) == 1 then UsePower(ply, math.random(#MODE.BD_POWERS)) end
+			-- owed a fury: as soon as they stand
+			if ply.bdOwed and now >= ply.bdOwed and not org.otrub and not IsValid(ply.FakeRagdoll) and ply:OnGround() then StartCharge(ply) end
+			if ply.bdCharge and now - ply.bdCharge >= MODE.BD_CHARGE then LetGo(ply) end
+			-- a real dose of Fury 13 does the same
+			if not ply.bdFury and not ply.bdCharge and (org.berserk or 0) > 1.5 and not org.otrub then
+				SetFury(ply, now + MODE.BD_FURY)
+				ply.MeleeDamageMul = Fists(ply)
+				LetGo(ply)
+			end
+			if ply.bdFury then
+				org.berserk = math.Clamp(org.berserk or 0, 0.9, 2)
+				if now >= ply.bdFury then EndFury(ply) end
+			end
+		end
+	else
+		Watch(ply)
+		-- dead with lives left and no time to come back at (killed without the game saying so): that was a
+		-- life like any other, or the round would wait for them for good
+		if not ply.bdBack and (ply.bdLives or 0) > 0 and ply.bdDead ~= now then
+			SetLives(ply, ply.bdLives - 1)
+			if ply.bdLives > 0 then SetBack(ply, now + MODE.BD_BACK) else TeamOut(ply.bdTeam) end
+		end
+		if ply.bdBack and now >= ply.bdBack then
+			SetBack(ply, now + 2) -- (did it not work: once more in a moment)
+			Back(ply)
+		end
+	end
+end
+
+-- (once a second: the clock above is going, whatever happened to it)
+function MODE:RoundThink()
+	if InPlay() and not timer.Exists("Beatdown_Tick") then timer.Create("Beatdown_Tick", 0.1, 0, function() MODE:BeatTick() end) end
 end
 
 function MODE:CheckAlivePlayers()
@@ -1304,8 +1330,9 @@ function MODE:EndRound()
 	for _, n in ipairs(order) do
 		local list = Players(n)
 		table.sort(list, function(a, b)
-			if a.bdKills ~= b.bdKills then return a.bdKills > b.bdKills end
-			return a.bdDeaths < b.bdDeaths
+			local ak, bk = a.bdKills or 0, b.bdKills or 0
+			if ak ~= bk then return ak > bk end
+			return (a.bdDeaths or 0) < (b.bdDeaths or 0)
 		end)
 		net.WriteUInt(n, 3)
 		net.WriteUInt(math.Clamp(math.Round((MODE.OutAt and MODE.OutAt[n] or CurTime()) - (MODE.Began or CurTime())), 0, 4095), 12)
