@@ -109,6 +109,8 @@ local function BodyBusy(ply, rag, amputee)
 
 	if not org then return "no organism" end
 	if org.otrub then return "unconscious" end
+	-- (caught their balance would stand them up by force, out of a body that is being deleted)
+	if rag:IsFlagSet(FL_DISSOLVING) then return "disintegrating" end
 	if not org.canmove or (org.spine1 or 0) >= (hg.organism and hg.organism.fake_spine1 or 1) then return "paralysed" end
 	if (org.llegamputated or org.rlegamputated) and not amputee then return "leg amputated" end
 	if LegGone(org, "L") and LegGone(org, "R") then return "both legs broken" end

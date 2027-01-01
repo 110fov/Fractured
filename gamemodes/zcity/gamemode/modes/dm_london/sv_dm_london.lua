@@ -239,32 +239,6 @@ local ammorandom = { -- здесб количество магазинов в з
 	3,
 }
 
-local function MakeDissolver( ent, position, dissolveType )
-
-    local Dissolver = ents.Create( "env_entity_dissolver" )
-    timer.Simple(5, function()
-        if IsValid(Dissolver) then
-            Dissolver:Remove() -- backup edict save on error
-        end
-    end)
-
-    Dissolver.Target = "dissolve"..ent:EntIndex()
-    Dissolver:SetKeyValue( "dissolvetype", dissolveType )
-    Dissolver:SetKeyValue( "magnitude", 0 )
-    Dissolver:SetPos( position )
-    Dissolver:SetPhysicsAttacker( ent )
-    Dissolver:Spawn()
-
-    ent:SetName( Dissolver.Target )
-	--ent:TakeDamage(5000,ent,ent)
-
-	ent:Fire("Open")
-    Dissolver:Fire( "Dissolve", Dissolver.Target, 0 )
-    Dissolver:Fire( "Kill", "", 0.1 )
-
-    return Dissolver
-end
-
 -- Resolve inherited SWEP fields so the pool matches the spawnmenu's exact
 -- "Weapons - Melee" category, including classes that inherit the category.
 local function getWeaponField(class, listedWeapon, field)
@@ -375,7 +349,7 @@ hook.Add("Player Think","bober_dm_london",function(ply)
 	
 	if ply:Alive() and (pos:DistToSqr(ply:GetPos()) > radiussqr) then
 		if IsValid(ply.FakeRagdoll) then
-			MakeDissolver(ply.FakeRagdoll,ply.FakeRagdoll:GetPos(),0)
+			hg.Disintegrate(ply.FakeRagdoll)
 		else
 			hg.LightStunPlayer(ply)
 		end

@@ -1518,6 +1518,47 @@ function hg.RagdollOwner(ragdoll)
 	return IsValid(ply) and ply.FakeRagdoll == ragdoll and ply
 end
 
+-- Disintegrates a prop or a body, once. Never the body of somebody who still lives: the engine deletes
+-- it seconds later, and the player then died, got a new body and dropped everything in the middle of
+-- that deletion, which can crash the server. They die first, and it is the corpse that goes.
+local function Dissolve(ent)
+	if not IsValid(ent) or ent.hgDissolving then return end
+	local dissolver = ents.Create("env_entity_dissolver")
+	if not IsValid(dissolver) then return end
+	ent.hgDissolving = true
+	local name = "dissolve" .. ent:EntIndex()
+	dissolver:SetKeyValue("dissolvetype", 0)
+	dissolver:SetKeyValue("magnitude", 0)
+	dissolver:SetPos(ent:GetPos())
+	dissolver:Spawn()
+	ent:SetName(name)
+	ent:Fire("Open")
+	dissolver:Fire("Dissolve", name, 0)
+	dissolver:Fire("Kill", "", 0.1)
+	SafeRemoveEntityDelayed(dissolver, 5)
+	-- (one that was cut up does not always dissolve)
+	if ent:IsRagdoll() then SafeRemoveEntityDelayed(ent, 6) end
+end
+
+function hg.Disintegrate(ent)
+	if not IsValid(ent) or ent.hgDissolving then return end
+	local ply = hg.RagdollOwner(ent)
+	if not ply or not ply:Alive() then
+		-- (the picture of a body somebody just got up from goes by itself)
+		if not (ent:IsRagdoll() and ent.override) then Dissolve(ent) end
+		return
+	end
+	if (ply.hgDisintegrateAt or 0) > CurTime() then return end
+	ply.hgDisintegrateAt = CurTime() + 1
+	-- a tick later: this is asked from inside the player's own think
+	timer.Simple(0, function()
+		if not IsValid(ply) or not ply:Alive() or not IsValid(ent) or ply.FakeRagdoll ~= ent then return end
+		if hg.StopRagdollStumble then hg.StopRagdollStumble(ent, "disintegrated") end
+		ply:Kill()
+		timer.Simple(0.1, function() Dissolve(ent) end)
+	end)
+end
+
 hook.Add("PlayerDisconnected", "hg-killniers", function(ply)
 	if ply:Alive() then
 		ply:Kill()

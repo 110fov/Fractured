@@ -1358,6 +1358,7 @@ function hg.MeleeInspectHands(ply, ent, wpn)
 		wpn.hgLook, wpn.hgFly, wpn.hgFree, wpn.hgHold = nil, nil, nil, nil
 		if st.token == wpn.inspect then wpn.inspect = nil return end
 		st = nil
+		if not on then return end
 	end
 	if on and (not st or st.token ~= wpn.inspect) then
 		-- measured as it is drawn: it takes a frame the very first time

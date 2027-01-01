@@ -130,25 +130,6 @@ local randomGrenades = {"weapon_hg_rgd_tpik", "weapon_hg_pipebomb_tpik", "weapon
 local randomMedicine = {"weapon_bandage_sh", "weapon_bigbandage_sh", "weapon_medkit_sh", "weapon_fentanyl", "weapon_morphine", "weapon_adrenaline", "weapon_tourniquet", "weapon_tzp"}
 local randomMelees = {"weapon_melee", "weapon_pocketknife"}
 
-local function MakeDissolver(ent, position, dissolveType)
-    local Dissolver = ents.Create("env_entity_dissolver")
-    timer.Simple(5, function()
-        if IsValid(Dissolver) then Dissolver:Remove() end
-    end)
-	if !IsValid(Dissolver) then return end
-    Dissolver.Target = "dissolve"..ent:EntIndex()
-    Dissolver:SetKeyValue("dissolvetype", dissolveType)
-    Dissolver:SetKeyValue("magnitude", 0)
-    Dissolver:SetPos(position)
-    Dissolver:SetPhysicsAttacker(ent)
-    Dissolver:Spawn()
-    ent:SetName(Dissolver.Target)
-	ent:Fire("Open")
-    Dissolver:Fire("Dissolve", Dissolver.Target, 0)
-    Dissolver:Fire("Kill", "", 0.1)
-    return Dissolver
-end
-
 function MODE:RoundStart()
 	local loadout = loadouts[math.random(#loadouts)]
 	local selectedAttachments = istable(loadout.attachments) and table.Random(loadout.attachments) or loadout.attachments
@@ -247,7 +228,7 @@ hook.Add("Think","bober",function(ply)
 			end
 			
 			if string.find(ent:GetClass(), "prop_") and !hg.expItems[ent:GetModel()] then
-				MakeDissolver(ent, ent:GetPos(), 0)
+				hg.Disintegrate(ent)
 			end
 		end
 	end
