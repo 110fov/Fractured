@@ -730,12 +730,12 @@ end
 
 -- The held model has a second, coiled up wire in it, on bones of its own (Grip_3): it hung in the
 -- air next to whoever held the wire. Shrunk away on the model that is really drawn.
--- (the one that lies on the ground is another model, without that bone)
-local nothing = Vector(0, 0, 0)
+-- (the one that lies on the ground is another model, which is nothing but that coil: there it stays)
+local nothing, whole = Vector(0, 0, 0), Vector(1, 1, 1)
 local function HideSpare(model)
     if not IsValid(model) then return end
     local bone = model:LookupBone("Grip_3")
-    if bone then model:ManipulateBoneScale(bone, nothing) end
+    if bone then model:ManipulateBoneScale(bone, model:LookupBone("Grip_1") and nothing or whole) end
 end
 function SWEP:HideDummyBone()
     if CLIENT then HideSpare(self.worldModel) end

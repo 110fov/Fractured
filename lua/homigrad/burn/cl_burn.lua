@@ -201,17 +201,17 @@ local function getBurnMat(ent, slot, srcName)
 	return mat, name, isColored(srcName, srcMat)
 end
 
+-- What was there before it burnt. With a new life the server sends the clothes again: the name in the slot is the
+-- clean one then, but the burnt one is still what gets drawn. So it is always taken off and put on once more.
+local function putBack(ent, slot, was)
+	local cur = ent:GetSubMaterial(slot) or ""
+	if isOurs(cur) then cur = was or "" end
+	ent:SetSubMaterial(slot, nil)
+	if cur ~= "" and not isOurs(cur) then ent:SetSubMaterial(slot, cur) end
+end
+
 local function restoreBody(ent, st)
-	for slot, entry in pairs(st.slots) do
-		local cur = ent:GetSubMaterial(slot) or ""
-		if isOurs(cur) then
-			if entry.restore ~= "" then
-				ent:SetSubMaterial(slot, entry.restore)
-			else
-				ent:SetSubMaterial(slot, nil)
-			end
-		end
-	end
+	for slot, entry in pairs(st.slots) do putBack(ent, slot, entry.restore) end
 	st.slots = {}
 	st.kf = nil
 end
@@ -516,8 +516,9 @@ function Burn.ResetBody(ply)
 	local st = tracked[ply]
 	if st then restoreBody(ply, st) end
 	tracked[ply] = nil
+	local was = kept[ply] or {}
 	for slot = 0, #(ply:GetMaterials() or {}) - 1 do
-		if isOurs(ply:GetSubMaterial(slot)) then ply:SetSubMaterial(slot, nil) end
+		if was[slot] or isOurs(ply:GetSubMaterial(slot)) then putBack(ply, slot, was[slot]) end
 	end
 	local h = Burn.GetHeat(ply)
 	-- (however long the word that it is 0 again takes to get here)
