@@ -1,8 +1,10 @@
 -- Fractured MOTD: shown on join, !motd reopens it. The logo and you on the left, a
--- sheet of paper on the right with three pages. Continue unlocks after a short wait.
+-- sheet of paper on the right with three pages. Continue unlocks after a short wait,
+-- the first time only: whoever has been through it before can leave at once.
 if SERVER then return end
 
 local CLOSE_DELAY = 10
+local READ = "frac_motd_read" -- kept on the player's own computer
 local DISCORD = "https://discord.gg/XT4A8RMyJN"
 
 local WELCOME = {
@@ -46,6 +48,7 @@ function PANEL:Init()
 	self:SetPos(0, 0)
 	self:MakePopup()
 	self.Open, self.PageAt = RealTime(), RealTime() + 0.35
+	self.Wait = cookie.GetNumber(READ, 0) == 1 and 0 or CLOSE_DELAY
 	self.Page, self.Scroll, self.ScrollTo, self.MaxScroll = 1, 0, 0, 0
 	self:SetAlpha(0)
 	self:AlphaTo(255, 0.5, 0)
@@ -85,7 +88,7 @@ function PANEL:Init()
 	cont:SetPos(w - U(90) - U(460), h - U(122))
 	cont.k = 0
 	cont.Paint = function(s, bw, bh)
-		local left = math.ceil(CLOSE_DELAY - (RealTime() - motd.Open))
+		local left = math.ceil(motd.Wait - (RealTime() - motd.Open))
 		s.k = K.To(s.k, left <= 0 and s:IsHovered() and 1 or 0, 14)
 		local dk = math.max(0, 1 - (RealTime() - (s.deny or 0)) / 0.35)
 		K.Painted(left > 0 and ("Continue in " .. left) or "Continue", "FracK_Head", bw - U(28) + math.sin(RealTime() * 70) * U(8) * dk, bh / 2, 2, K.Out(s.k), 1, left > 0 and 130 or 236)
@@ -98,11 +101,12 @@ function PANEL:Init()
 	end
 end
 
-function PANEL:CanClose() return RealTime() - self.Open >= CLOSE_DELAY end
+function PANEL:CanClose() return RealTime() - self.Open >= self.Wait end
 
 function PANEL:Close()
 	if self.Closing then return end
 	self.Closing = true
+	cookie.Set(READ, "1")
 	self.OutAt = RealTime()
 	self:SetMouseInputEnabled(false)
 	self:SetKeyboardInputEnabled(false)
