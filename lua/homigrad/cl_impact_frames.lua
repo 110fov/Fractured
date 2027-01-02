@@ -7,15 +7,20 @@
 --
 -- hg.PlayImpactFrames(k, dir, silent)      from the server: hg.ImpactFrames(ply, k, dir)
 -- hg_impactframes 0/1    impactframes_test [0-1]
+-- hg_impactframes_reduced 0/1 (Settings, UI): for people who are sensitive to light. One calm picture
+-- instead: nothing flips between black and white, nothing red, no shaking. It only ever gets darker.
 
 hg = hg or {}
 
 local cvOn = CreateClientConVar("hg_impactframes", "1", true, false, "Impact frames when your head is hit", 0, 1)
+local cvSoft = CreateClientConVar("hg_impactframes_reduced", "0", true, false, "Impact frames without flashing, for people who are sensitive to light", 0, 1)
+function hg.ReducedFlashes() return cvSoft:GetBool() end -- (the flare of a head hit as well: cl_utility.lua)
 local cvVol = CreateClientConVar("hg_impactframes_volume", "0.8", true, false, "Volume of the impact frames' sound", 0, 1)
 local rand, random, clamp, min, max, sin, cos, pi, floor = math.Rand, math.random, math.Clamp, math.min, math.max, math.sin, math.cos, math.pi, math.floor
 
 local now -- { at, k, n, step, x, y, seed }
 local quiet = 0 -- none before this (RealTime)
+local calm = 0 -- how far the reduced picture has come in, 0..1
 -- cut off what is on the screen, and nothing more for so long
 function hg.StopImpactFrames(hold) now, quiet = nil, math.max(quiet, RealTime() + (hold or 0)) end
 local WHITE = Material("vgui/white")
@@ -49,9 +54,9 @@ local MOD = { ["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0, ["$pp_colour_add
 
 -- wedges from the rim towards the middle, sharp at the inner end
 local tri = { { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 } }
-local function Lines(w, h, cx, cy, frame, k, c)
+local function Lines(w, h, cx, cy, frame, k, c, alpha)
 	surface.SetMaterial(WHITE)
-	surface.SetDrawColor(c, c, c, 255)
+	surface.SetDrawColor(c, c, c, alpha or 255)
 	local far = math.sqrt(w * w + h * h)
 	local count = floor(Lerp(k, 26, 74))
 	for i = 1, count do
@@ -83,9 +88,27 @@ local function Star(cx, cy, size, frame, c)
 	end
 end
 
+-- Fades in, stays still, fades out. Blows that follow each other keep it there, it does not pulse
+local function Reduced(t)
+	local k = now.k
+	local on = t < 0.25 + 0.35 * k
+	calm = math.Approach(calm, on and 1 or 0, RealFrameTime() * (on and 7 or 2.5))
+	if not on and calm <= 0 then now = nil return end
+	MOD["$pp_colour_colour"] = 1 - 0.6 * k * calm
+	MOD["$pp_colour_contrast"] = 1 - 0.08 * k * calm
+	MOD["$pp_colour_brightness"] = 0
+	MOD["$pp_colour_addr"] = 0
+	DrawColorModify(MOD)
+	cam.Start2D()
+	local w, h = ScrW(), ScrH()
+	Lines(w, h, w * now.x, h * now.y, 1, k, 0, 80 * calm)
+	cam.End2D()
+end
+
 hook.Add("RenderScreenspaceEffects", "zz_hg_impactframes", function()
-	if not now then return end
+	if not now then calm = 0 return end
 	local t = RealTime() - now.at
+	if cvSoft:GetBool() then Reduced(t) return end
 	local frame = floor(t / now.step)
 	local k = now.k
 	local w, h = ScrW(), ScrH()
@@ -140,6 +163,10 @@ hook.Add("PostHGCalcView", "hg_impactframes", function(ply, view)
 	if t >= len then return end
 	local s = now.k * (1 - t / len) ^ 2
 	local a = view.angles
+	if cvSoft:GetBool() then
+		view.angles = Angle(a.p, a.y + now.side * -2 * s, a.r + now.side * 2 * s)
+		return
+	end
 	-- (held still within a frame, that is what makes it look drawn)
 	local f = floor(t / now.step) + 1
 	local j = function(n) return util.SharedRandom("ifj" .. n, -1, 1, f) end

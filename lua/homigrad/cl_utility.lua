@@ -1103,7 +1103,9 @@ players : 1 humans, 0 bots (20 max)
 		local taint = math.max(200 - size,0) / 200 * time * 0.9
 		local scr = pos:ToScreen()
 
-		table.insert(hg.flashes,{x = scr.x, y = scr.y, time = CurTime() + time - taint, lentime = time, size = size})
+		local entry = {x = scr.x, y = scr.y, time = CurTime() + time - taint, lentime = time, size = size}
+		table.insert(hg.flashes, entry)
+		return entry
 	end
 
 	-- MeleeCity directional head-trauma flash
@@ -1115,7 +1117,9 @@ players : 1 humans, 0 bots (20 max)
 
 		if not IsValid(ply) then return end
 
-		hg.AddFlash(ply:EyePos(), 1, pos, time, size)
+		local entry = hg.AddFlash(ply:EyePos(), 1, pos, time, size)
+		-- much fainter and without the flicker for people who are sensitive to light (cl_impact_frames.lua)
+		if hg.ReducedFlashes and hg.ReducedFlashes() then entry.faint = 0.2 end
 		-- trigger dazed blinking
 		hg = hg or {}
 		hg.dazedUntil = CurTime() + math.max(time * 4, 4)
@@ -1159,7 +1163,7 @@ players : 1 humans, 0 bots (20 max)
 				count = count + 1
 				hg.flashes[count] = entry
 				entry.animpos = (entry.time - now) / entry.lentime
-				amtflashed = amtflashed + entry.animpos * entry.size / 5000
+				amtflashed = amtflashed + entry.animpos * entry.size / 5000 * (entry.faint or 1)
 			end
 		end
 		for i = #hg.flashes, count + 1, -1 do hg.flashes[i] = nil end
@@ -1181,7 +1185,7 @@ players : 1 humans, 0 bots (20 max)
 
 			local huy = (1 - animpos) * -100
 			surface.SetMaterial(mat)
-			surface.SetDrawColor(255, 255, 255, (animpos * 255 + math.Rand(-10,10) * animpos) * (0.5 / #hg.flashes) * (amtflashed < 0.8 and 1.5 or 1))
+			surface.SetDrawColor(255, 255, 255, (animpos * 255 + (flash.faint and 0 or math.Rand(-10,10)) * animpos) * (flash.faint or 1) * (0.5 / #hg.flashes) * (amtflashed < 0.8 and 1.5 or 1))
 			surface.DrawTexturedRect(flash.x - size / 2 + huy, flash.y - size / 2 + huy, size, size)
 			surface.SetMaterial(mat2)
 			surface.DrawTexturedRect(flash.x - size / 2 + huy, flash.y - size / 2 + huy, size, size)

@@ -90,6 +90,9 @@ hg.settings:AddOpt("Gameplay","hg_bandage_minigame", "Bandage and tourniquet min
 hg.settings:AddOpt("UI","zchat_gifs", "Show GIFs that people link in the chat")
 hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")
 hg.settings:AddOpt("Gameplay","hg_deathfadeout", "Death fade out")
+-- hg_impactframes_reduced is created in homigrad/cl_impact_frames.lua
+hg.settings:Add({ category = "UI", convar = "hg_impactframes_reduced", title = "Reduce impact frames", type = "bool",
+    desc = "For people who are sensitive to light. A hit to your head no longer flashes: the picture only dims for a moment, and the bright flare is much fainter. To turn impact frames off completely, go to View." })
 -- hg_death_style is created in homigrad/hud/cl_death_shatter.lua
 hg.settings:Add({ category = "UI", convar = "hg_death_style", title = "Death screen",
     desc = "Cracked glass: your vision shatters and floods with light. Text: fade to black, your name gets crossed out. Death report: your round stats, killer and wounds are shown on a report screen in every mode, then fade out when you press space. Off: no death screen at all, it just goes black and fades to spectating.",
