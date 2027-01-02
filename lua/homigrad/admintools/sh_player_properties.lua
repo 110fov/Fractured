@@ -167,25 +167,9 @@ properties.Add( "reset_org", {
 	end 
 } )
 
-properties.Add( "sniper_headshot", {
-	MenuLabel = "Sniper Shot", -- Fire the Waco Siege sniper shot at the target head
-	Order = 5.5, -- After Reset organism, before Freeze
-	MenuIcon = "icon16/bullet_go.png", -- The icon to display next to the property
+-- это тоже самое как properties.Add("killsilent", {
+-- properties.Add( "sniper_headshot", {
 
-	Filter = check,
-	Action = function( self, ent ) -- The action to perform upon using the property ( Clientside )
-		Derma_Query(
-			"Are you sure?",
-			"Sniper shot",
-			"Fire",
-			function()
-				self:MsgStart()
-					net.WriteEntity( ent )
-				self:MsgEnd()
-			end,
-			"Cancel"
-		)
-	end,
 	Receive = function( self, length, ply ) -- The action to perform upon using the property ( Serverside )
 		local ent = net.ReadEntity()
 
