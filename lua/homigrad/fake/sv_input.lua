@@ -12,6 +12,8 @@ local function ToggleFake(ply)
 		ply.hgVoluntaryFakeAt = CurTime() -- going down on purpose never stumbles
 		ply.hgOwnFakeAt = CurTime() -- (hg.StaysUp)
 		hg.Fake(ply)
+	elseif hg.InGetup and hg.InGetup(ply) then
+		hg.GetupHurry(ply) -- on the way up already: faster
 	else
 		-- Stand-up animation (sv_getup.lua). If it cannot start (in the air,
 		-- leaning on a wall, model missing, hg_getup_anim 0, ...) fall back to
@@ -28,7 +30,9 @@ local function ToggleFake(ply)
 		end
 
 		local stood = hg.FakeUp(ply)
-		if not stood and IsValid(ply) then
+		-- (people hammer this key now: not a line for every press)
+		if not stood and IsValid(ply) and (ply.hgNoStandSaid or 0) < CurTime() then
+			ply.hgNoStandSaid = CurTime() + 2
 			local org = ply.organism
 			if org and org.otrub then
 				ply:ChatPrint("[Fake] You are unconscious.")

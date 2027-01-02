@@ -767,7 +767,11 @@ function ENT:Think()
 	if self.Finishing then
 		cycle = 1
 	else
-		self.Clock = self.Clock + dt * Lerp(Smooth((now - self.StartTime) / self.BlendTime), self.Creep or BLEND_CREEP, 1)
+		-- the key over and over: faster, and the body gathers itself sooner (fake/sv_getup.lua)
+		local hurry = hg.GetupHurrySpeed and hg.GetupHurrySpeed(ply) or 1
+		self.Hurry = Lerp(math.min(dt * 10, 1), self.Hurry or 1, hurry)
+		self.StartTime = self.StartTime - dt * (self.Hurry - 1)
+		self.Clock = self.Clock + dt * self.Hurry * Lerp(Smooth((now - self.StartTime) / self.BlendTime), self.Creep or BLEND_CREEP, 1)
 		cycle = math.Clamp(self.Clock / self.Duration, 0, 1)
 
 		if self.FailCycle and cycle >= self.FailCycle then

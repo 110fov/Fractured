@@ -413,6 +413,67 @@ local function ChooseMove(ply, rag, s, name)
 	if name then return list[1][1], list[1][2] end
 end
 
+---------------------------------------------------------------------------
+-- in a hurry: the getup key over and over while they are getting up
+---------------------------------------------------------------------------
+-- Every press builds it up, it is gone again soon after the last one. At the most the animation runs
+-- almost twice as fast. It costs breath, a hurt body or a bad leg allows less of it, and with severe
+-- pain, two bad legs or no breath left there is nothing to be had from it.
+local HURRY_PRESS, HURRY_FADE, HURRY_HOLD = 0.27, 1.1, 0.22 -- a press, lost per second, after so long without one
+local HURRY_GAP = 0.09 -- faster than this is a macro, not a finger
+local HURRY_SPEED = 0.9 -- on top of the normal speed
+local HURRY_COST = 6 -- stamina
+local HURRY_PAIN_FROM, HURRY_PAIN_MAX = 12, 45
+local HURRY_BREATH = 0.12 -- of all the stamina
+
+-- how much of it this body can do, 0..1, and what stops it
+local function HurryCap(ply)
+	local org = ply.organism
+	if not org then return 1 end
+	local pain = math.max(org.pain or 0, EffPain(org))
+	if pain >= HURRY_PAIN_MAX then return 0, "pain" end
+	local legs = (Bad(org, "lleg") and 1 or 0) + (Bad(org, "rleg") and 1 or 0)
+	if legs > 1 then return 0, "legs" end
+	local breath = org.stamina and org.stamina[1]
+	if breath and breath < math.max(org.stamina.max or 180, 1) * HURRY_BREATH then return 0, "breath" end
+	return (1 - 0.75 * Frac(pain, HURRY_PAIN_FROM, HURRY_PAIN_MAX)) * (legs > 0 and 0.5 or 1)
+		* (1 - 0.5 * Frac(org.disorientation or 0, 1, 5))
+end
+
+-- 0..1, right now
+local function Hurry(ply)
+	local idle = CurTime() - (ply.hgHurryAt or -100) - HURRY_HOLD
+	return math.max((ply.hgHurry or 0) - math.max(idle, 0) * HURRY_FADE, 0)
+end
+function hg.GetupHurrySpeed(ply) return 1 + HURRY_SPEED * Hurry(ply) end
+
+local HURRY_NO = { pain = "It hurts too much to hurry.", legs = "My legs will not do that any faster.", breath = "I have no breath left for that." }
+-- the key, while they are getting up (sv_input.lua)
+function hg.GetupHurry(ply)
+	local now = CurTime()
+	if now - (ply.hgHurryAt or -100) < HURRY_GAP then return end
+	local cap, why = HurryCap(ply)
+	if cap <= 0 then
+		ply.hgHurry = 0
+		-- (not for the one press too many that everybody makes)
+		if ply.Notify and now - (ply.hgHurryNo or -100) < 0.7 then ply:Notify(HURRY_NO[why], 8, "getup_hurry", 0) end
+		ply.hgHurryNo = now
+		return
+	end
+	local had = Hurry(ply)
+	ply.hgHurry, ply.hgHurryAt = math.min(had + HURRY_PRESS, cap), now
+	local org = ply.organism
+	if org and org.stamina then org.stamina.subadd = (org.stamina.subadd or 0) + HURRY_COST end
+	local rag = ply.FakeRagdoll
+	if IsValid(rag) and (ply.hgHurrySnd or 0) < now then
+		ply.hgHurrySnd = now + 0.3
+		rag:EmitSound("npc/footsteps/softshoe_generic6.wav", 55, math.random(105, 122), 0.7)
+	end
+	-- no time for lifting the chest first
+	local raise = "GetupRaise" .. ply:EntIndex()
+	if ply.GetupRaising and ply.hgHurry >= HURRY_PRESS * 1.5 and timer.Exists(raise) then timer.Adjust(raise, 0, 1) end
+end
+
 local function IsOnGround(rag, ply)
 	local pelvis = rag:LookupBone(PELVIS_BONE)
 	local pos = pelvis and rag:GetBonePosition(pelvis)
@@ -571,6 +632,7 @@ function hg.PlayGetupAnim(ply, noRaise, forced, seqOverride)
 	if hg.SetFakeFists then hg.SetFakeFists(ply, false) end
 
 	local state = hg.GetupState(ply)
+	state.rush = math.max(state.rush, Hurry(ply))
 	local moves = hg.GetupMoves and hg.GetupMoves.List or {}
 	local move, flip
 	if moves[seqOverride] then move, flip = ChooseMove(ply, rag, state, seqOverride)
