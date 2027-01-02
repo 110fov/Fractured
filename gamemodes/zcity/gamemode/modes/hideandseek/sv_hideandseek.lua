@@ -82,11 +82,11 @@ local function CountAlive(list)
 	return n
 end
 
--- once the seekers are out this stays true for the rest of the round (a flag,
--- not only a time, so nothing that touches the release time can undo it)
+-- true once the seekers have been let out (ReleaseSeekers), and for the rest of the round.
+-- Never by the clock alone: the round check can run in the very tick the time is up, before
+-- they are spawned. It found every seeker dead then, and the hiders won on the spot
 local function Released()
-	if MODE.HNSReleasedFlag then return true end
-	return MODE.HNSReleaseAt and CurTime() >= MODE.HNSReleaseAt or false
+	return MODE.HNSReleasedFlag == true
 end
 
 local function NameOf(ply)
@@ -118,6 +118,7 @@ local function Reset()
 	timer.Remove("HNS_PingClock")
 	MODE.HNSReleaseAt = nil
 	MODE.HNSReleasedFlag = nil
+	MODE.HNSOutAt = nil
 	MODE.HNSRoundStartAt = nil
 	MODE.HNSPingUntil = nil
 	MODE.HNSNextPing = nil
@@ -519,10 +520,43 @@ local function GiveSeekerKit(ply)
 	end
 end
 
+-- one seeker into the round. Whatever fails for one of them never keeps the others out
+local function SpawnSeeker(ply)
+	local ok, err = pcall(function()
+		if ply:Alive() then ply:KillSilent() end
+		ply.chosenSpectEntity = nil
+		ply:Spawn()
+	end)
+	if not ok then ErrorNoHalt("[hideandseek] seeker spawn failed: " .. tostring(err) .. "\n") end
+	ok, err = pcall(MODE.HNSPlace, ply, MODE.HNS_CINE_SEEKER)
+	if not ok then ErrorNoHalt("[hideandseek] seeker place failed: " .. tostring(err) .. "\n") end
+	ok, err = pcall(GiveSeekerKit, ply)
+	if not ok then ErrorNoHalt("[hideandseek] seeker kit failed: " .. tostring(err) .. "\n") end
+end
+
+-- a seeker who is dead right after they were let out never got to play: again, a few times.
+-- True while there is still somebody to wait for
+local BRING_IN = 6
+function MODE:HNSBringIn()
+	if not MODE.HNSOutAt or CurTime() > MODE.HNSOutAt + BRING_IN then return false end
+	local wait = false
+	for _, ply in ipairs(Seekers()) do
+		if not ply:Alive() and (ply.hnsTries or 0) < 4 then
+			ply.hnsTries = (ply.hnsTries or 0) + 1
+			print("[hideandseek] seeker was not in, spawning again: " .. NameOf(ply))
+			SpawnSeeker(ply)
+			wait = true
+		end
+	end
+	return wait
+end
+
 function MODE:ReleaseSeekers()
 	if not MODE.HNSActive() then return end
+	OverrideSpawn = nil -- (left behind by a get up that failed, it spoils every spawn)
 	timer.Remove("HNS_ReleaseSeekers")
 	MODE.HNSReleasedFlag = true
+	MODE.HNSOutAt = CurTime()
 	MODE.HNSReleaseAt = math.min(MODE.HNSReleaseAt or CurTime(), CurTime())
 	SetGlobalFloat("hns_release_at", MODE.HNSReleaseAt)
 
@@ -531,12 +565,8 @@ function MODE:ReleaseSeekers()
 		if ply.hnsLead then group[1], group[i] = group[i], group[1] break end -- the lead seeker stands in front
 	end
 	for _, ply in ipairs(group) do
-		if ply:Alive() then ply:KillSilent() end
-		ply.chosenSpectEntity = nil
-		ply:Spawn()
-		MODE.HNSPlace(ply, MODE.HNS_CINE_SEEKER)
-		local ok, err = pcall(GiveSeekerKit, ply)
-		if not ok then ErrorNoHalt("[hideandseek] seeker kit failed: " .. tostring(err) .. "\n") end
+		ply.hnsTries = 0
+		SpawnSeeker(ply)
 	end
 
 	-- into formation, and the camera falls (before hns_released, so the
@@ -585,13 +615,14 @@ function MODE:ShouldRoundEnd()
 	if #seekers == 0 or #hiders == 0 then return true end -- someone left
 	if CountAlive(hiders) == 0 then return true end
 	if CountAlive(seekers) == 0 then
-		-- every seeker dead after the release: the hiders win. The time check
-		-- is a backstop, so a lost release state can never hold the round open.
-		local late = MODE.HNSRoundStartAt and CurTime() > MODE.HNSRoundStartAt + hidetime:GetInt() + 5
-		if Released() or late then
-			print("[hideandseek] every seeker is dead: round over")
-			return true
+		if not Released() then
+			-- still waiting to be let out. Long overdue: let them out, it is no win for the hiders
+			if MODE.HNSReleaseAt and CurTime() > MODE.HNSReleaseAt + 5 then MODE:ReleaseSeekers() end
+			return
 		end
+		if MODE:HNSBringIn() then return end
+		print("[hideandseek] every seeker is dead: round over")
+		return true
 	end
 end
 
@@ -699,11 +730,12 @@ function MODE:Tick()
 	-- watchdog: the hiding time is over but the seekers were never let out
 	-- (release timer lost): let them out now instead of leaving them stuck
 	if MODE.HNSActive() and not MODE.HNSReleasedFlag and not timer.Exists("HNS_ReleaseSeekers")
-		and MODE.HNSRoundStartAt and CurTime() > MODE.HNSRoundStartAt + hidetime:GetInt() + 3 then
+		and MODE.HNSReleaseAt and CurTime() > MODE.HNSReleaseAt + 3 then
 		print("[hideandseek] release timer missing: releasing the seekers now")
 		MODE:ReleaseSeekers()
 	end
 
+	if MODE.HNSActive() and Released() then MODE:HNSBringIn() end
 	if MODE.HNSEscapeTick then MODE:HNSEscapeTick() end
 
 	for _, ply in player.Iterator() do
