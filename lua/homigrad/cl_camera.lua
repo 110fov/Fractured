@@ -244,10 +244,7 @@ local viewOverride
 
 local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson") or CreateClientConVar("hg_thirdperson", "0", true, false, "Toggle third-person camera view", 0, 1)
 local hg_legacycam = ConVarExists("hg_legacycam") and GetConVar("hg_legacycam") or CreateConVar("hg_legacycam", 0, FCVAR_REPLICATED, "Toggle legacy first-person camera view if hg_thirdperson is enabled", 0, 1)
--- Third person is for playing alone. This file creates the setting first, as one of the player's own:
--- on a server anybody could switch it on in the console and look round corners. Ask here, never the setting
-local alone = game.SinglePlayer()
-function hg.ThirdPerson() return alone and hg_thirdperson:GetBool() end
+-- (hg.ThirdPerson: cl_third_person.lua)
 local lerpasad = 0
 
 hook.Remove("CalcView", "wac_air_calcview")
