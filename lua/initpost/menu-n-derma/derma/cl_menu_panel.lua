@@ -281,83 +281,153 @@ function PANEL:ResetCurrentPanel()
 end
 
 local BlurMat = Material("pp/blurscreen")
-local BLUR_AMOUNT, BLUR_PASSES = 14, 5
+local BLUR_AMOUNT = 14
+local BLUR_PASSES = { [0] = 1, [1] = 3, [2] = 5 }
+local RenderQuality = CreateClientConVar("hg_menu_render_quality", "1", true, false,
+    "Pause menu render quality: 0 = low, 1 = balanced, 2 = original", 0, 2)
 local WARM = Color(225, 214, 196)
+local CREDIT = "Built on Z-City by uzelezz, Sadsalat, Mr.Point, Zac90, Deka and Mannytko"
+local INFO_FONTS = { "FracK_Note", "FracK_Note", "FracK_Text" }
+local INFO_HEIGHTS = { 22, 28, 22 }
 
-function PANEL:Paint(w, h)
+-- Keep the draw order unchanged; update all animation values once per frame.
+function PANEL:UpdatePaintState(w, h)
     local K = hg.Kit
     local age = RealTime() - (self.OpenTime or 0)
     local fade = self.fade0 and 1 or math.Clamp(age / 0.4, 0, 1)
     self.side = K.To(self.side, (self.Current and not self.Current.FullScreen) and 1 or 0, 8)
     local side = K.InOut(self.side)
 
-    -- the game, out of focus and dark
-    surface.SetMaterial(BlurMat)
-    surface.SetDrawColor(255, 255, 255, 255)
-    for i = 1, BLUR_PASSES do
-        BlurMat:SetFloat("$blur", BLUR_AMOUNT * fade * i / BLUR_PASSES)
-        BlurMat:Recompute()
-        render.UpdateScreenEffectTexture()
-        surface.DrawTexturedRect(0, 0, w, h)
+    local mx, my = gui.MousePos()
+    self.turn = K.To(self.turn or 0, math.Clamp(mx / w - 0.5, -0.5, 0.5), 4)
+    self.lift = K.To(self.lift or 0, math.Clamp(my / h - 0.5, -0.5, 0.5), 4)
+
+    return age, fade, side
+end
+
+function PANEL:PaintBackground(w, h, fade, side, quality)
+    local K = hg.Kit
+    -- Every pass samples the preceding one. Keep that intact, but do fewer
+    -- full-screen copies on balanced/low. A fully transparent blur is pointless.
+    if fade > 0 then
+        local passes = BLUR_PASSES[quality]
+        surface.SetMaterial(BlurMat)
+        surface.SetDrawColor(255, 255, 255, 255)
+        for i = 1, passes do
+            BlurMat:SetFloat("$blur", BLUR_AMOUNT * fade * i / passes)
+            BlurMat:Recompute()
+            render.UpdateScreenEffectTexture()
+            surface.DrawTexturedRect(0, 0, w, h)
+        end
     end
+
     surface.SetDrawColor(0, 0, 0, (150 + 65 * side) * fade)
     surface.DrawRect(0, 0, w, h)
     K.Grad("l", 0, 0, w * 0.62, h, 0, 0, 0, 235 * fade)
     K.Grad("d", 0, h * 0.45, w, h * 0.55, 0, 0, 0, 235 * fade)
     K.Grad("u", 0, 0, w, h * 0.3, 0, 0, 0, 150 * fade)
+end
 
-    -- you: turning a little with the cursor
-    local mx, my = gui.MousePos()
-    self.turn = K.To(self.turn or 0, math.Clamp(mx / w - 0.5, -0.5, 0.5), 4)
-    self.lift = K.To(self.lift or 0, math.Clamp(my / h - 0.5, -0.5, 0.5), 4)
+function PANEL:PaintPortrait(w, h, age, fade, side, quality)
+    local K = hg.Kit
     local lit = 1 - side
     if lit > 0.01 then
         K.Glow(w * 0.73, h * 0.45, w * 0.3, h * 0.7, 120, 114, 106, 60 * lit)
-        -- a little turned towards the dark, looking at you; comes in
-        -- like a bad signal every time the menu opens
         local you = self.You or { span = 68, z = 41, tint = WARM, look = true }
         self.You = you
         you.light, you.yaw, you.nod = lit, 27 - self.turn * 18, self.lift * 10
-        K.PersonIn(age - (self.fade0 and 0.22 or 0.1), w * 0.48 + U(40) * side, 0, w * 0.5, h, you)
-        -- lost in the dark from the knees down; right across the screen, or its
-        -- side shows as an edge
+        local t = age - (self.fade0 and 0.22 or 0.1)
+        local x = w * 0.48 + U(40) * side
+        if quality == 0 then
+            -- Low: one model draw, no expensive entrance/periodic glitch.
+            if t > 0 then K.Person(x, 0, w * 0.5, h, you) end
+        else
+            -- Balanced uses the optional composited glitch in the shared kit.
+            -- Other PersonIn callers retain the original rendering path.
+            you.fastGlitch = quality == 1
+            K.PersonIn(t, x, 0, w * 0.5, h, you)
+        end
         K.Grad("d", 0, h * 0.62, w, h * 0.38, 0, 0, 0, 255 * lit)
     end
-    K.Motes(w * 0.4, 0, w * 0.6, h, 26, 34 * fade * (1 - side))
+    K.Motes(w * 0.4, 0, w * 0.6, h, 26, 34 * fade * lit)
+end
 
-    -- logo and slogan; they make room when something opens beside the list
+function PANEL:PaintBrand(age, side)
+    local K = hg.Kit
     local lw = Lerp(side, U(620), U(400))
     local a = 255 * (self.fade0 and 1 or K.Out(age / 0.5))
     local x, y = self.mx - lw * 0.043 - self.turn * U(8), U(92) - self.lift * U(6)
     DrawLogo(x, y, lw, a)
-    draw.SimpleText(K.Say("menu slogan", SLOGAN, 0.25, 0.7), side > 0.5 and "FracK_Text" or "FracK_Large", self.mx, y + lw / 4 + U(14), Color(176, 171, 163, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    draw.SimpleText(K.Say("menu slogan", SLOGAN, 0.25, 0.7), side > 0.5 and "FracK_Text" or "FracK_Large",
+        self.mx, y + lw / 4 + U(14), Color(176, 171, 163, a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
     if self.SelectedPluv then
         surface.SetDrawColor(255, 255, 255, 255)
         surface.SetMaterial(self.SelectedPluv or Pluv)
         surface.DrawTexturedRect(x + lw + U(20), y + U(20), U(105), U(80))
     end
+end
 
-    -- where you are, and who made this
-    local ia = 1 - side
-    if ia > 0.01 then
-        local rx, ry = w - U(56), h - U(48)
-        local lines = {
-            hg.Version or "",
-            "Built on Z-City by uzelezz, Sadsalat, Mr.Point, Zac90, Deka and Mannytko",
-            game.GetMap() .. ", " .. player.GetCount() .. (player.GetCount() == 1 and " player" or " players"),
-        }
-        -- (a narrow window: what would run into the list on the left is left out)
-        local room = rx - self.mx - U(230)
-        for i, text in ipairs(lines) do
-            surface.SetFont(i == 3 and "FracK_Text" or "FracK_Note")
-            if text ~= "" and surface.GetTextSize(text) < room then
-                draw.SimpleText(text, i == 3 and "FracK_Text" or "FracK_Note", rx, ry, Color(170, 165, 157, (i == 3 and 220 or 110) * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
-                ry = ry - U(i == 2 and 28 or 22)
-            end
-        end
-        draw.SimpleText(K.Say("menu host", K.Fit(GetHostName(), "FracK_Large", math.min(w * 0.4, room)), 0.5), "FracK_Large", rx, ry - U(6), Color(230, 226, 217, 240 * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+-- Cache text measurement and the fitted host name; update server info four
+-- times per second (also immediately after a size change).
+function PANEL:GetPaintInfo(w, h, room)
+    local now = RealTime()
+    local info = self.PaintInfo
+    if info and info.w == w and info.h == h and info.room == room and now < info.nextUpdate then
+        return info
     end
-    K.Grain(0, 0, w, h, 4 * fade)
+
+    if not info or info.w ~= w or info.h ~= h or info.room ~= room then
+        info = { w = w, h = h, room = room, lines = {}, widths = {} }
+        self.PaintInfo = info
+    end
+    local count = player.GetCount()
+    local version = hg.Version or ""
+    local mapLine = game.GetMap() .. ", " .. count .. (count == 1 and " player" or " players")
+    local function UpdateLine(i, text)
+        if info.lines[i] == text then return end
+        info.lines[i] = text
+        surface.SetFont(INFO_FONTS[i])
+        info.widths[i] = surface.GetTextSize(text)
+    end
+    UpdateLine(1, version)
+    UpdateLine(2, CREDIT)
+    UpdateLine(3, mapLine)
+    local host = GetHostName()
+    if host ~= info.host or not info.fittedHost then
+        info.host = host
+        info.fittedHost = hg.Kit.Fit(host, "FracK_Large", math.min(w * 0.4, room))
+    end
+    info.nextUpdate = now + 0.25
+    return info
+end
+
+function PANEL:PaintServerInfo(w, h, fade, side)
+    local ia = 1 - side
+    if ia <= 0.01 then return end
+    local rx, ry = w - U(56), h - U(48)
+    local room = rx - self.mx - U(230)
+    local info = self:GetPaintInfo(w, h, room)
+    for i, text in ipairs(info.lines) do
+        if text ~= "" and info.widths[i] < room then
+            draw.SimpleText(text, INFO_FONTS[i], rx, ry,
+                Color(170, 165, 157, (i == 3 and 220 or 110) * ia * fade),
+                TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+            ry = ry - U(INFO_HEIGHTS[i])
+        end
+    end
+    draw.SimpleText(hg.Kit.Say("menu host", info.fittedHost, 0.5), "FracK_Large",
+        rx, ry - U(6), Color(230, 226, 217, 240 * ia * fade), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+end
+
+function PANEL:Paint(w, h)
+    if w < 1 or h < 1 then return end
+    local quality = math.Clamp(RenderQuality:GetInt(), 0, 2)
+    local age, fade, side = self:UpdatePaintState(w, h)
+    self:PaintBackground(w, h, fade, side, quality)
+    self:PaintPortrait(w, h, age, fade, side, quality)
+    self:PaintBrand(age, side)
+    self:PaintServerInfo(w, h, fade, side)
+    hg.Kit.Grain(0, 0, w, h, 4 * fade)
 end
 
 ---------------------------------------------------------------------------
