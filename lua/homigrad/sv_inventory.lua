@@ -69,6 +69,14 @@ local VirtualItems = {
     ["hg_melee_belt"] = true,
 }
 
+-- no flashlight any more (new round, looted, put away): it is not switched on either
+local function FlashlightGone(ent)
+    if !IsValid(ent) or !ent:IsPlayer() or !ent:GetNetVar("flashlight", false) then return end
+    local Weapons = ent.inventory and ent.inventory.Weapons
+    if Weapons and Weapons["hg_flashlight"] then return end
+    ent:SetNetVar("flashlight", false)
+end
+
 --\\ Create / Renew
     -- rebuilds Weapons and Ammo from what player really has, isDead - hide weapons on death ragdoll
     function hg.RenewInv(ply, isDead)
@@ -111,6 +119,7 @@ local VirtualItems = {
         inv.Attachments = inv.Attachments or {}
 
         ply:SetNetVar("Inventory", inv)
+        FlashlightGone(ply)
     end
 
     function hg.CreateInv(ply)
@@ -730,6 +739,7 @@ local VirtualItems = {
 
         ply:SetNetVar("Inventory", ply.inventory)
         ent:SetNetVar("Inventory", ent.inventory)
+        FlashlightGone(ent)
         ply:SyncArmor()
         ent:SyncArmor()
 
@@ -860,6 +870,7 @@ local VirtualItems = {
 
         ply:SetNetVar("Inventory", ply.inventory)
         ent:SetNetVar("Inventory", ent.inventory)
+        FlashlightGone(ply)
 
         hg.LootShake(ent, ply, 0.8)
         if hg.LootSpot then ply:SetNWInt("FracLootSpot", hg.LootSpot(tab, key)) end

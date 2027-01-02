@@ -1470,6 +1470,30 @@ local IsValid = IsValid
 	end
 --//
 --\\ custom eargrab anim
+	-- is there really a flashlight in the left hand? The switch alone is not enough: it stayed on
+	-- after the flashlight was gone, and the arm stayed up in the air with nothing in it
+	function hg.HoldsFlashlight(ply, wep)
+		if not ply:GetNetVar("flashlight", false) then return false end
+
+		local inv = ply:GetNetVar("Inventory")
+		local weps = istable(inv) and inv["Weapons"]
+		if not weps or not weps["hg_flashlight"] then return false end
+		if ply.organism and ply.organism.larmamputated then return false end
+		if not IsValid(wep) then return true end
+		if wep.IsPistolHoldType and not wep:IsPistolHoldType() and ply.PlayerClassName ~= "Gordon" then return false end
+
+		-- (the gun has a light of its own: that one is used)
+		local under = wep.attachments and wep.attachments.underbarrel
+		local data
+		if istable(under) and not table.IsEmpty(under) then
+			data = hg.attachments.underbarrel[under[1]]
+		elseif wep.laser then
+			data = wep.laserData
+		end
+
+		return not (data and data.supportFlashlight)
+	end
+
 	function hg.earanim(ply)
 		local plyTable = ply:GetTable()
 
@@ -1480,7 +1504,7 @@ local IsValid = IsValid
 		local wep = ply:GetActiveWeapon()
 		
 		-- (a weapon in the left hand stays there: no hand to the ear, that made it drop. sh_dual_wield.lua)
-		if not ( hg.Dual and hg.Dual.Left and hg.Dual.Left(ply) ) and ( ply:IsTyping() ) or ( ply:GetNetVar("flashlight", false) and ( !wep.IsPistolHoldType or wep:IsPistolHoldType() or ply.PlayerClassName == "Gordon") ) then
+		if not ( hg.Dual and hg.Dual.Left and hg.Dual.Left(ply) ) and ( ply:IsTyping() or hg.HoldsFlashlight(ply, wep) ) then
 			plyTable.ChatGestureWeight = math.Approach( plyTable.ChatGestureWeight, 1, FrameTime() * 3.0 )
 		else
 			plyTable.ChatGestureWeight = math.Approach( plyTable.ChatGestureWeight, 0, FrameTime() * 3.0 )
