@@ -1,8 +1,8 @@
 -- Fractured: what heat and cold look like from the inside. All client-side,
 -- nothing networked beyond what the game already sends.
 --
---   NEAR FIRE  - a soft warm haze drifting in from the side the fire is on,
---                with a few embers floating up past you.
+--   NEAR FIRE  - barely there: a faint warm edge on the side the fire is on and
+--                an ember now and then. Maps are full of furnaces.
 --   ON FIRE    - a thick cloudy orange vignette closing in from every edge,
 --                slowly churning and breathing, darker smoke at the top.
 --   FREEZING   - an icy blue-white mist creeping in from the edges, colour
@@ -26,7 +26,8 @@ local heatDir = 0 -- -1 left .. 1 right: where the fire is on screen
 ---------------------------------------------------------------------------
 -- what's around you (a cheap scan a few times a second)
 ---------------------------------------------------------------------------
-local SCAN_R = 420
+local NEAR = 0.15 -- how much of the burning look a fire beside you gets at most
+local SCAN_R = 300
 local nextScan = 0
 
 local function FireSize(ent)
@@ -299,7 +300,7 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 	heatK = math.Approach(heatK, heatTarget, dt * (heatTarget > heatK and 1.6 or 0.6))
 	burnK = math.Approach(burnK, wantBurn, dt * (wantBurn > burnK and 2.5 or 0.7))
 	coldK = math.Approach(coldK, wantCold, dt * 0.25)
-	local heat = math.max(heatK, burnK * 0.8)
+	local heat = math.max(heatK * 0.25, burnK * 0.8)
 
 	if heat < 0.01 and burnK < 0.01 and coldK < 0.01 and #embers == 0 and #puffs == 0 then return end
 
@@ -333,7 +334,7 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 	cam.Start2D()
 		-- fire: one warm cloud layer. Near a fire it gathers on that side;
 		-- on fire it surrounds you, thicker, breathing faster
-		local fire = math.max(heatK * 0.6, burnK)
+		local fire = math.max(heatK * NEAR, burnK)
 		if fire > 0.01 then
 			local flick = 0.85 + 0.15 * Noise(now * 2, 3)
 			local around = burnK
@@ -351,7 +352,7 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 			end
 
 			-- deep orange haze at the edges: churning gradient layers
-			SoftVignette(0.2 + 0.18 * fire, 225, 85, 15, 220 * fire * flick, now, speed,
+			SoftVignette(Lerp(burnK, 0.13, 0.38), 225, 85, 15, 220 * fire * flick, now, speed,
 				side(-1, 0), side(1, 0), side(0, -1) * 0.7, side(0, 1), 3)
 
 			-- warm light breathing round the edges (soft additive glows)
@@ -359,9 +360,9 @@ hook.Add("RenderScreenspaceEffects", "FracTemperatureFX", function()
 		end
 
 		-- embers drifting up
-		UpdateEmbers(dt, heatK * 12 + burnK * 30, burnK > 0.3)
+		UpdateEmbers(dt, heatK * 1.5 + burnK * 30, burnK > 0.3)
 		Additive(true)
-		DrawEmbers(255 * math.min(heat * 1.5 + 0.2, 1))
+		DrawEmbers(255 * math.min(heat * 1.5 + 0.2, 1) * Lerp(burnK, 0.6, 1))
 		Additive(false)
 
 		-- freezing: icy mist, a cold blue edge, pale frost clouds over it

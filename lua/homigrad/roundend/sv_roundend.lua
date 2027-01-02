@@ -35,6 +35,21 @@ local function ModeTitle()
 	return tostring(name or "")
 end
 
+-- what was really played, for the big letters behind the screen: the kind of homicide too
+local KINDS = { fragile = "Fragile", suicidelunatic = "Suicide Lunatic", wildwest = "Wild West", supermario = "Super Mario", deception = "Deception" }
+local function FullTitle()
+	local mode = CurrentRound and CurrentRound()
+	if not istable(mode) then return ModeTitle() end
+	local name = tostring(mode.PrintName or mode.name or "")
+	if mode.name == "hmcd" then
+		local kind = tostring(mode.Type or zb.CROUND or "")
+		local own = zb.modes[kind]
+		name = KINDS[kind] and "Homicide " .. KINDS[kind] or kind ~= "hmcd" and istable(own) and own.PrintName or "Homicide"
+	end
+	-- (notes to ourselves, like "WIP DONT PLAY", stay behind)
+	return string.Trim((string.gsub(name, "%s*%b()", "")))
+end
+
 local function Reset()
 	-- only the per-round tables; plain values (the nextRoleScan timestamp) are
 	-- cleared, not turned into tables ("attempt to compare number with table"
@@ -282,6 +297,7 @@ local function SendStats()
 			net.WriteUInt(math.Clamp(s.taken, 0, 65535), 16)
 			net.WriteFloat(s.karma)
 		end
+		net.WriteString(FullTitle())
 	net.Broadcast()
 
 	net.Start("frac_roundend_log")

@@ -120,6 +120,7 @@ net.Receive("frac_roundend", function()
 		end
 		if i == mvpIndex then RE.mvp = s end
 	end
+	RE.fullName = net.ReadString()
 	RE.time = CurTime()
 	if IsValid(hg.FracRoundEndPanel) and not hg.FracRoundEndPanel.Closing then
 		if hg.FracRoundEndPanel.OnStats then hg.FracRoundEndPanel:OnStats() end
@@ -1697,6 +1698,63 @@ local function RTVUp()
 	return zb and IsValid(zb.RTVMenuPanel)
 end
 
+---------------------------------------------------------------------------
+-- the mode that was just played, in huge letters on the wall behind it all: a block of lines
+-- pulled to the same width, like a poster, one line after the other wiped in and decoding.
+-- x, y, w, h: the room for it. a: how strong (0..1)
+---------------------------------------------------------------------------
+K.Fonts("FracRE_Mode", function(mk) mk("FracRE_Mode", math.min(170, 250 * 1080 / math.max(ScrH(), 1)), 400, K.HEAD) end)
+
+-- one word a line, little words stay with their neighbour: "HIDE AND / SEEK"
+local function PosterLines(name)
+	local out = {}
+	for word in string.gmatch(string.upper(name), "%S+") do
+		local n = #out
+		if n > 0 and out[n] ~= "HOMICIDE" and (#word <= 3 or #out[n] <= 3) then out[n] = out[n] .. " " .. word else out[n + 1] = word end
+	end
+	return out
+end
+
+function hg.DrawRoundEndMode(panel, x, y, w, h, a)
+	local name = Fresh() and RE.fullName or ""
+	if name == "" or a <= 0 then return end
+	local P = panel.ModePoster
+	if not P or P.name ~= name or P.w ~= w or P.h ~= h then
+		P = { name = name, w = w, h = h, at = P and P.name == name and P.at or RealTime(), lines = {} }
+		panel.ModePoster = P
+		surface.SetFont("FracRE_Mode")
+		local total = 0
+		for i, text in ipairs(PosterLines(name)) do
+			local tw, th = surface.GetTextSize(text)
+			local s = math.min(w / math.max(tw, 1), h * 0.52 / th)
+			P.lines[i] = { text = text, tw = tw, th = th, s = s }
+			total = total + th * s * 0.86
+		end
+		local fit = math.min(1, h / math.max(total, 1))
+		local ly = y + (h - total * fit) / 2
+		for _, l in ipairs(P.lines) do
+			l.s = l.s * fit
+			l.y = ly + l.th * l.s * 0.43
+			ly = ly + l.th * l.s * 0.86
+		end
+	end
+	local t = RealTime() - P.at - 0.35
+	local drift = math.sin(RealTime() * 0.11) * U(7)
+	for i, l in ipairs(P.lines) do
+		local k = K.InOut((t - (i - 1) * 0.22) / 0.9)
+		if k > 0 then
+			local cx = x + w / 2 + (i % 2 == 1 and drift or -drift)
+			local lw = l.tw * l.s
+			render.SetScissorRect(0, 0, math.ceil(cx - lw / 2 + lw * k), ScrH(), true)
+			K.Tilt(panel, cx, l.y, 0, l.s)
+			draw.SimpleText(K.Say("re_mode" .. i, l.text, 0.3 + (i - 1) * 0.22, 0.9), "FracRE_Mode", cx - l.tw / 2, l.y, Color(232, 227, 217, 30 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			K.TiltEnd()
+			render.SetScissorRect(0, 0, 0, 0, false)
+		end
+	end
+	draw.NoTexture()
+end
+
 function hg.CancelRoundEndScreen()
 	reTransition = nil
 	if IsValid(hg.FracRoundEndPanel) then CloseScreen(hg.FracRoundEndPanel, true) end
@@ -2032,6 +2090,8 @@ OpenRoundEndNow = function(traitors, gunners)
 		-- the lamp hangs over your card
 		K.Ground(w, h, 0.2, 0.34)
 		draw.NoTexture()
+		-- what was played, on the wall; the cracks run over it
+		hg.DrawRoundEndMode(self, U(670), U(60), w - U(670) - U(50), h - U(180), a)
 
 		-- the screen is cracked: spreads out from where it was hit as it opens
 		if not self.ScreenCracks or not self.ScreenCracks.lines then self.ScreenCracks = ScreenCracks(w, h) end

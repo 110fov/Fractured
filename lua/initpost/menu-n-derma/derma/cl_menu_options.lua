@@ -92,8 +92,8 @@ hg.settings:AddOpt("Gameplay","hg_gary", "Center weapon in fake")
 hg.settings:AddOpt("Gameplay","hg_deathfadeout", "Death fade out")
 -- hg_death_style is created in homigrad/hud/cl_death_shatter.lua
 hg.settings:Add({ category = "UI", convar = "hg_death_style", title = "Death screen",
-    desc = "Cracked glass: your vision shatters and floods with light. Text: fade to black, your name gets crossed out. Death report: your round stats, killer and wounds are shown on a report screen in every mode, then fade out when you press space.",
-    type = "choice", min = 0, max = 2, choices = { { 0, "Cracked glass" }, { 1, "Text" }, { 2, "Death report" } } })
+    desc = "Cracked glass: your vision shatters and floods with light. Text: fade to black, your name gets crossed out. Death report: your round stats, killer and wounds are shown on a report screen in every mode, then fade out when you press space. Off: no death screen at all, it just goes black and fades to spectating.",
+    type = "choice", min = 0, max = 3, choices = { { 0, "Cracked glass" }, { 1, "Text" }, { 2, "Death report" }, { 3, "Off" } } })
 -- hg_death_report_detail is created in homigrad/hud/cl_death_report.lua
 hg.settings:Add({ category = "UI", convar = "hg_death_report_detail", title = "Death screen detail",
     desc = "For the death report. Detailed: full medical wound descriptions. Simplified: shorter, plain-English descriptions that are easier to understand.",

@@ -18,9 +18,10 @@
 --      respawn in the lobby, sv_death_shatter.lua). No text.
 --   1  text: no glass; sight closes, fades to black, the name is crossed out.
 --   2  death report: cl_death_report.lua takes over instead of this file.
+--   3  off: the screen goes black, then fades to spectating (or the new life).
 
 local cvar = CreateClientConVar("hg_death_shatter", "1", true, false, "Cinematic death sequence", 0, 1)
-local styleCvar = CreateClientConVar("hg_death_style", "0", true, false, "Death screen: 0 = cracked glass, 1 = text, 2 = death report", 0, 2)
+local styleCvar = CreateClientConVar("hg_death_style", "0", true, false, "Death screen: 0 = cracked glass, 1 = text, 2 = death report, 3 = off (only black)", 0, 3)
 
 hg.ForceFirstPersonDeath = true
 function hg.FirstPersonDead()
@@ -81,10 +82,15 @@ local S -- the running sequence
 local T_HAND = T_FLOOD + 0.3
 local HAND_FADE = 0.7
 
+-- off: black at once, and it lifts off whatever comes after (the server respawns nobody
+-- sooner than 2 seconds after the death, sv_death_shatter.lua)
+local NONE_IN, NONE_HAND, NONE_FADE = 0.25, 2.3, 0.9
+local function NoneAt() return S.handAt or NONE_HAND end
+
 -- when the view comes back to the dead eyes (text mode only now; glass
 -- mode hands over at T_HAND instead)
 local function BackAt() return (S and S.glass) and T_HAND or T_BACK end
-local function BackEnd() return (S and S.glass) and (T_HAND + HAND_FADE) or (BackAt() + (T_BACK_END - T_BACK)) end
+local function BackEnd() if S and S.none then return NoneAt() + NONE_FADE end return (S and S.glass) and (T_HAND + HAND_FADE) or (BackAt() + (T_BACK_END - T_BACK)) end
 
 ---------------------------------------------------------------------------
 -- the fracture: hairline cracks out of one impact point; the cells between
@@ -284,11 +290,17 @@ local function Start()
 	StopSounds()
 	-- the death report (style 2) replaces these screens
 	if styleCvar:GetInt() == 2 then S = nil return end
-	if not cvar:GetBool() then S = nil return end
+	local none = styleCvar:GetInt() == 3
+	if not none and not cvar:GetBool() then S = nil return end
 	-- a mode with a death screen of its own
 	local mode = CurrentRound and CurrentRound()
 	if mode and mode.NoDeathScreen then S = nil return end
 	local lp = LocalPlayer()
+	if none then
+		S = { start = RealTime(), none = true }
+		lp:ConCommand("soundfade 0 0")
+		return
+	end
 	local name = lp.GetPlayerName and lp:GetPlayerName() or ""
 	if name == "" then name = lp:Nick() end
 	S = {
@@ -321,6 +333,10 @@ end)
 hook.Add("Player Spawn", "FracDeathShatter", function(ply)
 	if ply ~= LocalPlayer() then return end
 	StopSounds()
+	-- back sooner than the black was over: it lifts from here
+	if S and S.none and not S.handed then
+		S.handed, S.handAt = true, math.min(RealTime() - S.start, NONE_HAND)
+	end
 	-- respawned by the handover: let the white finish fading off the new life
 	if not (S and S.handed) then S = nil end
 end)
@@ -359,6 +375,17 @@ local function Age()
 	if not S then return end
 	local lp = LocalPlayer()
 	local t = RealTime() - S.start
+	if S.none then
+		if not S.handed then
+			if IsValid(lp) and lp:Alive() and t > 0.5 then
+				S.handed, S.handAt = true, math.min(t, NONE_HAND)
+			elseif t >= NONE_HAND then
+				Handover()
+			end
+		end
+		if t > NoneAt() + NONE_FADE then S = nil return end
+		return t
+	end
 	if S.glass then
 		if not S.handed and IsValid(lp) and lp:Alive() and t > 0.5 then
 			StopSounds()
@@ -397,7 +424,7 @@ end
 
 hook.Add("Think", "FracDeathShatter_Sounds", function()
 	local t = Age()
-	if not t then return end
+	if not t or S.none then return end
 	for i, b in ipairs(BEATS) do
 		if not S.beatDone[i] and t >= b then
 			S.beatDone[i] = true
@@ -426,7 +453,7 @@ end)
 ---------------------------------------------------------------------------
 hook.Add("RenderScreenspaceEffects", "FracDeathShatter", function()
 	local t = Age()
-	if not t or S.handed then return end -- after the handover: leave the image alone
+	if not t or S.none or S.handed then return end -- after the handover: leave the image alone
 	local w, h = ScrW(), ScrH()
 	local tBack = BackAt()
 	local back = Smooth((t - tBack) / (BackEnd() - tBack))
@@ -843,6 +870,14 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 	local t = Age()
 	if not t then return end
 	local w, h = ScrW(), ScrH()
+	if S.none then
+		local a = t < NoneAt() and (S.handed and 1 or Smooth(t / NONE_IN)) or 1 - Smooth((t - NoneAt()) / NONE_FADE)
+		cam.Start2D()
+		surface.SetDrawColor(0, 0, 0, 255 * a)
+		surface.DrawRect(0, 0, w, h)
+		cam.End2D()
+		return
+	end
 	local diag = math.sqrt(w * w + h * h)
 	local C = S.crack
 
@@ -857,7 +892,6 @@ hook.Add("PostDrawHUD", "FracDeathShatter", function()
 		end
 		return
 	end
-
 	local tBack = BackAt()
 	local back = Smooth((t - tBack) / (BackEnd() - tBack))
 

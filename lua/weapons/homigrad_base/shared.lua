@@ -491,6 +491,18 @@ function SWEP:IsSprinting()
 	return sprinting and fast and not validrag
 end
 
+-- is the gun carried the running way? Being in the air counts as running above (no hip fire
+-- there), but a pistol stays where it was: a jump does not throw it up. Whoever jumps out of
+-- a sprint has it up already, and keeps it there
+function SWEP:PistolInAir()
+	local ply = self:GetOwner()
+	return IsValid(ply) and ply:IsPlayer() and self:IsPistolHoldType() and not ply:IsOnGround() and ply:GetMoveType() == MOVETYPE_WALK
+		and not self:KeyDown(IN_SPEED) and hg_aimtoshoot:GetInt() == 0
+end
+function SWEP:IsRunCarry()
+	return self:IsSprinting() and not self:PistolInAir()
+end
+
 function SWEP:IsLocal()
 	return CLIENT and self:GetOwner() == LocalPlayer()
 end
@@ -1850,7 +1862,7 @@ hg.postureFunctions2 = {
 		local epicRunY = self.EpicRunPos and self.EpicRunPos[2]
 		local epicRunX = self.EpicRunPos and self.EpicRunPos[1]
 
-		local posturehold = !self:IsSprinting() or (hg_aimtoshoot:GetInt() >= 1 and not self:GetNWBool("aiming"))
+		local posturehold = !self:IsRunCarry() or (hg_aimtoshoot:GetInt() >= 1 and not self:GetNWBool("aiming"))
 		local running = posturehold or ply:GetVelocity():LengthSqr() > 150 * 150
 		
 		if !running then return end
@@ -2109,7 +2121,7 @@ function SWEP:GetAdditionalValues()
 		self.zoomingBigSnd = false
 	end
 
-	local sprinting = self:IsSprinting()
+	local sprinting = self:IsRunCarry()
 	local sprintPose = (sprinting or huya) and self:GetButtstockAttack() - CurTime() < -1
 	local func = hg.postureFunctions2[sprintPose and 3 or ply.posture] or funcNil
 	func = ply:GetNWFloat("InLegKick", 0) > CurTime() and hg.postureFunctions2["legkicking"] or func
@@ -2245,6 +2257,13 @@ function SWEP:GetAdditionalValues()
 
 	local swayMul = self:GetSprintAimSway()
 	x, y = x * swayMul, y * swayMul
+
+	-- a pistol in a jump: it only lags behind the body a little, up and down
+	if not ply:IsOnGround() and self:PistolInAir() and not self:IsZoom() and not self.reload then
+		local lag = math.Clamp(ply:GetVelocity()[3] / 250, -1, 1)
+		self.AdditionalPosPreLerp[3] = self.AdditionalPosPreLerp[3] - lag * 0.5
+		self.AdditionalAngPreLerp[1] = self.AdditionalAngPreLerp[1] + lag * 1.5
+	end
 
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - walk * lena
 	self.AdditionalPosPreLerp[2] = self.AdditionalPosPreLerp[2] - x * 0.25 * (lena * 3)

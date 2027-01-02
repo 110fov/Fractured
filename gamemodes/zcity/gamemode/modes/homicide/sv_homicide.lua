@@ -181,6 +181,7 @@ MODE.LootTableStandard = {
 		{3,"weapon_hg_bottlewater"},
 		{2.5,"weapon_hg_milkbig"},
 		{1.5,"weapon_bigbandage_sh"},
+		{1,"weapon_medkit_sh"},
 		{0.5,"weapon_needle"},
 		{0.5,"weapon_thiamine"},
 		{0.6,"weapon_betablock"},

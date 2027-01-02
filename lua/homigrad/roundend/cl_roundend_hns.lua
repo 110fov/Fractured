@@ -579,6 +579,7 @@ local function OpenHNS()
 		surface.SetDrawColor(8, 7, 7, 255)
 		surface.DrawRect(0, 0, w, h)
 		K.Glow(w * 0.62, h * 0.52, w * 0.5, h * 0.55, 38, 52, 74, 46 * a)
+		if hg.DrawRoundEndMode then hg.DrawRoundEndMode(self, U(640), U(120), w - U(750), h - U(260), a * 0.7) end
 
 		-- pictures are rendered outside any matrix, a couple per frame
 		for _, c in ipairs(all) do
