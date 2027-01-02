@@ -42,8 +42,7 @@ local function ChooseTraitors()
 		candidates[i], candidates[j] = candidates[j], candidates[i]
 	end
 
-	local count = math.Clamp(math.ceil(#candidates / 8), 1, math.max(#candidates - 1, 1))
-	if #candidates < 2 then count = 0 end
+	local count = hg.TraitorsFor(#candidates) -- (homicide/sv_homicide.lua)
 
 	local traitors = {}
 	for i = 1, count do

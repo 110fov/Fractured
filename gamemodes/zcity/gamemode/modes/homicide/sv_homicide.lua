@@ -814,7 +814,12 @@ local function WarnMissingType(phase, mode)
 	ErrorNoHalt("[homicide] " .. phase .. ": missing type data for " .. tostring(mode and mode.Type) .. "\n")
 end
 
-local homicide_traitoramount = ConVarExists("homicide_traitoramount") and GetConVar("homicide_traitoramount") or CreateConVar("homicide_traitoramount", 1, FCVAR_SERVER_CAN_EXECUTE + FCVAR_ARCHIVE, "Homicide Only: Determine how many traitors should innocents face in homicide.", 1, 20)
+-- How many traitors there are, the main one included (the others are assistants):
+-- up to 10 players 1, from 11 on 2, from 16 on 3. Round types with their own number: TraitorCount
+function hg.TraitorsFor(players)
+	local count = players > 15 and 3 or players > 10 and 2 or 1
+	return math.Clamp(count, 0, math.max(players - 1, 0))
+end
 
 function MODE:Intermission()
 	game.CleanUpMap()
@@ -856,7 +861,7 @@ function MODE:Intermission()
 	MODE.TraitorWord = MODE.TraitorWords[math.random(1, #MODE.TraitorWords)]
 	MODE.TraitorWordSecond = MODE.TraitorWords[math.random(1, #MODE.TraitorWords)]
 
-	local traitors_needed = math.min(player_count - 1, homicide_traitoramount:GetInt())
+	local traitors_needed = hg.TraitorsFor(player_count)
 
 	-- Homicide Tension deliberately starts with a completely innocent lobby;
 	-- the traitor(s) are rolled by the mode one minute into the round.
@@ -910,8 +915,11 @@ function MODE:Intermission()
 			traitors_needed = traitors_needed - 1
 			traitors[#traitors + 1] = ply
 
-			main_traitor = ply
-			ply.MainTraitor = true
+			-- (only the first one: the others are assistants)
+			if not main_traitor then
+				main_traitor = ply
+				ply.MainTraitor = true
+			end
 		end
 	end
 
