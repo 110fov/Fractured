@@ -1,13 +1,15 @@
--- A big blade that was drawn right back and let go goes through more than cloth: now and then it opens
--- somebody from the ribs to the hip (cl_belly_wound.lua: the long cut), and once in a while it goes
--- all the way and there are two of them. Swords do it more often than axes.
-local CHANCE = CreateConVar("hg_slice_chance", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "How often a charged cut with a sword or a big axe opens a body or goes through it (1 = normal)", 0, 10)
+-- A big blade goes through more than cloth: it opens somebody from the ribs to the hip
+-- (cl_belly_wound.lua: the long cut), or it goes all the way and there are two of them. Drawn right
+-- back it does that often, in a normal blow now and then. Swords do it a little more often than axes,
+-- a machete seldom and only drawn back, and the small ones never.
+local CHANCE = CreateConVar("hg_slice_chance", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "How often a cut with a sword or a big axe opens a body or goes through it (1 = normal)", 0, 10)
 -- { opened, in two }, of a hundred charged blows into the trunk
-local SWORD, AXE, BLADE = { 15, 8 }, { 9, 4 }, { 5, 1 }
+local SWORD, AXE, BLADE, SMALL = { 26, 16 }, { 24, 13 }, { 5, 1 }, { 0, 0 }
+local NORMAL = 0.3 -- times that for a blow that was not drawn back
 local BIG = {
-	weapon_hg_katana = SWORD, weapon_hg_zweihander = { 17, 12 }, weapon_hg_dragonslayer = { 22, 20 },
+	weapon_hg_katana = SWORD, weapon_hg_zweihander = { 30, 22 }, weapon_hg_dragonslayer = { 36, 32 },
 	weapon_hg_fireaxe = AXE, weapon_hg_axe = AXE,
-	weapon_hg_machete = BLADE, weapon_hg_taiga = BLADE, weapon_hg_kukri = BLADE, weapon_hg_cleaver = BLADE,
+	weapon_hg_machete = BLADE, weapon_hg_taiga = BLADE, weapon_hg_kukri = SMALL, weapon_hg_cleaver = SMALL,
 }
 local OPEN = { "My guts... they're coming out...", "It went right through my belly...", "I'm open. Oh god, I'm all open.", "I have to hold it in. I have to hold it in." }
 
@@ -36,37 +38,51 @@ end
 
 hg.OpenBelly = Deep
 
+-- the blow that kills: what is there a moment later is the corpse, not the player
+local function BodyOf(ent)
+	if IsValid(ent) and ent:IsPlayer() and not ent:Alive() then return ent:GetNWEntity("RagdollDeath") end
+	return ent
+end
+
 -- from the damage code (organism/tier_1/sv_input.lua): a blow into the chest or the belly
 function hg.SliceBody(ent, org, dmg, wep, attacker, at, low)
 	local odds = IsValid(wep) and BIG[wep:GetClass()]
-	local swing = odds and wep.hgSwing
-	if not swing or (swing.power or 0) <= 0.6 or dmg < 1 then return end -- (a cut is dealt in several small ones)
+	if not odds or odds == SMALL then return end
+	-- (the other button pushes with the handle)
+	if wep.GetAttackType and wep:GetAttackType() == 2 then return end
+	-- (one that was mostly blocked does not get that deep. A machete deals its cut in several small ones)
+	if dmg < (wep.MultiDmg1 and 1 or 8) then return end
+	local full = wep.hgSwing and (wep.hgSwing.power or 0) > 0.6
+	if not full and odds == BLADE then return end
 	-- (the point of a sword goes in and comes out again, it opens nobody up)
-	if wep.HeavyGeo and wep.HeavyGeo.sword and wep.GetSwingDir and wep:GetSwingDir() == 6 then return end
+	local way = wep.GetSwingDir and wep:GetSwingDir() or 0
+	if wep.HeavyGeo and wep.HeavyGeo.sword and way == 6 then return end
 	-- (one roll for one blow, however often it touches)
-	if swing.bodyRolled == ent then return end
-	swing.bodyRolled = ent
-	local mul = CHANCE:GetFloat() * (1 + 0.5 * (wep.hgMomentum or 0))
+	local blow = wep.HitEnts or wep.hgSwing or CurTime()
+	local rolled = wep.hgBodyRolled
+	if not rolled or rolled.blow ~= blow then rolled = { blow = blow } wep.hgBodyRolled = rolled end
+	if rolled[ent] then return end
+	rolled[ent] = true
+
+	local mul = CHANCE:GetFloat() * (1 + 0.5 * (wep.hgMomentum or 0)) * (full and 1 or NORMAL)
 	-- flat across the waist there is only the spine in the way: that is where a body comes in two
-	local dir_ = wep.GetSwingDir and wep:GetSwingDir()
 	local pelvis = ent:LookupBone("ValveBiped.Bip01_Pelvis")
 	pelvis = pelvis and ent:GetBoneMatrix(pelvis)
 	local waist = low or pelvis and at and at:Distance(pelvis:GetTranslation()) < 13
-	if waist and (dir_ == 1 or dir_ == 2) then odds = { odds[1] + 3, math.min(odds[2] * 3.5, 55) }
-	elseif dir_ == 1 or dir_ == 2 then odds = { odds[1], odds[2] * 1.3 }
-	else odds = { odds[1], odds[2] * 0.5 } end
+	local flat = way == 1 or way == 2
+	local open, two = odds[1] * mul, odds[2] * mul * (flat and (waist and 1.7 or 1) or 0.6)
 	local roll = math.random() * 100
 	local dir = ent:GetPos() - (IsValid(attacker) and attacker:GetPos() or ent:GetPos())
 	dir.z = 0
-	if hg.RipBody and not org.torsoamputated and roll < odds[2] * mul then
-		timer.Simple(0, function() if IsValid(ent) then hg.RipBody(ent, dir:GetNormalized() * 9000, IsValid(attacker) and attacker or nil) end end)
-	elseif roll < (odds[1] + odds[2]) * mul then
-		local side = math.random(2) == 1 and 1 or -1
-		-- (the blow that kills: the body is there a moment later)
+	if hg.RipBody and not org.torsoamputated and roll < two then
 		timer.Simple(0, function()
-			if not IsValid(ent) then return end
-			local body = ent
-			if ent:IsPlayer() and not ent:Alive() then body = ent:GetNWEntity("RagdollDeath") end
+			local body = BodyOf(ent)
+			if IsValid(body) then hg.RipBody(body, dir:GetNormalized() * 9000, IsValid(attacker) and attacker or nil) end
+		end)
+	elseif roll < open + two then
+		local side = math.random(2) == 1 and 1 or -1
+		timer.Simple(0, function()
+			local body = BodyOf(ent)
 			if IsValid(body) then Deep(body, side) end
 		end)
 	end
