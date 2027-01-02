@@ -7,7 +7,6 @@ hg = hg or {}
 local B = "ValveBiped.Bip01_"
 local UP = Vector(0, 0, 1)
 local sin, cos, clamp = math.sin, math.cos, math.Clamp
-local cvThird
 
 local function PosOf(ent, name)
 	local b = ent:LookupBone(name)
@@ -37,8 +36,7 @@ function hg.FallPose(ent, ply, wep)
 	end
 	if w <= 0.01 or not hg.PoseTools or not hg.ReachLimb then return end
 
-	cvThird = cvThird or GetConVar("hg_thirdperson")
-	local own = ply == LocalPlayer() and not (cvThird and cvThird:GetBool())
+	local own = ply == LocalPlayer() and not hg.ThirdPerson()
 	local t, seed = now - ply.hgFallAt, ply.hgFallSeed or 0
 	local flat = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = flat:Forward(), flat:Right()

@@ -485,11 +485,9 @@ end
 --\\ CLIENT: animations
 --=========================================================================================
 
-local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson")
-
 local function LocalFirstPerson(ply)
 	-- Z-City always "draws the local player" for its first person body, so ShouldDrawLocalPlayer can't be used
-	return ply == LocalPlayer() and GetViewEntity() == ply and not (hg_thirdperson and hg_thirdperson:GetBool())
+	return ply == LocalPlayer() and GetViewEntity() == ply and not hg.ThirdPerson()
 end
 
 local function Slerp(a, b, t)

@@ -102,8 +102,10 @@ hg.settings:Add({ category = "UI", convar = "hg_death_report_detail", title = "D
 --hg_deathfadeout
 if not game.IsDedicated() then
 	hg.settings:AddOpt("Server-side settings","hg_toughnpcs", "Tough npcs")
-	hg.settings:AddOpt("Server-side settings","hg_thirdperson", "Thirdperson (WIP)")
-	hg.settings:AddOpt("Server-side settings","hg_legacycam", "Legacy camera")
+	if game.SinglePlayer() then -- (never on a server: cl_camera.lua)
+		hg.settings:AddOpt("Server-side settings","hg_thirdperson", "Thirdperson (WIP)")
+		hg.settings:AddOpt("Server-side settings","hg_legacycam", "Legacy camera")
+	end
 	hg.settings:AddOpt("Server-side settings","hg_ragdollcombat", "Ragdoll combat mode")
 	hg.settings:AddOpt("Server-side settings","hg_movement_stamina_debuff", "Movement stamina debuff")
 	hg.settings:AddOpt("Server-side settings","hg_furcity", "Furcity for everyone (players can also turn it on for themselves under UI)")

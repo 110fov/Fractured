@@ -244,6 +244,10 @@ local viewOverride
 
 local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson") or CreateClientConVar("hg_thirdperson", "0", true, false, "Toggle third-person camera view", 0, 1)
 local hg_legacycam = ConVarExists("hg_legacycam") and GetConVar("hg_legacycam") or CreateConVar("hg_legacycam", 0, FCVAR_REPLICATED, "Toggle legacy first-person camera view if hg_thirdperson is enabled", 0, 1)
+-- Third person is for playing alone. This file creates the setting first, as one of the player's own:
+-- on a server anybody could switch it on in the console and look round corners. Ask here, never the setting
+local alone = game.SinglePlayer()
+function hg.ThirdPerson() return alone and hg_thirdperson:GetBool() end
 local lerpasad = 0
 
 hook.Remove("CalcView", "wac_air_calcview")
@@ -456,7 +460,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	--local angle = tr.Normal:Angle()
 	--angle[3] = angles[3]
 
-	if hg_thirdperson:GetBool() then
+	if hg.ThirdPerson() then
 		if not ply.lean then ply.lean = 0 end
 		lerpaim = LerpFT(0.1, lerpaim, (not IsAimingNoScope(ply)) and 1 or (hg_legacycam:GetBool() and 1 or 0))
 		leanmul1 = ((ply.lean < 0 and ply.lean * 2.2 or 0) + 1)

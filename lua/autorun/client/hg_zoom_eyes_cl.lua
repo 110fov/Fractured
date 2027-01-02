@@ -14,7 +14,6 @@ local GROW_TIME = 0.22
 local RETRACT_TIME = 0.28
 local RETRACT_DISTANCE = 4.0
 
-local hg_thirdperson = ConVarExists("hg_thirdperson") and GetConVar("hg_thirdperson") or nil
 local hg_gopro = ConVarExists("hg_gopro") and GetConVar("hg_gopro") or nil
 local eyeModels = {}
 local eyeStates = setmetatable({}, { __mode = "k" })
@@ -25,7 +24,7 @@ local eyeStates = setmetatable({}, { __mode = "k" })
 local function IsLocalFirstPerson(ply)
 	if not IsValid(ply) then return false end
 	if hg.LensOn and hg.LensOn() then return false end
-	if hg_thirdperson and hg_thirdperson:GetBool() then return false end
+	if hg.ThirdPerson and hg.ThirdPerson() then return false end
 	return GetViewEntity() == ply
 end
 

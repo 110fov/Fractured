@@ -13,11 +13,9 @@ local LOW = { reach = 0.36, close = 0.45, bring = 0.47, away = 1, len = 1.36, up
 local HIGH = { reach = 0.24, close = 0.31, bring = 0.33, away = 0.74, len = 1.04 }
 
 
-local cvThird
 local function OwnEyes(ply)
 	if ply ~= LocalPlayer() or GetViewEntity() ~= ply then return false end
-	cvThird = cvThird or GetConVar("hg_thirdperson")
-	return not (cvThird and cvThird:GetBool()) and not (hg.LensOn and hg.LensOn())
+	return not hg.ThirdPerson() and not (hg.LensOn and hg.LensOn())
 end
 
 hg = hg or {}

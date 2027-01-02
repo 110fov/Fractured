@@ -10,7 +10,6 @@ if SERVER then return end
 -- into it, arms straight, all of it shaking with the effort
 ---------------------------------------------------------------------------
 local ZERO = Vector(0, 0, 0)
-local cvThird
 
 function hg.NeckPullPose(ent, ply)
 	if ent ~= ply then return end
@@ -25,8 +24,7 @@ function hg.NeckPullPose(ent, ply)
 	k = k * k * (3 - 2 * k)
 	local T = hg.PoseTools
 	if k <= 0 or not T or not hg.ReachLimb then return end
-	cvThird = cvThird or GetConVar("hg_thirdperson")
-	if ply == LocalPlayer() and not (cvThird and cvThird:GetBool()) then return end
+	if ply == LocalPlayer() and not hg.ThirdPerson() then return end
 	local flat = Angle(0, ply:EyeAngles().y, 0)
 	local f, r = flat:Forward(), flat:Right()
 	local t = CurTime() + ply:EntIndex() * 3.1

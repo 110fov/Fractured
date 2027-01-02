@@ -203,7 +203,6 @@ local hg_firstperson_death = CreateClientConVar("hg_firstperson_death", "0", tru
 local hg_firstperson_ragdoll = CreateConVar("hg_firstperson_ragdoll", "0", FCVAR_ARCHIVE, "Toggle first-person ragdoll camera view", 0, 1)
 local hg_fov = CreateClientConVar("hg_fov", "70", true, false, "Change first-person field of view", 75, 120)
 local hg_gopro = CreateClientConVar("hg_gopro", "0", true, false, "Toggle GoPro-like camera view", 0, 1)
-local hg_thirdperson = CreateConVar("hg_thirdperson", "0", FCVAR_REPLICATED, "Toggle third-person camera view", 0, 1)
 
 local k = 0
 local wepPosLerp = Vector(0,0,0)
@@ -327,7 +326,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 	
 	-- (the timer is for the dead only. One frame of "not alive" right after a spawn, which a high ping
 	-- gives, started it again: the next fall was then seen from outside for up to 30 seconds)
-	if hg_thirdperson:GetBool() or hg.RagdollCombatInUse(ply) or (not lply:Alive() and fakeTimer and fakeTimer > CurTime()) then
+	if hg.ThirdPerson() or hg.RagdollCombatInUse(ply) or (not lply:Alive() and fakeTimer and fakeTimer > CurTime()) then
 		local ownFakeRag = IsValid(lply.FakeRagdoll) and lply.FakeRagdoll or lply:GetNWEntity("FakeRagdoll")
 		local ownFake = IsValid(ownFakeRag) and follow == ownFakeRag
 		if hg_firstperson_death:GetBool() or (hg.ForceFirstPersonDeath and not lply:Alive()) then -- dead: always first person (cl_death_shatter.lua)
@@ -367,7 +366,7 @@ CalcView = function(ply, origin, angles, fov, znear, zfar)
 
 			-- fractured: the camera is behind your own fake body this frame
 			-- (sh_render shows the head, accessories draw on it)
-			if ownFake and not hg_firstperson_ragdoll:GetBool() and (hg_thirdperson:GetBool() or lerpasad > 0.9) then
+			if ownFake and not hg_firstperson_ragdoll:GetBool() and (hg.ThirdPerson() or lerpasad > 0.9) then
 				hg.OwnFakeCamOutsideFrame = FrameNumber()
 			end
 		end

@@ -685,14 +685,12 @@ end
 ---------------------------------------------------------------------------
 -- onto the body
 ---------------------------------------------------------------------------
-local cvThird
 -- Are you looking out of your own eyes? A camera, a view through something else or the
 -- third person show you the way everybody else sees you.
 function hg.ThroughOwnEyes()
 	if hg.OtherEye then return false end -- (a mirror: hg.renderOverride in sh_utility.lua)
 	if hg.ExecutionCam and hg.ExecutionCam.on then return false end -- (cl_execution_cam.lua)
-	cvThird = cvThird or GetConVar("hg_thirdperson")
-	if cvThird and cvThird:GetBool() then return false end
+	if hg.ThirdPerson() then return false end
 	local me = LocalPlayer()
 	local through = GetViewEntity()
 	if IsValid(through) and through ~= me then return false end

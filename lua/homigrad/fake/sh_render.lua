@@ -314,7 +314,7 @@ end
 		local viewer = GetViewEntity()
 		-- Shadow passes draw the body as the world sees it (head included).
 		local viewerIsOther = hg.InShadowPass or (IsValid(viewer) and viewer ~= ply)
-		local thirdPersonView = hg_thirdperson:GetBool() or hg.LensOn and hg.LensOn() or viewerIsOther
+		local thirdPersonView = hg.ThirdPerson() or hg.LensOn and hg.LensOn() or viewerIsOther
 			or (hideOwnFakeHead and hg.OwnFakeCamOutside and hg.OwnFakeCamOutside())
 		-- a blood fountain alone (a headshot / neck wound) used to hide the head
 		-- too; only a body that really lost its head may be drawn headless
@@ -328,7 +328,7 @@ end
 		-- You are up again, and the body you lay in is still here for a moment (longer with a high ping): it counted
 		-- as somebody else then, with a head on, and running off you looked into your own face
 		if IsValid(lply) and lply:Alive() and ent ~= lply and ent:IsRagdoll() and ent ~= ownFake and (ent == lply.hgUpBody or ent == lply.OldRagdoll)
-			and not hg.InShadowPass and not hg_thirdperson:GetBool() and not (hg.LensOn and hg.LensOn()) and (not IsValid(viewer) or viewer == lply) then
+			and not hg.InShadowPass and not hg.ThirdPerson() and not (hg.LensOn and hg.LensOn()) and (not IsValid(viewer) or viewer == lply) then
 			wawanted = vector_small
 		end
 		-- seen in a mirror or by a camera, everybody has a head
@@ -347,7 +347,7 @@ end
 					-- previous fake/spectate pass; living bots should have a head.
 					-- (but not while you look out of it)
 					mat:SetScale(inEyes and wawanted or vector_full)
-				elseif (!hg_thirdperson:GetBool() and !(hg.LensOn and hg.LensOn()) and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
+				elseif (!hg.ThirdPerson() and !(hg.LensOn and hg.LensOn()) and (ent == ply or (!hg_ragdollcombat:GetBool() or hg_firstperson_ragdoll:GetBool()))) or ((hg_firstperson_death:GetBool() or (hg.FirstPersonDead and hg.FirstPersonDead())) and follow == ent) then
 					mat:SetScale(wawanted)
 				end
 			end
