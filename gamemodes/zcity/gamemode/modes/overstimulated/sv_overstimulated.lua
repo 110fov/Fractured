@@ -991,6 +991,7 @@ MODE.LootTable = {
 		{10,"weapon_smallconsumable"},
 		{8,"weapon_painkillers"},
 		{2,"weapon_tzp"},
+		{0.8,"weapon_morphine"}, {0.6,"weapon_fentanyl"}, {0.5,"weapon_heroin"}, {0.7,"weapon_ketamine"}, {0.5,"weapon_thebaine"}, {0.5,"weapon_oxymorphone"}, {0.7,"weapon_adrenaline"}, {0.6,"weapon_naloxone"},
 		{8,"weapon_bandage_sh"},
 		{5,"weapon_medkit_sh"},
 		{5,"weapon_pocketknife"}, {4,"weapon_hg_scissors"},

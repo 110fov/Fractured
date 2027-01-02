@@ -16,6 +16,7 @@ local LOOT = {
     {8,"weapon_bandage_sh"}, {1.5,"weapon_bigbandage_sh"}, {8,"weapon_tourniquet"}, {6,"weapon_painkillers"}, {5,"weapon_bloodbag"},
     {1,"weapon_medkit_sh"}, {0.5,"weapon_needle"}, {0.5,"weapon_thiamine"}, {0.6,"weapon_betablock"},
     {7,"weapon_ducttape"}, {5,"hg_flashlight"}, {2,"weapon_walkie_talkie"}, {3,"weapon_hg_cigs"}, {2,"weapon_tzp"},
+    {0.8,"weapon_morphine"}, {0.6,"weapon_fentanyl"}, {0.5,"weapon_heroin"}, {0.7,"weapon_ketamine"}, {0.5,"weapon_thebaine"}, {0.5,"weapon_oxymorphone"}, {0.7,"weapon_adrenaline"}, {0.6,"weapon_naloxone"},
 }
 function MODE:GetLootTable() return LOOT end
 

@@ -677,6 +677,7 @@ MODE.LootTable = {
 		{7,"weapon_ducttape"},
 		{6,"weapon_painkillers"},
 		{2,"weapon_tzp"},
+		{0.8,"weapon_morphine"}, {0.6,"weapon_fentanyl"}, {0.5,"weapon_heroin"}, {0.7,"weapon_ketamine"}, {0.5,"weapon_thebaine"}, {0.5,"weapon_oxymorphone"}, {0.7,"weapon_adrenaline"}, {0.6,"weapon_naloxone"},
 		{5,"weapon_bloodbag"},
 		{5,"weapon_hammer"},
 		{4,"weapon_walkie_talkie"},

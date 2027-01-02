@@ -41,12 +41,12 @@ MODE.LootTable = {
 
 		{1,"weapon_matches"},
 
-		{0.2,"weapon_morphine"},
+		{1,"weapon_morphine"},
 		{0.2,"weapon_mannitol"},
-		{0.5,"weapon_naloxone"},
-		{0.1,"weapon_fentanyl"}, {2,"weapon_tzp"}, {2,"weapon_hg_beer"}, {1,"weapon_hg_wine"}, {1,"weapon_hg_whiskey"}, {3,"weapon_hg_cigs"}, {0.25,"weapon_ketamine"}, {0.12,"weapon_thebaine"}, {0.1,"weapon_oxymorphone"}, {0.35,"weapon_hg_pepperspray"},
+		{0.8,"weapon_naloxone"},
+		{0.8,"weapon_fentanyl"}, {0.6,"weapon_heroin"}, {2,"weapon_tzp"}, {2,"weapon_hg_beer"}, {1,"weapon_hg_wine"}, {1,"weapon_hg_whiskey"}, {3,"weapon_hg_cigs"}, {0.8,"weapon_ketamine"}, {0.6,"weapon_thebaine"}, {0.6,"weapon_oxymorphone"}, {0.35,"weapon_hg_pepperspray"},
 		{0.9,"weapon_betablock"},
-		{0.5,"weapon_adrenaline"},
+		{0.8,"weapon_adrenaline"},
 		{0.5,"weapon_needle"},
 		{0.5,"weapon_thiamine"},
 		{0.8,"weapon_zippo_tpik"},
@@ -175,7 +175,7 @@ MODE.LootTableStandard = {
 		{6,"weapon_painkillers"},
 		{5,"weapon_bloodbag"},
 		{4,"hg_flashlight"},
-		{2,"weapon_tzp"}, {2,"weapon_hg_beer"}, {1,"weapon_hg_wine"}, {1,"weapon_hg_whiskey"}, {3,"weapon_hg_cigs"}, {0.25,"weapon_ketamine"}, {0.12,"weapon_thebaine"}, {0.1,"weapon_oxymorphone"}, {0.35,"weapon_hg_pepperspray"},
+		{2,"weapon_tzp"}, {2,"weapon_hg_beer"}, {1,"weapon_hg_wine"}, {1,"weapon_hg_whiskey"}, {3,"weapon_hg_cigs"}, {0.8,"weapon_morphine"}, {0.6,"weapon_fentanyl"}, {0.5,"weapon_heroin"}, {0.7,"weapon_ketamine"}, {0.5,"weapon_thebaine"}, {0.5,"weapon_oxymorphone"}, {0.7,"weapon_adrenaline"}, {0.6,"weapon_naloxone"}, {0.35,"weapon_hg_pepperspray"},
 		{1,"weapon_matches"},--for dumbasses
 		{0.6,"weapon_zippo_tpik"},
 		{3,"weapon_hg_bottlewater"},

@@ -21,6 +21,7 @@ for i = 1, 4 do LAUGHS[i] = "vo/ravenholm/madlaugh0" .. i .. ".wav" end
 local LOOT = {
 	{ 16, "ent_ammo_nails" }, { 14, "weapon_ducttape" }, { 10, "weapon_hammer" }, { 12, "weapon_bandage_sh" }, { 6, "weapon_bigbandage_sh" },
 	{ 6, "weapon_tourniquet" }, { 6, "weapon_painkillers" }, { 4, "weapon_medkit_sh" }, { 2, "weapon_tzp" }, { 6, "weapon_smallconsumable" }, { 4, "weapon_bigconsumable" }, { 3, "hg_flashlight" },
+	{ 0.9, "weapon_morphine" }, { 0.7, "weapon_fentanyl" }, { 0.6, "weapon_heroin" }, { 0.8, "weapon_ketamine" }, { 0.6, "weapon_thebaine" }, { 0.6, "weapon_oxymorphone" }, { 0.8, "weapon_adrenaline" }, { 0.7, "weapon_naloxone" },
 }
 function MODE:GetLootTable() return LOOT end
 

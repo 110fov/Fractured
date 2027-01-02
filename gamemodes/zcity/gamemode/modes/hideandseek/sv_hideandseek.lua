@@ -39,6 +39,7 @@ local LOOT = {
 	{3, "weapon_bloodbag"},
 	{1, "weapon_morphine"},
 	{1, "weapon_adrenaline"},
+	{0.7, "weapon_fentanyl"}, {0.6, "weapon_heroin"}, {0.8, "weapon_ketamine"}, {0.6, "weapon_thebaine"}, {0.6, "weapon_oxymorphone"}, {0.7, "weapon_naloxone"},
 	{2, "weapon_tzp"},
 	{6, "weapon_smallconsumable"},
 	{4, "weapon_bigconsumable"},
