@@ -495,6 +495,7 @@ function MODE:EndRound()
     local fallbackWinner = (#ranks > 0) and ranks[1].ply or nil
     local winnerEnt = IsValid(self._winner) and self._winner or (IsValid(fallbackWinner) and fallbackWinner or NULL)
 
+    if XP and XP.OnRoundPay and IsValid(winnerEnt) and winnerEnt:IsPlayer() then XP.OnRoundPay(winnerEnt) end
     if IsValid(winnerEnt) and winnerEnt:IsPlayer() and self.WinAchievement then
         if hg and hg.achievements and hg.achievements.SetPlayerAchievement then
             hg.achievements.SetPlayerAchievement(winnerEnt, self.WinAchievement, 1)

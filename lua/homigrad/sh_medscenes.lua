@@ -184,6 +184,7 @@ if SERVER then
 		-- (the rest of it goes on without the thing in the hand, if that is gone now)
 		wep.hgInjectNext = CurTime() + GI.len
 		wep.hgGiving = true
+		if XP and XP.Helped and wep:GetClass() == "weapon_medkit_sh" then XP.Helped(ply, ent) end
 		local done = wep:Heal(Body(ent), wep.mode)
 		if IsValid(wep) then
 			wep.hgGiving = nil

@@ -398,6 +398,7 @@ if SERVER then
 			if not used or not IsValid(wep) then return end
 			if wep.poisoned2 then s.target.organism.poison4 = CurTime() end
 			wep.modeValues[s.kit or 1] = 0
+			if XP and XP.Helped then XP.Helped(ply, s.target, true) end
 			if s.kit then hg.MedKit.Used(wep, ply) return end
 			if IsValid(ply) and ply:GetActiveWeapon() == wep then ply:SelectWeapon("weapon_hands_sh") end
 			wep:Remove()
@@ -419,6 +420,7 @@ if SERVER then
 			end
 		end
 		if not IsValid(wep) or not IsValid(ply) then return end
+		if XP and XP.Helped then XP.Helped(ply, s.target, true) end
 		Splint(s, ply)
 		if wep.poisoned2 then
 			s.target.organism.poison4 = CurTime()

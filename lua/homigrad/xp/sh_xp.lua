@@ -1,34 +1,87 @@
 XP = XP or {}
 
+-- What everything pays. The server pays by these numbers and the menu shows these same
+-- numbers (XP.WhatPays), so the two can never disagree.
 XP.Config = {
-	BaseKillXP = 100,
-	HeadshotBonus = 50,
-	MeleeBonus = 50,
-	LongshotBonus = 25,
+	-- the round: most of it comes from here
+	PlayedXP = 15, PlayedMoney = 30,         -- seen to its end
+	AliveXP = 3, AliveMoney = 4,             -- every minute alive and doing something
+	AliveMax = 10,                           -- minutes of it that count
+	SurvivedXP = 20, SurvivedMoney = 40,
+	WinXP = 40, WinMoney = 80,
+	TraitorWinXP = 80, TraitorWinMoney = 160, -- alone against everybody
+	StayEvery = 5, StayXP = 50, StayMoney = 100, -- rounds in a row without leaving
+	FirstWinXP = 100, FirstWinMoney = 250,   -- once a day
+	RoundPlayers = 2,                        -- real people it takes for a round to pay
+	RoundActive = 30,                        -- seconds of doing something it takes as well
+
+	-- what you do in it
+	TraitorStopXP = 50, TraitorStopMoney = 80,
+	HelpXP = 10, HelpMoney = 15, HelpMax = 3, -- people a round
+	DiscoverXP = 10, DiscoverMoney = 20,
+	AchievementXP = 50, AchievementMoney = 100,
+
+	-- kills
+	BaseKillXP = 40,
+	HeadshotBonus = 10,
+	MeleeBonus = 15,
+	LongshotBonus = 10,
 	LongshotDist = 1550,
-	AssistXP = 30,
+	AssistXP = 15,
 	AssistFraction = 0.25,
-	BotKillXP = 0.5,
+	BotKillXP = 0.25,
 	MultikillWindow = 6,
-	MultikillBonus = {25, 50, 75, 100},
+	MultikillBonus = {5, 10, 15, 20},
 	StreakEvery = 5,
-	StreakBonus = 50,
-	FractureBaseKill = 150,
-	FractureHeadshot = 75,
-	FractureMelee = 75,
-	FractureLongshot = 40,
-	FractureAssist = 50,
-	FractureMultikillBonus = {50, 100, 150, 200},
-	FractureStreakBonus = 100,
-	LevelReward = 1000,
-	FractureBotKill = 0.5,
+	StreakBonus = 20,
+	FractureBaseKill = 50,
+	FractureHeadshot = 15,
+	FractureMelee = 20,
+	FractureLongshot = 10,
+	FractureAssist = 20,
+	FractureMultikillBonus = {10, 20, 30, 40},
+	FractureStreakBonus = 30,
+	FractureBotKill = 0.25,
+	AgainShare = {1, 0.5, 0.33, 0.25},       -- the same person again in one round
 	VictimLevelScale = 0.02,
 	VictimLevelScaleCap = 0.5,
+
+	LevelReward = 250,
 	XPBase = 500,
 	XPGrowth = 1.1,
 	MaxLevel = 100,
 }
 
+-- { heading, { what, xp, money, small = true for an extra on top of the line above } ... }
+function XP.WhatPays()
+	local C = XP.Config
+	return {
+		{ "The round",
+			{ "Seeing it to the end", C.PlayedXP, C.PlayedMoney },
+			{ "Every minute you live, up to " .. C.AliveMax, C.AliveXP, C.AliveMoney },
+			{ "Walking out alive", C.SurvivedXP, C.SurvivedMoney },
+			{ "Winning", C.WinXP, C.WinMoney },
+			{ "Winning as the traitor", C.TraitorWinXP, C.TraitorWinMoney },
+			{ "Your first win of the day", C.FirstWinXP, C.FirstWinMoney },
+			{ "Every " .. C.StayEvery .. " rounds without leaving", C.StayXP, C.StayMoney },
+		},
+		{ "What you do in it",
+			{ "Stopping a traitor", C.TraitorStopXP, C.TraitorStopMoney },
+			{ "Treating somebody who is hurt", C.HelpXP, C.HelpMoney },
+			{ "Discovering a weapon", C.DiscoverXP, C.DiscoverMoney },
+			{ "An achievement", C.AchievementXP, C.AchievementMoney },
+		},
+		{ "Kills",
+			{ "A kill", C.BaseKillXP, C.FractureBaseKill },
+			{ "in the head", C.HeadshotBonus, C.FractureHeadshot, small = true },
+			{ "up close", C.MeleeBonus, C.FractureMelee, small = true },
+			{ "from over " .. math.Round(C.LongshotDist / 39.37) .. " m", C.LongshotBonus, C.FractureLongshot, small = true },
+			{ "right after another one", C.MultikillBonus[1], C.FractureMultikillBonus[1], small = true, upto = { C.MultikillBonus[4], C.FractureMultikillBonus[4] } },
+			{ "every " .. C.StreakEvery .. "th without dying", C.StreakBonus, C.FractureStreakBonus, small = true },
+			{ "Helping with one", C.AssistXP, C.FractureAssist },
+		},
+	}
+end
 XP.Ranks = {
 	{level = 1, name = "Rookie", color = Color(200, 200, 200)},
 	{level = 5, name = "Novice", color = Color(210, 210, 210)},
@@ -63,31 +116,31 @@ XP.Loadouts = {
 		},
 		items = {
 			["weapon_mp-80"] = Unlock(2, true),
-			["weapon_tranquilizer"] = {points = 5, price = 4000, level = 5},
-			["weapon_hardballer"] = {points = 8, price = 10000, level = 5},
+			["weapon_tranquilizer"] = {points = 5, price = 4000},
+			["weapon_hardballer"] = {points = 8, price = 10000},
 			["weapon_p22"] = Unlock(6),
 			["weapon_taser"] = Unlock(6),
 			["weapon_buck200knife"] = Unlock(2, true),
 			["weapon_sogknife"] = Unlock(2),
-			["weapon_drill"] = {points = 2, price = 1000, level = 1},
+			["weapon_drill"] = {points = 2, price = 1000},
 			["weapon_hg_rgd_tpik"] = Unlock(4),
 			["weapon_adrenaline"] = Unlock(3),
 			["weapon_hg_shuriken"] = Unlock(1),
 			["weapon_hg_smokenade_tpik"] = Unlock(2),
-			["weapon_hg_briefcase"] = {points = 3, price = 4500, level = 4},
-			["weapon_hg_beartrap"] = {points = 5, price = 5000, level = 5},
-			["weapon_hg_landmine"] = {points = 6, price = 7500, level = 8},
-			["weapon_hg_pfm1"] = {points = 4, price = 5000, level = 6},
-			["weapon_hg_chain"] = {points = 2, price = 1500, level = 2},
-			["weapon_hg_faultywiring"] = {points = 4, price = 4500, level = 6},
-			["weapon_fiberwire"] = {points = 4, price = 5000, level = 5},
-			["weapon_hg_grenade_impact"] = {points = 7, price = 7000, level = 10},
+			["weapon_hg_briefcase"] = {points = 3, price = 4500},
+			["weapon_hg_beartrap"] = {points = 5, price = 5000},
+			["weapon_hg_landmine"] = {points = 6, price = 7500},
+			["weapon_hg_pfm1"] = {points = 4, price = 5000},
+			["weapon_hg_chain"] = {points = 2, price = 1500},
+			["weapon_hg_faultywiring"] = {points = 4, price = 4500},
+			["weapon_fiberwire"] = {points = 4, price = 5000},
+			["weapon_hg_grenade_impact"] = {points = 7, price = 7000},
 			["weapon_hg_throwingknife"] = {points = 2, price = 350},
-			["weapon_hg_acidjar"] = {points = 6, price = 6000, level = 6},
-			["weapon_bombvest"] = {points = 7, price = 10000, level = 5},
-			["weapon_medkit_sh"] = {points = 5, price = 5000, level = 5},
+			["weapon_hg_acidjar"] = {points = 6, price = 6000},
+			["weapon_bombvest"] = {points = 7, price = 10000},
+			["weapon_medkit_sh"] = {points = 5, price = 5000},
 			["weapon_hg_razor"] = Unlock(2, true),
-			["weapon_hg_pushdagger"] = {points = 2, price = 900, level = 2},
+			["weapon_hg_pushdagger"] = {points = 2, price = 900},
 			["weapon_hg_boxcutter"] = {points = 1, price = 1000, free = true},
 			["weapon_osapb"] = Unlock(3, true),
 			["weapon_traitor_ied"] = Unlock(5),
@@ -120,10 +173,10 @@ XP.Loadouts = {
 			["weapon_hk_usp"] = Unlock(5),
 			["weapon_remington870"] = Unlock(8),
 			["weapon_kar98"] = Unlock(8),
-			["weapon_hg_bow"] = {points = 6, price = 6500, level = 5},
-			["weapon_toz106"] = {points = 8, price = 8000, level = 6},
+			["weapon_hg_bow"] = {points = 6, price = 6500},
+			["weapon_toz106"] = {points = 8, price = 8000},
 			["ent_armor_vest3"] = Unlock(4),
-			["ent_armor_vest7"] = {points = 2, price = 1500, level = 2},
+			["ent_armor_vest7"] = {points = 2, price = 1500},
 			["ent_armor_helmet4"] = Unlock(1, true),
 			["ent_armor_helmet1"] = Unlock(2),
 			["ent_armor_helmet7"] = Unlock(2),
@@ -134,7 +187,7 @@ XP.Loadouts = {
 			["weapon_vpo136"] = Unlock(12),
 			["weapon_mosin"] = Unlock(8),
 			["weapon_walkie_talkie"] = Unlock(1),
-			["weapon_radio"] = {points = 0, price = 25000, level = 5},
+			["weapon_radio"] = {points = 0, price = 25000},
 		},
 		addons = {
 			["hero_px4_silencer"] = Unlock(2),
@@ -251,23 +304,39 @@ do
 end
 
 do
-	local levelByPoints = {
-		[1] = 1,
-		[2] = 2,
-		[3] = 3,
-		[4] = 3,
-		[5] = 4,
-		[6] = 4,
-		[8] = 5,
-		[12] = 7,
+	-- The level each thing asks for. Cheap and quiet early, whatever ends a round on its own late.
+	-- (not in here: level 1. Whoever already owns something keeps it)
+	local levels = {
+		hero_px4_ammo = 2, weapon_hg_jam = 2, weapon_hg_shuriken = 2, weapon_sogknife = 2, weapon_traitor_suit = 2,
+		ent_armor_mask3 = 3, ent_armor_vest7 = 3, weapon_drill = 3, weapon_glock17 = 3, weapon_hg_pushdagger = 3, weapon_hg_throwingknife = 3,
+		ent_armor_helmet7 = 4, ent_armor_mask2 = 4, hero_glock_ammo = 4, hero_glock_laser = 4, hero_px4_silencer = 4, weapon_hg_chain = 4, weapon_hg_smokenade_tpik = 4,
+		hero_glock_rmr = 5, weapon_adrenaline = 5, weapon_hk_usp = 5, weapon_traitor_ied_shitty = 5,
+		ent_armor_helmet1 = 6, hero_glock_silencer = 6, hero_usp_ammo = 6, weapon_medkit_sh = 6, weapon_traitor_poison1 = 6,
+		ent_armor_mask1 = 7, hero_usp_silencer = 7, weapon_hg_briefcase = 7, weapon_p22 = 7,
+		ent_armor_vest3 = 8, weapon_p22_ammo = 8, weapon_taser = 8, weapon_traitor_poison4 = 8,
+		weapon_hg_beartrap = 9, weapon_p22_silencer = 9, weapon_toz106 = 9, weapon_traitor_poison2 = 9,
+		hero_toz106_ammo = 10, weapon_fiberwire = 10, weapon_hg_bow = 10, weapon_hg_faultywiring = 10,
+		hero_bow_arrows = 11, weapon_traitor_poison_consumable = 11, weapon_tranquilizer = 11,
+		weapon_hg_rgd_tpik = 12, weapon_mosin = 12,
+		hero_mosin_ammo = 13, hero_mosin_silencer = 13, weapon_hg_pfm1 = 13, weapon_kar98 = 13,
+		hero_kar98_ammo = 14, hero_mosin_scope = 14, weapon_hg_acidjar = 14, weapon_remington870 = 14,
+		hero_kar98_scope = 15, hero_remington_ammo = 15, hero_remington_sight = 15, weapon_traitor_poison3 = 15,
+		weapon_hardballer = 16,
+		weapon_hardballer_ammo = 17, weapon_hg_landmine = 17,
+		weapon_traitor_ied = 18, weapon_vpo209 = 18,
+		hero_vpo209_ammo = 19, hero_vpo209_silencer = 19,
+		hero_vpo209_optic = 20, weapon_hg_grenade_impact = 20, weapon_radio = 20, weapon_vpo136 = 20,
+		hero_vpo136_ammo = 21, hero_vpo136_silencer = 21,
+		hero_vpo136_optic = 22,
+		weapon_bombvest = 25,
 	}
 	local skillsetLevels = {
 		none = 1,
-		chemist = 4,
-		infiltrator = 6,
-		assassin = 7,
-		brawler = 8,
-		damned = 20,
+		chemist = 6,
+		infiltrator = 10,
+		assassin = 14,
+		brawler = 18,
+		damned = 30,
 	}
 
 	for _, config in pairs(XP.Loadouts) do
@@ -275,12 +344,8 @@ do
 			for id, entry in pairs(config[group] or {}) do
 				if group == "skillsets" then
 					entry.requiredLevel = skillsetLevels[id] or 1
-				elseif entry.free then
-					-- Free items normally unlock at level 1, but a free item can
-					-- still declare its own level gate.
-					entry.requiredLevel = entry.level or 1
 				else
-					entry.requiredLevel = entry.level or levelByPoints[tonumber(entry.points)] or 1
+					entry.requiredLevel = levels[id] or 1
 				end
 			end
 		end
@@ -288,9 +353,6 @@ do
 end
 
 XP.Net = {
-	Kill = "hg_xp_kill",
-	Assist = "hg_xp_assist",
-	Death = "hg_xp_death",
 	LevelUp = "hg_xp_levelup",
 	UnlockSync = "HG_XPUnlockSync",
 	Purchase = "HG_XPPurchase",
@@ -360,11 +422,30 @@ function XP.GetRequiredLevel(id, roleId)
 	return tonumber(entry and entry.requiredLevel) or 1
 end
 
-function XP.GetEarlyUnlockPrice(id, roleId)
-	local entry = XP.GetUnlockEntry(id, roleId)
-	return math.floor((tonumber(entry and entry.price) or 0) * 4)
+-- what opens between two levels (above `from`, up to `to`), lowest first: { id, level, role }
+function XP.OpensBetween(from, to)
+	local out, seen = {}, {}
+	local function Add(id, entry, role)
+		local level = tonumber(entry.requiredLevel) or 1
+		if level > from and level <= to and not seen[id] then
+			seen[id] = true
+			out[#out + 1] = { id, level, role, tonumber(entry.price) or 0 }
+		end
+	end
+	for role, config in pairs(XP.Loadouts) do
+		for _, group in ipairs({"skillsets", "items", "addons"}) do
+			for id, entry in pairs(config[group] or {}) do Add(id, entry, role) end
+		end
+	end
+	for id, entry in pairs(hg.Cards and hg.Cards.Entry or {}) do Add(id, entry, "card") end
+	-- the same level: the dearest first
+	table.sort(out, function(a, b)
+		if a[2] ~= b[2] then return a[2] < b[2] end
+		if a[4] ~= b[4] then return a[4] > b[4] end
+		return a[1] < b[1]
+	end)
+	return out
 end
-
 local function LoadoutConflict(config, selected, id)
 	local exclusions = config.exclusions and config.exclusions[id]
 	if exclusions then

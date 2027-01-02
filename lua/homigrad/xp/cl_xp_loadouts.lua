@@ -19,12 +19,11 @@ function XP.GetUnlockPrice(id)
 	return entry and math.floor(tonumber(entry.price) or 0) or 0
 end
 
-function XP.RequestPurchase(id, early)
+function XP.RequestPurchase(id)
 	if not isstring(id) or id == "" then return end
 
 	net.Start(NET_PURCHASE)
 		net.WriteString(id)
-		net.WriteBool(early == true)
 	net.SendToServer()
 end
 

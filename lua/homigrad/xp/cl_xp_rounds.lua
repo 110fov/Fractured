@@ -15,6 +15,7 @@ K.Fonts("FracXPRounds", function(mk)
 	mk("FracXP_Sum", 58, 400, K.HEAD)
 	mk("FracXP_Value", 28, 400, K.HEAD)
 	mk("FracXP_Note", 20, 400, nil, true)
+	mk("FracXP_Row", 21, 400)
 end)
 
 local ROLE = { innocent = "Innocent", traitor = "Traitor", hero = "Hero", police = "Police", seeker = "Seeker", hider = "Hider" }
@@ -22,20 +23,32 @@ local ROLE = { innocent = "Innocent", traitor = "Traitor", hero = "Hero", police
 local function Money(n) return (n < 0 and "-$" or "$") .. string.Comma(math.abs(math.Round(n))) end
 local function A(c, k) return Color(c.r, c.g, c.b, 255 * k) end
 
--- what a line of the account is called: in a table, and in a sentence
+-- what a line of the account is called in the table, and after its xp in a sentence (one, more)
 local NAME = {
-	kill = { "Kills", "kill", "kills" },
-	target = { "They were a higher level", "higher level than you", "higher level than you" },
-	head = { "Headshots", "headshot", "headshots" },
-	melee = { "Up close", "up close", "up close" },
-	far = { "Long shots", "long shot", "long shots" },
-	chain = { "One after another", "in quick succession", "in quick succession" },
-	streak = { "Killing streak", "streak", "streaks" },
-	assist = { "Helped with", "assist", "assists" },
-	level = { "New level", "new level", "new levels" },
+	played = { "Saw it to the end", "for playing" },
+	alive = { "Time alive", "for staying alive" },
+	lived = { "Walked out alive", "for walking out" },
+	win = { "Won", "for the win" },
+	twin = { "Won as the traitor", "for the win" },
+	first = { "First win of the day", "for the first win today" },
+	stay = { "Rounds in a row", "for not leaving" },
+	stop = { "Stopped a traitor", "for the traitor" },
+	help = { "Treated somebody", "for treating somebody" },
+	discover = { "Discovered a weapon", "for a discovery", "for %d discoveries" },
+	achieve = { "Achievement", "for an achievement", "for %d achievements" },
+	kill = { "Kills", "for a kill", "for %d kills" },
+	target = { "They were a higher level", "for who it was" },
+	head = { "Headshots", "for a headshot", "for %d headshots" },
+	melee = { "Up close", "for being close" },
+	far = { "Long shots", "for a long shot", "for %d long shots" },
+	chain = { "One after another", "for being quick" },
+	streak = { "Killing streak", "for the streak" },
+	assist = { "Helped with", "for an assist", "for %d assists" },
+	wrong = { "The wrong people", "for the wrong person", "for %d of the wrong people" },
+	level = { "New level", "" },
 }
-local ORDER = { kill = 1, head = 2, melee = 3, far = 4, chain = 5, streak = 6, target = 7, assist = 8, level = 9 }
-
+local ORDER = {}
+for i, key in ipairs({ "played", "alive", "lived", "win", "twin", "first", "stay", "stop", "help", "discover", "achieve", "kill", "head", "melee", "far", "chain", "streak", "target", "assist", "wrong", "level" }) do ORDER[key] = i end
 local function RowsOf(e)
 	local out = {}
 	for _, r in ipairs(e and e.rows or {}) do
@@ -54,25 +67,51 @@ end
 ---------------------------------------------------------------------------
 -- what pays how much, straight from the numbers the server pays by (sh_xp.lua)
 ---------------------------------------------------------------------------
-local function Prices()
-	local C = XP.Config
-	local function X(n) return "+" .. n .. " xp" end
-	return {
-		{ "A kill", C.BaseKillXP .. " xp", Money(C.FractureBaseKill) },
-		{ "with a headshot", X(C.HeadshotBonus), "+" .. Money(C.FractureHeadshot) },
-		{ "with a melee weapon or your hands", X(C.MeleeBonus), "+" .. Money(C.FractureMelee) },
-		{ "from further than " .. math.Round(C.LongshotDist / 39.37) .. " m", X(C.LongshotBonus), "+" .. Money(C.FractureLongshot) },
-		{ "2nd within " .. C.MultikillWindow .. " seconds", X(C.MultikillBonus[1]), "+" .. Money(C.FractureMultikillBonus[1]) },
-		{ "3rd", X(C.MultikillBonus[2]), "+" .. Money(C.FractureMultikillBonus[2]) },
-		{ "4th", X(C.MultikillBonus[3]), "+" .. Money(C.FractureMultikillBonus[3]) },
-		{ "5th and every one after", X(C.MultikillBonus[4]), "+" .. Money(C.FractureMultikillBonus[4]) },
-		{ "every " .. C.StreakEvery .. "th without dying", X(C.StreakBonus), "+" .. Money(C.FractureStreakBonus) },
-		{ "for each level they are above you", X(math.Round(C.BaseKillXP * C.VictimLevelScale)), "" },
-		{ "Helping with a kill", C.AssistXP .. " xp", Money(C.FractureAssist) },
-		{ "Reaching a new level", "", Money(C.LevelReward) .. " x level" },
-	}
+local pays
+local function Pays() pays = pays or XP.WhatPays() return pays end
+local function PayLines()
+	local n = 0
+	for _, part in ipairs(Pays()) do n = n + #part end
+	return n
 end
-
+-- the whole list, h high. ink: on paper. t: how long it has been on the screen
+function hg.DrawXPPays(x, y, w, h, t, ink)
+	local rh = math.min(U(40), math.floor(h / PayLines()))
+	local main, soft, red, line = PALE, SOFT, Color(214, 92, 82), Color(232, 229, 221)
+	if ink then main, soft, red, line = INK, INKSOFT, RED, INKSOFT end
+	local cm, cx = x + w, x + w - U(104)
+	local i = 0
+	for p, part in ipairs(Pays()) do
+		for j, r in ipairs(part) do
+			i = i + 1
+			local k = K.Out((t - 0.15 - i * 0.025) / 0.4)
+			if k > 0 then
+				local ry = y + (i - 0.5) * rh
+				if j == 1 then
+					draw.SimpleText(r, "FracK_Text", x, ry + U(3), A(red, k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					if p == 1 then
+						draw.SimpleText("xp", "FracXP_Note", cx, ry + U(3), A(soft, k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+						draw.SimpleText("fracture$", "FracXP_Note", cm, ry + U(3), A(soft, k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					end
+				else
+					local in_ = r.small and U(22) or 0
+					local plus = r.small and "+" or ""
+					local xp, money = plus .. r[2], plus .. Money(r[3])
+					if r.upto then xp, money = xp .. " to " .. r.upto[1], money .. " to " .. r.upto[2] end
+					local font = r.small and "FracXP_Note" or "FracXP_Row"
+					local col = r.small and soft or main
+					local mw = r.upto and U(118) or U(104)
+					draw.SimpleText(K.Fit(r[1], font, w - in_ - mw - U(r.upto and 84 or 62)), font, x + in_, ry, A(col, k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+					draw.SimpleText(xp, font, r.upto and cm - mw or cx, ry, A(col, k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+					draw.SimpleText(money, font, cm, ry, A(ink and col or red, k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+				end
+				surface.SetDrawColor(line.r, line.g, line.b, (ink and 50 or 22) * k)
+				surface.DrawRect(x, ry + rh / 2, w * k, 1)
+			end
+		end
+	end
+	return i * rh
+end
 ---------------------------------------------------------------------------
 -- the page
 ---------------------------------------------------------------------------
@@ -222,7 +261,7 @@ function PAGE:Paint(w, h)
 		draw.SimpleText("fracture$", "FracXP_Note", cm, ty, INKSOFT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		ty = ty + U(32)
 		if #rows == 0 then
-			for i, line in ipairs(K.Wrap("Nothing. Only kills and helping with them pay, and there were none of those.", "FracK_Text", pr - px)) do
+			for i, line in ipairs(K.Wrap("Nothing. A round pays when you play along in it until the end, and it takes two people.", "FracK_Text", pr - px)) do
 				draw.SimpleText(line, "FracK_Text", px, ty + U(12) + (i - 1) * U(30), INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 			end
 		end
@@ -243,29 +282,7 @@ function PAGE:Paint(w, h)
 
 	-- what pays how much
 	draw.SimpleText("What pays how much", "FracK_Text", x3, U(6), Color(150, 146, 139, 255 * a), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	self.prices = self.prices or Prices()
-	local note = K.Wrap("The extras come on top of the kill and add up. Bots pay half. You have helped if a quarter of the damage was yours.", "FracXP_Note", c3)
-	local noteH = #note * U(25) + U(12)
-	local ph = math.min(U(54), math.floor((h - U(44) - noteH) / #self.prices))
-	for i, p in ipairs(self.prices) do
-		local k = K.Out((t - 0.2 - i * 0.035) / 0.4)
-		if k > 0 then
-			local ry = U(44) + (i - 0.5) * ph
-			local own = i == 1 or i >= #self.prices - 1
-			local col = own and PALE or SOFT
-			surface.SetDrawColor(232, 229, 221, 24 * k)
-			surface.DrawRect(x3, ry + ph / 2, c3 * k, 1)
-			local mw = U(104)
-			local name = K.Fit(p[1], own and "FracK_Text" or "FracXP_Note", c3 - mw - U(96) - (own and 0 or U(18)))
-			if i == #self.prices then name = K.Fit(p[1], "FracK_Text", c3 - U(170)) end
-			draw.SimpleText(name, own and "FracK_Text" or "FracXP_Note", x3 + (own and 0 or U(18)), ry, A(col, k), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-			draw.SimpleText(p[2], "FracXP_Note", x3 + c3 - mw, ry, A(PALE, k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-			draw.SimpleText(p[3], "FracXP_Note", x3 + c3, ry, Color(214, 92, 82, 255 * k), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-		end
-	end
-	for i, line in ipairs(note) do
-		draw.SimpleText(line, "FracXP_Note", x3, h - (#note - i) * U(25), Color(130, 126, 119, 255 * K.Out((t - 0.6) / 0.5)), TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-	end
+	hg.DrawXPPays(x3, U(44), c3, h - U(44), t)
 	DisableClipping(old)
 end
 vgui.Register("FracXPRounds", PAGE, "DPanel")
@@ -288,21 +305,13 @@ local function Why(e)
 	local out = {}
 	for _, r in ipairs(RowsOf(e)) do
 		local n = NAME[r.key]
-		local what
-		if r.key == "kill" or r.key == "head" or r.key == "far" or r.key == "assist" or r.key == "level" or r.key == "streak" then
-			what = r.n .. " " .. (r.n == 1 and n[2] or n[3])
-		else
-			what = n and n[2] or r.key
+		if r.key ~= "level" and (r.xp > 0 or r.key == "wrong") then
+			out[#out + 1] = (r.xp > 0 and string.Comma(r.xp) or "nothing") .. " " .. (n and (r.n > 1 and n[3] and string.format(n[3], r.n) or n[2]) or r.key)
 		end
-		local pay = {}
-		if r.xp > 0 then pay[#pay + 1] = string.Comma(r.xp) .. " xp" end
-		if r.money > 0 then pay[#pay + 1] = Money(r.money) end
-		out[#out + 1] = what .. " " .. table.concat(pay, " and ")
 	end
-	if #out == 0 then return "Only kills and helping with them pay." end
+	if #out == 0 then return "A round pays when you play along in it until the end." end
 	return table.concat(out, ",  ")
 end
-
 local function Strip(pnl)
 	local s = vgui.Create("DPanel", pnl)
 	pnl.FracXPStrip = s

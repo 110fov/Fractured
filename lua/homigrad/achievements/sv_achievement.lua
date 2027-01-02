@@ -163,6 +163,7 @@ function hg.achievements.SetPlayerAchievement(ply, key, val)
             net.WriteString(ach.img)
             net.WriteString(ach.description or "")
         net.Send(ply)
+        hook.Run("HG_AchievementDone", ply, key) -- (pays XP: xp/sv_xp_stats.lua)
     end
 
     playerAchievements[key].value = val

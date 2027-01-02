@@ -341,6 +341,7 @@ function MODE:EndRound()
         net.Start("ic_music_stop")
             net.WriteFloat(2.5)
         net.Broadcast()
+        if winner >= 0 and XP and XP.TeamWon then XP.TeamWon(winner) end
         net.Start("ic_round_end")
             net.WriteInt(winner, 8)
             net.WriteInt(loser, 8)

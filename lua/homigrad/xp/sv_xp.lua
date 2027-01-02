@@ -488,13 +488,14 @@ function XP.GiveXP(ply, amount, silent, noRewards)
 			net.WriteString(rankName)
 			net.WriteColor(rankColor)
 			net.WriteUInt(math.max(levelUpFracture, 0), 32)
+			net.WriteUInt(oldLevel, 16)
 		net.Send(ply)
 	end
 
 	hook.Run("HG_XPGained", ply, amount, data.xp)
 end
 
-function XP.PurchaseUnlock(ply, id, early)
+function XP.PurchaseUnlock(ply, id)
 	if not IsValid(ply) or not ply:IsPlayer() then return false, "Invalid player." end
 	if not isstring(id) or id == "" or #id > 64 then return false, "Invalid item." end
 
@@ -506,14 +507,10 @@ function XP.PurchaseUnlock(ply, id, early)
 	local data = XP.GetData(ply)
 	local requiredLevel = tonumber(entry.requiredLevel) or 1
 	local level = XP.LevelForXP(data.xp)
-	early = early == true and level < requiredLevel
+	if level < requiredLevel then return false, "Requires level " .. requiredLevel .. "." end
 
-	if level < requiredLevel and not early then return false, "Requires level " .. requiredLevel .. "." end
-
-	local basePrice = math.floor(tonumber(entry.price) or 0)
-	if basePrice <= 0 then return false, "Invalid unlock price." end
-
-	local price = early and basePrice * 4 or basePrice
+	local price = math.floor(tonumber(entry.price) or 0)
+	if price <= 0 then return false, "Invalid unlock price." end
 	if (data.fracture or 0) < price then return false, "Not enough Fracture$." end
 
 	local key = keyOf(ply)
@@ -531,15 +528,14 @@ function XP.PurchaseUnlock(ply, id, early)
 	XP.GetOwned(ply)[id] = true
 	XP.GiveFracture(ply, -price)
 
-	return true, (early and "Unlocked early for $" or "Unlocked for $") .. price .. "."
+	return true, "Unlocked for $" .. price .. "."
 end
 
 net.Receive(XP.Net.Purchase, function(_, ply)
 	if not IsValid(ply) then return end
 
 	local id = net.ReadString()
-	local early = net.ReadBool()
-	local ok, message = XP.PurchaseUnlock(ply, id, early)
+	local ok, message = XP.PurchaseUnlock(ply, id)
 	local data = XP.GetData(ply)
 
 	net.Start(XP.Net.PurchaseResult)
@@ -565,7 +561,7 @@ hook.Add("PlayerInitialSpawn", "hg_xp_load", function(ply)
 		local rankName = XP.GetRank(level)
 
 		if data.xp <= 0 then
-			ply:ChatPrint("[XP] XP profile created. Earn XP by killing players. Type !xp to view your stats.")
+			ply:ChatPrint("[XP] XP profile created. You earn XP by playing rounds and winning them. Type !xp to see how it works.")
 		else
 			ply:ChatPrint("[XP] Welcome back, " .. rankName .. ". You are level " .. level .. " with " .. data.xp .. " XP.")
 		end
@@ -574,6 +570,7 @@ end)
 
 hook.Add("PlayerDisconnected", "hg_xp_save", function(ply)
 	track[ply] = nil
+	if XP.PayOwed then XP.PayOwed(ply, true) end -- what the round had written down for them so far
 
 	local key = keyOf(ply)
 	if XP.Data[key] then
@@ -595,6 +592,7 @@ end)
 
 hook.Add("ShutDown", "hg_xp_shutdown", function()
 	for _, ply in player.Iterator() do
+		if XP.PayOwed then XP.PayOwed(ply, true) end
 		SaveRow(ply)
 		if XP.SaveRecord then XP.SaveRecord(ply) end
 	end
@@ -604,31 +602,6 @@ local function ResolveAttacker(ent)
 	if not IsValid(ent) then return end
 	if ent:IsRagdoll() then ent = hg.RagdollOwner(ent) end
 	if IsValid(ent) and ent:IsPlayer() then return ent end
-end
-
-local function WriteAppearance(ply)
-	net.WriteString(ply:GetModel() or "")
-
-	local skin = ply:GetSkin() or 0
-	net.WriteUInt(math.Clamp(skin, 0, 255), 8)
-
-	local bodygroups = {}
-	local groups = ply:GetBodyGroups()
-	for i = 1, #groups do
-		local bg = groups[i]
-		bodygroups[#bodygroups + 1] = {bg.id, ply:GetBodygroup(bg.id)}
-	end
-	net.WriteTable(bodygroups)
-
-	local submats = {}
-	local mats = ply:GetMaterials()
-	for i = 1, #mats do
-		local mat = ply:GetSubMaterial(i - 1)
-		if mat and mat ~= "" then
-			submats[#submats + 1] = {i - 1, mat}
-		end
-	end
-	net.WriteTable(submats)
 end
 
 hook.Add("HomigradDamage", "hg_xp_track", function(victim, dmgInfo, hitgroup, ent, harm)
@@ -677,6 +650,9 @@ hook.Add("HomigradDamage", "hg_xp_track", function(victim, dmgInfo, hitgroup, en
 	end
 end)
 
+-- is somebody paid for what they do right now? Not before the round and not after it
+local function PayOn() return not zb or zb.ROUND_STATE == nil or zb.ROUND_STATE == 1 end
+
 hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 	if not IsValid(victim) or not victim:IsPlayer() then return end
 
@@ -689,12 +665,12 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 	SaveRow(victim)
 	XP.Sync(victim)
 
-	local killer, killerRec
+	local killer, rec
 
 	if t then
-		for atk, rec in pairs(t) do
-			if IsValid(atk) and atk ~= victim and rec.harm > (killerRec and killerRec.harm or 0) then
-				killer, killerRec = atk, rec
+		for atk, r in pairs(t) do
+			if IsValid(atk) and atk ~= victim and r.harm > (rec and rec.harm or 0) then
+				killer, rec = atk, r
 			end
 		end
 	end
@@ -703,212 +679,80 @@ hook.Add("PlayerDeath", "hg_xp_kill", function(victim, inflictor, attacker)
 		killer = ResolveAttacker(attacker)
 		if killer == victim then killer = nil end
 	end
+	if not IsValid(killer) then return end
 
-	if not IsValid(killer) then
-		net.Start(XP.Net.Death)
-			net.WriteString("")
-			net.WriteUInt(0, 16)
-			net.WriteString("")
-			net.WriteColor(Color(255, 255, 255))
-			net.WriteString("")
-			net.WriteUInt(0, 16)
-		net.Send(victim)
-		return
-	end
+	hook.Run("HG_KillCredited", killer, victim, rec) -- emotions (sv_emotion.lua)
 
-	hook.Run("HG_KillCredited", killer, victim, killerRec) -- emotions (sv_emotion.lua)
-
+	local head = rec ~= nil and rec.head > rec.harm * 0.2
+	local far = rec ~= nil and rec.dist > Config.LongshotDist * Config.LongshotDist
 	local kData = XP.GetData(killer)
 	kData.kills = kData.kills + 1
-	if killerRec and killerRec.head > killerRec.harm * 0.2 then
-		kData.headshots = (kData.headshots or 0) + 1
+	if head then kData.headshots = (kData.headshots or 0) + 1 end
+	local wn = rec and rec.weaponName
+	if not wn then
+		wn = WeaponNameOf((IsValid(inflictor) and inflictor:IsWeapon() and inflictor) or killer:GetActiveWeapon())
 	end
-	do
-		local wn = killerRec and killerRec.weaponName
-		if not wn then
-			local w = (IsValid(inflictor) and inflictor:IsWeapon() and inflictor) or killer:GetActiveWeapon()
-			wn = WeaponNameOf(w)
-		end
-		if wn and wn ~= "" then
-			kData.weapons = kData.weapons or {}
-			kData.weapons[wn] = (tonumber(kData.weapons[wn]) or 0) + 1
-		end
+	if wn and wn ~= "" then
+		kData.weapons = kData.weapons or {}
+		kData.weapons[wn] = (tonumber(kData.weapons[wn]) or 0) + 1
 	end
 	kData.streak = (kData.streak or 0) + 1
 	if kData.streak > (kData.beststreak or 0) then kData.beststreak = kData.streak end
 
-	local kLevel = XP.LevelForXP(kData.xp)
-	local vLevel = XP.LevelForXP(data.xp)
-	local victimName = NameOf(victim)
-	local killerName = NameOf(killer)
-	local vRankName, vRankColor = XP.GetRank(vLevel)
-
-	local xp = Config.BaseKillXP
-	local breakdown = {}
-
-	local function addXP(label, amount)
-		if amount <= 0 then return end
-		xp = xp + amount
-		breakdown[#breakdown + 1] = {label, amount}
-	end
-
-	local scale = 1 + math.Clamp((vLevel - kLevel) * Config.VictimLevelScale, -Config.VictimLevelScaleCap, Config.VictimLevelScaleCap)
-	if scale ~= 1 then
-		addXP("TARGET LEVEL", math.Round(Config.BaseKillXP * (scale - 1)))
-	end
-
-	if killerRec then
-		if killerRec.head > killerRec.harm * 0.2 then addXP("HEADSHOT", Config.HeadshotBonus) end
-		if killerRec.melee then addXP("MELEE KILL", Config.MeleeBonus) end
-		if killerRec.dist > Config.LongshotDist * Config.LongshotDist then addXP("LONGSHOT", Config.LongshotBonus) end
-	end
-
 	local now = CurTime()
-
-	if killer.XPLastKill and now - killer.XPLastKill <= Config.MultikillWindow then
-		killer.XPChain = (killer.XPChain or 0) + 1
-	else
-		killer.XPChain = 1
-	end
-
+	killer.XPChain = killer.XPLastKill and now - killer.XPLastKill <= Config.MultikillWindow and (killer.XPChain or 0) + 1 or 1
 	killer.XPLastKill = now
-
-	local chain = killer.XPChain
-
-	if chain >= 2 then
-		local bonusIdx = math.min(chain - 1, #Config.MultikillBonus)
-		addXP("KILL BONUS", Config.MultikillBonus[bonusIdx])
-	end
-
-	if kData.streak > 0 and kData.streak % Config.StreakEvery == 0 then
-		addXP(kData.streak .. " KILL STREAK", Config.StreakBonus)
-	end
-
-	if victim:IsBot() then
-		xp = math.Round(xp * Config.BotKillXP)
-	end
-
-	local fracture = Config.FractureBaseKill
-
-	if killerRec then
-		if killerRec.head > killerRec.harm * 0.2 then fracture = fracture + Config.FractureHeadshot end
-		if killerRec.melee then fracture = fracture + Config.FractureMelee end
-		if killerRec.dist > Config.LongshotDist * Config.LongshotDist then fracture = fracture + Config.FractureLongshot end
-	end
-
-	if chain >= 2 then
-		local fmIdx = math.min(chain - 1, #Config.FractureMultikillBonus)
-		fracture = fracture + Config.FractureMultikillBonus[fmIdx]
-	end
-
-	if kData.streak > 0 and kData.streak % Config.StreakEvery == 0 then
-		fracture = fracture + Config.FractureStreakBonus
-	end
-
-	if victim:IsBot() then
-		fracture = math.Round(fracture * Config.FractureBotKill)
-	end
 
 	SaveRow(killer)
 	XP.Sync(killer)
-
-	-- the same sums once more, part by part, for the round's account (sv_xp_stats.lua)
-	if XP.Note then
-		local head = killerRec and killerRec.head > killerRec.harm * 0.2
-		local far = killerRec and killerRec.dist > Config.LongshotDist * Config.LongshotDist
-		local streak = kData.streak > 0 and kData.streak % Config.StreakEvery == 0
-		local parts = {
-			{ "kill", Config.BaseKillXP, Config.FractureBaseKill },
-			{ "target", math.max(math.Round(Config.BaseKillXP * (scale - 1)), 0), 0 },
-			{ "head", head and Config.HeadshotBonus or 0, head and Config.FractureHeadshot or 0 },
-			{ "melee", killerRec and killerRec.melee and Config.MeleeBonus or 0, killerRec and killerRec.melee and Config.FractureMelee or 0 },
-			{ "far", far and Config.LongshotBonus or 0, far and Config.FractureLongshot or 0 },
-			{ "chain", chain >= 2 and Config.MultikillBonus[math.min(chain - 1, #Config.MultikillBonus)] or 0, chain >= 2 and Config.FractureMultikillBonus[math.min(chain - 1, #Config.FractureMultikillBonus)] or 0 },
-			{ "streak", streak and Config.StreakBonus or 0, streak and Config.FractureStreakBonus or 0 },
-		}
-		local bot = victim:IsBot()
-		local leftX, leftM = xp, fracture
-		for i = #parts, 1, -1 do
-			local p = parts[i]
-			-- (bots pay half; whatever the rounding leaves goes on the kill itself)
-			if bot then p[2], p[3] = math.floor(p[2] * Config.BotKillXP), math.floor(p[3] * Config.FractureBotKill) end
-			if i == 1 then p[2], p[3] = leftX, leftM end
-			leftX, leftM = leftX - p[2], leftM - p[3]
-			if i == 1 or p[2] > 0 or p[3] > 0 then XP.Note(killer, p[1], p[2], p[3]) end
-		end
-	end
-
-	XP.GiveXP(killer, xp)
-	XP.GiveFracture(killer, fracture)
-
-	if t and killerRec then
-		for atk, rec in pairs(t) do
-			if IsValid(atk) and atk ~= killer and atk ~= victim and rec.harm >= killerRec.harm * Config.AssistFraction then
-				if XP.Note then XP.Note(atk, "assist", Config.AssistXP, Config.FractureAssist) end
-				XP.GiveXP(atk, Config.AssistXP)
-				XP.GiveFracture(atk, Config.FractureAssist)
-				hook.Run("HG_AssistCredited", atk, victim)
-
-				net.Start(XP.Net.Assist)
-					net.WriteString(victimName)
-					net.WriteUInt(Config.AssistXP, 16)
-				net.Send(atk)
-			end
-		end
-	end
-
-	net.Start(XP.Net.Kill)
-		net.WriteString(victimName)
-		net.WriteUInt(vLevel, 16)
-		net.WriteUInt(xp, 17)
-		net.WriteTable(breakdown)
-		net.WriteUInt(kData.streak, 16)
-		net.WriteUInt(chain, 8)
-		net.WriteUInt(kData.kills, 32)
-		net.WriteString(vRankName)
-		net.WriteColor(vRankColor)
-		WriteAppearance(victim)
-		net.WriteUInt(math.max(fracture, 0), 32)
-	net.Send(killer)
-
-	local rankName, rankColor = XP.GetRank(kLevel)
-
-	local weaponName = (killerRec and killerRec.weaponName) or "Unknown"
-
-	if weaponName == "Unknown" then
-		local inf = IsValid(inflictor) and inflictor or nil
-		if IsValid(inf) and inf:IsWeapon() then
-			weaponName = WeaponNameOf(inf) or "Unknown"
-		else
-			local aw = (IsValid(attacker) and attacker.GetActiveWeapon and attacker:GetActiveWeapon()) or (IsValid(killer) and killer:GetActiveWeapon())
-			if IsValid(aw) then
-				weaponName = WeaponNameOf(aw) or "Unknown"
-			elseif IsValid(inf) then
-				weaponName = string.NiceName(inf:GetClass())
-			end
-		end
-	end
-
-	local distMeters = 0
-	if IsValid(killer) and IsValid(victim) then
-		distMeters = math.Round(killer:GetPos():Distance(victim:GetPos()) / 39.37)
-	end
-
-	net.Start(XP.Net.Death)
-		net.WriteString(killerName)
-		net.WriteUInt(kLevel, 16)
-		net.WriteString(rankName)
-		net.WriteColor(rankColor)
-		net.WriteString(weaponName or "Unknown")
-		net.WriteUInt(math.Clamp(distMeters, 0, 65535), 16)
-	net.Send(victim)
-
 	killer:AddFrags(1)
 	victim:AddDeaths(1)
 
-	hook.Run("HG_XPKill", killer, victim, xp)
-end)
+	local paid = 0
+	if PayOn() then
+		-- somebody who had nothing to do with it, or one of your own: worth nothing (sv_xp_stats.lua)
+		if XP.WrongKill(killer, victim) then
+			XP.Pay(killer, "wrong", 0, 0)
+		else
+			local diff = math.Clamp((XP.LevelForXP(data.xp) - XP.LevelForXP(kData.xp)) * Config.VictimLevelScale, -Config.VictimLevelScaleCap, Config.VictimLevelScaleCap)
+			local i = math.min(killer.XPChain - 1, #Config.MultikillBonus)
+			local streak = kData.streak % Config.StreakEvery == 0
+			-- the same person again and again is worth less every time, a bot less anyway
+			local share = XP.AgainShare(killer, victim)
+			local shareX, shareM = share, share
+			if victim:IsBot() then shareX, shareM = share * Config.BotKillXP, share * Config.FractureBotKill end
+			local function Part(key, xp, money)
+				xp, money = math.Round(xp * shareX), math.Round(money * shareM)
+				if key ~= "kill" and xp <= 0 and money <= 0 then return end
+				paid = paid + xp
+				XP.Pay(killer, key, xp, money)
+			end
+			-- (a lower level than yours takes its part off the kill itself)
+			Part("kill", Config.BaseKillXP * (1 + math.min(diff, 0)), Config.FractureBaseKill)
+			if diff > 0 then Part("target", Config.BaseKillXP * diff, 0) end
+			if head then Part("head", Config.HeadshotBonus, Config.FractureHeadshot) end
+			if rec and rec.melee then Part("melee", Config.MeleeBonus, Config.FractureMelee) end
+			if far then Part("far", Config.LongshotBonus, Config.FractureLongshot) end
+			if i >= 1 then Part("chain", Config.MultikillBonus[i], Config.FractureMultikillBonus[i]) end
+			if streak then Part("streak", Config.StreakBonus, Config.FractureStreakBonus) end
+			if XP.StoppedTraitor(killer, victim) then Part("stop", Config.TraitorStopXP, Config.TraitorStopMoney) end
+		end
+	end
 
+	if t and rec then
+		local share = victim:IsBot() and Config.BotKillXP or 1
+		for atk, r in pairs(t) do
+			if IsValid(atk) and atk ~= killer and atk ~= victim and r.harm >= rec.harm * Config.AssistFraction then
+				if PayOn() and not XP.WrongKill(atk, victim) then
+					XP.Pay(atk, "assist", math.Round(Config.AssistXP * share), math.Round(Config.FractureAssist * share))
+				end
+				hook.Run("HG_AssistCredited", atk, victim)
+			end
+		end
+	end
+
+	hook.Run("HG_XPKill", killer, victim, paid)
+end)
 hook.Add("HG_PlayerSay", "hg_xp_chat", function(ply, txtTbl, txt)
 	local cmd = string.Trim(string.lower(txt or ""))
 

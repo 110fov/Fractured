@@ -70,7 +70,10 @@ function hg.CPR(wep, ply, phys, at)
 			dmg:SetInflictor(wep)
 			hg.organism.input_list.chest(org, 1, 5, dmg)
 		end
-		if org.pulse > 15 then org.heartstop = false end
+		if org.pulse > 15 then
+			if org.heartstop and XP and XP.Helped then XP.Helped(ply, org.owner, true) end
+			org.heartstop = false
+		end
 	end
 	phys:ApplyForceCenter(-vector_up * 6000)
 	return true

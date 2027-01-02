@@ -92,7 +92,7 @@ function PANEL:Paint(w, h)
 	local a = K.Out(t / 0.3)
 
 	-- who
-	K.Text(K.Say("stats name", K.Fit(d.name, "FracK_Title", cw), 0.05, 0.55), "FracK_Title", x0, U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+	K.Text(K.Say("stats name", K.Fit(d.name, "FracK_Title", cw - U(300)), 0.05, 0.55), "FracK_Title", x0, U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
 	draw.SimpleText(K.Say("stats rank", d.rank ~= "" and d.rank or "Nobody yet", 0.25), "FracK_Text", x0 + U(2), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
 	-- the level, big, and the road to the next one painted beside it
@@ -178,14 +178,169 @@ function PANEL:Paint(w, h)
 end
 vgui.Register("FracStatsCard", PANEL, "DPanel")
 
--- fills a parent panel (used by the main menu)
-function hg.DrawPlayerStats(parent)
-	local card = vgui.Create("FracStatsCard", parent)
-	card:SetSize(parent:GetSize())
-	card:SetPos(0, 0)
-	return card
+---------------------------------------------------------------------------
+-- how XP works: what pays what, how far the next level is at the pace you play, and what the
+-- next levels open. All numbers come from sh_xp.lua, the ones the server pays by
+---------------------------------------------------------------------------
+local GUIDE = {}
+function GUIDE:Init()
+	self.at = RealTime()
+	self:SetMouseInputEnabled(false)
 end
 
+-- what a round has paid you lately
+local function Pace()
+	local r = hg.XPRecord and hg.XPRecord()
+	local n, sum = 0, 0
+	for _, e in ipairs(r and istable(r.paid) and r.paid or {}) do
+		if e.v == 2 then n, sum = n + 1, sum + (tonumber(e.xp) or 0) end
+	end
+	if n >= 2 and sum > 0 then return sum / n end
+end
+
+local ROLEOF = { traitor = "Traitor", hero = "Hero", card = "Card" }
+local function Next(level, want)
+	local out = {}
+	for _, o in ipairs(XP.OpensBetween(level, XP.Config.MaxLevel)) do
+		if not (XP.IsUnlocked and XP.IsUnlocked(o[1])) then
+			out[#out + 1] = { level = o[2], name = hg.XPItemName(o[1]), role = ROLEOF[o[3]] or "" }
+			if #out >= want then break end
+		end
+	end
+	return out
+end
+
+local NOTES = {
+	"Playing pays, not only killing. Most of it is the round itself: being in it, living, winning.",
+	"In homicide you are paid when the round is over, so your XP can never tell you who somebody was.",
+	"A kill that costs karma pays nothing. The same person again pays half, then a third.",
+	"Bots pay a quarter. A round needs two people, and standing in a corner does not count.",
+	"Each level pays $%s times its number. Nothing can be bought before its level.",
+}
+
+function GUIDE:Paint(w, h)
+	local ply = LocalPlayer()
+	if not IsValid(ply) then return end
+	local t = RealTime() - self.at
+	local cw = math.min(w - U(86) - U(70), U(1130))
+	local x0 = self.centred and (w - cw) / 2 or U(86)
+	local a = K.Out(t / 0.3)
+	K.Text(K.Say("xpguide title", "How XP works", 0.05), "FracK_Title", x0, U(62), PALE, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, 0.6)
+	draw.SimpleText(K.Say("xpguide sub", "What pays, and what it gets you", 0.2), "FracK_Text", x0 + U(2), U(146), SOFT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+
+	-- what pays, on paper
+	local top, bottom = U(214), h - U(112)
+	local pw, ph = math.floor(cw * 0.53), bottom - top
+	local pk = K.Out((t - 0.08) / 0.4)
+	local old = DisableClipping(true)
+	K.Tilt(self, x0 + pw / 2, top + ph / 2, -0.5 - (1 - pk) * 2.2, 1 + (1 - pk) * 0.03)
+	K.Paper(x0, top + (1 - pk) * U(40), pw, ph, 221, 216, 203, 255 * pk, 9, 1.5)
+	hg.DrawXPPays(x0 + U(36), top + U(24), pw - U(72), ph - U(50), t, true)
+	K.TiltEnd()
+
+	-- the next level
+	local rx = x0 + pw + U(52)
+	local rw = x0 + cw - rx
+	local level = Stat(ply, "GetXPLevel")
+	local into, need = ply:GetNWInt("hg_xp_into", 0), ply:GetNWInt("hg_xp_need", 0)
+	local k = K.Out((t - 0.2) / 0.5)
+	local y = top + U(4)
+	draw.SimpleText(need > 0 and "The way to level " .. (level + 1) or "Level " .. level, "FracK_Head", rx, y, Color(226, 222, 213, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	y = y + U(62)
+	K.Stroke(rx - U(8), y, rw + U(8), U(26), K.Out((t - 0.2) / 0.5), 236, 230, 218, 34)
+	K.Stroke(rx - U(8), y, rw + U(8), U(26), math.max(need > 0 and into / need or 1, 0.03) * K.InOut((t - 0.4) / 0.8), 172, 32, 27, 255)
+	y = y + U(36)
+	local pace = Pace()
+	local far = need <= 0 and "There is nothing above this."
+		or string.Comma(need - into) .. " xp to go" .. (pace and ", about " .. math.max(math.ceil((need - into) / pace), 1) .. " more rounds the way you play" or "")
+	draw.SimpleText(K.Fit(far, "FracSt_Italic", rw), "FracSt_Italic", rx, y, Color(170, 166, 158, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	y = y + U(58)
+
+	-- the small print stands at the bottom, what opens next gets the room between
+	local lines = self.lines
+	if not lines or self.linesW ~= rw then
+		lines = {}
+		for i, note in ipairs(NOTES) do
+			if i == #NOTES then note = string.format(note, string.Comma(XP.Config.LevelReward)) end
+			for j, line in ipairs(K.Wrap(note, "FracSt_Italic", rw - U(20))) do lines[#lines + 1] = { line, j == 1 } end
+		end
+		self.lines, self.linesW = lines, rw
+	end
+	local lh = U(25)
+	local gaps = 0
+	for _, l in ipairs(lines) do if l[2] then gaps = gaps + 1 end end
+	local noteTop = bottom - #lines * lh - gaps * U(6)
+
+	if not self.next or self.nextLevel ~= level or RealTime() > (self.nextAt or 0) then
+		self.next, self.nextLevel, self.nextAt = Next(level, 8), level, RealTime() + 2
+	end
+	draw.SimpleText("What the next levels let you buy", "FracK_Text", rx, y, Color(150, 146, 139, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	y = y + U(34)
+	local rh = U(33)
+	local fits = math.floor((noteTop - U(18) - y) / rh)
+	if #self.next == 0 then
+		draw.SimpleText("Nothing. You can buy all of it already.", "FracSt_Italic", rx, y, Color(170, 166, 158, 255 * k), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	end
+	local lw = K.TextW("Level 100", "FracK_Text") + U(10)
+	for i, o in ipairs(self.next) do
+		if i > fits then break end
+		local rk = K.Out((t - 0.3 - i * 0.05) / 0.4)
+		local ry = y + (i - 0.5) * rh
+		if rk > 0 then
+			local near = o.level == self.next[1].level
+			local c = near and 236 or 168
+			if i == 1 or self.next[i - 1].level ~= o.level then
+				draw.SimpleText("Level " .. o.level, "FracK_Text", rx, ry, near and Color(214, 92, 82, 255 * rk) or Color(150, 146, 139, 255 * rk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			end
+			draw.SimpleText(K.Fit(o.name, "FracK_Text", rw - lw - U(76)), "FracK_Text", rx + lw, ry, Color(c, c * 0.985, c * 0.95, 255 * rk), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+			draw.SimpleText(o.role, "FracSt_Italic", rx + rw, ry, Color(126, 122, 115, 255 * rk), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+			surface.SetDrawColor(232, 229, 221, 20 * rk)
+			surface.DrawRect(rx, ry + rh / 2, rw * rk, 1)
+		end
+	end
+
+	local ny = noteTop
+	local nk = K.Out((t - 0.6) / 0.5)
+	for _, l in ipairs(lines) do
+		if l[2] then
+			ny = ny + U(6)
+			K.Disc(rx + U(4), ny + lh * 0.48, U(3), 172, 32, 27, 255 * nk)
+			draw.NoTexture()
+		end
+		draw.SimpleText(l[1], "FracSt_Italic", rx + U(18), ny, Color(150, 146, 139, 255 * nk), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		ny = ny + lh
+	end
+	DisableClipping(old)
+end
+vgui.Register("FracXPGuide", GUIDE, "DPanel")
+
+-- fills a parent panel (used by the main menu)
+function hg.DrawPlayerStats(parent, centred)
+	local w, h = parent:GetSize()
+	local card = vgui.Create("FracStatsCard", parent)
+	card:SetSize(w, h)
+	card.centred = centred
+	local guide
+	local b = K.Button(parent, { text = function() return IsValid(guide) and "Your stats" or "How XP works" end, font = "FracK_Sub", align = 2, wide = U(280), click = function()
+		if IsValid(guide) then
+			guide:Remove()
+			card:SetVisible(true)
+			card.at = RealTime()
+			return
+		end
+		if hg.AskXPRecord then hg.AskXPRecord() end
+		card:SetVisible(false)
+		guide = vgui.Create("FracXPGuide", parent)
+		guide:SetPaintBackground(false)
+		guide:SetSize(w, h)
+		guide.centred = centred
+		guide:MoveToBack()
+	end })
+	local cw = math.min(w - U(86) - U(70), U(1130))
+	b:SetPos((centred and (w - cw) / 2 or U(86)) + cw - b:GetWide() + U(18), U(72))
+	card.GuideButton = b
+	return card
+end
 ---------------------------------------------------------------------------
 -- the long version, opened from the skill tree: last and best round, wins per role,
 -- the guns that did it, time played. Asked from the server when it opens
@@ -400,8 +555,7 @@ local function OpenMenu()
 		if key == KEY_TAB then Leave() end
 	end
 	host.Leave = Leave
-	local card = hg.DrawPlayerStats(host)
-	card.centred = true
+	hg.DrawPlayerStats(host, true)
 
 	local close = K.Button(host, { text = "Return", font = "FracK_Sub", click = Leave })
 	close:SetPos(U(72), ScrH() - U(92))

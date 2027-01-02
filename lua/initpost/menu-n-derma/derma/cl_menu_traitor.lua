@@ -339,31 +339,31 @@ local RoleConfigs = {
         },
         items = {
             ["weapon_mp-80"] = {cost = 2, name = "MP-80-13T", desc = "Non-lethal .45 Rubber pistol. Free starter weapon."},
-            ["weapon_tranquilizer"] = {cost = 5, price = 4000, requiredLevel = 5, name = "Tranquilizer Gun", desc = "Non-lethal dart gun that puts targets to sleep."},
-            ["weapon_hardballer"] = {cost = 8, price = 10000, requiredLevel = 5, name = "ICA19 Silverballer"},
+            ["weapon_tranquilizer"] = {cost = 5, price = 4000, name = "Tranquilizer Gun", desc = "Non-lethal dart gun that puts targets to sleep."},
+            ["weapon_hardballer"] = {cost = 8, price = 10000, name = "ICA19 Silverballer"},
             ["weapon_p22"] = {cost = 6, name = "Walther P22"},
             ["weapon_taser"] = {cost = 6, name = "Taser"},
             ["weapon_buck200knife"] = {cost = 2, name = "Buck 200 Knife"},
             ["weapon_sogknife"] = {cost = 2, name = "SOG Knife"},
-            ["weapon_drill"] = {cost = 2, price = 1000, requiredLevel = 1, name = "Drill"},
+            ["weapon_drill"] = {cost = 2, price = 1000, name = "Drill"},
             ["weapon_hg_rgd_tpik"] = {cost = 4, name = "RGD-5 Grenade"},
             ["weapon_adrenaline"] = {cost = 3, name = "Epipen"},
             ["weapon_hg_shuriken"] = {cost = 1, name = "Shuriken"},
             ["weapon_hg_smokenade_tpik"] = {cost = 2, name = "Smoke Grenade"},
-            ["weapon_hg_briefcase"] = {cost = 3, price = 4500, requiredLevel = 4, name = "Briefcase", desc = "Mark a head with right click and throw: the case finds it and puts them on the floor. Then you have to fetch it."},
+            ["weapon_hg_briefcase"] = {cost = 3, price = 4500, name = "Briefcase", desc = "Mark a head with right click and throw: the case finds it and puts them on the floor. Then you have to fetch it."},
             ["weapon_hg_beartrap"] = {cost = 5, name = "Beartrap", desc = "Deployable steel trap that clamps down on anyone who steps on it, immobilizing them."},
-            ["weapon_hg_landmine"] = {cost = 6, price = 7500, requiredLevel = 8, name = "Landmine", desc = "Bury it. Whoever steps on it hears a click and is safe for as long as they don't move. Scissors cut the fuse. Off it, and the leg is gone."},
-            ["weapon_hg_pfm1"] = {cost = 4, price = 5000, requiredLevel = 6, name = "PFM-1 Mine", desc = "Little green wings. Lay it in the grass. It takes what touches it and leaves the rest: a foot, a hand, an arm, a head."},
-            ["weapon_hg_chain"] = {cost = 2, price = 1500, requiredLevel = 2, name = "Chain", desc = "A short steel chain for the neck. Cheaper than the wire, louder and slower, and it never cuts."},
-            ["weapon_hg_faultywiring"] = {cost = 4, price = 4500, requiredLevel = 6, name = "Faulty Wiring", desc = "Rig a metal melee weapon lying on the ground. Whoever picks it up is electrocuted, and if it kills them it stays live in their hand."},
-            ["weapon_fiberwire"] = {cost = 4, price = 5000, requiredLevel = 5, name = "Fiber Wire", desc = "Strangle somebody from behind. While they choke, press E again and again to saw through the neck."},
-            ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, requiredLevel = 10, name = "Impact Grenade", desc = "Explodes on contact."},
+            ["weapon_hg_landmine"] = {cost = 6, price = 7500, name = "Landmine", desc = "Bury it. Whoever steps on it hears a click and is safe for as long as they don't move. Scissors cut the fuse. Off it, and the leg is gone."},
+            ["weapon_hg_pfm1"] = {cost = 4, price = 5000, name = "PFM-1 Mine", desc = "Little green wings. Lay it in the grass. It takes what touches it and leaves the rest: a foot, a hand, an arm, a head."},
+            ["weapon_hg_chain"] = {cost = 2, price = 1500, name = "Chain", desc = "A short steel chain for the neck. Cheaper than the wire, louder and slower, and it never cuts."},
+            ["weapon_hg_faultywiring"] = {cost = 4, price = 4500, name = "Faulty Wiring", desc = "Rig a metal melee weapon lying on the ground. Whoever picks it up is electrocuted, and if it kills them it stays live in their hand."},
+            ["weapon_fiberwire"] = {cost = 4, price = 5000, name = "Fiber Wire", desc = "Strangle somebody from behind. While they choke, press E again and again to saw through the neck."},
+            ["weapon_hg_grenade_impact"] = {cost = 7, price = 7000, name = "Impact Grenade", desc = "Explodes on contact."},
             ["weapon_hg_throwingknife"] = {cost = 2, price = 350, name = "Throwing Knife", desc = "Silent throwable blade."},
-            ["weapon_hg_acidjar"] = {cost = 6, price = 6000, requiredLevel = 6, name = "Sulfuric Acid Jar", desc = "Twist the cap off and throw. Whoever has it in the face is blind for the rest of the round and passes out from the pain. It splashes. Chemists are immune."},
-            ["weapon_bombvest"] = {cost = 7, price = 10000, requiredLevel = 5, name = "Explosive Belt", desc = "Wearable bomb vest."},
-            ["weapon_medkit_sh"] = {cost = 5, price = 5000, requiredLevel = 5, name = "Medkit", desc = "Field medical kit."},
+            ["weapon_hg_acidjar"] = {cost = 6, price = 6000, name = "Sulfuric Acid Jar", desc = "Twist the cap off and throw. Whoever has it in the face is blind for the rest of the round and passes out from the pain. It splashes. Chemists are immune."},
+            ["weapon_bombvest"] = {cost = 7, price = 10000, name = "Explosive Belt", desc = "Wearable bomb vest."},
+            ["weapon_medkit_sh"] = {cost = 5, price = 5000, name = "Medkit", desc = "Field medical kit."},
             ["weapon_hg_razor"] = {cost = 2, free = true, price = 0, name = "Razor", desc = "Concealable straight razor."},
-            ["weapon_hg_pushdagger"] = {cost = 2, price = 900, requiredLevel = 2, name = "Push Dagger", desc = "The handle is in your fist, the blade comes out between your knuckles. Makes no sound when you draw it."},
+            ["weapon_hg_pushdagger"] = {cost = 2, price = 900, name = "Push Dagger", desc = "The handle is in your fist, the blade comes out between your knuckles. Makes no sound when you draw it."},
             ["weapon_hg_boxcutter"] = {cost = 1, free = true, price = 1000, name = "Box Cutter", desc = "A cheap plastic box cutter. Small, and just as good for throats."},
             ["weapon_osapb"] = {cost = 3, free = true, price = 0, name = "PB-4 Osa", desc = "Compact Soviet pistol."},
             ["weapon_traitor_ied"] = {cost = 5, name = "IED"},
@@ -410,9 +410,9 @@ local RoleConfigs = {
             ["weapon_remington870"] = {cost = 8, name = "Remington 870", desc = "Close range stopper with extra shell support."},
             ["weapon_kar98"] = {cost = 8, name = "Karabiner 98k", desc = "Heavy marksman pick that can take a scope and extra rounds."},
             -- note: shown under the weapon's own description in the preview
-            ["weapon_hg_bow"] = {cost = 6, price = 6500, requiredLevel = 5, name = "\"Deer Hunter\" Bow", desc = "Silent compound bow.", note = "Comes with 6 arrows."},
-            ["weapon_toz106"] = {cost = 8, price = 8000, requiredLevel = 6, name = "TOZ-106", desc = "Bolt-action shotgun chambered in 20/70."},
-            ["ent_armor_vest7"] = {cost = 2, price = 1500, requiredLevel = 2, name = "MF-UNTAR Body Armor", icon = "entities/ent_jack_gmod_ezarmor_untar.png", desc = "Light body armor that soaks torso hits."},
+            ["weapon_hg_bow"] = {cost = 6, price = 6500, name = "\"Deer Hunter\" Bow", desc = "Silent compound bow.", note = "Comes with 6 arrows."},
+            ["weapon_toz106"] = {cost = 8, price = 8000, name = "TOZ-106", desc = "Bolt-action shotgun chambered in 20/70."},
+            ["ent_armor_vest7"] = {cost = 2, price = 1500, name = "MF-UNTAR Body Armor", icon = "entities/ent_jack_gmod_ezarmor_untar.png", desc = "Light body armor that soaks torso hits."},
             ["ent_armor_helmet4"] = {cost = 1, free = true, price = 0, name = "Pot", icon = "entities/ent_jack_gmod_ezarmor_bomber.png", desc = "A cooking pot. Better than nothing on your head."},
             ["ent_armor_vest3"] = {cost = 4, name = "Kevlar IIIA Vest", icon = "vgui/icons/armor01.png", desc = "Body armor that soaks torso hits."},
             ["ent_armor_helmet1"] = {cost = 2, name = "ACH Helmet III", icon = "vgui/icons/helmet.png", desc = "Ballistic helmet that protects the head."},
@@ -423,7 +423,7 @@ local RoleConfigs = {
             ["weapon_vpo209"] = {cost = 12, name = "VPO-209", desc = "Semi-auto carbine chambered in .366 TKM."},
             ["weapon_vpo136"] = {cost = 12, name = "VPO-136", desc = "Semi-auto carbine chambered in 7.62x39mm."},
             ["weapon_mosin"] = {cost = 8, name = "Mosin-Nagant M38", desc = "Bolt-action rifle chambered in 7.62x54mm."},
-            ["weapon_radio"] = {cost = 0, price = 25000, requiredLevel = 5, name = "Radio", desc = "Oh boy..."}
+            ["weapon_radio"] = {cost = 0, price = 25000, name = "Radio", desc = "Oh boy..."}
         },
         addons = {
             ["hero_px4_silencer"] = {cost = 2, name = "PX4 Suppressor", parent = "weapon_px4beretta", attachment = "supressor4", desc = "Keep the PX4 quieter."},
@@ -831,7 +831,6 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     local config = RoleConfigs[roleId]
     local state = RoleState[roleId]
-    local earlyUnlockFrame
 
     editorPanel:SetAlpha(0)
     editorPanel.Paint = function(self, w, h)
@@ -1940,114 +1939,6 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         end
     end
 
-    local function CloseEarlyUnlock()
-        if IsValid(earlyUnlockFrame) then
-            earlyUnlockFrame:Remove()
-        end
-        earlyUnlockFrame = nil
-    end
-
-    local function OpenEarlyUnlock(id, info)
-        CloseEarlyUnlock()
-
-        local requiredLevel = tonumber(info.requiredLevel) or 1
-        local earlyPrice = math.floor(GetItemPrice(info) * 4)
-
-        local frame = vgui.Create("DFrame")
-        earlyUnlockFrame = frame
-        frame:SetSize(MenuUnit(430), MenuUnit(260))
-        frame:Center()
-        frame:SetTitle("")
-        frame:ShowCloseButton(false)
-        frame:SetDraggable(false)
-        frame:MakePopup()
-        frame:SetDeleteOnClose(true)
-        frame.Paint = function(panel, w, h)
-            hg.Kit.Paper(MenuUnit(4), MenuUnit(4), w - MenuUnit(10), h - MenuUnit(10), 19, 18, 18, 252, 7)
-        end
-        frame.OnRemove = function()
-            if earlyUnlockFrame == frame then earlyUnlockFrame = nil end
-        end
-
-        local body = vgui.Create("DPanel", frame)
-        body:Dock(FILL)
-        body:DockPadding(MenuUnit(18), MenuUnit(18), MenuUnit(18), MenuUnit(18))
-        body.Paint = function() end
-
-        local title = vgui.Create("DLabel", body)
-        title:Dock(TOP)
-        title:SetFont(TRAITOR_POINTS_FONT)
-        title:SetTextColor(Color(255, 255, 255))
-        title:SetContentAlignment(5)
-        title:SetText("Unlock it early?")
-        title:SizeToContentsY()
-
-        local name = vgui.Create("DLabel", body)
-        name:Dock(TOP)
-        name:DockMargin(0, MenuUnit(12), 0, 0)
-        name:SetFont(TRAITOR_MENU_FONT)
-        name:SetTextColor(Color(220, 220, 220))
-        name:SetContentAlignment(5)
-        name:SetText(info.name or id)
-        name:SizeToContentsY()
-
-        local req = vgui.Create("DLabel", body)
-        req:Dock(TOP)
-        req:DockMargin(0, MenuUnit(12), 0, 0)
-        req:SetFont(TRAITOR_MENU_FONT)
-        req:SetTextColor(Color(120, 120, 120))
-        req:SetContentAlignment(5)
-        req:SetText("It normally needs level " .. requiredLevel)
-        req:SizeToContentsY()
-
-        local price = vgui.Create("DLabel", body)
-        price:Dock(TOP)
-        price:DockMargin(0, MenuUnit(8), 0, 0)
-        price:SetFont(TRAITOR_POINTS_FONT)
-        price:SetTextColor(Color(235, 235, 235))
-        price:SetContentAlignment(5)
-        price:SetText(FormatMoney(earlyPrice))
-        price:SizeToContentsY()
-
-        local buttons = vgui.Create("DPanel", body)
-        buttons:Dock(BOTTOM)
-        buttons:SetTall(MenuUnit(TRAITOR_LIST_BUTTON_HEIGHT))
-        buttons.Paint = function() end
-
-        local no = vgui.Create("DButton", buttons)
-        no:Dock(RIGHT)
-        no:SetWide(MenuUnit(110))
-        no:SetText("")
-        no:SetFont(TRAITOR_MENU_FONT)
-        no:SetTextColor(Color(255, 255, 255))
-        no.Paint = function(panel, w, h)
-            panel.k = LerpFT(0.2, panel.k or 0, panel:IsHovered() and 1 or 0)
-            hg.Kit.Painted("No", TRAITOR_MENU_FONT, w / 2, h / 2, 1, panel.k)
-            return true
-        end
-        no.DoClick = function()
-            surface.PlaySound(SOUND_SETTINGS_CLICK)
-            CloseEarlyUnlock()
-        end
-
-        local yes = vgui.Create("DButton", buttons)
-        yes:Dock(RIGHT)
-        yes:DockMargin(0, 0, MenuUnit(8), 0)
-        yes:SetWide(MenuUnit(110))
-        yes:SetFont(TRAITOR_MENU_FONT)
-        yes:SetTextColor(Color(235, 235, 235))
-        yes.Paint = function(panel, w, h)
-            panel.k = LerpFT(0.2, panel.k or 0, panel:IsHovered() and 1 or 0)
-            hg.Kit.Painted("Yes", TRAITOR_MENU_FONT, w / 2, h / 2, 1, panel.k)
-        end
-        yes:SetText("")
-        -- early unlocks are bought by holding YES too
-        MakeHoldToBuy(yes, function() return IsValid(LocalPlayer()) end, function()
-            XP.RequestPurchase(id, true)
-            CloseEarlyUnlock()
-        end)
-    end
-
     -- in the loadout already, lent by a preset: a click takes it out, it doesn't buy it
     local function InLoadout(id)
         return state.loadout.skillset == id or table.HasValue(state.loadout.weapons or {}, id)
@@ -2060,14 +1951,8 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
         local level = IsValid(ply) and ply:GetXPLevel() or 1
         local requiredLevel = tonumber(info.requiredLevel) or 1
         if level < requiredLevel then
-            if info.free then
-                -- Free level-gated items cannot be bought early; just block
-                -- selection until the player reaches the required level.
-                surface.PlaySound("buttons/button10.wav")
-                return true
-            end
-            OpenEarlyUnlock(id, info)
-            surface.PlaySound(SOUND_SETTINGS_CLICK)
+            -- nothing can be had before its level
+            surface.PlaySound("buttons/button10.wav")
             return true
         end
 
@@ -2347,7 +2232,6 @@ local function OpenRoleEditor(parentPanel, roleId, returnPanel)
 
     editorPanel.OnRemove = function()
         hook.Remove("HG_XPUnlocksUpdated", unlockHook)
-        if IsValid(earlyUnlockFrame) then earlyUnlockFrame:Remove() end
     end
 end
 

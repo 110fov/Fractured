@@ -65,6 +65,16 @@ function zb.KarmaRule(by, whom, total, now)
 	return k
 end
 
+-- was `by` in the right about `whom`? (they started it, they were going for somebody else, or
+-- an officer and somebody who was not harmless.) The XP asks this: sv_xp_stats.lua
+function zb.KarmaFair(by, whom)
+	local mine, theirs = hurt[by] and hurt[by][whom], hurt[whom] and hurt[whom][by]
+	if theirs and theirs.big and not theirs.answer then return true end
+	if not mine then return false end
+	return mine.answer == true or mine.harmless == false
+end
+zb.KarmaMates = Mates
+
 function zb.KarmaBack(victim, by, lost)
 	if not IsValid(victim) or not victim:IsPlayer() or not lost or lost <= 0 then return end
 	local got = math.min(lost * 0.5, zb.MaxKarma - (victim.Karma or 100))

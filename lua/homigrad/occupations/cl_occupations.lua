@@ -571,7 +571,7 @@ end
 -- "What the fuck is this?": the whole thing in plain words
 local HELP = {
 	{ "The short version", "Everybody here had a job before all this. Learn one and you are better at it in the round: a doctor heals better, a huntsman sees footprints, and so on." },
-	{ "Paying for it", "Every box costs Fracture$ and asks for a level. You get both by playing: kills, assists, headshots, melee kills and streaks. Levelling up pays Fracture$ as well." },
+	{ "Paying for it", "Every box costs Fracture$ and asks for a level. You get both by playing: seeing rounds through, living, winning, and a little for kills and for treating people. Levelling up pays Fracture$ as well." },
 	{ "Learning", "Click a box to read what it does, then hold the button on the right until it fills. Go from left to right: the job first, then tier 1, 2 and 3. Tiers add up, you keep the earlier ones." },
 	{ "The passes", "Doctor, Cook and Builder are open to anyone. Huntsman needs the Doctor first and Engineer needs the Builder, and both ask for a pass before you can start on them." },
 	{ "Ability on or off", "A job only works while its ability is on. You can switch on several, but they share your strength: one gives 100%, two give 50% each, all five only 20% each." },
