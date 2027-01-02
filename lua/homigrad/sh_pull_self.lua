@@ -100,7 +100,8 @@ if SERVER then
 		end
 		if ply:GetActiveWeapon() ~= NULL and ply:GetActiveWeapon():GetClass() ~= "weapon_hands_sh" and ply:HasWeapon("weapon_hands_sh") then ply:SelectWeapon("weapon_hands_sh") end
 		Tell(org)
-		S.on[ply] = { entry = entry, at = CurTime(), out = entry.Out or 0, t = 0, c = 0.5, seed = rand(0, 90), glass = glass, long = glass and 2.6 or 4.4, tornAt = 0 }
+		local light = hg.Pullout and hg.Pullout.Thrown and hg.Pullout.Thrown(entry)
+		S.on[ply] = { entry = entry, at = CurTime(), out = entry.Out or 0, t = 0, c = 0.5, seed = rand(0, 90), glass = glass, long = glass and 2.6 or light and light.long or 4.4, tornAt = 0 }
 		ply:SetNWFloat("hg_self_out", entry.Out or 0)
 		ply:SetNWFloat("hg_self_t", 0)
 		ply:SetNWFloat("hg_self_c", 0.5)

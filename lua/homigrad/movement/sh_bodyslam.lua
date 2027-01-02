@@ -1,5 +1,6 @@
 -- Body slam. Middle mouse button on somebody who is stumbling: they are picked up by the hips, both
--- hammer the USE key against each other, and then either
+-- hammer a movement key against each other (which one changes every few presses, and a wrong one
+-- costs: a macro on one key, or on all of them, loses), and then either
 --   the one who lifts wins: up, a lunge, and forwards onto the floor with them, back first
 --   the one who is held wins: knees up, both feet into the chest, and both of them go down
 --
@@ -23,6 +24,7 @@ local WUP = Vector(0, 0, 1)
 local GRAB, HOLD, SLAM, KICK, DOWN = 1, 2, 3, 4, 5
 BS.GRAB, BS.HOLD, BS.SLAM, BS.KICK, BS.DOWN = GRAB, HOLD, SLAM, KICK, DOWN
 local GRAB_LEN = 0.74            -- seconds: in low, the shoulder into the belly, and up out of the legs
+BS.LOCK = 0.3                    -- seconds in which nothing counts after a wrong key (the same as Cfg.lock)
 local HOLD_LEN = 6.5             -- the struggle: whoever is ahead by then has it
 local RAISE, FALL = 0.44, 0.36   -- dip and heave, driven down
 local KICK_AT, KICK_LEN = 0.54, 0.6 -- the knees come up between them, both feet push, and nobody holds anybody
@@ -219,7 +221,7 @@ end
 -- the one who lifts: the feet (both sides)
 ---------------------------------------------------------------------------
 local KEYS = bit.bor(IN_JUMP, IN_ATTACK, IN_ATTACK2, IN_RELOAD, IN_SPEED, IN_WALK, IN_DUCK, IN_USE, IN_FORWARD, IN_BACK, IN_MOVELEFT, IN_MOVERIGHT)
-local HELD = bit.bor(IN_JUMP, IN_ATTACK, IN_ATTACK2, IN_RELOAD, IN_USE)
+local HELD = bit.bor(IN_JUMP, IN_ATTACK, IN_ATTACK2, IN_RELOAD, IN_USE, IN_FORWARD, IN_BACK, IN_MOVELEFT, IN_MOVERIGHT)
 
 local ledge = { mask = MASK_PLAYERSOLID }
 local function Safe(ply, dir)
@@ -251,7 +253,7 @@ local function Walk(o, ply)
 end
 
 hook.Add("StartCommand", "hg_bodyslam", function(ply, cmd)
-	if ply.hgSlamBy then cmd:RemoveKey(HELD) return end
+	if ply.hgSlamBy then cmd:ClearMovement() cmd:RemoveKey(HELD) return end
 	local o = ply.hgSlam
 	if not o then ply.hgSlamWalk = nil return end
 	cmd:ClearMovement()
@@ -290,13 +292,17 @@ if SERVER then
 	util.AddNetworkString("hg_bodyslam")      -- s->c: who has whom, and how far they are
 	util.AddNetworkString("hg_bodyslam_bar")  -- s->c: how it stands, only for the two of them
 	util.AddNetworkString("hg_bodyslam_p")    -- s->c: the same for everybody else, now and then
-	util.AddNetworkString("hg_bodyslam_mash") -- c->s: once for every press
+	util.AddNetworkString("hg_bodyslam_mash") -- c->s: once for every press, and which key it was
+	util.AddNetworkString("hg_bodyslam_key")  -- s->c: the key that counts now, and the one after it
 	local cvOn = CreateConVar("hg_bodyslam", "1", { FCVAR_ARCHIVE, FCVAR_NOTIFY }, "Stumbling players can be picked up and slammed (middle mouse button)", 0, 1)
 	local rand, random = math.Rand, math.random
 
 	-- tune here
 	BS.Cfg = BS.Cfg or {
-		press = 0.04,            -- what one press moves the bar (it starts in the middle: 0.5)
+		press = 0.05,            -- what one press moves the bar (it starts in the middle: 0.5)
+		wrong = 1.2,             -- what a wrong key gives the other one, in presses
+		lock = BS.LOCK,
+		least = 2, most = 4,     -- right presses until it is another key
 		need = 40,               -- stamina it takes to pick somebody up
 		lift = 14, hold = 4,     -- stamina: picking up, and every second of holding
 		tap = 0.8,               -- stamina of one press
@@ -446,6 +452,27 @@ if SERVER then
 		net.Send(to)
 	end
 
+	-- Which key it is. Everybody has their own: { key 1..4, left = presses until the next one }
+	local function Want(not_)
+		local key = random(3)
+		return { key = key >= (not_ or 9) and key + 1 or key, left = random(BS.Cfg.least, BS.Cfg.most) }
+	end
+	local function TellKey(ply, lost)
+		local w = ply.hgSlamWant
+		if not w or ply:IsBot() then return end
+		net.Start("hg_bodyslam_key")
+		net.WriteBool(lost or false) -- (they count differently: this is how it is)
+		net.WriteUInt(w.at, 8)
+		net.WriteUInt(w.now.key - 1, 2) net.WriteUInt(w.now.left, 4)
+		net.WriteUInt(w.next.key - 1, 2) net.WriteUInt(w.next.left, 4)
+		net.Send(ply)
+	end
+	local function Keys(ply)
+		local now = Want()
+		ply.hgSlamWant = { at = 0, now = now, next = Want(now.key), tokens = 3, seen = CurTime(), lock = 0 }
+		TellKey(ply)
+	end
+
 	local function Foley(ent, level) ent:EmitSound("player/clothes_generic_foley_0" .. random(1, 5) .. ".wav", level or 64, random(88, 104)) end
 	local function Thud(ent, level, vol) ent:EmitSound("physics/body/body_medium_impact_soft" .. random(1, 7) .. ".wav", level or 64, random(88, 104), vol or 0.7) end
 
@@ -532,6 +559,7 @@ if SERVER then
 		end
 		Tire(h, Cfg("lift"))
 		Go(o, GRAB)
+		Keys(h) Keys(v)
 		Bar(o)
 		Foley(h) Thud(rag)
 		return true
@@ -552,20 +580,40 @@ if SERVER then
 		return g * (hg.BrawlerMul and hg.BrawlerMul(ply, "slam") or 1)
 	end
 
-	function BS.Press(ply)
-		local o = ply.hgSlam or ply.hgSlamBy
+	-- at: how many they had right when they pressed it, key: which one. Neither: the right one (bots)
+	function BS.Press(ply, at, key)
+		local o, w = ply.hgSlam or ply.hgSlamBy, ply.hgSlamWant
 		local now = CurTime()
-		if not o or o.stage ~= HOLD or now - o.at < 0.2 or not Awake(ply) then return end
-		-- (nobody hammers a key faster than this)
-		if (ply.hgSlamTap or 0) > now then return end
-		ply.hgSlamTap = now + 0.07
+		if not o or not w or o.stage ~= HOLD or now - o.at < 0.2 or not Awake(ply) then return end
+		-- (nobody hammers keys faster than this; a few at once is only the connection)
+		w.tokens, w.seen = min(w.tokens + (now - w.seen) * 12, 3), now
+		if w.tokens < 1 or w.lock > now then return end
+		w.tokens = w.tokens - 1
+		-- (pressed for a key that is over already, or the two of them do not count the same)
+		if at and at ~= w.at then TellKey(ply, true) return end
 		local lifts = o.helper == ply
+		if key and key ~= w.now.key then
+			-- (whoever still walked when it began: no harm)
+			if now - o.at < 0.7 then return end
+			w.lock = now + BS.Cfg.lock - 0.05
+			o.p = clamp(o.p - Gain(ply, o, lifts) * BS.Cfg.wrong * (lifts and 1 or -1), 0, 1)
+			Tire(ply, BS.Cfg.tap)
+			if lifts then Buck(o) else Heave(o) end
+			Bar(o)
+			return
+		end
+		w.at = (w.at + 1) % 256
+		w.now.left = w.now.left - 1
+		if w.now.left <= 0 then
+			w.now, w.next = w.next, Want(w.next.key)
+			TellKey(ply)
+		end
 		o.p = clamp(o.p + Gain(ply, o, lifts) * (lifts and 1 or -1), 0, 1)
 		Tire(ply, BS.Cfg.tap)
 		if lifts then Heave(o) else Buck(o) end
 		Bar(o)
 	end
-	net.Receive("hg_bodyslam_mash", function(_, ply) BS.Press(ply) end)
+	net.Receive("hg_bodyslam_mash", function(_, ply) BS.Press(ply, net.ReadUInt(8), net.ReadUInt(2) + 1) end)
 
 	-- which way they go down: forwards if there is room, or the nearest way round there is some
 	local function Way(o)
@@ -1280,21 +1328,73 @@ function BS.Hands(ply, ent, wpn)
 	end
 end
 
--- every press of the USE key is told by itself: the key is taken out of the commands meanwhile
-local held = false
+-- The keys: whatever walking is bound to. Every press is told by itself (they are taken out of the
+-- commands meanwhile). It counts along here as well, so the next key is there without waiting for the
+-- server: want = { at, now = { key, left }, next }
+local BINDS = { { "+forward", "W" }, { "+moveleft", "A" }, { "+back", "S" }, { "+moveright", "D" } }
+local want, held, lockTo, lastRight = nil, {}, 0, 0
+local function KeyName(i)
+	local b = BINDS[i]
+	if (b.at or 0) < RealTime() then
+		b.at = RealTime() + 2
+		b.name = string.upper(input.LookupBinding(b[1]) or b[2])
+	end
+	return b.name
+end
+local function Right()
+	want.at = (want.at + 1) % 256
+	want.now.left = want.now.left - 1
+	if want.now.left <= 0 then
+		-- (the one after that comes from the server)
+		want.now, want.next = want.next, nil
+		bar.keyAt = RealTime()
+	end
+end
+net.Receive("hg_bodyslam_key", function()
+	local lost = net.ReadBool()
+	local w = { at = net.ReadUInt(8), now = { key = net.ReadUInt(2) + 1, left = net.ReadUInt(4) }, next = { key = net.ReadUInt(2) + 1, left = net.ReadUInt(4) } }
+	local was = want
+	local ahead = was and (was.at - w.at) % 256 or 0
+	local old = was and was.now and was.now.key
+	want = w
+	-- (what was pressed since then is still on its way)
+	if not lost and ahead > 0 and ahead < 7 and RealTime() - lastRight < 0.6 then for _ = 1, ahead do if want.now then Right() end end end
+	if not want.now or want.now.key ~= old then bar.keyAt = RealTime() end
+end)
 hook.Add("Think", "hg_bodyslam_mash", function()
 	local ply = LocalPlayer()
 	local o = IsValid(ply) and (ply.hgSlam or ply.hgSlamBy)
-	if not o then held = false return end
-	local code = input.GetKeyCode(input.LookupBinding("+use") or "E")
-	local down = code and code > 0 and input.IsButtonDown(code) and not gui.IsGameUIVisible() and not ply:IsTyping() and not IsValid(vgui.GetKeyboardFocus())
-	if down and not held and o.stage == HOLD then
-		net.Start("hg_bodyslam_mash")
-		net.SendToServer()
-		bar.press = RealTime()
+	if not o then
+		if want and bar.a <= 0 then want = nil end
+		return
 	end
-	held = down
+	local free = not gui.IsGameUIVisible() and not ply:IsTyping() and not IsValid(vgui.GetKeyboardFocus())
+	for i = 1, 4 do
+		local code = input.GetKeyCode(KeyName(i))
+		local down = code and code > 0 and input.IsButtonDown(code) and true or false
+		if down and not held[i] and free then BS.Hit(i) end
+		held[i] = down
+	end
 end)
+-- one of the four went down
+function BS.Hit(i)
+	local ply = LocalPlayer()
+	local o = ply.hgSlam or ply.hgSlamBy
+	if not o or o.stage ~= HOLD or CurTime() - o.at < 0.25 or not want or not want.now or lockTo > RealTime() then return end
+	net.Start("hg_bodyslam_mash")
+	net.WriteUInt(want.at, 8)
+	net.WriteUInt(i - 1, 2)
+	net.SendToServer()
+	if i == want.now.key then
+		bar.press, lastRight = RealTime(), RealTime()
+		Right()
+	elseif CurTime() - o.at > 0.75 then
+		lockTo = RealTime() + BS.LOCK
+		bar.wrong = RealTime()
+		surface.PlaySound("physics/body/body_medium_impact_soft" .. math.random(7) .. ".wav")
+	end
+end
+function BS.Wanted() return want end
 
 -- where the one who lifts looks
 local lastYaw
@@ -1349,14 +1449,6 @@ if K and K.Fonts then
 	end)
 end
 
-local useKey, useAt = "E", 0
-local function UseKey()
-	if useAt < RealTime() then
-		useAt = RealTime() + 2
-		useKey = string.upper(input.LookupBinding("+use") or "E")
-	end
-	return useKey
-end
 
 -- a brush stroke that grows from the right to the left
 local function FromRight(x, y, w, h, k, r, g, b, a)
@@ -1408,20 +1500,39 @@ local function Struggle(ply)
 	K.Text(K.Fit(bar.left or "", "FracSlamName", w * 0.46), "FracSlamName", x, y - h * 0.62 - U(4), lifts and pale or dim, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
 	K.Text(K.Fit(bar.right or "", "FracSlamName", w * 0.46), "FracSlamName", x + w, y - h * 0.62 - U(4), lifts and dim or pale, TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 
-	-- what to do about it
-	if not hg.Tip("struggle") then return end
-	local text = T(lifts and "SLAM THEM" or "FIGHT BACK")
-	local key = UseKey()
-	local kw = max(K.TextW(key, "FracK_KeyCap") + U(20), U(34)) + U(16)
-	local tw = K.TextW(text, "FracSlam")
-	local bx, by = cx - (kw + tw) / 2, y + h * 0.62 + U(30)
-	-- the key goes down by itself until somebody hits it: that is how it is meant
-	local hit = RealTime() - (bar.press or 0)
-	local lit = hit < 0.09 or hit > 0.7 and RealTime() * 5 % 1 < 0.45
-	K.Key(bx, by - U(13) + (lit and U(3) or 0), key, 255 * a, lit)
-	K.Text(K.Say("bodyslam_do" .. (lifts and 1 or 2), text), "FracSlam", bx + kw, by, pale, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	-- what to do about it: the key that counts, how often, and the one after it
+	if not want or not want.now then return end
+	local now = RealTime()
+	local key = KeyName(want.now.key)
+	local text = hg.Tip("struggle") and T(lifts and "SLAM THEM" or "FIGHT BACK")
+	local big, small = 2.3, 1.45
+	local kw = max(K.TextW(key, "FracK_KeyCap") + U(20), U(34))
+	local nextKey = want.next and KeyName(want.next.key)
+	local nw = nextKey and max(K.TextW(nextKey, "FracK_KeyCap") + U(20), U(34)) or U(34)
+	local tw = text and K.TextW(text, "FracSlam") + U(20) or 0
+	local all = kw * big + U(20) + nw * small + tw
+	local bx, by = cx - all / 2, y + h * 0.62 + U(50)
+	local wrong = clamp(1 - (now - (bar.wrong or 0)) / BS.LOCK, 0, 1)
+	local hit = now - (bar.press or 0) < 0.09
+	-- a new one comes down onto its place
+	local new = 1 - Smooth((now - (bar.keyAt or 0)) / 0.14)
+	local kx = bx + kw * big / 2 + math.sin(now * 70) * U(5) * wrong
+	K.Tilt(nil, kx, by, -3 * new, big * (1 + 0.35 * new) * (hit and 0.94 or 1))
+	if wrong > 0 then K.Stroke(kx - kw / 2 - U(8), by - U(20), kw * 1.18 + U(10), U(40), 1, 168, 30, 20, 255 * a * wrong) end
+	K.Key(kx - kw / 2, by - U(13), key, 255 * a * (wrong > 0 and 0.75 or 1), wrong <= 0)
+	K.TiltEnd()
+	for i = 1, want.now.left do
+		local tx = kx + (i - (want.now.left + 1) / 2) * U(13)
+		K.Line(tx - U(2), by + U(50), tx + U(2), by + U(39), U(3), 232, 228, 218, 235 * a)
+	end
+	if nextKey then
+		local nx = bx + kw * big + U(20) + nw * small / 2
+		K.Tilt(nil, nx, by, 0, small)
+		K.Key(nx - nw / 2, by - U(13), nextKey, 235 * a, false)
+		K.TiltEnd()
+	end
+	if text then K.Text(K.Say("bodyslam_do" .. (lifts and 1 or 2), text), "FracSlam", bx + kw * big + U(20) + nw * small + U(20), by, pale, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
 end
-
 hook.Add("HUDPaint", "hg_bodyslam", function()
 	local ply = LocalPlayer()
 	K = K or hg.Kit

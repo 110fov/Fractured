@@ -39,6 +39,16 @@ PO.STICK = {
 	weapon_hg_pitchfork = { chance = 0.12, need = 7, two = true },
 }
 
+-- Made to be thrown: a short smooth blade with nothing to hold it, so it comes out again easily.
+-- need: as above, long: seconds of pulling it out of yourself (sh_pull_self.lua; 4.4 for the others)
+PO.THROWN = {
+	weapon_hg_shuriken = { need = 0.7, long = 1.3 },
+	weapon_hg_throwingknife = { need = 1.3, long = 2.2 },
+	weapon_tomahawk = { need = 2.6, long = 3.2 },
+}
+-- (only when it was thrown: a charged chop with the same thing sits as deep as ever)
+function PO.Thrown(entry) return not entry.StuckMelee and PO.THROWN[entry.takeent or ""] or nil end
+
 -- The models: a = from the butt to the point / the head, butt, tip and where the blade
 -- starts (from) on that line, mid = where the middle of the handle is beside it.
 -- Chopped in: e = where the edge looks, head = where it is on the line, reach = how far out
@@ -578,7 +588,8 @@ if SERVER then
 		if not IsValid(wep) or wep:GetClass() ~= "weapon_hands_sh" then ply:SelectWeapon("weapon_hands_sh") end
 		local kind = PO.STICK[entry.takeent or ""] or {}
 		if entry.Two == nil then entry.Two = kind.two or false end
-		entry.Need = entry.Need or kind.need or 4
+		local light = PO.Thrown(entry)
+		entry.Need = light and light.need or entry.Need or kind.need or 4
 		Number(entry)
 		Tell(org)
 		local victim = OwnerOf(body)
