@@ -329,7 +329,7 @@ function hg.OpenDiscoveriesMenu(opts)
 		first = math.Clamp(at - math.floor(FRAMES / 2), 1, math.max(1, #kind - FRAMES + 1))
 
 		local inner = noteW - U(60)
-		notes = Wrap(mine and hg.DiscoveryDescription(class) or "You have never had a proper look at one of these.\n\nFind it, pick it up and inspect it. It is written down here for good after that.", "FracDisc_Body", inner)
+		notes = Wrap(mine and hg.DiscoveryDescription(class) or hg.IsInspectable(class) and "You have never had a proper look at one of these.\n\nFind it, pick it up and inspect it. It is written down here for good after that." or "You have never held one of these.\n\nFind it and pick it up. It is written down here for good after that.", "FracDisc_Body", inner)
 		facts = {}
 		if mine and hg.WeaponFacts then
 			local ok, res = pcall(hg.WeaponFacts, class)

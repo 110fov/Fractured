@@ -1,5 +1,5 @@
 -- Discoveries: every weapon starts unknown. Inspecting it (or just picking it
--- up, for weapons that have no inspect) learns it for good. Until then its
+-- up, for melee weapons and those that have no inspect) learns it for good. Until then its
 -- name shows as gibberish in the weapon wheel, pickup feed and so on.
 --
 -- Saved per player on the server (sqlite hg_discoveries), sent to the owner.
@@ -34,13 +34,13 @@ function hg.IsDiscoverable(class)
 	return true
 end
 
--- has an inspect: discovered by inspecting, otherwise discovered on pickup
+-- guns with an inspect are discovered by inspecting, everything else on pickup
 function hg.IsInspectable(class)
 	class = ClassOf(class)
 	local stored = class and weapons.GetStored(class)
 	if not stored or stored.AllowedInspect == false then return false end
+	if class == "weapon_melee" or weapons.IsBasedOn(class, "weapon_melee") then return false end
 	return weapons.IsBasedOn(class, "homigrad_base") or class == "homigrad_base"
-		or weapons.IsBasedOn(class, "weapon_melee") or class == "weapon_melee"
 end
 
 function hg.DiscoveryRealName(class)
@@ -235,7 +235,7 @@ if SERVER then
 		hg.Discover(ply, class)
 	end)
 
-	-- weapons with no inspect are learned as soon as they're picked up
+	-- melee weapons and those with no inspect are learned as soon as they're picked up
 	hook.Add("WeaponEquip", "hg_discoveries_pickup", function(wep, ply)
 		if not IsValid(wep) or not IsValid(ply) then return end
 		local class = wep:GetClass()
