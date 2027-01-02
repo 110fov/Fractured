@@ -887,6 +887,52 @@ function hg.FistTrace(ply, how)
 	return mid
 end
 
+-- Whom a push takes: two open palms as wide as a body, not the one line of the aim. Everybody in
+-- front of them counts from the shins to the head, whoever is nearest to the middle first; what is
+-- off to the side has to be nearer, and nothing goes through a wall. Somebody on their feet (or
+-- stumbling) always goes before a body on the floor.
+-- skip: a list of who is not to be found. Returns who, where, which part, and if they lie there
+local function NotABody(ent) return not (Living(ent) or ent:IsWeapon()) end
+function hg.ShoveTarget(owner, reach, wide, skip)
+	local eye = select(1, hg.eye(owner))
+	if not isvector(eye) then return end
+	local aim = owner:GetAimVector()
+	local best, bestScore, bestPos, bestNum, bestLies
+
+	local function Try(ent, pos, radius, num, lies)
+		if best and bestLies ~= lies and lies then return end
+		local to = pos - eye
+		local depth = to:Dot(aim)
+		if depth <= 0 then return end
+		local dist = to:Length()
+		local gap = math.max((to - aim * depth):Length() - radius, 0)
+		if gap > wide or dist - radius + gap * 0.8 > reach then return end
+		local score = gap + dist * 0.15
+		if best and bestLies == lies and score >= bestScore then return end
+		if util.TraceLine({ start = eye, endpos = pos, mask = MASK_SOLID, filter = NotABody }).Hit then return end
+		best, bestScore, bestNum, bestLies = ent, score, num, lies
+		bestPos = pos - to * (math.min(radius, dist * 0.5) / dist)
+	end
+
+	for _, ent in ipairs(ents.FindInSphere(eye, reach + 60)) do
+		if ent == owner or ent == owner.FakeRagdoll or ent == owner.OldRagdoll or skip and table.HasValue(skip, ent) then continue end
+		if ent:IsPlayer() and ent:Alive() and not IsValid(ent.FakeRagdoll) and not ent:InVehicle() and ent:GetMoveType() ~= MOVETYPE_NOCLIP and ent:GetObserverMode() == OBS_MODE_NONE
+			or ent:IsNPC() then
+			local pos, top = ent:GetPos(), math.max(ent:OBBMaxs().z - 8, 16)
+			for i = 0, 4 do Try(ent, pos + vector_up * Lerp(i / 4, 14, top), 13, 0, false) end
+		elseif SERVER and ent:IsRagdoll() and not ent.override then
+			local ply = hg.RagdollOwner(ent)
+			local up = ply and ply:Alive() and hg.IsStumbling and hg.IsStumbling(ply) or false
+			local chest = up and hg.realPhysNum(ent, 1)
+			for i = 0, ent:GetPhysicsObjectCount() - 1 do
+				local phys = ent:GetPhysicsObjectNum(i)
+				if IsValid(phys) then Try(ent, phys:GetPos(), 6, chest or i, not up) end
+			end
+		end
+	end
+	return best, bestPos, bestNum, bestLies
+end
+
 function SWEP:SetupDataTables()
 	self:NetworkVar("Float", 0, "NextIdle")
 	self:NetworkVar("Bool", 2, "Fists")
@@ -2410,16 +2456,27 @@ function SWEP:ShoveAttack(pow)
 	
 	-- the palms arrive a moment after the arms go back
 	timer.Simple(0.17, function()
-		if not IsValid(self) or not IsValid(owner) or not owner:Alive() or owner:GetActiveWeapon() ~= self then return end
-		if Floored(owner) or (owner.organism and owner.organism.otrub) or not self:GetIsShoving() then return end
+		if not IsValid(self) or not self:CanShoveNow(owner) then return end
 		if owner:OnGround() then
 			local flat = owner:EyeAngles():Forward()
 			flat.z = 0
 			flat:Normalize()
 			owner:SetVelocity(flat * (70 + 90 * pow))
 		end
-		self:ShoveHit(owner, pow)
+		if self:ShoveHit(owner, pow) then return end
+		-- nobody yet: the arms stay out for a moment, and whoever comes into them is pushed too
+		for i = 1, 2 do
+			timer.Simple(i * 0.06, function()
+				if not IsValid(self) or self.shoveLanded or not self:CanShoveNow(owner) then return end
+				self:ShoveHit(owner, pow, i == 2)
+			end)
+		end
 	end)
+end
+
+function SWEP:CanShoveNow(owner)
+	if not IsValid(owner) or not owner:Alive() or owner:GetActiveWeapon() ~= self then return false end
+	return not Floored(owner) and not (owner.organism and owner.organism.otrub) and self:GetIsShoving()
 end
 
 -- the push of somebody on the floor: the middle mouse button (fake/sh_fakefists.lua)
@@ -2434,42 +2491,27 @@ function SWEP:FakePush(owner)
 	self:ShoveAttack()
 end
 
--- Somebody stumbling sways about, and the one line of the aim goes past them more often than not:
--- two open hands in front of them do not. Returns their body, where, and which part
-local function StumblerInFront(owner)
-	if not hg.IsStumbling then return end
-	local eye, aim = select(1, hg.eye(owner)), owner:GetAimVector()
-	local best, bestPos, bestDot
-	for _, ply in player.Iterator() do
-		if ply ~= owner and ply:Alive() and hg.IsStumbling(ply) then
-			local rag = ply.FakeRagdoll
-			local num = hg.realPhysNum(rag, 1)
-			local chest = rag:GetPhysicsObjectNum(num)
-			local pos = IsValid(chest) and chest:GetPos() or rag:GetPos()
-			local to = pos - eye
-			local dot = to:GetNormalized():Dot(aim)
-			if to:LengthSqr() < 72 * 72 and dot > (bestDot or 0.8)
-				and not util.TraceLine({ start = eye, endpos = pos, mask = MASK_SOLID_BRUSHONLY }).Hit then
-				best, bestPos, bestDot = rag, pos, dot
-			end
-		end
-	end
-	return best, bestPos, best and hg.realPhysNum(best, 1)
-end
-
 -- on their feet, but only just: drunk, or a blow has just sent them reeling
 local function Unsteady(ply)
 	return CurTime() - (ply.hgStumbledAt or -9) < 0.9 or ply:GetNWFloat("hgOD", 0) > 0.3
 end
 
-function SWEP:ShoveHit(owner, pow)
+-- last: the arms are as far as they go. Before that a push at nothing (or at a bare wall) is not
+-- over yet: it returns false, and is tried again
+function SWEP:ShoveHit(owner, pow, last)
 	pow = pow or 0
 	owner:LagCompensation(true)
-	local Ent, HitPos, _, physbone = WhomILookinAt(owner, .6, 70) -- Increased cone (.4 to .6) and range (50 to 70)
+	local Ent, HitPos, _, physbone = WhomILookinAt(owner, .01, 70) -- what the aim is right on
 	local AimVec = owner:GetAimVector()
-	if not (IsValid(Ent) and (Ent:IsPlayer() or Ent:IsNPC() or Ent:IsRagdoll())) then
-		local rag, pos, num = StumblerInFront(owner)
-		if rag then Ent, HitPos, physbone = rag, pos, num end
+	if not (IsValid(Ent) and (Ent:IsPlayer() or Ent:IsNPC())) then
+		local who, pos, num, lies = hg.ShoveTarget(owner, 70, 12)
+		-- (a body on the floor does not take the push from a thing that is aimed at)
+		if who and not (lies and IsValid(Ent)) then Ent, HitPos, physbone = who, pos, num end
+	end
+	self.shoveLanded = IsValid(Ent)
+	if not self.shoveLanded and not last then
+		owner:LagCompensation(false)
+		return false
 	end
 	
 	-- Calculate horizontal push vector to prevent vertical flinging
@@ -2488,7 +2530,7 @@ function SWEP:ShoveHit(owner, pow)
 			Ent:EmitSound("physics/glass/glass_sheet_break" .. math.random(1,3) .. ".wav")
 			Ent:Fire("Break")
 			owner:LagCompensation(false)
-			return
+			return true
 		end
 		
 		-- Speed-based force calculation (significantly reduced base force for balanced gameplay)
@@ -2586,6 +2628,7 @@ function SWEP:ShoveHit(owner, pow)
 	end
 	
 	owner:LagCompensation(false)
+	return true
 end
 
 heldents = heldents or {}

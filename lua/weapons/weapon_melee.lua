@@ -1261,6 +1261,18 @@ function SWEP:Attack(owner, ent, vellen, attacktype, inattackLength)
 		end
     end
 
+    -- a push with a blunt weapon is as wide as the weapon held across, not one line
+    if attacktype and self.AttackRads2 == 0 and self.DamageType == DMG_CLUB and self.AnimList and self.AnimList["attack2"] == "Shove"
+        and hg.ShoveTarget and ent == owner and not self:IsEntSoft(trace.Entity) then
+        local reach = self:GetAttackLength() + vellen
+        local who, pos = hg.ShoveTarget(owner, reach, 9, self.HitEnts)
+        if who then
+            local way = (pos - eyetr.StartPos):GetNormalized()
+            local tr = util.TraceLine({ start = eyetr.StartPos, endpos = pos + way * 20, filter = self.HitEnts })
+            if tr.Entity == who then trace = tr end
+        end
+    end
+
     return trace
 end
 
