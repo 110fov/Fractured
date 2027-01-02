@@ -24,6 +24,9 @@ local function BuildMeleeLoot()
 		end
 	end
 
+	-- (not a weapon of its own: worn on the fists)
+	table.insert(meleeLootTable, {0.5, "hg_brassknuckles"})
+
 	return meleeLootTable
 end
 

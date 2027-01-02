@@ -56,7 +56,6 @@ local SpawnBlackList = {
 	["manhack_welder"] = true,
 	["weapon_physgun"] = true,
 	["npc_swarm"] = true,
-	["hg_brassknuckles"] = true,
 	["zbox_lootbox"] = true,
 	["npc_swarm_mother"] = true,
 	["npc_swarm_sentinel"] = true,

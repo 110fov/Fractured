@@ -10,6 +10,14 @@ local function isMelee(dmgInfo)
 	return dmgInfo:IsDamageType(DMG_SLASH + DMG_CLUB + DMG_GENERIC)
 end
 
+-- A punch in the face (hg.PunchNow: 1 a fist, 2 brass knuckles). Every one that met the jaw put
+-- them on the floor, so one good punch was the whole fight. Now a quick one never does, a fully
+-- charged one about every third time, with brass knuckles more often than not
+local function Floors(dmg, limit)
+	if hg.PunchNow then return math.random() < (dmg - 0.25) * 1.2 end
+	return dmg > limit
+end
+
 local halfValue2 = util.halfValue2
 local function damageBone(org, bone, dmg, dmgInfo, key, boneindex, dir, hit, ricochet, nodmgchange)
 	local crush = isCrush(dmgInfo)
@@ -322,7 +330,7 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 	-- does not break it.
 	local blunt = dmgInfo:IsDamageType(DMG_CLUB + DMG_CRUSH)
 	local jawDmg = dmg * (blunt and 1.75 or dmgInfo:IsDamageType(DMG_BULLET + DMG_BUCKSHOT) and 1.35 or 1)
-	if blunt and oldDmg < 1 and dmg >= 0.4 and math.random(100) <= (dmg >= 1 and 30 or 12) then
+	if blunt and oldDmg < 1 and dmg >= 0.4 and math.random(100) <= (dmg >= 1 and 30 or hg.PunchNow == 1 and 5 or 12) then
 		org.jaw = 1
 	end
 
@@ -385,7 +393,7 @@ input_list.jaw = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricochet
 		end
 	end
 
-	if dmg > 0.2 then
+	if Floors(dmg, 0.2) then
 		if org.isPly then timer.Simple(0, function() hg.LightStunPlayer(org.owner,1 + dmg) end) end
 	end
 
@@ -445,7 +453,7 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 		org.avgpain = org.avgpain + dmg * 7
 	end
 
-	local rnd = math.random(10) == 1 or dmgInfo:IsDamageType(DMG_CRUSH)
+	local rnd = math.random(hg.PunchNow == 1 and 30 or 10) == 1 or dmgInfo:IsDamageType(DMG_CRUSH)
 	org.consciousness = math.Approach(org.consciousness, 0, rnd and dmg * 2 or 0)
 
 	org.brain = math.min(org.brain + (rnd and dmg * 0.05 or 0), 1)
@@ -479,7 +487,7 @@ input_list.skull = function(org, bone, dmg, dmgInfo, boneindex, dir, hit, ricoch
 		org.shock = 70
 	end
 
-	if dmg > 0.4 then
+	if Floors(dmg, 0.4) then
 		if org.isPly then
 			timer.Simple(0, function()
 				hg.LightStunPlayer(org.owner,1 + dmg)

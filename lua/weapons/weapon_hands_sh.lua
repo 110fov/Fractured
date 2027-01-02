@@ -540,12 +540,6 @@ function hg.handcuffedhands(ply)
 	hg.DragHandsToPos(ply, ply:GetActiveWeapon(), pos, true, 3.5, ang:Up(), ang1, ang2)
 end
 
-SWEP.KnuckleModel = "models/mosi/fallout4/props/weapons/melee/knuckles.mdl"
-SWEP.offsetVec = Vector(2.2, -0.5, 0)
-SWEP.offsetAng = Angle(0, 90, 90)
-SWEP.idleVec = Vector(4.5, -2, -0.2)
-SWEP.idleAng = Angle(0, 0, -80)
-
 -- (claws only) where the hands go to block, eye space: x forward, y left, z up
 local vecBlockingR = Vector(-2.5, 3, 2)
 local vecBlockingL = Vector(-2.5, -3, 4)
@@ -629,14 +623,6 @@ function SWEP:SetHandPos(noset)
 	self.rhandik = (self:GetFists()) or (IsValid(ent) and twohands)
 	self.lhandik = (self:GetFists() and hg.CanUseLeftHand(ply)) or IsValid(ent)
 
-	local inv = ply:GetNetVar("Inventory",{})
-	local havekastet = inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]
-
-	if havekastet then
-		self.model = IsValid(self.model) and self.model or ClientsideModel(self.KnuckleModel)
-		self.model:SetNoDraw(true)
-	end
-
 	if ply:GetNetVar("handcuffed",false) then
 		hg.handcuffedhands(ply)
 
@@ -684,22 +670,6 @@ function SWEP:SetHandPos(noset)
 				self:ClawHand(ply, wm, hg.TPIKBonesLH, spineMat:GetTranslation(), shift - sway * 0.7 + ang:Right() * 2)
 			end
 		end
-	end
-
-	if IsValid(ply) and havekastet then
-		local offsetVec = self:GetFists() and self.offsetVec or self.idleVec
-		local offsetAng = self:GetFists() and self.offsetAng or self.idleAng
-		local boneid = ply:LookupBone("ValveBiped.Bip01_R_Hand")
-		if not boneid then return end
-		local matrix = ply:GetBoneMatrix(boneid)
-		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-		local kastet = self.model
-		kastet:SetPos(newPos)
-		kastet:SetAngles(newAng)
-		kastet:SetupBones()
-		kastet:DrawModel()
-		kastet:SetModelScale(0.9) -- с новыми руками можно будет 1 оставить
 	end
 
 	-- the right fist goes at whoever the left hand holds
@@ -2152,7 +2122,8 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 	local Ent, HitPos, HitNormal, physbone
 	local met = hg.FistTrace(owner, special_attack and (kind == 1 and "upper" or "hook") or nil)
 	if met and met.Hit and not met.HitSky then Ent, HitPos, HitNormal, physbone = met.Entity, met.HitPos, met.HitNormal, met.PhysicsBone end
-	if kind == "pound" then
+	local pounding = kind == "pound"
+	if pounding then
 		-- it goes where they are held, or into the face if that is anywhere near
 		local held = self.CarryEnt
 		kind = nil
@@ -2173,6 +2144,25 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 	end
 	pow = pow or 0.6
 	local AimVec = owner:GetAimVector()
+
+	-- What it costs, hit or miss. One punch after the other costs more every time, a charged one by
+	-- how far it was charged, and tired arms hit softer. Beatdown and Overdrive live off their
+	-- fists and keep the old numbers, and claws are no fists
+	local old = owner.PlayerClassName == "furry" or hg.InBeatdown and hg.InBeatdown() or false
+	local brass = hg.Brass.Has(owner)
+	local stamina = type(owner.organism) == "table" and owner.organism.stamina
+	local fresh = 1
+	if stamina then
+		local cost = 1
+		if not old and not pounding then
+			local now = CurTime()
+			local heat = math.max((owner.hgPunchHeat or 0) - (now - (owner.hgPunchHeatAt or 0)) * 0.8, 0)
+			cost = special_attack and 14 + 14 * pow or 3 + 1.5 * heat
+			owner.hgPunchHeat, owner.hgPunchHeatAt = math.min(heat + 1, 7), now
+			fresh = 0.6 + 0.4 * math.Clamp((stamina[1] or 180) / math.max(stamina.max or 180, 1), 0, 1)
+		end
+		stamina.subadd = (stamina.subadd or 0) + cost
+	end
 	-- a right hook takes them sideways, to your left, not away from you
 	local push = AimVec
 	if special_attack then
@@ -2194,9 +2184,7 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 			return
 		end
 
-		local inv = owner:GetNetVar("Inventory",{})
-		local havekastet = inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]
-		local SelfForce, Mul = 150, 1 * (havekastet and 1.7 or 1)
+		local SelfForce, Mul = 150, brass and 1.7 or 1
 		SuppressHostEvents(NULL)
 		hg.HitSound("physics/flesh/flesh_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 75, math.random(95, 110) - (special_attack and 12 or 0), special_attack and 1 or 0.8)
 		-- the smack itself, on top of the thud
@@ -2204,6 +2192,7 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 			local smack = PunchSound()
 			if smack then hg.HitSound(smack, HitPos, 72, math.random(95, 108) - (special_attack and 10 or 0), special_attack and 1 or 0.75) end
 		end
+		if brass then hg.HitSound("physics/metal/metal_solid_impact_soft" .. math.random(3) .. ".wav", HitPos, 66, math.random(108, 122), special_attack and 0.5 or 0.35) end
 		if not self:IsEntSoft(Ent) and hg.Hitstop then
 			hg.Hitstop(owner, Ent, special_attack and 0.06 or 0.035, HitPos)
 		end
@@ -2217,7 +2206,8 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 		else
 			hg.HitSound("physics/body/body_medium_impact_hard" .. math.random(1, 6) .. ".wav", HitPos, 65, math.random(90, 110))
 			-- 50/50 chance of bleeding when punching hard surfaces (walls)
-			if not self:IsEntSoft(Ent) then
+			-- (not with metal over the knuckles)
+			if not brass then
 				if math.random(1, 2) == 1 then -- 50% chance
 					-- Cause bleeding instead of just pain
 					local bleedAmount = special_attack and math.Rand(12, 20) or math.Rand(5, 12)
@@ -2232,10 +2222,11 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 
 		-- Speed-based damage multiplier: faster movement = more damage
 		local ownerVelocity = owner:GetVelocity():Length()
-		local speedMultiplier = 1 + math.Clamp(ownerVelocity / 300, 0, 1.5) -- Max 2.5x damage at high speeds
+		local speedMultiplier = 1 + math.Clamp(ownerVelocity / 300, 0, old and 1.5 or 0.5) -- a run up helps, but not that much
 		
 		-- Increased damage: heavier punches pack more punch
-		local DamageAmt = (math.random(6, 9) * (special_attack and Lerp(pow, 1.8, 4) or 1)) * (self.DamageMul or 1) * speedMultiplier
+		local DamageAmt = (math.random(6, 9) * (special_attack and Lerp(pow, old and 1.8 or 1.7, old and 4 or 3.3) or 1)) * (self.DamageMul or 1) * speedMultiplier
+		if not old then DamageAmt = DamageAmt * 0.85 * fresh end
 		if owner.PlayerClassName ~= "furry" then
 			DamageAmt = DamageAmt * 0.9
 		end
@@ -2314,7 +2305,10 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 		
 		-- (a charged one that no guard has stopped: modes/beatdown/sv_beatdown.lua)
 		owner.hgChargedHit = special_attack and not blocked and pow or nil
+		-- (1 a bare fist, 2 with brass knuckles: what it does to a jaw and a skull, modules_input/sv_bone.lua)
+		hg.PunchNow = not old and (brass and 2 or 1) or nil
 		Ent:TakeDamageInfo(Dam)
+		hg.PunchNow = nil
 		owner.hgChargedHit = nil
 
 		-- melee impact feedback: blood, crunch sounds, stagger, knockdown
@@ -2335,7 +2329,7 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 				-- the head is knocked round
 				Ent:ViewPunch(kind == 1 and Angle(-16 - 16 * pow, math.Rand(-4, 4), math.Rand(-5, 5)) or Angle(-3 - 3 * pow, -12 - 16 * pow, -8 - 8 * pow))
 				-- a full one takes them off their feet, if it caught them clean
-				if pow > 0.85 and math.random() < 0.45 and Ent:Alive() and not IsValid(Ent.FakeRagdoll) and not RagdollOwner(Ent)
+				if pow > 0.85 and math.random() < ((old or brass) and 0.45 or 0.22) and Ent:Alive() and not IsValid(Ent.FakeRagdoll) and not RagdollOwner(Ent)
 					and not (hg.NeckCutStanding and hg.NeckCutStanding(Ent)) then
 					local push = AimVec * 190
 					timer.Simple(0, function()
@@ -2366,13 +2360,6 @@ function SWEP:AttackFront(special_attack, rand, pow, kind)
 		--add bleeding when punching glass -- plz dont
 	end
 
-	if SERVER then
-		local staminaCost = 1
-		local stamina = owner.organism and owner.organism.stamina
-		if stamina then
-			stamina.subadd = (stamina.subadd or 0) + staminaCost
-		end
-	end
 	owner:LagCompensation(false)
 end
 

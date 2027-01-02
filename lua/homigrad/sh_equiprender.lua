@@ -542,6 +542,7 @@ if CLIENT then
 
 	-- what you are wearing, on a sheet of paper: point at something, click to drop it
 	local SLOTS = { torso = "Body", head = "Head", face = "Face", ears = "Ears", back = "Back", legs = "Legs" }
+	local WORN = { hg_brassknuckles = "Hands", hg_melee_belt = "Waist", hg_meleeholster = "Waist" }
 	local EQ_VIS = 6
 
 	CreateMenu = function()
@@ -568,13 +569,16 @@ if CLIENT then
 			for k, v in pairs(refreshtbl()) do
 				if not hg.armorNames[v] and isnumber(k) then continue end
 				local key = tostring(k)
+				-- a belt, a sling, knuckles... are entities with a name and a picture of their own
+				local item = not isnumber(k) and scripted_ents.Get(key) or nil
 				local prefix = string.find(key, "_", 1, true)
 				if prefix then key = string.sub(key, prefix + 1) end
 				list[#list + 1] = {
-					drop = isnumber(k) and v or key,
-					name = hg.armorNames[v] or string.NiceName(key),
-					where = where[v] or "Carried",
-					icon = hg.armorIcons[v] and Material(hg.armorIcons[v], "smooth mips") or nil,
+					-- (the whole name: without its hg_ the server does not know what to drop)
+					drop = isnumber(k) and v or tostring(k),
+					name = hg.armorNames[v] or item and item.PrintName or string.NiceName(key),
+					where = where[v] or WORN[k] or "Carried",
+					icon = hg.armorIcons[v] and Material(hg.armorIcons[v], "smooth mips") or item and item.IconOverride and Material(item.IconOverride, "smooth mips") or nil,
 				}
 			end
 			table.SortByMember(list, "name", true)

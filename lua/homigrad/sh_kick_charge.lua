@@ -465,7 +465,7 @@ function PLAYER:ChargedKick(kind, k)
 	local org = self.organism
 	local tired = 2 - org.stamina[1] / org.stamina.max
 	local much = Strength(self)
-	org.stamina.subadd = org.stamina.subadd + (22 + 16 * k) / (org.superfighter and 2 or 1)
+	org.stamina.subadd = org.stamina.subadd + (22 + 28 * k) / (org.superfighter and 2 or 1)
 	self:SetNWFloat("hg_KickPower", k)
 
 	-- the step into it, no further than to where they stand
@@ -742,7 +742,7 @@ function PLAYER:FlyingKick(kind, k)
 	local org = self.organism
 	local much = Strength(self)
 	k = max(k, 0.25)
-	org.stamina.subadd = org.stamina.subadd + (28 + 16 * k) / (org.superfighter and 2 or 1)
+	org.stamina.subadd = org.stamina.subadd + (28 + 28 * k) / (org.superfighter and 2 or 1)
 	self:SetNWFloat("hg_KickPower", k)
 	local flat = Angle(0, self:EyeAngles().y, 0)
 	self:SetVelocity(flat:Forward() * (110 + 120 * k) + vector_up * max(90 - self:GetVelocity().z * 0.5, 0))
@@ -809,7 +809,7 @@ function PLAYER:LegStomp(k)
 	local org = self.organism
 	local tired = 2 - org.stamina[1] / org.stamina.max
 	local much = Strength(self)
-	org.stamina.subadd = org.stamina.subadd + (14 + 14 * k) / (org.superfighter and 2 or 1)
+	org.stamina.subadd = org.stamina.subadd + (14 + 24 * k) / (org.superfighter and 2 or 1)
 	self:SetNWFloat("hg_KickPower", k)
 	local spot, rag = StompSpot(self)
 	self:SetNWVector("hg_StompAt", spot)
@@ -869,7 +869,7 @@ function PLAYER:ChargedStomp(k)
 	local org = self.organism
 	local tired = 2 - org.stamina[1] / org.stamina.max
 	local much = Strength(self)
-	org.stamina.subadd = org.stamina.subadd + (24 + 18 * k) / (org.superfighter and 2 or 1)
+	org.stamina.subadd = org.stamina.subadd + (24 + 30 * k) / (org.superfighter and 2 or 1)
 	self:SetNWFloat("hg_KickPower", k)
 	local spot, rag = StompSpot(self)
 	self:SetNWVector("hg_StompAt", spot)

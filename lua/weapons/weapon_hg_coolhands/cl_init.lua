@@ -331,12 +331,6 @@ end
 SWEP.rhandik = false
 SWEP.lhandik = false
 
-SWEP.KnuckleModel = "models/mosi/fallout4/props/weapons/melee/knuckles.mdl"
-SWEP.offsetVec = Vector(2.2, -0.5, 0)
-SWEP.offsetAng = Angle(0, 90, 90)
-SWEP.idleVec = Vector(4.5, -2, -0.2)
-SWEP.idleAng = Angle(0, 0, -80)
-
 local blockingR = Vector()
 local blockingL = Vector()
 local vecIdleR = Vector(-1, 1, 1)
@@ -378,14 +372,6 @@ function SWEP:SetHandPos(noset)
 
 	local wm = self:GetWM()
 	if !IsValid(wm) then return end
-
-	local inv = ply:GetNetVar("Inventory",{})
-	local havekastet = inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]
-
-	if havekastet then
-		self.model = IsValid(self.model) and self.model or ClientsideModel(self.KnuckleModel)
-		self.model:SetNoDraw(true)
-	end
 
 	if ply:GetNetVar("handcuffed",false) then
 		hg.handcuffedhands(ply)
@@ -498,21 +484,6 @@ function SWEP:SetHandPos(noset)
 			mat:SetAngles(ang)
 			hg.bone_apply_matrix(ply, lh, mat)
 		end
-	end
-
-	if IsValid(ply) and havekastet then
-		local offsetVec = self:GetFists() and self.offsetVec or self.idleVec
-		local offsetAng = self:GetFists() and self.offsetAng or self.idleAng
-		if not rh then return end
-		local matrix = ply:GetBoneMatrix(rh)
-		if not matrix then return end
-		local newPos, newAng = LocalToWorld(offsetVec, offsetAng, matrix:GetTranslation(), matrix:GetAngles())
-		local kastet = self.model
-		kastet:SetPos(newPos)
-		kastet:SetAngles(newAng)
-		kastet:SetupBones()
-		kastet:DrawModel()
-		kastet:SetModelScale(0.9) -- с новыми руками можно будет 1 оставить
 	end
 
 	hg.DragHands(self:GetOwner(),self)

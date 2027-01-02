@@ -274,6 +274,7 @@ end
 		if CLIENT and hg.WriteWorn then hg.WriteWorn(ent) end
 
 		if CLIENT and P.hgSmoke then hg.Smoke.Draw(ply) end
+		if CLIENT and hg.Brass and hg.Brass.Draw then hg.Brass.Draw(ent, ply, wep) end
 		if CLIENT and hg.Boombox and ply:GetNWInt("fracRadio", 0) > 0 then hg.Boombox.Worn(ent, ply, wep) end
 		if CLIENT and P.hgBKst then hg.BackKill.Draw(ply) end
 

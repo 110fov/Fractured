@@ -88,7 +88,7 @@ MODE.LootTable = {
 		{0.5,"weapon_hg_machete"},
 		{0.4,"weapon_hg_sledgehammer"},
 
-		{0.2,"hg_brassknuckles"},
+		{1.5,"hg_brassknuckles"},
 		{0.6,"weapon_hg_cleaver"},
 		{0.6,"weapon_hg_sickle"},
 		{0.45,"weapon_hg_hookedwrench"},
@@ -215,6 +215,7 @@ MODE.LootTableStandard = {
 		{0.14,"weapon_hg_crowbar"},
 
 		{0.12,"weapon_hatchet"},
+		{0.12,"hg_brassknuckles"},
 		{0.10,"weapon_hg_axe"},
 		{0.09,"weapon_hg_sledgehammer"},
 		{0.07,"weapon_hg_machete"},

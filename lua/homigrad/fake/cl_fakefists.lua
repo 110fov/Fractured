@@ -26,25 +26,6 @@ end)
 
 local clamp, sin = math.Clamp, math.sin
 
-local function Knuckles(ent, wep)
-	local inv = wep:GetOwner():GetNetVar("Inventory", {})
-	if not (inv["Weapons"] and inv["Weapons"]["hg_brassknuckles"]) or not wep.KnuckleModel then return end
-	if not IsValid(wep.model) then
-		wep.model = ClientsideModel(wep.KnuckleModel)
-		if not IsValid(wep.model) then return end
-		wep.model:SetNoDraw(true)
-	end
-	local b = ent:LookupBone("ValveBiped.Bip01_R_Hand")
-	local m = b and ent:GetBoneMatrix(b)
-	if not m then return end
-	local pos, ang = LocalToWorld(wep.offsetVec, wep.offsetAng, m:GetTranslation(), m:GetAngles())
-	wep.model:SetPos(pos)
-	wep.model:SetAngles(ang)
-	wep.model:SetupBones()
-	wep.model:DrawModel()
-	wep.model:SetModelScale(0.9)
-end
-
 local function Fists(ent, ply)
 	local F = hg.FistPose
 	local wep = F and hg.FistsOf(ply)
@@ -115,7 +96,6 @@ local function Fists(ent, ply)
 	at = at + ang:Right() * hands.sx + ang:Up() * hands.sz
 	if hg.CanUseRightHand(ply) then F.PutOn(ent, hands, "R", at, ang, w * (1 - st.awayR)) end
 	if hg.CanUseLeftHand(ply) then F.PutOn(ent, hands, "L", at, ang, w * (1 - st.awayL)) end
-	Knuckles(ent, wep)
 end
 
 -- one shared wrapper around Z-City's TPIK pass, anything can hook "ZC_PostTPIK" to pose the body after it
