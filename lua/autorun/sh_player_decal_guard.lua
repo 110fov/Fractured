@@ -9,7 +9,32 @@ local oldDecal = util.Decal
 local oldDecalEx = util.DecalEx
 -- unwrapped engine DecalEx, for the deliberate bullet wound decals on bodies
 -- (homigrad_base/sh_bullet.lua). Kept across lua refreshes.
-util.HG_RawDecalEx = util.HG_RawDecalEx or oldDecalEx
+util.HG_EngineDecalEx = util.HG_EngineDecalEx or util.HG_RawDecalEx or oldDecalEx
+-- decals/z_blood* is a world material. On a body the engine draws the one it names as
+-- $modelmaterial, and that one comes with the content addon: for somebody who has not got it
+-- a world material ended up on a model, which can crash the game. Bodies are given the model
+-- material itself, and nothing at all where it is missing.
+if util.HG_EngineDecalEx then
+	local onBody = {}
+	function util.HG_RawDecalEx(material, ent, ...)
+		if IsValid(ent) and not ent:IsWorld() and material and material.GetName then
+			local name = string.lower(material:GetName())
+			local safe = onBody[name]
+			if safe == nil then
+				local n = string.match(name, "^decals/z_blood(%d+)$")
+				safe = material
+				if n then
+					safe = Material("decals/model_z_blood" .. n)
+					if not safe or safe:IsError() or not string.find(string.lower(safe:GetShader()), "vertexlit", 1, true) then safe = false end
+				end
+				onBody[name] = safe
+			end
+			if not safe then return end
+			material = safe
+		end
+		return util.HG_EngineDecalEx(material, ent, ...)
+	end
+end
 
 local badNames = {
 	impact = true,
