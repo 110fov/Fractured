@@ -52,5 +52,5 @@ function Glide.ReadTable()
     end
 
     local data = net.ReadData( bytes )
-    return Glide.FromJSON( util.Decompress( data ) )
+    return Glide.FromJSON( util.Decompress( data, 262144 ) )
 end

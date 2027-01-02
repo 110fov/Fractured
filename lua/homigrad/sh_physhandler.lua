@@ -46,7 +46,7 @@ local min_reasonable_pos 		= -25000
 function IsReasonable( pos )
 	local posY, posZ = pos.y, pos.z
 
-	if (pos.x > max_reasonable_pos or posY < min_reasonable_pos or
+	if (pos.x > max_reasonable_pos or pos.x < min_reasonable_pos or posY < min_reasonable_pos or
 		posY > max_reasonable_pos or posZ < min_reasonable_pos or
 		posZ > max_reasonable_pos) then
 		return false
@@ -55,6 +55,8 @@ function IsReasonable( pos )
 end
 
 hook.Add("OnCrazyPhysics","crazy_physics",function(ent, physobj)--function(a,msg,c,d, r,g,b)
+	-- (this deleted players and the bodies of the living too: sv_crash_guard.lua is careful with them)
+	if SERVER and hg.CrazyPhysics and hg.CrazyPhysics(ent, physobj) then return end
 	local a = ent:GetPos()
 	local angles = ent:GetAngles()
 	local x, y, z = a.x, a.y, a.z

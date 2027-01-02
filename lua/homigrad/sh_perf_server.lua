@@ -21,6 +21,7 @@ hg.PerfServer = {
 	{ "hg_edge_slip", "Slipping off edges", "Checks the ground under everybody's feet.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_wound_hold", "Holding wounds", "Hands of people on the floor go to their wounds.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_physics_rest", "Still things come to rest", "Bodies, weapons and props that hardly move any more stop being worked out until something touches them.", "bool", nil, nil, "Movement and physics" },
+	{ "hg_crashguard", "Crash protection", "Stops broken physics, clears leftovers before there are too many, and ignores floods of messages.", "bool", nil, nil, "Movement and physics" },
 	{ "hg_ragdollcombat", "Ragdoll combat", "Everybody is a physics body all the time. Very heavy.", "bool", nil, nil, "Movement and physics" },
 	{ "vfire_enable_decals", "Burn marks from fire", "Scorch marks left by spreading fire.", "bool", nil, nil, "Fire" },
 	{ "vfire_decal_probability", "How often fire leaves marks", "Lower is lighter.", "float", 0, 1, "Fire" },
@@ -144,6 +145,7 @@ function Used(rag)
 	end
 	return IsValid(rag.Strangler) or rag.StrangleLocked or rag.LootingDisabled or rag:IsPlayerHolding()
 end
+hg.BodyInUse = Used -- (sv_crash_guard.lua)
 
 timer.Create("hg_perf_leftovers", 2, 0, function()
 	local max, time = cvCorpses:GetInt(), cvCorpseTime:GetFloat()

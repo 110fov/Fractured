@@ -42,7 +42,7 @@ commands[Glide.CMD_UPLOAD_ENGINE_STREAM_PRESET] = function( ply )
 
     local data = net.ReadData( size )
 
-    data = util.Decompress( data )
+    data = util.Decompress( data, 262144 )
     if not data then return end
 
     data = Glide.FromJSON( data )
@@ -72,7 +72,7 @@ commands[Glide.CMD_UPLOAD_MISC_SOUNDS_PRESET] = function( ply )
 
     local data = net.ReadData( size )
 
-    data = util.Decompress( data )
+    data = util.Decompress( data, 262144 )
     if not data then return end
 
     data = Glide.FromJSON( data )
