@@ -15,6 +15,7 @@
 -- picture breaks into blocks when it is swung round, it smears and crackles in the dark, and the
 -- glass has been wiped with a sleeve. It comes up level with the sights when they aim.
 --
+-- hg_bodycam 0/1         off: police see through their own eyes, everybody decides that for themselves
 -- hg_gopro_overlay 0/1  the small print in the corner    hg_gopro_lens 0/1  the bent edges
 
 hg = hg or {}
@@ -23,6 +24,7 @@ local G = hg.GoPro
 
 local cvOver = CreateClientConVar("hg_gopro_overlay", "1", true, false, "GoPro: recording text in the corner", 0, 1)
 local cvLens = CreateClientConVar("hg_gopro_lens", "1", true, false, "GoPro: curved wide lens", 0, 1)
+local cvBody = CreateClientConVar("hg_bodycam", "1", true, false, "See through the body cam when you are police", 0, 1)
 local cvOn, cvAllow, cvPos, cvX, cvY, cvZ
 local sin, cos, clamp, min, max, exp, abs = math.sin, math.cos, math.Clamp, math.min, math.max, math.exp, math.abs
 local IsValid, CurTime = IsValid, CurTime
@@ -31,7 +33,7 @@ local function Near(a, b, rate, dt) return a + (b - a) * (1 - exp(-rate * dt)) e
 local st = { shock = 0, jelly = 0, expo = 1, lum = 0.4 }
 
 -- is this one looking through a body cam
-function G.Worn(ply) return IsValid(ply) and ply:GetNWBool("hgBodyCam", false) and ply:Alive() end
+function G.Worn(ply) return cvBody:GetBool() and IsValid(ply) and ply:GetNWBool("hgBodyCam", false) and ply:Alive() end
 -- a camera that is not in the eyes, whichever of them it is
 function hg.LensOn()
 	cvOn, cvAllow = cvOn or GetConVar("hg_gopro"), cvAllow or GetConVar("hg_allow_gopro")

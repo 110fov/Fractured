@@ -163,6 +163,9 @@ hg.settings:AddOpt("View","hg_gun_cam", "Gun Camera (ADMIN ONLY)")
 hg.settings:AddOpt("View","hg_nofovzoom", "Disable/Enable FOV Zoom")
 hg.settings:AddOpt("View","hg_realismcam", "Realism camera (shitty)")
 hg.settings:AddOpt("View","hg_gopro", "GoPro camera")
+-- hg_bodycam is created in homigrad/cl_gopro.lua
+hg.settings:Add({ category = "View", convar = "hg_bodycam", title = "Police body cam", type = "bool",
+    desc = "On: as police you see through the camera on your chest. Off: you see through your own eyes as usual." })
 hg.settings:AddOpt("View","hg_gopro_lens", "GoPro: curved wide lens")
 hg.settings:AddOpt("View","hg_gopro_overlay", "GoPro: recording text")
 hg.settings:AddOpt("View","hg_impactframes", "Impact frames when your head is hit")
