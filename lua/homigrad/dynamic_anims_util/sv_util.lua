@@ -3,6 +3,7 @@
 util.AddNetworkString("DynamicAnims_SendGesture")
 
 local PLAYER = FindMetaTable("Player")
+local playing = {} -- who is in one of these animations right now
 function PLAYER:PlayCustomAnims(anim, autoStop, speed, needForceLook, autostopAdjust, tSvCallbacks)
 	self:SetNWString("hg_CustomAnim", anim)
 	self:SetNWFloat("hg_CustomAnimDelay", speed or select(2, self:LookupSequence(anim)))
@@ -13,6 +14,8 @@ function PLAYER:PlayCustomAnims(anim, autoStop, speed, needForceLook, autostopAd
 	self:DoAnimationEvent(0)
 
 	self.CustomAnimCallbacks = tSvCallbacks or nil
+	self.hgCustomAnimAt = -1
+	playing[self] = anim ~= "" and true or nil
 
     if needForceLook then
         local ang = self:EyeAngles()
@@ -32,23 +35,42 @@ hook.Add("CalcMainActivity", "CustomAnim_Activity", function(ply, vel)
 	if str == "" then return end
 	local num = ply:GetNWFloat("hg_CustomAnimDelay")
 	local st = ply:GetNWFloat("hg_CustomAnimStartTime")
-	local needAutoStop = ply:GetNWBool("hg_NeedAutoStop", false)
-	local autostopAdjust = ply:GetNWFloat("hg_AutoStopAdjust", 0)
 
-	if str ~= nil and str ~= "" then
-		ply:SetCycle((CurTime() - st) / num)
-		local timing = math.Truncate(math.Round( (CurTime() - st) / num, 3),2)
-		ply.OldCustomAnimCallbackTime = ply.OldCustomAnimCallbackTime or timing
-		if ply.CustomAnimCallbacks and ply.CustomAnimCallbacks[ timing ] and ply.OldCustomAnimCallbackTime != timing then
-			ply.CustomAnimCallbacks[ timing ]( ply )
-			ply.OldCustomAnimCallbackTime = timing
+	ply:SetCycle((CurTime() - st) / num)
+	return -1, ply:LookupSequence(str)
+end)
+
+-- What happens in the middle of an animation (the hit of a kick) and the end of it. Not in
+-- CalcMainActivity: any other animation that answers first (running) took the hit away, and it
+-- only came when a tick fell into the right hundredth, which a busy server often skips.
+-- Here everything the time has gone past happens, once each and in order.
+local function Step(ply)
+	local num = ply:GetNWFloat("hg_CustomAnimDelay")
+	local st = ply:GetNWFloat("hg_CustomAnimStartTime")
+	local now = CurTime()
+	local calls = ply.CustomAnimCallbacks
+	if calls and num > 0 then
+		local from, to = ply.hgCustomAnimAt or -1, (now - st) / num
+		ply.hgCustomAnimAt = to
+		for at, fn in SortedPairs(calls) do
+			if at > from and at <= to then
+				fn(ply)
+				-- (it was stopped, or something else began)
+				if ply.CustomAnimCallbacks ~= calls then return end
+			end
 		end
+	end
+	if ply:GetNWBool("hg_NeedAutoStop", false) and st + (num - ply:GetNWFloat("hg_AutoStopAdjust", 0)) < now then ply:PlayCustomAnims("") end
+end
 
-		if needAutoStop and st + (num - autostopAdjust) < CurTime() then
-			ply:PlayCustomAnims("")
+hook.Add("Tick", "CustomAnim_Callbacks", function()
+	for ply in pairs(playing) do
+		if not IsValid(ply) then
+			playing[ply] = nil
+		else
+			local ok, err = pcall(Step, ply)
+			if not ok then ErrorNoHalt("[custom anim] ", err, "\n") end
 		end
-
-		return -1, ply:LookupSequence(str)
 	end
 end)
 

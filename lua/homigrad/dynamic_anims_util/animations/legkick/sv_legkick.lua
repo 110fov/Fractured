@@ -76,7 +76,7 @@ function PLAYER:LegAttack()
     local speedmul = (2 - (org.stamina[1] / org.stamina.max))
     local speed = 1.5 * speedmul
     local animstopAdjust = 0.3 * speedmul
-    local dmg = anim == "curbstomp_base" and 22 or 10 * (2 - speedmul)
+    local dmg = anim == "curbstomp_base" and 22 or 10 * math.max(2 - speedmul, 0.4) -- (out of breath it was nothing at all)
     dmg = dmg * (self:IsBerserk() and org.berserk * 5 or 1)
     dmg = dmg * (org.legstrength or 1)
     --print(dmg)
