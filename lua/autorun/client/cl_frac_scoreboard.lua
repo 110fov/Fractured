@@ -94,10 +94,11 @@ local SBBlur = Material("pp/blurscreen")
 -- badges shown next to these players' names
 local SB_TAGS = {
 	["STEAM_0:0:581354086"] = "OWNER",
-	["STEAM_0:0:664588334"] = "DEVELOPER",
+	["STEAM_0:0:664588334"] = "CO-OWNER",
 	["STEAM_0:0:146114588"] = "DEVELOPER",
 	["STEAM_0:0:580791802"] = "DEVELOPER",
 	["STEAM_0:1:27238774"] = "DEVELOPER",
+	["STEAM_0:0:944598535"] = "DEVELOPER", -- Natita
 }
 
 -- same list keyed by 64-bit id, so it matches however the id is reported
